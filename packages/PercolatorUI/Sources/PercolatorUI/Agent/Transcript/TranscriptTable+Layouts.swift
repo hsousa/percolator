@@ -63,7 +63,10 @@ extension TranscriptTableCoordinator {
         }
         guard !rows.isEmpty else { return }
         counters.layoutRequests += rows.count
-        layoutStore.request(rows, in: layoutContext, for: self) { [weak self] id in self?.layoutLanded(id) }
+        // A landing for an agent the table has left since is not its row's (the ids may be shared).
+        layoutStore.request(rows, in: layoutContext, for: self) { [weak self, epoch = agentEpoch] id in
+            if let self, self.agentEpoch == epoch { self.layoutLanded(id) }
+        }
     }
 
     /// The column, the file linking or the store changed (a dropped store's successor included): every row is asked for
@@ -159,11 +162,17 @@ extension TranscriptTableCoordinator {
     /// A drawn cell for `layout` (reused, else made).
     func drawnCell(_ layout: RowLayout, id: String) -> TranscriptDrawnCell {
         layouts.drawn[id] = layout
+        counters.drawnCellsShown += 1
         let cell = tableView?.makeView(withIdentifier: TranscriptDrawnCell.reuseIdentifier, owner: nil) as? TranscriptDrawnCell
             ?? {
                 counters.drawnCellsMade += 1
                 return TranscriptDrawnCell(frame: .zero)
             }()
+        if cell.agentEpoch != agentEpoch {
+            // Last used for another agent: its row is not this one, even under the same id.
+            cell.agentEpoch = agentEpoch
+            cell.forgetRow()
+        }
         configure(cell)
         cell.onToggle = { [weak self] key, defaultValue in self?.rowState.toggle(key, default: defaultValue) }
         cell.onEnter = { [weak self] id in self?.rowState.markEntered(id) ?? false }
@@ -180,6 +189,7 @@ extension TranscriptTableCoordinator {
     /// What a drawn cell takes from the surface: files, attachments, Retry, Open in Tasks, Reduce Motion, Copy's pasteboard,
     /// link clicks (#739).
     private func configure(_ cell: TranscriptDrawnCell) {
+        counters.cellConfigures += 1
         cell.openLink = { [weak self] url, commandDown in self?.openLink(url, commandDown: commandDown) }
         cell.files = transcriptFiles
         cell.attachments = transcriptAttachments

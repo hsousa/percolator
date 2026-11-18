@@ -16,6 +16,8 @@ struct MessageStripEntry: Equatable, Identifiable {
 @MainActor @Observable final class TranscriptChromeModel {
     var strips: [MessageStripEntry] = []
     var hovered: String?
+    /// The table's `agentEpoch` the strips were placed in: another one makes every strip anew.
+    var agentEpoch = 0
 }
 
 /// The table's one SwiftUI overlay for its drawn rows' chrome (ADR 0014, #739): each drawn message row in view gets its
@@ -37,6 +39,8 @@ struct TranscriptChromeOverlay: View {
                     .frame(width: strip.frame.width, height: strip.frame.height)
                     .position(x: strip.frame.midX, y: strip.frame.midY)
             }
+            // Another agent's rows: no strip (its state, its last report) carries over to a row sharing an id.
+            .id(model.agentEpoch)
         }
         .environment(\.messageActionContext, context)
         .environment(\.messageStripReporter, reporter)
@@ -120,6 +124,17 @@ extension TranscriptTableCoordinator {
         scheduleChromeRefresh()
     }
 
+    /// The table is shown another agent: no pointer, hovered link, strip report or running animation of the previous
+    /// one. The strips hide until the refresh the update schedules places the new rows', made anew (they report again,
+    /// a row sharing an id too), and clears the hovered row (the model changes there, never inside an update).
+    func resetChrome() {
+        chrome.pointerInWindow = nil
+        chrome.heightAnimations = 0
+        chrome.reports = [:]
+        chrome.overlay?.isHidden = true
+        linkPreviewer?.hover.hover(nil, by: self)
+    }
+
     var chromeModel: TranscriptChromeModel { chrome.model }
     var chromeOverlay: TranscriptChromeHostingView? { chrome.overlay }
 
@@ -163,6 +178,7 @@ extension TranscriptTableCoordinator {
         }
         let overlay = chromeOverlay ?? makeChromeOverlay(in: clip)
         let frame = clip.convert(union, from: tableView)
+        if chromeModel.agentEpoch != agentEpoch { chromeModel.agentEpoch = agentEpoch }
         if strips != chromeModel.strips { chromeModel.strips = strips }
         if overlay.frame != frame { overlay.frame = frame }
         overlay.isHidden = false

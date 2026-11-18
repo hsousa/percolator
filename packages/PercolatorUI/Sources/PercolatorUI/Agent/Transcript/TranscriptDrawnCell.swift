@@ -187,6 +187,16 @@ final class TranscriptDrawnCell: NSView {
         needsDisplay = true
     }
 
+    /// The table's `agentEpoch` when this cell last took a row: a cell from before a retarget forgets its row first.
+    var agentEpoch = 0
+
+    /// The table shows another agent (ADR 0016): the next row shown is another row even under the same id (thumbnails,
+    /// Copy flash, selection drag and code scroll offsets start over).
+    func forgetRow() {
+        rowLayout = nil
+        clipViews.forEach { $0.forgetRow() }
+    }
+
     /// A row that fades in (a queued prompt) shown for the first time: from clear to opaque over `Motion.toggleDuration`.
     private func fadeInIfEntering(_ layout: RowLayout) {
         layer?.removeAnimation(forKey: "opacity")

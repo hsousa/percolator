@@ -91,7 +91,8 @@ struct TranscriptItemDiff: Equatable {
         items.contains { if case .row = $0 { true } else { false } }
     }
 
-    private static func fullReplace(_ old: [TranscriptItem], _ new: [TranscriptItem]) -> TranscriptItemDiff {
+    /// Every old item goes and every new one comes, whatever ids they share (another agent's rows).
+    static func fullReplace(_ old: [TranscriptItem], _ new: [TranscriptItem]) -> TranscriptItemDiff {
         TranscriptItemDiff(removed: IndexSet(integersIn: 0..<old.count), inserted: IndexSet(integersIn: 0..<new.count),
                            reloaded: IndexSet(), isFullReplace: true)
     }

@@ -153,8 +153,11 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// A live resize noted only the rows around the viewport.
     private var needsFullHeightNote = false
 
-    /// Ends the session switch this transcript was made for once it has drawn rows (#626).
+    /// Ends the session switch this transcript was made (or retargeted) for once it has drawn rows (#626, #793).
     private var switchWatch: SessionSwitchWatch
+    /// Bumped by each retarget: work begun for an earlier agent (a landing, a Load earlier, a height animation) checks
+    /// it and does nothing.
+    private(set) var agentEpoch = 0
 
     init(switchProbe: SessionSwitchProbe = .shared, layoutStore: TranscriptLayoutStore? = nil) {
         givenLayoutStore = layoutStore
@@ -238,6 +241,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptUpdate, id: Perf.transcript.makeSignpostID())
         defer { Perf.transcript.endInterval(Perf.Name.transcriptUpdate, signpost) }
         counters.updates += 1
+        // Another agent (ADR 0016): everything below runs as a new table's first update.
+        let retargets = hasUpdated && input.transcriptLayouts?.agent != layoutSource?.agent
+        if retargets { retarget() }
         if !input.rows.isEmpty { switchWatch.mark(.transcriptFill) }
         // Before anything below queues a run-loop block: the switch ends ahead of them (#785).
         let endsSwitch = switchWatch.firstRows(!input.rows.isEmpty)
@@ -283,13 +289,14 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         rows = input.rows
 
         let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
-        let diff = applyRows(input.rows, leading: leading)
+        let diff = applyRows(input.rows, leading: leading, replacing: retargets)
         if loadEarlierFinished {
             // The page has landed (this update or the one that prepended it): the anchor waits for nothing else.
             loadEarlierFinished = false
             loadEarlierAnchor = nil
         }
-        if contextChanged { refreshCells() }
+        // A full replace reloaded every cell with this context already: only the chrome is left to tell.
+        if contextChanged, diff.isFullReplace { chromeContextChanged() } else if contextChanged { refreshCells() }
         requestLayoutsIfStale()
         if jump { jumpToLatest() } else if follow && diff.isEmpty { scrollToBottom(animated: false) }
         publishPin()
@@ -297,9 +304,43 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if endsSwitch { switchWatch.endAfterCommit() }
     }
 
+    /// The table is shown another agent (ADR 0016, #793): it starts over as a new one would, in the update that calls
+    /// this. Pinned to the bottom; nothing of the previous agent is kept (row state, selection, hover, what its rows
+    /// drew) or still to come (`agentEpoch`: its landings, Load earlier, height animations). The agent's store keeps
+    /// its layouts. New per-agent state of the coordinator is cleared here.
+    private func retarget() {
+        agentEpoch += 1
+        switchWatch = SessionSwitchWatch(probe: switchWatch.probe)
+        switchWatch.mark(.transcriptMake)
+        pendingHeightChanges.removeAll()
+        expansions.removeAll()
+        layouts.drawn.removeAll()
+        layouts.pendingLandings.removeAll()
+        endScrollAnimation()  // nothing waits for it now
+        // A scroll the person has under way is the scroll view's, not the agent's.
+        let userScrolling = scroller.pin.userScrolling
+        scroller = TranscriptScroller()
+        scroller.pin.userScrolling = userScrolling
+        hasUpdated = false
+        loadEarlierAnchor = nil
+        loadEarlierFinished = false
+        needsFullHeightNote = false
+        rowState.reset()
+        textSelection.select(nil)
+        resetChrome()
+    }
+
     /// Brings the items in line with `rows`: nothing for the rows applied last, their hint's rows when they follow them (#628), else every item compared.
-    private func applyRows(_ rows: TranscriptRows, leading: Int) -> TranscriptItemDiff {
+    /// `replacing` (a retarget): every item replaced, whatever ids the rows share with the last ones.
+    private func applyRows(_ rows: TranscriptRows, leading: Int, replacing: Bool) -> TranscriptItemDiff {
         defer { (appliedGeneration, appliedLeading) = (tableView == nil ? 0 : rows.generation, leading) }
+        if replacing {
+            // Another agent's rows: none is the row it shares an id with.
+            let newItems = TranscriptItem.items(rows: rows, showsLoadEarlier: leading == 1)
+            let diff = TranscriptItemDiff.fullReplace(items, newItems)
+            commit(diff) { store.replace(with: newItems) }
+            return diff
+        }
         let follows = rows.generation != 0 && leading == appliedLeading && tableView != nil
         if follows, rows.generation == appliedGeneration { return TranscriptItemDiff() }
         if follows, rows.changes?.previous == appliedGeneration,
@@ -424,8 +465,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
                 context.duration = duration
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 tableView.noteHeightOfRows(withIndexesChanged: tableRows)
-            } completionHandler: { [weak self] in
-                MainActor.assumeIsolated { self?.heightAnimationEnded() }
+            } completionHandler: { [weak self, epoch = agentEpoch] in
+                MainActor.assumeIsolated { self?.heightAnimationEnded(startedIn: epoch) }
             }
         } else {
             withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: tableRows) }
@@ -439,8 +480,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     /// An animated height change finished: the document and, while pinned, the bottom are checked against the final
     /// frames (the clip view may have clamped while the table resized).
-    private func heightAnimationEnded() {
-        chromeHeightAnimationEnded()
+    /// One started for an agent the table has left since (`epoch`) is not counted among this agent's (the strips).
+    private func heightAnimationEnded(startedIn epoch: Int) {
+        if epoch == agentEpoch { chromeHeightAnimationEnded() }
         guard tableView != nil, !isAnimatingScroll else { return }
         isAdjusting = true
         fitDocument()
@@ -750,10 +792,11 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if let index = items.firstIndex(where: { if case .row = $0 { true } else { false } }) {
             loadEarlierAnchor = TranscriptScroller.Anchor(id: items[index].id, offsetFromTop: 0, top: top(ofItem: index))
         }
-        return Task { [weak self] in
+        return Task { [weak self, epoch = agentEpoch] in
             // Nothing prepended (failure, stale page, cancellation): leave the scroll position alone.
             let loaded = await loadOlder()
-            guard let self else { return }
+            // Another agent's table since: the anchor there is not this load's.
+            guard let self, self.agentEpoch == epoch else { return }
             if !loaded {
                 self.loadEarlierAnchor = nil
             } else if self.loadEarlierAnchor != nil {

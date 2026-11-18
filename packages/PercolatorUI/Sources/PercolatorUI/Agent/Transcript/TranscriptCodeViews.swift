@@ -45,6 +45,9 @@ final class TranscriptClipView: NSScrollView {
         }
     }
 
+    /// The next row shown is another row, whatever its id (the table shows another agent).
+    func forgetRow() { rowID = nil }
+
     /// Where the pointing hand shows over the content's links (its document's cursor rects).
     var linkCursorRects: [CGRect] { content.linkRects }
 

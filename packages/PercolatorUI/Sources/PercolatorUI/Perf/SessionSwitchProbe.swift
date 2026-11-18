@@ -7,7 +7,8 @@ import QuartzCore
 import SwiftUI
 
 /// Session switch latency (#626): the `session.switch` signpost interval runs from the sidebar click (`begin`) to the
-/// commit of the frame in which a transcript made since that click first shows rows (`shown(since:)`).
+/// commit of the frame in which a transcript made or retargeted (ADR 0016) since that click first shows rows
+/// (`shown(since:)`).
 ///
 /// Only switches that end within `maxDuration` are counted: one that doesn't (the session shows a terminal tab or the
 /// empty state, and a transcript only appears later, after a tab click or the first prompt) is dropped, its interval left
@@ -43,9 +44,9 @@ public final class SessionSwitchProbe {
     public enum Phase: String, CaseIterable, Sendable {
         /// The first body of the agent surface built for the switch.
         case surfaceBody = "surface.body"
-        /// The transcript's AppKit host made (`makeNSView`).
+        /// The transcript's AppKit host made (`makeNSView`), or a kept one shown the switch's agent (its retarget starts).
         case transcriptMake = "transcript.make"
-        /// The transcript's first update with rows starts.
+        /// The transcript's first update with rows (since it was made or retargeted) starts.
         case transcriptFill = "transcript.fill"
 
         /// The interval from the click to this phase, measured by the perf test like `session.switch`.
@@ -112,7 +113,8 @@ final class SessionSwitchMarker {
 }
 
 /// One transcript's part in a switch (`TranscriptTableCoordinator`): made with the probe's generation, it ends that switch
-/// once, after its first update with rows.
+/// once, after its first update with rows. A kept table shown another agent takes a new watch (#793): retargeted counts
+/// as made.
 @MainActor
 struct SessionSwitchWatch {
     let probe: SessionSwitchProbe

@@ -63,6 +63,12 @@ public final class TranscriptRowState {
         entered.formIntersection(ids)
     }
 
+    /// Forgets every row (its host shows another agent, whose rows may share ids); `onChange` is not called.
+    public func reset() {
+        if !flags.isEmpty { flags.removeAll() }
+        entered.removeAll()
+    }
+
     /// The ids of `rows` and of the rows nested in their subagents.
     public static func ids(in rows: some Sequence<TranscriptRow>) -> Set<String> {
         var result: Set<String> = []

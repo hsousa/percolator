@@ -64,6 +64,9 @@ extension TranscriptTableCoordinator {
         var itemsCompared = 0
         /// Drawn cells made (ADR 0014).
         var drawnCellsMade = 0
+        /// Drawn cells handed to the table, and times a drawn cell took the surface's context: equal while no cell is
+        /// configured twice (#793).
+        var drawnCellsShown = 0, cellConfigures = 0
         /// Rows asked of the layout store, and layouts applied as they landed.
         var layoutRequests = 0, landings = 0
     }

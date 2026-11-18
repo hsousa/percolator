@@ -301,11 +301,67 @@ import Testing
         hosted.close()
     }
 
-    static func input(_ rows: [TranscriptRow]) -> TranscriptTableCoordinator.Input {
+    // MARK: A kept table shown another agent (#793)
+
+    /// One table, two agents' layout sources.
+    @MainActor struct Retargeted {
+        let probe = SessionSwitchProbe()
+        let coordinator: TranscriptTableCoordinator
+        let stores = TranscriptLayoutStores()
+        static let rows: [TranscriptRow] = [.text(id: "a", text: "hello", isStreaming: false)]
+
+        /// Made, and showing agent `a`, before any click.
+        init() {
+            coordinator = TranscriptTableCoordinator(switchProbe: probe)
+            _ = coordinator.makeScrollView()
+            show("a", Self.rows)
+        }
+
+        func show(_ agent: String, _ rows: [TranscriptRow]) {
+            let source = TranscriptLayoutSource(stores: stores, agent: AgentID(host: HostID(rawValue: "h"), local: agent))
+            coordinator.update(SessionSwitchProbeTests.input(rows, layouts: source))
+        }
+    }
+
+    @Test func aTableRetargetedSinceTheClickMarksItsPhasesAndEndsTheSwitch() async {
+        let table = Retargeted()
+        table.probe.begin()
+        table.show("b", Retargeted.rows)
+        #expect(table.probe.marked == [.transcriptMake, .transcriptFill])
+        #expect(table.probe.isOpen, "ends once the frame is committed, not inside the update")
+        #expect(await waitUntil { !table.probe.isOpen })
+        // Once: the next click's switch is not this table's until it is retargeted again.
+        table.probe.begin()
+        table.show("b", Retargeted.rows + [.text(id: "c", text: "more", isStreaming: false)])
+        #expect(await staysFalse(for: .milliseconds(50)) { !table.probe.isOpen || !table.probe.marked.isEmpty })
+        table.coordinator.dismantle()
+    }
+
+    @Test func anUpdateOfTheSameAgentNeverEndsTheSwitch() async {
+        let table = Retargeted()
+        table.probe.begin()
+        table.show("a", Retargeted.rows + [.text(id: "c", text: "more", isStreaming: false)])
+        #expect(await staysFalse(for: .milliseconds(50)) { !table.probe.isOpen || !table.probe.marked.isEmpty })
+        table.coordinator.dismantle()
+    }
+
+    @Test func aRetargetToAnAgentWithoutRowsEndsTheSwitchOnceRowsArrive() async {
+        let table = Retargeted()
+        table.probe.begin()
+        table.show("b", [])
+        #expect(table.probe.marked == [.transcriptMake], "an empty transcript fills nothing")
+        #expect(await staysFalse(for: .milliseconds(50)) { !table.probe.isOpen })
+        table.show("b", Retargeted.rows)
+        #expect(table.probe.marked == [.transcriptMake, .transcriptFill])
+        #expect(await waitUntil { !table.probe.isOpen })
+        table.coordinator.dismantle()
+    }
+
+    static func input(_ rows: [TranscriptRow], layouts: TranscriptLayoutSource? = nil) -> TranscriptTableCoordinator.Input {
         TranscriptTableCoordinator.Input(
             rows: TranscriptRows(rows), isTurnActive: false, retry: nil, showsLoadEarlier: false, isLoadingOlder: false, loadOlder: nil,
             followRequest: 0, jumpRequest: 0, openTask: nil, taskKeys: [:], messageActionContext: MessageActionContext(),
-            providerInfo: nil, linkPreviewer: nil, transcriptAttachments: nil, transcriptFiles: nil
+            providerInfo: nil, linkPreviewer: nil, transcriptAttachments: nil, transcriptFiles: nil, transcriptLayouts: layouts
         )
     }
 }

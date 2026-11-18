@@ -343,7 +343,8 @@ actor AccountLoginService: AccountLoginRunning {
             guard let login = logins[account], login.token == token else {
                 throw Interrupted(end: interruptions.removeValue(forKey: token) ?? .cancelled)
             }
-            let exited = login.process.termination != nil
+            let termination = login.process.termination
+            let exited = termination != nil
             // Once it has exited, let its output drain so the link or the error is complete.
             if exited { _ = await login.process.waitForExit() }
             guard logins[account]?.token == token else { continue }
@@ -354,12 +355,11 @@ actor AccountLoginService: AccountLoginRunning {
                 Task { await self.watch(account: account, token: token) }
                 return link.url
             }
-            if exited {
+            if let termination {
                 logins[account] = nil
                 // The leader is gone; anything it left in its group goes too.
                 await stop(login)
-                let message = output.tail.isEmpty ? "claude exited before it printed a sign-in link." : output.tail
-                throw ProtocolError(code: .launchFailed, message: message)
+                throw ProtocolError(code: .launchFailed, message: Self.endedBeforeLinkMessage(termination, tail: output.tail))
             }
             if Task.isCancelled {
                 logins[account] = nil
@@ -428,6 +428,17 @@ actor AccountLoginService: AccountLoginRunning {
             }
             try? await clock.sleep(for: pollInterval)
         }
+    }
+
+    /// What `start` throws when the CLI went before its link: its output tail, else how it ended (#778: with nothing
+    /// printed that is the only trace of what ended it).
+    static func endedBeforeLinkMessage(_ termination: Termination, tail: String) -> String {
+        guard tail.isEmpty else { return tail }
+        let how = switch termination {
+        case let .exited(status): "exit status \(status)"
+        case let .signaled(signal): "signal \(signal)"
+        }
+        return "claude exited before it printed a sign-in link (\(how))."
     }
 
     static func end(of termination: Termination, tail: String) -> End {

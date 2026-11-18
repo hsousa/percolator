@@ -235,6 +235,31 @@ import Testing
         #expect(await reports.wait(for: 1) == [.ended(.failed("Login failed (signal 9)."))])
     }
 
+    /// A CLI gone before its link with nothing printed says how it went (#778): the only trace of what ended it.
+    @Test(.timeLimit(.minutes(1)), arguments: [("#exit 3", "exit status 3"), ("#signal 9", "signal 9")])
+    func aSilentEndBeforeTheLinkNamesTheTermination(step: String, termination: String) async throws {
+        let f = try await LoginFixture.make()
+        defer { f.temp.remove() }
+        let work = try await f.accounts.create(label: "Work")
+        try f.fake.enqueue([step])
+        let logins = f.service()
+        let failure = await #expect(throws: ProtocolError.self) { try await logins.start(work.id, reports: LoginReports()) }
+        #expect(failure?.code == .launchFailed)
+        #expect(failure?.message == "claude exited before it printed a sign-in link (\(termination)).")
+        #expect(await TerminalProbe.eventually { f.registry.live.isEmpty })
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anEndBeforeTheLinkWithOutputFailsWithTheTail() async throws {
+        let f = try await LoginFixture.make()
+        defer { f.temp.remove() }
+        let work = try await f.accounts.create(label: "Work")
+        try f.fake.enqueue(["#stderr Error: no network", "#exit 1"])
+        let logins = f.service()
+        let failure = await #expect(throws: ProtocolError.self) { try await logins.start(work.id, reports: LoginReports()) }
+        #expect(failure?.message == "Error: no network")
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func noLinkInTimeFailsWithTheTailAndKillsTheProcess() async throws {
         let f = try await LoginFixture.make()

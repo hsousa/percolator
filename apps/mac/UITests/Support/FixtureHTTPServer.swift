@@ -2,10 +2,12 @@ import Foundation
 import Network
 import os
 
-/// A one-page HTTP server on 127.0.0.1 (a free port) for browser tab tests: every request gets `html`, then the
-/// connection closes. No test reaches the network.
+/// A one-page HTTP server on 127.0.0.1 for browser tab tests: every request gets `html`, then the connection closes.
+/// It binds port 0 and `start()` reads the bound port (never a "free" port found first, #777). No test reaches the
+/// network.
 final class FixtureHTTPServer: @unchecked Sendable {
-    let port: UInt16
+    /// The bound port; 0 until `start()` returned.
+    private(set) var port: UInt16 = 0
     private let listener: NWListener
     private let queue = DispatchQueue(label: "percolator.uitest.fixture-http")
     private let served = OSAllocatedUnfairLock(initialState: 0)
@@ -24,9 +26,8 @@ final class FixtureHTTPServer: @unchecked Sendable {
     /// Every request gets `page(host)`, `host` = the request's `Host` header ("" when absent): a page reached through a
     /// forward (#259) shows the forward's port, not the one in the URL the tab shows.
     init(page: @escaping @Sendable (_ hostHeader: String) -> String) throws {
-        port = TestDaemon.freeLoopbackPort()
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [queue, served, paths] connection in
             connection.start(queue: queue)
@@ -58,7 +59,7 @@ final class FixtureHTTPServer: @unchecked Sendable {
         return ""
     }
 
-    /// Waits (without blocking the test's thread) until the listener is ready, at most 5 s.
+    /// Waits (without blocking the test's thread) until the listener is ready, at most 5 s, and reads its port.
     func start() async throws {
         let state = OSAllocatedUnfairLock<NWListener.State>(initialState: .setup)
         listener.stateUpdateHandler = { new in state.withLock { $0 = new } }
@@ -66,12 +67,15 @@ final class FixtureHTTPServer: @unchecked Sendable {
         let deadline = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < deadline {
             switch state.withLock({ $0 }) {
-            case .ready: return
-            case .failed, .cancelled: throw HarnessError.listenerFailed("fixture HTTP server on port \(port)")
+            case .ready:
+                guard let bound = listener.port?.rawValue, bound != 0 else { throw HarnessError.listenerFailed("fixture HTTP server (no port)") }
+                port = bound
+                return
+            case .failed, .cancelled: throw HarnessError.listenerFailed("fixture HTTP server")
             default: try await Task.sleep(for: .milliseconds(20))
             }
         }
-        throw HarnessError.timedOut("fixture HTTP server on port \(port)")
+        throw HarnessError.timedOut("fixture HTTP server")
     }
 
     func stop() { listener.cancel() }

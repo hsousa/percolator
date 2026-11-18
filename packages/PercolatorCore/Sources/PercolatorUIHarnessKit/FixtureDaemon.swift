@@ -22,29 +22,27 @@ public enum FixtureError: Error, Equatable, CustomStringConvertible {
 }
 
 /// One real `percolatord` for a UI test, in a throwaway home under `homeRoot` (never `~/.percolator-dev`), with remote
-/// access on `127.0.0.1:<remotePort>`, a stub `claude`, host tools off and its own `xcslot` store. The iOS lane's
-/// counterpart of the Mac UI tests' `TestDaemon`.
+/// access on a loopback port the daemon picks (`start` returns it), a stub `claude`, host tools off and its own `xcslot`
+/// store. The iOS lane's counterpart of the Mac UI tests' `TestDaemon`.
 actor FixtureDaemon {
     let id: String
     let home: URL
-    let remotePort: UInt16
     let hostID: String
     private let binary: URL
     private var process: Process?
 
     /// Creates the home and its files; nothing runs until `start()`.
-    init(binary: URL, homeRoot: URL, remotePort: UInt16) throws {
+    init(binary: URL, homeRoot: URL) throws {
         let id = UUID().uuidString.prefix(8).lowercased()
         self.id = String(id)
         self.binary = binary
-        self.remotePort = remotePort
         // Unique per fixture: two daemons on one Mac would otherwise derive one HostID from the machine name.
         hostID = "ui-\(id)"
         // Short: the daemon's Unix socket lives here (paths < 104 bytes).
         home = homeRoot.appending(path: "pci-\(id)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         do {
-            try Self.writeFiles(into: home, hostID: hostID, remotePort: remotePort)
+            try Self.writeFiles(into: home, hostID: hostID)
         } catch {
             try? FileManager.default.removeItem(at: home)
             throw error
@@ -56,11 +54,11 @@ actor FixtureDaemon {
 
     // MARK: Files
 
-    static func writeFiles(into home: URL, hostID: String, remotePort: UInt16) throws {
+    static func writeFiles(into home: URL, hostID: String) throws {
         let stub = home.appending(path: "claude-stub")
         try executable(#"#!/bin/sh\#n[ "$1" = auth ] && echo '{"loggedIn":true,"email":"ui@example.com"}'\#nexit 0\#n"#, at: stub)
         try executable("#!/bin/zsh -f\nstty -echo\nprint -r -- READY\nexec cat\n", at: home.appending(path: "fake-shell"))
-        try Data(configJSON(claude: stub.path, remotePort: remotePort).utf8).write(to: home.appending(path: "config.json"))
+        try Data(configJSON(claude: stub.path).utf8).write(to: home.appending(path: "config.json"))
         try Data(#"{"id":"\#(hostID)"}"#.utf8).write(to: home.appending(path: "host.json"))
         // Readable = Full Disk Access granted, so the Mac's real TCC state never reaches a test.
         try Data().write(to: home.appending(path: "fda-probe"))
@@ -73,13 +71,13 @@ actor FixtureDaemon {
     }
 
     /// The global config: the stub `claude`, no real `codex`/`gh`/network (as the Mac harness's `hostToolsOff`), remote
-    /// access on loopback only.
-    static func configJSON(claude: String, remotePort: UInt16) -> String {
+    /// access on loopback only, on a port the daemon picks (0).
+    static func configJSON(claude: String) -> String {
         """
         {"claude":{"binaryPath":"\(claude)"},\
         "codex":{"binaryPath":"/nonexistent/percolator-ui-test-codex"},\
         "linkPreviews":{"generic":false,"ghBinaryPath":"/nonexistent/percolator-ui-test-gh"},\
-        "remote":{"enabled":true,"bind":["127.0.0.1"],"port":\(remotePort)}}
+        "remote":{"enabled":true,"bind":["127.0.0.1"],"port":0}}
         """
     }
 
@@ -103,8 +101,11 @@ actor FixtureDaemon {
 
     // MARK: Lifecycle
 
-    /// Runs the daemon and waits until it accepts a connection and its remote listener is bound.
-    func start(timeout: Duration) async throws {
+    /// Runs the daemon and waits until it accepts a connection and its remote listener is bound; returns the bound port,
+    /// read from `remote.status`. The config names port 0: the daemon binds a port itself, so the harness never picks a
+    /// "free" one for it to bind later (#777).
+    @discardableResult
+    func start(timeout: Duration) async throws -> UInt16 {
         let process = Process()
         process.executableURL = binary
         process.environment = Self.environment(home: home)
@@ -124,7 +125,7 @@ actor FixtureDaemon {
             do {
                 let response = try await withClient { try await $0.request(.remoteStatus) }
                 guard case let .remoteStatus(status) = response else { throw FixtureError.unexpectedResponse("remote.status") }
-                if !status.listening.isEmpty { return }
+                if let port = Self.boundPort(in: status.listening) { return port }
                 if let failure = status.failure ?? status.bindFailures?.values.first { throw FixtureError.listenerFailed(failure) }
                 lastError = "remote listener not bound yet"
             } catch let error as FixtureError {
@@ -137,15 +138,21 @@ actor FixtureDaemon {
         }
     }
 
+    /// The port of the first `host:port` entry of `remote.status` `listening`.
+    static func boundPort(in listening: [String]) -> UInt16? {
+        guard let entry = listening.first, let colon = entry.lastIndex(of: ":") else { return nil }
+        return UInt16(entry[entry.index(after: colon)...])
+    }
+
     /// The spec's group projects (homes only, grouped first), then a committed git repo registered as a project, plus one
     /// worktree session per name after the first, then an invitation.
-    func seed(_ spec: FixtureSpec) async throws -> FixtureInfo {
+    func seed(_ spec: FixtureSpec, remotePort: UInt16) async throws -> FixtureInfo {
         var groupRepos: [URL] = []
         for name in spec.group?.projects ?? [] { groupRepos.append(try await makeRepo(name)) }
         let repo = try await makeRepo(spec.project)
         return try await withClient { client in
             if let group = spec.group { try await self.addGroup(client, name: group.name, repos: groupRepos) }
-            return try await self.populate(client, spec: spec, repo: repo)
+            return try await self.populate(client, spec: spec, repo: repo, remotePort: remotePort)
         }
     }
 
@@ -189,7 +196,7 @@ actor FixtureDaemon {
         }
     }
 
-    private func populate(_ client: DaemonClient, spec: FixtureSpec, repo: URL) async throws -> FixtureInfo {
+    private func populate(_ client: DaemonClient, spec: FixtureSpec, repo: URL, remotePort: UInt16) async throws -> FixtureInfo {
         guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
             throw FixtureError.unexpectedResponse("project.add")
         }

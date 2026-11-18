@@ -33,8 +33,10 @@ enum HarnessError: Error, CustomStringConvertible {
 /// Unix socket paths are limited to 103 bytes. The daemon is always started with an explicit `PERCOLATOR_HOME`, so a
 /// test can never touch `~/.percolator-dev`.
 ///
-/// With `remotePort`, the daemon's remote listener is on (loopback only, `<home>/config.json`), so the app can add it
-/// as a remote host (`remoteURL`) or a harness device (`requestPairing`) can pair with it.
+/// With `remote: .on`, the daemon's remote listener is on (loopback only, `<home>/config.json`), so the app can add it
+/// as a remote host (`remoteURL`) or a harness device (`requestPairing`) can pair with it. The config names port 0: the
+/// daemon binds a port itself and `remoteStatus()` reads it back (`remotePort`); the harness never picks a "free"
+/// port for the daemon to bind later (#777).
 ///
 /// `@unchecked Sendable`: a test drives it from one task at a time; teardown blocks capture it.
 final class TestDaemon: @unchecked Sendable {
@@ -49,8 +51,22 @@ final class TestDaemon: @unchecked Sendable {
 
     let home: URL
     var socket: URL { home.appending(path: "daemon.sock") }
-    /// The remote listener's loopback port (nil: remote access off).
-    let remotePort: UInt16?
+    /// How remote access starts.
+    enum RemoteAccess {
+        /// No `remote` config.
+        case none
+        /// On, bound to `127.0.0.1` on a port the daemon picks.
+        case on
+        /// Off, with no bind: Settings > Remote access can turn it on for This Mac only, again on a port the daemon picks
+        /// (read it from `remoteStatus().listening`).
+        case off
+    }
+
+    /// The remote listener's loopback port as the last `remoteStatus()` saw it bound (every `waitUntilListening` and
+    /// `waitForRemoteStatus` reads one); nil until then. A listener bound again on port 0 (remote access toggled, bind
+    /// changed) gets another port: read the status again before using this.
+    private(set) var remotePort: UInt16?
+    /// Where the listener answers; only after `waitUntilListening` (port 0 before: connects nowhere).
     var remoteURL: URL { URL(string: "ws://127.0.0.1:\(remotePort ?? 0)")! }
     /// The protocol the daemon speaks and reports instead of the real one (`PERCOLATOR_PROTOCOL_VERSION_OVERRIDE`, DEBUG
     /// daemons only), to stand in for an older or newer daemon than the app.
@@ -90,22 +106,18 @@ final class TestDaemon: @unchecked Sendable {
     /// `hostID` is written to `<home>/host.json` before the first start: two harness daemons on one Mac would otherwise
     /// derive the same `HostID` from the machine name (the app flags that as a host-id conflict).
     ///
-    /// `remoteOffPort` leaves remote access off but names the port (`config.json` has `remote.port` and no bind), so
-    /// the app's Settings > Devices toggle can turn it on, on This Mac only, at a port the harness knows is free.
-    ///
     /// `extraProviders` registers those ids as second providers (see the property).
     ///
     /// `autoName` leaves the daemon's session naming on (`NewSessionUITests`); off by default (`PERCOLATOR_AUTONAME=0`).
     ///
     /// `simulators` runs the daemon against `FakeSimulator`'s scripted `simctl` and worker (written into the home).
     init(
-        remotePort: UInt16? = nil, remoteOffPort: UInt16? = nil, hostID: String? = nil, protocolVersion: Int? = nil,
+        remote access: RemoteAccess = .none, hostID: String? = nil, protocolVersion: Int? = nil,
         autoName: Bool = false, extraProviders: [String] = [], systemStatus: Bool = false,
         gitStatus: Bool = false, fullDiskAccess: Bool = true, simulators: Bool = false
     ) throws {
         guard let path = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"],
               FileManager.default.isExecutableFile(atPath: path) else { throw HarnessError.missingDaemonBinary }
-        self.remotePort = remotePort
         self.protocolVersion = protocolVersion
         self.autoName = autoName
         self.systemStatus = systemStatus
@@ -144,11 +156,10 @@ final class TestDaemon: @unchecked Sendable {
         try "#!/bin/sh\n[ \"$1\" = auth ] && echo '\(signedIn)'\nexit 0\n".write(to: stub, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
         let claude = #""claude":{"binaryPath":"\#(stub.path)"}"#
-        var remote = ""
-        if let remotePort {
-            remote = #","remote":{"enabled":true,"bind":["127.0.0.1"],"port":\#(remotePort)}"#
-        } else if let remoteOffPort {
-            remote = #","remote":{"enabled":false,"port":\#(remoteOffPort)}"#
+        let remote = switch access {
+        case .none: ""
+        case .on: #","remote":{"enabled":true,"bind":["127.0.0.1"],"port":0}"#
+        case .off: #","remote":{"enabled":false,"port":0}"#
         }
         try "{\(claude)\(Self.hostToolsOff)\(remote)}".write(to: home.appending(path: "config.json"), atomically: true, encoding: .utf8)
         if let hostID {
@@ -179,26 +190,6 @@ final class TestDaemon: @unchecked Sendable {
     /// The `linkPreviews` fragment (no leading comma): generic pages off, `ghBinaryPath` = `gh`.
     static func linkPreviewsConfig(gh: String) -> String {
         #""linkPreviews":{"generic":false,"ghBinaryPath":"\#(gh)"}"#
-    }
-
-    /// A loopback port nothing listens on right now (bound to port 0, read back, closed).
-    static func freeLoopbackPort() -> UInt16 {
-        let descriptor = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        precondition(descriptor >= 0, "socket() failed")
-        defer { Darwin.close(descriptor) }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = 0
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let bound = withUnsafeMutablePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
-                Darwin.bind(descriptor, address, length) == 0 && getsockname(descriptor, address, &length) == 0
-            }
-        }
-        precondition(bound, "bind() to a loopback port failed")
-        return UInt16(bigEndian: address.sin_port)
     }
 
     /// The fake simctl's stored `key` for `udid` (`<home>/fake-sim/<udid>.<key>`, trimmed); nil while never written.
@@ -262,6 +253,7 @@ final class TestDaemon: @unchecked Sendable {
     /// Starts the daemon (again, after `kill`) and waits until it accepts a connection.
     func start() async throws {
         if let process, process.isRunning { throw HarnessError.alreadyStarted }
+        try pinRemotePort()
         try? logHandle?.close()
         let process = Process()
         process.executableURL = binary
@@ -392,14 +384,16 @@ final class TestDaemon: @unchecked Sendable {
 
     // MARK: Remote access
 
-    /// The listener's status, asked over the local socket.
+    /// The listener's status, asked over the local socket. Records the port it is bound on (`remotePort`).
     func remoteStatus() async throws -> RemoteStatus {
-        try await withConnection { client, _ in
+        let status = try await withConnection { client, _ in
             guard case let .remoteStatus(status) = try await client.request(.remoteStatus) else {
                 throw ClientError.unexpectedResponse
             }
             return status
         }
+        if let port = Self.boundPort(in: status.listening) { remotePort = port }
+        return status
     }
 
     /// Waits until `condition` holds for the listener's status, and returns that status.
@@ -413,11 +407,37 @@ final class TestDaemon: @unchecked Sendable {
         }
     }
 
-    /// Waits until the remote listener is bound (it binds after the local socket, and retries after a restart).
+    /// Waits until the remote listener is bound (it binds after the local socket, and retries after a restart);
+    /// `remotePort` is then the port it bound.
     func waitUntilListening(timeout: Duration = .seconds(20)) async throws {
-        _ = try await poll("the remote listener on port \(remotePort ?? 0)", timeout: timeout) {
-            try await self.remoteStatus().listening.isEmpty ? nil : true
+        _ = try await poll("the remote listener", timeout: timeout) {
+            Self.boundPort(in: try await self.remoteStatus().listening)
         }
+    }
+
+    /// The port of the first `host:port` entry of `remote.status` `listening`.
+    static func boundPort(in listening: [String]) -> UInt16? {
+        guard let entry = listening.first, let colon = entry.lastIndex(of: ":") else { return nil }
+        return UInt16(entry[entry.index(after: colon)...])
+    }
+
+    /// A loopback port that refuses connections and that nothing in a test run can come to hold: below the ephemeral
+    /// range (no `bind(0)` is ever given it) and binding it by number on `127.0.0.1` needs root. For "nothing listens
+    /// there" URLs: never a port something just released, which a parallel `bind(0)` may own by then (#777).
+    static let refusingPort: UInt16 = 1
+
+    /// Before a restart: writes the port the listener bound last time into `config.json` (`remote.port`), so the daemon
+    /// comes back where the app (or a device) already knows it, as a real daemon restarts on its configured port. The
+    /// one place a port is bound again after its holder released it (`scripts/AGENTS.md` Ports): the daemon retries
+    /// the bind with backoff. Nothing to do on a first start, or when a suite replaced the config without `remote`.
+    private func pinRemotePort() throws {
+        guard let remotePort else { return }
+        let file = home.appending(path: "config.json")
+        guard var config = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any],
+              var remote = config["remote"] as? [String: Any] else { return }
+        remote["port"] = Int(remotePort)
+        config["remote"] = remote
+        try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]).write(to: file, options: .atomic)
     }
 
     /// Approves the next device that asks to pair (as the person on this Mac would), returning its request.

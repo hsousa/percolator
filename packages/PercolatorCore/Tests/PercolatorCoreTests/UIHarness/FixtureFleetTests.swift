@@ -14,8 +14,8 @@ import Testing
         try #require(BundledExecutable.locate("percolatord"), "percolatord isn't built next to the test bundle")
     }
 
-    static func fleet(root: URL, freePort: @escaping @Sendable () -> UInt16 = FixtureFleet.freeLoopbackPort) throws -> FixtureFleet {
-        FixtureFleet(binary: try daemon(), homeRoot: root, startupTimeout: TestTiming.beyondTheTimeLimit, freePort: freePort)
+    static func fleet(root: URL) throws -> FixtureFleet {
+        FixtureFleet(binary: try daemon(), homeRoot: root, startupTimeout: TestTiming.beyondTheTimeLimit)
     }
 
     static func homes(in root: URL) -> [String] {
@@ -30,6 +30,8 @@ import Testing
         #expect(info.project == "app")
         #expect(info.sessions.map(\.name) == ["app", "feature"])
         #expect(info.sessions.allSatisfy { $0.id.hasPrefix("\(info.hostID):") })
+        // The daemon picked its port (config port 0); the fixture reports the one it bound, which the link names too.
+        #expect(info.remotePort != 0)
         let link = try PairingLink.parse(info.link)
         #expect(link.urls == ["ws://127.0.0.1:\(info.remotePort)"])
 
@@ -89,7 +91,6 @@ import Testing
     @Test func stopEndsTheDaemonProcess() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        // Through the fleet: its port-race retry keeps a parallel run's port grab from failing the test.
         let fleet = try Self.fleet(root: temp.url)
         let info = try await fleet.start(FixtureSpec())
         let daemon = try #require(await fleet.daemon(info.id))
@@ -101,28 +102,13 @@ import Testing
         await daemon.stop()
     }
 
-    @Test func aTakenPortIsRetriedWithAnother() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let held = try HeldPort()
-        defer { held.close() }
-        let ports = PortScript([held.port])
-        let fleet = try Self.fleet(root: temp.url) { ports.next() }
-        let info = try await fleet.start(FixtureSpec())
-        #expect(info.remotePort != held.port)
-        #expect(Self.homes(in: temp.url) == ["pci-\(info.id)"])
-        await fleet.stopAll()
-    }
-
-    @Test func aPortTakenEveryTimeFailsAndLeavesNothing() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let held = try HeldPort()
-        defer { held.close() }
-        let fleet = try Self.fleet(root: temp.url) { held.port }
-        await #expect(throws: FixtureError.self) { try await fleet.start(FixtureSpec()) }
-        #expect(Self.homes(in: temp.url).isEmpty)
-        #expect(await fleet.ids.isEmpty)
+    /// `remote.status` `listening` entries are `host:port`; the harness reads the bound port from the first.
+    @Test func theBoundPortIsReadFromTheFirstListeningEntry() {
+        #expect(FixtureDaemon.boundPort(in: ["127.0.0.1:50123", "10.0.0.1:7777"]) == 50123)
+        #expect(FixtureDaemon.boundPort(in: ["[::1]:50124"]) == 50124)
+        #expect(FixtureDaemon.boundPort(in: []) == nil)
+        #expect(FixtureDaemon.boundPort(in: ["127.0.0.1"]) == nil)
+        #expect(FixtureDaemon.boundPort(in: ["127.0.0.1:70000"]) == nil)
     }
 
     @Test func aDaemonThatExitsAtStartupFailsAndLeavesNothing() async throws {
@@ -193,7 +179,7 @@ import Testing
         defer { temp.remove() }
         let binary = temp.url.appending(path: "hangs")
         try FakeExecutable.install("#!/bin/sh\ntrap '' TERM\nwhile :; do sleep 1; done\n", at: binary)
-        let daemon = try FixtureDaemon(binary: binary, homeRoot: temp.url, remotePort: FixtureFleet.freeLoopbackPort())
+        let daemon = try FixtureDaemon(binary: binary, homeRoot: temp.url)
         do {
             try await daemon.start(timeout: .milliseconds(300))
             Issue.record("start succeeded")
@@ -218,11 +204,12 @@ import Testing
         defer { temp.remove() }
         let home = temp.url.appending(path: "h")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        try FixtureDaemon.writeFiles(into: home, hostID: "ui-x", remotePort: 4321)
+        try FixtureDaemon.writeFiles(into: home, hostID: "ui-x")
         let config = try JSONValue.decode(try Data(contentsOf: home.appending(path: "config.json")))
         #expect(config["remote"]?["enabled"] == .bool(true))
         #expect(config["remote"]?["bind"] == .array([.string("127.0.0.1")]))
-        #expect(config["remote"]?["port"] == .number(4321))
+        // Port 0: the daemon binds a port itself (never one the harness found "free" earlier).
+        #expect(config["remote"]?["port"] == .number(0))
         #expect(config["claude"]?["binaryPath"] == .string(home.appending(path: "claude-stub").path))
         #expect(config["codex"]?["binaryPath"]?.stringValue?.hasPrefix("/nonexistent/") == true)
         #expect(config["linkPreviews"]?["generic"] == .bool(false))
@@ -250,44 +237,5 @@ import Testing
         let summary = connection.summary
         await hosts.stopAll()
         return summary
-    }
-}
-
-/// A loopback port held by a listening socket until `close()`.
-private final class HeldPort: Sendable {
-    let port: UInt16
-    private let descriptor: Int32
-
-    init() throws {
-        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let ok = withUnsafeMutablePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(descriptor, $0, length) == 0 && listen(descriptor, 1) == 0 && getsockname(descriptor, $0, &length) == 0
-            }
-        }
-        guard ok else {
-            Darwin.close(descriptor)
-            throw POSIXError(.EADDRINUSE)
-        }
-        self.descriptor = descriptor
-        port = UInt16(bigEndian: address.sin_port)
-    }
-
-    func close() { Darwin.close(descriptor) }
-}
-
-/// Hands out the scripted ports, then free ones.
-private final class PortScript: Sendable {
-    private let ports: Locked<[UInt16]>
-
-    init(_ ports: [UInt16]) { self.ports = Locked(ports) }
-
-    func next() -> UInt16 {
-        ports.withLock { $0.isEmpty ? nil : $0.removeFirst() } ?? FixtureFleet.freeLoopbackPort()
     }
 }

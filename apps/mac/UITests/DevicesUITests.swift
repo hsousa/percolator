@@ -10,7 +10,7 @@ final class DevicesUITests: PercolatorUITestCase {
     private static let deviceName = "Test iPad"
 
     override func makeDaemon() throws -> TestDaemon {
-        try TestDaemon(remotePort: TestDaemon.freeLoopbackPort())
+        try TestDaemon(remote: .on)
     }
 
     override func setUp() async throws {

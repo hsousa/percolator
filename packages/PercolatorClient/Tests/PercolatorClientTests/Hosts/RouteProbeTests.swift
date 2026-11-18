@@ -117,10 +117,9 @@ import Testing
 
     @Test func aRealListenerAnswersAndAClosedPortDoesNot() async throws {
         let holder = try await LocalPortHolder()
+        defer { holder.release() }
         let probe = RouteProbe(timeout: .seconds(10))
         #expect(await probe.reachable(try #require(URL(string: "ws://127.0.0.1:\(holder.port)"))))
-        let port = holder.port
-        await holder.close()
-        #expect(await !probe.reachable(try #require(URL(string: "ws://127.0.0.1:\(port)"))))
+        #expect(await !probe.reachable(try #require(URL(string: "ws://127.0.0.1:\(LocalPortHolder.refusingPort)"))))
     }
 }

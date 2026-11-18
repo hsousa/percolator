@@ -44,10 +44,10 @@ class PercolatorUITestCase: XCTestCase {
         try await daemon.start()
     }
 
-    /// A second daemon, standing in for another Mac: remote access on (a free loopback port) and its own host id, so
+    /// A second daemon, standing in for another Mac: remote access on (a loopback port it picks) and its own host id, so
     /// the app (launched against `daemon`) can add it as a remote host at `remoteURL`. Stopped and removed at teardown.
     func startRemoteDaemon(hostID: String = "uitest-remote") async throws -> TestDaemon {
-        let remote = try TestDaemon(remotePort: TestDaemon.freeLoopbackPort(), hostID: hostID)
+        let remote = try TestDaemon(remote: .on, hostID: hostID)
         addTeardownBlock { remote.stop() }
         try await remote.start()
         try await remote.waitUntilListening()

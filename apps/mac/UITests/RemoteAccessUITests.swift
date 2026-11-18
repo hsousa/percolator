@@ -3,14 +3,14 @@ import PercolatorProtocol
 import XCTest
 
 /// Settings > Remote access and Pair a device, against the app's own daemon: remote starts off (`config.json`
-/// names a free loopback port and nothing else, `TestDaemon(remoteOffPort:)`), the toggle turns it on for This Mac only
-/// (the daemon binds `127.0.0.1` at that port), and the sheet's invitation is redeemed by a harness `RemoteDevice`
+/// names port 0 and no bind, `TestDaemon(remote: .off)`), the toggle turns it on for This Mac only
+/// (the daemon binds `127.0.0.1` on a port it picks), and the sheet's invitation is redeemed by a harness `RemoteDevice`
 /// through the real WebSocket + Noise path. Every change is read back from the daemon, not only from the UI.
 final class RemoteAccessUITests: PercolatorUITestCase {
     nonisolated private static let deviceName = "Test iPhone"
 
     override func makeDaemon() throws -> TestDaemon {
-        try TestDaemon(remoteOffPort: TestDaemon.freeLoopbackPort())
+        try TestDaemon(remote: .off)
     }
 
     override func setUp() async throws {

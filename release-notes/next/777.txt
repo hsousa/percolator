@@ -1,0 +1,1 @@
+INTERNAL: No test depends on a port staying free after its holder released it: spawned harness daemons and fixture servers bind port 0 and report the port they got, the taken-port retry tests use a fake whose binds throw, and "nothing listens there" is loopback port 1 instead of a just-closed port. (#777)

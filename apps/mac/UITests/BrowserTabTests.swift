@@ -48,34 +48,53 @@ final class BrowserTabTests: PercolatorUITestCase {
     /// picking it loads it in the tab; once its process is gone the popover says no servers run.
     ///
     /// `FixtureHTTPServer` lives in this test process, which no session owns: the server runs under the terminal's
-    /// scripted shell instead, a `/usr/bin/nc` loop answering one fixed page (python may be absent on the VM).
+    /// scripted shell instead, a `/usr/bin/perl` one-liner answering one fixed page (python may be absent on the VM). It
+    /// binds port 0 and writes the port it got to a file the test reads: `nc -l` needs a number picked beforehand, and a
+    /// "free" port found first is anyone's by the time the server binds it (#777).
     func testADevServerInASessionTerminalIsListedAndOpens() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "work"])
-        let port = TestDaemon.freeLoopbackPort()
         let body = "<!doctype html><html><head><title>Dev Server Fixture</title></head><body>dev</body></html>"
         let head = "HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\nContent-Length: \(body.utf8.count)\\r\\nConnection: close\\r\\n\\r\\n"
-        // Once the sentinel exists the `nc` loop (a background job) is stopped and its `nc` killed, wherever it is blocked;
-        // the terminal's shell stays.
+        // Once the sentinel exists the server (a background job) is killed; the terminal's shell stays. A connection that
+        // sends nothing for 2 s (a browser's idle preconnect) is closed unanswered, so it never holds up the real request.
         let sentinel = daemon.home.appending(path: "stop-dev-server")
+        let portFile = daemon.home.appending(path: "dev-server-port")
         try daemon.scriptTerminalShell("""
         stty -echo
         print -r -- READY
         response=$'\(head)\(body)'
-        ( while [[ ! -e '\(sentinel.path)' ]]; do
-          print -rn -- "$response" | /usr/bin/nc -l 127.0.0.1 \(port) > /dev/null || sleep 0.2
-        done ) &
-        loop=$!
+        /usr/bin/perl -MIO::Socket::INET -e '
+          my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 0, Listen => 5) or die "listen: $!";
+          open(my $out, ">", "$ARGV[0].tmp") or die "port file: $!";
+          print $out $server->sockport;
+          close($out);
+          rename("$ARGV[0].tmp", $ARGV[0]) or die "port file: $!";
+          $SIG{PIPE} = "IGNORE";
+          while (my $client = $server->accept) {
+            my $bits = ""; vec($bits, fileno($client), 1) = 1;
+            my $request = "";
+            sysread($client, $request, 65536) if select($bits, undef, undef, 2);
+            print $client $ARGV[1] if length($request);
+            close($client);
+          }
+        ' '\(portFile.path)' "$response" &
+        server=$!
         while [[ ! -e '\(sentinel.path)' ]]; do sleep 0.2; done
-        while kill -0 $loop 2> /dev/null; do /usr/bin/pkill -P $loop; sleep 0.2; done
+        kill $server
+        wait $server 2> /dev/null
         while true; do sleep 1; done
         """)
         let (client, _) = try await daemon.connect()
-        // Teardown blocks run last-added first: the terminal (its shell and `nc` loop) closes before the client, also
+        // Teardown blocks run last-added first: the terminal (its shell and server) closes before the client, also
         // when an assertion ends the test early. Closing an already closed terminal is ignored.
         addTeardownBlock { await client.close() }
         let work = try XCTUnwrap(seed.sessions.first { $0.name == "work" })
         let terminal = try await client.openTerminal(session: work.id, cols: 80, rows: 24)
         addTeardownBlock { try? await client.closeTerminal(terminal.id) }
+        // Written whole (renamed into place) once the server listens.
+        let port = try await daemon.poll("the dev server's port file", timeout: .seconds(20)) {
+            (try? String(contentsOf: portFile, encoding: .utf8)).flatMap { UInt16($0) }
+        }
 
         launchApp()
         XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))

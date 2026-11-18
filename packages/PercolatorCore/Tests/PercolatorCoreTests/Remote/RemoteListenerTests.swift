@@ -126,21 +126,31 @@ import Testing
 
     @Test func portAlreadyTakenIsReportedAndRetriedUntilItFrees() async throws {
         let f = try await RemoteFixture()
-        let blocker = WebSocketListener(host: "127.0.0.1", port: 0)
-        let taken = try await blocker.start()
-        let made = MadeListeners()
-        let listener = listener(f, port: taken, made: made)
+        // "Taken" = every bind of the configured port throws until the test frees it. Never a real port another
+        // listener released: a parallel `bind(0)` may own that one before the retry (#777). The one real taken port:
+        // `RemoteDaemonTests.bindFailureIsReportedAndTheLocalSocketStillServes`.
+        let taken = Mutex(true)
+        let made = MadeListeners.onLoopback { _, _ in taken.withLock { $0 } ? .unbindable : .real }
+        let listener = listener(f, port: 4242, made: made)
         await listener.start()
         let failure = try #require(await listener.status.failure)
-        #expect(failure.contains("127.0.0.1:\(taken)"))
+        #expect(failure.contains("127.0.0.1:4242"))
         #expect(await listener.status.listening.isEmpty)
         #expect(await listener.boundPorts.isEmpty)
         // Retried with backoff while it stays taken.
         #expect(await pollUntil { made.count >= 3 })
-        blocker.stop()
-        // Recovery: bound on the same port, failure cleared.
-        #expect(await pollUntil { await listener.boundPorts == [taken] })
-        #expect(await listener.status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(taken)"], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText))
+        taken.withLock { $0 = false }
+        // Recovery: bound on the same configured port, failure cleared.
+        // On the published status: the bound port is set before the service has the new snapshot.
+        #expect(await pollUntil {
+            let status = await listener.status
+            return status.failure == nil && !status.listening.isEmpty
+        })
+        let bound = try #require(made.all.last)
+        #expect(bound.configuredPort == 4242)
+        let port = try #require(bound.boundPort)
+        #expect(await listener.boundPorts == [port])
+        #expect(await listener.status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(port)"], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText))
         await listener.stop()
         await f.finish()
     }
@@ -202,11 +212,9 @@ import Testing
 
     @Test func stopEndsRetries() async throws {
         let f = try await RemoteFixture()
-        let blocker = WebSocketListener(host: "127.0.0.1", port: 0)
-        let taken = try await blocker.start()
-        defer { blocker.stop() }
-        let made = MadeListeners()
-        let listener = listener(f, port: taken, made: made, backoff: [.milliseconds(10)])
+        // Never binds: every attempt throws, as on a port that stays taken.
+        let made = MadeListeners { _, _ in .unbindable }
+        let listener = listener(f, made: made, backoff: [.milliseconds(10)])
         await listener.start()
         #expect(await pollUntil { made.count >= 2 })
         await listener.stop()

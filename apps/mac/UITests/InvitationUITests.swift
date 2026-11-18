@@ -270,7 +270,7 @@ final class InvitationUITests: PercolatorUITestCase {
 
     func testUnreachableLinkKeepsTheSheetWithTryAgain() async throws {
         let invitation = try await remote.createInvitation()
-        let text = try link(invitation, urls: ["ws://127.0.0.1:\(TestDaemon.freeLoopbackPort())"])
+        let text = try link(invitation, urls: ["ws://127.0.0.1:\(TestDaemon.refusingPort)"])
 
         launchShowingThisMac()
         openAddHostFromMenu()

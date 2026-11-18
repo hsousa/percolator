@@ -94,7 +94,7 @@ import SwiftUI
         #expect(input.isEmpty)
 
         renderer.feed(queries)
-        for _ in 0 ..< 50 where input.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitFor { input.count >= 3 }
         let answers = input.joined()
         #expect(answers.contains("\u{1B}[?65;"))
         #expect(answers.contains("SwiftTerm"))
@@ -124,7 +124,7 @@ import SwiftUI
         renderer.sendAsTerminal(Array("click".utf8))
         await SendFromThread(renderer).send("answer")
         renderer.replaying.value.withLock { $0 = false }
-        for _ in 0 ..< 50 where input.isEmpty { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
+        _ = await waitFor { !input.isEmpty }
         #expect(input == ["click"])
     }
 

@@ -166,7 +166,7 @@ import Testing
         model.open()
         #expect(await F.eventually { model.timeline?.phase == .unavailable("no timeline") })
         // The refresh's first pass may have loaded once (and slept) before the follow failed; then it stops.
-        if await F.eventually(timeout: .milliseconds(200), { clock.sleeperCount == 1 }) {
+        if await !staysFalse(for: .milliseconds(200), { clock.sleeperCount == 1 }) {
             clock.advance(by: SlotJobWindowModel.childrenInterval)
         }
         await model.refresh?.value

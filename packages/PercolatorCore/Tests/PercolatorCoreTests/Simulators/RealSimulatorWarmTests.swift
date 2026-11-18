@@ -47,11 +47,8 @@ struct RealSimulatorWarmTests {
             await service.warmGraceTask(udid: udid)?.value
             #expect(!(await service.isWarm(udid: udid)))
             #expect(await service.workerStatus(udid: udid) == nil)
-            var left = Self.workerCount(udid)
-            for _ in 0..<20 where left > 0 {
-                try await Task.sleep(for: .milliseconds(250))
-                left = Self.workerCount(udid)
-            }
+            _ = await waitFor(every: .milliseconds(250)) { Self.workerCount(udid) == 0 }
+            let left = Self.workerCount(udid)
             #expect(left == 0, "worker processes left after grace expiry: \(left)")
             await service.shutdownAll()
         }

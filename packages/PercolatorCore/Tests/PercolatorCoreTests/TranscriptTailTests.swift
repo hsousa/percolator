@@ -366,7 +366,7 @@ import PercolatorProtocol
         #expect(await f.agents.conversation(of: agent).items.count == 2)
         let url = f.transcriptURL(for: ConversationBoundsTests.conversationID)
         try Self.append(Self.turn(1), to: url)
-        for _ in 0 ..< 500 where await f.agents.conversation(of: agent).items.count < 4 { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitFor { await f.agents.conversation(of: agent).items.count >= 4 }
         #expect(await f.agents.conversation(of: agent).items.count == 4)
 
         await f.agents.stopMirroring(agent)
@@ -486,7 +486,7 @@ private actor EnvironmentGate {
         async let second: Void = f.agents.startMirroring(agent, in: session, project: project)
         _ = await (first, second)
         try Self.append(Self.turn(1), to: url)
-        for _ in 0 ..< 500 where await f.agents.conversation(of: agent).items.count < 4 { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitFor { await f.agents.conversation(of: agent).items.count >= 4 }
         try await Task.sleep(for: .milliseconds(100)) // a second tail would publish the turn again within five intervals
         #expect(await f.agents.conversation(of: agent).items.count == 4)
 

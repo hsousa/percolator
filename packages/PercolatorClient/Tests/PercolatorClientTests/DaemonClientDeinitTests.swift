@@ -4,14 +4,6 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 @Suite(.timeLimit(.minutes(1))) struct DaemonClientDeinitTests {
-    private static func waitForCancel(_ transport: LoopbackTransport, atLeast count: Int = 1) async -> Bool {
-        for _ in 0..<500 {
-            if transport.cancelCount >= count { return true }
-            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-        }
-        return false
-    }
-
     /// True when `stream` ends within `seconds`; false when it is still open (the client was never deinitialized).
     private static func ends<Element: Sendable>(_ stream: AsyncStream<Element>, within seconds: Int = 5) async -> Bool {
         await withTaskGroup(of: Bool.self) { group in
@@ -52,7 +44,7 @@ import PercolatorProtocol
         let events = client!.events
         #expect(near.cancelCount == 0)
         client = nil
-        #expect(await Self.waitForCancel(near), "the dropped client left its transport open")
+        #expect(await waitFor { near.cancelCount >= 1 }, "the dropped client left its transport open")
         // The peer sees EOF and the events stream ends.
         var farIterator = far.frames.makeAsyncIterator()
         let farFrame = try? await farIterator.next()
@@ -79,15 +71,7 @@ import PercolatorProtocol
         client = nil
         // The client held the last reference to its transport: the transport goes only once the client's deinit
         // (cancelling and finishing everything a second time) has run to the end.
-        var released = false
-        for _ in 0..<500 {
-            if weakNear == nil {
-                released = true
-                break
-            }
-            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-        }
-        #expect(released, "the closed client was never deinitialized")
+        #expect(await waitFor { weakNear == nil }, "the closed client was never deinitialized")
         var iterator = events.makeAsyncIterator()
         #expect(await iterator.next() == nil)
     }

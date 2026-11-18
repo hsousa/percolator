@@ -91,20 +91,11 @@ import PercolatorClient
         guard case .diffSummary = try await client.request(.diffSubscribe(target)) else { Issue.record("expected diffSummary"); return }
         #expect(await rig.daemon.diffs.watchCount() == 1)
         #expect(try await client.request(.diffUnsubscribe(target)) == .accepted)
-        #expect(await eventually { await rig.daemon.diffs.watchCount() == 0 })
+        #expect(await waitFor { await rig.daemon.diffs.watchCount() == 0 })
 
         guard case .diffSummary = try await client.request(.diffSubscribe(target)) else { Issue.record("expected diffSummary"); return }
         #expect(await rig.daemon.diffs.watchCount() == 1)
         await client.close()
-        #expect(await eventually { await rig.daemon.diffs.watchCount() == 0 })
+        #expect(await waitFor { await rig.daemon.diffs.watchCount() == 0 })
     }
-}
-
-private func eventually(timeout: Duration = .seconds(60), _ condition: @Sendable () async -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-        if await condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-    }
-    return await condition()
 }

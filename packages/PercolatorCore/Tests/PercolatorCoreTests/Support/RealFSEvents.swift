@@ -50,34 +50,45 @@ enum FSEventsWait {
     enum Outcome: Equatable {
         /// The watcher under test reported the change.
         case reported
-        /// fseventsd delivered the path (the raw stream saw it) and the watcher still said nothing for `grace`: a bug.
+        /// fseventsd delivered the path (the raw stream saw it) and the watcher still said nothing (for `grace`, or until
+        /// the test's time limit): a bug.
         case missed
         /// fseventsd delivered nothing for the path within `limit`: the run can't judge the watcher.
         case undelivered
     }
 
-    /// Calls `write(attempt)` until `reported` holds. Before the raw stream's first sighting it writes every `steady`
-    /// (a dropped write costs little) for at most `limit`; from the sighting on the watcher has `grace`, and the gap
-    /// doubles from 1 s to 8 s: events now arrive, and each one restarts a debounced watcher's window.
+    /// Calls `write(attempt)` until `reported` holds (re-checked every 10 ms, `waitFor`). Before the raw stream's first
+    /// sighting it writes every `steady` (a dropped write costs little) for at most `limit`: that deadline only ever ends
+    /// the check as `undelivered` (no judgement), never as a failure. From the sighting on the watcher has `grace` (nil:
+    /// until the test's time limit, so a loaded machine can't turn a late report into a miss), and the gap doubles from
+    /// 1 s to 8 s: events now arrive, and each one restarts a debounced watcher's window.
     static func outcome(
-        limit: Duration = .seconds(90), grace: Duration = .seconds(30), steady: Duration = .milliseconds(500),
-        poll: Duration = .milliseconds(100), sightings: () -> Int, write: (Int) throws -> Void, until reported: () -> Bool
+        limit: Duration = .seconds(90), grace: Duration? = nil, steady: Duration = .milliseconds(500),
+        sightings: () -> Int, write: (Int) throws -> Void, until reported: () -> Bool
     ) async throws -> Outcome {
         let clock = ContinuousClock()
         let began = clock.now, baseline = sightings()
         var seenAt: ContinuousClock.Instant?
         var attempt = 0, gap = steady, nextWrite = began
-        while true {
-            if reported() { return .reported }
+        var outcome: Outcome?
+        _ = try await waitFor {
+            if reported() {
+                outcome = .reported
+                return true
+            }
             let now = clock.now
             if let seenAt {
-                if now - seenAt >= grace { return .missed }
+                if let grace, now - seenAt >= grace {
+                    outcome = .missed
+                    return true
+                }
             } else if sightings() > baseline {
                 seenAt = now
                 gap = .seconds(1)
                 nextWrite = now + gap
             } else if now - began >= limit {
-                return .undelivered
+                outcome = .undelivered
+                return true
             }
             if now >= nextWrite {
                 try write(attempt)
@@ -85,25 +96,27 @@ enum FSEventsWait {
                 if seenAt != nil { gap = min(gap * 2, .seconds(8)) }
                 nextWrite = clock.now + gap
             }
-            try await Task.sleep(for: poll)
+            return false
         }
+        // Cut off by the time limit: a miss once fseventsd delivered the path, else still nothing to judge.
+        return outcome ?? (seenAt != nil ? .missed : .undelivered)
     }
 
     /// True when the watcher reported `url` changing. False ends the test: either an issue was recorded (`missed`), or a
     /// known intermittent one (`undelivered`: nothing to judge, the run stays green).
     static func reports(
-        _ url: URL, witness: RawFSEvents, limit: Duration = .seconds(90), grace: Duration = .seconds(30),
+        _ url: URL, witness: RawFSEvents, limit: Duration = .seconds(90),
         write: (Int) throws -> Void, until reported: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
     ) async throws -> Bool {
         let outcome = try await outcome(
-            limit: limit, grace: grace, sightings: { witness.sightings(of: url) }, write: write, until: reported
+            limit: limit, sightings: { witness.sightings(of: url) }, write: write, until: reported
         )
         switch outcome {
         case .reported:
             return true
         case .missed:
             Issue.record(
-                "fseventsd delivered \(url.lastPathComponent) but the watcher reported nothing for \(grace); \(witness.summary)",
+                "fseventsd delivered \(url.lastPathComponent) but the watcher reported nothing; \(witness.summary)",
                 sourceLocation: sourceLocation
             )
             return false
@@ -147,22 +160,21 @@ final class WatchCounter: Sendable {
         for _ in 0 ..< attempts {
             let baseline = try await settled()
             try write()
-            try await Task.sleep(for: window)
-            if count == baseline { return true }
+            if await staysFalse(for: window, { self.count != baseline }) { return true }
         }
         return false
     }
 
-    /// The count once no change has arrived for `quiet` (late events for earlier writes), waiting at most `limit`.
-    func settled(quiet: Duration = .seconds(2), limit: Duration = .seconds(30)) async throws -> Int {
-        let deadline = ContinuousClock.now + limit
+    /// The count once no change has arrived for `quiet` (late events for earlier writes). No deadline of its own
+    /// (`waitFor`): the test's time limit bounds a stream that never goes quiet.
+    func settled(quiet: Duration = .seconds(2)) async throws -> Int {
         var last = count
-        repeat {
+        _ = try await waitFor {
             try await Task.sleep(for: quiet)
-            let now = count
-            if now == last { return now }
-            last = now
-        } while ContinuousClock.now < deadline
+            let current = count
+            defer { last = current }
+            return current == last
+        }
         return last
     }
 }

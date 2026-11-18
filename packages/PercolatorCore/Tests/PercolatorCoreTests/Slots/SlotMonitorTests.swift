@@ -109,14 +109,11 @@ final class SlotCounter: Sendable {
     var value: Int { count.withLock { $0 } }
 }
 
-/// Waits (async, bounded) until `process` has exited and been reaped; false on timeout. Tests never call
-/// `waitUntilExit()`: it blocks a cooperative thread (the in-process daemon shares the pool) and ignores time limits.
-func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while process.isRunning, ContinuousClock.now < deadline {
-        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-    }
-    return !process.isRunning
+/// Waits (async, bounded by the test's time limit) until `process` has exited and been reaped; false once the limit
+/// cancels the wait. Tests never call `waitUntilExit()`: it blocks a cooperative thread (the in-process daemon shares
+/// the pool) and ignores time limits.
+func slotExited(_ process: Process) async -> Bool {
+    await waitFor { !process.isRunning }
 }
 
 @Suite(.serialized, .timeLimit(.minutes(1))) struct SlotMonitorTests {

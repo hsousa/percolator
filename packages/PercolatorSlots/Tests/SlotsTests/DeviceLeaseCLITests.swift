@@ -58,7 +58,7 @@ struct DeviceLeaseCLITests {
         let waiter = try box.launch(["run", "--"] + box.deviceRun("A", box.marker("w")))
         #expect(await eventually { waiter.stderr.contains("waiting for device A") })
         holder.signal(SIGKILL)
-        #expect(await waiter.wait(seconds: 10) == 0)
+        #expect(await waiter.wait() == 0)
         #expect(box.orderLines() == ["h-start", "w"])
     }
 
@@ -151,8 +151,8 @@ struct DeviceLeaseCLITests {
         let a = try box.launch(["run", "--"] + box.deviceRun("X", box.marker("a")), env: ["XCSLOT_MAX_WAIT": "30"])
         #expect(await eventually { a.stderr.contains("waiting for xcode") })
         box.go("b")
-        #expect(await b.wait(seconds: 20) == 0, "B: \(b.stderr)")
-        #expect(await a.wait(seconds: 20) == 0, "A: \(a.stderr)")
+        #expect(await b.wait() == 0, "B: \(b.stderr)")
+        #expect(await a.wait() == 0, "A: \(a.stderr)")
         #expect(a.stderr.contains("xcslot: yielding device X to a run that holds a slot; waiting again"))
         #expect(box.orderLines() == ["b", "a"])
         // A's yielded ticket's timeline ends with `yielded` (no exit); its re-enqueued ticket gets its own, run to exit.

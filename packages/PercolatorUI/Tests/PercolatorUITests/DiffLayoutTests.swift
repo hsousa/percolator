@@ -51,11 +51,15 @@ import Testing
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
-        for _ in 0 ..< 100 where session.files[Self.file.path] == nil {
+        // Settled: the file loaded, list and diff laid out, and the long line widened the diff's rows past its visible width.
+        _ = await waitFor {
             host.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(20))
+            let views = scrollViews(in: host).sorted { $0.convert($0.bounds, to: host).minX < $1.convert($1.bounds, to: host).minX }
+            guard session.files[Self.file.path] != nil, views.count == 2, let detail = views.last, let document = detail.documentView else {
+                return false
+            }
+            return document.frame.width > detail.bounds.width
         }
-        for _ in 0 ..< 10 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20)) }
         #expect(session.files[Self.file.path] != nil)
 
         let frames = scrollViews(in: host).map { $0.convert($0.bounds, to: host) }.sorted { $0.minX < $1.minX }
@@ -98,19 +102,21 @@ import Testing
         func unsubscribe(diff: SessionID) async throws {}
     }
 
-    /// Lays the surface out until its summary arrived and the selection rule ran.
-    private func render(_ view: DiffSurfaceView, session: DiffSession) async throws {
+    /// Lays the surface out until its summary arrived and the selection rule ran (`settled`), then, when given, for a short
+    /// window in which `unexpected` must stay false.
+    private func render(
+        _ view: DiffSurfaceView, session: DiffSession, until settled: @MainActor () -> Bool,
+        thenNever unexpected: (@MainActor () -> Bool)? = nil
+    ) async {
         let host = NSHostingView(rootView: view.frame(width: 800, height: 400))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
-        for _ in 0 ..< 100 where session.summary == nil {
-            host.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(20))
+        #expect(await waitFor { host.layoutSubtreeIfNeeded(); return session.summary != nil && settled() })
+        if let unexpected {
+            #expect(await staysFalse(for: .milliseconds(200)) { host.layoutSubtreeIfNeeded(); return unexpected() })
         }
-        for _ in 0 ..< 10 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20)) }
-        #expect(session.summary != nil)
     }
 
     @Test func aPreselectedChangedFileSurvivesTheFirstLayout() async throws {
@@ -120,7 +126,9 @@ import Testing
         defer { Task { await session.stop() } }
         var selected: String? = "b.txt"
         let binding = Binding(get: { selected }, set: { selected = $0 })
-        try await render(DiffSurfaceView(session: session, selection: binding), session: session)
+        await render(
+            DiffSurfaceView(session: session, selection: binding), session: session, until: { session.files["b.txt"] != nil },
+            thenNever: { selected != "b.txt" || session.files["a.txt"] != nil })
         #expect(selected == "b.txt")
         #expect(session.files["b.txt"] != nil)
         #expect(session.files["a.txt"] == nil)
@@ -133,7 +141,7 @@ import Testing
         defer { Task { await session.stop() } }
         var selected: String? = "elsewhere.txt"
         let binding = Binding(get: { selected }, set: { selected = $0 })
-        try await render(DiffSurfaceView(session: session, selection: binding), session: session)
+        await render(DiffSurfaceView(session: session, selection: binding), session: session, until: { selected == "a.txt" })
         #expect(selected == "a.txt")
     }
 
@@ -142,7 +150,9 @@ import Testing
         let session = DiffSession(session: Self.session, source: { source })
         session.start()
         defer { Task { await session.stop() } }
-        try await render(DiffSurfaceView(session: session), session: session)
+        await render(
+            DiffSurfaceView(session: session), session: session, until: { session.files["a.txt"] != nil },
+            thenNever: { session.files["b.txt"] != nil })
         #expect(session.files["a.txt"] != nil)
         #expect(session.files["b.txt"] == nil)
     }

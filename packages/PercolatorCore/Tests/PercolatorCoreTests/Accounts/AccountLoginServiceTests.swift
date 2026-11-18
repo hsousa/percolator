@@ -561,13 +561,13 @@ import Testing
 
         // Writes succeed until the fake has closed its stdin.
         var refusal: ProtocolError?
-        let deadline = ContinuousClock.now + .seconds(10)
-        while refusal == nil, ContinuousClock.now < deadline {
+        _ = try await waitFor {
             do {
                 try await logins.submitCode(work.id, code: "abc")
-                try await Task.sleep(for: .milliseconds(20))
+                return false
             } catch let error as ProtocolError {
                 refusal = error
+                return true
             }
         }
         #expect(refusal == ProtocolError(code: .invalidRequest, message: "The sign-in has already ended."))

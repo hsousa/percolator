@@ -170,7 +170,7 @@ struct VideoToolboxEncoderTests {
                 try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
                                          ptsUs: 1000, forceKeyframe: true)
             }
-            guard await Self.waitUntil({ encoder.isEncoding }) else {
+            guard await waitFor({ encoder.isEncoding }) else {
                 open()
                 Issue.record("the first encode never started")
                 _ = await first.result
@@ -221,7 +221,7 @@ struct VideoToolboxEncoderTests {
                 try await encoder.encode(pixels, width: Self.width, height: Self.height, bytesPerRow: Self.width * 4,
                                          ptsUs: 1000, forceKeyframe: true)
             }
-            guard await Self.waitUntil({ encoder.isEncoding }) else {
+            guard await waitFor({ encoder.isEncoding }) else {
                 open()
                 Issue.record("the encode never started")
                 _ = await encoding.result
@@ -235,16 +235,6 @@ struct VideoToolboxEncoderTests {
             if case .success? = released { Issue.record("a stopped encode should throw") }
             await stopping.value
         }
-    }
-
-    /// Polls `condition` (a flag flip, not a duration) for up to 10 s, 1 ms apart (never a busy spin on a pool thread).
-    static func waitUntil(_ condition: @Sendable () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            do { try await Task.sleep(for: .milliseconds(1)) } catch { break }
-        }
-        return condition()
     }
 
     /// `operation`'s value, or nil when it hasn't finished within `limit` (the operation is left running).

@@ -193,10 +193,11 @@ import Testing
 
     /// #763: CoreText's line break search over text without a break opportunity runs to the paragraph's end, so one
     /// unbroken 1 MB thought took ~40 s (quadratic) and stalled the app; typeset in windows it is linear (~1 s Debug).
+    /// 2 MB: linear ~2 s, quadratic ~160 s, so the prompt bound leaves a loaded machine room and still catches it.
     @Test func anUnbrokenMegabyteLaysOutInLinearTime() {
-        let string = Self.plain(String(repeating: "x", count: 1_000_000))
+        let string = Self.plain(String(repeating: "x", count: 2_000_000))
         let elapsed = ContinuousClock().measure { _ = TextLayout(string, x: 0, width: 680, lineSpacing: 2) }
-        #expect(elapsed < .seconds(8), "\(elapsed)")
+        #expect(elapsed < TestTiming.prompt, "\(elapsed)")
     }
 
     /// Typeset in windows, a layout is the whole string's: same lines, runs, links, chips, hit testing and selection.

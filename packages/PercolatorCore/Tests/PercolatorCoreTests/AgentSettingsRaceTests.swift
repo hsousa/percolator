@@ -38,7 +38,7 @@ private actor Started<Value: Sendable> {
         let manager = f.manager
         await f.agents.setBeforeLaunchForTesting {
             await started.add(Task { try await manager.setAgentSettings(SetAgentSettingsParams(agentID: id, settings: AgentSettings(model: "opus"))) })
-            _ = await TerminalProbe.eventually(timeout: .seconds(5)) { await manager.operationWaiterCount(session.id) == 1 }
+            _ = await TerminalProbe.eventually { await manager.operationWaiterCount(session.id) == 1 }
         }
         try await Self.prompt(f, session)
         let pick = try #require(await started.tasks.first)
@@ -63,7 +63,7 @@ private actor Started<Value: Sendable> {
             for model in ["opus", "sonnet"] {
                 await started.add(Task { try await manager.setAgentSettings(SetAgentSettingsParams(agentID: id, settings: AgentSettings(model: model))) })
             }
-            _ = await TerminalProbe.eventually(timeout: .seconds(5)) { await manager.operationWaiterCount(session.id) == 2 }
+            _ = await TerminalProbe.eventually { await manager.operationWaiterCount(session.id) == 2 }
         }
         try await Self.prompt(f, session)
         for task in await started.tasks { _ = try await task.value }

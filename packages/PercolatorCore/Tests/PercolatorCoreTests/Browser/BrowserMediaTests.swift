@@ -201,18 +201,15 @@ final class MediaInbox: Sendable {
             await media.controlsSent()
         }
 
-        /// Runs `body` in its own task; true once it returned within ~5 s (false = it blocked; a gate release frees it).
+        /// Runs `body` in its own task; true once it returned (false = it blocked until the time limit; a gate release
+        /// frees it).
         func returns(_ body: @escaping @Sendable () async -> Void) async -> Bool {
             let done = Mutex(false)
             Task {
                 await body()
                 done.withLock { $0 = true }
             }
-            for _ in 0..<500 where !Task.isCancelled {
-                if done.withLock({ $0 }) { return true }
-                do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-            }
-            return done.withLock { $0 }
+            return await waitFor { done.withLock { $0 } }
         }
 
         func ack(_ attached: BrowserMediaAttached, _ seq: UInt32, epoch: UInt32? = nil) async {

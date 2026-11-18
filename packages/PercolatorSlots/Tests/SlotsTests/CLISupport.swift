@@ -46,11 +46,10 @@ final class CLIJob: Sendable {
     var stderr: String { (try? String(contentsOf: stderrURL, encoding: .utf8)) ?? "" }
     var isRunning: Bool { process.isRunning }
 
-    /// Exit status (a signal death n is reported as 128+n), or nil if still running after `seconds`.
-    func wait(seconds: Double = 20) async -> Int32? {
-        let deadline = Date().addingTimeInterval(seconds)
-        while process.isRunning, Date() < deadline { do { try await Task.sleep(for: .milliseconds(20)) } catch { break } }
-        guard !process.isRunning else { return nil }
+    /// Exit status (a signal death n is reported as 128+n), or nil if still running when the test's time limit cancels
+    /// the wait.
+    func wait() async -> Int32? {
+        guard await waitFor({ !process.isRunning }) else { return nil }
         return process.terminationReason == .uncaughtSignal ? 128 + process.terminationStatus : process.terminationStatus
     }
 
@@ -152,13 +151,13 @@ final class CLISandbox: Sendable {
         return job
     }
 
-    /// Launches and waits; nil status = timed out.
+    /// Launches and waits; nil status = still running when the test's time limit hit.
     func run(
         _ args: [String], cwd: URL? = nil, launcher: [String] = [], useBinary: Bool = true, env extra: [String: String] = [:],
-        qos: QualityOfService? = nil, seconds: Double = 20
+        qos: QualityOfService? = nil
     ) async throws -> (status: Int32?, job: CLIJob) {
         let job = try launch(args, cwd: cwd, launcher: launcher, useBinary: useBinary, env: extra, qos: qos)
-        return (await job.wait(seconds: seconds), job)
+        return (await job.wait(), job)
     }
 
     /// Runs `xcslot args…` on a pseudo-terminal via `script(1)`: a non-interactive `sh` is the session leader, so

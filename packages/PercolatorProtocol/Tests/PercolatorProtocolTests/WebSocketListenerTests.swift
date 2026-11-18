@@ -132,7 +132,7 @@ private func rawDial(port: UInt16, headers: [String: String]) async -> (connecti
         #expect(listener.pendingUpgradeCount == 2)
 
         // `first` timing out frees its slot: a real client from the same source gets through.
-        try #require(await eventually(5) { listener.pendingUpgradeCount == 1 })
+        try #require(await eventually { listener.pendingUpgradeCount == 1 })
         let client = try await WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
         defer { client.cancel() }
         var accepted = listener.accepted.makeAsyncIterator()

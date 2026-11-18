@@ -68,10 +68,8 @@ final class FakeSlotTimelineSource: SlotTimelineSource, @unchecked Sendable {
     /// Never sleeps for real: a backoff waits until cancelled.
     static let noSleep: @Sendable (Duration) async throws -> Void = { _ in try await Task.sleep(for: .seconds(3600)) }
 
-    private func waitUntil(timeout: Duration = .seconds(30), _ condition: @MainActor () -> Bool) async -> Bool {
-        let end = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < end { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
-        return condition()
+    private func waitUntil(_ condition: @MainActor () -> Bool) async -> Bool {
+        await waitFor(condition)
     }
 
     private func model(_ source: FakeSlotTimelineSource, sleep: @escaping @Sendable (Duration) async throws -> Void = noSleep) -> SlotTimeline {
@@ -253,7 +251,7 @@ final class FakeSlotTimelineSource: SlotTimelineSource, @unchecked Sendable {
         // Its stream ends: a loop still running would back off (instantly here) and follow again.
         source.drop()
         source.push(SlotTimelineDelta(jobID: "xcode:1", followID: 1))
-        #expect(await waitUntil(timeout: .milliseconds(200)) { source.follows > 1 } == false, "a dropped model never re-follows")
+        #expect(await staysFalse(for: .milliseconds(200)) { source.follows > 1 }, "a dropped model never re-follows")
     }
 
     @Test func aLoadWithNoConnectionClearsLoadingLeftByAnOlderOne() async throws {

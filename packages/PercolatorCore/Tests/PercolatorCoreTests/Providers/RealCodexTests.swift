@@ -27,7 +27,6 @@ import Testing
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_REAL_CODEX"] == "1"), .timeLimit(.minutes(20)))
 struct RealCodexTests {
     static let binary = ProcessInfo.processInfo.environment["PERCOLATOR_REAL_CODEX_BINARY"] ?? "/opt/homebrew/bin/codex"
-    static let turnTimeout: Duration = .seconds(180)
 
     @Test(.timeLimit(.minutes(20)))
     func theRealCodexRunsThroughTheDaemon() async throws {
@@ -245,13 +244,9 @@ private final class Run: Sendable {
         try await current.agents.conversation(of: try agentID())
     }
 
-    func eventually(timeout: Duration = RealCodexTests.turnTimeout, _ condition: @Sendable () async -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while !(await condition()) {
-            if ContinuousClock.now >= deadline { return false }
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return false }
-        }
-        return true
+    /// `waitFor`: bounded by the suite's time limit, false once it cancels the wait.
+    func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
+        await waitFor(every: .milliseconds(100), condition)
     }
 
     static func results(_ items: some Sequence<ConversationItem>) -> [TurnResult] {
@@ -316,14 +311,14 @@ private final class Run: Sendable {
     }
 
     /// Sends `text` and waits for the turn's result (answering approvals per `policy`); the items it added.
-    func turn(_ text: String, approvals policy: ApprovalPolicy = .allow, timeout: Duration = RealCodexTests.turnTimeout) async throws -> TurnOutcome {
+    func turn(_ text: String, approvals policy: ApprovalPolicy = .allow) async throws -> TurnOutcome {
         let daemon = try current
         let agentID = try agentID()
         let before = await daemon.agents.conversation(of: agentID).items.count
         let started = ContinuousClock.now
         try await daemon.manager.prompt(AgentPromptParams(agentID: agentID, text: text))
         let answered = Mutex<[PermissionRequest]>([])
-        let done = await eventually(timeout: timeout) {
+        let done = await eventually {
             let conversation = await daemon.agents.conversation(of: agentID)
             for request in conversation.pendingRequests where !answered.withLock({ $0.contains { $0.id == request.id } }) {
                 answered.withLock { $0.append(request) }
@@ -342,10 +337,10 @@ private final class Run: Sendable {
             items: Array(conversation.items.dropFirst(min(before, conversation.items.count))), toolResults: conversation.toolResults,
             approvals: answered.withLock { $0 }
         )
-        note("turn \"\(Self.excerpt(text, 80))\": \(done ? "settled" : "TIMED OUT") in \(ContinuousClock.now - started); rows \(Self.kinds(outcome.items))")
+        note("turn \"\(Self.excerpt(text, 80))\": \(done ? "settled" : "CUT OFF by the time limit") in \(ContinuousClock.now - started); rows \(Self.kinds(outcome.items))")
         note("reply: \(Self.excerpt(outcome.reply))")
         for case .unrecognized(let payload) in outcome.items { note("unrecognized row: \(Self.excerpt(String(describing: payload), 200))") }
-        check(done, "the turn ended within \(timeout)")
+        check(done, "the turn ended")
         return outcome
     }
 
@@ -372,7 +367,7 @@ private final class Run: Sendable {
     func versionGate() async throws {
         let daemon = try await startDaemon()
         let store = await daemon.manager.store
-        let available = await eventually(timeout: .seconds(30)) { await store.snapshot.providers.first { $0.id == .codex }?.available == true }
+        let available = await eventually { await store.snapshot.providers.first { $0.id == .codex }?.available == true }
         let info = await store.snapshot.providers.first { $0.id == .codex }
         note("codex ProviderInfo: available \(info?.available ?? false), version \(info?.version ?? "nil"), reason \(info?.unavailableReason ?? "nil")")
         note("modes \(info?.permissionModes.map(\.value) ?? []), efforts \(info?.effortLevels ?? [])")
@@ -391,7 +386,7 @@ private final class Run: Sendable {
     func catalogProbe() async throws {
         let daemon = try current
         let store = await daemon.manager.store
-        let probed = await eventually(timeout: .seconds(90)) { await !(store.snapshot.modelCatalogs[.codex] ?? []).isEmpty }
+        let probed = await eventually { await !(store.snapshot.modelCatalogs[.codex] ?? []).isEmpty }
         let catalog = await store.snapshot.modelCatalogs[.codex] ?? []
         note("codex catalog (\(catalog.count)): " + catalog.map { "\($0.value) [\($0.effortLevels?.joined(separator: "/") ?? "-")]" }.joined(separator: ", "))
         check(probed, "the startup probe recorded Codex's catalog")
@@ -497,17 +492,17 @@ private final class Run: Sendable {
             agentID: agentID, text: "Use the shell to run exactly this one command: `for i in $(seq 1 200); do echo $i; sleep 1; done`. Then reply done."
         ))
         // Until the loop's row is open (an approval, should one come, is allowed).
-        let open = await eventually(timeout: .seconds(120)) {
+        let open = await eventually {
             let conversation = await daemon.agents.conversation(of: agentID)
             for request in conversation.pendingRequests { try? await daemon.agents.respond(to: request.id, from: agentID, with: .allow) }
             return Run.toolUses(conversation.items.dropFirst(before)).contains { conversation.toolResults[$0.id] == nil }
         }
         guard open else {
             note("rows \(Self.kinds(try await conversation().items.dropFirst(before)))")
-            throw NotDriven(reason: "no open command row within 120 s")
+            throw NotDriven(reason: "no open command row before the time limit")
         }
         try await daemon.agents.interrupt(agentID)
-        let settled = await eventually(timeout: .seconds(60)) {
+        let settled = await eventually {
             let new = await daemon.agents.conversation(of: agentID).items.dropFirst(before)
             guard !Run.results(new).isEmpty else { return false }
             return await !daemon.agents.isInTurn(agentID)
@@ -531,7 +526,7 @@ private final class Run: Sendable {
         let agentID = try agentID()
         let thread = state.withLock { $0.thread }
         await daemon.agents.stop([agentID])
-        check(await eventually(timeout: .seconds(30)) { await !daemon.agents.isProcessRunning(agentID) }, "the runner's process is gone")
+        check(await eventually { await !daemon.agents.isProcessRunning(agentID) }, "the runner's process is gone")
         let outcome = try await turn("What was the code word I asked you to remember at the start? Reply with just the code word.")
         let agent = try await agent()
         note("thread \(agent?.conversationID ?? "nil"), previous \(agent?.previousConversationIDs ?? [])")
@@ -546,7 +541,7 @@ private final class Run: Sendable {
         let agentID = try agentID()
         guard let thread = state.withLock({ $0.thread }) else { throw NotDriven(reason: "no thread") }
         await daemon.agents.stop([agentID])
-        _ = await eventually(timeout: .seconds(30)) { await !daemon.agents.isProcessRunning(agentID) }
+        _ = await eventually { await !daemon.agents.isProcessRunning(agentID) }
         let configuration = ProcessConfiguration(
             executable: URL(fileURLWithPath: RealCodexTests.binary), arguments: ["app-server", "--listen", "stdio://"],
             environment: environment, currentDirectory: repo
@@ -571,7 +566,7 @@ private final class Run: Sendable {
         do {
             try await daemon.manager.prompt(AgentPromptParams(agentID: agentID, text: text))
             check(false, "the prompt is refused while another process writes the thread")
-            _ = await eventually(timeout: RealCodexTests.turnTimeout) { await !daemon.agents.isInTurn(agentID) }
+            _ = await eventually { await !daemon.agents.isInTurn(agentID) }
         } catch let error as ProtocolError {
             note("refused: \(error.code) \(error.message)")
             state.withLock { $0.refusedPrompts.append(text) }
@@ -586,7 +581,7 @@ private final class Run: Sendable {
         note("threads in the workspace before \(threadsBefore ?? []) after \(threadsAfter ?? [])")
         if let threadsBefore, let threadsAfter { check(Set(threadsAfter) == Set(threadsBefore), "Codex has no new thread in the workspace (not forked)") }
         await holder.close()
-        check(await eventually(timeout: .seconds(10)) { holder.hasExited }, "the holder is gone")
+        check(await eventually { holder.hasExited }, "the holder is gone")
 
         let resumed = try await turn("Reply with exactly: resumed")
         check(resumed.result?.subtype == "success", "once the other writer is gone the prompt resumes the thread")
@@ -618,7 +613,7 @@ private final class Run: Sendable {
         }
         // Ready: output arrived and stopped changing for 2 s.
         let lastLength = Mutex((length: -1, since: ContinuousClock.now))
-        let ready = await eventually(timeout: .seconds(60)) {
+        let ready = await eventually {
             let length = await screen().count
             return lastLength.withLock { last in
                 if length != last.length { last = (length, ContinuousClock.now); return false }
@@ -635,7 +630,7 @@ private final class Run: Sendable {
         }
         let prompt = "Reply with exactly: ping"
         check(await terminals.write(Data(prompt.utf8), to: info.id), "typed the prompt into the TUI")
-        let echoed = await eventually(timeout: .seconds(15)) { await screen().contains(prompt) }
+        let echoed = await eventually { await screen().contains(prompt) }
         guard check(echoed, "the TUI shows the typed prompt") else {
             _ = try await daemon.manager.returnAgentToRendered(AgentTarget(agentID: agentID))
             throw NotDriven(reason: "the typed prompt never showed in the TUI's composer; Return not pressed")
@@ -647,10 +642,10 @@ private final class Run: Sendable {
         }
         check(await terminals.write(Data("\r".utf8), to: info.id), "pressed Return")
         state.withLock { $0.handoffPrompts.append(prompt) }
-        let mirroredPrompt = await eventually(timeout: .seconds(120)) {
+        let mirroredPrompt = await eventually {
             Run.userTexts(await daemon.agents.conversation(of: agentID).items.dropFirst(before.items.count)).contains { $0.contains("ping") }
         }
-        let mirroredReply = await eventually(timeout: .seconds(120)) {
+        let mirroredReply = await eventually {
             Run.assistantTexts(await daemon.agents.conversation(of: agentID).items.dropFirst(before.items.count)).contains { $0.lowercased().contains("ping") }
         }
         let during = try await conversation()

@@ -63,11 +63,7 @@ import Testing
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view.frame(width: 80, height: 80))
         defer { window.close() }
-        for _ in 0 ..< 200 where !reported {
-            window.contentView?.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(reported)
+        #expect(await waitFor { window.contentView?.layoutSubtreeIfNeeded(); return reported })
     }
 
     // MARK: File chip layout
@@ -85,10 +81,7 @@ import Testing
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: root)
         defer { window.close() }
-        for _ in 0 ..< 100 where box.frames.count < 3 {
-            window.contentView?.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        _ = await waitFor { window.contentView?.layoutSubtreeIfNeeded(); return box.frames.count >= 3 }
         return box.frames
     }
 

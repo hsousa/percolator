@@ -521,8 +521,8 @@ private let sdk = SDKIdentity(path: "/SDK/a.sdk", version: "27.2", build: "1")
     @Test func deadlineKillsTheChild() async throws {
         let runner = ProcessCommandRunner(developerDir: { "" })
         let start = ContinuousClock.now
-        await #expect(throws: CommandError.timedOut("/bin/sleep")) { try await runner.run("/bin/sleep", ["30"], timeout: .milliseconds(300)) }
-        #expect(ContinuousClock.now - start < .seconds(10))
+        await #expect(throws: CommandError.timedOut("/bin/sleep")) { try await runner.run("/bin/sleep", ["120"], timeout: .milliseconds(300)) }
+        #expect(ContinuousClock.now - start < TestTiming.prompt, "killed at the deadline, not after the 120 s sleep")
     }
 
     @Test func termIgnoringChildIsKilledAfterGrace() async throws {
@@ -531,37 +531,30 @@ private let sdk = SDKIdentity(path: "/SDK/a.sdk", version: "27.2", build: "1")
         await #expect(throws: CommandError.self) {
             try await runner.run("/bin/sh", ["-c", "trap '' TERM; while :; do sleep 1; done"], timeout: .milliseconds(300))
         }
-        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(ContinuousClock.now - start < TestTiming.prompt, "SIGKILL after the grace: the child never exits on its own")
     }
 
     @Test func cancellationKillsTheChild() async throws {
         let runner = ProcessCommandRunner(developerDir: { "" })
-        let task = Task { try await runner.run("/bin/sleep", ["30"], timeout: .seconds(60)) }
+        let task = Task { try await runner.run("/bin/sleep", ["120"], timeout: TestTiming.beyondTheTimeLimit) }
         try await Task.sleep(for: .milliseconds(200))
         let start = ContinuousClock.now
         task.cancel()
         await #expect(throws: CommandError.cancelled) { try await task.value }
-        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(ContinuousClock.now - start < TestTiming.prompt, "killed on cancel, not after the 120 s sleep")
     }
 
     // MARK: Process groups, pipes
 
-    private func waitUntilGone(_ pid: pid_t, within seconds: Double = 5) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(seconds)
-        while ContinuousClock.now < deadline {
-            if kill(pid, 0) != 0 && errno == ESRCH { return true }
-            do { try await Task.sleep(for: .milliseconds(50)) } catch { break }
-        }
-        return false
-    }
+    private func isGone(_ pid: pid_t) -> Bool { kill(pid, 0) != 0 && errno == ESRCH }
 
     private func pidFromFile(_ path: String) async throws -> pid_t {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            if let text = try? String(contentsOfFile: path, encoding: .utf8), let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) { return pid }
-            try await Task.sleep(for: .milliseconds(20))
+        func read() -> pid_t? {
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+            return pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        throw AXSettingsError("pidfile never written")
+        guard await waitFor({ read() != nil }), let pid = read() else { throw AXSettingsError("pidfile never written") }
+        return pid
     }
 
     @Test(arguments: [
@@ -577,7 +570,7 @@ private let sdk = SDKIdentity(path: "/SDK/a.sdk", version: "27.2", build: "1")
             try await runner.run("/bin/sh", ["-c", body], timeout: .seconds(1))
         }
         let grandchild = try await pidFromFile(pidfile)
-        let gone = await waitUntilGone(grandchild)
+        let gone = await waitFor { isGone(grandchild) }
         if !gone { kill(grandchild, SIGKILL) }
         #expect(gone, "grandchild must die with its process group")
     }
@@ -590,7 +583,7 @@ private let sdk = SDKIdentity(path: "/SDK/a.sdk", version: "27.2", build: "1")
         let grandchild = try await pidFromFile(pidfile)
         task.cancel()
         await #expect(throws: CommandError.cancelled) { try await task.value }
-        let gone = await waitUntilGone(grandchild)
+        let gone = await waitFor { isGone(grandchild) }
         if !gone { kill(grandchild, SIGKILL) }
         #expect(gone)
     }
@@ -624,14 +617,17 @@ private let sdk = SDKIdentity(path: "/SDK/a.sdk", version: "27.2", build: "1")
         defer { try? FileManager.default.removeItem(atPath: pidfile) }
         let runner = ProcessCommandRunner(developerDir: { "" })
         let start = ContinuousClock.now
-        let result = try await runner.run("/bin/sh", ["-c", "sleep 30 & echo $! > \(pidfile); echo done"], timeout: .seconds(20))
+        // The grandchild holds the pipe for 120 s and the deadline is past the time limit: waiting for either fails.
+        let result = try await runner.run(
+            "/bin/sh", ["-c", "sleep 120 & echo $! > \(pidfile); echo done"], timeout: TestTiming.beyondTheTimeLimit
+        )
         let elapsed = ContinuousClock.now - start
         if let text = try? String(contentsOfFile: pidfile, encoding: .utf8), let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
             kill(pid, SIGKILL)
         }
         #expect(result.status == 0)
         #expect(result.stdout == "done\n")
-        #expect(elapsed < .seconds(10))
+        #expect(elapsed < TestTiming.prompt)
     }
 
     @Test func lateDeadlineDoesNotTurnASuccessIntoATimeout() {
@@ -686,15 +682,14 @@ private let sdk = SDKIdentity(path: "/SDK/a.sdk", version: "27.2", build: "1")
     @Test func killAllStopsEveryLiveChildOfTheRegistry() async throws {
         let registry = ChildRegistry()
         let runner = ProcessCommandRunner(developerDir: { "" }, children: registry)
-        let task = Task { try await runner.run("/bin/sleep", ["30"], timeout: .seconds(60)) }
-        let deadline = ContinuousClock.now + .seconds(5)
-        while registry.count == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let task = Task { try await runner.run("/bin/sleep", ["120"], timeout: TestTiming.beyondTheTimeLimit) }
+        _ = await waitFor { registry.count > 0 }
         #expect(registry.count == 1)
         let start = ContinuousClock.now
         registry.killAll()
         let result = try await task.value
         #expect(result.status == SIGKILL)
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < TestTiming.prompt, "killed, not after the 120 s sleep")
         #expect(registry.count == 0)
     }
 

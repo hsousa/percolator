@@ -15,11 +15,7 @@ private final class Gate: @unchecked Sendable {
 }
 
 private func eventually(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<500 {
-        if condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-    }
-    return condition()
+    await waitFor(condition)
 }
 
 @Suite(.timeLimit(.minutes(1))) struct FrameCaptureQueueTests {

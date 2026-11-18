@@ -52,18 +52,17 @@ private func pair() async throws -> (client: WebSocketTransport, server: WebSock
 }
 
 /// Dials until a dial is refused. A parallel test may re-bind the freed ephemeral port; such a dial connects,
-/// is dropped, and the loop retries (bounded) instead of failing on someone else's listener.
+/// is dropped, and the wait retries instead of failing on someone else's listener.
 private func dialEventuallyRefused(port: UInt16) async -> Bool {
-    for _ in 0..<40 {
+    await waitFor(every: .milliseconds(50)) {
         do {
             let transport = try await WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
             transport.cancel()
-            do { try await Task.sleep(for: .milliseconds(50)) } catch { break }
+            return false
         } catch {
             return true
         }
     }
-    return false
 }
 
 @Suite(.timeLimit(.minutes(2))) struct WebSocketTransportTests {
@@ -175,7 +174,8 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         let cancelled = ContinuousClock.now
         dial.cancel()
         await #expect(throws: (any Error).self) { _ = try await dial.value }
-        #expect(ContinuousClock.now - cancelled < .seconds(2))
+        // Uncancelled, the dial never ends (`connect` has no timeout of its own).
+        #expect(ContinuousClock.now - cancelled < TestTiming.prompt)
         // The client's socket is gone: the server reads the upgrade request, then the end of the stream.
         #expect(await finishes(within: 5) { await Self.readUntilClosed(server) })
     }
@@ -365,12 +365,10 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         defer { client.cancel(); listener.stop() }
         client.cancel()
         _ = await finalError(of: server)
-        // The transport's phase follows the connection's `.cancelled` callback; wait (bounded) for it.
-        var threw = false
-        for _ in 0..<500 where !threw {
-            do { try await server.start(); try await Task.sleep(for: .milliseconds(10)) } catch { threw = true; break }
-        }
-        #expect(threw)
+        // The transport's phase follows the connection's `.cancelled` callback; wait for it.
+        #expect(await waitFor {
+            do { try await server.start(); return false } catch { return true }
+        })
     }
 
     @Test(.timeLimit(.minutes(1)))

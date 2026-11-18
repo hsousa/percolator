@@ -70,13 +70,16 @@ import PercolatorProtocol
     @Test func aTinyImageDeclaringHugeDimensionsIsSkippedUndecoded() {
         let clock = ContinuousClock()
         var results: [ToolResultImage?] = []
+        // Each size 32 times: skipped, that costs microseconds; decoded, the 32 attempts at a 3.6 GB canvas would not
+        // fit the bound.
+        let sizes = Array(repeating: [(30_000, 30_000), (100_000, 10), (4097, 4096)] as [(UInt32, UInt32)], count: 32).flatMap(\.self)
         let elapsed = clock.measure {
-            for (w, h) in [(30_000, 30_000), (100_000, 10), (4097, 4096)] as [(UInt32, UInt32)] {
+            for (w, h) in sizes {
                 results.append(ToolResultImages.thumbnail(Self.headerOnlyPNG(width: w, height: h)))
             }
         }
-        #expect(results.allSatisfy { $0 == nil })
-        #expect(elapsed < .seconds(2))
+        #expect(results.count == sizes.count && results.allSatisfy { $0 == nil })
+        #expect(elapsed < TestTiming.prompt)
         #expect(ToolResultImages.images(of: .array([Self.block(Self.headerOnlyPNG(width: 30_000, height: 30_000))])) == nil)
     }
 

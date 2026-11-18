@@ -42,12 +42,7 @@ import Testing
         try registry.register(udid: "SIM-OUT", worktree: "/elsewhere")
 
         _ = try await client.request(3, .sessionArchive(SessionArchiveParams(sessionID: created.session.id, removeWorktree: true, force: false)))
-        var done = false
-        for _ in 0..<200 where !done {
-            done = try registry.entries().map(\.udid) == ["SIM-OUT"]
-            if !done { try await Task.sleep(for: .milliseconds(25)) }
-        }
-        #expect(done)
+        #expect(try await waitFor { try registry.entries().map(\.udid) == ["SIM-OUT"] })
         #expect(try String(contentsOf: log, encoding: .utf8).contains("simctl delete SIM-IN"))
     }
 }

@@ -120,7 +120,7 @@ private func runLoop(
             input: stdin.fileHandleForReading, output: stdout.fileHandleForWriting, ops: HangingOps(),
             eofGrace: .milliseconds(200), log: { logs.add($0) }
         )
-        #expect(ContinuousClock.now - started < .seconds(3))
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
         #expect(logs.all.contains { $0.contains("abandoning") })
     }
 
@@ -129,7 +129,7 @@ private func runLoop(
         let input = "{\"id\":1,\"op\":\"hang\"}\n{\"id\":2,\"op\":\"a\"}\n"
         let started = ContinuousClock.now
         let out = try await runLoop(Data(input.utf8), ops: HangingOps(), eofGrace: .milliseconds(200))
-        #expect(ContinuousClock.now - started < .seconds(3))
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
         #expect(out.lines.isEmpty)
     }
 
@@ -138,7 +138,7 @@ private func runLoop(
         let input = "{\"id\":1,\"op\":\"hang\"}\n" + (2...4).map { "{\"id\":\($0),\"op\":\"a\"}\n" }.joined()
         let started = ContinuousClock.now
         let out = try await runLoop(Data(input.utf8), ops: HangingOps(), eofGrace: .milliseconds(200))
-        #expect(ContinuousClock.now - started < .seconds(1.5))
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
         #expect(out.lines.isEmpty)
     }
 

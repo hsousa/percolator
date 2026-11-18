@@ -300,15 +300,7 @@ import Testing
             Issue.record("expected the background pid"); return
         }
         #expect(await process.terminate(grace: .seconds(2)) == .signaled(SIGTERM))
-        var gone = false
-        for _ in 0 ..< 100 {
-            if kill(child, 0) != 0, errno == ESRCH {
-                gone = true
-                break
-            }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(gone)
+        #expect(await waitFor { kill(child, 0) != 0 && errno == ESRCH })
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -328,14 +320,6 @@ import Testing
         var lines = process.output.makeAsyncIterator()
         _ = await lines.next()
         #expect(await process.terminate(grace: .seconds(5)) == .signaled(SIGTERM))
-    }
-
-    func waitUntilGone(_ pid: pid_t) async throws -> Bool {
-        for _ in 0 ..< 150 {
-            if kill(pid, 0) != 0, errno == ESRCH { return true }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        return false
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -371,7 +355,7 @@ import Testing
         #expect(await untilCancelled { await process.waitForExit() } == .exited(0))
         #expect(kill(member, 0) == 0)
         await process.terminate(grace: .milliseconds(300))
-        #expect(try await waitUntilGone(member))
+        #expect(await waitFor { kill(member, 0) != 0 && errno == ESRCH })
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -382,7 +366,7 @@ import Testing
             Issue.record("expected the member pid"); return
         }
         #expect(await process.terminate(grace: .milliseconds(300)) == .signaled(SIGTERM))
-        #expect(try await waitUntilGone(member))
+        #expect(await waitFor { kill(member, 0) != 0 && errno == ESRCH })
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -437,7 +421,7 @@ import Testing
         let registry = ProcessGroupRegistry()
         let process = try launch("sleep 1 >/dev/null 2>&1 & exit 0", registry: registry)
         _ = await process.waitForExit()
-        #expect(await TerminalProbe.eventually(timeout: .seconds(10)) { registry.live.isEmpty })
+        #expect(await TerminalProbe.eventually { registry.live.isEmpty })
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -445,8 +429,7 @@ import Testing
         let registry = ProcessGroupRegistry()
         let process = try launch("exit 0", registry: registry)
         _ = await process.waitForExit()
-        for _ in 0 ..< 200 where !registry.live.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(registry.live.isEmpty)
+        #expect(await waitFor { registry.live.isEmpty })
         // A registered group the probe reports empty (its id may be reused) is skipped, not killed.
         registry.register(424_242)
         let calls = Mutex<[Int32]>([])

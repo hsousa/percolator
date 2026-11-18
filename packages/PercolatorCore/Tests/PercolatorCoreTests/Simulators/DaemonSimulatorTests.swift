@@ -287,12 +287,8 @@ import Testing
             }
             #expect(await worker.stopped == false)
             await tool.close()
-            let deadline = ContinuousClock.now + .seconds(10)
             // The tool's connection ending released its last hold: the worker goes warm (#352), detached for clients.
-            while await !rig.daemon.simulators.isWarm(udid: "B2"), ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(20))
-            }
-            #expect(await rig.daemon.simulators.isWarm(udid: "B2"))
+            #expect(await waitFor { await rig.daemon.simulators.isWarm(udid: "B2") })
             #expect(await worker.stopped == false)
             #expect(await rig.daemon.simulators.isAttached("B2") == false)
         }

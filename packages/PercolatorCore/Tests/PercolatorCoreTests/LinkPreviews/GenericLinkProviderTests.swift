@@ -477,12 +477,8 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         #expect(preview.title == "\u{65E5}\u{672C}")
     }
 
-    /// Polls `condition` for up to 20 s (returns as soon as it holds).
+    /// Whether `condition` comes to hold (`waitFor`: bounded by the test's time limit).
     static func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
-        for _ in 0..<2000 {
-            if condition() { return true }
-            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-        }
-        return condition()
+        await waitFor(condition)
     }
 }

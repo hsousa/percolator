@@ -48,8 +48,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: Self.session), FakeLine.text("partial"), "#hang"])
         try await f.start("go")
-        for _ in 0 ..< 250 where f.hub.conversation(Self.agent).items.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(f.hub.conversation(Self.agent).items.count >= 2, "the turn never started streaming")
+        #expect(await waitFor { f.hub.conversation(Self.agent).items.count >= 2 }, "the turn never started streaming")
         await f.runner.stop()
 
         let stopped = TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)

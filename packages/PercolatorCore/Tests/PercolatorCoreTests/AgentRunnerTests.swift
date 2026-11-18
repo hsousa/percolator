@@ -244,7 +244,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         defer { f.temp.remove() }
         try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), FakeLine.text("partial"), "#hang"])
         try await f.start("go")
-        for _ in 0 ..< 250 where f.hub.conversation(Self.agent).items.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        _ = await waitFor { f.hub.conversation(Self.agent).items.count >= 2 }
         await f.runner.stop()
         #expect(f.hub.conversation(Self.agent).items.last == .turnResult(TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)))
 

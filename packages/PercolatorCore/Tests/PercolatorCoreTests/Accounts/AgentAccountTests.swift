@@ -15,10 +15,6 @@ import PercolatorProtocol
         return try await f.store.updateSession(session.id) { $0.accountID = account }
     }
 
-    private func waitForLaunch(_ f: ManagerFixture) async throws {
-        for _ in 0 ..< 250 where f.fake.launchEnvironments().isEmpty { try await Task.sleep(for: .milliseconds(20)) }
-    }
-
     @Test(.timeLimit(.minutes(1)))
     func aPinnedSessionLaunchesUnderItsAccount() async throws {
         let f = try await ManagerFixture.make()
@@ -29,7 +25,7 @@ import PercolatorProtocol
         try f.fake.enqueue(FakeLine.textTurn(reply: "Hi"))
 
         try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "hello"))
-        try await waitForLaunch(f)
+        _ = await waitFor { !f.fake.launchEnvironments().isEmpty }
         let environment = try #require(f.fake.launchEnvironments().first)
         #expect(environment[AccountEnvironment.configVariable] == (await f.accounts.configDirectory(account.id)).path)
         #expect(environment[AccountEnvironment.credentialVariable] == (await f.accounts.credentialDirectory(account.id)).path)
@@ -45,7 +41,7 @@ import PercolatorProtocol
         try f.fake.enqueue(FakeLine.textTurn(reply: "Hi"))
 
         try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "hello"))
-        try await waitForLaunch(f)
+        _ = await waitFor { !f.fake.launchEnvironments().isEmpty }
         #expect(f.fake.launchEnvironments() == [[:]])
         await f.agents.stop([session.agents[0].id])
     }

@@ -61,20 +61,10 @@ import PercolatorProtocol
         let (store, _) = await connected(Fixtures.welcome(projects: [project], sessions: [Fixtures.session("main", in: project)]))
         let tab = BrowserTabID(host: Fixtures.host, local: "b")
         let task = Task { for await _ in store.browserViewerEvents(for: tab) {} }
-        #expect(await poll { store.browserViewerStreamCount == 1 })
+        #expect(await waitFor { store.browserViewerStreamCount == 1 })
         task.cancel()
         await task.value
-        #expect(await poll { store.browserViewerStreamCount == 0 })
+        #expect(await waitFor { store.browserViewerStreamCount == 0 })
         await store.stop()
-    }
-
-    /// Bounded poll: the stream table is not observed.
-    private func poll(_ condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
-        }
-        return condition()
     }
 }

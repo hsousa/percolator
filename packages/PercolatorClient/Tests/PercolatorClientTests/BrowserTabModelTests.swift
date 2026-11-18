@@ -132,12 +132,7 @@ final class FakeBrowserTabSource: BrowserTabSource {
 
     /// Bounded poll for state that isn't observable (fakes' recordings).
     private func poll(_ condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
-        }
-        return condition()
+        await waitFor(condition)
     }
 
     @Test func theTopicIsHeldFromStartToStopNotPerRequest() async {
@@ -724,7 +719,7 @@ final class FakeBrowserTabSource: BrowserTabSource {
         source.holdsInput = true
         let start = ContinuousClock.now
         await model.stop()
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ContinuousClock.now - start < TestTiming.prompt, "the held input hangs until released: bounded by the farewell limit")
         #expect(source.inputs.last?["phase"] == "up", "tried")
         source.holdsInput = false
         source.releaseInput()
@@ -788,7 +783,7 @@ final class FakeBrowserTabSource: BrowserTabSource {
         source.holdsViewer = true
         let started = ContinuousClock.now
         await model.stop()
-        #expect(ContinuousClock.now - started < .seconds(2))
+        #expect(ContinuousClock.now - started < TestTiming.prompt, "the held detach hangs until released")
         #expect(model.viewerSends == [true, false])
         source.releaseViewer()
     }
@@ -956,7 +951,7 @@ final class FakeBrowserTabSource: BrowserTabSource {
         #expect(await poll { source.viewerAttaches == [true] })
         let started = ContinuousClock.now
         await model.stop()
-        #expect(ContinuousClock.now - started < .seconds(2))
+        #expect(ContinuousClock.now - started < TestTiming.prompt, "the held attach hangs until released")
         #expect(source.viewerAttaches == [true, false])
         source.releaseViewer()
     }

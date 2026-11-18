@@ -140,8 +140,7 @@ import Testing
         let runner = StubRunner(status: 0, stdout: Self.signedIn)
         let service = f.accountService(runner: runner)
         await service.startSystemRefresh()
-        for _ in 0..<500 where runner.calls.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(!runner.calls.isEmpty)
+        #expect(await waitFor { !runner.calls.isEmpty })
         await service.shutdown()
     }
 

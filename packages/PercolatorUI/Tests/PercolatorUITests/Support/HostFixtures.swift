@@ -87,14 +87,9 @@ import PercolatorProtocol
         }
     }
 
-    /// Polls `condition` on the main actor until it holds, `timeout` passes (none by default: the test's `.timeLimit`
-    /// bounds a wait for a state, #452; a timeout is for asserting that something does NOT happen) or the test is cancelled.
-    static func eventually(timeout: Duration? = nil, _ condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = timeout.map { ContinuousClock.now + $0 }
-        while deadline.map({ ContinuousClock.now < $0 }) ?? true {
-            if condition() { return true }
-            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-        }
-        return condition()
+    /// Polls `condition` on the main actor until it holds or the test is cancelled (no wall-clock deadline: the test's
+    /// `.timeLimit` bounds it, #452). Asserting that something does NOT happen = `staysFalse(for:)`.
+    static func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
+        await waitFor { condition() }
     }
 }

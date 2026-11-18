@@ -102,7 +102,8 @@ import PercolatorCore
         let started = ContinuousClock.now
         restart.exit(code: 75, terminate: recorder.terminate)
         #expect(recorder.allCodes == [75])
-        #expect(ContinuousClock.now - started < .seconds(10))
+        // launchctl never returns on its own: only the 0.1 s timeout ends the wait.
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
     }
 
     @Test(.timeLimit(.minutes(1))) func repeatedRestartExitsRunLaunchctlOnce() {
@@ -116,44 +117,50 @@ import PercolatorCore
 
     /// The watchdog's and the stop's `exit(75)` can race: the later one must not end the process (and launchd's job
     /// with it) while the first one's kickstart is still in flight.
-    @Test(.timeLimit(.minutes(1))) func aLaterRestartExitWaitsForTheKickstartInFlight() {
+    @Test(.timeLimit(.minutes(1))) func aLaterRestartExitWaitsForTheKickstartInFlight() async {
         let recorder = Recorder()
-        let entered = DispatchSemaphore(value: 0)
+        let entered = Mutex(false)
         let release = DispatchSemaphore(value: 0)
         let restart = LaunchdSelfRestart(target: "gui/501/x", timeout: 30, launchctl: { arguments in
             _ = recorder.launchctl(arguments)
-            entered.signal()
+            entered.withLock { $0 = true }
             release.wait()
             return 0
         })
         Thread.detachNewThread { restart.exit(code: 75, terminate: recorder.terminate) }
-        entered.wait()
+        _ = await waitFor { entered.withLock { $0 } }
         Thread.detachNewThread { restart.exit(code: 75, terminate: recorder.terminate) }
-        Thread.sleep(forTimeInterval: 0.3)
-        #expect(recorder.allCodes.isEmpty)
+        #expect(await staysFalse(for: .milliseconds(300)) { !recorder.allCodes.isEmpty })
         release.signal()
-        for _ in 0 ..< 400 where recorder.allCodes.count < 2 { Thread.sleep(forTimeInterval: 0.01) }
+        _ = await waitFor { recorder.allCodes.count >= 2 }
         #expect(recorder.allCodes == [75, 75])
         #expect(recorder.allCalls.count == 1)
     }
 
     /// A later exit waits only until the first attempt's deadline, never longer.
-    @Test(.timeLimit(.minutes(1))) func aLaterRestartExitIsBoundedByTheFirstAttemptsDeadline() {
+    @Test(.timeLimit(.minutes(1))) func aLaterRestartExitIsBoundedByTheFirstAttemptsDeadline() async throws {
         let recorder = Recorder()
-        let entered = DispatchSemaphore(value: 0)
+        let entered = Mutex(false)
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let restart = LaunchdSelfRestart(target: "gui/501/x", timeout: 0.3, launchctl: { _ in
-            entered.signal()
+            entered.withLock { $0 = true }
             release.wait()
             return 0
         })
         Thread.detachNewThread { restart.exit(code: 75, terminate: recorder.terminate) }
-        entered.wait()
-        let started = ContinuousClock.now
-        restart.exit(code: 75, terminate: recorder.terminate)
-        #expect(ContinuousClock.now - started < .seconds(5))
-        for _ in 0 ..< 400 where recorder.allCodes.count < 2 { Thread.sleep(forTimeInterval: 0.01) }
+        _ = await waitFor { entered.withLock { $0 } }
+        // On its own thread: `exit` blocks its caller, which must not be a cooperative one.
+        let took = Mutex<Duration?>(nil)
+        Thread.detachNewThread {
+            let started = ContinuousClock.now
+            restart.exit(code: 75, terminate: recorder.terminate)
+            took.withLock { $0 = ContinuousClock.now - started }
+        }
+        _ = await waitFor { took.withLock { $0 } != nil }
+        // launchctl never returns on its own: only the first attempt's 0.3 s deadline ends the wait.
+        #expect(try #require(took.withLock { $0 }) < TestTiming.prompt)
+        _ = await waitFor { recorder.allCodes.count >= 2 }
         #expect(recorder.allCodes == [75, 75])
     }
 

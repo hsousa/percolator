@@ -3,15 +3,6 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-private func eventually(timeout: Duration = .seconds(60), _ condition: @Sendable () async -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-        if await condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-    }
-    return await condition()
-}
-
 /// Opens once; every waiter (before or after) goes on.
 private actor DiffLatch {
     private var opened = false
@@ -209,7 +200,7 @@ private struct Rig {
 
         try GitFixture.write("object\n", to: "out/a.o", in: rig.f.repo)
         rig.watching.fire(path: rig.f.repo.path + "/out/a.o")
-        #expect(await eventually { await rig.service.droppedCount() == 1 })
+        #expect(await waitFor { await rig.service.droppedCount() == 1 })
         try GitFixture.write("changed\n", to: "README.md", in: rig.f.repo)
         rig.watching.fire(path: rig.f.repo.path + "/README.md")
 
@@ -255,7 +246,7 @@ private struct Rig {
         let secondTask = Task { for await _ in second {} }
         secondTask.cancel()
         await secondTask.value
-        #expect(await eventually { rig.watching.stopped == 1 })
+        #expect(await waitFor { rig.watching.stopped == 1 })
         #expect(await rig.service.watchCount() == 0)
     }
 

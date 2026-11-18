@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import PercolatorSimWorkerKit
 
@@ -203,7 +204,7 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
         let poses = FakePoses(cover: .landscapeLeft)
         let ops = table(ScriptedScreens(), poses: poses)   // cover lit, its own uiOrientation portrait
         _ = await ops.handle(udidRequest(1, "foldStatus"))
-        for _ in 0..<200 where ops.fold.snapshot.coverPose == nil { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
+        _ = await waitFor { ops.fold.snapshot.coverPose != nil }
         #expect(ops.fold.snapshot.coverPose == .landscapeLeft)
         #expect(await ops.handle(udidRequest(2, "foldStatus")).result?["degrees"] == "270")
     }
@@ -213,7 +214,7 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
         let poses = FakePoses(cover: .portrait)
         let ops = table(ScriptedScreens(), poses: poses)
         _ = await ops.handle(udidRequest(1, "foldStatus"))
-        for _ in 0..<200 where poses.reads == 0 { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
+        _ = await waitFor { poses.reads > 0 }
         let before = poses.reads
         await ops.fold.afterRotate?()
         #expect(poses.reads == before)
@@ -225,7 +226,7 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
         let provider = ScriptedScreens(swapAfter: 0, orientations: [1: .portrait])
         let ops = table(provider, poses: poses)
         _ = await ops.handle(udidRequest(1, "foldStatus"))   // the look starts a background pose read for the inner screen too
-        for _ in 0..<200 where ops.fold.snapshot.innerPose == nil { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
+        _ = await waitFor { ops.fold.snapshot.innerPose != nil }
         #expect(ops.fold.snapshot.innerPose == .landscapeRight)
         #expect(FoldState.shown(ops.fold.snapshot, tracked: .portrait) == .landscapeRight)
     }
@@ -235,7 +236,7 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
         let provider = ScriptedScreens(swapAfter: 0, orientations: [1: .portrait, 3: .landscapeRight])
         let ops = table(provider, poses: poses)
         _ = await ops.handle(udidRequest(1, "foldStatus"))
-        for _ in 0..<200 where ops.fold.snapshot.innerPose == nil { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
+        _ = await waitFor { ops.fold.snapshot.innerPose != nil }
         #expect(ops.fold.snapshot.innerPose == .landscapeLeft)   // the read landed, so the next check is not vacuous
         #expect(FoldState.shown(ops.fold.snapshot, tracked: .portrait) == .landscapeRight)
     }
@@ -340,13 +341,15 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
     @Test func aHungLookCountsAsNoneAfterTheLookLimit() async {
         let timing = FoldTiming(poll: .zero, stableChecks: 2, limit: .milliseconds(1), sleep: { _ in },
                                 lookLimit: .milliseconds(50))
-        let ops = table(HangingScreens(), timing: timing)
+        let screens = HangingScreens()
+        defer { screens.release() }
+        let ops = table(screens, timing: timing)
         let start = ContinuousClock.now
         let hello = await ops.handle(WorkerRequest(id: 1, op: "hello"))
         #expect(hello.ok && hello.result?["capabilities"]?.contains("fold") != true)
         let status = await ops.handle(udidRequest(2, "foldStatus"))
         #expect(!status.ok && status.message == "fold unavailable")
-        #expect(ContinuousClock.now - start < .seconds(1))
+        #expect(ContinuousClock.now - start < TestTiming.prompt)
     }
 
     /// Every look (status, fold settle, after-rotate) enumerates the screens before sampling any brightness or orientation.
@@ -364,11 +367,15 @@ private final class FakePoses: GuestPoseReading, @unchecked Sendable {
     }
 }
 
-/// Two screens whose enumeration blocks for 2 s (a hung CoreSimulator lookup).
-private final class HangingScreens: FoldScreenProviding, @unchecked Sendable {
+/// Two screens whose enumeration blocks until `release()` (a hung CoreSimulator lookup).
+private final class HangingScreens: FoldScreenProviding, Sendable {
+    private let released = Mutex(false)
+    /// Ends every hung enumeration, so no look's GCD thread outlives the test.
+    func release() { released.withLock { $0 = true } }
     func isAvailable(_ frameworks: LoadedFrameworks?) -> Bool { true }
+    /// Hangs (on the look's own GCD thread) until released: a look not cut at `lookLimit` hangs the test to its time limit.
     func screens() throws -> [FoldScreen] {
-        Thread.sleep(forTimeInterval: 2)
+        while !released.withLock({ $0 }) { Thread.sleep(forTimeInterval: 0.005) }
         return [FoldCoreTests.cover, FoldCoreTests.inner]
     }
     func brightness(of screen: FoldScreen) throws -> Double { 120 }

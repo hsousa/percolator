@@ -100,14 +100,9 @@ private func touch(_ id: Int, _ phase: String, _ x: String, _ y: String, pointer
     return request(id, "touch", args)
 }
 
-/// Polls `condition` (test-side only) until true or 5 s pass.
+/// Polls `condition` (test-side only) until true (no deadline: the test's time limit bounds it).
 private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
-    let end = ContinuousClock.now + .seconds(5)
-    while ContinuousClock.now < end {
-        if await condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
-    }
-    return false
+    await waitFor(condition)
 }
 
 private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 && abs(a.y - b.y) < 1e-9 }
@@ -382,7 +377,7 @@ private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 &
         transport.stall()
         let started = ContinuousClock.now
         #expect(await ops.handle(request(1, "button", ["name": "home"])).message == "hid timed out")
-        #expect(ContinuousClock.now - started < .seconds(2))
+        #expect(ContinuousClock.now - started < TestTiming.prompt, "the stalled send never ends on its own")
         transport.openGate()
         let next = await ops.handle(request(2, "button", ["name": "lock"]))
         #expect(next.ok, "\(next.message ?? "")")

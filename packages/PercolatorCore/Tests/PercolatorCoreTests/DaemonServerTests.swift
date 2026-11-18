@@ -117,8 +117,7 @@ actor ConnectionRecorder: RequestHandling {
         #expect(await recorder.ended.isEmpty)
 
         await first.close()
-        let deadline = ContinuousClock.now + .seconds(10)
-        while await recorder.ended.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        _ = await waitFor { await !recorder.ended.isEmpty }
         #expect(await recorder.ended == [requests[0]])
     }
     @Test(.timeLimit(.minutes(1)))

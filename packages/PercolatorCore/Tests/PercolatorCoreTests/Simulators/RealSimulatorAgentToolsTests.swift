@@ -114,19 +114,27 @@ extension RealSimulatorTests {
         #expect(await !rig.daemon.simulators.isAttached(udid))
     }
 
-    /// Polls `simulator_ui_tree` (≤ 60 s) until `done` holds on two identical reads in a row (a fresh device's Settings
-    /// inserts rows while it loads: a tap on a moving row lands elsewhere); throws with the last tree otherwise.
+    /// Polls `simulator_ui_tree` (until the suite's time limit) until `done` holds on two identical reads 1 s apart (a
+    /// fresh device's Settings inserts rows while it loads: a tap on a moving row lands elsewhere); throws with the last
+    /// tree otherwise.
     private func tree(until what: String, _ call: (String, String) async -> (text: String, isError: Bool),
                       _ done: (LiveTree) -> Bool) async throws -> LiveTree {
         var last = ""
-        for _ in 0..<60 {
+        var found: LiveTree?
+        _ = await waitFor {
             let result = await call("simulator_ui_tree", "")
             defer { last = result.text }
             // Right after boot the home screen isn't frontmost for ~15 s: the tool's advice, not a raw worker message.
             if result.isError { #expect(result.text.hasPrefix("No app is in front on"), "ui tree: \(result.text)") }
-            if !result.isError, result.text == last, let tree = LiveTree(result.text), done(tree) { return tree }
-            try await Task.sleep(for: .seconds(1))
+            if !result.isError, result.text == last, let tree = LiveTree(result.text), done(tree) {
+                found = tree
+                return true
+            }
+            // The stability window between the two reads, not a deadline.
+            do { try await Task.sleep(for: .seconds(1)) } catch {}
+            return false
         }
+        if let found { return found }
         Issue.record("no \(what) in the ui tree; last: \(last)")
         throw LiveToolsFailed()
     }

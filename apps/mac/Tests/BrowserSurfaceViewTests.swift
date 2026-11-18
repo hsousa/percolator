@@ -118,11 +118,10 @@ func otherMouseEvent(_ type: CGEventType, button: UInt32) throws -> NSEvent {
 
     private func settle() async throws { try await Task.sleep(for: .milliseconds(150)) }
 
-    /// Fails the test when `condition` doesn't hold within 5 s.
+    /// Fails the test when `condition` doesn't hold before the test's time limit.
     private func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        if !condition() { Issue.record("waitUntil timed out", sourceLocation: sourceLocation) }
+        // A closure literal, so the check runs on the main actor (a sync closure converted to async runs off it).
+        if await !waitFor({ condition() }) { Issue.record("waitUntil timed out", sourceLocation: sourceLocation) }
     }
 
     @Test func aContextIsHostedSwappedAndCleared() async throws {

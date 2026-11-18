@@ -44,11 +44,7 @@ final class HangingCleaner: WorktreeArtifactCleaning {
 
 @Suite(.timeLimit(.minutes(1))) struct ArchiveCleanupTests {
     private func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
-        for _ in 0..<200 {
-            if condition() { return true }
-            do { try await Task.sleep(for: .milliseconds(25)) } catch { break }
-        }
-        return condition()
+        await waitFor(condition)
     }
 
     private func worktreeSession(_ f: ManagerFixture, name: String = "wt") async throws -> (Session, String) {

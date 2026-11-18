@@ -244,8 +244,8 @@ private final class LastValue: Sendable {
         #expect(await waitUntil { renderer.stats.ticks > 0 })
         for byte in UInt8(1)...2 {
             ring.publish(byte: byte)
-            try await Task.sleep(for: .milliseconds(400))
-            #expect(!renderer.isOversampling)
+            // `activeTicks` is sticky evidence of a mode a stalled sample of `isOversampling` could miss (#375).
+            #expect(await staysFalse(for: .milliseconds(400)) { renderer.isOversampling || renderer.stats.activeTicks > 0 })
         }
         #expect(renderer.stats.activeTicks == 0)
     }
@@ -298,9 +298,11 @@ private final class LastValue: Sendable {
         // Wait for the ring to be opened and a first frame shown, so the burst's count does not depend on tick timing.
         ring.publish(byte: 1)
         #expect(await waitUntil { shows(layer, byte: 1) })
+        // Frames spread over the renderer's ticks (each lands after a tick that may already oversample), then ten at once.
         for byte in UInt8(2)...20 {
             ring.publish(byte: byte)
-            try await Task.sleep(for: .milliseconds(5))
+            let ticks = renderer.stats.ticks
+            _ = await waitUntil { renderer.stats.ticks > ticks }
         }
         for byte in UInt8(21)...30 { ring.publish(byte: byte) }
         #expect(await waitUntil { shows(layer, byte: 30) })
@@ -544,11 +546,11 @@ private final class LastValue: Sendable {
         // while the mapped ring is alive.
         let swap = try TestRing(name: TestRing.makeName())
         defer { swap.close() }
-        let deadline = ContinuousClock.now + .milliseconds(700)
-        while ContinuousClock.now < deadline {
+        // A heartbeat on every check of the window.
+        #expect(await staysFalse(for: .milliseconds(700)) {
             ring.heartbeat()
-            try await Task.sleep(for: .milliseconds(20))
-        }
+            return replaced.count != 0
+        })
         #expect(replaced.count == 0)
     }
 
@@ -597,15 +599,15 @@ private final class LastValue: Sendable {
                                     onRingLost: { lost.record() })
         defer { renderer.stop() }
         renderer.start()
-        let deadline = ContinuousClock.now + .milliseconds(1500)
         var last = ContinuousClock.now
         var maxGap = Duration.zero
-        while ContinuousClock.now < deadline {
+        // A heartbeat on every check of the window, its gaps measured.
+        _ = await staysFalse(for: .milliseconds(1500)) {
             ring.heartbeat()
             let now = ContinuousClock.now
             maxGap = max(maxGap, now - last)
             last = now
-            try await Task.sleep(for: .milliseconds(20))
+            return lost.count != 0
         }
         let reported = lost.count
         maxGap = max(maxGap, ContinuousClock.now - last)
@@ -659,10 +661,11 @@ private final class LastValue: Sendable {
     }
 }
 
-/// Spins the calling thread (the main queue stays blocked) until the renderer has copied a frame, at most 15 s (the copy runs on the renderer's own thread: milliseconds unless the machine stalls).
+/// Spins the calling thread (the main queue stays blocked, so it cannot suspend) until the renderer has copied a frame
+/// (the copy runs on the renderer's own thread: milliseconds unless the machine stalls) or the test's time limit
+/// cancelled its task (no wall-clock deadline of its own: the caller's count check then fails).
 private func blockUntilCopied(_ renderer: RingRenderer) {
-    let deadline = ContinuousClock.now + .seconds(15)
-    while renderer.stats.copies == 0, ContinuousClock.now < deadline { Thread.sleep(forTimeInterval: 0.002) }
+    while renderer.stats.copies == 0, !Task.isCancelled { Thread.sleep(forTimeInterval: 0.002) }
 }
 
 private final class Instants: Sendable {

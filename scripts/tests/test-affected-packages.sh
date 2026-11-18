@@ -137,7 +137,7 @@ check "no origin/main (no merge-base) exits 2" $([[ $? -eq 2 ]]; echo $?)
 
 # The guards lane's filter: printed by the script, the one issue.md and done.md run (kept identical).
 filter=$("$script" --guards-filter)
-for suite in AgentsDocSizeGuardTests LayeringGuardTests SuiteTimeLimitGuardTests CancellableWaitGuardTests IndexAfterExpectGuardTests \
+for suite in AgentsDocSizeGuardTests LayeringGuardTests SuiteTimeLimitGuardTests CancellableWaitGuardTests WallClockWaitGuardTests IndexAfterExpectGuardTests \
   SpawnInheritanceGuardTests BlockingIOGuardTests ManualClockSyncTests BrowserRemoteInputTests; do
   [[ "|$filter|" == *"|$suite|"* ]]; check "guards filter runs $suite" $?
 done

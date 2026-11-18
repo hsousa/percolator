@@ -95,7 +95,7 @@ import Testing
         // Stopped: a change sends nothing, not even after a while.
         let sent = rig.filters.count
         rig.viewing = []
-        #expect(await !HostFixtures.eventually(timeout: .milliseconds(200)) { rig.filters.count != sent })
+        #expect(await staysFalse(for: .milliseconds(200)) { rig.filters.count != sent })
     }
 
     @Test func theFilterLoopEndsOnceItsTargetIsGone() async {

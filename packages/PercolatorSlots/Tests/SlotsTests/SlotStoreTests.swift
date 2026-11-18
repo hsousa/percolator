@@ -360,7 +360,7 @@ import Testing
         #expect(try store.snapshot().pools.first?.waiting.map(\.label) == ["sleeper"])
         sleeper.terminate()
         // Bounded, async: `waitUntilExit()` would block a cooperative thread and ignore the time limit.
-        try #require(await eventually(within: 20) { !sleeper.isRunning }, "sleeper still running after SIGTERM")
+        try #require(await eventually { !sleeper.isRunning }, "sleeper still running after SIGTERM")
         #expect(try store.snapshot().pools.first?.waiting == [])
         #expect(root.ticketFiles().isEmpty)
         // Under `.flock` the same unlocked file would have been stale right away.

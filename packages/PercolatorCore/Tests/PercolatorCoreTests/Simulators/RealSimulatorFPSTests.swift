@@ -54,10 +54,10 @@ struct RealSimulatorFPSTests {
                                        attachments: RecordingAttacher())
         let params = SimulatorDeviceParams(sessionID: session, udid: udid)
         var attached: SimulatorAttached?
-        // The display may come up a moment after boot: re-attach until the ring exists.
-        for _ in 0..<15 where attached?.ringName == nil {
-            if attached != nil { try await Task.sleep(for: .seconds(2)) }
+        // The display may come up a moment after boot: re-attach (2 s apart) until the ring exists.
+        _ = try await waitFor(every: .seconds(2)) {
             attached = try await service.attach(params, wantsRing: true)
+            return attached?.ringName != nil
         }
         let info = try #require(attached, "attach failed")
         let name = try #require(info.ringName, "attach returned no ring: \(info)")
@@ -82,11 +82,9 @@ struct RealSimulatorFPSTests {
         let clock = ContinuousClock()
         let begin = clock.now
         let firstCounter = ring.header.frameCounter
-        var counters: [(Duration, UInt64)] = [(.zero, firstCounter)]
-        while clock.now - begin < Self.duration {
-            try await Task.sleep(for: .milliseconds(100))
-            counters.append((clock.now - begin, ring.header.frameCounter))
-        }
+        // The measuring window (a fixed duration, not a wait for anything); only its end counter is reported.
+        try await Task.sleep(for: Self.duration)
+        let lastCounter = ring.header.frameCounter
         let elapsed = Self.seconds(clock.now - begin)
         swiper.cancel()
         await swiper.value
@@ -95,7 +93,7 @@ struct RealSimulatorFPSTests {
         func delta(_ key: String) -> Double { (after[key] ?? 0) - (before[key] ?? 0) }
         let samples = delta("samples"), published = delta("published")
         func avgMs(_ key: String, over count: Double) -> Double { count > 0 ? delta(key) / count * 1000 : 0 }
-        let counterDelta = Double((counters.last?.1 ?? 0) &- firstCounter)
+        let counterDelta = Double(lastCounter &- firstCounter)
         let line = String(
             format: "SIMFPS udid=%@ size=%dx%d publishFps=%.1f counterFps=%.1f samples=%d samplePeriodMsAvg=%.2f samplePeriodMsMax=%.2f "
                 + "captureMsAvg=%.2f captureMsMax=%.2f lockMsAvg=%.2f packMsAvg=%.2f scaleMsAvg=%.2f publishMsAvg=%.2f publishMsMax=%.2f "
@@ -161,11 +159,15 @@ struct RealSimulatorFPSTests {
             // the wake lateness to every step, driving the guest slower than the pump samples).
             let clock = ContinuousClock()
             var deadline = clock.now
-            for step in 1...steps where !Task.isCancelled {
+            // Pacing (the touch rate under test), not a wait for anything: a move that ran more than half a period late
+            // restarts the schedule from now.
+            var step = 1
+            while step <= steps, !Task.isCancelled {
                 await send("move", from + (to - from) * Double(step) / Double(steps))
-                deadline += period
-                if deadline < clock.now - period / 2 { deadline = clock.now }
+                let next = deadline + period
+                deadline = next < clock.now - period / 2 ? clock.now : next
                 do { try await clock.sleep(until: deadline) } catch { break }
+                step += 1
             }
             await send("up", to)
             downwards.toggle()

@@ -23,12 +23,7 @@ import PercolatorProtocol
     }
 
     private func poll(_ condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
-        }
-        return condition()
+        await waitFor(condition)
     }
 
     @Test func aPageKeyIsThePageSurface() {

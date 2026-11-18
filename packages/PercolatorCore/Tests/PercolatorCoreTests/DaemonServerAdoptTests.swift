@@ -30,8 +30,7 @@ import PercolatorProtocol
         #expect(serverEnd.startCount == 1)
 
         clientEnd.cancel()
-        for _ in 0..<1000 where server.connectionCount > 0 { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(server.connectionCount == 0)
+        #expect(await waitFor { server.connectionCount == 0 })
         #expect(serverEnd.cancelCount >= 1)
         await server.stop()
     }

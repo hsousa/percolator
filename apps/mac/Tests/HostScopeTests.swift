@@ -104,14 +104,9 @@ import Testing
             : LaunchOptions(arguments: ["Percolator"], environment: ["XCTestConfigurationFilePath": "/x"])
     }
 
-    /// Polls `condition` on the main actor until it holds or `timeout` passes.
-    static func eventually(timeout: Duration = .seconds(5), _ condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-        }
-        return condition()
+    /// Polls `condition` on the main actor until it holds (the test's time limit bounds it).
+    static func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
+        await waitFor { condition() }
     }
 }
 

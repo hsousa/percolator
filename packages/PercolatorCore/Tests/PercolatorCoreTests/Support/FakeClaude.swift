@@ -217,13 +217,16 @@ struct FakeClaude {
         return stdinLines().last { $0.contains(text) }
     }
 
-    /// The pid of the stdout holder left by `#holder`, once it has started.
+    /// The pid of the stdout holder left by `#holder`, once it has started (throws once the test's time limit cancels
+    /// the wait).
     func waitForHolder() async throws -> pid_t {
-        for _ in 0 ..< 250 {
-            if let text = try? String(contentsOf: directory.appending(path: "holder.pid"), encoding: .utf8), let pid = pid_t(text) { return pid }
-            try await Task.sleep(for: .milliseconds(20))
+        var holder: pid_t?
+        _ = await waitFor {
+            holder = (try? String(contentsOf: directory.appending(path: "holder.pid"), encoding: .utf8)).flatMap { pid_t($0) }
+            return holder != nil
         }
-        throw CocoaError(.fileNoSuchFile)
+        guard let holder else { throw CocoaError(.fileNoSuchFile) }
+        return holder
     }
 
     func configuration(arguments: [String] = [], workspace: URL) -> ProcessConfiguration {

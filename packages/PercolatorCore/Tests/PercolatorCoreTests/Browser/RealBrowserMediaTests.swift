@@ -185,8 +185,8 @@ extension RealBrowserHostTests {
         }
     }
 
-    static func waitFor(_ what: String, timeout: Duration = .seconds(10), _ condition: @Sendable () async -> Bool) async throws {
-        guard await eventually(timeout: timeout, condition) else { throw NoEvent(description: "timed out waiting for \(what)") }
+    static func waitFor(_ what: String, _ condition: @Sendable () async -> Bool) async throws {
+        guard await eventually(condition) else { throw NoEvent(description: "timed out waiting for \(what)") }
     }
 
     // 12 (#317): two viewers with their own budgets on one tab: config then a keyframe first, frames flow with acks,
@@ -196,14 +196,14 @@ extension RealBrowserHostTests {
         try await withMediaRig { rig in
             let big = rig.viewer(), small = rig.viewer()
             try await big.attach(rig.service, tab: rig.tab, maxPixels: 1280 * 720)
-            try await Self.waitFor("first frame of the big viewer", timeout: .seconds(5)) { !big.frames().isEmpty }
+            try await Self.waitFor("first frame of the big viewer") { !big.frames().isEmpty }
             guard case .config(let w, let h)? = big.received.first?.item, let first = big.frames().first else {
                 Issue.record("first lane message is no config: \(big.received.prefix(2))")
                 return
             }
             #expect(first.keyframe && w * h <= 1280 * 720 && w * h > 0, "\(w)x\(h) \(first)")
             try await small.attach(rig.service, tab: rig.tab, maxPixels: 320 * 180)
-            try await Self.waitFor("first frame of the small viewer", timeout: .seconds(5)) { !small.frames().isEmpty }
+            try await Self.waitFor("first frame of the small viewer") { !small.frames().isEmpty }
             let smallConfig = try #require(small.configs().first)
             #expect(small.frames().first?.keyframe == true && smallConfig.width * smallConfig.height <= 320 * 180, "\(smallConfig)")
             #expect(try await rig.stats()["media_sessions"] == "2")
@@ -249,11 +249,11 @@ extension RealBrowserHostTests {
         try await withMediaRig { rig in
             let page = rig.viewer()
             try await page.attach(rig.service, tab: rig.tab, maxPixels: 640 * 360)
-            try await Self.waitFor("first page frame", timeout: .seconds(5)) { !page.frames().isEmpty }
+            try await Self.waitFor("first page frame") { !page.frames().isEmpty }
             try await rig.service.openInspector(BrowserTabTarget(tabID: rig.tab))
             let inspector = MediaViewer(media: rig.media, connection: page.connection)
             try await inspector.attach(rig.service, tab: rig.tab, maxPixels: 640 * 360, surface: .inspector)
-            try await Self.waitFor("first inspector frame", timeout: .seconds(10)) { inspector.frames().contains { $0.keyframe } }
+            try await Self.waitFor("first inspector frame") { inspector.frames().contains { $0.keyframe } }
             #expect(inspector.configs().first.map { $0.width * $0.height <= 640 * 360 && $0.width > 0 } == true)
             #expect(try await rig.stats()["media_sessions"] == "2")
             try await rig.service.closeInspector(BrowserTabTarget(tabID: rig.tab))
@@ -274,7 +274,7 @@ extension RealBrowserHostTests {
         try await withMediaRig(path: "/index.html?noise", stallTimeout: .seconds(2)) { rig in
             let viewer = rig.viewer()
             try await viewer.attach(rig.service, tab: rig.tab, maxPixels: 1280 * 720)
-            try await Self.waitFor("first frame", timeout: .seconds(5)) { !viewer.frames().isEmpty }
+            try await Self.waitFor("first frame") { !viewer.frames().isEmpty }
             try await Task.sleep(for: .milliseconds(500))
             let baseMark = viewer.mark
             try await Task.sleep(for: .seconds(1))
@@ -283,15 +283,15 @@ extension RealBrowserHostTests {
 
             await viewer.setAcking(false)
             let media = rig.media, connection = viewer.connection, tab = rig.tab
-            try await Self.waitFor("held with acks withheld", timeout: .seconds(5)) {
+            try await Self.waitFor("held with acks withheld") {
                 await media.senderState(connection: connection, tab: tab)?.held == true
             }
-            try await Self.waitFor("rate cut by an abandon", timeout: .seconds(5)) {
+            try await Self.waitFor("rate cut by an abandon") {
                 (await media.senderState(connection: connection, tab: tab)?.bitrate ?? .max) < start
             }
             let recoverMark = viewer.mark
             await viewer.setAcking(true)
-            try await Self.waitFor("a recovery frame once acks are back", timeout: .seconds(5)) {
+            try await Self.waitFor("a recovery frame once acks are back") {
                 viewer.frames(after: recoverMark).contains { $0.keyframe || $0.refresh }
             }
             try await Task.sleep(for: .milliseconds(500))
@@ -305,7 +305,7 @@ extension RealBrowserHostTests {
 
             // Stalled: a send that never returns ends the stream after the stall timeout (2 s here).
             viewer.setGated(true)
-            try await Self.waitFor("ended stalled", timeout: .seconds(6)) { viewer.ended.map(\.reason) == [.stalled] }
+            try await Self.waitFor("ended stalled") { viewer.ended.map(\.reason) == [.stalled] }
             viewer.setGated(false)
             #expect(await media.sessionCount() == 0)
             try await Self.waitFor("no host media session") { (try? await rig.stats()["media_sessions"]) == "0" }
@@ -319,7 +319,7 @@ extension RealBrowserHostTests {
         try await withMediaRig(path: "/index.html?remote") { rig in
             let viewer = rig.viewer()
             try await viewer.attach(rig.service, tab: rig.tab, maxPixels: 1280 * 720)
-            try await Self.waitFor("first frame", timeout: .seconds(5)) { !viewer.frames().isEmpty }
+            try await Self.waitFor("first frame") { !viewer.frames().isEmpty }
             let media = rig.media, connection = viewer.connection, tab = rig.tab
             let sid1 = try #require(await media.sid(connection: connection, tab: tab))
             let pid = try #require(rig.host.hostPID())
@@ -328,10 +328,10 @@ extension RealBrowserHostTests {
             try await Self.waitFor("client restarting") { await client.status == .restarting }
             let mark = viewer.mark
             _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.hello))
-            try await Self.waitFor("new sid after the relaunch", timeout: .seconds(20)) {
+            try await Self.waitFor("new sid after the relaunch") {
                 await media.sid(connection: connection, tab: tab).map { $0 != sid1 } ?? false
             }
-            try await Self.waitFor("keyframe from the relaunched host", timeout: .seconds(10)) {
+            try await Self.waitFor("keyframe from the relaunched host") {
                 viewer.frames(after: mark).first?.keyframe == true
             }
             #expect(viewer.ended.isEmpty, "a relaunch keeps the stream")
@@ -377,7 +377,7 @@ extension RealBrowserHostTests {
                         viewers.append(viewer)
                     }
                     let watching = viewers
-                    try await Self.waitFor("frames for every viewer", timeout: .seconds(5)) { watching.allSatisfy { !$0.frames().isEmpty } }
+                    try await Self.waitFor("frames for every viewer") { watching.allSatisfy { !$0.frames().isEmpty } }
                     try await Task.sleep(for: .seconds(1))
                     try await measure(rig, viewers: viewers, label: "1280x800 pt scale \(scale), \(count) viewer(s), budget \(budget)")
                 }
@@ -393,17 +393,19 @@ extension RealBrowserHostTests {
                                                            newID: BrowserTabID(host: Self.mediaHost, local: "still"))
             let viewer = rig.viewer()
             try await viewer.attach(rig.service, tab: still, maxPixels: 1280 * 720)
-            try await Self.waitFor("still page first frame", timeout: .seconds(5)) { !viewer.frames().isEmpty }
+            try await Self.waitFor("still page first frame") { !viewer.frames().isEmpty }
             try await Task.sleep(for: .milliseconds(500))
             var latencies: [Double] = []
             for _ in 0..<15 {
                 let mark = viewer.mark
                 let t0 = MediaViewer.nowUs()
                 _ = try await rig.service.remoteInput(still, .mouse(.init(type: .down, button: .left, x: 0.5, y: 0.5, clicks: 1, modifiers: 0)))
-                try await Self.waitFor("frame after a click", timeout: .seconds(3)) { !viewer.frames(after: mark).isEmpty }
+                try await Self.waitFor("frame after a click") { !viewer.frames(after: mark).isEmpty }
                 if let next = viewer.frames(after: mark).first { latencies.append(Double(next.receiptUs - t0) / 1000) }
                 _ = try await rig.service.remoteInput(still, .mouse(.init(type: .up, button: .left, x: 0.5, y: 0.5, clicks: 1, modifiers: 0)))
-                try await Task.sleep(for: .milliseconds(250))
+                // No frame for 250 ms: one trailing this click never lands after the next sample's mark.
+                var settled = viewer.mark
+                while await !staysFalse(for: .milliseconds(250), { viewer.mark != settled }) { settled = viewer.mark; try Task.checkCancellation() }
             }
             print(String(format: "MEASURED media click→frame (still page, 1000x700 pt, remoteinput down → first lane frame) n=%d p50=%.1f ms p90=%.1f ms max=%.1f ms",
                          latencies.count, Self.percentile(latencies, 0.5), Self.percentile(latencies, 0.9), latencies.max() ?? 0))

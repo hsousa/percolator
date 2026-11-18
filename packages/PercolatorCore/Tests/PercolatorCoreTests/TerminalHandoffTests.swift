@@ -18,15 +18,6 @@ private func watch(_ f: ManagerFixture, _ id: TerminalID) async throws -> Termin
     return probe
 }
 
-private func eventually(timeout: Duration = .seconds(30), _ condition: @Sendable () async -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-        if await condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-    }
-    return await condition()
-}
-
 /// The fake Claude TUI (`FakeClaude` without `-p`).
 private func tui(_ f: ManagerFixture) -> TerminalProgram {
     TerminalProgram(executable: f.fake.executable, arguments: ["--resume", "x"], strippedVariables: ClaudeProvider().strippedVariables)
@@ -106,7 +97,7 @@ private func tui(_ f: ManagerFixture) -> TerminalProgram {
         let probe = try await watch(f, exiting.id)
         #expect(await probe.waitFor("READY"))
         #expect(await f.terminals.write(Data("exit 3\n".utf8), to: exiting.id))
-        #expect(await eventually { seen.withLock { $0 } == [agent] })
+        #expect(await waitFor { seen.withLock { $0 } == [agent] })
 
         let current = try #require(await f.store.session(session.id))
         let closing = try await f.terminals.openHandoff(agent: agent, program: tui(f), cols: 80, rows: 24, session: current, project: project)

@@ -45,7 +45,7 @@ import PercolatorProtocol
         try handle.seekToEnd()
         try handle.write(contentsOf: Data((line + "\n").utf8))
         try handle.close()
-        for _ in 0 ..< 500 where await rig.f.agents.conversation(of: rig.agent).items.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitFor { await rig.f.agents.conversation(of: rig.agent).items.count >= 2 }
         let message = try #require(Self.lastUser(await rig.f.agents.conversation(of: rig.agent)))
         #expect(message.text == "see [File #1]")
         #expect(message.attachments == [PromptAttachment(number: 1, id: info.id, info: info)])

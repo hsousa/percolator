@@ -324,20 +324,15 @@ extension ShellEnvironmentTests {
         let shell = try fakeShell(in: temp, body: #"echo $$ > "${0%/*}/shell.pid"; sleep 30"#) // `pidFile`, beside it
         let task = Task { await ShellEnvironment(shell: shell).capture() }
         var pid: pid_t?
-        for _ in 0 ..< 200 where pid == nil {
+        _ = await waitFor {
             pid = (try? String(contentsOfFile: pidFile, encoding: .utf8)).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            if pid == nil { try await Task.sleep(for: .milliseconds(25)) }
+            return pid != nil
         }
         let shellPID = try #require(pid)
         defer { kill(shellPID, SIGKILL) }
         task.cancel()
         #expect(await task.value == nil)
-        var alive = true
-        for _ in 0 ..< 200 where alive {
-            alive = kill(shellPID, 0) == 0
-            if alive { try await Task.sleep(for: .milliseconds(25)) }
-        }
-        #expect(!alive)
+        #expect(await waitFor { kill(shellPID, 0) != 0 })
     }
 
     @Test(.timeLimit(.minutes(1)))

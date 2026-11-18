@@ -154,7 +154,7 @@ struct RunHistoryTests {
         defer { holder.crash() }
         let start = Date()
         #expect(throws: SlotError.self) { try history.append(self.record(seq: 1, endedAt: self.now), now: self.now, lockWait: 0.2) }
-        #expect(Date().timeIntervalSince(start) < 5)
+        #expect(Date().timeIntervalSince(start) < TestTiming.prompt / .seconds(1), "gave up instead of waiting for the holder")
         #expect(history.records().isEmpty)
     }
 

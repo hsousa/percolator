@@ -13,12 +13,10 @@ import PercolatorProtocol
 
     private static let quick: @Sendable (Duration) async throws -> Void = { _ in try await Task.sleep(for: .milliseconds(5)) }
 
-    /// Polls until `condition` holds or `timeout` passes (generous: only main-actor starvation under load makes it long);
-    /// returns whether it held, so call sites `#require` it and a timeout reads as one.
-    private func waitUntil(timeout: Duration = .seconds(30), _ condition: @MainActor () -> Bool) async -> Bool {
-        let end = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < end { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
-        return condition()
+    /// Polls until `condition` holds (the test's time limit bounds it); returns whether it held, so call sites `#require`
+    /// it and a timeout reads as one.
+    private func waitUntil(_ condition: @MainActor () -> Bool) async -> Bool {
+        await waitFor(condition)
     }
 
     private static func summary() -> DiffSummary {

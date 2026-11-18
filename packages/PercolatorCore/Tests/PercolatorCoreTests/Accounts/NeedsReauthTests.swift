@@ -21,11 +21,7 @@ import Testing
     /// anything it reported before has been recorded by then).
     private func run(_ f: ManagerFixture, _ session: Session, until status: SessionStatus) async throws {
         try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "hello"))
-        for _ in 0 ..< 500 {
-            if await f.store.session(session.id)?.status == status { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(await f.store.session(session.id)?.status == status)
+        #expect(await waitFor { await f.store.session(session.id)?.status == status })
         await f.agents.stop([session.agents[0].id])
     }
 

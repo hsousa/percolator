@@ -327,7 +327,7 @@ import PercolatorProtocol
             dialing.continuation.yield()
             return try await daemon.dialer(url, headers)
         }
-        let connector = Self.connector(daemon, routes: [Self.a, Self.b], handshakeTimeout: .seconds(30), dialer: dialer)
+        let connector = Self.connector(daemon, routes: [Self.a, Self.b], handshakeTimeout: TestTiming.beyondTheTimeLimit, dialer: dialer)
         let attempt = Task { try await connector.connect() }
         var iterator = dialing.stream.makeAsyncIterator()
         _ = await iterator.next()
@@ -335,7 +335,7 @@ import PercolatorProtocol
         let cancelled = ContinuousClock.now
         attempt.cancel()
         await #expect(throws: CancellationError.self) { _ = try await attempt.value }
-        #expect(ContinuousClock.now - cancelled < .seconds(2), "cancelling never waits for the dial")
+        #expect(ContinuousClock.now - cancelled < TestTiming.prompt, "cancelling never waits for the dial")
         await daemon.releaseStuckDials()
         await daemon.settle()
         #expect(daemon.dials.map(\.url) == [Self.a], "no other route is tried")

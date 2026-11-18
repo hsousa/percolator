@@ -55,7 +55,7 @@ struct WatchdogCLITests {
             ["run", "--max-run", "1s", "--max-idle", "0", "--", "sh", "-c", script], env: fixture.env
         )
         #expect(status == 124)
-        #expect(Date().timeIntervalSince(start) < 10)
+        #expect(Date().timeIntervalSince(start) < TestTiming.prompt / .seconds(1), "capped at 1 s, not the 1000 s sleep")
         #expect(job.stderr.hasSuffix("xcslot: exceeded max run 1s, killed\n"), "stderr: \(job.stderr)")
         let grandchild = try #require(Int32(fixture.read("gpid")))
         #expect(await eventually { !Self.isAlive(grandchild) }, "the grandchild in its own group is killed too")
@@ -72,7 +72,7 @@ struct WatchdogCLITests {
         )
         let elapsed = Date().timeIntervalSince(start)
         #expect(status == 124)
-        #expect(elapsed >= 3 && elapsed < 12, "cap 2 s + grace 1 s, took \(elapsed) s")
+        #expect(elapsed >= 3 && elapsed < TestTiming.prompt / .seconds(1), "cap 2 s + grace 1 s, took \(elapsed) s")
         #expect(job.stderr.contains("xcslot: exceeded max run 2s, killed"))
         let child = try #require(Int32(fixture.read("pid")))
         #expect(!Self.isAlive(child))
@@ -112,7 +112,7 @@ struct WatchdogCLITests {
         let (status, job) = try await fixture.box.run(["run", "--max-idle", "2s", "--", "sleep", "1000"], env: fixture.env)
         let elapsed = Date().timeIntervalSince(start)
         #expect(status == 124)
-        #expect(elapsed >= 2 && elapsed < 8, "idle 2 s, took \(elapsed) s")
+        #expect(elapsed >= 2 && elapsed < TestTiming.prompt / .seconds(1), "idle 2 s, took \(elapsed) s")
         #expect(job.stderr.hasSuffix("xcslot: idle for 2s (no output, no CPU), killed\n"), "stderr: \(job.stderr)")
         let report = try #require(fixture.hangFiles().first)
         #expect(report.hasPrefix("xcode-1-\(job.pid)-") && report.hasSuffix(".txt"))
@@ -264,7 +264,7 @@ struct WatchdogCLITests {
         let script = #"$| = 1; for my $i (1..20000) { my $fh = $i % 2 ? *STDOUT : *STDERR; "#
             + #"printf $fh "%s%06d %s\n", ($i % 2 ? "o" : "e"), $i, "x" x 48 }"#
         let job = try fixture.launchPiped(["run", "--max-idle", "2s", "--", "perl", "-e", script], status: "status")
-        #expect(await job.wait(seconds: 30) == 0)
+        #expect(await job.wait() == 0)
         #expect(fixture.read("status") == "0")
         let expected = (1...20000).map { i in (i % 2 == 1 ? "o" : "e") + String(format: "%06d ", i) + String(repeating: "x", count: 48) + "\n" }
             .joined()
@@ -298,14 +298,15 @@ struct WatchdogCLITests {
         let fixture = try Fixture()
         let statusFile = fixture.file("status")
         let errFile = fixture.file("stderr")
-        let script = #"{ "$0" "$@" 2>'\#(errFile)'; echo $? > '\#(statusFile)'; } | sleep 20"#
+        let script = #"{ "$0" "$@" 2>'\#(errFile)'; echo $? > '\#(statusFile)'; } | sleep 60"#
         let start = Date()
         let job = try fixture.box.launch(
             ["run", "--max-idle", "2s", "--", "perl", "-e", #"print "x" x 400000; sleep 1000"#],
             launcher: ["/bin/sh", "-c", script], env: fixture.env
         )
-        #expect(await eventually(within: 12) { fixture.read("status") == "124" }, "status: \(fixture.read("status"))")
-        #expect(Date().timeIntervalSince(start) < 12)
+        #expect(await eventually { fixture.read("status") == "124" }, "status: \(fixture.read("status"))")
+        // The consumer stalls for 60 s (the time limit): a kill blocked on it would end well past this.
+        #expect(Date().timeIntervalSince(start) < TestTiming.prompt / .seconds(1))
         #expect(fixture.box.tickets().isEmpty)
         #expect(fixture.read("stderr").contains("idle for 2s"))
         job.signal(SIGKILL)
@@ -314,9 +315,10 @@ struct WatchdogCLITests {
     @Test func daemonizedGrandchildHoldingPipeDoesNotDelayExit() async throws {
         let fixture = try Fixture()
         let start = Date()
-        let job = try fixture.launchPiped(["run", "--max-idle", "60s", "--", "sh", "-c", "sleep 20 & echo hi"], status: "status")
-        #expect(await job.wait(seconds: 12) == 0)
-        #expect(Date().timeIntervalSince(start) < 10)
+        let job = try fixture.launchPiped(["run", "--max-idle", "60s", "--", "sh", "-c", "sleep 60 & echo hi"], status: "status")
+        #expect(await job.wait() == 0)
+        // The grandchild holds the pipe for 60 s (the time limit): waiting for it would end well past this.
+        #expect(Date().timeIntervalSince(start) < TestTiming.prompt / .seconds(1))
         #expect(fixture.read("status") == "0")
         #expect(job.stdout == "hi\n")
     }
@@ -371,7 +373,7 @@ struct WatchdogCLITests {
         let job = try fixture.box.launch(
             ["run", "--max-idle", "2s", "--", "sh", "-c", script], launcher: ["/bin/sh", "-c", launcher], env: fixture.env
         )
-        #expect(await eventually(within: 20) { fixture.read("status") == "124" }, "status: \(fixture.read("status"))")
+        #expect(await eventually { fixture.read("status") == "124" }, "status: \(fixture.read("status"))")
         #expect(Date().timeIntervalSince(start) < 20)
         let children = fixture.read("pids").split(separator: "\n").compactMap { Int32($0) }
         #expect(children.count == 10)
@@ -391,7 +393,7 @@ struct WatchdogCLITests {
         let file = box.ticketsDir().appending(path: try #require(box.tickets().first)).path
         var first = stat()
         #expect(stat(file, &first) == 0)
-        #expect(await eventually(within: 8) {
+        #expect(await eventually {
             var now = stat()
             return stat(file, &now) == 0 && now.st_ctimespec.tv_sec >= first.st_ctimespec.tv_sec + 1
         }, "ctime advances")
@@ -442,10 +444,10 @@ struct WatchdogCLITests {
         #expect(await eventually { box.orderLines() == ["h-start"] })
         holder.signal(SIGSTOP)  // its watchdog can't fire: the holder's xcslot is stuck
         let waiter = try box.launch(["run", "--"] + box.marker("w"), env: fixture.env.merging(["XCSLOT_REAP_GRACE": "1"]) { $1 })
-        #expect(await waiter.wait(seconds: 15) == 0)
+        #expect(await waiter.wait() == 0)
         #expect(box.orderLines() == ["h-start", "w"])
         // The reaper sent SIGTERM + SIGCONT: the holder resumes and goes down (relay 143 or its own watchdog 124).
-        let holderStatus = await holder.wait(seconds: 15)
+        let holderStatus = await holder.wait()
         #expect(holderStatus == 143 || holderStatus == 124, "holder: \(String(describing: holderStatus))")
         #expect(box.tickets().isEmpty)
     }

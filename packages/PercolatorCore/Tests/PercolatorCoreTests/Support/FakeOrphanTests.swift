@@ -17,7 +17,7 @@ import Testing
     }
 
     private static func isGone(_ pid: pid_t) async -> Bool {
-        await TerminalProbe.eventually(timeout: .seconds(20)) { kill(pid, 0) != 0 && errno == ESRCH }
+        await TerminalProbe.eventually { kill(pid, 0) != 0 && errno == ESRCH }
     }
 
     @Test func anOrphanedClaudeWaitingForAFileExits() async throws {

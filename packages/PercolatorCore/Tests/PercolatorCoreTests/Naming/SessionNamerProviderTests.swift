@@ -54,7 +54,7 @@ import Testing
             let store = f.store
             let generator = ProviderNameGenerator(
                 accounts: f.accounts, providers: providers, catalog: { id in await store.modelCatalogs[id] ?? [] },
-                config: { config }, environment: { environment }, home: f.paths.root, timeout: .seconds(20), registry: registry
+                config: { config }, environment: { environment }, home: f.paths.root, timeout: TestTiming.beyondTheTimeLimit, registry: registry
             )
             namer = SessionNamer(
                 manager: f.manager, generator: NameGeneratorRouter(onDevice: OnDeviceNameGenerator(model: onDevice), fallback: generator),
@@ -200,7 +200,7 @@ import Testing
         let start = ContinuousClock.now
         _ = try await r.f.manager.renameSession(SessionRenameParams(sessionID: session.id, name: "Mine"))
         await r.namer.waitForIdle()
-        #expect(ContinuousClock.now - start < .seconds(10), "well before the one-shot's timeout")
+        #expect(ContinuousClock.now - start < TestTiming.prompt, "well before the one-shot's timeout")
         await ProviderNameGeneratorTests.expectGone(pid)
         #expect(r.registry.live.isEmpty)
         let stored = try await r.stored(session.id)

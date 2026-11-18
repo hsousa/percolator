@@ -52,16 +52,7 @@ import PercolatorProtocol
         }
         let (client, _) = try await DaemonClient.connect(socketPath: URL(fileURLWithPath: path), clientKind: .test, eventCapacity: 2)
 
-        var closed = false
-        for _ in 0 ..< 40 {
-            let outcome = await Self.attempt(client)
-            if outcome == .closed {
-                closed = true
-                break
-            }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        #expect(closed)
+        #expect(await waitFor { await Self.attempt(client) == .closed })
 
         var seen = 0
         for await _ in client.events { seen += 1 }

@@ -121,7 +121,8 @@ import Testing
         let m = ReferenceMatcher.match(prompt, references: [evil])
         let elapsed = ContinuousClock.now - start
         #expect(m == nil)
-        #expect(elapsed < .seconds(2))
+        // Unbounded, `(a+)+$` on 2000 `a`s never finishes: well past this.
+        #expect(elapsed < TestTiming.prompt)
     }
 
     @Test func aCatastrophicPatternSpendsTheBudgetSoLaterReferencesAreNotTried() {
@@ -134,9 +135,10 @@ import Testing
         let evil = ReferenceConfig(pattern: #"(?<id>(a+)+)$"#, label: nil, resolve: nil)
         let prompt = String(repeating: "a", count: 2000) + "!"
         let start = ContinuousClock.now
-        let m = ReferenceMatcher.match(prompt, references: Array(repeating: evil, count: 16) + [issue])
+        // A budget per pattern would take 128 x 250 ms = 32 s; the shared one ends after the first 250 ms.
+        let m = ReferenceMatcher.match(prompt, references: Array(repeating: evil, count: 128) + [issue])
         #expect(m == nil)
-        #expect(ContinuousClock.now - start < .seconds(1))
+        #expect(ContinuousClock.now - start < TestTiming.prompt)
     }
 
     @Test func onlyTheStartOfALongPromptIsMatched() {

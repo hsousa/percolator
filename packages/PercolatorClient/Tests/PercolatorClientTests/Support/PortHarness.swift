@@ -39,13 +39,9 @@ final class OpenGate: Sendable {
     }
 }
 
-/// Polls `condition` (up to ~10 s).
+/// Polls `condition` until it holds (the test's time limit bounds it).
 func pollUntil(_ condition: @Sendable () async -> Bool) async -> Bool {
-    for _ in 0..<1000 {
-        if await condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-    }
-    return await condition()
+    await waitFor(condition)
 }
 
 /// What a scripted daemon can push at the client.

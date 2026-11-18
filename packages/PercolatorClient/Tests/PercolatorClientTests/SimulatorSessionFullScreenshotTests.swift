@@ -98,13 +98,9 @@ import PercolatorProtocol
         await session.stop()
     }
 
-    /// Waits (5 ms steps, at most 2 s) until the fake recorded a chunk request; records an issue otherwise.
+    /// Waits (the test's time limit bounds it) until the fake recorded a chunk request; records an issue otherwise.
     private func waitForFirstRequest(_ source: FakeSimulatorSource) async throws {
-        for _ in 0..<400 {
-            if !offsets(source).isEmpty { return }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        Issue.record("no chunk request was sent")
+        if await !waitFor({ !offsets(source).isEmpty }) { Issue.record("no chunk request was sent") }
     }
 
     @Test func cancellationSendsNothingFurther() async throws {

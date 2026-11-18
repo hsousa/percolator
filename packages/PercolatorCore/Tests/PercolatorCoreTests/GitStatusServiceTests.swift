@@ -4,13 +4,8 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-private func eventually(timeout: Duration = .seconds(60), _ condition: @Sendable () async -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-        if await condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-    }
-    return await condition()
+private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
+    await waitFor(condition)
 }
 
 /// Runs real git, recording each call (with its folder and start/end times) and how many ran at once. `failing` makes
@@ -530,11 +525,8 @@ private struct Rig {
         // Counted once stopped: a waiter the gate had already handed the slot to may still start its one call.
         // Settled first: `inFlight == 0` can be seen in the instant before the handed-over waiter starts its call (#337).
         var calls = rig.runner.calls.count
-        for _ in 0 ..< 20 {
-            try await Task.sleep(for: .milliseconds(150))
-            let now = rig.runner.calls.count
-            if now == calls { break }
-            calls = now
+        while !(await staysFalse(for: .milliseconds(150), { rig.runner.calls.count != calls })) {
+            calls = rig.runner.calls.count
         }
         try await Task.sleep(for: .milliseconds(700))
         #expect(rig.runner.calls.count == calls) // the cancelled waiters never ran

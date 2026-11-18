@@ -15,7 +15,7 @@ import PercolatorProtocol
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async {
-        for _ in 0 ..< 500 where !condition() { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
+        _ = await waitFor(condition)
     }
 
     /// A started session whose root is listed, plus the feed of its first stream.

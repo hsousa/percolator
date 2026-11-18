@@ -65,6 +65,8 @@ actor AgentSupervisor {
     let idleCompactor: IdleCompactor
     private let conversationIdleTimeout: Duration
     private let transcriptPollInterval: Duration
+    /// How long each runner waits for Claude to answer a control request (`AgentRunner.controlTimeout`).
+    private let controlTimeout: Duration
     private var runners: [AgentID: AgentRunner] = [:]
     /// Per provider that names its own conversations (`mintsConversationID` false): the ids a process of this daemon run
     /// started or resumed, whose launch skips `hasConversation` (for Codex a short-lived app-server per relaunch).
@@ -117,6 +119,7 @@ actor AgentSupervisor {
         now: @escaping @Sendable () -> Date = { Date() }, clock: any Clock<Duration> = ContinuousClock(),
         registry: ProcessGroupRegistry = .shared,
         conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300),
+        controlTimeout: Duration = AgentRunner.defaultControlTimeout,
         hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil, hostCache: any HostCaching = NoHostCache(),
         providers: AgentProviders = .default, accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
         knownEnvironment: KnownEnvironmentProvider? = nil, attachments: AttachmentStore? = nil,
@@ -138,6 +141,7 @@ actor AgentSupervisor {
         self.hub = hub
         self.registry = registry
         self.conversationIdleTimeout = conversationIdleTimeout
+        self.controlTimeout = controlTimeout
         self.transcriptPollInterval = transcriptPollInterval
         self.store = store
         self.accounts = accounts
@@ -665,7 +669,7 @@ actor AgentSupervisor {
         let sessionID = session.id
         let runner = AgentRunner(
             agentID: agentID, hub: hub, now: now, registry: registry, turnLog: turnLog(for: session), tasks: book(for: agentID, in: session),
-            makeConnection: { provider.makeConnection() },
+            controlTimeout: controlTimeout, makeConnection: { provider.makeConnection() },
             report: { [weak self] update in
                 // A provider that names its conversations reported this one from a live process.
                 if case .sessionIdentified(let id) = update, !provider.mintsConversationID { await self?.rememberLive(id, provider: provider.id) }

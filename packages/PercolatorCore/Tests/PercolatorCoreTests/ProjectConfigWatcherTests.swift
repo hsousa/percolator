@@ -396,13 +396,8 @@ import Testing
         #expect(fake.stopped == 2)
     }
 
-    /// Polls `condition` every 200 ms until it holds or `limit` passes.
-    static func eventually(limit: Duration = .seconds(60), _ condition: () async throws -> Bool) async throws -> Bool {
-        let deadline = ContinuousClock.now + limit
-        while ContinuousClock.now < deadline {
-            if try await condition() { return true }
-            try await Task.sleep(for: .milliseconds(200))
-        }
-        return try await condition()
+    /// Polls `condition` until it holds (`waitFor`: bounded by the test's time limit).
+    static func eventually(_ condition: () async throws -> Bool) async throws -> Bool {
+        try await waitFor(condition)
     }
 }

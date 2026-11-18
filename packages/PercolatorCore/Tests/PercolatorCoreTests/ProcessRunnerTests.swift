@@ -84,16 +84,7 @@ import Testing
                 environment: nil, timeout: .seconds(1)
             )
         }
-        var survivor = true
-        for _ in 0..<20 {
-            let found = try await ProcessRunner().run(
-                URL(fileURLWithPath: "/usr/bin/pgrep"), arguments: ["-f", "sleep \(marker)"], currentDirectory: nil
-            )
-            survivor = found.status == 0
-            if !survivor { break }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        #expect(!survivor)
+        #expect(await Self.eventuallyGone("sleep \(marker)"))
     }
 
     /// A grandchild that ignores SIGTERM still goes with the SIGKILL that follows.
@@ -313,14 +304,14 @@ import Testing
         }
     }
 
+    /// Whether no process matches `pattern` (`pgrep -f`) once the kill lands: a run that can't ask pgrep (cancelled by
+    /// the time limit) is not "gone".
     private static func eventuallyGone(_ pattern: String) async -> Bool {
-        for _ in 0..<20 {
-            let found = try? await ProcessRunner().run(
+        await waitFor(every: .milliseconds(100)) {
+            guard let found = try? await ProcessRunner().run(
                 URL(fileURLWithPath: "/usr/bin/pgrep"), arguments: ["-f", pattern], currentDirectory: nil
-            )
-            if found?.status != 0 { return true }
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+            ) else { return false }
+            return found.status != 0
         }
-        return false
     }
 }

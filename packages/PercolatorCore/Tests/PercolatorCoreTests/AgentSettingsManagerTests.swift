@@ -433,18 +433,18 @@ extension ManagerFixture {
 
     @Test(.timeLimit(.minutes(1)))
     func anArchiveEndsAPickInFlightAndLeavesNothingQueued() async throws {
-        let f = try await ManagerFixture.make()
+        let f = try await ManagerFixture.make(controlTimeout: TestTiming.beyondTheTimeLimit)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let id = session.agents[0].id
-        // Claude never answers the change: only the archive's stop ends the wait (the deadline is 10 s).
+        // Claude never answers the change: only the archive's stop ends the wait (its deadline is past the time limit).
         try await Self.runTurn(f, session: session, extra: ["#control-silent"])
         let pick = Task { try await f.manager.setAgentSettings(SetAgentSettingsParams(agentID: id, settings: AgentSettings(model: "opus"))) }
         #expect(await TerminalProbe.eventually { Self.changeRequests(f.fake) == ["set_model opus"] })
         let started = ContinuousClock.now
         _ = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
         _ = try await pick.value
-        #expect(ContinuousClock.now - started < .seconds(8))
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
         #expect(await f.agents.runnerCount == 0)
         #expect(await f.agents.pendingSettingsCount == 0)
         // A change scheduled after the agent is gone touches nothing.

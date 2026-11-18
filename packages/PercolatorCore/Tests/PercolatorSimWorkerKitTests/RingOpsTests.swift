@@ -179,13 +179,9 @@ private func stop(_ ops: WorkerOpTable, id: Int = 99) async -> WorkerReply {
     await ops.handle(WorkerRequest(id: id, op: "ringStop", udid: udid))
 }
 
-/// Polls (real time) until `condition` holds or 5 s pass.
+/// Polls (real time) until `condition` holds (no deadline: the test's time limit bounds it).
 private func eventually(_ condition: () throws -> Bool) async throws -> Bool {
-    for _ in 0..<1_000 {
-        if try condition() { return true }
-        try await Task.sleep(for: .milliseconds(5))
-    }
-    return try condition()
+    try await waitFor(condition)
 }
 
 private func isUnlinked(_ name: String) -> Bool {

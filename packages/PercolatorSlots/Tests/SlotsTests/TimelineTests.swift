@@ -366,7 +366,7 @@ struct TimelineFilesTests {
             finished.withLock { $0 = true }
         }
         thread.start()
-        let done = await eventually(within: 2) { finished.withLock { $0 } }
+        let done = await eventually { finished.withLock { $0 } }
         // Unblock a reader stuck in open(2) so the thread ends.
         for path in fifos {
             let fd = Darwin.open(path, O_WRONLY | O_NONBLOCK)

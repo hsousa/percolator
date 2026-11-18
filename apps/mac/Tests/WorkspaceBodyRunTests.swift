@@ -99,15 +99,13 @@ import Testing
 
     static let watched: [BodyProbe.Body] = [.workspace, .tabStrip(.main), .tabStrip(.bottom), .surfaceBody, .agentSurface]
 
-    /// Waits until no watched body has run for a few consecutive polls (the first appearance's follow-up updates done).
+    /// Waits until no watched body has run for a quiet window (the first appearance's follow-up updates done). A window
+    /// in which one runs starts another; the test's time limit bounds bodies that never settle.
     func settle(_ probe: BodyProbe) async {
-        var last = Self.watched.map(probe.count), quiet = 0
-        let deadline = ContinuousClock.now + .seconds(5)
-        while quiet < 10, ContinuousClock.now < deadline {
-            do { try await Task.sleep(for: .milliseconds(30)) } catch { break }
-            let now = Self.watched.map(probe.count)
-            quiet = now == last ? quiet + 1 : 0
-            last = now
+        var last = Self.watched.map(probe.count)
+        while await !staysFalse(for: .milliseconds(300), { Self.watched.map(probe.count) != last }) {
+            if Task.isCancelled { return }
+            last = Self.watched.map(probe.count)
         }
     }
 

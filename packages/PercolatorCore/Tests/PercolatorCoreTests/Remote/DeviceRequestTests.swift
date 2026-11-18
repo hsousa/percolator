@@ -125,8 +125,7 @@ import Testing
         case .expire:
             await f.clock.waitForSleepers()
             f.clock.advance(by: .seconds(120))
-            let deadline = ContinuousClock.now + .seconds(5)
-            while await f.remote.pairing.pending != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            _ = await waitFor { await f.remote.pairing.pending == nil }
         }
         #expect(await f.remote.status().pendingPairing == nil)
         await f.finish()

@@ -122,11 +122,7 @@ final class RemoteFixtureConnector: DaemonConnecting, Sendable {
     }
 
     private func eventually(_ condition: @MainActor () async -> Bool) async -> Bool {
-        for _ in 0 ..< 500 {
-            if await condition() { return true }
-            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-        }
-        return false
+        await waitFor(condition)
     }
 
     private func isConnected(_ store: DaemonStore) -> Bool { if case .connected = store.connection { true } else { false } }

@@ -80,12 +80,10 @@ import PercolatorClient
 
     /// True once a request on `client` throws (the daemon closed the connection).
     private func closes(_ client: DaemonClient) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < deadline {
+        await waitFor {
             do { _ = try await client.request(.remoteStatus) } catch { return true }
-            do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
+            return false
         }
-        return false
     }
 
     @Test(.timeLimit(.minutes(1)))

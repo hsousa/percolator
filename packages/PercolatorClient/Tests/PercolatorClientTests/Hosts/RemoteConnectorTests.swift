@@ -595,7 +595,6 @@ import PercolatorProtocol
         attempt.cancel()
         await #expect(throws: CancellationError.self) { _ = try await attempt.value }
         // The abandoned dial hands its transport back later (200 ms): it is closed then, not when the attempt throws.
-        for _ in 0..<250 where clientEnd.cancelCount == 0 { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(clientEnd.cancelCount > 0)
+        #expect(await waitFor { clientEnd.cancelCount > 0 })
     }
 }

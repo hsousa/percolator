@@ -395,11 +395,9 @@ import Testing
         await r.generator.waitForCalls()
         try await r.f.manager.beginOperation(on: session.id)
         await r.generator.release()
-        // Bounded wait (not a fixed sleep: a loaded machine delays the namer's retries) for the first retries to be refused.
-        let deadline = ContinuousClock.now + .seconds(30)
-        while await r.attempts.params.count <= 1, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        // Wait (not a fixed sleep: a loaded machine delays the namer's retries) for the first retries to be refused.
+        #expect(await waitFor { await r.attempts.params.count > 1 })
         #expect(try await r.stored(session.id).name == "placeholder")
-        #expect(await r.attempts.params.count > 1)
         await r.f.manager.endOperation(on: session.id)
         await r.namer.waitForIdle()
         let stored = try await r.stored(session.id)

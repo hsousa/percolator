@@ -12,11 +12,7 @@ import Testing
 /// no geometry change) comes back.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct BrowserRemoteTabViewTests {
     private func eventually(_ condition: () -> Bool) async throws -> Bool {
-        for _ in 0..<100 {
-            if condition() { return true }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        return condition()
+        await waitFor { condition() }
     }
 
     @Test func theLeaseFollowsTheViewsSizeAndAppearance() async throws {

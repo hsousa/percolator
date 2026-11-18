@@ -93,7 +93,7 @@ struct RealBrowserHostTests {
 
             let mark = host.mark
             #expect(kill(first, SIGKILL) == 0)
-            #expect(await eventually { await client.status == .restarting })
+            #expect(await Self.eventually { await client.status == .restarting })
             _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.hello))
             let second = try #require(host.hostPID())
             #expect(second != first)
@@ -178,7 +178,7 @@ struct RealBrowserHostTests {
 
             await host.client.stop()
             #expect(!FileManager.default.fileExists(atPath: host.socket.path), "socket removed on stop")
-            #expect(await eventually(timeout: .seconds(5)) { host.pids().isEmpty }, "host + helpers exit within 5 s")
+            #expect(await Self.eventually { host.pids().isEmpty }, "host + helpers exit")
         }
         #expect(!socketPath.isEmpty)
     }
@@ -253,7 +253,7 @@ struct RealBrowserHostTests {
             let helpers: @Sendable (String) -> [pid_t] = { type in
                 RealBrowserHostTests.processes { scope.contains($0) && $0.contains(" --type=\(type)") }
             }
-            _ = await eventually { !helpers("renderer").isEmpty && !helpers("gpu-process").isEmpty }
+            _ = await Self.eventually { !helpers("renderer").isEmpty && !helpers("gpu-process").isEmpty }
             let renderers = helpers("renderer")
             let required = Set(renderers + helpers("gpu-process"))
             try #require(!renderers.isEmpty, "no renderer helper of this run")
@@ -359,7 +359,7 @@ struct RealBrowserHostTests {
             // `accept=".png,image/jpeg"`: the MIME type expands to every jpeg extension Chromium knows (measured: pjp, jpe,
             // pjpeg, jpg, jfif, jpeg, png).
             #expect(chooser.mode == .open && Set(chooser.extensions).isSuperset(of: ["png", "jpg", "jpeg"]), "\(chooser)")
-            let cancelled = try await host.event(BrowserHostEventName.nativeCancelled, tab: "n1", after: mark, timeout: .seconds(10)) {
+            let cancelled = try await host.event(BrowserHostEventName.nativeCancelled, tab: "n1", after: mark) {
                 $0.data["id"] == String(chooser.id)
             }
             #expect(BrowserViewerKind(hostEvent: cancelled) == .nativeCancelled(chooser.id))
@@ -484,28 +484,25 @@ struct RealBrowserHostTests {
 
         func url(_ path: String) -> String { "http://127.0.0.1:\(port)\(path)" }
 
-        /// The first event named `name` (for `tab`) after `mark` that passes `matching`, within 15 s.
-        func event(_ name: String, tab: String, after mark: Int, timeout: Duration = .seconds(15),
+        /// The first event named `name` (for `tab`) after `mark` that passes `matching` (bounded by the time limit).
+        func event(_ name: String, tab: String, after mark: Int,
                    matching: @Sendable (BrowserHostEvent) -> Bool = { _ in true }) async throws -> BrowserHostEvent {
-            let deadline = ContinuousClock.now + timeout
-            while ContinuousClock.now < deadline {
-                let found = log.withLock { all in
+            var found: BrowserHostEvent?
+            _ = await RealBrowserHostTests.eventually {
+                found = log.withLock { all in
                     all.dropFirst(mark).first { $0.event == name && $0.tab == tab && matching($0) }
                 }
-                if let found { return found }
-                try await Task.sleep(for: .milliseconds(20))
+                return found != nil
             }
+            if let found { return found }
             throw NoEvent(description: "no \(name) event for \(tab); saw \(events.dropFirst(mark).map { "\($0.event) \($0.tab ?? "-") \($0.data)" })")
         }
 
-        /// Polls `condition` every 50 ms until true, within 15 s.
+        /// Polls `condition` until true (bounded by the time limit).
         func waitUntil(_ what: String, _ condition: () async throws -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(15)
-            while ContinuousClock.now < deadline {
-                if try await condition() { return }
-                try await Task.sleep(for: .milliseconds(50))
+            guard try await RealBrowserHostTests.eventually(condition) else {
+                throw NoEvent(description: "timed out waiting for \(what)")
             }
-            throw NoEvent(description: "timed out waiting for \(what)")
         }
 
         /// Creates a person tab on index.html and waits for its title.
@@ -572,7 +569,7 @@ struct RealBrowserHostTests {
         // Detached: a tripped time limit cancels the test task, and the teardown must still run. Kills this run's only.
         let leftovers = await Task.detached { () -> [pid_t] in
             await client.stop()
-            _ = await Self.eventually(timeout: .seconds(5)) { host.pids().isEmpty }
+            _ = await Self.eventually(timeout: TestTiming.prompt) { host.pids().isEmpty }
             let left = host.pids()
             for pid in left { kill(pid, SIGKILL) }
             return left
@@ -613,21 +610,24 @@ struct RealBrowserHostTests {
         }
     }
 
-    private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
-        await Self.eventually(timeout: .seconds(10), condition)
+    /// The global `waitFor` (no deadline; the test's time limit bounds it), which `waitFor(_:_:)` of this type shadows.
+    static func eventually(_ condition: () async throws -> Bool) async rethrows -> Bool {
+        try await PercolatorCoreTests.waitFor(every: .milliseconds(50), condition)
     }
 
-    private func eventually(timeout: Duration, _ condition: @Sendable () async -> Bool) async -> Bool {
-        await Self.eventually(timeout: timeout, condition)
-    }
-
-    static func eventually(timeout: Duration, _ condition: @Sendable () async -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
-            if await condition() { return true }
-            do { try await Task.sleep(for: .milliseconds(50)) } catch { break }
+    /// Whether `condition` holds within `grace`: only for a teardown in a detached task, which the time limit cannot
+    /// cancel (a `waitFor` there would hang), followed by a SIGKILL of what is left.
+    static func eventually(timeout grace: Duration, _ condition: @escaping @Sendable () async -> Bool) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await PercolatorCoreTests.waitFor(every: .milliseconds(50), condition) }
+            group.addTask {
+                try? await Task.sleep(for: grace)
+                return await condition()
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
         }
-        return await condition()
     }
 
     /// Every host and helper process (any browser host on this Mac).

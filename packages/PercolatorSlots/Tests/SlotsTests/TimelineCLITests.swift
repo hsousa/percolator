@@ -183,7 +183,7 @@ struct TimelineCLITests {
     @Test func hangAndStallReportsAreEvents() async throws {
         let script = #"$| = 1; print "✘ Test slow() recorded an issue at A.swift:1:1: Time limit was exceeded: 60.000 seconds\n"; sleep 1000"#
         let job = try fixture.launchPiped(["run", "--max-run", "3s", "--max-idle", "30s", "--", "perl", "-e", script], status: "status")
-        #expect(await job.wait(seconds: 30) == 0)
+        #expect(await job.wait() == 0)
         #expect(fixture.read("status") == "124")
         let events = try only().events().items
         let stall = try #require(events.first { $0.kind == .stall })

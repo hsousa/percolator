@@ -44,9 +44,12 @@ struct RealSimulatorTests {
 
         // Frame: the display may come up a moment after bootstatus.
         var frame = try await client.send(SimWorkerRequest(op: "frame", args: ["timeoutMs": "10000"]))
-        for _ in 0..<10 where !frame.ok {
-            try await Task.sleep(for: .seconds(2))
+        _ = try await waitFor {
+            if frame.ok { return true }
+            // Asked again 2 s apart (each ask itself waits up to 10 s for a frame).
+            do { try await Task.sleep(for: .seconds(2)) } catch {}
             frame = try await client.send(SimWorkerRequest(op: "frame", args: ["timeoutMs": "10000"]))
+            return frame.ok
         }
         try #require(frame.ok, "frame: \(frame.message ?? "")")
         let result = try #require(frame.result)
@@ -129,16 +132,11 @@ struct RealSimulatorTests {
         #expect(ring.header.width == attached.width && ring.header.height == attached.height)
         // A static home screen still heartbeats: the counter advances without any touch.
         let first = ring.header.frameCounter
-        var advanced = false
-        for _ in 0..<30 where !advanced {
-            try await Task.sleep(for: .milliseconds(100))
-            advanced = ring.header.frameCounter > first
-        }
-        #expect(advanced, "frameCounter stuck at \(first)")
+        #expect(await waitFor { ring.header.frameCounter > first }, "frameCounter stuck at \(first)")
         var snapshot = ring.latestStable()
-        for _ in 0..<30 where snapshot == nil {
-            try await Task.sleep(for: .milliseconds(100))
+        _ = await waitFor {
             snapshot = ring.latestStable()
+            return snapshot != nil
         }
         let stable = try #require(snapshot, "no stable slot")
         #expect(stable.pixels.contains { $0 != 0 }, "ring pixels are all zero")

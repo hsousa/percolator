@@ -162,7 +162,7 @@ import Testing
         conversation.apply(.blockStarted(BlockStart(messageID: "m", index: 1, block: .thinking(""))))
         let chunk = String(repeating: "a", count: 100)
         let elapsed = ContinuousClock().measure {
-            for _ in 0 ..< 40_000 {
+            for _ in 0 ..< 200_000 {
                 conversation.apply(.blockDelta(BlockDelta(messageID: "m", index: 0, kind: .text, text: chunk)))
             }
         }
@@ -171,10 +171,11 @@ import Testing
         guard case let .assistant(message) = conversation.items.first, case let .text(text) = message.blocks[0] else {
             Issue.record("expected streamed text"); return
         }
-        #expect(text.utf8.count == 4_000_000)
+        #expect(text.utf8.count == 20_000_000)
         #expect(message.blocks[1] == .thinking("hm"))
-        // Copying the text per delta is quadratic (1.8 s in a debug build here); appending in place takes milliseconds.
-        #expect(elapsed < .milliseconds(500))
+        // Copying the text per delta is quadratic (1.8 s for 40k deltas in a debug build here, so ~45 s for these 200k);
+        // appending in place stays well under a second.
+        #expect(elapsed < TestTiming.prompt)
     }
 
     @Test func conversationClearedEmptiesEverythingAndKeepsNothing() {

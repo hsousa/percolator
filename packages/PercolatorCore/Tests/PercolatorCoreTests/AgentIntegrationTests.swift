@@ -270,15 +270,10 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
 
         armed.withLock { $0 = true }
         let slow = Task { try? await client.request(.agentPrompt(AgentPromptParams(agentID: second.agents[0].id, text: "two"))) }
-        for _ in 0 ..< 250 where gate.withLock({ $0 }) == nil { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(gate.withLock { $0 } != nil, "the second request must be in flight")
+        #expect(await waitFor { gate.withLock { $0 } != nil }, "the second request must be in flight")
 
         let stopping = Task { await daemon.stop() }
-        var stopped = false
-        for _ in 0 ..< 250 {
-            if await !daemon.isAgentProcessRunning(first.agents[0].id) { stopped = true; break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        let stopped = await waitFor { await !daemon.isAgentProcessRunning(first.agents[0].id) }
         #expect(stopped, "agents must stop even though the drain is still waiting on the slow request")
 
         gate.withLock { $0 }?.resume()

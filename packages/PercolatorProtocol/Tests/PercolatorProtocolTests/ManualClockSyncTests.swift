@@ -26,4 +26,27 @@ import Testing
             "ManualClock copies diverged: edit one, then `cp packages/\(Self.core) packages/\(copy)` (or the reverse) so they match"
         )
     }
+
+    /// `TestTiming.swift` (`waitFor`, `staysFalse(for:)`, `TestTiming.prompt`; #774) has a copy in every test target that waits.
+    static let timing = "PercolatorCore/Tests/PercolatorCoreTests/Support/TestTiming.swift"
+    static let timingCopies = [
+        "PercolatorCore/Tests/PercolatorSimWorkerKitTests/TestTiming.swift",
+        "PercolatorClient/Tests/PercolatorClientTests/Support/TestTiming.swift",
+        "PercolatorUI/Tests/PercolatorUITests/Support/TestTiming.swift",
+        "PercolatorProtocol/Tests/PercolatorProtocolTests/Support/TestTiming.swift",
+        "PercolatorSlots/Tests/SlotsTests/TestTiming.swift",
+        "../apps/mac/Tests/Support/TestTiming.swift",
+    ]
+
+    @Test(arguments: timingCopies)
+    func testTimingCopiesAreIdentical(copy: String) throws {
+        let corePath = Self.packages.appendingPathComponent(Self.timing)
+        let copyPath = Self.packages.appendingPathComponent(copy)
+        let coreData = try #require(FileManager.default.contents(atPath: corePath.path), "missing \(Self.timing)")
+        let copyData = try #require(FileManager.default.contents(atPath: copyPath.path), "missing \(copy)")
+        #expect(
+            coreData == copyData,
+            "TestTiming copies diverged: edit one, then `cp packages/\(Self.timing) packages/\(copy)` (or the reverse) so they match"
+        )
+    }
 }

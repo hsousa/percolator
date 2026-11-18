@@ -176,7 +176,8 @@ struct CLITests {
         let (status, job) = try await box.run(["run", "--max-wait", "1", "--", "true"])
         let elapsed = Date().timeIntervalSince(start)
         #expect(status == 75)
-        #expect(elapsed >= 0.9 && elapsed < 4, "gave up after \(elapsed) s")
+        // The holder never finishes on its own: past the 1 s limit the only alternative is waiting forever.
+        #expect(elapsed >= 0.9 && elapsed < TestTiming.prompt / .seconds(1), "gave up after \(elapsed) s")
         #expect(job.stderr.contains("xcslot: gave up after 1s waiting for xcode"))
         box.go("h")
         #expect(await holder.wait() == 0)
@@ -219,8 +220,9 @@ struct CLITests {
         #expect(await eventually { box.tickets().count == 2 })
         holder.signal(SIGKILL)
         let killed = Date()
-        #expect(await waiter.wait(seconds: 10) == 0)
-        #expect(Date().timeIntervalSince(killed) < 5)
+        #expect(await waiter.wait() == 0)
+        // Unreclaimed, the waiter would wait for the orphaned blocker forever.
+        #expect(Date().timeIntervalSince(killed) < TestTiming.prompt / .seconds(1))
         #expect(box.orderLines() == ["h-start", "w"], "the orphaned blocker keeps running unqueued")
         box.go("h")
     }
@@ -229,7 +231,7 @@ struct CLITests {
 
     @Test func nestedSamePoolPassesThrough() async throws {
         let box = try CLISandbox(budget: 1)
-        let (status, job) = try await box.run(["run", "--", box.binary, "run", "--", "sh", "-c", "echo inner"], seconds: 10)
+        let (status, job) = try await box.run(["run", "--", box.binary, "run", "--", "sh", "-c", "echo inner"])
         #expect(status == 0)
         #expect(job.stdout == "inner\n")
     }

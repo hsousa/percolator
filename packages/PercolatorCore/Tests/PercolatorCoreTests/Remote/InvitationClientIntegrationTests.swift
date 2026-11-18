@@ -73,11 +73,7 @@ private func deadPort() throws -> UInt16 {
 
 @MainActor
 private func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
-    for _ in 0..<1000 {
-        if condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-    }
-    return condition()
+    await waitFor(condition)
 }
 
 @MainActor

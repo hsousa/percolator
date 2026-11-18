@@ -454,10 +454,10 @@ struct RealLaunchAgentTests {
         return RealBrowserHostTests.processes { command in prefixes.contains { command.hasPrefix($0) } }
     }
 
-    /// Connects to the agent's socket (inside its PERCOLATOR_HOME only); fails early if the job stops running.
+    /// Connects to the agent's socket (inside its PERCOLATOR_HOME only); fails early if the job stops running, else
+    /// once the time limit cancels the wait.
     static func connect(_ agent: Agent) async throws -> (DaemonClient, Welcome) {
         let socket = PercolatorPaths(root: agent.home).socket
-        let deadline = ContinuousClock.now + .seconds(20)
         var ran = false
         while true {
             do {
@@ -466,7 +466,7 @@ struct RealLaunchAgentTests {
                 let job = await agent.fixture.job()
                 let exited = ran && job?.pid == nil
                 ran = ran || job?.pid != nil
-                if ContinuousClock.now >= deadline || exited {
+                if Task.isCancelled || exited {
                     let stderr = (try? String(contentsOf: agent.root.appending(path: "agent-stderr.log"), encoding: .utf8)) ?? ""
                     throw LaunchAgentFixture.Failed(description: """
                         no daemon on \(socket.path) (job \(String(describing: job))): \(error); stderr: \(stderr.suffix(2000))

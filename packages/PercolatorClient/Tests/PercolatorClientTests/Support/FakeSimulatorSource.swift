@@ -174,6 +174,11 @@ final class FakeLaneHandle: Sendable {
         sentLog = sent
     }
 
+    /// The `finishWith` tasks still waiting for the lane to start: cancelled with the handle, so one on a lane that is
+    /// never started or closed doesn't poll for the rest of the test process (no time limit reaches an unstructured task).
+    private let waiting = Locked<[Task<Void, Never>]>([])
+    deinit { waiting.withLock { $0 }.forEach { $0.cancel() } }
+
     /// What the lane sent to the "daemon".
     var sent: [SimulatorLaneMessage] { sentLog.withLock { $0 } }
 
@@ -182,8 +187,9 @@ final class FakeLaneHandle: Sendable {
     func finishWith(_ state: SimulatorLaneState) {
         let lane = lane
         let sink = sink
-        Task {
-            for _ in 0..<1000 where lane.currentState == .idle { do { try await Task.sleep(for: .milliseconds(5)) } catch { break } }
+        let task = Task {
+            // Ends once the owner starts the lane, once it is closed (`finish` leaves it `.stopped`), or with the handle.
+            guard await waitFor({ lane.currentState != .idle }) else { return }
             let config = SimulatorLaneMessage.config(codec: .hevc, pixelWidth: 4, pixelHeight: 2, displayScale: 1,
                                                      orientationDegrees: 0, epoch: 1, parameterSets: [])
             switch state {
@@ -199,6 +205,7 @@ final class FakeLaneHandle: Sendable {
                 break
             }
         }
+        waiting.withLock { $0.append(task) }
     }
 }
 

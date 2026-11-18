@@ -137,23 +137,12 @@ final class StalledPeer: @unchecked Sendable {
 
     static let huge = String(repeating: "x", count: 17 * 1024 * 1024)
 
-    /// Waits (up to `timeout`) until `count` is above zero and hasn't changed for `quiet`.
-    static func settlesAboveZero(
-        quiet: Duration = .milliseconds(500), timeout: Duration = .seconds(20), _ count: () -> Int
-    ) async -> Bool {
-        let clock = ContinuousClock()
-        let deadline = clock.now + timeout
-        var last = count()
-        var since = clock.now
-        while clock.now < deadline {
-            do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-            let now = count()
-            if now != last {
-                last = now
-                since = clock.now
-            } else if now > 0, clock.now - since >= quiet {
-                return true
-            }
+    /// Waits (bounded by the time limit) until `count` is above zero and then hasn't changed for `quiet`.
+    static func settlesAboveZero(quiet: Duration = .milliseconds(500), _ count: () -> Int) async -> Bool {
+        while !Task.isCancelled {
+            guard await waitFor({ count() > 0 }) else { return false }
+            let seen = count()
+            if await staysFalse(for: quiet, { count() != seen }) { return true }
         }
         return false
     }

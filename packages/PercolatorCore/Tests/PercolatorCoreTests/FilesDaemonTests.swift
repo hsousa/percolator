@@ -74,11 +74,13 @@ import PercolatorClient
                 accepted = true
             }
         }
-        // The stream starts asynchronously: keep writing until a batch arrives (bounded; never a fixed pause, #188).
+        // The stream starts asynchronously: keep writing until a batch arrives (cancelled below; never a fixed pause, #188).
         let target = rig.repo.appending(path: "seen.txt")
         let writer = Task {
-            for attempt in 0 ..< 200 where !Task.isCancelled {
+            var attempt = 0
+            while !Task.isCancelled {
                 try? "x\(attempt)".write(to: target, atomically: false, encoding: .utf8)
+                attempt += 1
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
             }
         }

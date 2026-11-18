@@ -26,10 +26,14 @@ import Testing
         var files: [String] = []
         var asked: [URL] = []
         var local: [URL] = []
+        /// Links the probe has clicked (its `openURL` returned).
+        var clicks = 0
+        var entries: Int { inherited.count + opened.count + lookups.count + files.count + asked.count + local.count }
     }
 
     private struct Probe: View {
         let urls: [URL]
+        let log: Log
         @Environment(\.openURL) private var openURL
         var body: some View {
             Color.clear.frame(width: 100, height: 100).task {
@@ -37,6 +41,7 @@ import Testing
                 for url in urls {
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
                     openURL(url)
+                    log.clicks += 1
                 }
             }
         }
@@ -53,7 +58,7 @@ import Testing
         var accepts = false
 
         var body: some View {
-            Probe(urls: urls)
+            Probe(urls: urls, log: log)
                 .modifier(LinkPreviewsModifier(
                     previewer: previewer, files: files, item: item, state: state, commandDown: { commandDown },
                     confirm: { [log, accepts] url in log.asked.append(url); return accepts }
@@ -73,10 +78,18 @@ import Testing
             window.contentView = host
         }
 
-        func settle(_ milliseconds: Int) async throws {
-            for _ in 0 ..< milliseconds / 20 {
-                host.layoutSubtreeIfNeeded()
-                try await Task.sleep(for: .milliseconds(20))
+        /// Lays out until `condition` holds (no deadline: the suite's limit bounds it).
+        func until(_ condition: @MainActor () -> Bool) async -> Bool {
+            await waitFor { host.layoutSubtreeIfNeeded(); return condition() }
+        }
+
+        /// Lays out until `log` has seen every click and then stayed unchanged for a quiet window: an ask's answer routes
+        /// after the click returns, and a link that must open nothing has no event to wait for.
+        func settle(clicks: Int, _ log: Log) async {
+            _ = await until { log.clicks >= clicks }
+            var seen = log.entries
+            while await !staysFalse(for: .milliseconds(200), { host.layoutSubtreeIfNeeded(); return log.entries != seen }) {
+                seen = log.entries
             }
         }
 
@@ -102,7 +115,7 @@ import Testing
             urls: urls, item: "row-1", previewer: hasPreviewer ? previewer : nil, state: state, commandDown: commandDown, log: log,
             files: opensFiles ? files : nil, accepts: accepts
         ))
-        try await hosted.settle(100 * urls.count + 400)
+        await hosted.settle(clicks: urls.count, log)
         return (log, state, hosted)
     }
 
@@ -135,17 +148,33 @@ import Testing
     ) async throws -> (Log, LinkPreviewPresentation, Hosted) {
         let (log, state, hosted) = try await run([], lookup: lookup)
         state.present(url, cached: nil)
-        try await hosted.settle(100)
+        #expect(await hosted.until { log.lookups == [url] })
         return (log, state, hosted)
     }
 
+    @MainActor final class Gate {
+        var released = false
+        var answered = false
+    }
+
     @Test func aLateAnswerForTheReplacedLinkIsDropped() async throws {
+        // A's answer is held until B's is shown, then let through: it must not replace B's.
+        let gate = Gate()
         let (log, state, hosted) = try await presentedHost(Self.a) { url in
-            if url == Self.a { try? await Task.sleep(for: .milliseconds(300)) }
+            if url == Self.a {
+                _ = await waitFor { gate.released }
+                gate.answered = true
+            }
             return Self.answer(url == Self.a ? "A" : "B", url)
         }
         state.present(Self.b, cached: nil)
-        try await hosted.settle(600)
+        #expect(await hosted.until { state.outcome == Self.answer("B", Self.b) })
+        gate.released = true
+        #expect(await hosted.until { gate.answered })
+        #expect(await staysFalse(for: .milliseconds(200)) {
+            hosted.host.layoutSubtreeIfNeeded()
+            return state.presented != Self.b || state.outcome != Self.answer("B", Self.b)
+        })
         #expect(log.lookups == [Self.a, Self.b])
         #expect(state.presented == Self.b)
         #expect(state.outcome == Self.answer("B", Self.b))
@@ -154,11 +183,12 @@ import Testing
     @Test func anotherItemInTheCellDropsTheCard() async throws {
         let (log, state, hosted) = try await presentedHost(Self.a) { Self.answer("A", $0) }
         try #require(state.presented == Self.a)
+        try #require(await hosted.until { state.outcome == Self.answer("A", Self.a) })
         let root = hosted.host.rootView
         hosted.host.rootView = Root(
             urls: [], item: "row-2", previewer: root.previewer, state: root.state, commandDown: false, log: log
         )
-        try await hosted.settle(100)
+        #expect(await hosted.until { state.presented == nil })
         #expect(state.presented == nil)
         #expect(state.outcome == nil)
     }
@@ -182,9 +212,9 @@ import Testing
     }
 
     @Test func anAcceptedAskOpensThroughTheInheritedAction() async throws {
-        let (log, _, _) = try await run([Self.ssh], accepts: true)
+        let (log, _, hosted) = try await run([Self.ssh], accepts: true)
+        #expect(await hosted.until { log.inherited == [Self.ssh] })
         #expect(log.asked == [Self.ssh])
-        #expect(log.inherited == [Self.ssh])
     }
 
     /// #521: without a previewer or files the modifier still routes: nothing reaches the system unasked.

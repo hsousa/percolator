@@ -58,14 +58,9 @@ final class Counter: Sendable {
     var value: Int { state.withLock { $0 } }
 }
 
-/// Polls `condition` until true or `seconds` pass.
-func eventually(within seconds: Double = 5, _ condition: () -> Bool) async -> Bool {
-    let deadline = Date().addingTimeInterval(seconds)
-    while Date() < deadline {
-        if condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-    }
-    return condition()
+/// Polls `condition` until true (no deadline: the test's time limit bounds it).
+func eventually(_ condition: () -> Bool) async -> Bool {
+    await waitFor(condition)
 }
 
 let testIdentity = WorkspaceIdentity(project: "proj", worktree: "/r/main")

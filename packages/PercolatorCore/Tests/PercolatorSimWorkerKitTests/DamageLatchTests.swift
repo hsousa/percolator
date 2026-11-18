@@ -4,8 +4,7 @@ import Testing
 
 /// Real time, short timeouts: `DamageLatch` sleeps on the task clock.
 private func waitForWaiter(_ latch: DamageLatch) async throws {
-    for _ in 0..<2_000 where !latch.hasWaiter { try await Task.sleep(for: .milliseconds(1)) }
-    #expect(latch.hasWaiter)
+    #expect(await waitFor { latch.hasWaiter })
 }
 
 @Suite(.timeLimit(.minutes(1))) struct DamageLatchTests {
@@ -14,8 +13,9 @@ private func waitForWaiter(_ latch: DamageLatch) async throws {
         latch.fire()
         #expect(latch.pendingDamage())
         let clock = ContinuousClock(), begin = clock.now
-        #expect(try await latch.next(timeout: .seconds(5)))
-        #expect(clock.now - begin < .seconds(1))
+        // A missed wake would wait out a timeout past the test's time limit.
+        #expect(try await latch.next(timeout: TestTiming.beyondTheTimeLimit))
+        #expect(clock.now - begin < TestTiming.prompt)
         #expect(!latch.pendingDamage())
     }
 

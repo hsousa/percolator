@@ -3,14 +3,8 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-private func eventually(timeout: Duration = .seconds(30), _ condition: @Sendable () async -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    // A cancelled task (time limit) sleeps no more: stop instead of spinning to the deadline.
-    while ContinuousClock.now < deadline, !Task.isCancelled {
-        if await condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-    }
-    return await condition()
+private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
+    await waitFor(condition)
 }
 
 struct Idle {

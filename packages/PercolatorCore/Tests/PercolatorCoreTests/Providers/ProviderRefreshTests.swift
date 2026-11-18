@@ -82,7 +82,7 @@ private actor ScriptedKnown {
         #expect(ContinuousClock.now - start < TestTiming.prompt)
         #expect(welcome.snapshot.providers.first?.available == false)
         // The capture runs behind the hello.
-        for _ in 0 ..< 200 where await gate.captures == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitFor { await gate.captures > 0 }
         #expect(await gate.captures == 1)
 
         await gate.land(["PATH": stubPath])
@@ -122,7 +122,7 @@ private actor ScriptedKnown {
 
         // The first refresh reads an environment without claude, but only after the second, which has it, is applied.
         let older = Task { await agents.refreshProviders() }
-        for _ in 0 ..< 200 where await known.calls == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitFor { await known.calls > 0 }
         await agents.refreshProviders()
         #expect(await f.store.providers.first?.available == true)
         await known.release()

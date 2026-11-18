@@ -94,23 +94,14 @@ final class TerminalProbe: Sendable {
         }
     }
 
-    /// Polls `condition` until it holds; false on timeout. For state that has no stream to wait on.
-    static func eventually(timeout: Duration = .seconds(30), _ condition: @Sendable () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while !condition() {
-            if ContinuousClock.now >= deadline || Task.isCancelled { return false }
-            do { try await Task.sleep(for: .milliseconds(10)) } catch { return false }
-        }
-        return true
+    /// Polls `condition` until it holds (`waitFor`: bounded by the test's time limit, false once it cancels the wait).
+    /// For state that has no stream to wait on.
+    static func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
+        await PercolatorCoreTests.waitFor(condition)
     }
 
     /// `eventually` for a condition that has to await (an actor's state).
-    static func eventually(timeout: Duration = .seconds(30), _ condition: @Sendable () async -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while !(await condition()) {
-            if ContinuousClock.now >= deadline || Task.isCancelled { return false }
-            do { try await Task.sleep(for: .milliseconds(5)) } catch { return false }
-        }
-        return true
+    static func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
+        await PercolatorCoreTests.waitFor(condition)
     }
 }

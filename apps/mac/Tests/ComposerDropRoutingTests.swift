@@ -98,11 +98,9 @@ import UniformTypeIdentifiers
         return scene
     }
 
-    /// Waits until `condition` holds (SwiftUI applies a state change on its next update), at most 5 s.
+    /// Waits until `condition` holds (SwiftUI applies a state change on its next update); the test's time limit bounds it.
     static func eventually(_ condition: () -> Bool) async throws -> Bool {
-        let clock = ContinuousClock(), deadline = clock.now + .seconds(5)
-        while !condition(), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        return condition()
+        await waitFor { condition() }
     }
 
     /// The real workspace with an agent tab in its main region, in a window; returns once the composer is on screen.

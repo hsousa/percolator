@@ -49,11 +49,11 @@ private struct ShimFixture {
 
     /// Runs the generated shim script for `tool` directly.
     func runShim(
-        _ tool: String, _ args: [String], path: String? = nil, env: [String: String] = [:], seconds: Double = 20
+        _ tool: String, _ args: [String], path: String? = nil, env: [String: String] = [:]
     ) async throws -> (status: Int32?, job: CLIJob) {
         var environment = env
         environment["PATH"] = path ?? self.path([shims.path, fakes.path])
-        return try await box.run([shims.appending(path: tool).path] + args, useBinary: false, env: environment, seconds: seconds)
+        return try await box.run([shims.appending(path: tool).path] + args, useBinary: false, env: environment)
     }
 }
 
@@ -139,10 +139,10 @@ struct ShimCLITests {
         let fixture = try await ShimFixture(box: CLISandbox())
         try FileManager.default.removeItem(at: fixture.xcslotCopy)
         // PATH = only the shims dir (no /usr/bin): must neither loop on itself nor hang.
-        let (status, job) = try await fixture.runShim("swift", ["build"], path: fixture.shims.path, seconds: 10)
+        let (status, job) = try await fixture.runShim("swift", ["build"], path: fixture.shims.path)
         #expect(status == 127)
         #expect(job.stderr.contains("swift: not found (xcslot shim)"))
-        #expect(try await fixture.runShim("swift", ["build"], path: "", seconds: 10).status == 127)
+        #expect(try await fixture.runShim("swift", ["build"], path: "").status == 127)
     }
 
     @Test func cliShimWithOnlySandboxDirsOnPathIs127() async throws {
@@ -159,12 +159,12 @@ struct ShimCLITests {
         let other = try fixture.box.makeDir("shims-other")
         #expect(try await ShimFixture.install(copy: fixture.xcslotCopy, box: fixture.box, into: other).status == 0)
         let path = fixture.path([fixture.shims.path, other.path, fixture.fakes.path])
-        let (status, _) = try await fixture.runShim("swift", ["build"], path: path, seconds: 15)
+        let (status, _) = try await fixture.runShim("swift", ["build"], path: path)
         #expect(status == 0)
         #expect(fixture.recorded("swift") == ["TICKET=xcode:1", "COUNT=1", "ARG=build", "ARG=-j", "ARG=\(Self.cores)"])
         // Same with xcslot gone: the script fallback skips both shims.
         try FileManager.default.removeItem(at: fixture.xcslotCopy)
-        #expect(try await fixture.runShim("swift", ["test"], path: path, seconds: 15).status == 0)
+        #expect(try await fixture.runShim("swift", ["test"], path: path).status == 0)
         #expect(fixture.recorded("swift") == ["TICKET=", "COUNT=0", "ARG=test"])
     }
 

@@ -194,7 +194,7 @@ import UniformTypeIdentifiers
     // MARK: Hosted
 
     /// A view in an offscreen window; `until` lays it out while polling (no wall-clock deadline: the suite's limit bounds
-    /// it), `height` is its fitting height.
+    /// it), `staysFalse(within:)` lays it out while asserting something does NOT happen, `height` is its fitting height.
     @MainActor final class Hosted {
         let hosting: NSHostingView<AnyView>
         let window: NSWindow
@@ -211,8 +211,15 @@ import UniformTypeIdentifiers
             return Double(hosting.fittingSize.height)
         }
 
-        func until(timeout: Duration? = nil, _ condition: @MainActor () -> Bool) async -> Bool {
-            await HostFixtures.eventually(timeout: timeout) {
+        func until(_ condition: @MainActor () -> Bool) async -> Bool {
+            await HostFixtures.eventually {
+                hosting.layoutSubtreeIfNeeded()
+                return condition()
+            }
+        }
+
+        func staysFalse(within window: Duration, _ condition: @MainActor () -> Bool) async -> Bool {
+            await PercolatorUITests.staysFalse(for: window) {
                 hosting.layoutSubtreeIfNeeded()
                 return condition()
             }
@@ -251,7 +258,7 @@ import UniformTypeIdentifiers
             Hosted(MarkdownBlock(text: "![a](a.png)", isStreaming: true, fileRow: "r1").environment(\.transcriptFiles, files(reads)))
         ]
         // Asserting that nothing happens: a bounded wait.
-        for view in views { #expect(await view.until(timeout: .milliseconds(300)) { !reads.paths.isEmpty } == false) }
+        for view in views { #expect(await view.staysFalse(within: .milliseconds(300)) { !reads.paths.isEmpty }) }
     }
 
     @Test func theViewerReadsAFileFreshAndShowsAPictureAsItIs() async throws {
@@ -262,7 +269,7 @@ import UniformTypeIdentifiers
         #expect(await file.until { reads.paths == ["a.png"] })
         #expect(await file.until { file.height >= 40 + ImageViewerLayout.toolbarHeight })
         let picture = Hosted(ImageViewerSheet(item: ImageViewerItem(source: .picture(reads.data, path: nil), window: window), files: files))
-        #expect(await picture.until(timeout: .milliseconds(300)) { reads.paths.count > 1 } == false, "a picture already here is not read")
+        #expect(await picture.staysFalse(within: .milliseconds(300)) { reads.paths.count > 1 }, "a picture already here is not read")
         reads.failing = ["gone.png"]
         let gone = Hosted(ImageViewerSheet(item: ImageViewerItem(source: .file("gone.png"), window: window), files: files))
         #expect(await gone.until { reads.paths == ["a.png", "gone.png"] })

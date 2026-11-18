@@ -330,6 +330,7 @@ actor AgentRunner {
 
     /// How long an idle retirement waits after SIGTERM before SIGKILL (a test lengthens it to tell an expedited retirement from a waited-out one).
     private let retirementGrace: Duration
+    static let defaultControlTimeout: Duration = .seconds(10)
     /// How long a control request waits for the provider's answer (a handshake step may say otherwise).
     private let controlTimeout: Duration
     /// The running process's control requests; replaced with each spawn.
@@ -350,7 +351,7 @@ actor AgentRunner {
     init(
         agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() },
         registry: ProcessGroupRegistry = .shared, turnLog: TurnLog? = nil, tasks: TaskBook? = nil, retirementGrace: Duration = .seconds(3),
-        controlTimeout: Duration = .seconds(10), makeConnection: @escaping @Sendable () -> any ProviderConnection = { ClaudeConnection() },
+        controlTimeout: Duration = AgentRunner.defaultControlTimeout, makeConnection: @escaping @Sendable () -> any ProviderConnection = { ClaudeConnection() },
         report: @escaping Reporter
     ) {
         self.makeConnection = makeConnection

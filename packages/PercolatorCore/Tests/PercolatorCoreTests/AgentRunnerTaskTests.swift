@@ -115,7 +115,7 @@ import PercolatorProtocol
             "#hang",
         ])
         try await f.start(idleTimeout: .milliseconds(100))
-        #expect(await TerminalProbe.eventually(timeout: .seconds(15)) { await !f.runner.isProcessRunning })
+        #expect(await TerminalProbe.eventually { await !f.runner.isProcessRunning })
         #expect(f.tasks.first?.status == .stopped)
     }
 
@@ -140,7 +140,7 @@ import PercolatorProtocol
         // The fake holds the task open until now, so the pause above can't outlast it.
         try f.fake.touch("finish")
         // Once the task completed, the next idle timeout retires the process, and the task stays `completed` (not `stopped`).
-        #expect(await TerminalProbe.eventually(timeout: .seconds(15)) { await !f.runner.isProcessRunning })
+        #expect(await TerminalProbe.eventually { await !f.runner.isProcessRunning })
         #expect(f.tasks.first?.status == .completed)
         #expect(f.tasks[0].endedAt == Date(timeIntervalSince1970: 1_792_000_005))
     }
@@ -167,7 +167,7 @@ import PercolatorProtocol
         #expect(f.tasks.first?.status == .running)
         #expect(await f.runner.isProcessRunning)
         try f.fake.touch("finish")
-        #expect(await TerminalProbe.eventually(timeout: .seconds(15)) { await !f.runner.isProcessRunning })
+        #expect(await TerminalProbe.eventually { await !f.runner.isProcessRunning })
         #expect(f.tasks.first?.status == .stopped)
         #expect(f.tasks[0].endedAt == Date(timeIntervalSince1970: 1_792_000_005))
     }

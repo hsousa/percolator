@@ -85,13 +85,9 @@ import PercolatorProtocol
         })
     }
 
-    /// Bounded wait (5 s) on actor state.
-    private static func waitFor(_ condition: @Sendable () async -> Bool) async {
-        for _ in 0..<500 {
-            if await condition() { return }
-            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-        }
-        Issue.record("condition not met in time")
+    /// Waits on actor state (the test's time limit bounds it).
+    private static func eventually(_ condition: @Sendable () async -> Bool) async {
+        if await !waitFor(condition) { Issue.record("condition not met in time") }
     }
 
     @Test func twoFollowersShareOneSubscribeAndTheLastLeavingUnsubscribes() async throws {
@@ -134,9 +130,9 @@ import PercolatorProtocol
         defer { Task { await finish() } }
         let first = try await client.follow(simulators: Self.session)
         let leaving = Task { await client.unfollow(simulators: Self.session, id: first.id) }
-        await Self.waitFor { counts.unsubscribes.withLock { $0 } == 1 }
+        await Self.eventually { counts.unsubscribes.withLock { $0 } == 1 }
         let joining = Task { try await client.follow(simulators: Self.session) }
-        await Self.waitFor { await client.simulatorFollowers[Self.session] != nil }
+        await Self.eventually { await client.simulatorFollowers[Self.session] != nil }
         // A subscribe sent now would reach the peer while the unsubscribe is still unanswered.
         try await Task.sleep(for: .milliseconds(200))
         #expect(counts.order.withLock { $0 } == ["subscribe", "unsubscribe"])
@@ -208,9 +204,9 @@ import PercolatorProtocol
         let (client, finish) = try await Self.connect(counts, gate: gate.stream)
         defer { Task { await finish() } }
         let first = Task { try await client.follow(simulators: Self.slowRefused) }
-        await Self.waitFor { await client.simulatorFollowers[Self.slowRefused]?.streams.count == 1 }
+        await Self.eventually { await client.simulatorFollowers[Self.slowRefused]?.streams.count == 1 }
         let second = Task { try await client.follow(simulators: Self.slowRefused) }
-        await Self.waitFor { await client.simulatorFollowers[Self.slowRefused]?.streams.count == 2 }
+        await Self.eventually { await client.simulatorFollowers[Self.slowRefused]?.streams.count == 2 }
         gate.continuation.yield()
         await #expect(throws: ProtocolError.self) { _ = try await first.value }
         await #expect(throws: ProtocolError.self) { _ = try await second.value }
@@ -224,7 +220,7 @@ import PercolatorProtocol
         let (client, finish) = try await Self.connect(counts, gate: gate.stream)
         defer { Task { await finish() } }
         let pending = Task { try await client.follow(simulators: Self.slowAccepted) }
-        await Self.waitFor { await client.simulatorFollowers[Self.slowAccepted] != nil }
+        await Self.eventually { await client.simulatorFollowers[Self.slowAccepted] != nil }
         pending.cancel()
         gate.continuation.yield()
         await #expect(throws: CancellationError.self) { _ = try await pending.value }
@@ -263,7 +259,7 @@ import PercolatorProtocol
         let gate = AsyncStream.makeStream(of: Void.self)
         let (client, finish) = try await Self.connect(Counts(), gate: gate.stream)
         let pending = Task { try await client.follow(simulators: Self.slowRefused) }
-        await Self.waitFor { await client.simulatorFollowers[Self.slowRefused] != nil }
+        await Self.eventually { await client.simulatorFollowers[Self.slowRefused] != nil }
         await finish()
         gate.continuation.finish()
         await #expect(throws: (any Error).self) { _ = try await pending.value }

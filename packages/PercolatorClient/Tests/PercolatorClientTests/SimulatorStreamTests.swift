@@ -26,19 +26,9 @@ import PercolatorProtocol
         await liveFed(source, attached: attached).0
     }
 
-    /// Bounded: records an issue after 5 s instead of hanging the suite.
+    /// Bounded by the test's time limit: records an issue when it ends before the condition held.
     private func waitUntil(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            guard ContinuousClock.now < deadline, !Task.isCancelled else {
-                Issue.record("condition not met within 5 s", sourceLocation: sourceLocation)
-                return
-            }
-            do { try await Task.sleep(for: .milliseconds(10)) } catch {
-                Issue.record("cancelled before the condition held", sourceLocation: sourceLocation)
-                return
-            }
-        }
+        if await !waitFor(condition) { Issue.record("cancelled before the condition held", sourceLocation: sourceLocation) }
     }
 
     private func attached(ring: String?, width: Int = 4) -> SimulatorAttached {

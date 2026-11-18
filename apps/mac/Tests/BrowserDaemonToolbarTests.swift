@@ -175,11 +175,7 @@ import Testing
     }
 
     private func eventually(_ condition: () -> Bool) async throws -> Bool {
-        for _ in 0..<100 {
-            if condition() { return true }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        return condition()
+        await waitFor { condition() }
     }
 
     /// The empty state hosted in a window holds the session's `PortsSession` while it is on screen and releases it when

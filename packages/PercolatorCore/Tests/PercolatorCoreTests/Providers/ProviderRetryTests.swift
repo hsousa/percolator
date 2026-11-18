@@ -54,7 +54,7 @@ private actor SwitchablePath {
     }
 
     private static func waitForCaptures(_ shell: FlakyShell, _ count: Int) async throws {
-        for _ in 0 ..< 400 where await shell.captures < count { try await Task.sleep(for: .milliseconds(5)) }
+        _ = await waitFor { await shell.captures >= count }
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -133,8 +133,7 @@ private actor SwitchablePath {
         await agents.refreshProviders()
         await clock.waitForSleepers(1)
         await agents.shutdown()
-        for _ in 0 ..< 400 where clock.sleeperCount > 0 { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(clock.sleeperCount == 0)
+        #expect(await waitFor { clock.sleeperCount == 0 })
         clock.advance(by: .seconds(600))
         try await Task.sleep(for: .milliseconds(20))
         #expect(await shell.captures == 1)

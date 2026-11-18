@@ -74,12 +74,7 @@ func finalError(of transport: some FrameTransport) async -> (any Error)? {
     }
 }
 
-/// Polls `condition` (bounded) until it holds.
-func eventually(_ seconds: Double = 10, _ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(seconds)
-    while ContinuousClock.now < deadline {
-        if condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
-    }
-    return condition()
+/// Polls `condition` until it holds (no deadline: the test's time limit bounds it).
+func eventually(_ condition: () -> Bool) async -> Bool {
+    await waitFor(condition)
 }

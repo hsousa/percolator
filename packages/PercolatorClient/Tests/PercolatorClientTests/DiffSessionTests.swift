@@ -23,7 +23,7 @@ import PercolatorProtocol
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async {
-        for _ in 0 ..< 500 where !condition() { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
+        _ = await waitFor(condition)
     }
 
     @Test func followsTheSummaryAndItsUpdates() async {
@@ -164,7 +164,7 @@ import PercolatorProtocol
         #expect(registry.useCount(of: Self.session) == 1)
         registry.release(Self.session)
         continuation.finish()
-        for _ in 0 ..< 200 where source.unsubscribes == 0 { do { try await Task.sleep(for: .milliseconds(10)) } catch { break } }
+        _ = await waitFor { source.unsubscribes != 0 }
         #expect(source.unsubscribes == 1)
         #expect(source.followCalls == 1)
     }

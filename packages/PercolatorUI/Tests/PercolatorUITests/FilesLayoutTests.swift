@@ -56,11 +56,15 @@ import Testing
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
-        for _ in 0 ..< 200 where scrollViews(in: host).count < 2 {
+        // Settled: both scroll views, the tree and preview loaded, and the long line widened the preview's document past
+        // its visible width (every input here holds a line far wider than the preview).
+        _ = await waitFor {
             host.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(20))
+            let views = scrollViews(in: host).sorted { $0.convert($0.bounds, to: host).minX < $1.convert($1.bounds, to: host).minX }
+            guard views.count >= 2, model.rows.map(\.path) == ["Sources", "a.swift"], case .content(path: "a.swift", _) = model.preview,
+                  let preview = views.last, let document = preview.documentView else { return false }
+            return document.frame.width > preview.bounds.width
         }
-        for _ in 0 ..< 10 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20)) }
         #expect(model.rows.map(\.path) == ["Sources", "a.swift"])
         if case .content(path: "a.swift", _) = model.preview {} else { Issue.record("no preview: \(model.preview)") }
 

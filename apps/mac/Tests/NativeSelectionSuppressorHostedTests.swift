@@ -31,10 +31,9 @@ import Testing
         window.orderFront(nil)
         defer { window.close() }
         var found: [NSTableView] = []
-        for _ in 0..<40 {
-            try await Task.sleep(for: .milliseconds(50))
+        _ = await waitFor {
             found = Self.tables(in: window.contentView!)
-            if !found.isEmpty, found.allSatisfy({ $0.selectionHighlightStyle == .none }) { break }
+            return !found.isEmpty && found.allSatisfy { $0.selectionHighlightStyle == .none }
         }
         // If SwiftUI stops using a table, fail loudly rather than pass vacuously.
         #expect(!found.isEmpty)

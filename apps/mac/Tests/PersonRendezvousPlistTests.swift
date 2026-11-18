@@ -27,15 +27,15 @@ import Testing
 
     // `--person-service <name>` in ProgramArguments: `IsolationTests.theDaemonIsStartedWithItsMenuBarHelper`.
 
-    /// No daemon answers: nil, promptly, never a hang (each connect waits on it).
+    /// No daemon answers: nil, promptly, never a hang until the timeout (each connect waits on it).
     @Test func aServiceNobodyServesGivesNoTicket() async {
         let started = ContinuousClock.now
         let nonce = String(repeating: "ab", count: PersonTicket.hexLength / 2)
         let ticket = await PersonTicketFetcher.fetch(
-            nonce: nonce, service: "com.butitworks.percolator.tests.none-\(UUID().uuidString)", timeout: .seconds(10)
+            nonce: nonce, service: "com.butitworks.percolator.tests.none-\(UUID().uuidString)", timeout: TestTiming.beyondTheTimeLimit
         )
         #expect(ticket == nil)
-        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
     }
 
     /// A malformed nonce (#515) gets no ticket.

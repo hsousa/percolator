@@ -27,13 +27,8 @@ private struct WatchRig {
     }
 }
 
-private func eventually(timeout: Duration = .seconds(60), _ condition: @Sendable () async -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-        if await condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-    }
-    return await condition()
+private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
+    await waitFor(condition)
 }
 
 @Suite(.timeLimit(.minutes(1))) struct FileServiceSubscribeTests {

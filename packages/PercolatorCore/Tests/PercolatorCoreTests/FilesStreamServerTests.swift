@@ -153,11 +153,6 @@ import PercolatorProtocol
     }
 }
 
-private func filesEventually(timeout: Duration = .seconds(5), _ condition: @Sendable () async -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-        if await condition() { return true }
-        do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-    }
-    return await condition()
+private func filesEventually(_ condition: @Sendable () async -> Bool) async -> Bool {
+    await waitFor(condition)
 }

@@ -165,7 +165,7 @@ extension AppearanceConfig: ConfigTable {
 extension ClaudeConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .binaryPath: .value
+        case .binaryPath, .model, .effort, .permissionMode: .value
         case .settings: .userKeyed
         }
     }
@@ -174,7 +174,7 @@ extension ClaudeConfig: ConfigTable {
 extension CodexConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .binaryPath, .allowUntestedVersion: .value
+        case .binaryPath, .allowUntestedVersion, .model, .effort, .permissionMode: .value
         }
     }
 }

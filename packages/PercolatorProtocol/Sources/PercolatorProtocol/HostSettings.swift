@@ -42,19 +42,36 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// Each provider's configured `<provider>.binaryPath` as written in the global config (only the set ones); nil from a
     /// daemon older than 85 or when malformed. Added in 85 (#457).
     public var binaryPaths: [ProviderID: String]?
+    /// Each provider's host default (`<provider>.model|effort|permissionMode` in the global config), only the providers
+    /// with a field set; what a new agent starts with when neither it nor its project picks. Nil from a daemon older than
+    /// 107 or when malformed. Added in 107 (#668).
+    public var agentDefaults: [ProviderID: AgentSettings]?
+    /// Read-only: what each provider's CLI applies when Percolator passes no flag, as its catalog probe read it (Claude:
+    /// `get_settings` `applied` model/effort, `initialize` mode). Codex's isn't here: it is the first model of its
+    /// catalog. Nil = unknown (no probe answered yet). Added in 107 (#668).
+    public var cliDefaults: [ProviderID: AgentSettings]?
+    /// The global config's provider-neutral `agent.model|effort|permissionMode` (legacy; they outrank the host defaults),
+    /// nil when none is set. Added in 107 (#668).
+    public var legacyAgentDefaults: AgentSettings?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
-        binaryPaths: [ProviderID: String]? = nil
+        binaryPaths: [ProviderID: String]? = nil, agentDefaults: [ProviderID: AgentSettings]? = nil,
+        cliDefaults: [ProviderID: AgentSettings]? = nil, legacyAgentDefaults: AgentSettings? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
         self.userShimsInstalled = userShimsInstalled
         self.appleModelAvailable = appleModelAvailable
         self.binaryPaths = binaryPaths
+        self.agentDefaults = agentDefaults
+        self.cliDefaults = cliDefaults
+        self.legacyAgentDefaults = legacyAgentDefaults
     }
 
-    private enum CodingKeys: String, CodingKey { case autoName, xcslotShims, userShimsInstalled, appleModelAvailable, binaryPaths }
+    private enum CodingKeys: String, CodingKey {
+        case autoName, xcslotShims, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
+    }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -63,6 +80,9 @@ public struct HostSettings: Codable, Hashable, Sendable {
         userShimsInstalled = try container.decodeIfPresent(Bool.self, forKey: .userShimsInstalled)
         appleModelAvailable = try container.decodeIfPresent(Bool.self, forKey: .appleModelAvailable)
         binaryPaths = try? container.decodeIfPresent([ProviderID: String].self, forKey: .binaryPaths)
+        agentDefaults = (try? container.decodeIfPresent([ProviderID: AgentSettings].self, forKey: .agentDefaults)) ?? nil
+        cliDefaults = (try? container.decodeIfPresent([ProviderID: AgentSettings].self, forKey: .cliDefaults)) ?? nil
+        legacyAgentDefaults = (try? container.decodeIfPresent(AgentSettings.self, forKey: .legacyAgentDefaults)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -72,6 +92,9 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(userShimsInstalled, forKey: .userShimsInstalled)
         try container.encodeIfPresent(appleModelAvailable, forKey: .appleModelAvailable)
         try container.encodeIfPresent(binaryPaths, forKey: .binaryPaths)
+        try container.encodeIfPresent(agentDefaults, forKey: .agentDefaults)
+        try container.encodeIfPresent(cliDefaults, forKey: .cliDefaults)
+        try container.encodeIfPresent(legacyAgentDefaults, forKey: .legacyAgentDefaults)
     }
 }
 
@@ -140,6 +163,31 @@ public enum HostSettingKey {
     public static func binaryPath(_ provider: ProviderID) -> String { "\(provider.rawValue).binaryPath" }
     /// The providers whose binary path `host.setSetting` edits (a new provider with a `binaryPath` config key joins here).
     public static let binaryPathProviders: [ProviderID] = [.claude, .codex]
+    /// One field of a provider's host default (#668).
+    public enum AgentDefaultField: String, CaseIterable, Sendable { case model, effort, permissionMode }
+    /// A provider's host default field a key names.
+    public struct AgentDefault: Hashable, Sendable {
+        public var provider: ProviderID
+        public var field: AgentDefaultField
+
+        public init(provider: ProviderID, field: AgentDefaultField) {
+            self.provider = provider
+            self.field = field
+        }
+    }
+    /// The providers whose host defaults `host.setSetting` edits.
+    public static let agentDefaultProviders: [ProviderID] = [.claude, .codex]
+    /// `<provider>.model|effort|permissionMode` (`claude.model`): a string or unset. Added in 107 (#668).
+    public static func agentDefault(_ provider: ProviderID, _ field: AgentDefaultField) -> String { "\(provider.rawValue).\(field.rawValue)" }
+    /// The host default an `agentDefault` key names (a provider in `agentDefaultProviders`), else nil.
+    public static func agentDefault(fromKey key: String) -> AgentDefault? {
+        for provider in agentDefaultProviders {
+            for field in AgentDefaultField.allCases where agentDefault(provider, field) == key {
+                return AgentDefault(provider: provider, field: field)
+            }
+        }
+        return nil
+    }
     /// `xcslot.pool.<name>.budget`.
     public static func poolBudget(_ pool: String) -> String { "xcslot.pool.\(pool).budget" }
     /// The pool a `xcslot.pool.<name>.budget` key names (unvalidated), else nil.

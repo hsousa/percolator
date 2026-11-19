@@ -229,6 +229,12 @@ protocol AgentProvider: Sendable {
     func namingModel(catalog: [ModelInfo]) -> String?
     /// Names one task: one prompt, no tools. nil on any failure/timeout/cancel; the process(es) are gone on return.
     func generateName(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> GeneratedName?
+
+    // MARK: CLI defaults (#668)
+
+    /// The CLI's own settings files in `environment` (the agent environment without an account overlay): an edit can
+    /// change what it applies with no flag, so the daemon probes it again (the probe's `CatalogProbeResult.cliDefaults`).
+    func cliDefaultsFiles(environment: [String: String]) -> [URL]
 }
 
 extension AgentProvider {
@@ -242,6 +248,9 @@ extension AgentProvider {
     func namingModel(catalog: [ModelInfo]) -> String? { nil }
 
     func generateName(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> GeneratedName? { nil }
+
+    /// None (Codex: clients take its catalog's first model, the CLI's default).
+    func cliDefaultsFiles(environment: [String: String]) -> [URL] { [] }
 
     func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] { attachments }
 

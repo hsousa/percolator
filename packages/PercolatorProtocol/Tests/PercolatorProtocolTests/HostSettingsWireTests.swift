@@ -90,4 +90,41 @@ import Testing
         #expect(HostSettingKey.pool(fromBudgetKey: "xcslot.pool..budget") == nil)
         #expect(HostSettingKey.pool(fromBudgetKey: "xcslot.shims") == nil)
     }
+
+    @Test func agentDefaultKeysName() {
+        #expect(HostSettingKey.agentDefault(.claude, .model) == "claude.model")
+        #expect(HostSettingKey.agentDefault(.codex, .permissionMode) == "codex.permissionMode")
+        #expect(HostSettingKey.agentDefault(fromKey: "codex.effort") == HostSettingKey.AgentDefault(provider: .codex, field: .effort))
+        #expect(HostSettingKey.agentDefault(fromKey: "claude.binaryPath") == nil)
+        #expect(HostSettingKey.agentDefault(fromKey: "gemini.model") == nil)
+        #expect(HostSettingKey.agentDefault(fromKey: "model") == nil)
+    }
+
+    @Test func agentDefaultsGolden() throws {
+        let settings = HostSettings(
+            autoName: HostSettings.AutoName(enabled: true, model: ["apple"]), xcslotShims: true,
+            agentDefaults: [.claude: AgentSettings(model: "opus", effort: "high")], cliDefaults: [.claude: AgentSettings(model: "sonnet")],
+            legacyAgentDefaults: AgentSettings(permissionMode: "plan"))
+        let text = try json(settings)
+        #expect(text.contains(#""agentDefaults":{"claude":{"effort":"high","model":"opus"}}"#))
+        #expect(text.contains(#""cliDefaults":{"claude":{"model":"sonnet"}}"#))
+        #expect(text.contains(#""legacyAgentDefaults":{"permissionMode":"plan"}"#))
+        #expect(try decode(HostSettings.self, text) == settings)
+    }
+
+    @Test func agentDefaultsFromAnOlderDaemonAreUnknown() throws {
+        let settings = try decode(HostSettings.self, #"{"autoName":{"enabled":true,"model":[]},"xcslotShims":true}"#)
+        #expect(settings.agentDefaults == nil)
+        #expect(settings.cliDefaults == nil)
+        #expect(settings.legacyAgentDefaults == nil)
+    }
+
+    @Test func malformedAgentDefaultsDecodeAsUnknown() throws {
+        let text = #"{"agentDefaults":["claude"],"cliDefaults":{"claude":7},"legacyAgentDefaults":"x","xcslotShims":false}"#
+        let settings = try decode(HostSettings.self, text)
+        #expect(settings.agentDefaults == nil)
+        #expect(settings.cliDefaults == nil)
+        #expect(settings.legacyAgentDefaults == nil)
+        #expect(settings.xcslotShims == false)
+    }
 }

@@ -41,6 +41,8 @@ actor CatalogProber {
     private let usageRefreshInterval: Duration?
     /// Paces the refresh loop (tests inject a `ManualClock`).
     private let clock: any Clock<Duration>
+    /// Gets the default account's CLI defaults after each probe that read them (#668: the host's "CLI default").
+    private let cliDefaults: (@Sendable (ProviderID, AgentSettings) async -> Void)?
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var stopped = false
 
@@ -50,8 +52,9 @@ actor CatalogProber {
         accounts: AccountStore, hostCache: any HostCaching,
         config: @escaping @Sendable () -> ResolvedConfig, environment: @escaping @Sendable () async -> [String: String],
         home: URL, now: @escaping @Sendable () -> Date = { Date() }, usageRefreshInterval: Duration? = nil,
-        clock: any Clock<Duration> = ContinuousClock()
+        clock: any Clock<Duration> = ContinuousClock(), cliDefaults: (@Sendable (ProviderID, AgentSettings) async -> Void)? = nil
     ) {
+        self.cliDefaults = cliDefaults
         self.enabled = enabled
         self.provider = provider
         self.scope = scope
@@ -72,8 +75,15 @@ actor CatalogProber {
     nonisolated func sibling(probing provider: any AgentProvider, scope: Scope, usageRefreshInterval: Duration? = nil) -> CatalogProber {
         CatalogProber(
             enabled: enabled, provider: provider, scope: scope, timeout: timeout, registry: registry, accounts: accounts, hostCache: hostCache,
-            config: config, environment: environment, home: home, now: now, usageRefreshInterval: usageRefreshInterval, clock: clock
+            config: config, environment: environment, home: home, now: now, usageRefreshInterval: usageRefreshInterval, clock: clock,
+            cliDefaults: cliDefaults
         )
+    }
+
+    /// Probes the default account again in the background (#668: its CLI settings file changed); nothing once stopped
+    /// or switched off.
+    func reprobeDefault() {
+        spawn { _ = await $0.probe(Account.defaultID) }
     }
 
     /// Starts the startup probe in the background (skipped when the provider's CLI can't be found), then, with a
@@ -220,6 +230,7 @@ actor CatalogProber {
         let key = account == Account.defaultID ? systemAccount : account
         if result.planRead { await hostCache.recordPlan(result.plan, account: key, at: now()) }
         if let usage = result.usage { await hostCache.recordUsage(usage.fiveHour, usage.sevenDay, modelWeekly: usage.modelWeekly, account: key, at: now()) }
+        if account == Account.defaultID, let applied = result.cliDefaults { await cliDefaults?(provider.id, applied) }
         return true
     }
 }

@@ -23,6 +23,12 @@ struct DaemonProbers: Sendable {
         await byProvider[provider]?.probeAfterSignIn(id)
     }
 
+    /// Probes each provider's default account again (#668: a CLI settings file changed).
+    func reprobeDefaults() async {
+        await accounts.reprobeDefault()
+        await codex?.reprobeDefault()
+    }
+
     func startAtLaunch() async {
         await accounts.startAtLaunch()
         await codex?.startAtLaunch()

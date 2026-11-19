@@ -273,7 +273,9 @@ public final class Daemon: Sendable {
         )
         let visibility = SessionVisibility()
         let slots = Self.makeSlots(environment: environment, sessions: store)
-        let hostSettings = Self.makeHostSettings(paths: paths, loader: loader, slots: slots, store: store, probes: hostSettingsProbes)
+        let hostSettings = Self.makeHostSettings(
+            paths: paths, loader: loader, slots: slots, store: store, agents: agents, probes: hostSettingsProbes)
+        await agents.onProvidersChanged { [weak hostSettings] in await hostSettings?.refresh() }
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
             terminals: terminals, accounts: accounts, paths: paths, hostID: hostID, cleaner: Self.makeCleaner(environment: environment)
@@ -295,7 +297,10 @@ public final class Daemon: Sendable {
         }
         let probers = Self.makeProbers(
             enabled: catalogProbe, timeout: catalogProbeTimeout, registry: registry, accounts: accounts, hostCache: hostCache,
-            loader: loader, base: base, home: paths.root, providers: providers)
+            loader: loader, base: base, home: paths.root, providers: providers,
+            cliDefaults: { [weak hostSettings] provider, settings in await hostSettings?.recordCLIDefaults(settings, provider: provider) })
+        // A CLI settings file edit (#668): ask the CLIs again what they apply.
+        await hostSettings.onCLIFilesChanged { await probers.reprobeDefaults() }
         let namer = autoName
             ? await Self.makeNamer(
                 manager: manager, accounts: accounts, store: store, loader: loader, base: base, home: paths.root, registry: registry, providers: providers
@@ -399,14 +404,15 @@ public final class Daemon: Sendable {
     /// The catalog probers (`DaemonProbers`); `enabled` false (tests) probes nothing.
     private static func makeProbers(
         enabled: Bool, timeout: Duration, registry: ProcessGroupRegistry, accounts: AccountStore, hostCache: HostCacheStore,
-        loader: ConfigLoader, base: @escaping @Sendable () async -> [String: String], home: URL, providers: AgentProviders
+        loader: ConfigLoader, base: @escaping @Sendable () async -> [String: String], home: URL, providers: AgentProviders,
+        cliDefaults: @escaping @Sendable (ProviderID, AgentSettings) async -> Void
     ) -> DaemonProbers {
         let accountsProvider = AgentProviders.accountsProvider
         return DaemonProbers(
             accounts: CatalogProber(
                 enabled: enabled, provider: accountsProvider, timeout: timeout, registry: registry, accounts: accounts,
                 hostCache: hostCache, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: home,
-                usageRefreshInterval: DaemonProbers.claudeUsageRefreshInterval
+                usageRefreshInterval: DaemonProbers.claudeUsageRefreshInterval, cliDefaults: cliDefaults
             ),
             accountsProvider: accountsProvider.id, providers: providers
         )
@@ -621,13 +627,18 @@ public final class Daemon: Sendable {
     }
 
     /// `host.setSetting`: config keys to the global `config.json`, pool budgets through the slot monitor's store; publishes
-    /// through the store (`host.settings`, `Snapshot.hostSettings`).
+    /// through the store (`host.settings`, `Snapshot.hostSettings`). Agent defaults are checked against the published
+    /// providers; the CLI defaults come from the providers in the agents' environment, their files watched (#668).
     private static func makeHostSettings(
-        paths: PercolatorPaths, loader: ConfigLoader, slots: SlotMonitor, store: StateStore, probes: HostSettingsService.Probes
+        paths: PercolatorPaths, loader: ConfigLoader, slots: SlotMonitor, store: StateStore, agents: AgentSupervisor,
+        probes: HostSettingsService.Probes
     ) -> HostSettingsService {
-        HostSettingsService(
+        var probes = probes
+        probes.cliDefaultsFiles = { await agents.cliDefaultsFiles() }
+        return HostSettingsService(
             configFile: paths.configFile, loader: loader, setPoolBudget: { try await slots.setBudget(pool: $0, budget: $1) },
-            knownPools: { await slots.poolNames() }, probes: probes, publish: { await store.setHostSettings($0) }
+            knownPools: { await slots.poolNames() }, probes: probes, providers: { await store.providers },
+            watching: FSEventsWatching(), publish: { await store.setHostSettings($0) }
         )
     }
 
@@ -965,7 +976,11 @@ public final class Daemon: Sendable {
         async let probesDone: Void = probers.shutdown()
         async let namesDone: Void? = namer?.shutdown()
         async let configsDone: Void = manager.stopConfigWatcher()
-        _ = await (agentsDone, terminalsDone, diffsDone, filesDone, gitStatusDone, slotsDone, loginsDone, remoteDone, probesDone, namesDone, configsDone)
+        async let hostSettingsDone: Void = hostSettings.stop()
+        _ = await (
+            agentsDone, terminalsDone, diffsDone, filesDone, gitStatusDone, slotsDone, loginsDone, remoteDone, probesDone, namesDone, configsDone,
+            hostSettingsDone
+        )
         await drained
         await notifier.stop()
         heartbeat.withLock { $0?.cancel(); $0 = nil }

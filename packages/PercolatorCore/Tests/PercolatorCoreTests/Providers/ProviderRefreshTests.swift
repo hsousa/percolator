@@ -129,4 +129,24 @@ private actor ScriptedKnown {
         await older.value
         #expect(await f.store.providers.first?.available == true)
     }
+
+    /// #668: the host settings re-resolve when the published provider list changes (what agent defaults are checked
+    /// against moved), not on a refresh that changes nothing, nor on the silent startup restore.
+    @Test func aChangedProviderListRunsTheProvidersChangedHook() async throws {
+        let gate = GatedEnvironment()
+        let f = try await ManagerFixture.make(environment: { await gate.full() }, knownEnvironment: { await gate.known() })
+        defer { f.temp.remove() }
+        try Self.pathOnlyConfig(f)
+        let stubPath = try StubClaude.path(in: f.temp.url)
+        let calls = SettingsFilesWatcherTests.Calls()
+        await f.agents.onProvidersChanged { calls.add() }
+        await f.agents.refreshProviders(publish: false)
+        #expect(calls.value == 0)
+        await gate.land(["PATH": stubPath])
+        await f.agents.refreshProviders()
+        #expect(await waitFor { await f.store.providers.first?.available == true })
+        #expect(await waitFor { calls.value == 1 })
+        await f.agents.refreshProviders()
+        #expect(calls.value == 1)
+    }
 }

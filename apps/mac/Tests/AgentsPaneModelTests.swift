@@ -41,6 +41,17 @@ import Testing
     }
 
     /// A typed path is sent trimmed; blank removes it.
+    /// #668: Claude and Codex have host defaults (unset fields nil), another provider none.
+    @Test func claudeAndCodexHaveHostDefaults() {
+        let model = AgentsPaneModel(
+            providers: [Self.claude, Self.codex, Self.alias], binaryPaths: nil, agentDefaults: [.claude: AgentSettings(model: "opus")])
+        #expect(model.rows[0].agentDefaults == AgentSettings(model: "opus"))
+        #expect(model.rows[1].agentDefaults == AgentSettings())
+        #expect(model.rows[2].agentDefaults == nil)
+        #expect(AgentsPaneModel.value(forDefault: "high") == .string("high"))
+        #expect(AgentsPaneModel.value(forDefault: nil) == .unset)
+    }
+
     @Test func pathValueTrimsAndBlankUnsets() {
         #expect(AgentsPaneModel.value(forPath: "  ~/bin/claude ") == .string("~/bin/claude"))
         #expect(AgentsPaneModel.value(forPath: "   ") == .unset)

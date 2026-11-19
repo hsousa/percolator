@@ -113,6 +113,8 @@
 /// 105: `SlotJob.folderWait` (`SlotFolderWait{folder, holderID}`, optional): a waiting job whose build folder another job
 ///     holds (#815)
 /// 106: event `disk.lowSpace` (`DiskLowSpace`): the low-space monitor reclaimed or stays low, once per episode (#803)
+/// 107: `HostSettings.agentDefaults|cliDefaults|legacyAgentDefaults` (optional), `HostSettingKey`
+///     `<provider>.model|effort|permissionMode`: host-wide agent defaults per provider (#668)
 public enum ProtocolVersion {
-    public static let current = 106
+    public static let current = 107
 }

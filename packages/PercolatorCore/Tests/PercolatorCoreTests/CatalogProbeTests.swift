@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import Synchronization
 import Testing
 @testable import PercolatorCore
 
@@ -10,6 +11,7 @@ import Testing
     static let opus = ModelInfo(value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", effortLevels: ["low", "high"])
     static let initializeLine = #"{"request":{"subtype":"initialize"},"request_id":"percolator-ctl-1","type":"control_request"}"#
     static let usageLine = #"{"request":{"skip_behaviors":true,"subtype":"get_usage"},"request_id":"percolator-ctl-2","type":"control_request"}"#
+    static let settingsLine = #"{"request":{"subtype":"get_settings"},"request_id":"percolator-ctl-3","type":"control_request"}"#
     static let usageAnswer = #"{"session":{},"subscription_type":"team","rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":42.5,"resets_at":"2026-11-04T23:00:00.000000+00:00"},"seven_day":{"utilization":7,"resets_at":"2026-11-09T10:00:00Z"}}}"#
     // swiftlint:disable:next force_try
     static let emptyConfig = ResolvedConfig(try! JSONDecoder().decode(PercolatorConfig.self, from: Data("{}".utf8)))
@@ -168,14 +170,52 @@ import Testing
         let result = await r.probe().run(r.configuration)
         #expect(result == CatalogProbeResult(
             models: [Self.opus], plan: "Claude Pro", commands: ["compact", "ptr:issue"], commandDetails: [.init(name: "compact")] + details,
-            usage: ClaudeAdapter.usage(fromGetUsage: try Self.payload(Self.usageAnswer))
+            usage: ClaudeAdapter.usage(fromGetUsage: try Self.payload(Self.usageAnswer)),
+            cliDefaults: AgentSettings(permissionMode: "default")
         ))
         #expect(result?.usage?.fiveHour?.utilization == 0.425)
-        #expect(r.fake.stdinLines() == [Self.initializeLine, Self.usageLine])
+        #expect(r.fake.stdinLines() == [Self.initializeLine, Self.usageLine, Self.settingsLine])
         #expect(r.fake.launches() == [ClaudeLaunch.streamArguments])
         #expect(r.fake.launchDirectories() == [r.temp.url.canonicalized.path])
         try Self.expectLaunchedOnceAndGone(r.fake)
         #expect(r.registry.live.isEmpty)
+    }
+
+    /// #668: what Claude applies with no flag (`get_settings` `applied`, `initialize` `current_permission_mode`) is the
+    /// CLI default, whatever its settings file says.
+    @Test(.timeLimit(.minutes(1)))
+    func aProbeReadsWhatClaudeAppliesWithoutFlags() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "auto", plan: "Claude Pro"),
+            "#control " + Self.usageAnswer,
+            "#control " + FakeLine.settingsResponse(model: "claude-opus-5-5", effort: "medium"),
+        ])
+        let result = await r.probe().run(r.configuration)
+        #expect(result?.cliDefaults == AgentSettings(model: "claude-opus-5-5", effort: "medium", permissionMode: "auto"))
+        #expect(r.fake.stdinLines() == [Self.initializeLine, Self.usageLine, Self.settingsLine])
+        try Self.expectLaunchedOnceAndGone(r.fake)
+    }
+
+    /// A refused `get_settings` leaves model and effort unknown; the mode `initialize` named still counts. A hostile
+    /// value is dropped.
+    @Test(.timeLimit(.minutes(1)))
+    func aRefusedOrHostileSettingsAnswerIsUnknown() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "plan", plan: "Claude Pro"),
+            "#control-error usage unavailable",
+            "#control-error no settings",
+        ])
+        #expect(await r.probe().run(r.configuration)?.cliDefaults == AgentSettings(permissionMode: "plan"))
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "yolo\u{7}", plan: "Claude Pro"),
+            "#control-error usage unavailable",
+            "#control " + FakeLine.settingsResponse(model: "-x\u{7}", effort: "ultra"),
+        ])
+        #expect(await r.probe().run(r.configuration)?.cliDefaults == AgentSettings())
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -285,7 +325,10 @@ import Testing
 
     /// The probe timeout is far past the time limit (#404): every scenario here ends on its answers or exit, so a wrong
     /// wait runs into the time limit instead of a loaded machine running into the timeout.
-    func prober(_ r: Rig, accounts: AccountStore, cache: any HostCaching, enabled: Bool = true, binaryPath: String? = nil) -> CatalogProber {
+    func prober(
+        _ r: Rig, accounts: AccountStore, cache: any HostCaching, enabled: Bool = true, binaryPath: String? = nil,
+        cliDefaults: (@Sendable (ProviderID, AgentSettings) async -> Void)? = nil
+    ) -> CatalogProber {
         let fake = r.fake
         let base = ["PATH": "/usr/bin:/bin", "HOME": r.temp.url.path]
         return CatalogProber(
@@ -296,7 +339,7 @@ import Testing
                 config.env = fake.environment
                 return config
             },
-            environment: { base }, home: r.temp.url, now: { ManagerFixture.now }
+            environment: { base }, home: r.temp.url, now: { ManagerFixture.now }, cliDefaults: cliDefaults
         )
     }
 
@@ -332,6 +375,49 @@ import Testing
         #expect(await cache.plans.map(\.plan) == ["Claude Pro", "Claude Max"])
         #expect(await cache.plans.map(\.account) == [Account.defaultID, work.id])
         for pid in r.fake.launchPIDs() { #expect(Self.isGone(pid)) }
+    }
+
+    /// #668: the default account's answer (no account overlay: what a plain `claude` uses) is the host's CLI default; a
+    /// stored account's isn't.
+    @Test(.timeLimit(.minutes(1)))
+    func theDefaultAccountsAppliedSettingsAreTheCLIDefault() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        _ = try await accounts.create(label: "Work")
+        let recorded = CLIDefaultsRecorder()
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "auto", plan: "Claude Pro"),
+            "#control-error usage unavailable",
+            "#control " + FakeLine.settingsResponse(model: "claude-opus-5-5", effort: "medium"),
+        ])
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "plan", plan: "Claude Max"),
+            "#control-error usage unavailable",
+            "#control " + FakeLine.settingsResponse(model: "claude-haiku-5-5", effort: "low"),
+        ])
+        await prober(r, accounts: accounts, cache: RecordingHostCache(), cliDefaults: { recorded.add($0, $1) }).probeAll()
+        #expect(r.fake.launchPIDs().count == 2)
+        #expect(recorded.all == [CLIDefaultsRecorder.Entry(provider: .claude, settings: AgentSettings(model: "claude-opus-5-5", effort: "medium", permissionMode: "auto"))])
+    }
+
+    /// A CLI settings file edit re-probes the default account (#668), through the daemon's probers.
+    @Test(.timeLimit(.minutes(1)))
+    func aReprobeAsksTheDefaultAccountAgain() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let recorded = CLIDefaultsRecorder()
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "auto", plan: "Claude Pro"),
+            "#control-error usage unavailable",
+            "#control " + FakeLine.settingsResponse(model: "claude-sonnet-5-5", effort: "high"),
+        ])
+        let prober = prober(r, accounts: try await accounts(r), cache: RecordingHostCache(), cliDefaults: { recorded.add($0, $1) })
+        await DaemonProbers(accounts: prober, accountsProvider: .claude, providers: AgentProviders([ClaudeProvider()])).reprobeDefaults()
+        #expect(await waitFor { recorded.all.count == 1 })
+        #expect(recorded.all.first?.settings == AgentSettings(model: "claude-sonnet-5-5", effort: "high", permissionMode: "auto"))
+        #expect(r.fake.launchEnvironments() == [[:]], "the default account: no overlay")
+        await prober.shutdown()
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -754,4 +840,16 @@ import Testing
         #expect(ContinuousClock.now - started < .seconds(40))
         #expect(Self.isGone(pid))
     }
+}
+
+/// The CLI defaults a prober handed on (#668), in order.
+final class CLIDefaultsRecorder: Sendable {
+    struct Entry: Equatable, Sendable {
+        var provider: ProviderID
+        var settings: AgentSettings
+    }
+
+    private let entries = Mutex<[Entry]>([])
+    var all: [Entry] { entries.withLock { $0 } }
+    func add(_ provider: ProviderID, _ settings: AgentSettings) { entries.withLock { $0.append(Entry(provider: provider, settings: settings)) } }
 }

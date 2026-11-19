@@ -107,6 +107,21 @@ import Testing
         #expect(AgentSettings(model: "  ").keepingValid() == AgentSettings())
     }
 
+    /// A mode that runs unattended (#668): the provider's `dangerous` ones; Claude's `bypassPermissions` also without its info.
+    @Test func dangerousModesAreTheProvidersFlaggedOnesAndClaudesBypass() {
+        let codex = ProviderInfo(
+            id: .codex, displayName: "Codex", available: true,
+            permissionModes: [ModeInfo(value: "full-access", label: "Full access", dangerous: true), ModeInfo(value: "read-only", label: "Read only")])
+        #expect(AgentSettings.isDangerous(mode: "full-access", for: codex))
+        #expect(!AgentSettings.isDangerous(mode: "read-only", for: codex))
+        #expect(!AgentSettings.isDangerous(mode: "bypassPermissions", for: codex))
+        #expect(AgentSettings.isDangerous(mode: "bypassPermissions", for: nil))
+        let claude = ProviderInfo(id: .claude, displayName: "Claude", available: false)
+        #expect(AgentSettings.isDangerous(mode: "bypassPermissions", for: claude))
+        #expect(!AgentSettings.isDangerous(mode: "plan", for: claude))
+        #expect(!AgentSettings.isDangerous(mode: "full-access", for: nil))
+    }
+
     // MARK: round trips
 
     @Test func newTypesRoundTrip() throws {

@@ -37,6 +37,9 @@ actor AgentSupervisor {
     private let registry: ProcessGroupRegistry
     /// The agent CLIs this host can run, by id (`provider(for:)` picks an agent's).
     private let providers: AgentProviders
+    /// The last provider list applied, and what runs when a new one differs (`onProvidersChanged`).
+    private var appliedProviderInfos: [ProviderInfo]?
+    private var providersChanged: (@Sendable () async -> Void)?
     /// The provider the account registry belongs to: it builds a session's account overlay.
     private let accountsProvider: any AgentProvider
     /// Where per-project turn logs live; nil records no turn results.
@@ -325,6 +328,12 @@ actor AgentSupervisor {
         return await providerInfos(base: base, failure: await knownEnvironment().failure)
     }
 
+    /// What `cliDefaults` reads in (`AgentSupervisor+CLIDefaults`): every registered provider, the environment known now
+    /// (never waiting on a capture), the global config.
+    func cliDefaultsContext() async -> (providers: [any AgentProvider], base: [String: String], config: ResolvedConfig) {
+        (providers.ids.compactMap { providers[$0] }, await knownEnvironment().environment, configs.loader.load(repositoryRoot: nil).config)
+    }
+
     private func providerInfos(base: [String: String], failure: ShellEnvironment.CaptureFailure?) async -> [ProviderInfo] {
         var infos: [ProviderInfo] = []
         for id in providers.ids {
@@ -369,12 +378,22 @@ actor AgentSupervisor {
         let infos = await providerInfos(base: base, failure: failure)
         guard generation > providerRefreshApplied else { return infos }
         providerRefreshApplied = generation
+        let changed = infos != appliedProviderInfos
+        appliedProviderInfos = infos
         if publish {
             await store.setProviders(infos)
         } else {
             await store.restoreProviders(infos)
         }
+        // What the host settings check against (agent default efforts and modes) or read in (CLI defaults) moved. Not
+        // awaited: a provider refresh (a create, `providers.check`) never waits on a host settings resolve.
+        if changed, publish, let providersChanged { Task { await providersChanged() } }
         return infos
+    }
+
+    /// Runs after each published provider list that differs from the last (`Daemon`: re-resolve the host settings).
+    func onProvidersChanged(_ action: @escaping @Sendable () async -> Void) {
+        providersChanged = action
     }
 
     /// The full environment, in the background: once it lands, the providers' info is recomputed in it and published.

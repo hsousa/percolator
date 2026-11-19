@@ -227,6 +227,10 @@ private struct AgentDefaultsSection: View {
         let models = SettingsModel.modelChoices(choices.models(catalog: catalog), current: defaults.model)
         let efforts = choices.efforts
         let modes = choices.defaultModes
+        let provider = project.defaultProvider ?? .claude
+        let shownModel = AgentDefaultsPresentation.passedModel(
+            pick: defaults.model, provider: provider, providerInfo: host.store.settingsProvider(for: provider),
+            hostSettings: host.store.hostSettings, catalog: catalog)
         Section {
             LabeledContent("Provider & Account") {
                 HStack(spacing: Spacing.m) {
@@ -239,14 +243,19 @@ private struct AgentDefaultsSection: View {
             }
             scoped("Model", key: .model) {
                 Picker("Model", selection: selection(.model, defaults.model)) {
-                    Text("Default").tag(String?.none)
+                    Text(verbatim: inheritedLabel(.model)).tag(String?.none)
                     ForEach(models, id: \.value) { model in Text(verbatim: model.displayName).tag(String?.some(model.value)) }
                 }
                 .accessibilityIdentifier("settings-default-model")
             }
+            if let note = AgentDefaultsPresentation.notOfferedNote(shownModel, catalog: catalog, providerName: ProviderDisplay.name(for: info)) {
+                Label(note, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Color.statusWaitingText)
+                    .accessibilityIdentifier("settings-default-model-not-offered")
+            }
             scoped("Effort", key: .effort) {
                 Picker("Effort", selection: selection(.effort, defaults.effort)) {
-                    Text("Default").tag(String?.none)
+                    Text(verbatim: inheritedLabel(.effort)).tag(String?.none)
                     ForEach(SettingsModel.choices(efforts, current: defaults.effort), id: \.self) { level in
                         Text(verbatim: StatusBarModel.effortLabel(level)).tag(String?.some(level))
                     }
@@ -255,7 +264,7 @@ private struct AgentDefaultsSection: View {
             }
             scoped("Permission Mode", key: .permissionMode) {
                 Picker("Permission Mode", selection: selection(.permissionMode, defaults.permissionMode)) {
-                    Text("Default").tag(String?.none)
+                    Text(verbatim: inheritedLabel(.permissionMode)).tag(String?.none)
                     ForEach(SettingsModel.choices(modes, current: defaults.permissionMode), id: \.self) { mode in
                         Text(verbatim: choices.label(forMode: mode)).tag(String?.some(mode))
                     }
@@ -265,7 +274,7 @@ private struct AgentDefaultsSection: View {
         } header: {
             Text("Agent Defaults")
         } footer: {
-            Text("New sessions start with this provider and account. Default uses the host's setting, then \(ProviderDisplay.name(for: info))'s own.")
+            Text("New sessions start with this provider and account. Default uses the host's setting (Settings > Agents), then \(ProviderDisplay.name(for: info))'s own.")
         }
         Section {
             scoped("Image Size", key: .imageSize) {
@@ -282,6 +291,16 @@ private struct AgentDefaultsSection: View {
         } footer: {
             Text("The size attached images are sent at in this project. Default uses each Mac's own setting (Settings > General).")
         }
+    }
+
+    /// A Default entry naming what it stands for and where that comes from (#668).
+    private func inheritedLabel(_ field: HostSettingKey.AgentDefaultField) -> String {
+        let provider = project.defaultProvider ?? .claude
+        let info = host.store.settingsProvider(for: provider)
+        let catalog = host.store.modelCatalog(for: provider)
+        return AgentDefaultsPresentation.projectDefaultLabel(
+            field, provider: provider, providerInfo: info, hostSettings: host.store.hostSettings, catalog: catalog,
+            choices: AgentDefaultsPresentation.Choices(provider: info, catalog: catalog, current: AgentSettings()))
     }
 
     private var currentSelection: ProviderAccountChoice { ProviderAccountChoices.selection(of: project) }

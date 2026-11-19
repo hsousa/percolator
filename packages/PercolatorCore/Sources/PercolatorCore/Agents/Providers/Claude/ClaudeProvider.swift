@@ -102,6 +102,8 @@ struct ClaudeProvider: AgentProvider {
     /// Claude Code's own idle compaction runs only in interactive sessions, so the daemon sends `/compact` itself (#449).
     var idleCompactionPrompt: String? { "/compact" }
 
+    func cliDefaultsFiles(environment: [String: String]) -> [URL] { [ClaudeCLIDefaults.settingsFile(environment: environment)] }
+
     /// One `<system-reminder>` element: the transcript rebuild shows it as the continuation notice (`ClaudeAdapter.injectedNotice`).
     func continuationPrompt(_ body: String) -> String { "<system-reminder>\n\(body)\n</system-reminder>" }
 

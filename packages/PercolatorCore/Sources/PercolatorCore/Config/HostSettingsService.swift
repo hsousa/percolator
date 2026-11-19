@@ -22,10 +22,14 @@ actor HostSettingsService {
     struct Probes: Sendable {
         var appleModelAvailable: @Sendable () async -> Bool?
         var userShimsInstalled: @Sendable () async -> Bool?
+        /// The CLI settings files whose edit can change a CLI default (#668): watched with a `watching`; an edit runs
+        /// `onCLIFilesChanged`.
+        var cliDefaultsFiles: @Sendable () async -> [URL] = { [] }
 
         static let none = Probes(appleModelAvailable: { nil }, userShimsInstalled: { nil })
         /// The real ones: FoundationModels availability; `xcslot shims install`'s shims in the daemon process's user
-        /// shims dir (`ShimDirectory.user`, this process's env: never the injected one, which may never answer).
+        /// shims dir (`ShimDirectory.user`, this process's env: never the injected one, which may never answer). The CLI
+        /// defaults come from the daemon (`Daemon.makeHostSettings`), which knows the agents' environment.
         static let system = Probes(
             appleModelAvailable: { SystemOnDeviceNameModel.availableNow },
             userShimsInstalled: { ShimInstaller.isInstalled(in: ShimDirectory.user(environment: ProcessInfo.processInfo.environment)) }
@@ -49,24 +53,42 @@ actor HostSettingsService {
     /// The pools a budget may be set for (`SlotMonitor.poolNames`: `xcode`, `vm` and every pool in the store).
     private let knownPools: @Sendable () async -> Set<String>
     private let probes: Probes
+    /// The host's providers as last checked (`AgentSupervisor.providers`): what agent default efforts and modes are
+    /// checked against.
+    private let providers: @Sendable () async -> [ProviderInfo]
     private let publish: @Sendable (HostSettings) async -> Void
     private var resolving: Task<Void, Never>?
+    private let watching: (any FileWatching)?
+    private let watchClock: any Clock<Duration>
+    /// Made on the first resolve (with a `watching`); follows `Probes.cliDefaultsFiles` on every resolve.
+    private var filesWatcher: SettingsFilesWatcher?
+    private var stopped = false
+    /// What each provider's CLI applies with no flag, as its probe last read it (#668); nil until one did.
+    private var cliDefaults: [ProviderID: AgentSettings]?
+    /// What a CLI settings file edit runs (the daemon: probe the CLIs again); default: re-resolve.
+    private var cliFilesChanged: (@Sendable () async -> Void)?
 
     init(
         configFile: URL, loader: ConfigLoader, setPoolBudget: @escaping @Sendable (String, Int) async throws -> Void,
-        knownPools: @escaping @Sendable () async -> Set<String>, probes: Probes = .none, publish: @escaping @Sendable (HostSettings) async -> Void
+        knownPools: @escaping @Sendable () async -> Set<String>, probes: Probes = .none,
+        providers: @escaping @Sendable () async -> [ProviderInfo] = { [] }, watching: (any FileWatching)? = nil,
+        watchClock: any Clock<Duration> = ContinuousClock(), publish: @escaping @Sendable (HostSettings) async -> Void
     ) {
+        self.watching = watching
+        self.watchClock = watchClock
         self.configFile = configFile
         self.loader = loader
         self.setPoolBudget = setPoolBudget
         self.knownPools = knownPools
         self.probes = probes
+        self.providers = providers
         self.publish = publish
     }
 
-    /// The settings as the global config and the probes say now.
+    /// The settings as the global config and the probes say now (the CLI settings files watched from here on).
     func current() async -> HostSettings {
         let config = loader.load(repositoryRoot: nil).config
+        await watchCLIFiles(await probes.cliDefaultsFiles())
         return HostSettings(
             autoName: HostSettings.AutoName(
                 enabled: config.autoName.enabled, model: config.autoName.models, instructions: config.autoName.instructions,
@@ -74,8 +96,22 @@ actor HostSettingsService {
             ),
             xcslotShims: config.xcslot.shims, userShimsInstalled: await probes.userShimsInstalled(),
             appleModelAvailable: await probes.appleModelAvailable(),
-            binaryPaths: Self.binaryPaths(config)
+            binaryPaths: Self.binaryPaths(config), agentDefaults: config.hostAgentDefaults.filter { HostSettingKey.agentDefaultProviders.contains($0.key) },
+            cliDefaults: cliDefaults, legacyAgentDefaults: Self.legacyAgentDefaults(config)
         )
+    }
+
+    /// The global `agent.*` (legacy, #668), nil when none is set.
+    static func legacyAgentDefaults(_ config: ResolvedConfig) -> AgentSettings? {
+        let legacy = AgentSettings(model: config.agentModel, effort: config.agentEffort, permissionMode: config.permissionMode)
+        return legacy.isEmpty ? nil : legacy
+    }
+
+    /// The info a provider's default effort and mode are checked against: Claude's own unless unavailable or unknown
+    /// (then nil = its built-in lists, as the pickers offer them), another provider's as listed (nil = unknown).
+    static func checkingInfo(_ provider: ProviderID, _ providers: [ProviderInfo]) -> ProviderInfo? {
+        let info = providers.first { $0.id == provider }
+        return provider == .claude && info?.available != true ? nil : info
     }
 
     /// The configured `<provider>.binaryPath`s, the set ones only.
@@ -96,9 +132,47 @@ actor HostSettingsService {
         }
     }
 
+    /// Keeps the watch on the CLI settings files the probe named (none without a `watching`, or once stopped).
+    private func watchCLIFiles(_ files: [URL]) async {
+        guard let watching, !stopped else { return }
+        let watcher: SettingsFilesWatcher
+        if let filesWatcher {
+            watcher = filesWatcher
+        } else {
+            watcher = SettingsFilesWatcher(watching: watching, clock: watchClock) { [weak self] in await self?.cliFilesEdited() }
+            filesWatcher = watcher
+        }
+        await watcher.watch(files)
+    }
+
+    /// A provider's CLI defaults as its probe read them (#668); a change re-resolves and publishes.
+    func recordCLIDefaults(_ settings: AgentSettings, provider: ProviderID) async {
+        guard cliDefaults?[provider] != settings else { return }
+        cliDefaults = (cliDefaults ?? [:]).merging([provider: settings]) { _, new in new }
+        await refresh()
+    }
+
+    /// What a CLI settings file edit runs from now on.
+    func onCLIFilesChanged(_ action: @escaping @Sendable () async -> Void) {
+        cliFilesChanged = action
+    }
+
+    private func cliFilesEdited() async {
+        guard !stopped else { return }
+        if let cliFilesChanged { await cliFilesChanged() } else { await refresh() }
+    }
+
+    /// Ends the CLI settings file watch (daemon stop).
+    func stop() async {
+        stopped = true
+        await filesWatcher?.stop()
+        filesWatcher = nil
+    }
+
     /// Resolves and publishes (the store publishes `host.settings` only on change). Chained: a call returns once its own
     /// resolve, started after every earlier one finished, was published.
     func refresh() async {
+        guard !stopped else { return }
         let previous = resolving
         let task = Task {
             await previous?.value
@@ -112,7 +186,7 @@ actor HostSettingsService {
     /// `configFileInvalid` when `config.json` can't be edited (untouched); `internalError` for I/O.
     func set(_ params: HostSettingParams) async throws(ProtocolError) {
         let references = loader.loadWithTrust(repositoryRoot: nil, approvedHash: nil).layers.global?.sessions?.autoName?.references ?? []
-        let edit = try Self.edit(for: params, existingReferences: references)
+        let edit = try Self.edit(for: params, existingReferences: references, providers: await providers())
         switch edit {
         case let .config(keyPath, value):
             let file = configFile
@@ -140,9 +214,14 @@ actor HostSettingsService {
     // MARK: Validation
 
     /// Pure: the change `params` asks for, or `invalidRequest`. `existingReferences` = the global layer's, whose `label`
-    /// and `resolve` stay with a pattern that is kept.
-    static func edit(for params: HostSettingParams, existingReferences: [ReferenceConfig] = []) throws(ProtocolError) -> Edit {
+    /// and `resolve` stay with a pattern that is kept; `providers` = the host's, for agent default efforts and modes.
+    static func edit(
+        for params: HostSettingParams, existingReferences: [ReferenceConfig] = [], providers: [ProviderInfo] = []
+    ) throws(ProtocolError) -> Edit {
         let key = params.key
+        if let target = HostSettingKey.agentDefault(fromKey: key) {
+            return try agentDefaultEdit(target, params.value, key: key, providers: providers)
+        }
         switch (key, params.value) {
         case (HostSettingKey.autoNameEnabled, .bool(let value)):
             return .config(["sessions", "autoName", "enabled"], .bool(value))
@@ -176,6 +255,37 @@ actor HostSettingsService {
             guard case .int(let budget) = params.value else { throw invalid("\(key) takes a number") }
             guard (1...PoolConfig.maxBudget).contains(budget) else { throw invalid("\(key) must be 1...\(PoolConfig.maxBudget)") }
             return .poolBudget(pool: pool, budget: budget)
+        }
+    }
+
+    /// `<provider>.<field>` (#668): a string (trimmed; blank removes) the provider accepts, never an unattended mode, or
+    /// unset.
+    private static func agentDefaultEdit(
+        _ target: HostSettingKey.AgentDefault, _ value: HostSettingValue, key: String, providers: [ProviderInfo]
+    ) throws(ProtocolError) -> Edit {
+        let path = [target.provider.rawValue, target.field.rawValue]
+        let text: String
+        switch value {
+        case .unset: return .config(path, nil)
+        case .string(let string): text = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        default: throw invalid("\(key) doesn't take \(describe(value))")
+        }
+        guard !text.isEmpty else { return .config(path, nil) }
+        let info = checkingInfo(target.provider, providers)
+        let name = info?.displayName ?? target.provider.rawValue
+        switch target.field {
+        case .model:
+            let model = try validModel(text)
+            if let problem = AgentSettings(model: model).validationError() { throw invalid("\(key): \(problem)") }
+            return .config(path, .string(model))
+        case .effort, .permissionMode:
+            guard info != nil || target.provider == .claude else { throw invalid("\(name) hasn't been checked on this host yet") }
+            let settings = target.field == .effort ? AgentSettings(effort: text) : AgentSettings(permissionMode: text)
+            if let problem = settings.validationError(for: info) { throw invalid("\(name): \(problem)") }
+            if target.field == .permissionMode, AgentSettings.isDangerous(mode: text, for: info) {
+                throw invalid("A mode that skips permission prompts can't be a host default; pick it per agent instead")
+            }
+            return .config(path, .string(text))
         }
     }
 

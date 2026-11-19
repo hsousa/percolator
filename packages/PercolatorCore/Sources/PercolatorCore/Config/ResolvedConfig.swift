@@ -109,6 +109,9 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var codexBinaryPath: String?
     /// `codex.allowUntestedVersion`: deprecated and read by nothing (kept so older configs keep resolving).
     public var codexAllowUntestedVersion: Bool
+    /// `<provider>.model|effort|permissionMode` (global only, #668): each provider's host default as written, unchecked
+    /// (`AgentSettings.resolved` drops what the provider refuses). Only providers with a field set.
+    public var hostAgentDefaults: [ProviderID: AgentSettings]
     public var remote: ResolvedRemote
     public var linkPreviews: ResolvedLinkPreviews
     public var xcslot: ResolvedXcslot
@@ -148,6 +151,12 @@ public struct ResolvedConfig: Sendable, Equatable {
         claudeSettings = config.claude?.settings ?? [:]
         codexBinaryPath = config.codex?.binaryPath
         codexAllowUntestedVersion = config.codex?.allowUntestedVersion ?? false
+        var defaults: [ProviderID: AgentSettings] = [:]
+        let claudeDefault = AgentSettings(model: config.claude?.model, effort: config.claude?.effort, permissionMode: config.claude?.permissionMode)
+        if !claudeDefault.isEmpty { defaults[.claude] = claudeDefault }
+        let codexDefault = AgentSettings(model: config.codex?.model, effort: config.codex?.effort, permissionMode: config.codex?.permissionMode)
+        if !codexDefault.isEmpty { defaults[.codex] = codexDefault }
+        hostAgentDefaults = defaults
         remote = ResolvedRemote(
             enabled: config.remote?.enabled ?? false, bind: config.remote?.bind ?? [], port: config.remote?.port ?? ResolvedRemote.defaultPort,
             invitationOnly: config.remote?.invitationOnly ?? false

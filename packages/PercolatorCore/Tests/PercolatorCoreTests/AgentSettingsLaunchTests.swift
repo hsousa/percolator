@@ -53,6 +53,41 @@ import PercolatorProtocol
         #expect(AgentSettings.resolved(agent: AgentSettings(effort: "low"), config: codexOnly, provider: nil) == AgentSettings(effort: "low"))
     }
 
+    static let codex = ProviderInfo(
+        id: .codex, displayName: "Codex", available: true, permissionModes: CodexProvider.modes, effortLevels: CodexProvider.efforts)
+
+    /// Rank (#668): agent pick > layered `agent.*` (project, legacy global) > the agent's provider's host default > CLI default.
+    @Test func hostProviderDefaultsRankBelowAgentAndLayeredConfig() throws {
+        let hostOnly = try config(#"{"claude": {"model": "opus", "effort": "high", "permissionMode": "plan"}}"#)
+        #expect(AgentSettings.resolved(agent: nil, config: hostOnly, provider: nil) == AgentSettings(model: "opus", effort: "high", permissionMode: "plan"))
+        let layered = try config(#"{"agent": {"model": "haiku"}, "claude": {"model": "opus", "effort": "high"}}"#)
+        #expect(AgentSettings.resolved(agent: nil, config: layered, provider: nil) == AgentSettings(model: "haiku", effort: "high"))
+        #expect(AgentSettings.resolved(agent: AgentSettings(effort: "low"), config: layered, provider: nil)
+            == AgentSettings(model: "haiku", effort: "low"))
+        // The launch passes the host default as a flag.
+        #expect(Array(arguments(hostOnly, nil).suffix(5)) == ["--model=opus", "--effort", "high", "--permission-mode", "plan"])
+    }
+
+    /// Each provider's default applies to its own agents only: a Claude default never reaches a Codex agent (#668).
+    @Test func hostDefaultsArePerProvider() throws {
+        let both = try config(#"{"claude": {"model": "opus", "effort": "high"}, "codex": {"model": "gpt-5", "effort": "ultra", "permissionMode": "read-only"}}"#)
+        #expect(AgentSettings.resolved(agent: nil, config: both, provider: Self.codex)
+            == AgentSettings(model: "gpt-5", effort: "ultra", permissionMode: "read-only"))
+        #expect(AgentSettings.resolved(agent: nil, config: both, provider: nil) == AgentSettings(model: "opus", effort: "high"))
+        let claudeOnly = try config(#"{"claude": {"model": "opus"}}"#)
+        #expect(AgentSettings.resolved(agent: nil, config: claudeOnly, provider: Self.codex) == AgentSettings())
+    }
+
+    /// A hand-edited host default the provider refuses, or one that would run unattended, is dropped alone (#668).
+    @Test func invalidOrDangerousHostDefaultsAreDropped() throws {
+        let hostile = try config(#"{"claude": {"model": "opus\u0007", "effort": "ultra", "permissionMode": "bypassPermissions"}, "codex": {"effort": "high", "permissionMode": "full-access"}}"#)
+        #expect(AgentSettings.resolved(agent: nil, config: hostile, provider: nil) == AgentSettings())
+        #expect(AgentSettings.resolved(agent: nil, config: hostile, provider: Self.codex) == AgentSettings(effort: "high"))
+        // The person's own bypass pick still applies.
+        #expect(AgentSettings.resolved(agent: AgentSettings(permissionMode: "bypassPermissions"), config: hostile, provider: nil)
+            == AgentSettings(permissionMode: "bypassPermissions"))
+    }
+
     /// A config model the protocol refuses for any provider (over `maxModelLength` bytes, or with a control character)
     /// is dropped at resolution; the other fields still apply (#248).
     @Test func aConfigModelTooLongOrWithAControlCharacterIsDropped() throws {

@@ -282,9 +282,10 @@ import Testing
         let result = await provider.probe(r.configuration, timeout: .seconds(10), registry: r.registry)
         #expect(result == CatalogProbeResult(
             models: [CatalogProbeTests.opus], plan: "Claude Pro", commands: ["compact"], commandDetails: [.init(name: "compact", description: "Compact")],
-            usage: ClaudeAdapter.usage(fromGetUsage: try CatalogProbeTests.payload(CatalogProbeTests.usageAnswer))
+            usage: ClaudeAdapter.usage(fromGetUsage: try CatalogProbeTests.payload(CatalogProbeTests.usageAnswer)),
+            cliDefaults: AgentSettings(permissionMode: "default")
         ))
-        #expect(r.fake.stdinLines() == [CatalogProbeTests.initializeLine, CatalogProbeTests.usageLine])
+        #expect(r.fake.stdinLines() == [CatalogProbeTests.initializeLine, CatalogProbeTests.usageLine, CatalogProbeTests.settingsLine])
         #expect(r.registry.live.isEmpty)
         let missing = ProcessConfiguration(
             executable: r.temp.url.appending(path: "missing"), arguments: [], environment: [:], currentDirectory: r.temp.url

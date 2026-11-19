@@ -36,9 +36,18 @@ final class HostSettingsPublished: Sendable {
             setPoolBudget: { try PoolConfig.setBudget(pool: $0, budget: $1, configFile: slotsConfig) },
             knownPools: { ["xcode", "vm", "sim-a"] },
             probes: HostSettingsService.Probes(appleModelAvailable: { false }, userShimsInstalled: { true }),
+            providers: { Self.providers },
             publish: { published.append($0) }
         )
     }
+
+    static let codex = ProviderInfo(
+        id: .codex, displayName: "Codex", available: true, permissionModes: CodexProvider.modes, effortLevels: CodexProvider.efforts)
+    static let claude = ProviderInfo(
+        id: .claude, displayName: "Claude", available: true,
+        permissionModes: AgentSettings.permissionModes.map { ModeInfo(value: $0, label: $0, dangerous: $0 == "bypassPermissions") },
+        effortLevels: AgentSettings.effortLevels)
+    static let providers = [claude, codex]
 
     deinit { temp.remove() }
 
@@ -314,6 +323,92 @@ final class HostSettingsPublished: Sendable {
         #expect(config.autoName.enabled == false)
     }
 
+    // MARK: Agent defaults (#668)
+
+    /// The CLI defaults are unknown until a probe hands them on (#668); each provider's replaces its own, an equal one
+    /// publishes nothing.
+    @Test func cliDefaultsAreWhatTheProbesRecorded() async {
+        #expect(await service.current().cliDefaults == nil)
+        await service.recordCLIDefaults(AgentSettings(model: "claude-opus-5-5", effort: "medium"), provider: .claude)
+        #expect(published.last?.cliDefaults == [.claude: AgentSettings(model: "claude-opus-5-5", effort: "medium")])
+        let count = published.all.count
+        await service.recordCLIDefaults(AgentSettings(model: "claude-opus-5-5", effort: "medium"), provider: .claude)
+        #expect(published.all.count == count)
+        await service.recordCLIDefaults(AgentSettings(model: "gpt-6"), provider: .codex)
+        #expect(published.last?.cliDefaults == [.claude: AgentSettings(model: "claude-opus-5-5", effort: "medium"), .codex: AgentSettings(model: "gpt-6")])
+    }
+
+    @Test func agentDefaultsSetPerProviderAndPublish() async throws {
+        try await set(HostSettingKey.agentDefault(.claude, .model), .string(" opus "))
+        try await set(HostSettingKey.agentDefault(.claude, .effort), .string("high"))
+        try await set(HostSettingKey.agentDefault(.codex, .permissionMode), .string("read-only"))
+        let config = ConfigLoader(paths: paths).load(repositoryRoot: nil).config
+        #expect(config.hostAgentDefaults == [.claude: AgentSettings(model: "opus", effort: "high"), .codex: AgentSettings(permissionMode: "read-only")])
+        #expect(published.last?.agentDefaults == config.hostAgentDefaults)
+        #expect(published.last?.legacyAgentDefaults == nil)
+        // Unset and blank both remove the key.
+        try await set(HostSettingKey.agentDefault(.claude, .model), .unset)
+        try await set(HostSettingKey.agentDefault(.claude, .effort), .string("  "))
+        try await set(HostSettingKey.agentDefault(.codex, .permissionMode), .unset)
+        #expect(published.last?.agentDefaults == [:])
+        #expect(configText()?.contains("model") == false)
+        #expect(configText()?.contains("effort") == false)
+    }
+
+    /// Effort and mode are checked against the provider's own lists; bypass (any mode the provider flags dangerous) is
+    /// never a host default; a bad model as for any pick. Nothing is written.
+    @Test func agentDefaultsTheProviderRefusesAreRejected() async {
+        await expectInvalid(HostSettingKey.agentDefault(.claude, .effort), .string("ultra"))
+        await expectInvalid(HostSettingKey.agentDefault(.codex, .permissionMode), .string("plan"))
+        await expectInvalid(HostSettingKey.agentDefault(.claude, .permissionMode), .string("bypassPermissions"))
+        await expectInvalid(HostSettingKey.agentDefault(.codex, .permissionMode), .string("full-access"))
+        await expectInvalid(HostSettingKey.agentDefault(.claude, .model), .string("-opus"))
+        await expectInvalid(HostSettingKey.agentDefault(.claude, .model), .string("op\u{7}us"))
+        await expectInvalid(HostSettingKey.agentDefault(.claude, .model), .string(String(repeating: "m", count: AgentSettings.maxModelLength + 1)))
+        await expectInvalid(HostSettingKey.agentDefault(.claude, .model), .bool(true))
+        await expectInvalid("gemini.model", .string("x"))
+        #expect(configText() == nil)
+    }
+
+    /// A provider the host hasn't listed can't have its effort or mode checked: refused. Claude without its info checks
+    /// against Claude's built-in lists (as the pickers show them).
+    @Test func agentDefaultEffortAndModeNeedTheProvidersLists() throws {
+        func edit(_ key: String, _ value: String, _ providers: [ProviderInfo]) throws(ProtocolError) -> HostSettingsService.Edit {
+            try HostSettingsService.edit(for: HostSettingParams(key: key, value: .string(value)), providers: providers)
+        }
+        #expect(throws: ProtocolError.self) { try edit(HostSettingKey.agentDefault(.codex, .effort), "high", []) }
+        #expect(try edit(HostSettingKey.agentDefault(.codex, .model), "gpt-5", []) == .config(["codex", "model"], .string("gpt-5")))
+        #expect(try edit(HostSettingKey.agentDefault(.claude, .effort), "max", []) == .config(["claude", "effort"], .string("max")))
+        #expect(throws: ProtocolError.self) { try edit(HostSettingKey.agentDefault(.claude, .permissionMode), "bypassPermissions", []) }
+        let unavailable = ProviderInfo(id: .claude, displayName: "Claude", available: false)
+        #expect(try edit(HostSettingKey.agentDefault(.claude, .permissionMode), "plan", [unavailable]) == .config(["claude", "permissionMode"], .string("plan")))
+    }
+
+    /// Published as written (as `binaryPaths`), so a hand-edited value the provider refuses still shows and can be
+    /// cleared (resolution drops it); the legacy global `agent.*` is reported on its own. Independent of whether the
+    /// providers are listed yet.
+    @Test func publishedDefaultsAreTheOnesWritten() async throws {
+        let text = #"{"agent": {"model": "haiku"}, "claude": {"effort": "ultra", "permissionMode": "bypassPermissions", "model": "opus"}, "codex": {"permissionMode": "full-access"}}"#
+        try text.write(to: paths.configFile, atomically: true, encoding: .utf8)
+        let settings = await service.current()
+        #expect(settings.agentDefaults == [
+            .claude: AgentSettings(model: "opus", effort: "ultra", permissionMode: "bypassPermissions"), .codex: AgentSettings(permissionMode: "full-access"),
+        ])
+        #expect(settings.legacyAgentDefaults == AgentSettings(model: "haiku"))
+        let claudeOnly = #"{"claude": {"model": "opus"}}"#
+        try claudeOnly.write(to: paths.configFile, atomically: true, encoding: .utf8)
+        #expect(await service.current().agentDefaults == [.claude: AgentSettings(model: "opus")])
+    }
+
+    /// After `stop` (daemon stop) a late refresh (a provider change, a file event) publishes nothing.
+    @Test func aStoppedServicePublishesNothing() async {
+        await service.refresh()
+        let count = published.all.count
+        await service.stop()
+        await service.refresh()
+        #expect(published.all.count == count)
+    }
+
     // MARK: Pure validation
 
     @Test func editMapsKeysToConfigPaths() throws {
@@ -379,6 +474,38 @@ final class HostSettingsPublished: Sendable {
         #expect(PoolConfig.configuredBudget(pool: "xcode", configFile: slotsConfig) == 3)
         let refused = try await client.request(.hostSetSetting(HostSettingParams(key: "remote.enabled", value: .bool(true))))
         guard case .failure(let error) = refused else { Issue.record("expected a refusal, got \(refused)"); return }
+        #expect(error.code == .invalidRequest)
+        await client.close()
+        await daemon.stop()
+    }
+
+    /// #668: a host default set by request reaches clients. CLI defaults stay unknown without a probe (off in tests).
+    @Test func agentDefaultsReachClients() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        try paths.createRoot()
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: { ["PATH": "/nonexistent", "HOME": temp.url.path] },
+            terminalShell: nil, registry: ProcessGroupRegistry(), hostSettingsProbes: .none
+        )
+        try await daemon.start()
+        let (client, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        #expect(welcome.snapshot.hostSettings?.cliDefaults == nil)
+        #expect(welcome.snapshot.hostSettings?.agentDefaults == [:])
+        var events = client.events.makeAsyncIterator()
+        let params = HostSettingParams(key: HostSettingKey.agentDefault(.claude, .model), value: .string("opus"))
+        #expect(try await client.request(.hostSetSetting(params)) == .accepted)
+        var pushed: HostSettings?
+        while let sequenced = await events.next() {
+            if case .hostSettingsUpdated(let settings) = sequenced.event { pushed = settings; break }
+        }
+        #expect(pushed?.agentDefaults == [.claude: AgentSettings(model: "opus")])
+        let bypass = HostSettingParams(key: HostSettingKey.agentDefault(.claude, .permissionMode), value: .string("bypassPermissions"))
+        guard case .failure(let error) = try await client.request(.hostSetSetting(bypass)) else {
+            Issue.record("bypass was accepted")
+            return
+        }
         #expect(error.code == .invalidRequest)
         await client.close()
         await daemon.stop()

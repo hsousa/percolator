@@ -3,7 +3,8 @@ import os
 import PercolatorProtocol
 
 /// A token-free look at what Claude offers: starts `claude -p` the way an agent's launch does (binary, environment with
-/// the account overlay and config `env`), asks `initialize` and `get_usage`, and ends the process. No prompt is ever written, so no turn
+/// the account overlay and config `env`), asks `initialize`, `get_usage` and `get_settings` (what it applies with no flag,
+/// #668), and ends the process. No prompt is ever written, so no turn
 /// runs and nothing is spent.
 struct CatalogProbe: Sendable {
     static let defaultTimeout: Duration = CatalogProber.defaultTimeout
@@ -74,6 +75,15 @@ struct CatalogProbe: Sendable {
                 usage = ClaudeAdapter.usage(fromGetUsage: payload)
             }
         }
+        // What a launch without model/effort flags gets (whatever its settings files say); unanswered = unknown.
+        var applied: (model: String?, effort: String?) = (nil, nil)
+        if case .success = outcome {
+            let settingsID = await channel.newRequestID()
+            if (try? process.write(ClaudeAdapter.getSettings(requestID: settingsID))) != nil,
+               case .success(let payload) = await channel.await(settingsID) {
+                applied = ClaudeAdapter.applied(fromGetSettings: payload)
+            }
+        }
         process.closeInput()
         await process.terminate(grace: Self.terminateGrace)
         reader.cancel()
@@ -82,11 +92,22 @@ struct CatalogProbe: Sendable {
             return CatalogProbeResult(
                 models: ClaudeAdapter.catalog(fromInitialize: payload), plan: ClaudeAdapter.plan(fromInitialize: payload),
                 commands: ClaudeAdapter.commands(fromInitialize: payload), commandDetails: ClaudeAdapter.commandDetails(fromInitialize: payload),
-                usage: usage
+                usage: usage,
+                cliDefaults: AgentSettings(model: applied.model, effort: applied.effort, permissionMode: ClaudeAdapter.mode(fromInitialize: payload))
+                    .keepingValid().withoutOptionLikeModel
             )
         case .failure(let failure):
             Self.logger.info("initialize probe got no answer: \(failure.message, privacy: .public)")
             return nil
         }
+    }
+}
+
+extension AgentSettings {
+    /// Without a model read as an option (`-x`): shown as a label, never passed.
+    fileprivate var withoutOptionLikeModel: AgentSettings {
+        var copy = self
+        if copy.model?.hasPrefix("-") == true { copy.model = nil }
+        return copy
     }
 }

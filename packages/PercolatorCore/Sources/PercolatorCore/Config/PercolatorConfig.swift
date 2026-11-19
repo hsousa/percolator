@@ -167,8 +167,12 @@ public struct ClaudeConfig: Codable, Sendable, Equatable {
     /// Claude settings file per project folder, passed as `claude --settings <file>`. Keys are folder
     /// prefixes (`~` allowed); the longest one containing the project's root wins (#15).
     public var settings: [String: String]?
+    /// The host default for new Claude agents (#668), below every `agent.*` layer; checked at resolution.
+    public var model: String?
+    public var effort: String?
+    public var permissionMode: String?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case binaryPath, settings }
+    enum CodingKeys: String, CodingKey, CaseIterable { case binaryPath, settings, model, effort, permissionMode }
 }
 
 /// Global-only settings (ignored in repo layers): the Codex CLI.
@@ -177,8 +181,12 @@ public struct CodexConfig: Codable, Sendable, Equatable {
     /// Deprecated, a no-op: still parsed and accepted so older configs load, but a `codex` outside the provider's tested
     /// range is available anyway (availability is a capability check, the tested range is informational).
     public var allowUntestedVersion: Bool?
+    /// The host default for new Codex agents (#668), below every `agent.*` layer; checked at resolution.
+    public var model: String?
+    public var effort: String?
+    public var permissionMode: String?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case binaryPath, allowUntestedVersion }
+    enum CodingKeys: String, CodingKey, CaseIterable { case binaryPath, allowUntestedVersion, model, effort, permissionMode }
 }
 
 /// Global-only settings (ignored in repo layers): the remote listener. Off unless `enabled`; binds only `bind`.
@@ -432,11 +440,17 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             ),
             claude: ClaudeConfig(
                 binaryPath: overlay.claude?.binaryPath ?? claude?.binaryPath,
-                settings: overlay.claude?.settings ?? claude?.settings
+                settings: overlay.claude?.settings ?? claude?.settings,
+                model: overlay.claude?.model ?? claude?.model,
+                effort: overlay.claude?.effort ?? claude?.effort,
+                permissionMode: overlay.claude?.permissionMode ?? claude?.permissionMode
             ),
             codex: CodexConfig(
                 binaryPath: overlay.codex?.binaryPath ?? codex?.binaryPath,
-                allowUntestedVersion: overlay.codex?.allowUntestedVersion ?? codex?.allowUntestedVersion
+                allowUntestedVersion: overlay.codex?.allowUntestedVersion ?? codex?.allowUntestedVersion,
+                model: overlay.codex?.model ?? codex?.model,
+                effort: overlay.codex?.effort ?? codex?.effort,
+                permissionMode: overlay.codex?.permissionMode ?? codex?.permissionMode
             ),
             remote: RemoteConfig(
                 enabled: overlay.remote?.enabled ?? remote?.enabled,

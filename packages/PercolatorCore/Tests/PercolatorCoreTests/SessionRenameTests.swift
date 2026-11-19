@@ -258,7 +258,7 @@ import PercolatorProtocol
         #expect(renamed.name == "Named")
         #expect(branchOf(renamed) == "other")
         #expect(try await exists(f, "wanted") == false)
-        #expect(try await exists(f, "temp"))
+        #expect(try await exists(f, "temp") == false, "merged and abandoned: deleted (#817)")
         #expect(try await exists(f, "other"))
     }
 
@@ -272,7 +272,7 @@ import PercolatorProtocol
         let renamed = try await f.manager.renameSession(SessionRenameParams(sessionID: session.id, branch: "wanted"))
         #expect(branchOf(renamed) == nil)
         #expect(try await exists(f, "wanted") == false)
-        #expect(try await exists(f, "temp"))
+        #expect(try await exists(f, "temp") == false)
     }
 
     private func baseRefOf(_ session: Session) -> String? {
@@ -318,8 +318,6 @@ import PercolatorProtocol
         #expect(archived.status == .archived)
         #expect(FileManager.default.fileExists(atPath: path) == false)
         #expect(try await exists(f, "feature-x"))
-        // The placeholder branch the session made and left is kept too (it may be where feature-x started).
-        #expect(try await exists(f, "temp"))
     }
 
     @Test func archiveAfterDetachedHeadStillRemovesTheWorktree() async throws {
@@ -335,7 +333,7 @@ import PercolatorProtocol
         let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
         #expect(archived.status == .archived)
         #expect(FileManager.default.fileExists(atPath: path) == false)
-        #expect(try await exists(f, "temp"))
+        #expect(try await exists(f, "temp") == false)
     }
 
     @Test func theNamerPrefixesAndSuffixesATakenBranch() async throws {
@@ -372,7 +370,32 @@ import PercolatorProtocol
         #expect(branchOf(renamed) == "other")
         #expect(renamed.namePending == true)
         #expect(try await exists(f, "generated") == false)
+        #expect(try await exists(f, "temp") == false)
+    }
+
+    @Test func followingHeadKeepsAnAbandonedBranchWithUnmergedCommits() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let (_, session) = try await worktreeSession(f)
+        let worktree = URL(fileURLWithPath: try #require(pathOf(session)))
+        try GitFixture.write("mine\n", to: "mine.txt", in: worktree)
+        try await GitFixture.commitAll("mine", in: worktree)
+        try await GitFixture.git(["switch", "-c", "other"], in: worktree)
+
+        let renamed = try await f.manager.renameSession(SessionRenameParams(sessionID: session.id, branch: "wanted"))
+        #expect(branchOf(renamed) == "other")
         #expect(try await exists(f, "temp"))
+    }
+
+    @Test func followingHeadAfterAnInPlaceBranchRenameDeletesNothing() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let (_, session) = try await worktreeSession(f)
+        try await GitFixture.git(["branch", "-m", "claude/1-x"], in: URL(fileURLWithPath: try #require(pathOf(session))))
+
+        let renamed = try await f.manager.renameSession(SessionRenameParams(sessionID: session.id, name: "Named", branch: "wanted"))
+        #expect(branchOf(renamed) == "claude/1-x")
+        #expect(try await exists(f, "claude/1-x"))
     }
 
     @Test func theNamerGivesUpWithBranchExistsWhenEverySuffixIsTaken() async throws {

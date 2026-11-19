@@ -119,22 +119,39 @@ extension SessionManager {
         let clearsRetitle = gate == .retitle || (gate == .none && origin == .request)
         do {
             // Durable when git changed: a failed write must throw so the branch goes back (#646).
-            return try await store.updateSession(current.id, durable: renamedFrom != nil) { session in
+            let updated = try await store.updateSession(current.id, durable: renamedFrom != nil) { session in
                 if let name { session.name = name }
                 if let branchUpdate, case let .worktree(path, _, baseRef, owned) = session.workspace {
                     // A branch followed from HEAD is the person's (or none, detached): a nil baseRef says archive must
-                    // never delete it. The branch the session made and left stays in the repository.
+                    // never delete it.
                     session.workspace = .worktree(path: path, branch: branchUpdate, baseRef: disownsBranch ? nil : baseRef, owned: owned)
                 }
                 if clearsPending { session.namePending = nil }
                 if clearsRetitle { session.retitle = nil }
             }
+            if disownsBranch { await deleteAbandonedBranch(of: current, project: project) }
+            return updated
         } catch {
             // The store didn't take it: put the branch back so the stored workspace still names it.
             if let renamedFrom {
                 try? await worktrees.renameBranch(repository: renamedFrom.repository, from: renamedFrom.new, to: renamedFrom.old)
             }
             throw ProtocolError(code: .internalError, message: "Couldn't save the session: \(error.localizedDescription)")
+        }
+    }
+
+    /// After a rename followed HEAD off the branch `previous` made (#817: an agent switched the worktree to a branch of its
+    /// own): that branch is no longer stored anywhere, so archive would never delete it. Deleted now when merged
+    /// (`mergedTip`, compare-and-delete at that tip); an unmerged one stays (its commits are the person's). Best effort.
+    private func deleteAbandonedBranch(of previous: Session, project: Project) async {
+        guard case let .worktree(_, abandoned?, baseRef?, true) = previous.workspace else { return }
+        let repository = URL(fileURLWithPath: project.path, isDirectory: true)
+        do {
+            guard try await worktrees.branchExists(repository: repository, branch: abandoned),
+                  let tip = try await worktrees.mergedTip(repository: repository, branch: abandoned, baseRef: baseRef) else { return }
+            try await worktrees.deleteBranch(repository: repository, branch: abandoned, force: false, verifiedTip: tip)
+        } catch {
+            Self.renameLogger.error("Couldn't delete \(previous.id, privacy: .public)'s abandoned branch: \(String(describing: error), privacy: .public)")
         }
     }
 

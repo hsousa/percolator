@@ -85,13 +85,14 @@ For every issue in the squashed history: `gh issue close <n> -R hsousa/percolato
 
 **Main checkout:** `git branch -d "$BRANCH"`.
 
-**Worktree:** return to the worktree's base branch (`worktree-<dirname>`; if it doesn't exist, `git switch --detach origin/main`), then:
+**Worktree:** return to the worktree's base branch, then delete the branch:
 ```bash
 git fetch origin main
-git switch "worktree-$(basename "$TOPLEVEL")"
+git switch "worktree-$(basename "$TOPLEVEL")" && git reset --hard origin/main   # Claude Code worktree (.claude/worktrees/ptr-N)
+git switch --detach origin/main                                              # no such branch: Percolator wt-NN slot (#817)
 git branch -D "$BRANCH"
-git reset --hard origin/main
 ```
+Run the second line only when the first's `switch` fails. Never create a base branch in a Percolator slot: the session follows HEAD, a detached one owns nothing to leak.
 The main checkout's local `main` stays behind `origin/main` until someone pulls there; mention it, it's cosmetic.
 
 Delete a remote copy of the branch if one exists (`git push origin --delete "$BRANCH"`, ignore "not found").

@@ -353,7 +353,7 @@ import Testing
         let stored = try await r.stored(session.id)
         #expect(stored.name == "Fix It")
         #expect(Self.branchOf(stored) == "other")
-        #expect(try await r.branchExists("placeholder"))
+        #expect(try await !r.branchExists("placeholder"), "merged and abandoned: deleted (#817)")
         #expect(try await !r.branchExists("fix-it"))
         #expect(stored.retitle == nil)
     }

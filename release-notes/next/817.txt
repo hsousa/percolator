@@ -1,0 +1,1 @@
+FIXED: A session's branch no longer lingers in the repository after its agent switches the worktree to another branch; Percolator deletes the branch it left once nothing on it is unmerged. (#817)

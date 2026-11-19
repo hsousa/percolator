@@ -5,7 +5,7 @@ import Testing
 
 /// Question and option text (#745): inline markup only, every line's layout kept.
 @Suite(.timeLimit(.minutes(1))) struct InlineMarkdownTests {
-    private let thin = AgentMarkdown.thinSpace
+    private let thin = AgentMarkdown.chipPad
 
     private func codeRuns(_ prose: AttributedString) -> [String] {
         prose.runs[InlineCodeKey.self].compactMap { code, range in code == true ? String(prose[range].characters) : nil }
@@ -83,7 +83,7 @@ import Testing
 
     @Test func plainDropsTheChipPadding() {
         #expect(InlineMarkdown.plain(InlineMarkdown.parse("Rename `something` **now**?")) == "Rename something now?")
-        // A thin space the author wrote outside a code span stays.
+        // A narrow no-break space the author wrote outside a code span stays.
         #expect(InlineMarkdown.plain(InlineMarkdown.parse("a\(thin)b")) == "a\(thin)b")
         #expect(InlineMarkdown.plain(InlineMarkdown.parse("")) == "")
         #expect(InlineMarkdown.plainText("Use `x`, *y*") == "Use x, y")

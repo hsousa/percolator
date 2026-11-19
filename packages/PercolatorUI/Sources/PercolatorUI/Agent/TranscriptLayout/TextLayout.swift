@@ -73,6 +73,7 @@ final class TextLayout: @unchecked Sendable {
         var tokens: [CGRect] = []
         var links: [Link] = []
         var strikes: [Strike] = []
+        let text = string.string as NSString
         var window = Window(string, from: 0, length: windowLength)
         var start = 0
         var top = 0.0
@@ -84,6 +85,7 @@ final class TextLayout: @unchecked Sendable {
                 window = Window(string, from: start, length: max(windowLength, 2 * (count + windowMargin)))
                 count = window.suggestLineBreak(at: start, width: width)
             }
+            count = Self.keepingChipPadding(text, start: start, count: count)
             var ctLine = CTTypesetterCreateLine(window.typesetter, CFRange(location: start - window.base, length: count))
             // A line's run ranges start at its typesetter's base; a truncated line is typeset from its own string.
             var runBase = window.base
@@ -180,6 +182,18 @@ final class TextLayout: @unchecked Sendable {
         }
     }
 
+    /// `count` unless it ends the line on a chip's opening pad (`AgentMarkdown.chipPad`) with the code on the next:
+    /// CoreText hangs trailing whitespace past the width and counts the no-break pad as whitespace, so it breaks
+    /// there when the pad lands on the edge. Then the line ends before the pad and the chip wraps whole.
+    static func keepingChipPadding(_ text: NSString, start: Int, count: Int) -> Int {
+        let end = start + count
+        guard end < text.length, count > 1, text.character(at: end - 1) == chipPadUnit else { return count }
+        let next = text.character(at: end)
+        return next == 0x20 || next == 0x0A ? count : count - 1
+    }
+
+    private static let chipPadUnit = AgentMarkdown.chipPad.utf16.first ?? 0x202F
+
     /// The last line shown when text is cut: the rest of `start`'s paragraph, an ellipsis after it when later paragraphs
     /// are cut, truncated to `width` (the ellipsis in the attributes of the text it follows).
     private static func truncatedLine(_ string: NSAttributedString, from start: Int, width: Double,
@@ -214,7 +228,7 @@ final class TextLayout: @unchecked Sendable {
         return CGRect(x: origin.x + min(start, end), y: origin.y - ascent, width: abs(end - start), height: ascent + descent)
     }
 
-    /// A line's width without its trailing whitespace, except a chip's closing thin space (`AgentMarkdown.thinSpace`):
+    /// A line's width without its trailing whitespace, except a chip's closing narrow no-break space (`AgentMarkdown.chipPad`):
     /// the chip draws over it.
     private static func inkWidth(_ line: CTLine, width: Double, string: NSAttributedString, range: NSRange,
                                  base: Int) -> Double {
@@ -223,8 +237,8 @@ final class TextLayout: @unchecked Sendable {
         let text = string.string as NSString
         var end = NSMaxRange(range)
         while end > range.location, text.character(at: end - 1) == 0x0A { end -= 1 }
-        guard end > range.location, text.character(at: end - 1) == 0x2009 else { return width - trailing }
-        // Up to the chip's closing thin space, without the line's break.
+        guard end > range.location, text.character(at: end - 1) == 0x202F else { return width - trailing }
+        // Up to the chip's closing narrow no-break space, without the line's break.
         return CTLineGetOffsetForStringIndex(line, end - base, nil)
     }
 

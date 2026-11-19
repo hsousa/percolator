@@ -302,15 +302,15 @@ import Testing
 
     @Test func codeSpansArePaddedWithThinSpacesAndTagged() throws {
         let text = try prose("run `swift build` now")
-        #expect(plain(text) == "run \u{2009}swift build\u{2009} now")
-        let code = try run("\u{2009}swift build\u{2009}", in: text)
+        #expect(plain(text) == "run \u{202F}swift build\u{202F} now")
+        let code = try run("\u{202F}swift build\u{202F}", in: text)
         #expect(code.runs.allSatisfy { $0[InlineCodeKey.self] == true })
         #expect(code.runs.allSatisfy { $0.inlinePresentationIntent == nil })
         #expect(try run("run ", in: text).runs.allSatisfy { $0[InlineCodeKey.self] == nil })
     }
 
     @Test func aLinkedCodeSpanKeepsBothTheTagAndTheLink() throws {
-        let code = try run("\u{2009}a.md\u{2009}", in: try prose("[`a.md`](percolator-file:a.md)"))
+        let code = try run("\u{202F}a.md\u{202F}", in: try prose("[`a.md`](percolator-file:a.md)"))
         #expect(code.runs.first?[InlineCodeKey.self] == true)
         #expect(code.runs.first?.link == URL(string: "percolator-file:a.md"))
     }
@@ -416,7 +416,7 @@ import Testing
         let blocks = blocks("![shot](percolator-file:a.png) `code`", imageScheme: TranscriptFileLinks.scheme)
         try #require(blocks.count == 2)
         guard case .prose(let after) = blocks[1] else { Issue.record("\(blocks)"); return }
-        #expect(after.map { plain($0.text) } == ["\u{2009}code\u{2009}"])
+        #expect(after.map { plain($0.text) } == ["\u{202F}code\u{202F}"])
     }
 
     @Test func aQuotedFileImageKeepsTheQuoteAroundIt() throws {
@@ -435,7 +435,7 @@ import Testing
         let text = try prose("# T\n\nrun `x` and [l](https://a.b)")
         let parts = AgentMarkdown.parts(of: text)
         #expect(parts.map { plain($0.text) }.joined() == plain(text))
-        #expect(parts.filter(\.code).map { plain($0.text) } == ["\u{2009}x\u{2009}"])
+        #expect(parts.filter(\.code).map { plain($0.text) } == ["\u{202F}x\u{202F}"])
         #expect(parts.filter { $0.link != nil }.map { plain($0.text) } == ["l"])
         #expect(parts.compactMap(\.link) == [URL(string: "https://a.b")!])
         #expect(parts.compactMap(\.heading) == [1])

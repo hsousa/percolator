@@ -73,7 +73,7 @@ enum ChipRects {
     static let opacity = 0.06
 
     /// One rect per code span from a line's runs (`(bounds, isChip)` in order): consecutive chip runs are one span
-    /// (its thin-space padding falls back to another font, so a span is several runs).
+    /// (its no-break-space padding falls back to another font, so a span is several runs).
     static func merge(_ runs: [(CGRect, Bool)]) -> [CGRect] {
         var chips: [CGRect] = []
         var current: CGRect?

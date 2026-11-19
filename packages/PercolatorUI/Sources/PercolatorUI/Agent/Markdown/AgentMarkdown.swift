@@ -51,7 +51,7 @@ struct ProseRow: Hashable, Sendable {
     }
 }
 
-/// Marks an inline code span in a prose run (its characters include the thin-space padding).
+/// Marks an inline code span in a prose run (its characters include the no-break-space padding).
 enum InlineCodeKey: AttributedStringKey {
     typealias Value = Bool
     static let name = "percolator.inlineCode"
@@ -77,11 +77,13 @@ enum AgentMarkdown {
     enum CodeSpans {
         /// `.code` presentation intent, unpadded (table cells: `MarkdownTableView` styles it).
         case intent
-        /// Padded with thin spaces and tagged `InlineCodeKey` (prose: `ProseRenderer` draws its chip).
+        /// Padded with narrow no-break spaces and tagged `InlineCodeKey` (prose: `ProseRenderer` draws its chip).
         case chip
     }
 
-    static let thinSpace = "\u{2009}"
+    /// A chip's padding each side: NARROW NO-BREAK SPACE (thin-space width, glues to the code), so a line never
+    /// breaks between the padding and the code (a lone pad at a line's end, the code on the next).
+    static let chipPad = "\u{202F}"
 
     /// What ends one prose block's line and separates it from the next: a newline, then a blank line tagged `GapKey`
     /// (`TranscriptType.gapLineHeight` high once drawn).
@@ -150,7 +152,7 @@ enum AgentMarkdown {
         case let code as InlineCode:
             switch codeSpans {
             case .intent: run(code.code, intent.union(.code))
-            case .chip: run(thinSpace + code.code + thinSpace, intent, code: true)
+            case .chip: run(chipPad + code.code + chipPad, intent, code: true)
             }
         case is SoftBreak: run(" ", intent)
         case is LineBreak: run("\n", intent)
@@ -321,8 +323,8 @@ enum AgentMarkdown {
 
         /// Text of a paragraph up to or after a file image, without the spaces and breaks next to the image.
         private mutating func addSegment(_ segment: AttributedString, at place: Place) {
-            // A code span's thin-space padding is part of its chip, not space to trim.
-            func kept(_ character: Character) -> Bool { !character.isWhitespace || String(character) == AgentMarkdown.thinSpace }
+            // A code span's no-break-space padding is part of its chip, not space to trim.
+            func kept(_ character: Character) -> Bool { !character.isWhitespace || String(character) == AgentMarkdown.chipPad }
             let chars = segment.characters
             guard let first = chars.firstIndex(where: kept), let last = chars.lastIndex(where: kept) else { return }
             add(AttributedString(segment[first ... last]), at: place)

@@ -110,7 +110,7 @@ import Testing
     @Test func halfWrittenSpansRenderAsTheyAreHeading() throws {
         let blocks = AgentMarkdown.parse(MarkdownTail.close("Say **hi and `x"), imageScheme: nil)
         guard case .prose(let rows)? = blocks.first, blocks.count == 1, let prose = rows.first?.text else { throw Failure("\(blocks)") }
-        #expect(String(prose.characters) == "Say hi and \u{2009}x\u{2009}")
+        #expect(String(prose.characters) == "Say hi and \u{202F}x\u{202F}")
         let hi = try #require(prose.range(of: "hi"))
         #expect(prose[hi].inlinePresentationIntent == .stronglyEmphasized)
     }

@@ -29,13 +29,13 @@ enum InlineMarkdown {
         return text
     }
 
-    /// What `prose` reads as, for accessibility: its characters without the code chips' thin-space padding.
+    /// What `prose` reads as, for accessibility: its characters without the code chips' no-break-space padding.
     static func plain(_ prose: AttributedString) -> String {
         prose.runs[InlineCodeKey.self].map { code, range in
             var text = Substring(String(prose[range].characters))
             if code == true {
-                if text.hasPrefix(AgentMarkdown.thinSpace) { text.removeFirst() }
-                if text.hasSuffix(AgentMarkdown.thinSpace) { text.removeLast() }
+                if text.hasPrefix(AgentMarkdown.chipPad) { text.removeFirst() }
+                if text.hasSuffix(AgentMarkdown.chipPad) { text.removeLast() }
             }
             return String(text)
         }.joined()
@@ -44,7 +44,7 @@ enum InlineMarkdown {
     static func plainText(_ string: String) -> String { plain(parse(string)) }
 
     /// `prose` as SwiftUI `Text` draws it without a `TextRenderer`: each code span tinted behind (the chip's colour, square
-    /// corners) over its thin-space padding.
+    /// corners) over its no-break-space padding.
     static func drawn(_ prose: AttributedString) -> AttributedString {
         var drawn = prose
         for (code, range) in prose.runs[InlineCodeKey.self] where code == true {

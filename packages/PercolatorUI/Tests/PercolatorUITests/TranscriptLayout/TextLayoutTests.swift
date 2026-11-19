@@ -43,12 +43,34 @@ import Testing
         let text = AgentMarkdown.parse("Run `make test` then `ls` now", imageScheme: nil)
         guard case .prose(let rows)? = text.first else { Issue.record("expected prose"); return }
         let layout = TextLayout(TranscriptText.attributed(rows[0].text, fonts: Self.fonts), x: 10, width: 600, lineSpacing: 5)
-        try #require(layout.chips.count == 2, "thin-space padded runs merge into one chip per span")
+        try #require(layout.chips.count == 2, "no-break-space padded runs merge into one chip per span")
         let line = try #require(layout.lines.first)
         let chip = layout.chips[0]
         #expect(chip.minX > 10 && chip.maxX < 10 + line.width)
         #expect(chip.minY < line.origin.y - line.ascent + 1 && chip.maxY > line.origin.y)
         #expect(layout.chips[1].minX > chip.maxX)
+    }
+
+    /// At every width a line never breaks between a chip's padding and its code (a lone pad on one line, the code on
+    /// the next): a break next to a pad has the space before or after the chip on its other side.
+    @Test func aLineNeverBreaksBetweenAChipsPaddingAndItsCode() throws {
+        let text = AgentMarkdown.parse("aaaa bbbb `code` cccc dddd", imageScheme: nil)
+        guard case .prose(let rows)? = text.first else { Issue.record("expected prose"); return }
+        let string = TranscriptText.attributed(rows[0].text, fonts: Self.fonts)
+        let chars = string.string as NSString
+        let pad = AgentMarkdown.chipPad.utf16.first, space: unichar = 0x20
+        var chipWrapped = false
+        // From just wider than the padded chip (narrower must split it), 1 pt steps: CoreText's hanging-whitespace
+        // break after the opening pad happens only in a ~4 pt band.
+        for width in stride(from: 50.0, through: 220.0, by: 1) {
+            for line in TextLayout(string, x: 0, width: width, lineSpacing: 0).lines.dropFirst() {
+                let before = chars.character(at: line.range.location - 1), after = chars.character(at: line.range.location)
+                #expect(before != pad || after == space, "width \(width): a line ends on a chip's opening pad")
+                #expect(after != pad || before == space, "width \(width): a line starts on a chip's closing pad")
+                chipWrapped = chipWrapped || after == pad
+            }
+        }
+        #expect(chipWrapped, "some width wraps the chip to a new line")
     }
 
     @Test func linksHitTestByPoint() throws {

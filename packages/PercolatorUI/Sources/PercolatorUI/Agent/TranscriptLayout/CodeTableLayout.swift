@@ -210,7 +210,7 @@ enum TableLayout {
         let texts = clip?.content.texts ?? piece.texts
         let offset = clip.map { CGPoint(x: $0.rect.minX, y: $0.rect.minY) } ?? .zero
         return texts.compactMap { placed in
-            let text = placed.layout.string.string.replacingOccurrences(of: AgentMarkdown.thinSpace, with: "")
+            let text = placed.layout.string.string.replacingOccurrences(of: AgentMarkdown.chipPad, with: "")
             guard !text.isEmpty else { return nil }
             let width = placed.layout.lines.map { $0.origin.x + $0.width }.max() ?? 0
             return AccessibleRegion(id: nil, rect: CGRect(x: placed.origin.x + offset.x, y: placed.origin.y + offset.y,
@@ -235,7 +235,7 @@ enum TableLayout {
         return string
     }
 
-    /// A cell's code spans (the `.code` intent) as prose chips: padded with thin spaces, tagged `InlineCodeKey`.
+    /// A cell's code spans (the `.code` intent) as prose chips: padded with narrow no-break spaces, tagged `InlineCodeKey`.
     static func chips(_ text: AttributedString) -> AttributedString {
         var out = AttributedString()
         for run in text.runs {
@@ -244,7 +244,7 @@ enum TableLayout {
                 continue
             }
             intent.remove(.code)
-            var chip = AttributedString(AgentMarkdown.thinSpace + String(text[run.range].characters) + AgentMarkdown.thinSpace)
+            var chip = AttributedString(AgentMarkdown.chipPad + String(text[run.range].characters) + AgentMarkdown.chipPad)
             chip[InlineCodeKey.self] = true
             if !intent.isEmpty { chip.inlinePresentationIntent = intent }
             if let link = run.link { chip.link = link }
@@ -257,7 +257,7 @@ enum TableLayout {
         TextLayout(string, x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0).lines.map(\.width).max() ?? 0
     }
 
-    /// The widest run of non-whitespace (by scalar: an astral character is one; a chip's thin-space padding belongs to
+    /// The widest run of non-whitespace (by scalar: an astral character is one; a chip's no-break-space padding belongs to
     /// it): narrower, the column would break inside a word.
     static func longestWord(_ string: NSAttributedString) -> Double {
         var widest = 0.0
@@ -270,7 +270,7 @@ enum TableLayout {
             start = nil
         }
         for scalar in string.string.unicodeScalars {
-            if scalar.properties.isWhitespace && scalar != "\u{2009}" {
+            if scalar.properties.isWhitespace && scalar != "\u{202F}" {
                 close(at: offset)
             } else if start == nil {
                 start = offset

@@ -253,7 +253,7 @@ struct RowTextMap {
     }
 
     /// What `selection` copies: the shown texts it covers, each after its separator (none before the first), chip
-    /// padding (thin spaces) out.
+    /// padding (narrow no-break spaces) out.
     func string(for selection: TranscriptSelection) -> String {
         guard selection.row == row else { return "" }
         var result = ""
@@ -264,7 +264,7 @@ struct RowTextMap {
             first = false
             result += (text.text.layout.string.string as NSString).substring(with: range)
         }
-        return result.replacingOccurrences(of: AgentMarkdown.thinSpace, with: "")
+        return result.replacingOccurrences(of: AgentMarkdown.chipPad, with: "")
     }
 
     /// Every shown text, first to last (Select All within the row); nil: nothing shows.

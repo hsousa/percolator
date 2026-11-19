@@ -28,7 +28,7 @@ enum TextRole: Int, Sendable {
 extension NSAttributedString.Key {
     /// A run's `TextRole` raw value; absent = `.primary`.
     static let transcriptRole = NSAttributedString.Key("percolator.transcript.role")
-    /// An inline code span's run (with its thin-space padding): `TextLayout` merges these into chips.
+    /// An inline code span's run (with its no-break-space padding): `TextLayout` merges these into chips.
     static let transcriptChip = NSAttributedString.Key("percolator.transcript.chip")
     /// A link run's destination (`URL`).
     static let transcriptLink = NSAttributedString.Key("percolator.transcript.link")

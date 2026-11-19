@@ -254,7 +254,7 @@ import Testing
             Double(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(TranscriptText.plain(text, font: font)), nil, nil, nil))
         }
         #expect(abs(TableLayout.longestWord(TranscriptText.plain("a deploy🚀prod b", font: font)) - width("deploy🚀prod")) < 0.01)
-        let chip = "\u{2009}code\u{2009}"
+        let chip = "\u{202F}code\u{202F}"
         #expect(abs(TableLayout.longestWord(TranscriptText.plain("a \(chip)", font: font)) - width(chip)) < 0.01)
     }
 

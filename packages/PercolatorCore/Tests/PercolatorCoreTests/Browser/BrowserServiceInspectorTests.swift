@@ -8,8 +8,8 @@ import PercolatorProtocol
 @Suite(.timeLimit(.minutes(1))) struct BrowserServiceInspectorTests {
     typealias Rig = BrowserServiceTests.Rig
 
-    func withRig(_ body: (Rig) async throws -> Void) async throws {
-        let rig = try await Rig.make()
+    func withRig(hostClock: any Clock<Duration> = ContinuousClock(), _ body: (Rig) async throws -> Void) async throws {
+        let rig = try await Rig.make(hostClock: hostClock)
         do {
             try await body(rig)
         } catch {

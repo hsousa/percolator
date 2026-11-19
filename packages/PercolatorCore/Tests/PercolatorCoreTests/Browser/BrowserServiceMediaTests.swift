@@ -139,7 +139,8 @@ extension BrowserServiceTests {
     /// Closing the tab ends its video (`tabGone`); a renderer crash parks it until the page's next `ctx`; a relaunched
     /// host restarts it with a new sid; `stop` ends it `stopped`.
     @Test func lifecycleHooksReachTheMedia() async throws {
-        try await withRig { rig in
+        let clock = ManualClock()
+        try await withRig(hostClock: clock) { rig in
             rig.fake.useFakeMedia()
             await rig.service.installMedia(ids: VideoStreamIDs())
             let media = try #require(await rig.service.media)
@@ -162,7 +163,7 @@ extension BrowserServiceTests {
             // Host relaunch: `ready` of the new host = new media connection, a new sid.
             let opens = rig.fake.medias.count
             rig.fake.crash()
-            #expect(await pollUntil { await rig.client.status == .restarting })
+            await outlastRestart(rig, clock)
             try await live(rig, context: "7")
             #expect(await pollUntil { await media.sid(connection: connection, tab: rig.tab).map { $0 != sid2 } ?? false })
             #expect(rig.fake.medias.count > opens)
@@ -186,7 +187,8 @@ extension BrowserServiceTests {
     /// A crash keeps the video for the relaunch (`host.lost{restarting}`); a second crash soon after fuses the client
     /// (`host.lost{fused}`: no `ready` until `recover()`): the started session ends `hostUnavailable`.
     @Test func aFusedHostEndsTheVideo() async throws {
-        try await withRig { rig in
+        let clock = ManualClock()
+        try await withRig(hostClock: clock) { rig in
             rig.fake.useFakeMedia()
             await rig.service.installMedia(ids: VideoStreamIDs())
             let media = try #require(await rig.service.media)
@@ -196,7 +198,7 @@ extension BrowserServiceTests {
             try await startLane(rig, attached, connection: connection, inbox: inbox)
             #expect(await pollUntil { await media.sid(connection: connection, tab: rig.tab) != nil })
             rig.fake.crash()
-            #expect(await pollUntil { await rig.client.status == .restarting })
+            await outlastRestart(rig, clock)
             try await live(rig, context: "6")
             #expect(await media.sessionCount() == 1 && inbox.ended.isEmpty, "restarting: kept")
             rig.fake.crash()
@@ -297,6 +299,16 @@ extension BrowserServiceTests {
         }
         await media?.stop()
         await client.stop()
+    }
+
+    /// After `fake.crash()` with started video: `.restarting` holds while the media's relaunch kick sleeps out
+    /// `restartDelay` on the rig's `ManualClock` (on the real clock it lasts 10 ms and a loaded machine's poll misses it,
+    /// #829); then the delay passes and the kick relaunches.
+    private func outlastRestart(_ rig: Rig, _ clock: ManualClock, sourceLocation: SourceLocation = #_sourceLocation) async {
+        #expect(await pollUntil { await rig.client.status == .restarting }, sourceLocation: sourceLocation)
+        await clock.waitForSleepers()
+        #expect(await rig.client.status == .restarting, "the kick waits out the delay", sourceLocation: sourceLocation)
+        clock.advance(by: Rig.restartDelay)
     }
 
     /// Reload + a layer whose `ctx` was folded (so the host's `ready` before it was too).

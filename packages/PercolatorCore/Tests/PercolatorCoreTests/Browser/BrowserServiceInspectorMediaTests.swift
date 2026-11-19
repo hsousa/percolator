@@ -65,7 +65,8 @@ extension BrowserServiceInspectorTests {
     /// The host's `inspector.closed`, the person's close, a page crash and a host crash each end the inspector's stream
     /// (`tabGone`) and nothing else; the page's stream lives on (parked/restarted as before).
     @Test func everyInspectorEndEndsOnlyItsStream() async throws {
-        try await withRig { rig in
+        let clock = ManualClock()
+        try await withRig(hostClock: clock) { rig in
             rig.fake.useFakeMedia()
             await rig.service.installMedia(ids: VideoStreamIDs())
             let media = try #require(await rig.service.media)
@@ -91,8 +92,11 @@ extension BrowserServiceInspectorTests {
             try await rig.service.openInspector(rig.target)
             try await endsAlone(4) {
                 rig.fake.crash()
+                // Held on the manual clock: the page stream's relaunch kick would end it after 10 ms (#829).
                 #expect(await rig.until { await rig.client.status == .restarting })
             }
+            await clock.waitForSleepers()
+            clock.advance(by: Rig.restartDelay)
             // The relaunch restarts the page's stream only: no encode of the old surface on the new host.
             try await rig.service.reload(rig.target, origin: .person)
             #expect(await pollUntil { await rig.client.launchCount == 2 })

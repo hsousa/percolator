@@ -19,8 +19,13 @@ import PercolatorProtocol
         let session: Session
         let tab: BrowserTabID
 
+        /// The client's `restartDelay`; on the real clock a relaunch kick ends `.restarting` after it, so a test that
+        /// must observe `.restarting` with started video passes a `ManualClock` as `hostClock` (#829).
+        static let restartDelay: Duration = .milliseconds(10)
+
         static func make(
-            url: String = "https://a.test/", hubCapacity: Int = EventHub.defaultCapacity, clock: any Clock<Duration> = ContinuousClock()
+            url: String = "https://a.test/", hubCapacity: Int = EventHub.defaultCapacity, clock: any Clock<Duration> = ContinuousClock(),
+            hostClock: any Clock<Duration> = ContinuousClock()
         ) async throws -> Rig {
             let temp = try TempDir()
             let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -36,7 +41,7 @@ import PercolatorProtocol
             try await store.insert(session)
             let tab = try await store.openBrowserTab(url: url, region: .side, in: session.id, newID: BrowserTabID(host: host, local: "b"))
             let fake = FakeBrowserHost()
-            let client = BrowserHostClient(launcher: fake, bundledBuild: "build-1", restartDelay: .milliseconds(10))
+            let client = BrowserHostClient(launcher: fake, bundledBuild: "build-1", restartDelay: restartDelay, clock: hostClock)
             let service = BrowserService(store: store, hub: hub, client: client, hubCapacity: hubCapacity, clock: clock)
             await service.start()
             return Rig(temp: temp, hub: hub, store: store, fake: fake, client: client, service: service, session: session, tab: tab)
@@ -73,9 +78,10 @@ import PercolatorProtocol
 
     /// Runs `body` on a fresh rig and always awaits its teardown (also when `body` throws).
     func withRig(
-        url: String = "https://a.test/", hubCapacity: Int = EventHub.defaultCapacity, _ body: (Rig) async throws -> Void
+        url: String = "https://a.test/", hubCapacity: Int = EventHub.defaultCapacity, hostClock: any Clock<Duration> = ContinuousClock(),
+        _ body: (Rig) async throws -> Void
     ) async throws {
-        let rig = try await Rig.make(url: url, hubCapacity: hubCapacity)
+        let rig = try await Rig.make(url: url, hubCapacity: hubCapacity, hostClock: hostClock)
         do {
             try await body(rig)
         } catch {

@@ -200,7 +200,7 @@ import Testing
     @Test func editRestoresTextAndStrip() {
         var draft = ComposerAttachments()
         let insertion = ComposerInsertion(
-            serial: 1, text: "see [Image #4] and [File #7]",
+            text: "see [Image #4] and [File #7]",
             attachments: [PromptAttachment(number: 4, id: Self.info(1).id, info: Self.info(1)),
                           PromptAttachment(number: 7, id: Self.info(2).id, info: Self.info(2, kind: .file))])
         let restored = ComposerAttachmentFlow.restore(insertion, text: "", attachments: &draft)
@@ -214,7 +214,7 @@ import Testing
         var draft = ComposerAttachments()
         for _ in 0..<19 { _ = draft.add(name: "a", kind: .image, size: 1, token: UploadToken()) }
         let insertion = ComposerInsertion(
-            serial: 1, text: "[Image #1] [Image #2] [Image #3]",
+            text: "[Image #1] [Image #2] [Image #3]",
             attachments: (1...3).map { PromptAttachment(number: Int($0), id: Self.info($0).id, info: Self.info($0)) })
         let restored = ComposerAttachmentFlow.restore(insertion, text: "typed", attachments: &draft)
         #expect(restored.notice == "2 attachments didn't fit")
@@ -222,14 +222,14 @@ import Testing
         #expect(restored.text.hasPrefix("typed\n\n[Image #20]"))
         var one = ComposerAttachments()
         for _ in 0..<20 { _ = one.add(name: "a", kind: .image, size: 1, token: UploadToken()) }
-        let single = ComposerInsertion(serial: 2, text: "[Image #1]", attachments: [PromptAttachment(number: 1, id: Self.info(1).id, info: Self.info(1))])
+        let single = ComposerInsertion(text: "[Image #1]", attachments: [PromptAttachment(number: 1, id: Self.info(1).id, info: Self.info(1))])
         #expect(ComposerAttachmentFlow.restore(single, text: "", attachments: &one).notice == "1 attachment didn't fit")
     }
 
     @Test func editTakesTheQueuedPromptsAttachmentsAlong() {
         let taken = QueueTaken(text: "x [Image #1]", attachments: [PromptAttachment(number: 1, id: Self.info(1).id, info: Self.info(1))])
-        let insertion = AgentSurfaceRules.insertion(taking: taken, after: nil)
-        #expect(insertion == ComposerInsertion(serial: 1, text: "x [Image #1]", attachments: taken.attachments ?? []))
+        let insertion = AgentSurfaceRules.insertion(taking: taken)
+        #expect(insertion == ComposerInsertion(text: "x [Image #1]", attachments: taken.attachments ?? []))
     }
 
     // MARK: Notices

@@ -24,13 +24,6 @@ import Testing
         #expect(ComposerState.draftAfterCommand(current: "", ranWith: "/clear") == nil)
     }
 
-    /// The window's draft mirrors every keystroke and every stored attach (#395); the stored text can be older (a pending
-    /// screenshot applied as the draft was made, after the host read it). Without a draft the stored text is all there is.
-    @Test func theComposerStartsFromTheDraftsTextWhenThereIsOne() {
-        #expect(ComposerState.initialText(stored: "", draftText: "[Image #1]") == "[Image #1]")
-        #expect(ComposerState.initialText(stored: "kept", draftText: "") == "")
-        #expect(ComposerState.initialText(stored: "kept", draftText: nil) == "kept")
-    }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct TerminalModeControlsTests {
@@ -131,20 +124,12 @@ import Testing
 
     @Test func aTakeAnsweredWithNothingChangesNothing() {
         // The message was dispatched (or cancelled) before the take arrived.
-        #expect(AgentSurfaceRules.insertion(taking: nil, after: nil) == nil)
-        #expect(AgentSurfaceRules.insertion(taking: nil, after: ComposerInsertion(serial: 3, text: "x")) == nil)
-    }
-
-    @Test func eachTakeGetsTheNextSerialSoTheSameTextAppliesTwice() {
-        let first = AgentSurfaceRules.insertion(taking: QueueTaken(text: "second"), after: nil)
-        #expect(first == ComposerInsertion(serial: 1, text: "second"))
-        let again = AgentSurfaceRules.insertion(taking: QueueTaken(text: "second"), after: first)
-        #expect(again == ComposerInsertion(serial: 2, text: "second"))
-        #expect(again != first)
+        #expect(AgentSurfaceRules.insertion(taking: nil) == nil)
+        #expect(AgentSurfaceRules.insertion(taking: QueueTaken(text: "second")) == ComposerInsertion(text: "second"))
     }
 
     @Test func aTakeLandsAfterTextTypedWhileItWasAnswered() throws {
-        let insertion = try #require(AgentSurfaceRules.insertion(taking: QueueTaken(text: "second"), after: nil))
+        let insertion = try #require(AgentSurfaceRules.insertion(taking: QueueTaken(text: "second")))
         // What the composer does with it (`Composer`'s insertion handler).
         #expect(ComposerState.text(afterTaking: insertion.text, current: "") == "second")
         #expect(ComposerState.text(afterTaking: insertion.text, current: "typed") == "typed\n\nsecond")

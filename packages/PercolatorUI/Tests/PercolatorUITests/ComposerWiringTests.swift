@@ -77,10 +77,11 @@ import Testing
         let session = AgentSession(agent: Self.agent, source: { nil })
         let draft = Self.draft(text: "look [Image #1]")
         let input = ComposerAttachmentsInput(draft: draft, previews: nil, previewFile: { _, _ in nil })
-        let composer = Composer(session: session, isTurnActive: false, focus: .constant(false), initialText: "look", attachments: input)
+        let composer = Composer(
+            session: session, isTurnActive: false, focus: .constant(false), initialText: "look", model: ComposerModel(), attachments: input)
         #expect(composer.text == "look [Image #1]")
         #expect(composer.selection == .end(of: "look [Image #1]"))
-        let plain = Composer(session: session, isTurnActive: false, focus: .constant(false), initialText: "look")
+        let plain = Composer(session: session, isTurnActive: false, focus: .constant(false), initialText: "look", model: ComposerModel())
         #expect(plain.text == "look")
     }
 
@@ -105,7 +106,7 @@ import Testing
         let draft = Self.draft()
         let info = AttachmentInfo(id: AttachmentID(hashing: Data([7])), name: "a.png", kind: .image, mimeType: "image/png", size: 1)
         let insertion = ComposerInsertion(
-            serial: 1, text: "see [Image #1]", attachments: [PromptAttachment(number: 1, id: info.id, info: info)])
+            text: "see [Image #1]", attachments: [PromptAttachment(number: 1, id: info.id, info: info)])
         let restored = draft.restore(insertion, text: "")
         #expect(restored.text == "see [Image #1]")
         #expect(ComposerSelection.end(of: restored.text).range == 14..<14)

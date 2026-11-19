@@ -56,7 +56,7 @@ import Testing
         let state = AgentSurfaceState()
         let (window, session) = await surface(state: state)
         #expect(composer(in: window)?.string == "")
-        state.insert(taking: QueueTaken(text: "taken back"))
+        state.insert(taking: QueueTaken(text: "taken back"), in: Self.target)
         #expect(await waitUntil { composer(in: window)?.string == "taken back" })
         window.close()
         await session.stop()
@@ -68,13 +68,107 @@ import Testing
         let other = AgentSurfaceState()
         other.follow()
         other.jump()
-        other.insert(taking: QueueTaken(text: "elsewhere"))
+        other.insert(taking: QueueTaken(text: "elsewhere"), in: Self.target)
         #expect(await staysFalse(for: .milliseconds(200)) {
             coordinator(in: window)?.lastFollowRequest != 0 || coordinator(in: window)?.lastJumpRequest != 0
                 || composer(in: window)?.string != ""
         })
         window.close()
         await session.stop()
+    }
+
+    /// The surface's composer target in these tests: no attachments, no stored text.
+    static let target = ComposerModel.Target(draft: nil, initialText: "", write: { _ in })
+
+    private func session(_ local: String) async -> AgentSession {
+        let source = IncrementalTranscriptTests.Source([.user(UserMessage(id: "u", text: "go", parentToolUseID: nil))])
+        let agent = AgentID(host: HostID(rawValue: "h"), local: local)
+        let session = AgentSession(agent: agent, source: { source }, flushInterval: .zero)
+        session.start()
+        #expect(await waitUntil { session.phase == .live && !session.conversation.items.isEmpty })
+        return session
+    }
+
+    /// A kept surface handed another agent's session and state (ADR 0016, no `.id`) shows that agent's composer text and
+    /// selection in the first pass, in the same field, and the first agent's again on the way back.
+    @Test func aKeptSurfaceShowsTheHandedAgentsComposerInTheFirstPass() async throws {
+        let (one, other) = (AgentSurfaceState(), AgentSurfaceState())
+        one.composer.setText("first agent", in: Self.target)
+        one.composer.setSelection(ComposerSelection(range: 0..<5), in: Self.target)
+        other.composer.setText("second", in: Self.target)
+        let (sessionOne, sessionOther) = (await session("a"), await session("b"))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let hosting = NSHostingView(rootView: AgentSurfaceView(session: sessionOne, activity: AgentActivity(), state: one))
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        #expect(await waitUntil { composer(in: window)?.modelText == "first agent" })
+        let field = try #require(composer(in: window))
+        #expect(field.modelSelection == ComposerSelection(range: 0..<5))
+
+        one.composer.previewURL = URL(fileURLWithPath: "/tmp/a.png") // Quick Look open on the first agent
+        hosting.rootView = AgentSurfaceView(session: sessionOther, activity: AgentActivity(), state: other)
+        hosting.layoutSubtreeIfNeeded()
+        #expect(composer(in: window) === field, "kept, not rebuilt")
+        #expect(one.composer.previewURL == nil, "a presentation ends with its agent: it never reopens by itself")
+        #expect(field.modelText == "second")
+        #expect(field.modelSelection == .end(of: "second"))
+
+        hosting.rootView = AgentSurfaceView(session: sessionOne, activity: AgentActivity(), state: one)
+        hosting.layoutSubtreeIfNeeded()
+        #expect(field.modelText == "first agent")
+        #expect(field.modelSelection == ComposerSelection(range: 0..<5))
+        #expect(other.composer.text(in: Self.target) == "second", "the switch wrote nothing into the other agent")
+        window.close()
+        await sessionOne.stop()
+        await sessionOther.stop()
+    }
+
+    @MainActor final class Record {
+        var writes: [String] = []
+        var sent = 0
+    }
+
+    private func surface(
+        _ session: AgentSession, state: AgentSurfaceState, draft: ComposerDraft, record: Record
+    ) -> AgentSurfaceView {
+        AgentSurfaceView(
+            session: session, activity: AgentActivity(), onDraftChange: { record.writes.append($0) },
+            onSent: { record.sent += 1 },
+            attachments: ComposerAttachmentsInput(draft: draft, previews: nil, previewFile: { _, _ in nil }), state: state)
+    }
+
+    /// Switching a kept surface flushes the first agent's pending draft write to that agent in the same pass (not 150 ms
+    /// later, never to the shown one), and the other draft's own send count is no send.
+    @Test func aSwitchFlushesThePendingWriteToItsAgentAndSendsNothing() async throws {
+        let (one, other) = (AgentSurfaceState(), AgentSurfaceState())
+        let (recordOne, recordOther) = (Record(), Record())
+        let draftHost = DraftHost()
+        let draftOne = ComposerModelTests.draft(hooks: draftHost.hooks)
+        let draftOther = ComposerModelTests.draft(hooks: draftHost.hooks)
+        await draftOther.send("earlier", attachments: []) // another count than the first draft's
+        let (sessionOne, sessionOther) = (await session("a"), await session("b"))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let hosting = NSHostingView(rootView: surface(sessionOne, state: one, draft: draftOne, record: recordOne))
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        #expect(await waitUntil { composer(in: window) != nil })
+        let field = try #require(composer(in: window))
+        recordOne.writes = []
+        field.insertText("typed", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(one.composer.text(in: .init(draft: draftOne, initialText: "", write: { _ in })) == "typed")
+
+        // No suspension from the typing to the check: the debounce can't have run.
+        hosting.rootView = surface(sessionOther, state: other, draft: draftOther, record: recordOther)
+        hosting.layoutSubtreeIfNeeded()
+        #expect(recordOne.writes == ["typed"])
+        #expect(recordOther.writes.isEmpty)
+        #expect(field.modelText == "")
+        #expect(await staysFalse(for: .milliseconds(200)) { recordOne.sent + recordOther.sent != 0 || recordOne.writes.count != 1 })
+        window.close()
+        await sessionOne.stop()
+        await sessionOther.stop()
     }
 
     /// A surface whose host owns no state object keeps one itself: it still shows its transcript and composer

@@ -13,11 +13,16 @@ import Testing
         return fired
     }
 
+    /// Where a test's composer text lives: no draft, writes dropped.
+    private static let target = ComposerModel.Target(draft: nil, initialText: "", write: { _ in })
+
+    private func text(_ state: AgentSurfaceState) -> String { state.composer.text(in: Self.target) }
+
     @Test func aNewStateAsksForNothing() {
         let state = AgentSurfaceState()
         #expect(state.followRequest == 0)
         #expect(state.jumpRequest == 0)
-        #expect(state.composerInsertion == nil)
+        #expect(text(state) == "")
     }
 
     @Test func followAndJumpBumpOnlyTheirOwnRequest() {
@@ -31,31 +36,33 @@ import Testing
         #expect(state.jumpRequest == 1)
     }
 
-    @Test func aTakeAnsweredWithNothingKeepsTheInsertion() {
+    @Test func aTakeAnsweredWithNothingChangesNothing() {
         let state = AgentSurfaceState()
-        #expect(state.insert(taking: nil) == false)
-        #expect(state.composerInsertion == nil)
-        #expect(state.insert(taking: QueueTaken(text: "kept")))
-        #expect(state.insert(taking: nil) == false)
-        #expect(state.composerInsertion == ComposerInsertion(serial: 1, text: "kept"))
+        #expect(state.insert(taking: nil, in: Self.target) == false)
+        #expect(text(state) == "")
+        #expect(state.insert(taking: QueueTaken(text: "kept"), in: Self.target))
+        #expect(state.insert(taking: nil, in: Self.target) == false)
+        #expect(text(state) == "kept")
     }
 
-    @Test func eachTakeFollowsThePreviousSoTheSameTextAppliesTwice() {
+    /// #792: a take is applied to the agent's composer model at once, composer shown or not, so it is never lost and
+    /// the same text taken twice lands twice.
+    @Test func eachTakeLandsInTheComposerModelOnce() {
         let state = AgentSurfaceState()
-        #expect(state.insert(taking: QueueTaken(text: "second")))
-        #expect(state.composerInsertion == ComposerInsertion(serial: 1, text: "second"))
-        #expect(state.insert(taking: QueueTaken(text: "second")))
-        #expect(state.composerInsertion == ComposerInsertion(serial: 2, text: "second"))
+        #expect(state.insert(taking: QueueTaken(text: "second"), in: Self.target))
+        #expect(text(state) == "second")
+        #expect(state.insert(taking: QueueTaken(text: "second"), in: Self.target))
+        #expect(text(state) == "second\n\nsecond")
     }
 
-    /// The transcript reads the requests, the surface body the insertion: one must not re-run the other's reader.
+    /// The transcript reads the requests: a composer change must not re-run it, nor a request the composer's readers.
     @Test func aChangeInvalidatesOnlyItsOwnReaders() {
         let state = AgentSurfaceState()
         #expect(invalidates(state, reading: { _ = $0.followRequest }, change: { state.follow() }))
         #expect(invalidates(state, reading: { _ = $0.jumpRequest }, change: { state.jump() }))
-        #expect(invalidates(state, reading: { _ = $0.composerInsertion }, change: { state.insert(taking: QueueTaken(text: "x")) }))
-        #expect(!invalidates(state, reading: { _ = $0.composerInsertion }, change: { state.follow(); state.jump() }))
-        #expect(!invalidates(state, reading: { _ = $0.followRequest }, change: { state.jump(); state.insert(taking: QueueTaken(text: "y")) }))
+        #expect(invalidates(state, reading: { _ = self.text($0) }, change: { state.insert(taking: QueueTaken(text: "x"), in: Self.target) }))
+        #expect(!invalidates(state, reading: { _ = self.text($0) }, change: { state.follow(); state.jump() }))
+        #expect(!invalidates(state, reading: { _ = $0.followRequest }, change: { state.jump(); state.insert(taking: QueueTaken(text: "y"), in: Self.target) }))
         #expect(!invalidates(state, reading: { _ = $0.jumpRequest }, change: { state.follow() }))
     }
 
@@ -64,9 +71,10 @@ import Testing
         let (one, other) = (AgentSurfaceState(), AgentSurfaceState())
         one.follow()
         one.jump()
-        one.insert(taking: QueueTaken(text: "x"))
+        one.insert(taking: QueueTaken(text: "x"), in: Self.target)
         #expect(other.followRequest == 0)
         #expect(other.jumpRequest == 0)
-        #expect(other.composerInsertion == nil)
+        #expect(text(other) == "")
+        #expect(one.composer !== other.composer)
     }
 }

@@ -23,7 +23,7 @@ extension Composer {
     @ViewBuilder func field(slashAnchor: Int?) -> some View {
         #if os(macOS)
         ComposerTextView(
-            text: $text, selection: $selection,
+            text: textBinding, selection: selectionBinding, owner: model,
             placeholder: Self.placeholder(for: disabled),
             isDisabled: isDisabled,
             chipStyles: ComposerChipStyles.styles(attachments: attachments, text: text, thumbnails: chipThumbnails.mapValues(\.image)),

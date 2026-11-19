@@ -53,7 +53,7 @@ public struct AgentSurfaceView: View {
     let state: AgentSurfaceState?
     /// Stands in for a host that owns none (iOS until #643, package tests): lives and dies with this view.
     @State private var ownState = AgentSurfaceState()
-    /// Per-agent view state (follow and jump requests, the composer's insertion): never `@State` here.
+    /// Per-agent view state (follow and jump requests, the composer's model): never `@State` here.
     private var surface: AgentSurfaceState { state ?? ownState }
     /// The composer holds no text (it reports it): a queued message's Edit is offered only then.
     @State private var composerEmpty = true
@@ -216,7 +216,7 @@ public struct AgentSurfaceView: View {
                 disabled: AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock),
                 initialText: draft, onSend: { [surface] in surface.follow(); onSent() }, onDraftChange: onDraftChange,
                 statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear,
-                insertion: surface.composerInsertion, onEmptyChange: { composerEmpty = $0 },
+                model: surface.composer, onEmptyChange: { composerEmpty = $0 },
                 projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
                 providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
                 commandDetails: commandDetails,
@@ -298,6 +298,11 @@ public struct AgentSurfaceView: View {
         return ForkAction(perform: onFork, revision: AgentSurfaceRules.forkRevision(isTurnActive: activity.isTurnActive))
     }
 
+    /// Where this agent's composer text lives and is written (`ComposerModel.Target`).
+    private var composerTarget: ComposerModel.Target {
+        ComposerModel.Target(draft: attachments?.draft, initialText: draft, write: onDraftChange)
+    }
+
     /// A queued message's Edit, Cancel and Send now, on this surface's agent. Edit puts the taken text in the composer
     /// (after anything typed while it was answered) and focuses it; a message already dispatched is taken as nil and
     /// changes nothing.
@@ -306,6 +311,7 @@ public struct AgentSurfaceView: View {
         let locked = AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock)
         let edit = AgentSurfaceRules.queueEditState(composerEmpty: composerEmpty, locked: locked)
         let surface = self.surface
+        let target = composerTarget
         return QueueActions(
             sendNow: { [session] id in
                 surface.follow()
@@ -317,7 +323,7 @@ public struct AgentSurfaceView: View {
                 let locked = AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock)
                 guard AgentSurfaceRules.queueEditState(composerEmpty: composerEmpty, locked: locked).canEdit else { return }
                 Task {
-                    guard surface.insert(taking: await session.takeQueued(id)) else { return }
+                    guard surface.insert(taking: await session.takeQueued(id), in: target) else { return }
                     composerFocused = true
                 }
             },
@@ -385,12 +391,11 @@ enum AgentSurfaceRules {
     }
 
     /// What a queued message's Edit hands the composer once the daemon answers the take: nil (nothing changes, no focus)
-    /// when the message was already dispatched or gone; otherwise the taken text with the next serial, so the same text
-    /// taken twice still applies (the composer puts it after anything typed meanwhile, `ComposerState.text(afterTaking:)`,
-    /// and its attachments back in the strip, `ComposerAttachmentFlow.restore`).
-    static func insertion(taking taken: QueueTaken?, after previous: ComposerInsertion?) -> ComposerInsertion? {
+    /// when the message was already dispatched or gone; otherwise the taken text and attachments (the composer model puts
+    /// them after anything typed meanwhile, `ComposerState.text(afterTaking:)`, `ComposerAttachmentFlow.restore`).
+    static func insertion(taking taken: QueueTaken?) -> ComposerInsertion? {
         guard let taken else { return nil }
-        return ComposerInsertion(serial: (previous?.serial ?? 0) + 1, text: taken.text, attachments: taken.attachments ?? [])
+        return ComposerInsertion(text: taken.text, attachments: taken.attachments ?? [])
     }
 }
 

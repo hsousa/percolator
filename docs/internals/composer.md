@@ -6,6 +6,14 @@ How the agent composer field works: undo, key routing, image size menu, slash po
 - The coordinator owns the field's `UndoManager` and swaps in a fresh one after each SwiftUI-side change (send clear, slash pick, attach), so Cmd-Z never restores a sent prompt.
 - A binding differing from the synced text while composing (marked text) discards the composition first; otherwise the prompt is sent twice.
 
+## Agent change (ADR 0016, #792)
+- Per-agent state = `ComposerModel` (`AgentSurfaceState.composer`): text without a draft (with one, `draft.text`), selection, notice + `noticeHeldFor`, `isSending`, slash highlight/Esc dismissal, file picker, Quick Look. Every change goes through the model with the agent's `Target` (draft, stored text, write closure), never a view `onChange` (a kept composer would read an agent switch as an edit: notice dismissed, highlight reset, a send counted).
+- In flight: a send, command or attach holds its model + target, so it clears or fills only its own agent, shown or not. A queued message's Edit is applied to the model at once (`ComposerModel.restore`), never a signal for a composer to pick up.
+- Draft write: debounced 150 ms in the model (`Clock` injected); a pending write writes the text current when it runs (a draft send emptied it: never the old text). Model handed another one (`ComposerModelIdentity`) flushes the old one's pending write; disappear writes the current text.
+- Draft-side changes the shown composer follows only for the same draft (`ComposerDraftState`, holds the draft: a freed one's id could be reused): `sendCount` -> `onSend`; its own text change (stored attach, kept press's send) -> `draftTextChanged` (notice, popover; no write).
+- File picker and Quick Look (`importing`, `previewURL`) end when the composer stops showing the agent (`endPresentations`): never reopen by themselves, never hand a result to another agent.
+- Field (`ComposerFieldSync.plan`, both twins): `owner` = the model's identity. Another owner discards marked text, loads text and selection even when equal to the last synced, and swaps in a fresh `UndoManager`.
+
 ## Keys
 - `doCommand(by:)` -> `onKey(ComposerKey)` (bare keys only, not while composing) -> `handleSlashKey`.
 - Unhandled Return -> `onSubmit`, which sends only while no popover is shown (`SlashPopoverRules.submitsOnReturn`). Shift-Return is always a newline.

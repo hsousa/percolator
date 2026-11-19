@@ -251,7 +251,7 @@ final class Once<T: Sendable>: Sendable {
         let model = Self.make(host, transport: transport)
         let text = Self.attached(model)
         #expect(model.press(text) == .wait)
-        let restored = model.restore(ComposerInsertion(serial: 1, text: "q", attachments: []), text: text)
+        let restored = model.restore(ComposerInsertion(text: "q", attachments: []), text: text)
         #expect(model.pendingSend == nil)
         #expect(restored.text == text + "\n\nq")
     }

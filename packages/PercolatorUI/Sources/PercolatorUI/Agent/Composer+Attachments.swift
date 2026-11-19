@@ -76,18 +76,26 @@ extension Composer {
     /// The file picker and Quick Look.
     func attachmentHandling(_ content: some View) -> some View {
         content
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            .fileImporter(isPresented: importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result { attach(urls.map { .file($0) }) }
             }
-            .quickLookPreview($previewURL)
-            .onAppear { draft?.setText(text) }
+            .quickLookPreview(previewURL)
+    }
+
+    /// The file picker and Quick Look are per agent (`ComposerModel`).
+    private var importing: Binding<Bool> {
+        Binding(get: { model.importing }, set: { [model] in model.importing = $0 })
+    }
+
+    var previewURL: Binding<URL?> {
+        Binding(get: { model.previewURL }, set: { [model] in model.previewURL = $0 })
     }
 
     private var canAttach: Bool { attachmentsInput != nil && !isDisabled }
 
     func addFiles() {
         guard canAttach else { return }
-        if let url = attachmentsInput?.testAttachFile { attach([.file(url)]) } else { importing = true }
+        if let url = attachmentsInput?.testAttachFile { attach([.file(url)]) } else { model.importing = true }
     }
 
     func pasteImage() {
@@ -112,34 +120,40 @@ extension Composer {
             if let extra { raise(.attachment(extra)) }
             return
         }
+        // The agent's model and draft, even when the composer shows another agent by the time the sources are described.
+        let (model, target) = (model, target)
         Task {
             let described = await ComposerAttachmentFlow.describe(sources)
-            guard let draft, !isDisabled else { return }
-            let result = draft.attach(described, text: text, selection: selection.indexRange(in: text))
-            text = result.text
-            if let after = result.selection { selection = after }
-            if let message = result.notice ?? extra { raise(.attachment(message)) }
+            guard let draft = target.draft, !isDisabled else { return }
+            var result: ComposerAttachmentFlow.Attached?
+            model.replaceText(in: target) {
+                let current = model.text(in: target)
+                let attached = draft.attach(described, text: current, selection: model.selection(in: current).indexRange(in: current))
+                result = attached
+                return attached.text
+            }
+            if let after = result?.selection { model.setSelection(after, in: target) }
+            if let message = result?.notice ?? extra { model.raise(.attachment(message), in: target) }
             focus.wrappedValue = true
         }
     }
 
     /// A notice raised together with a text change the composer made (attach, Edit): that change doesn't dismiss it.
     func raise(_ raised: ComposerNotice) {
-        notice = raised
-        noticeHeldFor = text
+        model.raise(raised, in: target)
     }
 
     func insertAtCaret(_ token: String) {
         let result = ComposerTokenInsertion.insert(token, into: text, replacing: selection.indexRange(in: text))
-        text = result.text
-        selection = ComposerSelection(insertionPoint: result.caret, in: result.text)
+        model.setText(result.text, in: target)
+        model.setSelection(ComposerSelection(insertionPoint: result.caret, in: result.text), in: target)
         focus.wrappedValue = true
     }
 
     /// The strip's ×: the item and every token of it go; a running upload is cancelled.
     func removeAttachment(_ number: Int) {
         guard let draft else { return }
-        text = draft.remove(number, from: text)
+        model.replaceText(in: target) { draft.remove(number, from: text) }
     }
 
     func clickAttachment(_ item: ComposerAttachments.Item, _ action: AttachmentChip.ClickAction) {
@@ -149,7 +163,7 @@ extension Composer {
         case .quickLook:
             guard let input = attachmentsInput else { return }
             let source = item.token.flatMap { input.draft.uploads.source(of: $0) }
-            AttachmentQuickLook.show($previewURL) { await input.previewFile(item, source) }
+            AttachmentQuickLook.show(previewURL) { await input.previewFile(item, source) }
         case .none: break
         }
     }
@@ -163,20 +177,5 @@ extension Composer {
             return
         }
         if case .send(let outgoing) = draft.press(prompt) { sendPrompt(prompt, attachments: outgoing) }
-    }
-
-    /// A queued message's Edit: its text after what the field holds and, with a draft, its items back in the strip.
-    func restore(_ insertion: ComposerInsertion) {
-        defer {
-            // The field would move the old caret with the edit (the start of an empty field): typing goes on after the text.
-            selection = .end(of: text)
-        }
-        guard let draft else {
-            text = ComposerState.text(afterTaking: insertion.text, current: text)
-            return
-        }
-        let restored = draft.restore(insertion, text: text)
-        text = restored.text
-        if let message = restored.notice { raise(.attachment(message)) }
     }
 }

@@ -11,12 +11,12 @@ public final class AgentSurfaceState {
     private(set) var followRequest = 0
     /// Bumped by the Jump to latest pill.
     private(set) var jumpRequest = 0
-    /// A queued message's text taken back by Edit, for the composer to put in. The composer applies it when it
-    /// changes under it: a take answered while no composer shows the agent is not applied by a later one (as before
-    /// this object held it; #792 makes it consumed).
-    private(set) var composerInsertion: ComposerInsertion?
+    /// The composer's text, selection, notice, sends and draft write (#792).
+    @ObservationIgnored let composer: ComposerModel
 
-    public init() {}
+    public convenience init() { self.init(composer: ComposerModel()) }
+
+    init(composer: ComposerModel) { self.composer = composer }
 
     /// Asks the agent's transcript to re-pin and scroll to the bottom.
     public func follow() { followRequest += 1 }
@@ -24,12 +24,12 @@ public final class AgentSurfaceState {
     /// Asks the agent's transcript to jump to its latest output.
     public func jump() { jumpRequest += 1 }
 
-    /// Hands the composer what a queued message's Edit took (`AgentSurfaceRules.insertion`). False (nothing changes)
-    /// when the message was already dispatched or gone.
+    /// Puts what a queued message's Edit took into the agent's composer (`ComposerModel.restore`), shown or not. False
+    /// (nothing changes) when the message was already dispatched or gone.
     @discardableResult
-    func insert(taking taken: QueueTaken?) -> Bool {
-        guard let insertion = AgentSurfaceRules.insertion(taking: taken, after: composerInsertion) else { return false }
-        composerInsertion = insertion
+    func insert(taking taken: QueueTaken?, in target: ComposerModel.Target) -> Bool {
+        guard let insertion = AgentSurfaceRules.insertion(taking: taken) else { return false }
+        composer.restore(insertion, in: target)
         return true
     }
 }

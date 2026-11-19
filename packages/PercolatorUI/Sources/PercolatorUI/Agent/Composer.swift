@@ -48,11 +48,6 @@ enum ComposerState {
     /// Nothing but whitespace: nothing a queued message's Edit would overwrite.
     static func isEmpty(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    /// The field's text when the composer appears (#395): the window's draft's when it has one (it mirrors every edit and
-    /// every stored attach; the host's stored text can be older, e.g. a pending screenshot applied as the draft was made,
-    /// after the host read it), else the stored text.
-    static func initialText(stored: String, draftText: String?) -> String { draftText ?? stored }
-
     /// The agent's own reported commands, only while its provider has slash commands (a provider without them may
     /// still report a list, which must not make its `/word`s prompts).
     static func liveCommands(_ live: [String], providerSlashCommands: Bool) -> [String] {
@@ -66,10 +61,8 @@ enum ComposerState {
     }
 }
 
-/// Text the host puts into the composer (a queued message's Edit): `serial` changes for each one, so the same text
-/// taken twice still applies.
+/// Text the host puts into the composer (a queued message's Edit), applied once by `ComposerModel.restore`.
 struct ComposerInsertion: Equatable {
-    var serial: Int
     var text: String
     /// The taken prompt's attachments (with info), restored into the strip (#130).
     var attachments: [PromptAttachment] = []
@@ -104,8 +97,10 @@ struct Composer: View {
     var onOpenTerminal: (() -> Void)?
     /// `/clear`; a throw is shown inline.
     var onClear: (() async throws -> Void)?
-    /// Text the host puts in (a queued message's Edit), after anything typed meanwhile.
-    var insertion: ComposerInsertion?
+    /// The agent's per-agent state (#792): text without a draft, selection, notice, sends, slash popover, draft write.
+    let model: ComposerModel
+    /// The host's stored text: the field's text until the model or the draft holds one.
+    let initialText: String
     /// Whether the field is empty (`ComposerState.isEmpty`), at once on every change and on appear.
     var onEmptyChange: (Bool) -> Void = { _ in }
     /// The project's last known commands, united with the agent's own (#197).
@@ -125,25 +120,11 @@ struct Composer: View {
     var surfaceHasFocus = false
     /// Attachments (#130); nil: no + menu, paste, drop or strip.
     let attachmentsInput: ComposerAttachmentsInput?
-    @State var text: String
-    @State var draftTask: Task<Void, Never>?
-    @State var isSending = false
-    @State var notice: ComposerNotice?
-    /// The text an attach or Edit left together with the notice it raised: that change doesn't dismiss it.
-    @State var noticeHeldFor: String?
-    /// The field's caret/selection (model offsets), which finds the `/command` token being typed anywhere in the prompt (#269).
-    @State var selection: ComposerSelection
-    /// Image attachments' local thumbnails for their chips, by number (`loadChipThumbnails`).
+    // Only state that is the same for every agent (ADR 0016); per-agent state is `model`'s.
+    /// Image attachments' local thumbnails for their chips, by number (`loadChipThumbnails`): a cache keyed by its input.
     @State var chipThumbnails: [Int: ComposerChipThumbnails.Entry] = [:]
-    @State var importing = false
     @State var canPasteImage = false
     @State var dropTargeted = false
-    @State var previewURL: URL?
-    /// The popover's highlighted row, by id (rows can change under it: live commands, details arriving); resolved to an
-    /// index when read (`SlashPopoverRules.highlightedIndex`, the first row when gone); back to the first on every text change.
-    @State private var slashHighlightID: SlashRow.ID?
-    /// The text and token Esc dismissed the popover on: it stays hidden until either changes.
-    @State private var slashDismissed: SlashDismissal?
     /// The glass capsule's frame (global), which the surface floats the popover above.
     @State private var slashCapsuleFrame: CGRect = .zero
     /// The field's global frame: the popover's token anchor is reported in it (an attach button may precede it).
@@ -159,7 +140,7 @@ struct Composer: View {
         initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in },
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
-        insertion: ComposerInsertion? = nil, onEmptyChange: @escaping (Bool) -> Void = { _ in },
+        model: ComposerModel, onEmptyChange: @escaping (Bool) -> Void = { _ in },
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         providerSlashCommands: Bool = true, attachments: ComposerAttachmentsInput? = nil,
         commandDetails: [String: SlashCommandDetail] = [:], typeAhead: Bool = false, surfaceHasFocus: Bool = false
@@ -177,23 +158,39 @@ struct Composer: View {
         self.onPick = onPick
         self.onOpenTerminal = onOpenTerminal
         self.onClear = onClear
-        self.insertion = insertion
+        self.model = model
+        self.initialText = initialText
         self.onEmptyChange = onEmptyChange
         self.projectCommands = projectCommands
         self.hostCommands = hostCommands
         self.providerID = providerID
         self.providerSlashCommands = providerSlashCommands
         self.attachmentsInput = attachments
-        let start = ComposerState.initialText(stored: initialText, draftText: attachments?.draft.text)
-        _text = State(initialValue: start)
-        _selection = State(initialValue: .end(of: start))
+    }
+
+    /// Where this agent's text lives and is written: the draft, else the model (from `initialText`); `onDraftChange`.
+    var target: ComposerModel.Target { ComposerModel.Target(draft: draft, initialText: initialText, write: onDraftChange) }
+    /// The model string the field shows (`[Image #n]` tokens).
+    var text: String { model.text(in: target) }
+    /// The field's caret/selection (model offsets), which finds the `/command` token being typed anywhere in the prompt (#269).
+    var selection: ComposerSelection { model.selection(in: text) }
+    var notice: ComposerNotice? { model.notice }
+
+    /// The field's bindings: every edit goes through the model, never an `onChange` here (a kept composer would take an
+    /// agent switch for an edit).
+    var textBinding: Binding<String> {
+        Binding(get: { text }, set: { [model, target] in model.setText($0, in: target) })
+    }
+
+    var selectionBinding: Binding<ComposerSelection> {
+        Binding(get: { selection }, set: { [model, target] in model.setSelection($0, in: target) })
     }
 
     /// The window's draft for this agent (attachments, kept press), outliving this view; nil without attachments.
     var draft: ComposerDraft? { attachmentsInput?.draft }
     var attachments: ComposerAttachments { draft?.attachments ?? ComposerAttachments() }
     /// A send in flight here or in the draft, or a press the draft keeps.
-    private var isBusy: Bool { isSending || draft?.isBusy == true }
+    private var isBusy: Bool { model.isSending || draft?.isBusy == true }
     /// The source tag's provider name: the host's display name for `providerID`, else Claude's built-in or the id itself.
     private var providerName: String {
         if let providerInfo, providerInfo.id.rawValue == providerID { return ProviderDisplay.name(for: providerInfo) }
@@ -221,7 +218,7 @@ struct Composer: View {
                 hasStatus: hasSettingsCommands, canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil),
             details: commandDetails)
         let key = SlashDismissal(text: text, range: token.range)
-        return SlashPopoverRules.visible(rows, at: key, dismissed: slashDismissed).map { ($0, token) }
+        return SlashPopoverRules.visible(rows, at: key, dismissed: model.slashDismissed).map { ($0, token) }
     }
 
     var slashRows: [SlashRow]? { slashState?.rows }
@@ -246,41 +243,29 @@ struct Composer: View {
             .preference(key: SlashPopoverRequestKey.self, value: state.map { state in
                 SlashPopoverRequest(
                     capsule: slashCapsuleFrame, field: slashFieldFrame, anchor: anchor, rows: state.rows, providerName: providerName,
-                    highlighted: SlashPopoverRules.highlightedIndex(slashHighlightID, in: state.rows),
-                    onHover: { slashHighlightID = $0 }, onPick: { pickSlash($0, forceComplete: false) })
+                    highlighted: SlashPopoverRules.highlightedIndex(model.slashHighlightID, in: state.rows),
+                    onHover: { [model] in model.slashHighlightID = $0 }, onPick: { pickSlash($0, forceComplete: false) })
             })
             .padding(Spacing.l)
-            .onChange(of: text) { _, new in
-                // Typing dismisses a notice; an emptied field (sent) keeps the one the send raised.
-                if ComposerState.dismissesNotice(newText: new, heldFor: noticeHeldFor) {
-                    notice = nil
-                    noticeHeldFor = nil
-                }
-                slashHighlightID = nil
-                if let dismissed = slashDismissed, dismissed.text != new { slashDismissed = nil }
-                scheduleDraft(new)
-                draft?.setText(new) // anything but a kept press's text cancels it
+            // A send of this agent's draft (also a kept press's); another agent's draft showing is not a send.
+            .onChange(of: draft.map { ComposerDraftState(draft: $0, value: $0.sendCount) }) { old, new in
+                if let old, let new, old.draft === new.draft, old.value != new.value { onSend() }
             }
-            // A new query or token (the caret moving within or to another token) resets the highlight and ends an Esc.
-            .onChange(of: slashToken) { _, new in
-                slashHighlightID = nil
-                if let dismissed = slashDismissed, dismissed != new.map({ SlashDismissal(text: text, range: $0.range) }) {
-                    slashDismissed = nil
-                }
-            }
-            .onChange(of: draft?.text) { _, new in
-                // The draft sent while kept (or while this view was away) and cleared its text.
-                if let new, new != text { text = new }
-            }
-            .onChange(of: draft?.sendCount) { old, new in
-                if old != nil, new != old { onSend() }
+            // The draft changed its own text (a stored attach, a kept press's send): a text change for the notice and popover.
+            .onChange(of: draft.map { ComposerDraftState(draft: $0, value: $0.text) }) { old, new in
+                if let old, let new, old.draft === new.draft, old.value != new.value { model.draftTextChanged(to: new.value) }
             }
             .onChange(of: ComposerState.isEmpty(text), initial: true) { _, empty in onEmptyChange(empty) }
-            .onChange(of: insertion) { _, new in
-                guard let new else { return }
-                restore(new)
+            // The agent changed under a kept composer: the previous agent's pending draft write lands on it now, and its
+            // picker or Quick Look ends.
+            .onChange(of: ComposerModelIdentity(model)) { old, _ in
+                old.model.flushDraftWrite()
+                old.model.endPresentations()
             }
-            .onDisappear { flushDraft() }
+            .onDisappear {
+                model.flushDraftWrite(orWriting: target)
+                model.endPresentations()
+            }
     }
 
     /// The glass capsule: notice, attachment strip, failure, field and buttons.
@@ -369,31 +354,6 @@ struct Composer: View {
         .accessibilityIdentifier("composer-send")
     }
 
-    private func scheduleDraft(_ value: String) {
-        draftTask?.cancel()
-        // An emptied field (sent or cleared) is stored at once; typing is stored after a pause.
-        if value.isEmpty { onDraftChange(value); return }
-        draftTask = Task {
-            try? await Task.sleep(for: .milliseconds(150))
-            if !Task.isCancelled { onDraftChange(value) }
-        }
-    }
-
-    private func flushDraft() {
-        draftTask?.cancel()
-        onDraftChange(text)
-    }
-
-    /// Empties the field and the stored draft, but only while the field still holds `typed`, the text the command ran with: the
-    /// person may have typed on while a pick or clear was in flight, as `sendPrompt` also checks. (The view may be gone:
-    /// `text` changes there fire no `onChange`, hence the explicit `onDraftChange`.)
-    private func clearDraft(ifStill typed: String) {
-        guard let next = ComposerState.draftAfterCommand(current: text, ranWith: typed) else { return }
-        draftTask?.cancel()
-        onDraftChange(next)
-        text = next
-    }
-
     /// A key the field hands over (`ComposerKey`: bare, no marked text; the field adds Shift-Return's line itself): ↑/↓
     /// move the popover's highlight (wrapping, announced), Tab completes, Return picks (`pickSlash`; mid-prompt it only
     /// completes), Esc dismisses it until the text or the caret's token changes (`SlashPopoverRules.keyAction`). False
@@ -401,14 +361,14 @@ struct Composer: View {
     func handleSlashKey(_ key: ComposerKey) -> Bool {
         let state = slashState
         let rows = state?.rows ?? []
-        switch SlashPopoverRules.keyAction(key, rowCount: rows.count, highlighted: SlashPopoverRules.highlightedIndex(slashHighlightID, in: rows)) {
+        switch SlashPopoverRules.keyAction(key, rowCount: rows.count, highlighted: SlashPopoverRules.highlightedIndex(model.slashHighlightID, in: rows)) {
         case .ignore: return false
         case .highlight(let index):
-            slashHighlightID = rows[index].id
+            model.slashHighlightID = rows[index].id
             AccessibilityNotification.Announcement("/" + rows[index].name).post()
         case .complete(let index): pickSlash(rows[index], forceComplete: true)
         case .pick(let index): return pickSlash(rows[index], forceComplete: false)
-        case .dismiss: if let token = state?.token { slashDismissed = SlashDismissal(text: text, range: token.range) }
+        case .dismiss: if state != nil { model.dismissSlash(in: target) }
         }
         return true
     }
@@ -422,10 +382,10 @@ struct Composer: View {
         guard let token = slashToken else { return false }
         let pick = SlashPopoverRules.pick(row, token: token, in: text, forceComplete: forceComplete)
         if pick.runs, isBusy { return false }
-        text = pick.text
-        selection = ComposerSelection(insertionPoint: pick.caret, in: pick.text)
+        model.setText(pick.text, in: target)
+        model.setSelection(ComposerSelection(insertionPoint: pick.caret, in: pick.text), in: target)
         guard pick.runs else { return true }
-        slashDismissed = SlashDismissal(text: pick.text, range: pick.text.startIndex..<pick.text.endIndex)
+        model.dismissSlash(onWhole: pick.text)
         send()
         return true
     }
@@ -439,69 +399,53 @@ struct Composer: View {
             canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil)
         switch action {
         case .send:
-            notice = nil
+            model.notice = nil
             sendOrWait(prompt)
         case .sendWithNotice(let name):
-            notice = .unknownCommand(name)
+            model.notice = .unknownCommand(name)
             sendOrWait(prompt)
         case .reject(let message):
-            notice = .invalid(message)
+            model.notice = .invalid(message)
         case .choose(let command, let choices):
-            notice = .choices(command: command, choices)
+            model.notice = .choices(command: command, choices)
         case .apply(let settings):
             apply(settings)
         case .openTerminal:
-            notice = nil
+            model.notice = nil
             onOpenTerminal?()
-            clearDraft(ifStill: prompt)
+            model.clear(ifStill: prompt, in: target)
         case .clear:
-            clear()
+            model.run(typed: prompt, in: target) { [onClear] in try await onClear?() }
         }
     }
 
-    /// Sends `prompt` with `outgoing`. With a draft the send and its answer are the draft's (it outlives this view: the
-    /// field empties if unchanged, the items go, a missing one is marked, in the host's state).
+    /// Sends `prompt` with `outgoing` from this agent's model (`ComposerModel.send`): its answer lands on this agent
+    /// whichever the composer shows by then.
     func sendPrompt(_ prompt: String, attachments outgoing: [PromptAttachment]) {
-        isSending = true
-        if draft == nil { onSend() } // a draft's sends run `onSend` through `sendCount`
-        Task {
-            let sent = if let draft { await draft.send(prompt, attachments: outgoing) } else { await session.send(prompt) }
-            // Only while the field still holds what was sent: text typed during the send stays, here and stored. The view
-            // may be gone (tab switched mid-send): `text` changes there fire no onChange, so clear the stored draft explicitly.
-            if sent, let next = ComposerState.draftAfterSend(current: text, sent: prompt) {
-                draftTask?.cancel()
-                onDraftChange(next)
-                text = next
-            }
-            isSending = false
-        }
+        model.send(prompt, attachments: outgoing, session: session, in: target, onSend: onSend)
     }
 
     /// A validated settings pick (typed or chosen): `onPick` surfaces a refusal itself, so the draft clears either way (unless
     /// the person typed something else meanwhile).
     private func apply(_ settings: AgentSettings) {
-        notice = nil
-        isSending = true
-        let typed = text
-        Task {
-            await onPick?(settings)
-            clearDraft(ifStill: typed)
-            isSending = false
-        }
+        model.run(typed: text, in: target) { [onPick] in await onPick?(settings) }
     }
+}
 
-    private func clear() {
-        notice = nil
-        isSending = true
-        let typed = text
-        Task {
-            do {
-                try await onClear?()
-                clearDraft(ifStill: typed)
-            } catch {
-                notice = .failure((error as? ProtocolError)?.message ?? error.localizedDescription)
-            }
-            isSending = false
-        }
-    }
+/// A draft's value (send count, text) with the draft it belongs to, held (an identifier of a freed draft could be
+/// reused): a kept composer shown another agent's draft sees no send and no edit.
+struct ComposerDraftState<Value: Equatable>: Equatable {
+    let draft: ComposerDraft
+    let value: Value
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.draft === rhs.draft && lhs.value == rhs.value }
+}
+
+/// A composer model by identity: changes when the composer is handed another agent's model.
+struct ComposerModelIdentity: Equatable {
+    let model: ComposerModel
+
+    init(_ model: ComposerModel) { self.model = model }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.model === rhs.model }
 }

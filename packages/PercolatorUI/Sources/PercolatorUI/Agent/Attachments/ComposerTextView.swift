@@ -16,6 +16,8 @@ import SwiftUI
 struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
     @Binding var selection: ComposerSelection
+    /// Whose text this is (the agent's composer model): a change retargets the kept field (`ComposerFieldSync`).
+    var owner: AnyObject?
     var placeholder: String
     var isDisabled: Bool
     var chipStyles: [Int: ComposerChipStyle]
@@ -80,6 +82,8 @@ struct ComposerTextView: NSViewRepresentable {
         /// a different one is a request from SwiftUI.
         private var syncedText: String?
         private var syncedSelection: ComposerSelection?
+        /// The owner of the text last loaded (weak: compared by identity, never by an address a freed owner could pass on).
+        private weak var owner: AnyObject?
         private var isUpdating = false
         private var pushScheduled = false
         private var focus: Binding<Bool>?
@@ -114,13 +118,19 @@ struct ComposerTextView: NSViewRepresentable {
             updateFocus(view.focus.wrappedValue, field: field)
             // A binding other than the last synced text is SwiftUI's request (Send's clear, a slash pick): it wins over a
             // composition, which is dropped (else its end would write the old text back). A stale one waits for it.
-            if view.text != syncedText { field.discardComposition() }
-            if !field.hasMarkedText() {
+            // Another owner (agent) loads its text and selection whatever they are, with a fresh undo history.
+            let ownerChanged = view.owner !== owner
+            owner = view.owner
+            let plan = ComposerFieldSync.plan(
+                ownerChanged: ownerChanged, textRequested: view.text != syncedText,
+                selectionRequested: view.selection != syncedSelection, composing: field.hasMarkedText())
+            if plan.discardsComposition { field.discardComposition() }
+            if plan.loadsText {
                 let before = field.modelText
                 field.setModelText(view.text)
-                if field.modelText != before { forgetUndo() }
+                if plan.forgetsUndo || field.modelText != before { forgetUndo() }
                 syncedText = view.text
-                if view.selection != syncedSelection {
+                if plan.loadsSelection {
                     syncedSelection = view.selection
                     field.modelSelection = view.selection
                 }

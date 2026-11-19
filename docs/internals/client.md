@@ -1,0 +1,41 @@
+# PercolatorClient internals
+
+How-it-works for per-session models and hosts. Invariants: `packages/PercolatorClient/AGENTS.md`.
+
+## File preview (`FilePreviewSession`, #476)
+
+- One per (session, stored path) via `FilePreviewRegistry` (no warm: watches capped 32/connection).
+- Follow then read; read again per change inside the loop (the stream's buffer coalesces a burst). `deleted`/`notFound` with content = `isDeleted` over it, without = `failure`.
+- Watch refused (non-`internalError`) = `.notLive`, one read, no retry.
+- `oversized` = `files.readRange` chunks; a version/total change, overshoot or early empty chunk restarts (`maxChunkRestarts` 3, then `unstableMessage`).
+- Reads serialised (`readTail`), nothing stored after `stop`. `fullBytes()` = whole file for Save….
+- `DaemonStore.readImageBytes` (#477) = same read (`FileReadSource`) under the session topic, images/PDF only.
+
+## Browser media (#317; daemon side `docs/internals/browser-daemon.md`)
+
+- `BrowserMediaSession` holds the topic from first join to `stop`. `tabGone` is NOT "tab closed" (`tab.dropped` sends it): caller checks the tab.
+- `startTimeout` 5 s; second timeout in a row -> `.startTimedOut`.
+- `stop()` waits for in-flight attaches (<= `attachWaitLimit` 5 s) before ONE detach (daemon runs requests concurrently; a detach could overtake an attach). `BrowserMediaSuccession` stops an old session's late detach ending a newer session's attach.
+
+## Simulator (#289, #290, #348, #351)
+
+- Lane (`SimulatorLane`, actor): `start()` = epoch+1; `config` accepted only for the current epoch.
+- Ack = receipt for EVERY frame of the current stream once the sink handled it (incl. decode failures, deltas dropped awaiting keyframe), or the 2-frame credit window deadlocks. NO ack for retired/stale-epoch frames or frames before the accepted config.
+- 3rd consecutive decode failure -> restart (`restartOnDecodeFailure: true`) or `.decodeFailed` (remote views). `finish(reason:)` required to end the inbox pump.
+- Opening on an open id = client-local supersede (daemon never sends `.superseded`); new lane's `firstEpoch` = previous `lastEpoch`+1 so stale acks never credit the new stream.
+- `SimulatorSession` keyed `SimulatorKey{session, udid?}`. Attach BEFORE reading states; re-attach when state turns `.booted`; one retry per boot (`retriedThisBoot`). Refusals -> `attachError`, phase stays `.live`.
+- `stop()` waits for attaches (<= `attachWaitLimit` 5 s), then `simulator.detach` on the connection the last attach used (`attachSentOn`), then unfollow, `hold.leave()`. Daemon holds are per (connection, session); two views of one device share one stream id (later wins, other `.elsewhere`).
+- `fullScreenshot(_:chunkBytes:)` (#312): `simulator.screenshot.read` chunks in order on the current connection; `unexpectedResponse` on `size` outside 1...`SimulatorFullCapture.maxSize`, `chunkBytes <= 0`, wrong kind, `total != size`, empty chunk before the end, overshoot, no PNG signature, no udid; `ProtocolError` rethrown; cancellation checked before each chunk.
+- `SimulatorInput`: gate `canSendInput` = attachment + `.booted` + worker `.running` + capability `hid`. Refused `down` drops the whole gesture; `up` for a sent `down` always goes. `down`/`up` never coalesced; moves merged per 16 ms; batches <= 64; sends serialised. Seq per (connection, session) from 1; `reset()` ONLY when a follow lands on a different connection object, NOT on resubscribe over the same one. `stop()` lifts an open touch before detach.
+
+## Attachments (#130, #271)
+
+- `AttachmentUploads`: chunks 1 MiB via `sendUploadFrame` (not the terminal queue); > 512 MiB -> `.failed(.tooLarge)` without a request. Read error -> `.unreadable` (+ `attachment.cancel`), `ProtocolError` -> `.tooLarge`/`.refused`, transport/cancel -> `.connectionLost` (no cancel; daemon drops a cut upload). `cancel`/`begin` run unstructured. File I/O off main actor, one `FileHandle` per upload closed on every exit.
+- `AttachmentPreviews`: LRU 64 entries / 64 MiB, keyed (agent, id); `.missing`/`.tooLarge` cached, `.unavailable` not; `noteStored` drops that agent's `.missing`.
+- Image sizes: `start(_:imageSize:)` measures an image at every preset on first run (`images`, off main), sends the preset's bytes; `resize(token,to:)` re-runs from the source (false once forgotten). `runs[token]` generation: a replaced/cancelled run writes nothing but still `leaveIfIdle()` (else the topic leaks). Default = `ImageSizePolicy.effective` (project `attachments.imageSize` over the client's). `Item.imageSize`/`sourceID` persist with the draft; `beginResize`/`endResize` (stale answer ignored, nil restores). `DaemonStore.deriveAttachment` holds the session topic per call.
+
+## Hosts: connecting
+
+- Routes race (`RouteRace`, #428): next route starts `routeStagger` (300 ms, injected clock) after the previous or at once on a failure; first key-checked route says hello (final), every other attempt cancelled/closed with no hello. Tests about per-route outcomes pass a long stagger (deterministic order).
+- `HostsLifecycle` (mobile): background stops every host but `.blocked` ones; foreground starts those (new hello snapshot; a blocked host is never asked again). Path (first = baseline, ignored in background): an interface gone -> `reconnect` every remote; back after `.unsatisfied` -> only those not connected. Never a `.blocked` or `.awaitingPairing` host. An added interface changes nothing.
+- `RouteKind`/`RouteProbe` (#433): advisory pre-pair reachability = TCP connect only (nothing sent), timeout on an injected clock; never gates a connect.

@@ -2,7 +2,7 @@
 
 Fixtures: agent tests use `FakeClaude` (`Tests/PercolatorCoreTests/Support`), no tokens; sign-in tests: `LoginFixture`. Refresh recordings with `scripts/record-claude-fixture.sh`; never hand-edit fixtures. Codex: `Providers/Codex/AGENTS.md`.
 
-Read `docs/internals/agents.md` before changing environment capture/retries, woken (task-notification) turns, task `isBackground`, the Claude project-files trust flag, the transcript fork cut, windows/loads, `ProjectCommandsProber`, usage probes.
+Read `docs/internals/agents.md` before changing environment capture/retries, woken (task-notification) turns, task `isBackground`, the Claude project-files trust flag, the transcript fork cut, windows/loads, `ProjectCommandsProber`, catalog/usage probes, idle compaction.
 
 ## Provider boundary
 - Only `Agents/Providers/<id>/` knows its agent's format; everything else goes through `AgentProvider`/`ProviderConnection`. Enforced by `ProviderBoundaryTests`. `AgentProviders.default` = registry (Claude, Codex). `accountsProvider` (Claude) owns the account registry; accounts of another provider (`Account.provider`) go to that provider (identity reader, prober, sign-in), never Claude.
@@ -28,7 +28,7 @@ Read `docs/internals/agents.md` before changing environment capture/retries, wok
 - Compaction (#232): main-thread `system`/`compact_boundary` -> info notice (`TokenCountText` counts when pre+post present; post = context usage); subagent's -> nothing. Summary prompt dropped: transcript `isCompactSummary` (fork `isRealPrompt` agrees), stream `isSynthetic` user line right after the boundary.
 
 ## Idle compaction (#449)
-- `IdleCompactor`: a turn on the 1 h cache (`ProviderOutput.cacheTTL`) ending at >= 200k context fires `SessionManager.idleCompact` at 90% TTL (re-armed at startup); unless `IdleCompactionRules` skip, `startTurn(kind: .idleCompaction)` sends `idleCompactionPrompt` (Claude `/compact`).
+- `IdleCompactor` compacts an idle conversation before its prompt cache expires (`IdleCompactionRules` decide skips); trigger and timing in `docs/internals/agents.md`.
 - Housekeeping turn (`.housekeeping` bracket, `silentTurns`): no turn state/rows/exit/notification; settles succeeded; outcome only logged. `TurnLog` idle line has no `result`; rebuild swaps in its notice.
 - Arm/skip/outcome logs: default level, never `info` (unpersisted, #757).
 
@@ -36,7 +36,7 @@ Read `docs/internals/agents.md` before changing environment capture/retries, wok
 - `AgentSettings.resolved` per field: agent pick > config `agent.*` > provider host default (#668, no dangerous mode) > CLI default; a field the provider refuses drops alone; all sites use it.
 - Live apply via `ControlChannel` (10 s); failed change retires claude once idle; live Bypass switch without `--allow-dangerously-skip-permissions` always refused (`bypass_disabled`).
 - `HostCacheStore` (`<home>/claude-cache.json`, `version` 1): per-account usage/plan, per-provider catalog + slash commands; unknown non-System ids dropped. `usageAccount`: session's non-System pin, else the provider's System id (`Account.systemID(for:)`: `default`, `default:codex`); never one provider's default under another's. Maps keyed by provider id (<=16; wrong-typed entry drops itself only). Catalog: default account's probe, stored account's only while none, any launch replaces. No downgrade (`schemaVersion` not bumped): older daemon quarantines the cache, loses conversation ids.
-- `CatalogProber` (one per provider; Claude `.everyAccount`, Codex `.everyAccountWhileAvailable`) probes only accounts it owns. Claude: token-free `claude -p`, `initialize` then `get_usage {skip_behaviors:true}` (`rate_limits.five_hour|seven_day` + `model_scoped[]`; `modelWeekly` nil = unknown, list <=16 replaces stored; null/error = no usage), then `get_settings` (#668 CLI default). Endpoint 429s readily, Claude caches that ~1 h: no retries. Startup pass (default, then <=16 stored accounts not `needsReauth`), once per sign-in, then `usageRefreshInterval` loop (`DaemonProbers`, #295; on the injected `clock`) `usageOnly: true`, which never records the catalog. DEBUG `PERCOLATOR_CATALOG_PROBE=0` (set by `TestDaemon`) disables.
+- `CatalogProber` (one per provider; Claude `.everyAccount`, Codex `.everyAccountWhileAvailable`) probes only accounts it owns. Claude's usage endpoint 429s readily (cached ~1 h): never add retries. DEBUG `PERCOLATOR_CATALOG_PROBE=0` (set by `TestDaemon`) disables.
 - Project `slashCommands` `[ProviderID: [String]]` = latest launch's `initialize commands` + init `slash_commands`, else probed. Descriptions/hints (#269) are host-level, memory only (`StateStore.slashCommandDetails`, incoming wins, <=`SlashCommandList.maxCount`). Codex has none.
 
 ## Limits, tasks, queue, clear

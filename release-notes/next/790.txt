@@ -1,0 +1,1 @@
+INTERNAL: Trimmed agent docs to restore over 10% budget headroom (how-it-works moved to docs/internals), the size guard now warns past 90%, and agent-doc edits only run the guards lane. (#790)

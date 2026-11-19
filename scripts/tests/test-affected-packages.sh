@@ -86,6 +86,10 @@ expect "a nested script-test helper -> every script test" "$g scripts/tests/test
 expect "a deleted script test is not a lane" "$g" scripts/tests/test-gone.sh
 expect "a yml inside a package -> that package only" "PercolatorCore $g" packages/PercolatorCore/Tests/Fixtures/config.yml
 expect "scripts docs -> guards only" "$g" scripts/AGENTS.md
+expect "area agent docs (excluded from every target) -> guards only (#790)" "$g" \
+  packages/PercolatorCore/Sources/PercolatorCore/Agents/AGENTS.md packages/PercolatorClient/AGENTS.md \
+  packages/PercolatorUI/CLAUDE.md packages/PercolatorProtocol/AGENTS.md apps/mac/AGENTS.md apps/mac/UITests/CLAUDE.md \
+  apps/ios/AGENTS.md helpers/browser-host/AGENTS.md
 expect "docs only -> guards (AGENTS.md size, layering...)" "$g" AGENTS.md docs/internals/xcslot.md
 expect "release notes / commands -> guards" "$g" release-notes/next/1.txt .claude/commands/ptr/issue.md
 expect "several areas merge, each lane once, in order" \

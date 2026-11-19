@@ -35,6 +35,15 @@ Trust (#518, ADR 0007): `claude -p` has no folder-trust dialog, so a workspace's
 
 `ProjectCommandsProber` (in `DaemonProbers`, off with the catalog-probe switch) fills `Project.slashCommands` for a project no agent has launched in, so its first session's composer lists project commands. Each project without a list for the provider is considered once per daemon run (startup pass over `StateStore.projects`, then each `project.upserted`; the hub subscription is taken first and retaken with another pass if a slow-consumer cut ends it), probed one at a time: `initialize` only (no `get_usage`: 429s; no `get_settings`), run in the project folder with the launch's `--settings` and `--setting-sources` (`AgentProvider.projectProbeConfiguration`; nil = provider lists no commands, e.g. Codex), under the account a new session there gets (`SessionManager.accountForNewSession`; one that can't be used skips the probe), project config (`ProjectConfigs`). It lists `initialize` commands only (no init line without a turn), so a launch's list may be wider; the launch replaces it. A non-empty answer is stored only while the project still has no list (checked inside `updateProject`), so a launch's list wins; details merge host-wide like a launch's. Failure, empty answer, missing binary or a removed project record nothing and are not retried until restart. `shutdown` cancels the probe in flight (process ended).
 
+## Claude catalog probe (#295, #668)
+
+- Token-free `claude -p`: `initialize`, then `get_usage {skip_behaviors:true}` (`rate_limits.five_hour|seven_day` + `model_scoped[]`; `modelWeekly` nil = unknown, list <=16 replaces stored; null/error = no usage), then `get_settings` (CLI default). Endpoint 429s readily, Claude caches that ~1 h: no retries.
+- Schedule: startup pass (default, then <=16 stored accounts not `needsReauth`), once per sign-in, then `usageRefreshInterval` loop (`DaemonProbers`, on the injected `clock`) with `usageOnly: true`, which never records the catalog.
+
+## Idle compaction (#449)
+
+- `IdleCompactor`: a turn on the 1 h cache (`ProviderOutput.cacheTTL`) ending at >= 200k context fires `SessionManager.idleCompact` at 90% TTL (re-armed at startup); unless `IdleCompactionRules` skip, `startTurn(kind: .idleCompaction)` sends `idleCompactionPrompt` (Claude `/compact`).
+
 ## On-demand usage refresh (#826)
 
 - Trigger: `usage.refresh{accountID}` (a usage popover opened) -> `AccountService.refreshUsage` resolves the key's provider (`default` = accounts provider, `default:<p>` = registered p, else the stored account's; unknown = nothing) -> `DaemonProbers.refreshUsage` -> that prober's `requestUsageRefresh` (spawned, so `shutdown` kills it) with the provider's default account for a System key.

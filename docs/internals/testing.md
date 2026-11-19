@@ -1,0 +1,25 @@
+# Testing internals
+
+Read before writing a suite with waits, timeouts, child processes or clocks. Invariants: root `AGENTS.md` Rules.
+
+## Time limits (#371, `SuiteTimeLimitGuardTests`)
+
+- Every `@Suite` (and top-level `@Test`; a type holding `@Test`s needs `@Suite`) carries `.timeLimit(...)`, default `.minutes(1)`. Shortest applying limit wins, so a suite's limit >= every limit inside it. Env-gated real-device/benchmark suites `.minutes(5)`+.
+- Past the limit the task is cancelled; the run ends only once awaited work observes cancellation. Backstop: xcslot exit 124.
+- Not cancellable (still hang):
+  - `await` on an unstructured `Task`'s `.value`: use `untilCancelled`.
+  - a continuation without a cancellation handler.
+  - a loop around `try? await sleep`: use `waitFor`.
+  - synchronous blocking: locks, semaphores, `waitUntilExit`, blocking `waitpid` (Core tests use `TestProcess.run`/`reapChild`).
+- `CancellableWaitGuardTests` (#461, #480, #496) scans for the loop, process-wait and `wait…`-helper-continuation shapes. Uncancellable fake for tests of that path: Client `pauseIgnoringCancellation`.
+- No blocking file/process work on the cooperative pool (`BlockingIOGuardTests`).
+
+## Clocks
+
+- Production code with sleeps/timeouts/graces takes `any Clock<Duration>` (default `ContinuousClock()`); tests inject `ManualClock`.
+- One `ManualClock` copy per test `Support`; all identical (`ManualClockSyncTests`): edit all copies together.
+- Pattern: `await clock.waitForSleepers(n)`, assert `sleeperCount`, `advance(by:)`. Pair every wait with an advance, else the test fails at `.timeLimit`. Never real sleeps for logic. Model: `SimulatorWarmGraceTests`.
+
+## Wall clock (#774, `WallClockWaitGuardTests`)
+
+- Poll = `waitFor`; negative ("stays false") = `staysFalse(for:)`; any elapsed-time bound >= `TestTiming.prompt` (`TestTiming.swift`).

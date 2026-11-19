@@ -75,6 +75,8 @@ while IFS= read -r path; do
   lane_guards=1
   case "$path" in
     # (`*` in a case pattern crosses `/`: package dirs come before the top-level packages/*.yml row.)
+    # Agent docs are excluded from every target (root AGENTS.md doc rules): only the guards read them (#790).
+    */AGENTS.md|*/CLAUDE.md) ;;
     # Wire changes (#753): what imports Protocol is tested (Core, Client), what only compiles against it is built (UI and
     # the apps; the Mac app by verify's build.sh). Manifest, lint configs: everything.
     packages/PercolatorProtocol/Sources/*|packages/PercolatorProtocol/Tests/*)

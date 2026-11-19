@@ -79,6 +79,48 @@ import Testing
         )
     }
 
+    /// Docs within `headroomFraction` of a limit: not a failure, but the next change there will have to cut (#790).
+    static let headroomFraction = 0.9
+
+    /// One line per root, file or chain above `headroomFraction` of its limit.
+    static func headroomWarnings(_ docs: [(path: String, bytes: Int)]) -> [String] {
+        func near(_ bytes: Int, _ limit: Int) -> Bool { Double(bytes) > Double(limit) * headroomFraction }
+        func line(_ kind: String, _ doc: (path: String, bytes: Int), _ limit: Int) -> String {
+            "\(kind) \(doc.path) \(doc.bytes) of \(limit) bytes: move how-it-works to docs/internals before adding"
+        }
+        var warnings: [String] = []
+        if let root = docs.first(where: { $0.path == "AGENTS.md" }), near(root.bytes, maxRootBytes) {
+            warnings.append(line("root", root, maxRootBytes))
+        }
+        warnings += docs.filter { $0.path != "AGENTS.md" && near($0.bytes, maxFileBytes) }
+            .map { line("file", $0, maxFileBytes) }
+        warnings += loadedChains(docs).filter { near($0.bytes, maxChainBytes) }.map { line("chain", $0, maxChainBytes) }
+        return warnings
+    }
+
+    @Test func warnsWhenADocNearsItsBudget() {
+        for warning in Self.headroomWarnings(Self.agentsDocs(under: Self.repoRoot)) {
+            Issue.record(Comment(rawValue: warning), severity: .warning)
+        }
+    }
+
+    @Test func headroomWarningsNameRootFilesAndChainsPastNinetyPercent() {
+        let root = Int(Double(Self.maxRootBytes) * Self.headroomFraction)
+        let file = Int(Double(Self.maxFileBytes) * Self.headroomFraction)
+        let docs: [(path: String, bytes: Int)] = [
+            ("AGENTS.md", root + 1), ("a/AGENTS.md", file + 1), ("b/AGENTS.md", 10),
+            ("c/AGENTS.md", Self.maxChainBytes - root - 10),
+        ]
+        let warnings = Self.headroomWarnings(docs)
+        // root; a/ as file and chain (root + file past 90% of the chain limit); c/ as file and chain.
+        #expect(warnings.count == 5)
+        #expect(warnings.contains { $0.hasPrefix("root AGENTS.md") })
+        #expect(warnings.contains { $0.hasPrefix("file a/AGENTS.md") })
+        #expect(warnings.contains { $0.hasPrefix("chain c/AGENTS.md") })
+        #expect(!warnings.contains { $0.contains("b/AGENTS.md") })
+        #expect(Self.headroomWarnings([("AGENTS.md", root), ("a/AGENTS.md", file - root)]).isEmpty)
+    }
+
     @Test func chainsSumTheFileAndItsAncestorsOnly() {
         let docs: [(path: String, bytes: Int)] = [
             ("AGENTS.md", 10), ("a/AGENTS.md", 5), ("a/b/AGENTS.md", 3), ("ab/AGENTS.md", 7), ("c/d/AGENTS.md", 2),

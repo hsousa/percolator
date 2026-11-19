@@ -7,6 +7,28 @@ How parts of `apps/mac` work, per feature. Read on demand; rules for every chang
 - Which window: pure `BrowserApprovalPresentation.choose` over `host.store.pendingBrowserApprovals`: oldest request of the session the ACTIVE window views, only with no pairing/trust/Add Host sheet and no `hasOtherPresentation`; a request already presented (`SceneModel.browserApprovalID`) stays until resolved. `RootView.sheetBinding` shows it last (`WindowSheetItem.browserApproval`); models cached per request (`SceneModel.approvalModel(for:make:)`). Re-arms on return from behind another sheet; daemon's 30 s timeout keeps running. Other windows/hosts rely on the notification.
 - Settings > Browser sites (`BrowserSitesPane`, `settings-pane-browser-sites`, `SettingsTab.browserSites`; `browser-sites-pane|loading|project-picker|empty|error|retry|no-projects|footer|unsaved-notice`) over `BrowserSitesPaneModel`: project = `Project.path` (pick kept per host in `AppModel.browserSitesProject`); `browser-sites-unsaved-notice` while list `persisted == false`; row `browser-site-<site>` (`-decision`, `-revoke`, `-clear` behind confirm `browser-site-clear-confirm`, hidden for IPv6 literals, disabled while any clear runs; `-cleared`/`-clear-error`); Revoke/Clear disabled by `hostPaneReadOnly`; reload on project, `linkGeneration`, pending-list change. Wording: clear = "cookies and storage" for the site in the shared profile for every project, never "all site data".
 
+## Site approval notification (#321)
+- `.browserApproval` -> `NotificationContent.site` (title `Allow <site>?`, body `<session> · <project>`, no actions); identifier `<host>|<session>|site` (one per session, newer replaces; in `readIdentifiers`). Retracted via `removeDelivered(identifiers:)` (`sitesChanged`, fed from `store.pendingBrowserApprovals`) once no pending approval; `deliveredSites` = mirror showed one since the post (a banner the mirror never showed stays).
+
+## Browser tab (#320, #398)
+- Ids: `browser-back|forward|reload|url-field|host-chip|servers-button|open-external|menu`, menu `browser-menu-copy|open|reload|appearance(-system|-light|-dark)|inspector|clear|close`.
+- Dev servers: popover (lease only while open) + `browser-empty` (`BrowserDaemonEmptyState`, only while tab URL is empty/`about:blank`; leases `host.portsSessions` while on screen; pick = `navigateBrowser`, remote = that host's port, no tunnel).
+- Appearance = `BrowserAppearanceChoice` -> `store.setBrowserAppearance` (checked from `tab.appearance`; nil = System).
+- Clear = `BrowserSiteClear`: site = `PublicSuffix.site(forURL:)`, disabled for no site, IPv6, reconnecting host, running clear; confirm names site + "cookies and storage" + every project; inline `browser-clear-cleared|error|dismiss`; confirm `browser-clear-confirm|cancel`.
+- Favicon: `TabPresentation.favicon` -> `TabFavicon.image` (nil = globe).
+- Web Inspector (#417, ADR 0003): `BrowserInspectorSplitView`: page keeps its identity, `browser-inspector-divider` (drag + adjustable), `browser-inspector-surface` = `BrowserSurfaceView` over the tab's `.inspector` `BrowserTabModel` (own lease, focus -> `.browser(tab)`). Split rules/fraction: PercolatorUI `BrowserInspectorSplit(s)` in `HostScope.browserInspectorSplits` (memory only).
+
+## Preview tab (#476)
+- `PreviewActions`: Open in Default App = This Mac, `DefaultAppPolicy` allow-list only (below), Save… = `fullBytes()` into an `NSSavePanel` sheet on the clicked window (remote), Reveal in Files Tab = `ClientSceneState` `revealing` + one-shot `SceneModel.filesReveals` the open Files tab consumes.
+- Ids `preview-surface|toolbar|name|path|source-toggle|copy-path|reveal-files|open-default|save|markdown|source-text|text|pdf|image|zoom-in|zoom-out|zoom-fit|deleted-banner|not-live|loading|retry`, `preview-placeholder-<reason>`.
+
+## Unavailable provider (#457)
+- Banner ids `provider-unavailable-check-again|open-settings|switch(-confirm)|result|note|searched`; Switch per `ProviderSwitchOffer` (Client), New Session… only without a switch.
+- Open Settings / pickers' "Set up X…" = `AppModel.openAgentsSettings` -> Settings > Agents (`SettingsTab.agents`, `agents-pane`, `agents-check-again`, `agents-status|searched|binary-path|manage-accounts-<provider>`; path via `host.setSetting` `<provider>.binaryPath`, `AgentsPaneModel`).
+
+## Image size setting (#271)
+- `ImageSizeSetting` (`attachmentImageSize`, General pane `settings-image-size`) = this Mac's default; project row `settings-attachments-image-size` (scope `settings-scope-attachments-imageSize`) overrides. `ComposerDraftHost.hooks` resolves it per new attachment, wires `derive` to the host store. Simulator Attach sends `Hooks.imageSize(agent)`, hands `StoredAttachment(info, source, size)` to the draft (`SceneModel.pendingStored` keeps it whole).
+
 ## Remote Web Inspector (#418)
 - `BrowserRemoteTabView` = toolbar over `BrowserInspectorSplitView` of two `BrowserRemoteMediaView`s: the page (`BrowserTabKey` `.page`) and, while `tab.inspector` is set, the inspector (`.inspector` key: own media lease, decoder, budget). Only the page view counts in `SceneModel.mediaTabAppeared` (`holdsShownBrowserPage`). The inspector restarts after `tabGone` only while `tab.inspector` is set; its overlay names the inspector (`BrowserRemoteOverlayContent.of(surface:)`). Its pane size goes to `BrowserMediaSession.setSurfaceSize` (host lays the surface out at it); the page's never (remote viewers don't resize the page). Input view id `browser-remote-inspector-surface` (page `browser-remote-surface`).
 

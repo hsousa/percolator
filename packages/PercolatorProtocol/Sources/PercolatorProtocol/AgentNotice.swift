@@ -29,16 +29,20 @@ public struct AgentNotice: Codable, Hashable, Sendable {
     public var text: String
     /// When the provider wrote the line, if it says.
     public var sentAt: Date?
+    /// The tool call this notice is about (108, #812: Claude's auto mode denying it); clients show it on that tool's row,
+    /// or as a notice row when no tool matches. Nil = about no tool, or an older daemon; malformed or empty decodes nil.
+    public var toolUseID: String?
 
-    public init(id: String? = nil, level: AgentNoticeLevel, text: String, sentAt: Date? = nil) {
+    public init(id: String? = nil, level: AgentNoticeLevel, text: String, sentAt: Date? = nil, toolUseID: String? = nil) {
         self.id = id
         self.level = level
         self.text = text
         self.sentAt = sentAt
+        self.toolUseID = toolUseID
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, level, text, sentAt
+        case id, level, text, sentAt, toolUseID
     }
 
     public init(from decoder: any Decoder) throws {
@@ -47,5 +51,6 @@ public struct AgentNotice: Codable, Hashable, Sendable {
         level = try container.decode(AgentNoticeLevel.self, forKey: .level)
         text = try container.decode(String.self, forKey: .text)
         sentAt = try container.decodeIfPresent(Date.self, forKey: .sentAt)
+        toolUseID = (try? container.decodeIfPresent(String.self, forKey: .toolUseID)).flatMap { $0.isEmpty ? nil : $0 }
     }
 }

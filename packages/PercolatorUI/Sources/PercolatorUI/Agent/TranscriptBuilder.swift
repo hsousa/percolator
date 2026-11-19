@@ -30,10 +30,14 @@ public enum TranscriptBuilder {
                 top.append(offset)
             }
         }
+        var denials: [String: AgentNotice] = [:]
+        for case .notice(let notice) in items {
+            if let id = notice.toolUseID, toolIDs.contains(id) { denials[id] = notice }
+        }
         let context = Context(
             items: items, results: conversation.toolResults, activity: conversation.toolActivity, children: children,
             streamingOffset: streamingOffset(in: conversation, activity: activity), base: conversation.baseIndex,
-            limitTurn: limitTurn(top: top.reversed(), items: items, activity: activity, now: now)
+            limitTurn: limitTurn(top: top.reversed(), items: items, activity: activity, now: now), denials: denials
         )
         var visited = Set<String>()
         var rows = build(top, context, visited: &visited)
@@ -124,6 +128,9 @@ public enum TranscriptBuilder {
         let streamingOffset: Int?
         let base: Int
         let limitTurn: (offset: Int, limit: AgentLimit)?
+        /// The newest notice naming each tool call in the conversation (#812, `AgentNotice.toolUseID`): shown on that
+        /// call's row, never as a row of its own. A notice naming no call here stays a notice row.
+        let denials: [String: AgentNotice]
     }
 
     /// The turn result the usage limit labels: the latest turn's own error result (after the latest top-level prompt),
@@ -174,8 +181,12 @@ public enum TranscriptBuilder {
                         let result = context.results[use.id]
                         rows.append(.tool(ToolRow(
                             id: use.id, name: use.name, input: use.input, result: result, children: nested,
-                            activity: result == nil ? context.activity[use.id] : nil
+                            activity: result == nil ? context.activity[use.id] : nil, denial: context.denials[use.id]
                         )))
+                        // A subagent block has no body to say why: its reason follows it as a notice row.
+                        if ToolSummary.isSubagent(use.name), let denial = context.denials[use.id] {
+                            rows.append(.agentNotice(id: "\(use.id)#denial", denial))
+                        }
                     case .other(let name): rows.append(.notice(id: id, .string(String(localized: "Unsupported content: \(name)", bundle: #bundle))))
                     }
                 }
@@ -184,7 +195,9 @@ public enum TranscriptBuilder {
                 rows.append(.turn(id: "item-\(context.base + offset)", result, limit: limit))
             case .processExit(let exit): rows.append(.exit(id: "item-\(context.base + offset)", exit))
             case .unrecognized(let value): rows.append(.notice(id: "item-\(context.base + offset)", value))
-            case .notice(let notice): rows.append(.agentNotice(id: "item-\(context.base + offset)", notice))
+            case .notice(let notice):
+                if let id = notice.toolUseID, context.denials[id] != nil { continue }
+                rows.append(.agentNotice(id: "item-\(context.base + offset)", notice))
             }
         }
         return rows

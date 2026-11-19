@@ -47,13 +47,24 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     public let children: [TranscriptRow]
     /// What the agent last reported about the call while it runs (#586); nil once it has a result.
     public let activity: ToolActivity?
+    /// Why the agent didn't run the call (#812: Claude's auto mode denied it or gave no verdict), the newest notice naming it.
+    public let denial: AgentNotice?
 
-    public init(id: String, name: String, input: JSONValue, result: ToolResult?, children: [TranscriptRow], activity: ToolActivity? = nil) {
+    public init(
+        id: String, name: String, input: JSONValue, result: ToolResult?, children: [TranscriptRow], activity: ToolActivity? = nil,
+        denial: AgentNotice? = nil
+    ) {
         self.id = id
         self.name = name
         self.input = input
         self.result = result
         self.children = children
         self.activity = activity
+        self.denial = denial
     }
+
+    /// Still running: no result and not denied (a denied call never runs, whether or not its result came).
+    var isRunning: Bool { result == nil && denial == nil }
+    /// Ended badly: an error result or a denial.
+    var isFailed: Bool { result?.isError == true || denial != nil }
 }

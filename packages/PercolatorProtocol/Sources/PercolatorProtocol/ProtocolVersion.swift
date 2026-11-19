@@ -115,6 +115,7 @@
 /// 106: event `disk.lowSpace` (`DiskLowSpace`): the low-space monitor reclaimed or stays low, once per episode (#803)
 /// 107: `HostSettings.agentDefaults|cliDefaults|legacyAgentDefaults` (optional), `HostSettingKey`
 ///     `<provider>.model|effort|permissionMode`: host-wide agent defaults per provider (#668)
+/// 108: `AgentNotice.toolUseID` (optional): a notice about one tool call, e.g. Claude's auto mode denying it (#812)
 public enum ProtocolVersion {
-    public static let current = 107
+    public static let current = 108
 }

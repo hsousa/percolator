@@ -91,6 +91,10 @@ struct ToolBody: View {
     @Environment(\.transcriptFiles) private var files
 
     var body: some View {
+        if let denial = tool.denial {
+            Text(verbatim: denial.text).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
         if let diff = EditDiff.lines(for: tool) {
             InlineDiffView(lines: diff, language: Languages.canonical(ToolFile.fileExtension(of: tool)))
         } else if let result = tool.result {

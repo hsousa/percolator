@@ -26,7 +26,8 @@ struct ClaudeAdapter {
     ]
 
     /// Top-level types that carry nothing a conversation renders (`rate_limit_event` has its own branch in `decode`).
-    static let ignoredTypes: Set<String> = ["keep_alive"]
+    /// `command_lifecycle`: a scheduled command (a `/loop` wakeup) changing state; its prompt arrives as its own line.
+    static let ignoredTypes: Set<String> = ["keep_alive", "command_lifecycle"]
 
     /// Longest elapsed time a `tool_progress` line may report (about 31 years); a larger one is clamped to it.
     static let maxElapsedSeconds = 1_000_000_000
@@ -178,6 +179,7 @@ struct ClaudeAdapter {
             if subtype == "informational", let notice = Self.informationalNotice(json, sentAt: sentAt()) { return [.event(.notice(notice))] }
             if subtype == "compact_boundary" { return compactBoundary(json, parent: parent, sentAt: sentAt()) }
             if subtype == "permission_check_status" { return Self.permissionCheck(json).map { [.event(.toolActivity($0))] } ?? [] }
+            if subtype == "permission_denied" { return [.event(.notice(Self.permissionDenial(json)))] }
             return Self.ignoredSystemSubtypes.contains(subtype) ? [] : [.event(.unrecognized(Self.capped(json)))]
         case "stream_event":
             return streamEvent(json["event"] ?? .null, parent: parent).map { .event($0) }
@@ -663,6 +665,31 @@ struct ClaudeAdapter {
             id: json["uuid"]?.stringValue, level: AgentNoticeLevel(provider: json["level"]?.stringValue),
             text: ProviderText.capped(content), sentAt: sentAt
         )
+    }
+
+    /// A `system`/`permission_denied` line (#812, auto mode): a warning on the denied call's row (`tool_use_id`), every
+    /// field optional. Heading by `decision_reason_type`: `classifier` with no verdict (`decision_reason` exactly
+    /// "Classifier unavailable", or a message saying "gave no verdict") → couldn't evaluate, other `classifier` → blocked,
+    /// anything else → denied, named by `tool_name` when present; then `message` (else `decision_reason`), capped.
+    static func permissionDenial(_ json: JSONValue) -> AgentNotice {
+        func nonBlank(_ key: String) -> String? {
+            json[key]?.stringValue.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+        }
+        let message = nonBlank("message")
+        let reason = nonBlank("decision_reason")
+        let toolUseID = nonBlank("tool_use_id")
+        let outcome: String
+        if json["decision_reason_type"]?.stringValue == "classifier" {
+            let noVerdict = reason?.caseInsensitiveCompare("Classifier unavailable") == .orderedSame
+                || message?.localizedCaseInsensitiveContains("gave no verdict") == true
+            outcome = noVerdict ? "auto mode couldn't evaluate it" : "auto mode blocked it"
+        } else {
+            outcome = "permission denied"
+        }
+        // Named even with a call id: a call the client can't find leaves the notice as its own row.
+        var text = nonBlank("tool_name").map { "\($0) not run: \(outcome)" } ?? "Not run: \(outcome)"
+        if let detail = message ?? reason { text += "\n" + ProviderText.capped(detail) }
+        return AgentNotice(id: json["uuid"]?.stringValue, level: .warning, text: text, toolUseID: toolUseID)
     }
 
     /// Tool result content is a string or a list of blocks; only text is kept.

@@ -428,6 +428,7 @@ import Testing
         105: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         106: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         107: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        108: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -493,6 +494,7 @@ import Testing
         105: ["mac", "ios", "cli", "test", "tool"],
         106: ["mac", "ios", "cli", "test", "tool"],
         107: ["mac", "ios", "cli", "test", "tool"],
+        108: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -555,6 +557,7 @@ import Testing
         105: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         106: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         107: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        108: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -982,6 +985,7 @@ import Testing
         105: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         106: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         107: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        108: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1115,5 +1119,6 @@ extension WireSurfaceTests {
         105: [64, 96, 96],
         106: [64, 96, 96],
         107: [64, 96, 96],
+        108: [64, 96, 96],
     ]
 }

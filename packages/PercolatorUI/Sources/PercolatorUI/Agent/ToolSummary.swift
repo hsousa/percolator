@@ -24,15 +24,17 @@ public struct ToolSummary: Equatable, Sendable {
     public init(_ tool: ToolRow) {
         let input = tool.input
         let result = tool.result
-        status = result.map { $0.isError ? .failure : .success } ?? .running
+        // A denied call (#812) never ran: it says so and opens, so the reason shows.
+        let notRun = tool.denial == nil ? nil : String(localized: "not run", bundle: #bundle)
+        status = notRun != nil ? .failure : result.map { $0.isError ? .failure : .success } ?? .running
         var symbol = "wrench.and.screwdriver"
         var title = tool.name
         var trailing: String?
         var expands = false
         if let percolator = Self.percolatorSummary(tool) {
-            (self.symbol, self.title, expandsByDefault) = percolator
+            (self.symbol, self.title, expandsByDefault) = (percolator.0, percolator.1, notRun != nil || percolator.2)
             self.lead = nil
-            self.trailing = result?.isError == true ? String(localized: "failed", bundle: #bundle) : nil
+            self.trailing = notRun ?? (result?.isError == true ? String(localized: "failed", bundle: #bundle) : nil)
             return
         }
         switch tool.name {
@@ -142,8 +144,7 @@ public struct ToolSummary: Equatable, Sendable {
         self.symbol = symbol
         self.title = title
         self.lead = Self.lead(of: tool.name, title: title)
-        self.trailing = trailing
-        expandsByDefault = expands
+        (self.trailing, expandsByDefault) = (notRun ?? trailing, notRun != nil || expands)
     }
 
     /// The verb a tool's title starts with, if its title has one.
@@ -162,6 +163,7 @@ public struct ToolSummary: Equatable, Sendable {
     /// `expandsByDefault` alone, without the rest of the summary: a tool row's fold default (`ToolLayout`), so a large
     /// edit is ruled out by counting lines, never by diffing it (#456).
     static func opensExpanded(_ tool: ToolRow) -> Bool {
+        if tool.denial != nil { return true }
         if let name = percolatorTool(tool) {
             if browserTools.contains(name) { return name == "browser_screenshot" && tool.result?.images?.isEmpty == false }
             if workspaceTools.contains(name) { return false }

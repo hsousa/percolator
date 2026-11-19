@@ -7,7 +7,13 @@ enum SubagentSummary {
         let name = tool.input["subagent_type"]?.stringValue ?? tool.input["description"]?.stringValue
         let count = tool.children.filter { if case .tool = $0 { true } else { false } }.count
         let tools = count == 1 ? String(localized: "1 tool", bundle: #bundle) : String(localized: "\(count) tools", bundle: #bundle)
-        let state = tool.result == nil ? String(localized: "running", bundle: #bundle) : String(localized: "done", bundle: #bundle)
+        let state = if tool.denial != nil {
+            String(localized: "not run", bundle: #bundle)
+        } else if tool.result == nil {
+            String(localized: "running", bundle: #bundle)
+        } else {
+            String(localized: "done", bundle: #bundle)
+        }
         return ([name].compactMap(\.self) + [tools, state]).joined(separator: " · ")
     }
 }
@@ -40,13 +46,13 @@ struct SubagentBlock: View {
                     Text(verbatim: SubagentSummary.text(for: tool)).font(.callout).monospacedDigit().foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: Spacing.m)
-                    if tool.result == nil {
+                    if tool.isRunning {
                         if let label = ToolActivityText.label(tool.activity) {
                             Text(verbatim: label).font(TranscriptType.metadata).monospacedDigit().foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                         ProgressView().controlSize(.small)
-                    } else if tool.result?.isError == true {
+                    } else if tool.isFailed {
                         Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.statusError)
                             .accessibilityLabel(Text("failed", bundle: .module))
                     }

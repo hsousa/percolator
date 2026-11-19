@@ -232,13 +232,13 @@ enum ToolLayout {
             let name = String(localized: "Subagent", bundle: .module)
             let summary = SubagentSummary.text(for: tool)
             var spoken = name + " " + summary
-            if tool.result == nil {
+            if tool.isRunning {
                 trailing.spinner()
                 if let label = ToolActivityText.label(tool.activity) {
                     trailing.text(label, size: meta, role: .secondary, spacing: Double(Spacing.s))
                     spoken += ", " + label
                 }
-            } else if tool.result?.isError == true {
+            } else if tool.isFailed {
                 trailing.symbol("exclamationmark.triangle.fill", size: caption, tint: .error, spacing: 0)
                 spoken += ", " + String(localized: "failed", bundle: .module)
             }
@@ -350,8 +350,8 @@ enum ToolLayout {
 
     // MARK: Body
 
-    /// What a call shows expanded (`ToolBody`): its Edit/Write diff, else its result (pictures, output, "Output
-    /// truncated"), else its raw input; `Spacing.s` apart.
+    /// What a call shows expanded (`ToolBody`): why it wasn't run (#812), then its Edit/Write diff, else its result
+    /// (pictures, output, "Output truncated"), else its raw input; `Spacing.s` apart.
     struct Body {
         let tool: ToolRow
         let context: TranscriptLayoutContext
@@ -362,6 +362,17 @@ enum ToolLayout {
             func next() {
                 if !first { y += Double(Spacing.s) }
                 first = false
+            }
+            if let denial = tool.denial {
+                next()
+                let font = TranscriptFonts.system(size: TranscriptType.size(.callout, bodySize: context.bodySize))
+                let text = TextLayout(TranscriptText.plain(denial.text, font: font, role: .secondary), x: 0, width: context.width,
+                                      lineSpacing: 0)
+                build.add(PieceLayout(texts: [.init(layout: text, origin: .zero, role: .body)], quoteBar: nil, height: text.height),
+                          at: CGPoint(x: 0, y: y))
+                build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: y, width: context.width, height: text.height),
+                                                      text: denial.text))
+                y += text.height
             }
             if let diff = EditDiff.lines(for: tool) {
                 next()

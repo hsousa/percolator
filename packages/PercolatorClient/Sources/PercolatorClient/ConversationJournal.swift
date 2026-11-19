@@ -46,6 +46,8 @@ struct ConversationJournal {
         case .assistantBlocks(let final): noteAssistant(final.messageID, in: conversation)
         case .toolResult(let result): pending.toolIDs.insert(result.toolUseID)
         case .toolActivity(let report): pending.toolIDs.insert(report.toolUseID)
+        // A notice naming a call (#812) shows on that call's row.
+        case .notice(let notice): if let id = notice.toolUseID { pending.toolIDs.insert(id) }
         case .turnCompleted, .processExited: pending.toolIDs.formUnion(activity)
         case .conversationCleared: noteReset()
         default: break

@@ -50,6 +50,13 @@ public final class IncrementalTranscript {
     /// Parent tool ids of top-level items whose tool call isn't in the conversation (yet).
     private var orphanParents = Set<String>()
     private var children: [String: [Int]] = [:]
+    /// The newest notice naming each known tool call (#812, `TranscriptBuilder.Context.denials`).
+    private var denials: [String: AgentNotice] = [:]
+    /// Offsets of notices naming a tool call not in the conversation (yet): notice rows until the call lands.
+    private var waitingDenials: [String: [Int]] = [:]
+    /// Top-level items registering made dirty besides the registered one: a call that took waiting denials, and those
+    /// notices (they lose their rows). Cleared by every `rebuild` and `dirtyTops`.
+    private var registerDirty = Set<Int>()
     /// Top-level item offsets, ascending, and where each one's rows start in `output` and how many there are.
     private var topOffsets: [Int] = []
     private var entryStart: [Int] = []
@@ -104,6 +111,8 @@ public final class IncrementalTranscript {
         itemOwner = []
         orphanParents = []
         children = [:]
+        denials = [:]
+        waitingDenials = [:]
         topOffsets = []
         base = conversation.baseIndex
         itemCount = conversation.items.count
@@ -113,6 +122,7 @@ public final class IncrementalTranscript {
             placed = false
             break
         }
+        registerDirty = []
         var rows = TranscriptRows()
         if placed {
             isFallback = false
@@ -220,6 +230,8 @@ public final class IncrementalTranscript {
             dirty.insert(itemOwner[offset])
         }
         itemCount = items.count
+        dirty.formUnion(registerDirty)
+        registerDirty = []
         for id in changes.toolIDs {
             if let owner = toolOwner[id] { dirty.insert(owner) }
         }
@@ -276,7 +288,15 @@ public final class IncrementalTranscript {
             if let parent = TranscriptBuilder.parentToolUseID(of: items[offset]) { orphanParents.insert(parent) }
         }
         itemOwner.append(owner)
-        return addTools(TranscriptBuilder.toolIDs(in: items[offset]), of: offset, owner: owner)
+        if case .notice(let notice) = items[offset], let id = notice.toolUseID {
+            // A known call's row is rebuilt from the journal, which names the call.
+            if toolOwner[id] != nil {
+                denials[id] = notice
+            } else {
+                waitingDenials[id, default: []].append(offset)
+            }
+        }
+        return addTools(TranscriptBuilder.toolIDs(in: items[offset]), of: offset, owner: owner, in: items)
     }
 
     /// An item edited in place (a streamed reply) may have gained tool calls; losing one can't be followed.
@@ -284,14 +304,21 @@ public final class IncrementalTranscript {
         let known = itemTools[offset] ?? []
         let current = TranscriptBuilder.toolIDs(in: items[offset])
         guard current.count >= known.count, Array(current.prefix(known.count)) == known else { return false }
-        return addTools(Array(current.dropFirst(known.count)), of: offset, owner: itemOwner[offset])
+        return addTools(Array(current.dropFirst(known.count)), of: offset, owner: itemOwner[offset], in: items)
     }
 
-    private func addTools(_ ids: [String], of offset: Int, owner: Int) -> Bool {
+    /// A new call takes the newest notice that was waiting for it; those notices lose their rows.
+    private func addTools(_ ids: [String], of offset: Int, owner: Int, in items: [ConversationItem]) -> Bool {
         for id in ids {
             guard toolOwner[id] == nil, !orphanParents.contains(id) else { return false }
             toolOwner[id] = owner
             itemTools[offset, default: []].append(id)
+            if let waiting = waitingDenials.removeValue(forKey: id), let last = waiting.last,
+               case .notice(let notice) = items[last] {
+                denials[id] = notice
+                registerDirty.formUnion(waiting.map { itemOwner[$0] })
+                registerDirty.insert(owner)
+            }
         }
         return true
     }
@@ -299,7 +326,8 @@ public final class IncrementalTranscript {
     private func context(for conversation: Conversation) -> TranscriptBuilder.Context {
         TranscriptBuilder.Context(
             items: conversation.items, results: conversation.toolResults, activity: conversation.toolActivity,
-            children: children, streamingOffset: streamingOffset, base: conversation.baseIndex, limitTurn: limitTurn
+            children: children, streamingOffset: streamingOffset, base: conversation.baseIndex, limitTurn: limitTurn,
+            denials: denials
         )
     }
 

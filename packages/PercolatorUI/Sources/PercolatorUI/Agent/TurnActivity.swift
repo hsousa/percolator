@@ -68,7 +68,7 @@ enum TurnActivityRules {
         }
         let turn = rows[(boundary.map { rows.index(after: $0) } ?? rows.startIndex)...]
         let running = turn.compactMap { row -> ToolRow? in
-            if case .tool(let tool) = row, tool.result == nil { tool } else { nil }
+            if case .tool(let tool) = row, tool.isRunning { tool } else { nil }
         }
         if running.contains(where: { $0.activity?.checkingPermission == true }) { return .checkingPermission }
         if let first = running.first {

@@ -279,8 +279,12 @@ import Testing
                     let error = Bool.random(using: &random)
                     driver.apply(Self.turn(error: error))
                     driver.activity = AgentActivity(limit: error && Bool.random(using: &random) ? AgentLimit(kind: .weekly) : nil)
-                case 82 ..< 85:
+                case 82:
                     driver.apply(.unrecognized(.string("odd")))
+                case 83 ..< 85:
+                    // A denial (#812) naming a known call, one still to come, or none.
+                    let target = Bool.random(using: &random) ? tools.randomElement(using: &random) : "t\(stepIndex + Int.random(in: 1 ..< 6, using: &random))"
+                    driver.apply(.notice(AgentNotice(level: .warning, text: "denied \(stepIndex)", toolUseID: target)))
                 case 85 ..< 88:
                     let items = Bool.random(using: &random) ? [QueuedPrompt(id: "q\(stepIndex)", text: "q", queuedAt: driver.now)] : []
                     driver.apply(.queueChanged(PromptQueue(items: items, paused: Bool.random(using: &random))))

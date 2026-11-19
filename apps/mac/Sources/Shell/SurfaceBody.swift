@@ -32,6 +32,9 @@ struct SurfaceBody: View {
                 "No Open Tabs", systemImage: "rectangle.dashed",
                 description: Text("Press ⌘D for the diff or ⌘T for a terminal.")
             )
+            // Fills its region (#819): sized to its content, the region's stack centered in the panel and left blank
+            // space above the tab strip.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .agent(let id)?:
             // No `.id`: one surface and transcript table for every agent this region shows (ADR 0016).
             AgentTab(

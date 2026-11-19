@@ -1,0 +1,1 @@
+FIXED mac: An empty bottom panel now shows its tab bar at the normal height when revealed. (#819)

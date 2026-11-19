@@ -15,6 +15,8 @@ public final class AgentSurfaceState {
     @ObservationIgnored let composer: ComposerModel
     /// The status bar's pick in flight and usage popover (#794).
     @ObservationIgnored let statusBar = StatusBarState()
+    /// Where the transcript was left: position, pin, expanded rows (#795).
+    @ObservationIgnored let transcript = TranscriptMemory()
 
     public convenience init() { self.init(composer: ComposerModel()) }
 

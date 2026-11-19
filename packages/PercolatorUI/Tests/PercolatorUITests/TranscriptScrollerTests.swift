@@ -194,4 +194,36 @@ import Testing
         scroller.follow()
         #expect(scroller.pin.isPinned)
     }
+    // MARK: Kept across agents (#795)
+
+    @Test func aPinnedOrEmptyTranscriptIsKeptPinned() {
+        #expect(TranscriptScroller.kept(nil) == .pinned, "pinned, or no visible row: nothing to come back to")
+    }
+
+    @Test func aReadTranscriptKeepsItsFirstVisibleRowAndOffset() {
+        let scroller = unpinned()
+        let anchor = scroller.anchor(visibleTop: 150, itemTops: stack([100, 100, 100]))
+        #expect(TranscriptScroller.kept(anchor) == .reading(id: "b", offsetFromTop: -50))
+    }
+
+    @Test func pinnedComesBackPinned() {
+        #expect(TranscriptScroller.resuming(.pinned, requested: false, has: { _ in true }) == nil)
+        #expect(TranscriptScroller.resuming(nil, requested: false, has: { _ in true }) == nil, "never shown: the bottom")
+    }
+
+    @Test func aReadRowStillLoadedComesBackAtItsOffset() {
+        let anchor = TranscriptScroller.resuming(.reading(id: "b", offsetFromTop: -50), requested: false, has: { $0 == "b" })
+        #expect(anchor?.id == "b" && anchor?.offsetFromTop == -50)
+        // Restored against the new tops: rows above it grew, it keeps its distance below the viewport top.
+        let offset = unpinned().offset(restoring: anchor, itemTops: [("b", 400)], contentHeight: 2000, viewportHeight: 300)
+        #expect(offset == 450)
+    }
+
+    @Test func aReadRowNoLongerLoadedComesBackAtTheBottom() {
+        #expect(TranscriptScroller.resuming(.reading(id: "b", offsetFromTop: 0), requested: false, has: { _ in false }) == nil)
+    }
+
+    @Test func aFollowOrJumpAskedWhileAwayComesBackAtTheBottom() {
+        #expect(TranscriptScroller.resuming(.reading(id: "b", offsetFromTop: 0), requested: true, has: { _ in true }) == nil)
+    }
 }

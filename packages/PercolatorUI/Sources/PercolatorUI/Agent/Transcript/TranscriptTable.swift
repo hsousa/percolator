@@ -17,6 +17,8 @@ struct TranscriptTable: NSViewRepresentable {
     let followRequest: Int
     /// Changes when the Jump to latest pill is pressed: follow again, scrolling there with an animation.
     let jumpRequest: Int
+    /// Where the agent's transcript was left (#795): kept when the table leaves the agent, restored when it shows it.
+    let memory: TranscriptMemory?
     /// Mirrors "not pinned" for the pill; written on the next run-loop turn, never during an update.
     @Binding var showsJumpToLatest: Bool
 
@@ -34,7 +36,7 @@ struct TranscriptTable: NSViewRepresentable {
         coordinator.update(TranscriptTableCoordinator.Input(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
-            openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse,
+            memory: memory, openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse,
             messageActionContext: context.environment.messageActionContext, providerInfo: context.environment.providerInfo,
             linkPreviewer: context.environment.linkPreviewer,
             transcriptAttachments: context.environment.transcriptAttachments,
@@ -59,7 +61,7 @@ struct TranscriptTable: NSViewRepresentable {
 /// The table's data source and delegate. Table row 0 is a fixed spacer (the transcript's top inset); item `i` is table
 /// row `i + 1`, and the last item is the `bottom` spacer.
 @MainActor
-final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, TranscriptMemoryHolder {
     struct Input {
         var rows: TranscriptRows
         var isTurnActive: Bool
@@ -69,6 +71,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var loadOlder: (@MainActor @Sendable () async -> Bool)?
         var followRequest: Int
         var jumpRequest: Int
+        var memory: TranscriptMemory?
         var openTask: ((String) -> Void)?
         var taskKeys: [String: String]
         var messageActionContext: MessageActionContext
@@ -134,6 +137,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private(set) var lastJumpRequest = 0
     private var lastTurnActive = false
     private var lastPromptID: String?
+    /// The shown agent's memory (#795): written when the table leaves the agent (`keepInMemory`).
+    private(set) var memory: TranscriptMemory?
     /// Set by Load earlier: the row that was first keeps the top once older rows land above it.
     private var loadEarlierAnchor: TranscriptScroller.Anchor?
     /// The load returned true: the next update is the last that may use `loadEarlierAnchor`.
@@ -142,7 +147,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var isAdjusting = false
     private(set) var isAnimatingScroll = false
     private var scrollAnimation: Timer?
-    private var publishedPinned = true
+    private(set) var publishedPinned = true
     private var lastWidth = 0.0
     private var lastViewportHeight = 0.0
     private var pendingHeightChanges = Set<String>()
@@ -225,6 +230,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     func dismantle() {
         Perf.client.emitEvent(Perf.Name.viewTeardown, "transcript")
+        keepInMemory()
         let center = NotificationCenter.default
         let names: [Notification.Name] = [
             NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification,
@@ -247,6 +253,14 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         // Another agent (ADR 0016): everything below runs as a new table's first update.
         let retargets = hasUpdated && input.transcriptLayouts?.agent != layoutSource?.agent
         if retargets { retarget() }
+        // The first update for this agent (a new table, or retargeted): where it was left, before its rows are applied.
+        var resumed: TranscriptScroller.Anchor?
+        if !hasUpdated {
+            resumed = resume(input)
+        } else if input.memory !== memory {
+            input.memory?.holder = self  // the same agent's new state object: this table keeps into it
+        }
+        memory = input.memory
         if !input.rows.isEmpty { switchWatch.mark(.transcriptFill) }
         // Before anything below queues a run-loop block: the switch ends ahead of them (#785).
         let endsSwitch = switchWatch.firstRows(!input.rows.isEmpty)
@@ -292,7 +306,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         rows = input.rows
 
         let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
-        let diff = applyRows(input.rows, leading: leading, replacing: retargets)
+        let diff = applyRows(input.rows, leading: leading, replacing: retargets, resuming: resumed)
         if loadEarlierFinished {
             // The page has landed (this update or the one that prepended it): the anchor waits for nothing else.
             loadEarlierFinished = false
@@ -308,10 +322,13 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     /// The table is shown another agent (ADR 0016, #793): it starts over as a new one would, in the update that calls
-    /// this. Pinned to the bottom; nothing of the previous agent is kept (row state, selection, hover, what its rows
-    /// drew) or still to come (`agentEpoch`: its landings, Load earlier, height animations). The agent's store keeps
-    /// its layouts. New per-agent state of the coordinator is cleared here.
+    /// this. The previous agent's position, pin, expanded rows and request baselines go to its memory first (`keepInMemory`,
+    /// #795); then nothing of it stays here (row state, selection, hover, what its rows drew) or is still to come
+    /// (`agentEpoch`: its landings, Load earlier, height animations), and the update resumes the new agent where it was
+    /// left (`resume`). The agent's store keeps its layouts. New per-agent state of the coordinator is kept in the
+    /// memory or cleared here.
     private func retarget() {
+        keepInMemory()
         agentEpoch += 1
         switchWatch = SessionSwitchWatch(probe: switchWatch.probe)
         switchWatch.mark(.transcriptMake)
@@ -333,15 +350,49 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         resetChrome()
     }
 
+    /// The table leaves the shown agent (another agent, the table goes away, or another table takes its memory): the
+    /// memory takes where it was left. Only while this table holds it: one made for the agent since (a moved tab, made
+    /// before this one is dismantled) has the memory from then on.
+    func keepInMemory() {
+        guard hasUpdated, let memory, memory.holder === self else { return }
+        memory.kept = TranscriptScroller.kept(currentAnchor())
+        memory.rows = rowState.snapshot()
+        memory.followRequest = lastFollowRequest
+        memory.jumpRequest = lastJumpRequest
+        memory.holder = nil
+    }
+
+    /// The table shows an agent (first update since a retarget or since it was made): its expanded rows before any is
+    /// laid out, and the anchor to restore (`TranscriptScroller.resuming`; nil: the bottom) for this update's commit, so
+    /// the first frame showing the agent shows where it was left. Another table still holding the memory keeps into it
+    /// first.
+    private func resume(_ input: Input) -> TranscriptScroller.Anchor? {
+        guard let memory = input.memory else { return nil }
+        if let holder = memory.holder, holder !== self { holder.keepInMemory() }
+        memory.holder = self
+        let ids = memory.rows.isEmpty ? nil : TranscriptRowState.ids(in: input.rows)
+        if let ids { rowState.restore(memory.rows, keeping: ids) }
+        let requested = input.followRequest != memory.followRequest || input.jumpRequest != memory.jumpRequest
+        let rows = input.rows
+        let showsLoadEarlier = input.showsLoadEarlier && input.loadOlder != nil
+        let anchor = TranscriptScroller.resuming(memory.kept, requested: requested) { id in
+            id == TranscriptItem.bottomID || (id == TranscriptItem.loadEarlierID && showsLoadEarlier)
+                || (ids?.contains(id) ?? rows.reversed().contains { $0.id == id })
+        }
+        if anchor != nil { scroller.release() }
+        return anchor
+    }
+
     /// Brings the items in line with `rows`: nothing for the rows applied last, their hint's rows when they follow them (#628), else every item compared.
     /// `replacing` (a retarget): every item replaced, whatever ids the rows share with the last ones.
-    private func applyRows(_ rows: TranscriptRows, leading: Int, replacing: Bool) -> TranscriptItemDiff {
+    /// `resuming`: the anchor the commit restores instead of the current one (the agent shown again where it was left).
+    private func applyRows(_ rows: TranscriptRows, leading: Int, replacing: Bool, resuming: TranscriptScroller.Anchor?) -> TranscriptItemDiff {
         defer { (appliedGeneration, appliedLeading) = (tableView == nil ? 0 : rows.generation, leading) }
         if replacing {
             // Another agent's rows: none is the row it shares an id with.
             let newItems = TranscriptItem.items(rows: rows, showsLoadEarlier: leading == 1)
             let diff = TranscriptItemDiff.fullReplace(items, newItems)
-            commit(diff, keepingRowViews: heightAnimationsRunning == 0) { store.replace(with: newItems) }
+            commit(diff, keepingRowViews: heightAnimationsRunning == 0, resuming: resuming) { store.replace(with: newItems) }
             return diff
         }
         let follows = rows.generation != 0 && leading == appliedLeading && tableView != nil
@@ -349,25 +400,28 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if follows, rows.changes?.previous == appliedGeneration,
            let patch = TranscriptItemDiff.following(items, rows: rows, leading: leading, indexOf: { indexByID[$0] }) {
             counters.itemsCompared += patch.compared
-            if !patch.diff.isEmpty { commit(patch.diff) { store.apply(patch) } }
+            if !patch.diff.isEmpty { commit(patch.diff, resuming: resuming) { store.apply(patch) } }
             return patch.diff
         }
         let newItems = TranscriptItem.items(rows: rows, showsLoadEarlier: leading == 1)
         let diff = TranscriptItemDiff.between(items, newItems)
         counters.itemsCompared += newItems.count
-        if !diff.isEmpty { commit(diff) { store.replace(with: newItems) } }
+        if !diff.isEmpty { commit(diff, resuming: resuming) { store.replace(with: newItems) } }
         return diff
     }
 
     /// Makes the change to the items (`change`) and updates the table, keeping the reading position.
     /// `keepingRowViews` (a retarget's full replace, #816): the shown row views take the new rows instead of a reload.
-    private func commit(_ diff: TranscriptItemDiff, keepingRowViews: Bool = false, change: () -> TranscriptItemStore.Previous) {
+    private func commit(
+        _ diff: TranscriptItemDiff, keepingRowViews: Bool = false, resuming: TranscriptScroller.Anchor? = nil,
+        change: () -> TranscriptItemStore.Previous
+    ) {
         guard let tableView else { return }
         let current = currentAnchor()
         isAdjusting = true
         let oldCount = items.count
         let previous = change()
-        let anchor = loadEarlierAnchorIfPrepending(diff) ?? current
+        let anchor = loadEarlierAnchorIfPrepending(diff) ?? resuming ?? current
         if diff.isFullReplace || !diff.removed.isEmpty {
             let ids = Set(indexByID.keys)
             pruneLayouts(keeping: ids)

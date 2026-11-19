@@ -63,6 +63,23 @@ public final class TranscriptRowState {
         entered.formIntersection(ids)
     }
 
+    /// What an agent's rows hold, kept while its table shows another agent (#795).
+    struct Snapshot: Equatable {
+        var flags: [String: Bool] = [:]
+        var entered: Set<String> = []
+        var isEmpty: Bool { flags.isEmpty && entered.isEmpty }
+    }
+
+    func snapshot() -> Snapshot { Snapshot(flags: flags, entered: entered) }
+
+    /// Holds `snapshot` instead of what it held, only for the rows in `ids` (as `prune`); `onChange` is not called: the
+    /// table lays the rows out with it.
+    func restore(_ snapshot: Snapshot, keeping ids: Set<String>) {
+        if flags != snapshot.flags { flags = snapshot.flags }  // observed: no invalidation for nothing
+        entered = snapshot.entered
+        prune(keeping: ids)
+    }
+
     /// Forgets every row (its host shows another agent, whose rows may share ids); `onChange` is not called.
     public func reset() {
         if !flags.isEmpty { flags.removeAll() }

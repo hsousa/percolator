@@ -250,4 +250,37 @@ import AppKit
         #expect(await hosted.settle() > before + 5)
     }
     #endif
+    // MARK: Kept across agents (#795)
+
+    @Test func aSnapshotRestoresFlagsAndEntrancesOfRowsStillThere() {
+        let state = TranscriptRowState()
+        state.setExpanded("a", true)
+        state.setExpanded("b" + TranscriptRowState.subagentSuffix, true)
+        state.setExpanded("gone", true)
+        state.markEntered("q")
+        state.markEntered("gone-q")
+        let snapshot = state.snapshot()
+
+        let other = TranscriptRowState()
+        var changes: [String] = []
+        other.onChange = { changes.append($0) }
+        other.setExpanded("x", true)
+        changes.removeAll()
+        other.restore(snapshot, keeping: ["a", "b", "q"])
+        #expect(other.isExpanded("a", default: false))
+        #expect(other.isExpanded("b" + TranscriptRowState.subagentSuffix, default: false), "a derived key lives with its row")
+        #expect(!other.isExpanded("gone", default: false), "a row no longer there keeps nothing")
+        #expect(!other.isExpanded("x", default: false), "what it held before is replaced")
+        #expect(other.hasEntered("q") && !other.hasEntered("gone-q"))
+        #expect(changes.isEmpty, "a restore is not a toggle: no height pass")
+    }
+
+    @Test func anEmptySnapshotRestoresNothing() {
+        let state = TranscriptRowState()
+        #expect(state.snapshot().isEmpty)
+        state.setExpanded("a", true)
+        #expect(!state.snapshot().isEmpty)
+        state.restore(TranscriptRowState.Snapshot(), keeping: ["a"])
+        #expect(!state.isExpanded("a", default: false))
+    }
 }

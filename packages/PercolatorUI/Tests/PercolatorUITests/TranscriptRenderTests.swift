@@ -281,7 +281,7 @@ import Testing
         var loadOlder: (@MainActor @Sendable () async -> Bool) = { false }
         var isLoadingOlder = false
         /// The agent's surface state, as its host hands it (ADR 0016).
-        let surface = AgentSurfaceState()
+        var surface = AgentSurfaceState()
         var isTurnActive = false
         var offersRetry = true
         /// Retry presses (the surface's retry closure).

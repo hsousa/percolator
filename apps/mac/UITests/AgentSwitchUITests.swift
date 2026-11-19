@@ -116,4 +116,44 @@ final class AgentSwitchUITests: PercolatorUITestCase {
         XCTAssertTrue(element("provider-unavailable-banner").waitForExistence(timeout: 10), "two shows no banner")
         waitUntilGone("provider-unavailable-result")
     }
+    /// One's transcript is a reply taller than the window: its first prompt is out of view at the bottom.
+    private func installLongReplyFakeClaude() throws {
+        var lines = try String(contentsOf: Self.textTurnFixture, encoding: .utf8).split(separator: "\n").map(String.init)
+        let result = lines.removeLast()
+        let text = (1...80).map { "Line \($0) of a long reply." }.joined(separator: #"\n\n"#)
+        lines.append(
+            #"{"type":"assistant","message":{"id":"msg_long","role":"assistant","content":[{"type":"text","text":"\#(text)"}]},"parent_tool_use_id":null}"#
+        )
+        lines.append(result)
+        try installFakeClaude(turn: lines.joined(separator: "\n") + "\n")
+    }
+
+    /// The reading position is its agent's (#795): one read from its top shows its top again after two was shown, with
+    /// Jump to latest offered; two, never scrolled, shows its bottom.
+    func testTheReadingPositionStaysWithItsAgent() async throws {
+        try installLongReplyFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "one", "two"])
+        launchApp()
+        show("one")
+        sendPrompt("read me first")
+        XCTAssertTrue(transcriptText("Line 80 of a long reply.").waitForExistence(timeout: 20), "one's reply never arrived")
+        let transcript = app.scrollViews["transcript"].firstMatch
+        let prompt = transcriptText("read me first")
+        let inView = NSPredicate { _, _ in prompt.exists && prompt.isHittable && transcript.frame.intersects(prompt.frame) }
+        let outOfView = NSPredicate { _, _ in !(prompt.exists && prompt.isHittable && transcript.frame.intersects(prompt.frame)) }
+        func wait(_ predicate: NSPredicate, _ message: String) {
+            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+            XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 10), .completed, message)
+        }
+        wait(outOfView, "one doesn't show its bottom after the reply")
+        transcript.scroll(byDeltaX: 0, deltaY: 20_000)
+        wait(inView, "scrolling up didn't show one's prompt")
+        XCTAssertTrue(element("jump-to-latest").waitForExistence(timeout: 10), "no Jump to latest after scrolling up")
+
+        show("two")
+        waitUntilGone("jump-to-latest")
+        show("one")
+        wait(inView, "one came back elsewhere than where it was read")
+        XCTAssertTrue(element("jump-to-latest").waitForExistence(timeout: 10), "one came back without Jump to latest")
+    }
 }

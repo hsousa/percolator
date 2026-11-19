@@ -30,17 +30,20 @@ import Testing
     }
 
     @MainActor struct Opened {
-        let stores = TranscriptLayoutStores()
+        let stores: TranscriptLayoutStores
         let probe: Probe
         let coordinator: TranscriptTableCoordinator
         var storeA: TranscriptLayoutStore { stores.store(for: agentA) }
         var storeB: TranscriptLayoutStore { stores.store(for: agentB) }
 
         /// The first agent's transcript, laid out (unless `holdingA`: its layouts wait).
-        init(_ rows: [TranscriptRow], hasMore: Bool = false, holdingA: Bool = false) async throws {
+        /// `stores`: another window's, to show the same agents from the same layout stores.
+        init(_ rows: [TranscriptRow], hasMore: Bool = false, holdingA: Bool = false, stores: TranscriptLayoutStores = TranscriptLayoutStores()) async throws {
+            self.stores = stores
             let model = Model(rows, hasMore: hasMore)
             model.layouts = TranscriptLayoutSource(stores: stores, agent: agentA)
             stores.store(for: agentA).holdsBuilds = holdingA
+            surfaceA = model.surface
             probe = await Probe(model)
             coordinator = try #require(probe.coordinator)
             coordinator.reduceMotionOverride = false
@@ -53,11 +56,25 @@ import Testing
             _ = await waitUntil { storeB.isIdle }
         }
 
-        /// The surface shows the other agent: its rows and its layout source in one update.
+        /// The surface shows the other agent: its rows, its layout source and its surface state (the window keeps one
+        /// per agent) in one update.
         func retarget(to rows: [TranscriptRow], hasMore: Bool = false) {
-            probe.model.replace(rows, hasMore: hasMore)
-            probe.model.layouts = TranscriptLayoutSource(stores: stores, agent: agentB)
+            show(agentB, rows, hasMore: hasMore)
         }
+
+        /// The surface shows the first agent again.
+        func back(to rows: [TranscriptRow], hasMore: Bool = false) {
+            show(agentA, rows, hasMore: hasMore)
+        }
+
+        private func show(_ agent: AgentID, _ rows: [TranscriptRow], hasMore: Bool) {
+            probe.model.replace(rows, hasMore: hasMore)
+            probe.model.layouts = TranscriptLayoutSource(stores: stores, agent: agent)
+            probe.model.surface = agent == agentA ? surfaceA : surfaceB
+        }
+
+        let surfaceA: AgentSurfaceState
+        let surfaceB = AgentSurfaceState()
 
         func settle() async {
             await probe.settle { storeB.isIdle && probe.coordinator?.hasPendingLandings == false }
@@ -358,8 +375,7 @@ import Testing
         await opened.probe.expectPinnedAndDrawn()
 
         // Ended: the next retarget keeps the row views again.
-        opened.probe.model.replace(rowsA, hasMore: false)
-        opened.probe.model.layouts = TranscriptLayoutSource(stores: opened.stores, agent: Self.agentA)
+        opened.back(to: rowsA)
         await opened.probe.settle { opened.storeA.isIdle && coordinator.hasPendingLandings == false }
         #expect(coordinator.counters.fullReloads == reloads + 1)
         try Rows.expectHeightsAreLayouts(opened.probe, rowsA, store: opened.storeA)
@@ -475,5 +491,211 @@ import Testing
         let row = try #require(coordinator.tableRow(forID: id))
         let after = table.rect(ofRow: row).minY - table.visibleRect.minY
         #expect(abs(after - before) <= 2, "the first visible row moved from \(before) to \(after)")
+    }
+    // MARK: Kept per agent (#795)
+
+    /// The first visible row and its distance below the viewport top (negative: it starts above).
+    static func reading(_ probe: Probe) throws -> (id: String, offset: CGFloat) {
+        let table = try #require(probe.table)
+        let coordinator = try #require(probe.coordinator)
+        let row = table.row(at: NSPoint(x: 0, y: table.visibleRect.minY + 1))
+        try #require(row > 0)
+        return (coordinator.items[row - 1].id, table.rect(ofRow: row).minY - table.visibleRect.minY)
+    }
+
+    /// Where `id`'s row is now, below the viewport top.
+    static func offset(of id: String, _ probe: Probe) throws -> CGFloat {
+        let table = try #require(probe.table)
+        let row = try #require(probe.coordinator?.tableRow(forID: id))
+        return table.rect(ofRow: row).minY - table.visibleRect.minY
+    }
+
+    /// Read mid-transcript, then away to the other agent (shown at its bottom).
+    static func readThenLeave(
+        _ rowsA: [TranscriptRow], at offset: CGFloat = 900, stores: TranscriptLayoutStores = TranscriptLayoutStores()
+    ) async throws -> (Opened, (id: String, offset: CGFloat)) {
+        let opened = try await Opened(rowsA, stores: stores)
+        let rowsB = rowsB(0 ..< 40)
+        await opened.warmB(rowsB)
+        await opened.probe.scroll(to: offset)
+        try #require(!opened.coordinator.scroller.pin.isPinned)
+        let read = try reading(opened.probe)
+        opened.retarget(to: rowsB)
+        await opened.settle()
+        try #require(opened.coordinator.scroller.pin.isPinned, "the other agent shows at its bottom")
+        return (opened, read)
+    }
+
+    @Test func backToAnAgentShowsTheRowItWasLeftOnAtTheSameOffsetInTheFirstUpdate() async throws {
+        let rowsA = Rows.proseRows(60)
+        let (opened, read) = try await Self.readThenLeave(rowsA)
+        let coordinator = opened.coordinator
+
+        opened.back(to: rowsA)
+        opened.probe.host.layoutSubtreeIfNeeded()
+        try #require(await waitUntil { coordinator.items.first?.id == rowsA[0].id })
+        // Checked as soon as the rows show: the update that showed them placed the row (no frame at the bottom first).
+        #expect(abs(try Self.offset(of: read.id, opened.probe) - read.offset) <= 0.5)
+        #expect(!coordinator.scroller.pin.isPinned)
+        #expect(!coordinator.publishedPinned, "Jump to latest is offered")
+        await opened.probe.settle()
+        let now = try Self.reading(opened.probe)
+        #expect(now.id == read.id && abs(now.offset - read.offset) <= 0.5, "\(now) vs \(read)")
+    }
+
+    @Test func rowsAppendedWhileAwayLeaveTheReadRowInPlace() async throws {
+        let rowsA = Rows.proseRows(60)
+        let (opened, read) = try await Self.readThenLeave(rowsA)
+        let more = rowsA + (60 ..< 70).map { TranscriptRow.text(id: "row-\($0)", text: TranscriptRenderTests.paragraph($0), isStreaming: false) }
+
+        opened.back(to: more)
+        await opened.probe.settle { opened.storeA.isIdle && opened.coordinator.hasPendingLandings == false }
+        let now = try Self.reading(opened.probe)
+        #expect(now.id == read.id && abs(now.offset - read.offset) <= 0.5, "\(now) vs \(read)")
+        #expect(!opened.coordinator.scroller.pin.isPinned && !opened.coordinator.publishedPinned)
+    }
+
+    /// The row read is gone (a clear, a rewind, a re-snapshot without the pages loaded earlier): the bottom.
+    @Test func aReadRowNoLongerLoadedComesBackAtTheBottom() async throws {
+        let (opened, _) = try await Self.readThenLeave(Rows.proseRows(60))
+        let cleared = (0 ..< 30).map { TranscriptRow.text(id: "new-\($0)", text: TranscriptRenderTests.paragraph($0), isStreaming: false) }
+
+        opened.back(to: cleared)
+        await opened.probe.settle { opened.storeA.isIdle && opened.coordinator.hasPendingLandings == false }
+        #expect(opened.coordinator.scroller.pin.isPinned)
+        await opened.probe.expectPinnedAndDrawn()
+    }
+
+    @Test func aPinnedAgentComesBackPinnedWithWhatArrivedMeanwhile() async throws {
+        let rowsA = Rows.proseRows(60)
+        let opened = try await Opened(rowsA)
+        await opened.warmB(Self.rowsB(0 ..< 40))
+        opened.retarget(to: Self.rowsB(0 ..< 40))
+        await opened.settle()
+        await opened.probe.scrollToTop()  // B read from its top: A's position is A's
+
+        let more = rowsA + (60 ..< 66).map { TranscriptRow.text(id: "row-\($0)", text: TranscriptRenderTests.paragraph($0), isStreaming: false) }
+        opened.back(to: more)
+        await opened.probe.settle { opened.storeA.isIdle && opened.coordinator.hasPendingLandings == false }
+        #expect(opened.coordinator.scroller.pin.isPinned)
+        await opened.probe.expectPinnedAndDrawn()
+
+        // And B, left at its top, comes back there.
+        opened.retarget(to: Self.rowsB(0 ..< 40))
+        await opened.settle()
+        #expect(!opened.coordinator.scroller.pin.isPinned)
+        #expect(try #require(opened.probe.table).visibleRect.minY < 0.5, "B shows its top again")
+    }
+
+    @Test func aFollowAskedWhileAwayComesBackAtTheBottom() async throws {
+        let rowsA = Rows.proseRows(60)
+        let (opened, _) = try await Self.readThenLeave(rowsA)
+        opened.surfaceA.follow()
+
+        opened.back(to: rowsA)
+        await opened.settle()
+        #expect(opened.coordinator.scroller.pin.isPinned)
+        await opened.probe.expectPinnedAndDrawn()
+    }
+
+    @Test func anExpandedRowComesBackExpanded() async throws {
+        let rowsA = [Self.thought("A long thought to expand.")] + Rows.proseRows(30)
+        let opened = try await Opened(rowsA)
+        let coordinator = opened.coordinator
+        await opened.warmB(Self.rowsB(0 ..< 40))
+        coordinator.rowState.toggle("t", default: false)
+        await opened.probe.settle()
+        let expanded = try #require(opened.probe.table).rect(ofRow: try #require(coordinator.tableRow(forID: "t"))).height
+
+        opened.retarget(to: Self.rowsB(0 ..< 40))
+        await opened.settle()
+        #expect(!coordinator.rowState.isExpanded("t", default: false))
+        opened.back(to: rowsA)
+        await opened.probe.settle { opened.storeA.isIdle && coordinator.hasPendingLandings == false }
+        #expect(coordinator.rowState.isExpanded("t", default: false))
+        let height = try #require(opened.probe.table).rect(ofRow: try #require(coordinator.tableRow(forID: "t"))).height
+        #expect(abs(height - expanded) < 0.5, "\(height) vs expanded \(expanded)")
+        try Rows.expectHeightsAreLayouts(opened.probe, rowsA, store: opened.storeA)
+    }
+
+    /// The transcript's tab left (its table dismantled) and came back: a new table starts where the old one was left.
+    @Test func aNewTableForTheAgentStartsWhereTheLastWasLeft() async throws {
+        let rowsA = Rows.proseRows(60)
+        let opened = try await Opened(rowsA)
+        await opened.probe.scroll(to: 900)
+        let read = try Self.reading(opened.probe)
+
+        opened.probe.model.showsTranscript = false
+        await opened.probe.settle()
+        try #require(opened.probe.table == nil)
+        opened.probe.model.showsTranscript = true
+        await opened.probe.settle { opened.probe.coordinator?.hasPendingLandings == false }
+        let coordinator = try #require(opened.probe.coordinator)
+        #expect(coordinator !== opened.coordinator)
+        let now = try Self.reading(opened.probe)
+        #expect(now.id == read.id && abs(now.offset - read.offset) <= 0.5, "\(now) vs \(read)")
+        #expect(!coordinator.scroller.pin.isPinned)
+    }
+
+    /// Two windows showing the agent from the same layout stores: each its own surface state, each its own position.
+    @Test func anotherWindowShowingTheAgentKeepsItsOwnPosition() async throws {
+        let rowsA = Rows.proseRows(60)
+        let (first, readFirst) = try await Self.readThenLeave(rowsA, at: 900)
+        let (second, readSecond) = try await Self.readThenLeave(rowsA, at: 300, stores: first.stores)
+        try #require(readFirst.id != readSecond.id)
+
+        first.back(to: rowsA)
+        second.back(to: rowsA)
+        await first.probe.settle()
+        await second.probe.settle()
+        #expect(try Self.reading(first.probe).id == readFirst.id)
+        #expect(try Self.reading(second.probe).id == readSecond.id)
+    }
+    /// A moved tab: SwiftUI may make (and update) the new table before it dismantles the old one. The new one takes the
+    /// old one's position, and the old one's dismantle writes nothing over the new one's.
+    @Test func aTableMadeBeforeTheOldOneGoesStartsWhereTheOldOneIs() async throws {
+        let rowsA = Rows.proseRows(60)
+        let opened = try await Opened(rowsA)
+        await opened.probe.scroll(to: 900)
+        let read = try Self.reading(opened.probe)
+
+        let model = Model(rowsA, hasMore: false)
+        model.layouts = TranscriptLayoutSource(stores: opened.stores, agent: Self.agentA)
+        model.surface = opened.surfaceA
+        let moved = await Probe(model)
+        await moved.settle { moved.coordinator?.hasPendingLandings == false }
+        let now = try Self.reading(moved)
+        #expect(now.id == read.id && abs(now.offset - read.offset) <= 0.5, "\(now) vs \(read)")
+        #expect(opened.surfaceA.transcript.holder === moved.coordinator)
+
+        await opened.probe.scrollToTop()
+        opened.probe.model.showsTranscript = false
+        await opened.probe.settle()
+        guard case .reading(let id, _) = opened.surfaceA.transcript.kept else {
+            Issue.record("the old table's dismantle overwrote the memory: \(String(describing: opened.surfaceA.transcript.kept))")
+            return
+        }
+        #expect(id == read.id, "the old table, scrolled to its top since, wrote over the new one's memory")
+    }
+    /// The same agent handed a new surface state (its window's was dropped and made again): leaving keeps into the new one.
+    @Test func aNewStateObjectForTheShownAgentIsTheOneKeptInto() async throws {
+        let rowsA = Rows.proseRows(60)
+        let opened = try await Opened(rowsA)
+        let replacement = AgentSurfaceState()
+        opened.probe.model.surface = replacement
+        await opened.probe.settle()
+        #expect(replacement.transcript.holder === opened.coordinator)
+        await opened.probe.scroll(to: 900)
+        let read = try Self.reading(opened.probe)
+
+        await opened.warmB(Self.rowsB(0 ..< 40))
+        opened.retarget(to: Self.rowsB(0 ..< 40))
+        await opened.settle()
+        guard case .reading(let id, _) = replacement.transcript.kept else {
+            Issue.record("kept \(String(describing: replacement.transcript.kept))")
+            return
+        }
+        #expect(id == read.id)
+        #expect(replacement.transcript.holder == nil, "released on leaving")
     }
 }

@@ -62,6 +62,30 @@ struct TranscriptScroller {
         return anchor
     }
 
+    /// Where a transcript was left when its table showed another agent or went away (ADR 0016, #795): following the
+    /// newest output, or reading with `id`'s row `offsetFromTop` below the viewport top.
+    enum Kept: Equatable {
+        case pinned
+        case reading(id: String, offsetFromTop: Double)
+    }
+
+    /// What to keep of the reading position: `visible` is `anchor(visibleTop:itemTops:)` now (nil: pinned, or no row).
+    static func kept(_ visible: Anchor?) -> Kept {
+        guard let visible else { return .pinned }
+        return .reading(id: visible.id, offsetFromTop: visible.offsetFromTop)
+    }
+
+    /// Coming back to a transcript left at `kept` (nil: never shown here): the anchor to restore in the update that
+    /// shows it, or nil for the bottom, pinned. The bottom when it was pinned (what arrived meanwhile shows), when a
+    /// follow or jump was `requested` from its surface while away, or when its row is no longer loaded (`has`: an
+    /// evicted and re-snapshotted session, pages loaded earlier dropped, a clear, a rewind). A prompt or turn that
+    /// started elsewhere while away keeps the position: Jump to latest is offered.
+    static func resuming(_ kept: Kept?, requested: Bool, has: (String) -> Bool) -> Anchor? {
+        guard !requested, case .reading(let id, let offsetFromTop) = kept, has(id) else { return nil }
+        // `top` stands in only for a row gone by the time it is restored; it is checked here, so 0 is never used.
+        return Anchor(id: id, offsetFromTop: offsetFromTop, top: 0)
+    }
+
     /// Takes the scroll view's new geometry; true when the view should scroll to the bottom to keep following.
     mutating func observe(_ geometry: TranscriptPin.Geometry) -> Bool { pin.observe(geometry) }
 

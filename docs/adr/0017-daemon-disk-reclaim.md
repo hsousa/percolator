@@ -1,6 +1,6 @@
 # 0017. The daemon reclaims disk for the checkouts it manages
 
-- Status: Accepted
+- Status: Accepted; tool scope superseded by 0018
 - Issue: #799
 
 ## Context

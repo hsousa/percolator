@@ -21,3 +21,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0015](0015-worktree-pool.md) Pool and reuse worktrees in stable slots (#748)
 - [0016](0016-kept-agent-surface.md) One agent surface kept across agents; per-agent view state lives outside the views (#786)
 - [0017](0017-daemon-disk-reclaim.md) The daemon reclaims disk for the checkouts it manages (#799)
+- [0018](0018-agents-see-and-prune-their-session-disk.md) Agents see and prune their own session's disk (#810)

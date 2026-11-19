@@ -42,6 +42,27 @@ import Testing
         #expect(ComposerState.showsInterrupt(isTurnActive: true, disabled: nil))
         #expect(!ComposerState.showsInterrupt(isTurnActive: false, disabled: .providerUnavailable))
     }
+
+    /// Esc in the field interrupts wherever Interrupt shows; other keys and an idle or terminal-mode agent leave it alone.
+    @Test func escapeInTheFieldInterruptsOnlyWhereInterruptShows() {
+        #expect(ComposerState.escapeInterrupts(.escape, isTurnActive: true, disabled: nil))
+        #expect(ComposerState.escapeInterrupts(.escape, isTurnActive: true, disabled: .providerUnavailable))
+        #expect(!ComposerState.escapeInterrupts(.escape, isTurnActive: true, disabled: .terminal))
+        #expect(!ComposerState.escapeInterrupts(.escape, isTurnActive: false, disabled: nil))
+        for key in [ComposerKey.up, .down, .tab, .returnKey] {
+            #expect(!ComposerState.escapeInterrupts(key, isTurnActive: true, disabled: nil))
+        }
+    }
+
+    /// Outside the field Esc binds only on the focused surface, never while the field (whose Esc meets the popover first)
+    /// has focus.
+    @Test func escapeShortcutBindsOnTheFocusedSurfaceOutsideTheField() {
+        #expect(ComposerState.bindsEscapeShortcut(isTurnActive: true, disabled: nil, fieldFocused: false, surfaceHasFocus: true))
+        #expect(!ComposerState.bindsEscapeShortcut(isTurnActive: true, disabled: nil, fieldFocused: true, surfaceHasFocus: true))
+        #expect(!ComposerState.bindsEscapeShortcut(isTurnActive: true, disabled: nil, fieldFocused: false, surfaceHasFocus: false))
+        #expect(!ComposerState.bindsEscapeShortcut(isTurnActive: false, disabled: nil, fieldFocused: false, surfaceHasFocus: true))
+        #expect(!ComposerState.bindsEscapeShortcut(isTurnActive: true, disabled: .terminal, fieldFocused: false, surfaceHasFocus: true))
+    }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct PendingShortcutsTests {

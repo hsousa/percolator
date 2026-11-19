@@ -33,6 +33,21 @@ enum ComposerState {
         showsInterrupt(isTurnActive: isTurnActive, isDisabled: disabled == .terminal)
     }
 
+    /// Esc interrupts wherever Interrupt shows, as the CLI's does: in the field, a bare Esc the slash popover leaves
+    /// (`handleSlashKey` first: an open popover only closes).
+    static func escapeInterrupts(_ key: ComposerKey, isTurnActive: Bool, disabled: ComposerDisabledReason?) -> Bool {
+        key == .escape && showsInterrupt(isTurnActive: isTurnActive, disabled: disabled)
+    }
+
+    /// Esc outside the field (transcript, empty space) is a window shortcut, bound only on the window's focused surface
+    /// (another agent or a terminal in the window keeps it) and never while the field has focus (its own Esc goes through
+    /// the popover first).
+    static func bindsEscapeShortcut(
+        isTurnActive: Bool, disabled: ComposerDisabledReason?, fieldFocused: Bool, surfaceHasFocus: Bool
+    ) -> Bool {
+        showsInterrupt(isTurnActive: isTurnActive, disabled: disabled) && !fieldFocused && surfaceHasFocus
+    }
+
     /// What the field becomes once a command run with `ranWith` finishes: emptied only while it still holds that text; nil
     /// keeps whatever the person typed (or deleted) meanwhile.
     static func draftAfterCommand(current: String, ranWith: String) -> String? { current == ranWith ? "" : nil }
@@ -300,13 +315,12 @@ struct Composer: View {
                     if showsSendWhileBusy {
                         sendButton.transition(.opacity.combined(with: .scale))
                     }
-                    Button {
-                        Task { await session.interrupt() }
-                    } label: {
+                    Button(action: interrupt) {
                         Label { Text("Interrupt", bundle: .module) } icon: { Image(systemName: "stop.circle.fill") }
                     }
                     .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2)
                     .keyboardShortcut(".", modifiers: .command)
+                    .help(Text("Interrupt (Esc)", bundle: .module))
                     .accessibilityIdentifier("composer-interrupt")
                 } else {
                     sendButton
@@ -332,11 +346,35 @@ struct Composer: View {
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: dropTargeted)
+        .background { escapeShortcut }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer")
     }
 
     private var showsInterrupt: Bool { ComposerState.showsInterrupt(isTurnActive: isTurnActive, disabled: disabled) }
+
+    private func interrupt() { Task { await session.interrupt() } }
+
+    /// An Esc the field's slash popover left: interrupts a running turn (true), else the field's own (false).
+    func interruptOnEscape(_ key: ComposerKey) -> Bool {
+        guard ComposerState.escapeInterrupts(key, isTurnActive: isTurnActive, disabled: disabled) else { return false }
+        interrupt()
+        return true
+    }
+
+    /// Esc on the focused surface outside the field (`ComposerState.bindsEscapeShortcut`): an invisible button holding the
+    /// window shortcut (the visible Interrupt keeps ⌘.).
+    private var escapeShortcut: some View {
+        let binds = ComposerState.bindsEscapeShortcut(
+            isTurnActive: isTurnActive, disabled: disabled, fieldFocused: focus.wrappedValue, surfaceHasFocus: surfaceHasFocus)
+        return Button(action: interrupt) { EmptyView() }
+            .buttonStyle(.plain)
+            .keyboardShortcut(binds ? KeyboardShortcut(.escape, modifiers: []) : nil)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
     private var showsSendWhileBusy: Bool { ComposerState.showsSendWhileBusy(text: text, isTurnActive: isTurnActive) }
 
     /// Send, alone while idle; beside Interrupt while a turn runs and there is text (the daemon queues it).

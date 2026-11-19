@@ -77,4 +77,39 @@ final class TurnActivityUITests: PercolatorUITestCase {
         XCTAssertTrue(wait(activity(), "exists == false"), "the activity row outlived its turn")
         XCTAssertFalse(element("jump-to-latest").exists, "the transcript lost its end when the row went")
     }
+
+    /// Starts the busy turn from the field and waits for Interrupt.
+    private func startBusyTurn() async throws -> XCUIElement {
+        try installBusyFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectHomeAgent()
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("first")
+        element("composer-send").click()
+        XCTAssertTrue(element("composer-interrupt").waitForExistence(timeout: 20), "the turn never started")
+        return field
+    }
+
+    /// Esc in the field interrupts a running turn, as the CLI's does; what was typed meanwhile stays.
+    func testEscapeInTheFieldInterruptsTheTurn() async throws {
+        let field = try await startBusyTurn()
+        field.typeText("next")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(wait(element("composer-interrupt"), "exists == false"), "Esc didn't interrupt the turn")
+        XCTAssertEqual(field.value as? String, "next")
+    }
+
+    /// Esc with the transcript focused (outside the field) interrupts too.
+    func testEscapeOutsideTheFieldInterruptsTheTurn() async throws {
+        _ = try await startBusyTurn()
+        // The long reply covers the whole transcript: click one of its lines.
+        let line = transcript().staticTexts.matching(NSPredicate(format: "value CONTAINS %@", Self.lastLine)).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 20), "the long reply never arrived")
+        line.click()
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(wait(element("composer-interrupt"), "exists == false"), "Esc didn't interrupt the turn")
+    }
 }

@@ -119,6 +119,14 @@ public actor SessionManager {
     /// Worktree paths of xcslot tickets held or queued (`SlotMonitor.ticketWorktrees`); nil reads the store as unusable
     /// (no sweep). Unset (tests) = no tickets.
     var ticketWorktrees: (@Sendable () async -> [String]?)?
+    /// Reads volume free space for the low-space monitor (#803, `+LowSpace`).
+    var volumeSpace: any VolumeSpaceReading = SystemVolumeSpace()
+    /// The newest low-space check; each waits for the one before.
+    var lowSpaceCheck: Task<Void, Never>?
+    /// A low-space check is queued and not started: another request rides on it.
+    var lowSpaceCheckPending = false
+    /// Mount points reported low this episode (`disk.lowSpace` sent); dropped once the volume is above the threshold.
+    var lowSpaceEpisodes: Set<String> = []
 
     init(
         store: StateStore,
@@ -479,13 +487,16 @@ public actor SessionManager {
         // Trashed (#606): prune, branch delete and the deletion run after the reply, also when the commit below throws
         // (the folder is gone either way).
         var pendingCleanup: WorktreeCleanup?
-        // Once committed, the project's `disk.disposable` rules run after this archive's cleanup and prune (#801).
+        // Once committed, the project's `disk.disposable` rules run after this archive's cleanup and prune (#801), then a
+        // low-space check (#803).
         var committed = false
         defer {
             if let pendingCleanup { scheduleWorktreeCleanup(pendingCleanup, in: session.projectID) }
             if committed {
                 scheduleDisposableSweep(session.projectID)
                 scheduleOwnerlessSweep()
+                // And free space is checked again (#803).
+                requestLowSpaceCheck()
             }
         }
         // A pool slot (#748) is released whatever `removeWorktree` says; with reuse off it is removed like any worktree.

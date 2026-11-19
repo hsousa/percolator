@@ -111,7 +111,8 @@ struct ManagerFixture {
     }
 
     /// A global config that points agents at the fake `claude` (global config is a trusted layer). The worktree pool
-    /// (#748) is off unless `worktreeReuse`: most tests check per-session folders.
+    /// (#748) is off unless `worktreeReuse`: most tests check per-session folders. The low-space monitor (#803) is off: it
+    /// would read the real disk and, on a full one, trash the test's free slots (`LowSpaceMonitorTests` turns it on).
     static func writeConfig(
         paths: PercolatorPaths, fake: FakeClaude, claudeHome: URL, binaryPath: String? = nil, worktreesDirectory: String? = nil,
         worktreeReuse: Bool = false
@@ -121,7 +122,8 @@ struct ManagerFixture {
         let trailing = worktreesDirectory == nil ? #", "worktrees": {"reuse": \#(worktreeReuse)}"# : ""
         let json = #"""
         {\#(leading)"claude": {"binaryPath": "\#(binaryPath ?? fake.executable.path)"},
-         "env": {"FAKE_CLAUDE_DIR": "\#(fake.directory.path)", "CLAUDE_CONFIG_DIR": "\#(claudeHome.path)"}\#(trailing)}
+         "env": {"FAKE_CLAUDE_DIR": "\#(fake.directory.path)", "CLAUDE_CONFIG_DIR": "\#(claudeHome.path)"}\#(trailing),
+         "disk": {"lowSpace": 0}}
         """#
         try json.write(to: paths.configFile, atomically: true, encoding: .utf8)
     }

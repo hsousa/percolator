@@ -51,7 +51,7 @@ public final class EventHub: Sendable {
         case .sessionUpserted, .projectUpserted, .accountsDefault, .accountsUpdated, .usageUpdated, .modelCatalogUpdated,
              .slashCommandsUpdated, .providersUpdated, .accountLoginNeedsCode, .accountLoginResult, .pairingRequested,
              .pairingResult, .devicesUpdated, .remoteStatusUpdated, .invitationResult, .daemonStopping, .daemonDrain,
-             .hostAccessUpdated, .hostSettingsUpdated, .browserApprovalResolved, .personApprovalResolved:
+             .hostAccessUpdated, .hostSettingsUpdated, .browserApprovalResolved, .personApprovalResolved, .diskLowSpace:
             .none
         }
     }

@@ -87,7 +87,7 @@ extension SessionManager {
     }
 
     /// Canonical workspace paths of the project's sessions that aren't archived (`.creating` included).
-    private func livePaths(in project: ProjectID) async -> Set<String> {
+    func livePaths(in project: ProjectID) async -> Set<String> {
         var result = Set<String>()
         for session in await store.snapshot.sessions where session.projectID == project && session.status != .archived {
             if case let .worktree(path, _, _, _) = session.workspace {

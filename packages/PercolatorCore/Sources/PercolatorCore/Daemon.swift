@@ -150,6 +150,7 @@ public final class Daemon: Sendable {
     private let attachmentSweeper = Mutex<Task<Void, Never>?>(nil)
     /// Daily idle pruning of the worktree pools (#748).
     private let worktreePoolSweeper = Mutex<Task<Void, Never>?>(nil)
+    private let lowSpaceMonitor = Mutex<Task<Void, Never>?>(nil)
     private let shutdownRequests: ShutdownRequests
     /// "Restart when idle" (#494): the handler's, ended by `stop`.
     private let drainer: DaemonDrainer
@@ -803,6 +804,7 @@ public final class Daemon: Sendable {
             #endif
             try unlessStopped { startAttachmentSweep() }
             try unlessStopped { startWorktreePoolSweep() }
+            try unlessStopped { startLowSpaceMonitor() }
             // Before serving: a `notifications.subscribe` finds the baseline following the hub. A stop that stopped the
             // notifier before this started it is caught by the check below, whose catch stops it again.
             await notifier.start()
@@ -878,6 +880,13 @@ public final class Daemon: Sendable {
         let manager = manager
         let task = Task { await manager.runPoolMaintenance(clock: ContinuousClock()) }
         worktreePoolSweeper.withLock { $0?.cancel(); $0 = task }
+    }
+
+    /// Checks free space on the worktree volumes now, then every 10 min (#803).
+    private func startLowSpaceMonitor() {
+        let manager = manager
+        let task = Task { await manager.runLowSpaceMonitor(clock: ContinuousClock()) }
+        lowSpaceMonitor.withLock { $0?.cancel(); $0 = task }
     }
 
     /// Sweeps expired attachments every `AttachmentStore.sweepInterval` (the startup sweep runs in `start`).
@@ -963,6 +972,7 @@ public final class Daemon: Sendable {
         sweeper.withLock { $0?.cancel(); $0 = nil }
         attachmentSweeper.withLock { $0?.cancel(); $0 = nil }
         worktreePoolSweeper.withLock { $0?.cancel(); $0 = nil }
+        lowSpaceMonitor.withLock { $0?.cancel(); $0 = nil }
         // After every session writer above stopped, before the lock goes: the write-behind session changes (#646) reach disk
         // and the store writes nothing more (another daemon may own the home next).
         if holdsLock { await manager.store.close() }
@@ -982,6 +992,7 @@ public final class Daemon: Sendable {
         if sweeper.withLock({ $0 != nil }) { names.append("conversationSweep") }
         if attachmentSweeper.withLock({ $0 != nil }) { names.append("attachmentSweep") }
         if worktreePoolSweeper.withLock({ $0 != nil }) { names.append("worktreePoolSweep") }
+        if lowSpaceMonitor.withLock({ $0 != nil }) { names.append("lowSpaceMonitor") }
         return names
     }
     #endif

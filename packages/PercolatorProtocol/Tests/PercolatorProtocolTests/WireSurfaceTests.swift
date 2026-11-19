@@ -269,6 +269,7 @@ import Testing
         case .layoutRevealed: "layout.revealed"
         case .personApprovalRequested: "person.approval"
         case .personApprovalResolved: "person.approval.resolved"
+        case .diskLowSpace: "disk.lowSpace"
         }
     }
 
@@ -425,6 +426,7 @@ import Testing
         103: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         104: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         105: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        106: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -488,6 +490,7 @@ import Testing
         103: ["mac", "ios", "cli", "test", "tool"],
         104: ["mac", "ios", "cli", "test", "tool"],
         105: ["mac", "ios", "cli", "test", "tool"],
+        106: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -548,6 +551,7 @@ import Testing
         103: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         104: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         105: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        106: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -798,6 +802,7 @@ import Testing
             .layoutRevealed(LayoutRevealParams(sessionID: session.id, surface: .diff)),
             .personApprovalRequested(PersonApprovalRequest(id: "r", summary: "s", origin: "o", provenance: "p", expiresAt: Date(timeIntervalSince1970: 0))),
             .personApprovalResolved("r"),
+            .diskLowSpace(DiskLowSpaceWireTests.report),
         ]
     }
 
@@ -972,6 +977,7 @@ import Testing
         103: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         104: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         105: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        106: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1103,5 +1109,6 @@ extension WireSurfaceTests {
         103: [64, 96, 96],
         104: [64, 96, 96],
         105: [64, 96, 96],
+        106: [64, 96, 96],
     ]
 }

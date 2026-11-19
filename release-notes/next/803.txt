@@ -1,0 +1,1 @@
+NEW: When a volume holding your worktrees runs low on space (`disk.lowSpace` in the global config, default the larger of 50 GB and 5% of the volume, `0` turns it off), Percolator runs its cleanups and then trashes free worktree slots, oldest first, until there is room again. Slots in use are never touched. (#803)

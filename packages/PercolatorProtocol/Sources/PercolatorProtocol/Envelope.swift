@@ -971,6 +971,9 @@ public enum Event: Sendable, Equatable {
     case personApprovalRequested(PersonApprovalRequest)
     /// The person approval with this id was answered, expired or its asker disconnected; clients drop it. Added in 87.
     case personApprovalResolved(String)
+    /// The low-space monitor reclaimed on a volume, or it stays low with nothing left to free; once per episode. Carries no
+    /// state. Added in 106 (#803).
+    case diskLowSpace(DiskLowSpace)
 
     public var name: String {
         switch self {
@@ -1004,6 +1007,7 @@ public enum Event: Sendable, Equatable {
         case .layoutRevealed: "layout.revealed"
         case .personApprovalRequested: "person.approval"
         case .personApprovalResolved: "person.approval.resolved"
+        case .diskLowSpace: "disk.lowSpace"
         }
     }
 
@@ -1040,6 +1044,7 @@ public enum Event: Sendable, Equatable {
         case .layoutRevealed(let params): try container.encode(params, forKey: key)
         case .personApprovalRequested(let request): try container.encode(request, forKey: key)
         case .personApprovalResolved(let id): try container.encode(id, forKey: key)
+        case .diskLowSpace(let report): try container.encode(report, forKey: key)
         }
     }
 
@@ -1075,6 +1080,7 @@ public enum Event: Sendable, Equatable {
         case "layout.revealed": .layoutRevealed(try container.decode(LayoutRevealParams.self, forKey: key))
         case "person.approval": .personApprovalRequested(try container.decode(PersonApprovalRequest.self, forKey: key))
         case "person.approval.resolved": .personApprovalResolved(try container.decode(String.self, forKey: key))
+        case "disk.lowSpace": .diskLowSpace(try container.decode(DiskLowSpace.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

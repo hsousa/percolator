@@ -115,9 +115,12 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var autoName: ResolvedAutoName
     /// `disk.disposable` from the project layers, every rule passed `DisposableRule.check` (#801).
     public var disposable: [DisposableRule]
+    /// `disk.lowSpace` from the global config (#803), GB; nil = the default threshold, `0` = off (`LowSpaceThreshold`).
+    public var lowSpaceGB: Double?
 
     init(_ config: PercolatorConfig) {
         disposable = config.disk?.disposable ?? []
+        lowSpaceGB = config.disk?.lowSpace
         let auto = config.sessions?.autoName
         autoName = ResolvedAutoName(
             enabled: auto?.enabled ?? true, models: auto?.model?.resolved(default: ResolvedAutoName.defaultModels) ?? ResolvedAutoName.defaultModels,

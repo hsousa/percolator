@@ -272,13 +272,26 @@ public struct DisposableRule: Codable, Sendable, Equatable {
     }
 }
 
-/// `disk`: what the daemon may reclaim (ADR 0017). `disposable` is read from the project layers only.
+/// `disk`: what the daemon may reclaim (ADR 0017). `disposable` is read from the project layers only, `lowSpace` from the
+/// global config only.
 public struct DiskConfig: Codable, Sendable, Equatable {
     public var disposable: [DisposableRule]?
+    /// `disk.lowSpace` (#803): free GB (1e9 bytes) below which the low-space monitor reclaims; `0` = off.
+    public var lowSpace: Double?
 
-    public init(disposable: [DisposableRule]? = nil) { self.disposable = disposable }
+    public init(disposable: [DisposableRule]? = nil, lowSpace: Double? = nil) {
+        self.disposable = disposable
+        self.lowSpace = lowSpace
+    }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case disposable }
+    enum CodingKeys: String, CodingKey, CaseIterable { case disposable, lowSpace }
+
+    /// A `lowSpace` that isn't a number >= 0 reads as unset (the loader reports it), never failing the layer.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        disposable = try container.decodeIfPresent([DisposableRule].self, forKey: .disposable)
+        lowSpace = (try? container.decodeIfPresent(Double.self, forKey: .lowSpace)).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+    }
 }
 
 /// One config layer as written on disk; every field optional.
@@ -437,7 +450,7 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             ),
             xcslot: XcslotConfig(shims: overlay.xcslot?.shims ?? xcslot?.shims),
             attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize),
-            disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable)
+            disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace)
         )
     }
 }
@@ -453,7 +466,7 @@ extension PercolatorConfig {
     }
 
     /// Drops what only the global config may set (a repo file's `claude`, `codex`, `remote`, `linkPreviews`,
-    /// `xcslot`, `sessions.autoName.instructions`), reporting each.
+    /// `xcslot`, `sessions.autoName.instructions`, `disk.lowSpace`), reporting each.
     func removingGlobalOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
         var copy = self
         func report(_ key: String) {
@@ -482,6 +495,10 @@ extension PercolatorConfig {
         if sessions?.autoName?.instructions != nil {
             report("sessions.autoName.instructions")
             copy.sessions?.autoName?.instructions = nil
+        }
+        if disk?.lowSpace != nil {
+            report("disk.lowSpace")
+            copy.disk?.lowSpace = nil
         }
         return copy
     }

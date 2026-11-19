@@ -214,6 +214,9 @@ public struct ConfigLoader: Sendable {
     /// The global config names a port `remote.configure` would refuse (#780); the default port is used.
     static let remotePortOutOfRange = #""remote.port" isn't a port (1-65535); ignored"#
 
+    /// `disk.lowSpace` isn't a number >= 0 (#803); the default threshold applies.
+    static let lowSpaceInvalid = #""disk.lowSpace" isn't a number of GB >= 0; ignored"#
+
     /// SHA-256 over the items' file, key and value, in a fixed order and unambiguous framing.
     static func hash(of items: [TrustItem]) -> String {
         var data = Data()
@@ -268,6 +271,14 @@ public struct ConfigLoader: Sendable {
                 // `RemoteConfig` reads a port outside 1-65535 as none (#780); say so, where `remote` applies at all.
                 if isGlobal, config.remote?.port == nil, (object["remote"] as? [String: Any])?["port"] is NSNumber {
                     issues.append(ConfigIssue(file: url.path, message: Self.remotePortOutOfRange))
+                }
+                // `DiskConfig` reads a `lowSpace` that isn't a number >= 0 as none (#803); say so.
+                let rawLowSpace = (object["disk"] as? [String: Any])?["lowSpace"]
+                if config.disk?.lowSpace == nil, let rawLowSpace, !(rawLowSpace is NSNull) {
+                    // A repo layer's valid value gets the global-only issue from `removingGlobalOnlyKeys`; an invalid one here.
+                    issues.append(ConfigIssue(
+                        file: url.path, message: isGlobal ? Self.lowSpaceInvalid : #""disk.lowSpace" is only allowed in the global config; ignored"#
+                    ))
                 }
             }
             return config

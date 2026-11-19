@@ -112,6 +112,7 @@
 /// 104: `SlotJob.memoryWait` (`SlotMemoryPressure`, optional): a waiting job only the xcslot memory gate holds (#696)
 /// 105: `SlotJob.folderWait` (`SlotFolderWait{folder, holderID}`, optional): a waiting job whose build folder another job
 ///     holds (#815)
+/// 106: event `disk.lowSpace` (`DiskLowSpace`): the low-space monitor reclaimed or stays low, once per episode (#803)
 public enum ProtocolVersion {
-    public static let current = 105
+    public static let current = 106
 }

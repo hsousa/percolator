@@ -57,8 +57,8 @@ import Testing
     private static let installed: [Reached] = [
         Reached(step: .beforeObserve, observed: false, timers: []),
         Reached(step: .beforeAttachmentSweep, observed: true, timers: ["heartbeat", "conversationSweep"]),
-        Reached(step: .beforeServe, observed: true, timers: ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep"]),
-        Reached(step: .afterServe, observed: true, timers: ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep"])
+        Reached(step: .beforeServe, observed: true, timers: ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep", "lowSpaceMonitor"]),
+        Reached(step: .afterServe, observed: true, timers: ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep", "lowSpaceMonitor"])
     ]
 
     /// The steps up to and including `step`, each with what was installed on reaching it.
@@ -100,7 +100,7 @@ import Testing
         defer { rig.temp.remove() }
         try await rig.daemon.start()
         #expect(rig.registry.isObservedForTesting)
-        #expect(rig.daemon.timersForTesting == ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep"])
+        #expect(rig.daemon.timersForTesting == ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep", "lowSpaceMonitor"])
         await rig.daemon.stop()
         await rig.daemon.stop()
         #expect(!rig.registry.isObservedForTesting)

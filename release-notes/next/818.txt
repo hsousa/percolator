@@ -1,0 +1,1 @@
+INTERNAL: The xcslot timeline test for a fast burst of file output no longer fails in coverage runs: its burst now fits the final flush's 2 s wait in a debug build. (#818)

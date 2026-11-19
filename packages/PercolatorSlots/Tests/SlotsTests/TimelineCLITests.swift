@@ -147,14 +147,18 @@ struct TimelineCLITests {
         #expect(events.first?.kind == .queued)
     }
 
-    /// Output written to a regular file faster than the per-flush read budget still lands in full by the exit.
+    /// Output written to a regular file faster than the per-flush read budget (1 MiB) still lands in full by the exit.
+    /// 1.2 MB, not more (#818): this debug `xcslot` parses ~2.4 MB/s (release ~40 MB/s), all of it in the final flush
+    /// (the child exits before the first one), and `finish` waits only 2 s; 4 MB took ~1.7 s and missed it in loaded runs.
     @Test func fastFileOutputIsDrainedAtExit() async throws {
-        let script = #"print "x" x 100, "\n" for 1..40000; print "END\n"; exit 0"#
+        let script = #"print "x" x 100, "\n" for 1..12000; print "END\n"; exit 0"#
         let (status, _) = try await box.run(["run", "--", "perl", "-e", script], env: fixture.env)
         #expect(status == 0)
         let reader = try only()
         #expect(reader.outputTail(lines: 1).lines == ["END"])
-        #expect(!reader.events().items.contains { $0.kind == .truncated })
+        let events = reader.events().items
+        #expect(!events.contains { $0.kind == .truncated })
+        #expect(events.last?.kind == .exit, "the final flush finished within finish's wait")
     }
 
     // MARK: - Samples, rotation, watchdog

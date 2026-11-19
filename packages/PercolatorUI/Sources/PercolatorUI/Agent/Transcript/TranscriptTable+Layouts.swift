@@ -161,13 +161,19 @@ extension TranscriptTableCoordinator {
 
     /// A drawn cell for `layout` (reused, else made).
     func drawnCell(_ layout: RowLayout, id: String) -> TranscriptDrawnCell {
-        layouts.drawn[id] = layout
-        counters.drawnCellsShown += 1
         let cell = tableView?.makeView(withIdentifier: TranscriptDrawnCell.reuseIdentifier, owner: nil) as? TranscriptDrawnCell
             ?? {
                 counters.drawnCellsMade += 1
                 return TranscriptDrawnCell(frame: .zero)
             }()
+        prepare(cell, layout, id: id)
+        return cell
+    }
+
+    /// `cell` set up to show the row `id` with `layout`: a cell handed to the table, or one a retarget keeps (#816).
+    func prepare(_ cell: TranscriptDrawnCell, _ layout: RowLayout, id: String) {
+        layouts.drawn[id] = layout
+        counters.drawnCellsShown += 1
         if cell.agentEpoch != agentEpoch {
             // Last used for another agent: its row is not this one, even under the same id.
             cell.agentEpoch = agentEpoch
@@ -183,7 +189,6 @@ extension TranscriptTableCoordinator {
         cell.stripReport = chrome.reports[id]
         cell.show(layout, expansion: expansion(of: layout))
         cell.selection = textSelection.selection(in: id)
-        return cell
     }
 
     /// What a drawn cell takes from the surface: files, attachments, Retry, Open in Tasks, Reduce Motion, Copy's pasteboard,

@@ -158,6 +158,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// Bumped by each retarget: work begun for an earlier agent (a landing, a Load earlier, a height animation) checks
     /// it and does nothing.
     private(set) var agentEpoch = 0
+    /// Animated height changes not yet ended, whichever agent started them: the table settles their rows' geometry at
+    /// the end, so a retarget meanwhile reloads (#816).
+    private var heightAnimationsRunning = 0
 
     init(switchProbe: SessionSwitchProbe = .shared, layoutStore: TranscriptLayoutStore? = nil) {
         givenLayoutStore = layoutStore
@@ -338,7 +341,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             // Another agent's rows: none is the row it shares an id with.
             let newItems = TranscriptItem.items(rows: rows, showsLoadEarlier: leading == 1)
             let diff = TranscriptItemDiff.fullReplace(items, newItems)
-            commit(diff) { store.replace(with: newItems) }
+            commit(diff, keepingRowViews: heightAnimationsRunning == 0) { store.replace(with: newItems) }
             return diff
         }
         let follows = rows.generation != 0 && leading == appliedLeading && tableView != nil
@@ -357,10 +360,12 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     /// Makes the change to the items (`change`) and updates the table, keeping the reading position.
-    private func commit(_ diff: TranscriptItemDiff, change: () -> TranscriptItemStore.Previous) {
+    /// `keepingRowViews` (a retarget's full replace, #816): the shown row views take the new rows instead of a reload.
+    private func commit(_ diff: TranscriptItemDiff, keepingRowViews: Bool = false, change: () -> TranscriptItemStore.Previous) {
         guard let tableView else { return }
         let current = currentAnchor()
         isAdjusting = true
+        let oldCount = items.count
         let previous = change()
         let anchor = loadEarlierAnchorIfPrepending(diff) ?? current
         if diff.isFullReplace || !diff.removed.isEmpty {
@@ -371,7 +376,10 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         // Before the table asks for heights: rows the store has laid out show drawn at once (a warm agent: every row).
         requestLayouts(diff.isFullReplace ? nil : diff.inserted.union(diff.reloaded))
         withoutAnimation {
-            if diff.isFullReplace {
+            if diff.isFullReplace, keepingRowViews {
+                replaceKeepingRowViews(tableView, oldCount: oldCount)
+            } else if diff.isFullReplace {
+                counters.fullReloads += 1
                 tableView.reloadData()
             } else {
                 tableView.beginUpdates()
@@ -389,6 +397,57 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         restore(anchor, eligible: previous.existed)
         isAdjusting = false
         observeGeometry()
+    }
+
+    /// Every item replaced without `reloadData` (#816: it frees every row view and cell, and the table makes them again).
+    /// The new items line up with the old ones from the bottom (a retarget ends there): the old ones above them go, or
+    /// the new ones above them come, in one update; the rest keep their row views and show their new rows.
+    private func replaceKeepingRowViews(_ tableView: NSTableView, oldCount: Int) {
+        let newCount = items.count
+        tableView.beginUpdates()
+        if oldCount > newCount { tableView.removeRows(at: Self.tableRows(IndexSet(integersIn: 0 ..< oldCount - newCount)), withAnimation: []) }
+        if newCount > oldCount { tableView.insertRows(at: Self.tableRows(IndexSet(integersIn: 0 ..< newCount - oldCount)), withAnimation: []) }
+        tableView.endUpdates()
+        let kept = Self.tableRows(IndexSet(integersIn: newCount - min(oldCount, newCount) ..< newCount))
+        guard !kept.isEmpty else { return }
+        reshow(kept, in: tableView)
+        tableView.noteHeightOfRows(withIndexesChanged: kept)
+    }
+
+    /// The shown views of `tableRows` take their (new) items: a drawn cell its row, Load earlier its state; a view of
+    /// the wrong kind (a placeholder for a laid-out row, Load earlier for a row) is replaced. The bottom lines up with
+    /// the bottom: no view either side.
+    private func reshow(_ tableRows: IndexSet, in tableView: NSTableView) {
+        var replace = IndexSet()
+        tableView.enumerateAvailableRowViews { rowView, row in
+            guard tableRows.contains(row) else { return }
+            let view = rowView.view(atColumn: 0)
+            switch items[row - 1] {
+            case .bottom: break
+            case .loadEarlier:
+                if let cell = view as? TranscriptLoadEarlierCell {
+                    configure(cell)
+                } else {
+                    replace.insert(row)
+                }
+            case .row:
+                switch kind(ofItem: row - 1) {
+                case .drawn(let layout), .waiting(.some(let layout)):
+                    if let cell = view as? TranscriptDrawnCell {
+                        prepare(cell, layout, id: items[row - 1].id)
+                    } else {
+                        replace.insert(row)
+                    }
+                case .waiting(.none):
+                    if view is TranscriptPlaceholderCell {
+                        counters.placeholders += 1
+                    } else {
+                        replace.insert(row)
+                    }
+                }
+            }
+        }
+        if !replace.isEmpty { tableView.reloadData(forRowIndexes: replace, columnIndexes: IndexSet(integer: 0)) }
     }
 
     /// Load earlier's anchor, once rows land above its row (an append while the page loads must not use it up).
@@ -461,6 +520,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if duration > 0 {
             counters.heightAnimations += 1
             counters.lastHeightAnimationDuration = duration
+            heightAnimationsRunning += 1
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = duration
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -482,6 +542,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// frames (the clip view may have clamped while the table resized).
     /// One started for an agent the table has left since (`epoch`) is not counted among this agent's (the strips).
     private func heightAnimationEnded(startedIn epoch: Int) {
+        heightAnimationsRunning -= 1
         if epoch == agentEpoch { chromeHeightAnimationEnded() }
         guard tableView != nil, !isAnimatingScroll else { return }
         isAdjusting = true
@@ -547,9 +608,13 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private func loadEarlierCell(_ tableView: NSTableView) -> TranscriptLoadEarlierCell {
         let cell = tableView.makeView(withIdentifier: TranscriptLoadEarlierCell.reuseIdentifier, owner: nil)
             as? TranscriptLoadEarlierCell ?? TranscriptLoadEarlierCell(frame: .zero)
+        configure(cell)
+        return cell
+    }
+
+    private func configure(_ cell: TranscriptLoadEarlierCell) {
         cell.isLoading = isLoadingOlder
         cell.onPress = { [weak self] in self?.loadEarlier() }
-        return cell
     }
 
     /// Every cell that exists takes the new context (Retry, attachments, a page loading), the chrome too.

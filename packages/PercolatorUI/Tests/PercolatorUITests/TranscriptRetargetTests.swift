@@ -184,6 +184,115 @@ import Testing
         #expect(Rows.drawnCells(opened.probe)["row-1"]?.stripReport == coordinator.chrome.reports["row-1"])
     }
 
+    // MARK: Row views kept (#816)
+
+    /// The shown placeholder cells, by identity.
+    static func placeholderCells(_ probe: Probe) -> Set<ObjectIdentifier> {
+        var cells = Set<ObjectIdentifier>()
+        probe.table?.enumerateAvailableRowViews { rowView, _ in
+            if let cell = rowView.view(atColumn: 0) as? TranscriptPlaceholderCell { cells.insert(ObjectIdentifier(cell)) }
+        }
+        return cells
+    }
+
+    /// The shown drawn cells, by identity.
+    static func shownCells(_ probe: Probe) -> Set<ObjectIdentifier> {
+        Set(Rows.drawnCells(probe).values.map(ObjectIdentifier.init))
+    }
+
+    @Test func aRetargetKeepsTheShownCellsAndTheyDrawTheNewAgentsRows() async throws {
+        let opened = try await Opened(Rows.proseRows(60))
+        let (probe, coordinator) = (opened.probe, opened.coordinator)
+        // The first agent's shapes (`Rows.proseRows` texts) under the other agent's ids: the same rows show at the bottom.
+        let rowsB: [TranscriptRow] = (0 ..< 60).map {
+            .text(id: "b-\($0)", text: TranscriptRenderTests.paragraph($0), isStreaming: false)
+        }
+        await opened.warmB(rowsB)
+        let shown = Self.shownCells(probe)
+        try #require(!shown.isEmpty)
+        let before = coordinator.counters
+
+        opened.retarget(to: rowsB)
+        await opened.settle()
+        let cells = Rows.drawnCells(probe)
+        #expect(Self.shownCells(probe) == shown, "the same cells show")
+        #expect(!cells.isEmpty && cells.keys.allSatisfy { $0.hasPrefix("b-") }, "\(cells.keys.sorted())")
+        for (id, cell) in cells {
+            let row = try #require(rowsB.first { $0.id == id })
+            #expect(cell.rowLayout?.height == opened.storeB.layout(for: row, in: coordinator.layoutContext)?.height, "\(id)")
+            #expect(cell.agentEpoch == coordinator.agentEpoch)
+        }
+        let after = coordinator.counters
+        #expect(after.fullReloads == before.fullReloads, "no reloadData")
+        #expect(after.drawnCellsMade == before.drawnCellsMade, "no cell made")
+        #expect(after.cellConfigures - before.cellConfigures == after.drawnCellsShown - before.drawnCellsShown,
+                "each cell configured once")
+        try Rows.expectHeightsAreLayouts(probe, rowsB, store: opened.storeB)
+        await probe.expectPinnedAndDrawn()
+    }
+
+    @Test(arguments: [(60, 5), (5, 60)])
+    func aRetargetToMoreOrFewerRowsEndsAtTheNewAgentsBottom(counts: (a: Int, b: Int)) async throws {
+        let opened = try await Opened(Rows.proseRows(counts.a))
+        let (probe, coordinator) = (opened.probe, opened.coordinator)
+        let rowsB = Self.rowsB(0 ..< counts.b)
+        await opened.warmB(rowsB)
+        await probe.scrollToTop()
+        let reloads = coordinator.counters.fullReloads
+
+        opened.retarget(to: rowsB)
+        await opened.settle()
+        #expect(coordinator.items.map(\.id).dropLast() == rowsB.map(\.id)[...])
+        #expect(probe.table?.numberOfRows == rowsB.count + 2)
+        #expect(coordinator.counters.fullReloads == reloads)
+        let cells = Rows.drawnCells(probe)
+        #expect(!cells.isEmpty && cells.keys.allSatisfy { $0.hasPrefix("b-") }, "\(cells.keys.sorted())")
+        try Rows.expectHeightsAreLayouts(probe, rowsB, store: opened.storeB)
+        await probe.expectPinnedAndDrawn()
+    }
+
+    /// Load earlier where the new agent has a row (and back): the shown view of the wrong kind is replaced; kept for both.
+    @Test(arguments: [(true, false), (false, true), (true, true)])
+    func aRetargetSwapsLoadEarlierAndARowInPlace(more: (a: Bool, b: Bool)) async throws {
+        let opened = try await Opened(Rows.proseRows(more.a ? 3 : 4), hasMore: more.a)
+        let (probe, coordinator) = (opened.probe, opened.coordinator)
+        let rowsB = Self.rowsB(0 ..< (more.b ? 3 : 4))
+        await opened.warmB(rowsB)
+        try #require(coordinator.items.count == 5)
+        let table = try #require(probe.table)
+        let firstBefore = try #require(table.rowView(atRow: 1, makeIfNecessary: false)?.view(atColumn: 0) as? NSView)
+        let reloads = coordinator.counters.fullReloads
+
+        opened.retarget(to: rowsB, hasMore: more.b)
+        await opened.settle()
+        #expect(coordinator.counters.fullReloads == reloads)
+        let first = table.rowView(atRow: 1, makeIfNecessary: false)?.view(atColumn: 0) as? NSView
+        #expect((first is TranscriptLoadEarlierCell) == more.b)
+        #expect((first === firstBefore) == (more.a == more.b), "kept only when its kind stays")
+        #expect(Set(Rows.drawnCells(probe).keys) == Set(rowsB.map(\.id)))
+        try Rows.expectHeightsAreLayouts(probe, rowsB, store: opened.storeB)
+    }
+
+    /// Placeholders of the previous agent's unlaid rows give way to the new agent's drawn rows.
+    @Test func aRetargetFromPlaceholdersDrawsTheNewAgentsRows() async throws {
+        let opened = try await Opened(Rows.proseRows(40), holdingA: true)
+        let probe = opened.probe
+        await probe.settle()
+        let rowsB = Self.collidingRows(40)
+        await opened.warmB(rowsB)
+
+        opened.retarget(to: rowsB)
+        await opened.settle()
+        let cells = Rows.drawnCells(probe)
+        #expect(!cells.isEmpty)
+        for (id, cell) in cells {
+            let row = try #require(rowsB.first { $0.id == id })
+            #expect(cell.rowLayout?.height == opened.storeB.layout(for: row, in: opened.coordinator.layoutContext)?.height, "\(id)")
+        }
+        try Rows.expectHeightsAreLayouts(probe, rowsB, store: opened.storeB)
+        await probe.expectPinnedAndDrawn()
+    }
+
     // MARK: In flight
 
     @MainActor final class Gate {
@@ -226,22 +335,34 @@ import Testing
     }
 
     @Test func aRetargetDuringAHeightAnimationLeavesNoneRunning() async throws {
-        let opened = try await Opened(Rows.proseRows(30) + [Self.thought("A long thought to expand.")])
+        let rowsA = Rows.proseRows(30) + [Self.thought("A long thought to expand.")]
+        let opened = try await Opened(rowsA)
         let coordinator = opened.coordinator
         let rowsB = Self.rowsB(0 ..< 40)
         await opened.warmB(rowsB)
         let animations = coordinator.counters.heightAnimations
         coordinator.rowState.toggle("t", default: false)
         try #require(await waitUntil { coordinator.counters.heightAnimations > animations })
+        let reloads = coordinator.counters.fullReloads
 
         opened.retarget(to: rowsB)
         await opened.settle()
+        // The table settles an animated height change's rows at its end: only a reload leaves none of it (#816).
+        #expect(coordinator.counters.fullReloads == reloads + 1)
         // Past the animation's end: its completion is the previous agent's.
         await runMainLoop(for: coordinator.counters.lastHeightAnimationDuration + 0.1)
         await opened.settle()
         #expect(coordinator.chrome.heightAnimations == 0)
         #expect(coordinator.chromeOverlay?.isHidden == false && !coordinator.chromeModel.strips.isEmpty, "the strips show")
         try Rows.expectHeightsAreLayouts(opened.probe, rowsB, store: opened.storeB)
+        await opened.probe.expectPinnedAndDrawn()
+
+        // Ended: the next retarget keeps the row views again.
+        opened.probe.model.replace(rowsA, hasMore: false)
+        opened.probe.model.layouts = TranscriptLayoutSource(stores: opened.stores, agent: Self.agentA)
+        await opened.probe.settle { opened.storeA.isIdle && coordinator.hasPendingLandings == false }
+        #expect(coordinator.counters.fullReloads == reloads + 1)
+        try Rows.expectHeightsAreLayouts(opened.probe, rowsA, store: opened.storeA)
         await opened.probe.expectPinnedAndDrawn()
     }
 
@@ -284,16 +405,23 @@ import Testing
         await probe.expectPinnedAndDrawn()
     }
 
-    /// A cold agent's rows wait as placeholders: never as what the previous agent drew under the same id.
-    @Test func aColdAgentsRowsWaitAsPlaceholdersThenLand() async throws {
-        let opened = try await Opened(Rows.proseRows(40))
+    /// A cold agent's rows wait as placeholders: never as what the previous agent drew under the same id. From the
+    /// previous agent's placeholders: they stay placeholders.
+    @Test(arguments: [false, true]) func aColdAgentsRowsWaitAsPlaceholdersThenLand(fromPlaceholders: Bool) async throws {
+        let opened = try await Opened(Rows.proseRows(40), holdingA: fromPlaceholders)
         let (probe, coordinator) = (opened.probe, opened.coordinator)
         let table = try #require(probe.table)
         let rowsB = Self.collidingRows(40)
+        if fromPlaceholders { await probe.settle() }
         opened.storeB.holdsBuilds = true
+        let placeholders = Self.placeholderCells(probe)
+        try #require(fromPlaceholders != placeholders.isEmpty)
+        let reloads = coordinator.counters.fullReloads
         opened.retarget(to: rowsB)
         await probe.settle()
+        #expect(coordinator.counters.fullReloads == reloads)
         #expect(Rows.drawnCells(probe).isEmpty, "nothing of the previous agent is drawn")
+        if fromPlaceholders { #expect(Self.placeholderCells(probe) == placeholders, "the placeholders are kept") }
         for row in rowsB {
             let tableRow = try #require(coordinator.tableRow(forID: row.id))
             #expect(abs(Double(table.rect(ofRow: tableRow).height) - TranscriptColumn.placeholderHeight) < 0.5, "\(row.id)")

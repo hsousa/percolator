@@ -69,6 +69,9 @@ extension TranscriptTableCoordinator {
         var drawnCellsShown = 0, cellConfigures = 0
         /// Rows asked of the layout store, and layouts applied as they landed.
         var layoutRequests = 0, landings = 0
+        /// `reloadData` calls: every row view purged and made again (a first fill, a clear; a retarget only during an
+        /// animated height change, #816).
+        var fullReloads = 0
     }
 }
 #endif

@@ -61,5 +61,25 @@ final class StatusBarUITests: PercolatorUITestCase {
         expectText("usage-context", contains: "1M")
         expectText("usage-5h", contains: "21%")
         expectText("usage-7d", contains: "71%")
+        // #826: 71% four days into the week runs out about a day before the reset.
+        expectText("usage-pace", contains: "At this pace you'll hit the weekly limit")
+        expectText("usage-7d", contains: "at risk")
+    }
+
+    /// #826: the sidebar footer's account popover says the same of the account the reply's windows went to.
+    func testTheAccountPopoverShowsThePaceHeadline() async throws {
+        try installControlFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openMainAndSendPrompt()
+
+        XCTAssertTrue(element("status-usage").waitForExistence(timeout: 10))
+        let row = element("footer-account-default")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let filled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS '21%'"), object: row)
+        XCTAssertEqual(XCTWaiter().wait(for: [filled], timeout: 20), .completed, "the reply's windows never reached the footer")
+        row.click()
+        XCTAssertTrue(element("account-usage-popover").waitForExistence(timeout: 10))
+        expectText("account-usage-pace", contains: "At this pace you'll hit the weekly limit")
+        expectText("account-usage-7d", contains: "at risk")
     }
 }

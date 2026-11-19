@@ -160,6 +160,9 @@ public enum Request: Sendable, Equatable {
     case projectSetDefault(SetProjectDefaultParams)
     /// `account.setDefault`: set the host-wide default account (nil is the Default account); answered with `.defaultAccount`. Added in 33.
     case accountSetDefault(SetDefaultAccountParams)
+    /// `usage.refresh`: re-read one account's usage now (its key: an account id or a System id); answered `.accepted`
+    /// at once, the figures arrive on the `usage` event. The daemon may skip it (fresh, in flight, backing off). Added in 110.
+    case usageRefresh(AccountTarget)
     case agentSetSettings(SetAgentSettingsParams)
     case pairingApprove(id: String)
     case pairingDeny(id: String)
@@ -336,6 +339,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetDefaultAccount: "project.setDefaultAccount"
         case .projectSetDefault: "project.setDefault"
         case .accountSetDefault: "account.setDefault"
+        case .usageRefresh: "usage.refresh"
         case .agentSetSettings: "agent.setSettings"
         case .pairingApprove: "pairing.approve"
         case .pairingDeny: "pairing.deny"
@@ -482,6 +486,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetDefaultAccount(let params): try container.encode(params, forKey: key)
         case .projectSetDefault(let params): try container.encode(params, forKey: key)
         case .accountSetDefault(let params): try container.encode(params, forKey: key)
+        case .usageRefresh(let params): try container.encode(params, forKey: key)
         case .agentSetSettings(let params): try container.encode(params, forKey: key)
         case .pairingApprove(let id), .pairingDeny(let id), .deviceRevoke(let id), .invitationCancel(let id): try container.encode(id, forKey: key)
         case .daemonShutdown(let params): try container.encode(params, forKey: key)
@@ -619,6 +624,7 @@ public enum Request: Sendable, Equatable {
         case "project.setDefaultAccount": .projectSetDefaultAccount(try container.decode(SetProjectAccountParams.self, forKey: key))
         case "project.setDefault": .projectSetDefault(try container.decode(SetProjectDefaultParams.self, forKey: key))
         case "account.setDefault": .accountSetDefault(try container.decode(SetDefaultAccountParams.self, forKey: key))
+        case "usage.refresh": .usageRefresh(try container.decode(AccountTarget.self, forKey: key))
         case "agent.setSettings": .agentSetSettings(try container.decode(SetAgentSettingsParams.self, forKey: key))
         case "pairing.approve": .pairingApprove(id: try container.decode(String.self, forKey: key))
         case "pairing.deny": .pairingDeny(id: try container.decode(String.self, forKey: key))

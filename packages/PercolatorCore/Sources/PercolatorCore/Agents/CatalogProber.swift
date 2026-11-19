@@ -46,6 +46,34 @@ actor CatalogProber {
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var stopped = false
 
+    /// What an on-demand usage refresh did (`refreshUsageOnDemand`, #826).
+    enum OnDemandRefresh: Equatable, Sendable {
+        /// Probed and read usage.
+        case probed
+        /// Probed without leaving a fresh entry (no answer, timeout, null or 429, or the cache kept nothing): on-demand
+        /// refreshes back off.
+        case failed
+        /// The entry is younger than `onDemandMinAge`.
+        case fresh
+        /// A probe for the account runs already, from any path (startup, loop, sign-in, reprobe, on demand).
+        case inFlight
+        /// Within `onDemandBackoff` of a failed one.
+        case backingOff
+        /// The CLI isn't available or the account needs a new sign-in: the loop skips it too.
+        case unavailable
+        /// Switched off or shut down.
+        case off
+    }
+
+    /// An entry this young is left alone.
+    static let onDemandMinAge: TimeInterval = 5 * 60
+    /// After a failed on-demand probe; Claude caches its usage endpoint's 429 about this long.
+    static let onDemandBackoff: TimeInterval = 60 * 60
+    /// Probes running from any path, counted by usage key.
+    private var probing: [AccountID: Int] = [:]
+    /// Until when on-demand refreshes skip a usage key after a failed one; any probe that reads usage clears it.
+    private var onDemandBackoffUntil: [AccountID: Date] = [:]
+
     init(
         enabled: Bool, provider: any AgentProvider = AgentProviders.accountsProvider, scope: Scope = .everyAccount, timeout: Duration,
         registry: ProcessGroupRegistry,
@@ -132,6 +160,42 @@ actor CatalogProber {
         return true
     }
 
+    /// `refreshUsageOnDemand` in the background (`usage.refresh`); nothing once stopped or switched off.
+    func requestUsageRefresh(_ account: AccountID) {
+        spawn { _ = await $0.refreshUsageOnDemand(account) }
+    }
+
+    /// Re-reads `account`'s usage now (the default, or a stored account of this provider) unless its entry is younger
+    /// than `onDemandMinAge`, a probe for it runs (any path), one left no fresh entry within `onDemandBackoff`, or the
+    /// loop would skip it (CLI unavailable, account `needsReauth`). Usage only, like the refresh loop, which it never
+    /// delays or blocks.
+    func refreshUsageOnDemand(_ account: AccountID) async -> OnDemandRefresh {
+        guard enabled, !stopped else { return .off }
+        let key = usageKey(account)
+        if let until = onDemandBackoffUntil[key], now() < until { return .backingOff }
+        if probing[key] != nil { return .inFlight }
+        if isFresh(await hostCache.usageUpdatedAt(account: key)) { return .fresh }
+        if account != Account.defaultID, await accounts.account(account)?.needsReauth == true { return .unavailable }
+        guard await isAvailable() else { return .unavailable }
+        // Checked again after the suspensions above (`probeReading` claims the key before its first one).
+        guard probing[key] == nil else { return .inFlight }
+        let read = await probeReading(account, usageOnly: true)?.usage != nil
+        guard read, isFresh(await hostCache.usageUpdatedAt(account: key)) else {
+            onDemandBackoffUntil[key] = now().addingTimeInterval(Self.onDemandBackoff)
+            return .failed
+        }
+        return .probed
+    }
+
+    private func isFresh(_ updated: Date?) -> Bool {
+        updated.map { now().timeIntervalSince($0) < Self.onDemandMinAge } ?? false
+    }
+
+    /// Where `account`'s plan and usage are kept: the default's under `systemAccount`.
+    private func usageKey(_ account: AccountID) -> AccountID {
+        account == Account.defaultID ? systemAccount : account
+    }
+
     /// Probes `account` once in the background (a sign-in just succeeded).
     func probeAfterSignIn(_ account: AccountID) {
         spawn { _ = await $0.probe(account) }
@@ -205,15 +269,27 @@ actor CatalogProber {
     /// (the host-wide ones are the default account's). Returns false when the CLI gave no answer.
     @discardableResult
     func probe(_ account: AccountID, usageOnly: Bool = false) async -> Bool {
+        await probeReading(account, usageOnly: usageOnly) != nil
+    }
+
+    /// `probe`, answering what the CLI reported (nil: no answer, nothing recorded).
+    private func probeReading(_ account: AccountID, usageOnly: Bool) async -> CatalogProbeResult? {
+        // Claimed before the first suspension, so an on-demand refresh that checked `probing` can't start beside it.
+        let key = usageKey(account)
+        probing[key, default: 0] += 1
+        defer {
+            probing[key, default: 1] -= 1
+            if probing[key] == 0 { probing[key] = nil }
+        }
         // An id the store doesn't have is the overlay's to refuse.
-        if account != Account.defaultID, let stored = await accounts.account(account), !owns(stored) { return false }
-        guard !Task.isCancelled, let overlay = try? await provider.accountOverlay(for: account, store: accounts) else { return false }
+        if account != Account.defaultID, let stored = await accounts.account(account), !owns(stored) { return nil }
+        guard !Task.isCancelled, let overlay = try? await provider.accountOverlay(for: account, store: accounts) else { return nil }
         let config = config()
         let base = await environment()
         let agentEnvironment = provider.launchEnvironment(base: base, config: config, accountOverlay: overlay)
-        guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else { return false }
+        guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else { return nil }
         let configuration = provider.probeConfiguration(binary: binary, config: config, baseEnvironment: base, accountOverlay: overlay, home: home)
-        guard let result = await provider.probe(configuration, timeout: timeout, registry: registry) else { return false }
+        guard let result = await provider.probe(configuration, timeout: timeout, registry: registry) else { return nil }
         // Under the provider probed: another provider's catalog and commands are never touched.
         if !usageOnly {
             let providerID = provider.id
@@ -227,11 +303,13 @@ actor CatalogProber {
                 await hostCache.recordSlashCommandDetails(result.commandDetails, provider: providerID)
             }
         }
-        let key = account == Account.defaultID ? systemAccount : account
         if result.planRead { await hostCache.recordPlan(result.plan, account: key, at: now()) }
-        if let usage = result.usage { await hostCache.recordUsage(usage.fiveHour, usage.sevenDay, modelWeekly: usage.modelWeekly, account: key, at: now()) }
+        if let usage = result.usage {
+            await hostCache.recordUsage(usage.fiveHour, usage.sevenDay, modelWeekly: usage.modelWeekly, account: key, at: now())
+            onDemandBackoffUntil[key] = nil
+        }
         if account == Account.defaultID, let applied = result.cliDefaults { await cliDefaults?(provider.id, applied) }
-        return true
+        return result
     }
 }
 

@@ -22,6 +22,10 @@ actor RecordingHostCache: HostCaching {
         usage.append(Usage(fiveHour: fiveHour, sevenDay: sevenDay, account: account, at: date, modelWeekly: modelWeekly))
     }
 
+    func usageUpdatedAt(account: AccountID) -> Date? {
+        usage.last { $0.account == account }?.at
+    }
+
     func recordCatalog(_ models: [ModelInfo], provider: ProviderID) {
         catalogRecords.append((provider, models))
     }

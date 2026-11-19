@@ -313,6 +313,7 @@ import PercolatorProtocol
             .layoutReveal(LayoutRevealParams(sessionID: rig.other.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session)),
             .sessionVisible(SessionVisibleParams(sessionIDs: [session])),
+            .usageRefresh(AccountTarget(accountID: Account.defaultID)),
             .browserOpen(BrowserOpenParams(sessionID: rig.other.id, url: "")),
             .agentPrompt(AgentPromptParams(agentID: agent, text: "hi")),
             .agentInterrupt(target),
@@ -432,7 +433,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 148
+    static let kindCount = 149
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -617,6 +618,7 @@ import PercolatorProtocol
         case .projectEmptyWorktreePool: 145
         case .diskUsage: 146
         case .diskReclaim: 147
+        case .usageRefresh: 148
         }
     }
 }

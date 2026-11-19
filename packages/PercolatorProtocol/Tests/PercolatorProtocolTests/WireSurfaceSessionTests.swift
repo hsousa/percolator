@@ -91,6 +91,7 @@ extension WireSurfaceTests {
         107: ["fiveHour", "modelWeekly", "plan", "sevenDay", "updatedAt"],
         108: ["fiveHour", "modelWeekly", "plan", "sevenDay", "updatedAt"],
         109: ["fiveHour", "modelWeekly", "plan", "sevenDay", "updatedAt"],
+        110: ["fiveHour", "modelWeekly", "modelWeeklyUpdatedAt", "plan", "sevenDay", "updatedAt"],
     ]
 
     /// `ModelUsageWindow`'s JSON keys; pinned from version 62, which added it.
@@ -143,6 +144,7 @@ extension WireSurfaceTests {
         107: ["name", "window"],
         108: ["name", "window"],
         109: ["name", "window"],
+        110: ["name", "window"],
     ]
 
     @Test func currentVersionMatchesItsPinnedModelUsageWindowFields() throws {
@@ -154,7 +156,7 @@ extension WireSurfaceTests {
     @Test func currentVersionMatchesItsPinnedAccountUsageFields() throws {
         let usage = AccountUsage(
             fiveHour: UsageWindow(utilization: 0.1), sevenDay: UsageWindow(utilization: 0.2), updatedAt: Date(timeIntervalSince1970: 0), plan: "Claude Pro",
-            modelWeekly: []
+            modelWeekly: [], modelWeeklyUpdatedAt: Date(timeIntervalSince1970: 0)
         )
         let json = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(usage)) as? [String: Any]
         #expect(Self.accountUsageFieldSurfaces[ProtocolVersion.current] == json?.keys.sorted())
@@ -451,6 +453,10 @@ extension WireSurfaceTests {
             "runningTasks", "settings", "turn", "turnStartedAt",
         ],
         109: [
+            "context", "conversationID", "effective", "id", "lastExit", "limit", "mode", "pendingRequest", "previousConversationIDs", "provider",
+            "runningTasks", "settings", "turn", "turnStartedAt",
+        ],
+        110: [
             "context", "conversationID", "effective", "id", "lastExit", "limit", "mode", "pendingRequest", "previousConversationIDs", "provider",
             "runningTasks", "settings", "turn", "turnStartedAt",
         ],
@@ -1420,6 +1426,19 @@ extension WireSurfaceTests {
             "BranchInfo": ["checkedOutIn", "name"],
             "SetAccountParams": ["accountID", "restart", "sessionID"],
         ],
+        110: [
+            "Session": [
+                "accountID", "agents", "browserTabs", "createdAt", "git", "id", "lastActivityAt", "layout", "name", "namePending", "previewTabs", "projectID",
+                "retitle", "simulatorTabs", "status", "terminals", "unread", "workspace",
+            ],
+            "SessionCreateParams": ["accountID", "autoName", "name", "projectID", "prompt", "provider", "workspace"],
+            "SessionPreviewParams": ["name", "projectID", "prompt", "workspace"],
+            "WorkspacePreview": ["autoNamed", "branch", "directoryName", "kind", "name"],
+            "SessionRenameParams": ["branch", "name", "sessionID"],
+            "ProjectBranches": ["branches", "defaultBase"],
+            "BranchInfo": ["checkedOutIn", "name"],
+            "SetAccountParams": ["accountID", "restart", "sessionID"],
+        ],
     ]
 
     static let existingBranchEncodings: [Int: String] = [
@@ -1496,6 +1515,7 @@ extension WireSurfaceTests {
         107: #"{"existingBranch":{"name":"x"}}"#,
         108: #"{"existingBranch":{"name":"x"}}"#,
         109: #"{"existingBranch":{"name":"x"}}"#,
+        110: #"{"existingBranch":{"name":"x"}}"#,
     ]
 
     @Test func currentVersionMatchesItsPinnedPromptFirstFields() throws {

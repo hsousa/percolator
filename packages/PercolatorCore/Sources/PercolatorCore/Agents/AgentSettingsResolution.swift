@@ -45,6 +45,9 @@ struct SettingsChange: Equatable, Sendable {
 /// provider the model catalog and the slash command names.
 protocol HostCaching: Sendable {
     func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, modelWeekly: [ModelUsageWindow]?, account: AccountID, at date: Date) async
+    /// When `account`'s usage was last recorded; nil without an entry. No default: an `async` extension default would
+    /// win over an actor's own synchronous method at a direct call (#826).
+    func usageUpdatedAt(account: AccountID) async -> Date?
     /// Replaces `provider`'s catalog (sanitized; an empty or equal one changes nothing); other providers' stay.
     func recordCatalog(_ models: [ModelInfo], provider: ProviderID) async
     /// Whether `provider` has a catalog stored (a stored account's probe records one only then).
@@ -74,6 +77,7 @@ struct NoHostCache: HostCaching {
     func recordPlan(_ plan: String?, account: AccountID, at date: Date) async {}
     func recordContextWindow(_ window: Int, model: String) async {}
     func contextWindow(for model: String) async -> Int? { nil }
+    func usageUpdatedAt(account: AccountID) async -> Date? { nil }
 }
 
 extension HostCaching {

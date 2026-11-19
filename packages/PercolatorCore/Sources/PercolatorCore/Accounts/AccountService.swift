@@ -29,6 +29,8 @@ actor AccountService {
     /// Told when an account's sign-in succeeded (after its refresh), with the account's provider: the daemon probes it
     /// with that provider's prober for its catalog, plan and usage.
     private let onSignedIn: (@Sendable (AccountID, ProviderID) async -> Void)?
+    /// Given a usage key and its provider on `usage.refresh` (`refreshUsage`): the daemon asks that provider's prober.
+    private let onUsageRefresh: (@Sendable (AccountID, ProviderID) async -> Void)?
     /// How the other providers read their accounts' identity (`AgentProvider.readIdentity`), by provider.
     private let identitySources: [ProviderID: AccountIdentitySource]
     /// Where an identity reader's process runs (its cwd) and the registry that tracks it.
@@ -56,6 +58,7 @@ actor AccountService {
         runner: any CommandRunning = ProcessRunner(), binary: @escaping BinaryResolver,
         environment: @escaping @Sendable () async -> [String: String] = { ProcessInfo.processInfo.environment },
         hostCache: HostCacheStore? = nil, onSignedIn: (@Sendable (AccountID, ProviderID) async -> Void)? = nil,
+        onUsageRefresh: (@Sendable (AccountID, ProviderID) async -> Void)? = nil,
         provider: any AgentProvider = AgentProviders.accountsProvider, systemProviders: [ProviderID]? = nil,
         readsSystemStatus: Bool = true, registry: ProcessGroupRegistry = .shared,
         home: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
@@ -68,6 +71,7 @@ actor AccountService {
         self.provider = provider
         self.hostCache = hostCache
         self.onSignedIn = onSignedIn
+        self.onUsageRefresh = onUsageRefresh
         self.store = store
         self.state = state
         self.sessions = sessions
@@ -78,6 +82,23 @@ actor AccountService {
     }
 
     func list() async -> [Account] { systemAccounts + (await store.list()) }
+
+    /// `usage.refresh` (#826): hands the usage key to its provider's prober (`onUsageRefresh`), which decides whether to
+    /// probe. `default` = the accounts provider's System account, `default:<p>` provider p's (registered ones only), any
+    /// other a stored account's provider. An unknown key does nothing: a popover opening is never an error.
+    func refreshUsage(_ key: AccountID) async {
+        guard let onUsageRefresh else { return }
+        let owner: ProviderID?
+        if key == Account.defaultID {
+            owner = provider.id
+        } else if let system = Account.systemProvider(of: key) {
+            owner = systemProviders.contains(system) ? system : nil
+        } else {
+            owner = await store.account(key).map { ProviderID(rawValue: $0.provider) }
+        }
+        guard let owner else { return }
+        await onUsageRefresh(key, owner)
+    }
 
     // MARK: System accounts
 

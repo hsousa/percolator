@@ -2,7 +2,8 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The usage gauge's popover, after Anthropic's: the session's context, a divider, then the plan's limits under a
-/// "Plan usage limits · Pro" header with the account at its right. Each item is a line (the label; the detail and the
+/// "Plan usage limits · Pro" header with the account at its right, the pace headline (`UsagePace`, #826) and the 5-hour,
+/// weekly and per-model items. Each item is a line (the label; the detail and the
 /// percent at the right) over a full-width bar; a limit's bar carries a tick where now sits in its window. A window past
 /// its reset shows a dash and a tertiary bar with no tick. The footer says when the figures were recorded.
 struct UsagePopover: View {
@@ -12,6 +13,7 @@ struct UsagePopover: View {
     /// Between items in one section, and around the divider.
     static let itemSpacing: CGFloat = 14
     let model: StatusBarModel
+    @Environment(\.usageRefresh) private var refreshUsage
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -24,10 +26,16 @@ struct UsagePopover: View {
             }
             .foregroundStyle(.secondary)
             .padding(.bottom, Spacing.l)
+            if let headline = model.pace.headline {
+                UsagePaceHeadline(headline: headline, id: "usage-pace").padding(.bottom, Spacing.l)
+            }
             if model.hasWindows {
                 VStack(alignment: .leading, spacing: Self.itemSpacing) {
                     if let row = model.fiveHour { windowItem(row, id: "usage-5h") }
                     if let row = model.sevenDay { windowItem(row, id: "usage-7d") }
+                    ForEach(Array(model.modelWeekly.enumerated()), id: \.offset) { index, row in
+                        windowItem(row, id: "usage-model-\(index)")
+                    }
                 }
             } else {
                 Text("Usage appears after the first reply", bundle: .module).foregroundStyle(.secondary)
@@ -42,6 +50,7 @@ struct UsagePopover: View {
         .frame(width: Self.width)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("usage-popover")
+        .onAppear { if let key = model.usageAccount { refreshUsage(key) } }
     }
 
     private var context: some View {
@@ -77,6 +86,8 @@ struct UsageItem: View {
     let percent: String
     let percentStyle: AnyShapeStyle
     let meter: UsageMeter
+    /// A warning glyph after the title (#826: on pace to run out before the reset).
+    var atRisk = false
 
     /// A limit window's item: dash and tertiary bar with no tick past its reset.
     init(window row: StatusBarModel.WindowRow) {
@@ -85,21 +96,31 @@ struct UsageItem: View {
             percentStyle: row.isPastReset ? AnyShapeStyle(.tertiary) : row.level.percentStyle,
             meter: UsageMeter(
                 fraction: row.barFraction, elapsed: row.isPastReset ? nil : row.elapsed,
-                fill: row.isPastReset ? AnyShapeStyle(.tertiary) : row.level.fillStyle))
+                fill: row.isPastReset ? AnyShapeStyle(.tertiary) : row.level.fillStyle),
+            atRisk: row.atRisk)
     }
 
-    init(title: String, detail: String, percent: String, percentStyle: AnyShapeStyle, meter: UsageMeter) {
+    init(title: String, detail: String, percent: String, percentStyle: AnyShapeStyle, meter: UsageMeter, atRisk: Bool = false) {
         self.title = title
         self.detail = detail
         self.percent = percent
         self.percentStyle = percentStyle
         self.meter = meter
+        self.atRisk = atRisk
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
-                Text(verbatim: title).fontWeight(.medium).foregroundStyle(.primary).lineLimit(1).layoutPriority(1)
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+                    Text(verbatim: title).fontWeight(.medium).foregroundStyle(.primary).lineLimit(1)
+                    if atRisk {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(StatusBarModel.Level.warning.style)
+                    }
+                }
+                .layoutPriority(1)
                 Spacer(minLength: 0)
                 Text(verbatim: detail).foregroundStyle(.secondary).lineLimit(1)
                 Text(verbatim: percent)

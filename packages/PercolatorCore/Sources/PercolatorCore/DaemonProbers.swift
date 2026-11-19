@@ -29,6 +29,12 @@ struct DaemonProbers: Sendable {
         await byProvider[provider]?.probeAfterSignIn(id)
     }
 
+    /// `usage.refresh` (#826): `key`'s provider's prober re-reads its usage in the background (a System key = that
+    /// provider's default account); a provider without a prober does nothing.
+    func refreshUsage(_ key: AccountID, provider: ProviderID) async {
+        await byProvider[provider]?.requestUsageRefresh(Account.isSystem(key) ? Account.defaultID : key)
+    }
+
     /// Probes each provider's default account again (#668: a CLI settings file changed).
     func reprobeDefaults() async {
         await accounts.reprobeDefault()

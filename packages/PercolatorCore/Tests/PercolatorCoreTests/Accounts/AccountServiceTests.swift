@@ -24,12 +24,13 @@ extension ManagerFixture {
     /// falls back to the (absent) config file and leaves the account as it is.
     func accountService(
         runner: any CommandRunning = StubRunner(status: 1, stdout: ""), logins: AccountLoginService? = nil,
-        onSignedIn: (@Sendable (AccountID, ProviderID) async -> Void)? = nil, systemProviders: [ProviderID]? = nil
+        onSignedIn: (@Sendable (AccountID, ProviderID) async -> Void)? = nil, systemProviders: [ProviderID]? = nil,
+        onUsageRefresh: (@Sendable (AccountID, ProviderID) async -> Void)? = nil
     ) -> AccountService {
         AccountService(
             store: accounts, state: store, sessions: manager, logins: logins ?? loginService(), runner: runner,
             binary: { URL(fileURLWithPath: "/opt/claude") }, environment: { ["PATH": "/usr/bin:/bin"] }, onSignedIn: onSignedIn,
-            systemProviders: systemProviders
+            onUsageRefresh: onUsageRefresh, systemProviders: systemProviders
         )
     }
 }

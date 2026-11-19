@@ -23,12 +23,15 @@ public struct FooterAccountRow: Equatable, Identifiable, Sendable {
     public var modelWeekly: [StatusBarModel.WindowRow]
     /// "Updated 2 min ago"; nil without a usage entry.
     public var updatedText: String?
+    /// The popover's pace headline (#826); the rows carry their hints (`WindowRow.atRisk`).
+    public var pace: UsagePace
 
     public init(
         id: String, provider: ProviderID, icon: ProviderIcon, providerName: String, accountLabel: String?, accountName: String,
         plan: String?, fiveHour: StatusBarModel.WindowRow?, sevenDay: StatusBarModel.WindowRow?,
-        modelWeekly: [StatusBarModel.WindowRow] = [], updatedText: String?
+        modelWeekly: [StatusBarModel.WindowRow] = [], updatedText: String?, pace: UsagePace = .none
     ) {
+        self.pace = pace
         self.id = id
         self.provider = provider
         self.icon = icon
@@ -64,6 +67,7 @@ public enum FooterAccounts {
             let effective = ProviderInfo.effective(info)
             func make(id: AccountID, name: String) -> FooterAccountRow {
                 let entry = usage[id]
+                let pace = UsagePace(entry, now: now, locale: locale, timeZone: timeZone)
                 return FooterAccountRow(
                     id: id, provider: provider, icon: ProviderIcon.icon(for: effective),
                     providerName: ProviderDisplay.name(for: effective), accountLabel: labelled ? name : nil, accountName: name,
@@ -71,22 +75,16 @@ public enum FooterAccounts {
                     fiveHour: entry?.fiveHour.map {
                         StatusBarModel.windowRow(
                             $0, fallbackTitle: StatusBarModel.fiveHourTitle, fallbackLength: StatusBarModel.fiveHourWindow,
-                            now: now, locale: locale, timeZone: timeZone)
+                            now: now, locale: locale, timeZone: timeZone, atRisk: pace.fiveHourAtRisk)
                     },
                     sevenDay: entry?.sevenDay.map {
                         StatusBarModel.windowRow(
                             $0, fallbackTitle: StatusBarModel.sevenDayTitle, fallbackLength: StatusBarModel.sevenDayWindow,
-                            now: now, locale: locale, timeZone: timeZone)
+                            now: now, locale: locale, timeZone: timeZone, atRisk: pace.sevenDayAtRisk)
                     },
-                    modelWeekly: (entry?.modelWeekly ?? []).prefix(AccountUsage.maxModelWindows).map { model in
-                        var row = StatusBarModel.windowRow(
-                            model.window, fallbackTitle: model.name, fallbackLength: StatusBarModel.sevenDayWindow,
-                            now: now, locale: locale, timeZone: timeZone)
-                        // The model's name, not a title derived from the window's length.
-                        row.title = model.name
-                        return row
-                    },
-                    updatedText: entry.map { StatusBarModel.updatedText($0.updatedAt, now: now, locale: locale) })
+                    modelWeekly: StatusBarModel.modelRows(entry, pace: pace, now: now, locale: locale, timeZone: timeZone),
+                    updatedText: entry.map { StatusBarModel.updatedText($0.updatedAt, now: now, locale: locale) },
+                    pace: pace)
             }
             let system = make(id: Account.systemID(for: provider), name: AccountDisplay.systemLabel)
             return [system] + mine.map { make(id: $0.id, name: $0.label) }

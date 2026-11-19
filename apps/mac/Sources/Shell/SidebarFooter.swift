@@ -102,6 +102,8 @@ private struct FooterProvidersCard: View {
                 if shows { ProvidersCard(rows: rows).transition(.opacity) }
             }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: shows)
+            // An account's popover re-reads its usage when it opens (#826); best effort (an older daemon refuses).
+            .environment(\.usageRefresh, UsageRefreshAction { [store] key in Task { try? await store.refreshUsage(key) } })
         }
     }
 }

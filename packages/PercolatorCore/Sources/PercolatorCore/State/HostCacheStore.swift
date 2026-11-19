@@ -271,6 +271,11 @@ actor HostCacheStore: HostCaching {
         return issues
     }
 
+    /// The entry's age for the on-demand refresh (#826): the older of its windows' and its per-model list's record time.
+    func usageUpdatedAt(account: AccountID) -> Date? {
+        usage[account].map { $0.modelWeekly == nil ? $0.updatedAt : min($0.updatedAt, $0.modelWeeklyRecordedAt) }
+    }
+
     /// `modelWeekly`: nil keeps the stored per-model list, a list (even empty) replaces it.
     func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, modelWeekly: [ModelUsageWindow]?, account: AccountID, at date: Date) async {
         let fiveHour = Self.sanitized(fiveHour), sevenDay = Self.sanitized(sevenDay)
@@ -280,7 +285,13 @@ actor HostCacheStore: HostCaching {
         var entry = usage[account] ?? AccountUsage(updatedAt: date)
         if let fiveHour { entry.fiveHour = fiveHour }
         if let sevenDay { entry.sevenDay = sevenDay }
-        if let modelWeekly { entry.modelWeekly = modelWeekly }
+        if let modelWeekly {
+            entry.modelWeekly = modelWeekly
+            entry.modelWeeklyUpdatedAt = date
+        } else if entry.modelWeekly != nil, entry.modelWeeklyUpdatedAt == nil {
+            // An entry from before 110: the list was recorded with the windows it kept until now.
+            entry.modelWeeklyUpdatedAt = entry.updatedAt
+        }
         entry.updatedAt = date
         if let old = usage[account], old.fiveHour == entry.fiveHour, old.sevenDay == entry.sevenDay, old.modelWeekly == entry.modelWeekly,
            date.timeIntervalSince(old.updatedAt) < Self.refreshInterval { return }

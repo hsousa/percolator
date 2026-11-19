@@ -7,7 +7,8 @@ import Testing
 extension CodexHistoryTests {
     func refreshProber(
         _ rig: Rig, accounts: AccountStore, cache: any HostCaching, enabled: Bool = true, interval: Duration? = nil,
-        timeout: Duration = TestTiming.beyondTheTimeLimit, clock: any Clock<Duration> = ContinuousClock()
+        timeout: Duration = TestTiming.beyondTheTimeLimit, clock: any Clock<Duration> = ContinuousClock(),
+        now: @escaping @Sendable () -> Date = { ManagerFixture.now }, binaryPath: String? = nil
     ) -> CatalogProber {
         let fake = rig.fake
         let base = ["PATH": "/usr/bin:/bin", "HOME": rig.temp.url.path]
@@ -15,11 +16,11 @@ extension CodexHistoryTests {
             enabled: enabled, timeout: timeout, registry: rig.registry, accounts: accounts, hostCache: cache,
             config: {
                 var config = CatalogProbeTests.emptyConfig
-                config.codexBinaryPath = fake.executable.path
+                config.codexBinaryPath = binaryPath ?? fake.executable.path
                 config.env = fake.environment
                 return config
             },
-            environment: { base }, home: rig.temp.url, now: { ManagerFixture.now }, clock: clock
+            environment: { base }, home: rig.temp.url, now: now, clock: clock
         ).sibling(probing: rig.provider, scope: .everyAccountWhileAvailable, usageRefreshInterval: interval)
     }
 

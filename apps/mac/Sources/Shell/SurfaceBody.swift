@@ -225,15 +225,17 @@ struct AgentSurfaceInputs: Equatable, Sendable {
             accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: store.accounts),
             current: session.accountID)
         statusBar = agent.map { agent in
-            StatusBarModel.Input(
+            let usageKey = Account.usageKey(pin: session.accountID, provider: agent.resolvedProvider)
+            return StatusBarModel.Input(
                 agent: agent,
                 projectDefaults: SettingsModel.agentDefaults(
                     project?.settings, provider: store.settingsProvider(for: agent.resolvedProvider)),
                 catalog: store.modelCatalog(for: agent.provider),
-                usage: store.usage[Account.usageKey(pin: session.accountID, provider: agent.resolvedProvider)],
+                usage: store.usage[usageKey],
                 accountName: AccountDisplay.label(for: session.accountID, in: store.accounts),
                 limitActive: agent.limit?.isActive(at: .now) ?? false,
-                provider: store.providerInfo(for: agent.resolvedProvider))
+                provider: store.providerInfo(for: agent.resolvedProvider),
+                usageAccount: usageKey)
         }
         projectCommands = providerInfo.slashCommands ? project?.slashCommands?[provider] : nil
         hostCommands = providerInfo.slashCommands ? store.slashCommands(for: provider) : []
@@ -371,6 +373,8 @@ private struct AgentSurfaceHost: View, Equatable {
         )
         // The agent's transcript layouts (ADR 0014), kept with its warm session: a switch back lays nothing out.
         .environment(\.transcriptLayouts, TranscriptLayoutSource(scope: actions.host, agent: agentID))
+        // The usage popover re-reads its account's usage when it opens (#826); best effort (an older daemon refuses).
+        .environment(\.usageRefresh, UsageRefreshAction { [weak store] key in Task { try? await store?.refreshUsage(key) } })
     }
 
     /// The composer's attachments (#130): the window's draft for the agent (kept in `SceneModel`, outliving this tab: a

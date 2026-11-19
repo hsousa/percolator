@@ -272,7 +272,7 @@ public struct RequestHandler: RequestHandling {
             case .daemonShutdown, .daemonCancelDrain:
                 return await daemonLifecycle(request)
             case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel,
-                .accountSetDefault:
+                .accountSetDefault, .usageRefresh:
                 guard let accounts else { return .failure(ProtocolError(code: .invalidRequest, message: "Accounts aren't available")) }
                 return try await handle(request, accounts: accounts, connection: connection, isRemote: isRemote)
             }
@@ -893,6 +893,9 @@ public struct RequestHandler: RequestHandling {
             return .accepted
         case .accountSetDefault(let params):
             return .defaultAccount(try await accounts.setDefault(params))
+        case .usageRefresh(let target):
+            await accounts.refreshUsage(target.accountID)
+            return .accepted
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't an account request"))
         }

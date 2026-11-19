@@ -396,7 +396,8 @@ public final class Daemon: Sendable {
             providerLogins: providerLogins(launches: launches, accounts: accounts, registry: registry),
             identitySources: identitySources(launches: launches),
             binary: accountsBinary, environment: base, hostCache: hostCache,
-            onSignedIn: { id, provider in await probers.afterSignIn(id, provider: provider) }, provider: accountsProvider,
+            onSignedIn: { id, provider in await probers.afterSignIn(id, provider: provider) },
+            onUsageRefresh: { key, provider in await probers.refreshUsage(key, provider: provider) }, provider: accountsProvider,
             systemProviders: providers.ids, readsSystemStatus: systemAccountStatus, registry: registry
         )
     }

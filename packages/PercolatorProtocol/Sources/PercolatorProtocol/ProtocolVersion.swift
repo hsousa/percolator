@@ -118,6 +118,8 @@
 /// 108: `AgentNotice.toolUseID` (optional): a notice about one tool call, e.g. Claude's auto mode denying it (#812)
 /// 109: `disk.usage` (`DiskUsageParams`) -> `diskUsage` (`DiskUsage`), `disk.reclaim` (`DiskReclaimParams`) -> `diskReclaim`
 ///     (`DiskReclaimResult`), event `disk.usageProgress` (`DiskUsageProgress`) (#804)
+/// 110: `usage.refresh` (`AccountTarget`) -> `.accepted`: re-read an account's usage when a usage popover opens;
+///     `AccountUsage.modelWeeklyUpdatedAt` (optional) (#826)
 public enum ProtocolVersion {
-    public static let current = 109
+    public static let current = 110
 }

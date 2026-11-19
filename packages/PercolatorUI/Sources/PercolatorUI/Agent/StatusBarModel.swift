@@ -22,11 +22,14 @@ public struct StatusBarModel: Equatable, Sendable {
         public var provider: ProviderInfo?
         /// The session's place in the build/test queue (`SlotQueue.status(for:)`); nil hides the item.
         public var slot: SlotStatus?
+        /// `usage`'s key (`Account.usageKey`), refreshed when the popover opens (#826); nil refreshes nothing.
+        public var usageAccount: AccountID?
 
         public init(
             agent: Agent, projectDefaults: AgentSettings?, catalog: [ModelInfo], usage: AccountUsage?, accountName: String,
-            limitActive: Bool, provider: ProviderInfo? = nil, slot: SlotStatus? = nil
+            limitActive: Bool, provider: ProviderInfo? = nil, slot: SlotStatus? = nil, usageAccount: AccountID? = nil
         ) {
+            self.usageAccount = usageAccount
             self.slot = slot
             self.provider = provider
             self.agent = agent
@@ -65,6 +68,8 @@ public struct StatusBarModel: Equatable, Sendable {
         public var isPastReset: Bool
         /// The percent's and the fill's colour level; normal past the reset.
         public var level: Level
+        /// On pace to run out before its reset (`UsagePace`): a warning glyph after the title (#826).
+        public var atRisk = false
 
         /// What the bar fills: the utilization, or nothing past the reset (the figure is stale).
         public var barFraction: Double { isPastReset ? 0 : fraction }
@@ -76,8 +81,10 @@ public struct StatusBarModel: Equatable, Sendable {
         }
 
         /// The row's accessibility label, carrying the figures too (a group exposes no value to every reader):
-        /// "5-hour limit, 21%, Resets in 2 hr".
-        public var accessibilityLabel: String { StatusBarModel.spokenLabel(title, spoken) }
+        /// "5-hour limit, 21%, Resets in 2 hr"; at risk "Weekly limit, at risk, 64%, …".
+        public var accessibilityLabel: String {
+            StatusBarModel.spokenLabel(atRisk ? "\(title), \(String(localized: "at risk", bundle: #bundle))" : title, spoken)
+        }
     }
 
     /// The modes Claude's mode menu offers (Claude's `default` is `manual`; `dontAsk` isn't offered).
@@ -141,14 +148,20 @@ public struct StatusBarModel: Equatable, Sendable {
     public let contextAccessibilityLabel: String
     public let fiveHour: WindowRow?
     public let sevenDay: WindowRow?
+    /// Per-model weekly windows (`modelRows`); empty without any.
+    public let modelWeekly: [WindowRow]
     /// "Plan usage limits · Pro" (the plan without its leading "Claude "), or just "Plan usage limits".
     public let limitsHeader: String
     /// The session's account, shown at the right of the limits header.
     public let accountName: String
     /// "Updated just now", "Updated 4 min ago"; nil without a usage window.
     public let footer: String?
-    /// The account has a 5-hour or weekly window; else the popover says usage appears after the first reply.
+    /// The account has a 5-hour, weekly or per-model window; else the popover says usage appears after the first reply.
     public let hasWindows: Bool
+    /// The popover's pace headline and the rows' hints (#826).
+    public let pace: UsagePace
+    /// The usage key the popover refreshes when it opens (`Input.usageAccount`).
+    public let usageAccount: AccountID?
 
     private let agentSettings: AgentSettings
 
@@ -198,13 +211,22 @@ public struct StatusBarModel: Equatable, Sendable {
         contextAccessibilityLabel = Self.spokenLabel(Self.contextTitle, contextSpoken)
 
         let usage = input.usage
+        let pace = UsagePace(usage, now: now, locale: locale, timeZone: timeZone)
+        self.pace = pace
+        usageAccount = input.usageAccount
         fiveHour = usage?.fiveHour.map {
-            Self.windowRow($0, fallbackTitle: Self.fiveHourTitle, fallbackLength: Self.fiveHourWindow, now: now, locale: locale, timeZone: timeZone)
+            Self.windowRow(
+                $0, fallbackTitle: Self.fiveHourTitle, fallbackLength: Self.fiveHourWindow, now: now, locale: locale, timeZone: timeZone,
+                atRisk: pace.fiveHourAtRisk)
         }
         sevenDay = usage?.sevenDay.map {
-            Self.windowRow($0, fallbackTitle: Self.sevenDayTitle, fallbackLength: Self.sevenDayWindow, now: now, locale: locale, timeZone: timeZone)
+            Self.windowRow(
+                $0, fallbackTitle: Self.sevenDayTitle, fallbackLength: Self.sevenDayWindow, now: now, locale: locale, timeZone: timeZone,
+                atRisk: pace.sevenDayAtRisk)
         }
-        hasWindows = fiveHour != nil || sevenDay != nil
+        // The headline may name a model's limit: its row is shown too.
+        modelWeekly = Self.modelRows(usage, pace: pace, now: now, locale: locale, timeZone: timeZone)
+        hasWindows = fiveHour != nil || sevenDay != nil || !modelWeekly.isEmpty
         limitsHeader = Self.limitsHeader(plan: usage?.plan, stripClaude: isClaude)
         accountName = input.accountName
 
@@ -379,17 +401,37 @@ public struct StatusBarModel: Equatable, Sendable {
 
     /// One usage window as a popover row; the sidebar footer builds its rows with it too.
     public static func windowRow(
-        _ window: UsageWindow, fallbackTitle: String, fallbackLength: TimeInterval, now: Date, locale: Locale, timeZone: TimeZone
+        _ window: UsageWindow, fallbackTitle: String, fallbackLength: TimeInterval, now: Date, locale: Locale, timeZone: TimeZone,
+        atRisk: Bool = false
     ) -> WindowRow {
         let title = windowTitle(minutes: window.durationMinutes, fallback: fallbackTitle)
-        let length = window.durationMinutes.flatMap { $0 > 0 && $0 <= maxWindowMinutes ? TimeInterval($0) * 60 : nil } ?? fallbackLength
+        let length = windowLength(window, fallback: fallbackLength)
         let fraction = min(1, max(0, window.utilization))
         let elapsed = window.resetsAt.map { min(1, max(0, (length - $0.timeIntervalSince(now)) / length)) }
         let isPastReset = window.resetsAt.map { $0 <= now } ?? false
         return WindowRow(
             title: title, fraction: fraction, elapsed: elapsed, percentText: isPastReset ? dash : percent(fraction),
             resetText: window.resetsAt.map { resetText($0, now: now, locale: locale, timeZone: timeZone) } ?? "",
-            isPastReset: isPastReset, level: isPastReset ? .normal : level(for: fraction))
+            isPastReset: isPastReset, level: isPastReset ? .normal : level(for: fraction), atRisk: atRisk)
+    }
+
+    /// A window's length in seconds: its own (`durationMinutes`, when usable), else `fallback`. The bar's tick and the
+    /// pace (`UsagePace`) both place the window's start by it.
+    static func windowLength(_ window: UsageWindow, fallback: TimeInterval) -> TimeInterval {
+        window.durationMinutes.flatMap { $0 > 0 && $0 <= maxWindowMinutes ? TimeInterval($0) * 60 : nil } ?? fallback
+    }
+
+    /// The per-model weekly rows in the daemon's order (at most `AccountUsage.maxModelWindows`), each titled with its
+    /// model's name and carrying its pace hint. The sidebar footer builds its rows with it too.
+    static func modelRows(_ usage: AccountUsage?, pace: UsagePace, now: Date, locale: Locale, timeZone: TimeZone) -> [WindowRow] {
+        (usage?.modelWeekly ?? []).prefix(AccountUsage.maxModelWindows).enumerated().map { index, model in
+            var row = windowRow(
+                model.window, fallbackTitle: model.name, fallbackLength: sevenDayWindow, now: now, locale: locale, timeZone: timeZone,
+                atRisk: pace.modelWeeklyAtRisk.indices.contains(index) && pace.modelWeeklyAtRisk[index])
+            // The model's name, not a title derived from the window's length.
+            row.title = model.name
+            return row
+        }
     }
 
     /// "Updated just now" under a minute, else "Updated 4 min ago", "Updated 1 hr ago", "Updated 1 day ago": the largest

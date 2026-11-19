@@ -113,6 +113,9 @@ public struct AccountUsage: Codable, Hashable, Sendable {
     public var plan: String?
     /// Per-model weekly windows; added in 62. nil = unknown (older peer or cache; a cached list stays), empty = the account has none.
     public var modelWeekly: [ModelUsageWindow]?
+    /// When `modelWeekly` was last recorded (`updatedAt` moves with every 5-hour/weekly record, which may keep an older
+    /// per-model list); nil = unknown (older peer or cache), read as `updatedAt`. Added in 110 (#826); malformed -> nil.
+    public var modelWeeklyUpdatedAt: Date?
 
     /// Longest plan accepted, in UTF-8 bytes.
     public static let maxPlanLength = 64
@@ -134,16 +137,23 @@ public struct AccountUsage: Codable, Hashable, Sendable {
         return plan.isEmpty || plan.utf8.count > maxPlanLength ? nil : plan
     }
 
-    public init(fiveHour: UsageWindow? = nil, sevenDay: UsageWindow? = nil, updatedAt: Date, plan: String? = nil, modelWeekly: [ModelUsageWindow]? = nil) {
+    public init(
+        fiveHour: UsageWindow? = nil, sevenDay: UsageWindow? = nil, updatedAt: Date, plan: String? = nil, modelWeekly: [ModelUsageWindow]? = nil,
+        modelWeeklyUpdatedAt: Date? = nil
+    ) {
         self.fiveHour = fiveHour
         self.sevenDay = sevenDay
         self.updatedAt = updatedAt
         self.plan = plan
         self.modelWeekly = modelWeekly
+        self.modelWeeklyUpdatedAt = modelWeeklyUpdatedAt
     }
 
+    /// When the per-model windows were recorded: `modelWeeklyUpdatedAt`, else `updatedAt`.
+    public var modelWeeklyRecordedAt: Date { modelWeeklyUpdatedAt ?? updatedAt }
+
     private enum CodingKeys: String, CodingKey {
-        case fiveHour, sevenDay, updatedAt, plan, modelWeekly
+        case fiveHour, sevenDay, updatedAt, plan, modelWeekly, modelWeeklyUpdatedAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -154,6 +164,7 @@ public struct AccountUsage: Codable, Hashable, Sendable {
         plan = try container.decodeIfPresent(String.self, forKey: .plan)
         // A malformed list reads as unknown: it must not fail the whole entry (and with it a cache file or a Welcome).
         modelWeekly = (try? container.decodeIfPresent([ModelUsageWindow].self, forKey: .modelWeekly)) ?? nil
+        modelWeeklyUpdatedAt = (try? container.decodeIfPresent(Date.self, forKey: .modelWeeklyUpdatedAt)) ?? nil
     }
 }
 

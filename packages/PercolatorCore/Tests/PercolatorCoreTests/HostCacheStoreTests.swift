@@ -13,6 +13,10 @@ actor LateHostCache: HostCaching {
         await inner?.recordUsage(fiveHour, sevenDay, modelWeekly: modelWeekly, account: account, at: date)
     }
 
+    func usageUpdatedAt(account: AccountID) async -> Date? {
+        await inner?.usageUpdatedAt(account: account)
+    }
+
     func recordCatalog(_ models: [ModelInfo], provider: ProviderID) async {
         await inner?.recordCatalog(models, provider: provider)
     }

@@ -50,7 +50,38 @@ import Testing
         #expect(await r.state.snapshot.usage["default"]?.modelWeekly == list)
         let (state, cache) = restarted(r)
         #expect(await cache.load().isEmpty)
-        #expect(await state.snapshot.usage["default"] == AccountUsage(fiveHour: five, updatedAt: Self.t0, modelWeekly: list))
+        #expect(await state.snapshot.usage["default"]
+            == AccountUsage(fiveHour: five, updatedAt: Self.t0, modelWeekly: list, modelWeeklyUpdatedAt: Self.t0))
+    }
+
+    /// #826: the on-demand refresh reads an entry's age here.
+    @Test func usageUpdatedAtIsTheEntrysRecordTime() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        await r.cache.load()
+        #expect(await r.cache.usageUpdatedAt(account: "default") == nil)
+        await r.cache.recordUsage(five, nil, modelWeekly: nil, account: "default", at: Self.t0)
+        #expect(await r.cache.usageUpdatedAt(account: "default") == Self.t0)
+        #expect(await NoHostCache().usageUpdatedAt(account: "default") == nil, "a cache that keeps nothing knows no age")
+    }
+
+    /// #826: a 5-hour/weekly record (live events) keeps an older per-model list: its own time stays, and the entry's
+    /// age for the on-demand refresh is the older of the two.
+    @Test func theModelListKeepsItsOwnRecordTime() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        await r.cache.load()
+        await r.cache.recordUsage(five, nil, modelWeekly: [Self.model("Opus")], account: "default", at: Self.t0)
+        await r.cache.recordUsage(UsageWindow(utilization: 0.5), nil, modelWeekly: nil, account: "default", at: Self.t1)
+        let entry = await r.state.snapshot.usage["default"]
+        #expect(entry?.updatedAt == Self.t1)
+        #expect(entry?.modelWeeklyUpdatedAt == Self.t0)
+        #expect(await r.cache.usageUpdatedAt(account: "default") == Self.t0)
+        let (_, cache) = restarted(r)
+        await cache.load()
+        #expect(await cache.usageUpdatedAt(account: "default") == Self.t0, "persisted")
+        await r.cache.recordUsage(nil, nil, modelWeekly: [Self.model("Opus", 0.5)], account: "default", at: Self.t1)
+        #expect(await r.cache.usageUpdatedAt(account: "default") == Self.t1)
     }
 
     @Test func nilKeepsTheStoredListAndEmptyClearsIt() async throws {
@@ -160,7 +191,8 @@ import Testing
         await r.cache.recordUsage(nil, nil, modelWeekly: [Self.model("Sonnet")], account: "default", at: Self.t0)
         await r.cache.recordPlan("Claude Pro", account: "default", at: Self.t0)
         await r.cache.recordPlan(nil, account: "default", at: Self.t1)
-        #expect(await r.state.snapshot.usage["default"] == AccountUsage(updatedAt: Self.t0, modelWeekly: [Self.model("Sonnet")]))
+        #expect(await r.state.snapshot.usage["default"]
+            == AccountUsage(updatedAt: Self.t0, modelWeekly: [Self.model("Sonnet")], modelWeeklyUpdatedAt: Self.t0))
         // An empty list counts as nothing: the plan-only rule applies.
         await r.cache.recordUsage(nil, nil, modelWeekly: [], account: "other", at: Self.t0)
         await r.cache.recordPlan("Claude Pro", account: "other", at: Self.t0)

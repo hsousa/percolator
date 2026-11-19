@@ -124,6 +124,7 @@ import Testing
         case .projectSetDefaultAccount: "project.setDefaultAccount"
         case .projectSetDefault: "project.setDefault"
         case .accountSetDefault: "account.setDefault"
+        case .usageRefresh: "usage.refresh"
         case .agentSetSettings: "agent.setSettings"
         case .pairingApprove: "pairing.approve"
         case .pairingDeny: "pairing.deny"
@@ -435,6 +436,7 @@ import Testing
         107: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         108: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         109: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        110: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -502,6 +504,7 @@ import Testing
         107: ["mac", "ios", "cli", "test", "tool"],
         108: ["mac", "ios", "cli", "test", "tool"],
         109: ["mac", "ios", "cli", "test", "tool"],
+        110: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -566,6 +569,7 @@ import Testing
         107: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         108: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         109: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        110: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -667,6 +671,7 @@ import Testing
             .projectSetDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: nil)),
             .projectSetDefault(SetProjectDefaultParams(projectID: project.id)),
             .accountSetDefault(SetDefaultAccountParams(accountID: nil)),
+            .usageRefresh(AccountTarget(accountID: "a")),
             .agentSetSettings(SetAgentSettingsParams(agentID: agent, settings: AgentSettings())),
             .pairingApprove(id: "p"),
             .pairingDeny(id: "p"),
@@ -1000,6 +1005,7 @@ import Testing
         107: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         108: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         109: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        110: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1135,5 +1141,6 @@ extension WireSurfaceTests {
         107: [64, 96, 96],
         108: [64, 96, 96],
         109: [64, 96, 96],
+        110: [64, 96, 96],
     ]
 }

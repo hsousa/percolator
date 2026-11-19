@@ -71,6 +71,8 @@ final class ComposerNSTextView: NSTextView {
         field.textContainerInset = .zero
         field.textContainer?.lineFragmentPadding = lineFragmentPadding
         field.setAccessibilityIdentifier("composer-field")
+        // No Writing Tools affordance bubble at the field's trailing edge: it covers the composer's `+`.
+        field.writingToolsBehavior = .none
         field.textContainer?.widthTracksTextView = true
         field.isVerticallyResizable = true
         field.isHorizontallyResizable = false

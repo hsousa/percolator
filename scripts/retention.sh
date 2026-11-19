@@ -1,7 +1,10 @@
-# Sourced (#798): which run results a worktree keeps. One rule for the scripts that write them (test-vm.sh, perf.sh)
-# and for gc.sh, which applies it to every worktree.
+# Sourced (#798): which run results a worktree keeps, applied by the scripts that write them (test-vm.sh, perf.sh)
+# after each run. The daemon applies the same rules with the default counts in every checkout it manages: the root
+# .percolator.json disk.disposable mirrors them (#807; tests/test-gc.sh checks the counts match).
 #   PERCOLATOR_VM_RESULTS_KEEP  newest test-vm.sh result folders kept in .build/vm-results (default 5)
 #   PERCOLATOR_PERF_KEEP        newest perf.sh runs whose .xcresult/.trace stay in .build/perf (default 5)
+RETENTION_VM_RESULTS_DEFAULT=5
+RETENTION_PERF_DEFAULT=5
 
 # retention_keep <env name> <default>: prints the count; a value that is not an integer >= 1 fails with a message.
 retention_keep() {
@@ -52,7 +55,7 @@ stale_stamped() {
   return 0
 }
 
-# What each writer's retention covers: gc.sh and the writers agree by calling these.
+# What each writer's retention covers.
 # A test-vm.sh run in progress holds its pid in <folder>/.running: never stale while that pid lives (runs overlap in
 # one worktree, and a long one is soon the oldest).
 stale_vm_results() {

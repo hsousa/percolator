@@ -77,7 +77,7 @@ fi
 source "$root/scripts/test-args.sh"
 # retention_keep, stale_vm_results, prune_stale.
 source "$root/scripts/retention.sh"
-if ! results_keep=$(retention_keep PERCOLATOR_VM_RESULTS_KEEP 5 2>&1); then
+if ! results_keep=$(retention_keep PERCOLATOR_VM_RESULTS_KEEP "$RETENTION_VM_RESULTS_DEFAULT" 2>&1); then
   log "$results_keep"
   exit 2
 fi
@@ -256,7 +256,8 @@ has_test_scope ${test_args[@]+"${test_args[@]}"} && scope=()
 stamp=$(date +%Y%m%d-%H%M%S)-$slot
 out="$results_root/$stamp"
 mkdir -p "$out"
-# In use until cleanup: another run's (or gc.sh's) retention leaves the folder alone while this pid lives.
+# In use until cleanup: another run's retention and the daemon's disk.disposable sweep (#807) leave the folder
+# alone while this pid lives.
 echo $$ > "$out/.running"
 # Test step: pool `tests` holds no build budget; its watchdog (cap PERCOLATOR_VM_MAX_RUN, 30 min idle) sees the
 # guest's output and writes the hang report. Lock order vm -> tests.

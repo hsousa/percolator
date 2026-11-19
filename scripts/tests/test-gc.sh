@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests for scripts/gc.sh and scripts/retention.sh (#798) on a throwaway repo with two worktrees, a fake DerivedData,
-# stub `xcrun` and `tart`, and the real xcslot queue in a throwaway XCSLOT_HOME. Run: scripts/tests/test-gc.sh
+# stub `xcrun` and `tart`, and the real xcslot queue in a throwaway XCSLOT_HOME; and this repo's .percolator.json
+# disk.disposable rules (#807). Run: scripts/tests/test-gc.sh
 set -uo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
@@ -167,6 +168,8 @@ run() { # run [env assignments...] -- [gc.sh args...]; sets $status
 snapshot() { find "$main" "$other" "$work/dd" "$work/sims" -not -path '*/.git/*' | sort; }
 listed() { grep -q "	$1\$" "$work/out"; }
 
+trees() { find "$main" "$other" -not -path '*/.git/*' | sort; }
+
 # MARK: gc.sh --worktree
 
 fixture
@@ -176,32 +179,21 @@ run -- --worktree --dry-run
 check "worktree dry-run: exits 0 and removes nothing" $?
 grep -Eq '^would free [0-9.]+ (KB|MB|GB)$' "$work/out"; check "worktree dry-run: the total it would free" $?
 sed '$d' "$work/out" > "$work/dry"
+listed "$main/packages/Pkg A/.build/diff-coverage"; check "worktree dry-run: names the coverage profile" $?
 
 run -- --worktree
 [[ $status -eq 0 ]] && sed '$d' "$work/out" | diff - "$work/dry" > /dev/null && grep -Eq '^freed [0-9.]+ (KB|MB|GB)$' "$work/out"
 check "worktree: lists what the dry-run listed, then what it freed" $?
-[[ $(ls "$main/.build/vm-results" | tr '\n' ' ') == "20261113-101010-vm3 20261114-101010-vm4 20261115-101010-vm5 20261116-101010-vm6 20261117-101010-vm7 notes " ]]
-check "worktree: the newest 5 result folders stay (and what is not a run)" $?
-[[ $(ls -d "$main/.build/perf"/*.xcresult | wc -l) -eq 5 && ! -e "$main/.build/perf/20261112-101010-idle.xcresult" \
-  && $(ls "$main/.build/perf"/*.txt | wc -l) -eq 7 && -d "$main/.build/perf/DerivedData" ]]
-check "worktree: the newest 5 perf bundles stay, every summary, the perf DerivedData" $?
-[[ ! -e "$main/.build/bench/run1/work" && -f "$main/.build/bench/run1/summary.txt" && -d "$main/.build/bench/run1/store" ]]
-check "worktree: a bench run's work folder goes, its results stay" $?
-[[ ! -e "$main/packages/Pkg A/.build/diff-coverage" && -d "$main/packages/Pkg A/.build/coverage/debug" \
-  && -d "$main/packages/Pkg A/.build/index-build" && -d "$main/tools/Tool/.build/coverage" ]]
-check "worktree: the coverage profile goes; a fresh coverage build and index stay warm for the next issue" $?
+[[ ! -e "$main/packages/Pkg A/.build/diff-coverage" ]]; check "worktree: the coverage profile goes (the branch is done)" $?
+snapshot | grep -v '/packages/Pkg A/.build/diff-coverage$' | diff - <(grep -v '/packages/Pkg A/.build/diff-coverage$' "$work/before") > "$work/diff"
+status=$?; cp "$work/diff" "$work/out"
+check "worktree: nothing else goes (run output, coverage builds, indexes: the daemon's disk.disposable)" $status
+[[ ! -s "$work/log" ]]; check "worktree: no simulator or image is touched" $?
 run GC_ROOT="$other" -- --worktree
-[[ $status -eq 0 && ! -e "$other/packages/Pkg A/.build/coverage" && ! -e "$other/packages/Pkg A/.build/index-build" \
-  && ! -e "$other/tools/Tool/.build/coverage" && ! -e "$other/packages/Pkg A/.build/diff-coverage" \
-  && -d "$other/packages/Pkg A/.build/arm64-apple-macosx" && -d "$main/.build/vm-results/notes" ]]
-check "worktree: coverage builds and index untouched for --days go (packages and tools, a name with a space)" $?
-fixture
-snapshot > "$work/before"
-run -- --worktree
-[[ -d "$main/packages/Pkg A/.build/arm64-apple-macosx" && -d "$main/.build/vm-derived/Build" ]]
-check "worktree: the plain build and the VM lane's DerivedData stay" $?
-(cd "$work" && snapshot | grep -v "^$main" | diff -q - <(grep -v "^$main" "$work/before") > /dev/null) && [[ ! -s "$work/log" ]]
-check "worktree: nothing outside this worktree is touched (other worktree, DerivedData, simulators, tart)" $?
+[[ $status -eq 0 && ! -e "$other/packages/Pkg A/.build/diff-coverage" && -d "$other/packages/Pkg A/.build/coverage" \
+  && -d "$other/packages/Pkg A/.build/index-build" && -d "$other/tools/Tool/.build/coverage" \
+  && -d "$main/.build/vm-results/notes" ]]
+check "worktree: an old coverage build and index stay (a name with a space); the profile goes" $?
 
 env XCSLOT_HOME="$work/slots" "$xcslot" run --pool tests --label gc-holder -- sleep 60 > /dev/null 2>&1 &
 holders+=($!)
@@ -212,12 +204,11 @@ done
 [[ $(find "$work/slots" -path '*/pools/*/tickets/*.json' 2> /dev/null | wc -l) -gt 0 ]]
 check "a holder has a ticket (positive control)" $?
 fixture
-snapshot > "$work/before"
 run -- --worktree
-[[ $status -eq 0 && ! -e "$main/.build/bench/run1/work" ]]
+[[ $status -eq 0 && ! -e "$main/packages/Pkg A/.build/diff-coverage" ]]
 check "worktree: runs while another worktree holds a ticket" $?
 
-# A ticket of this worktree (a bench or coverage run here): its files are in use.
+# A ticket of this worktree (a coverage run here): its files are in use.
 (cd "$main/packages" && exec env XCSLOT_HOME="$work/slots" "$xcslot" run --pool tests --label gc-own -- sleep 60 > /dev/null 2>&1) &
 holders+=($!)
 for _ in $(seq 1 150); do
@@ -257,25 +248,17 @@ run -- --dry-run
 check "machine-wide dry-run: exits 0, removes nothing, deletes no image or simulator" $?
 sed '$d' "$work/out" > "$work/dry"
 
+trees > "$work/trees"
 run --
 [[ $status -eq 0 ]] && sed '$d' "$work/out" | diff - "$work/dry" > "$work/diff"
 ok=$?; [[ $ok -eq 0 ]] || cp "$work/diff" "$work/out"
 check "machine-wide: lists what the dry-run listed" $ok
 run_out=$(cat "$work/out")
-for tree_root in "$main" "$other"; do
-  [[ $(ls "$tree_root/.build/vm-results" | wc -l) -eq 6 && $(ls -d "$tree_root/.build/perf"/*.xcresult | wc -l) -eq 5 \
-    && ! -e "$tree_root/.build/bench/run1/work" ]]
-  check "machine-wide: results past retention and bench work go in ${tree_root##*/}" $?
-done
-[[ -d "$main/packages/Pkg A/.build/coverage" && -d "$main/packages/Pkg A/.build/diff-coverage" \
-  && -d "$main/packages/Pkg A/.build/index-build" && -d "$main/tools/Tool/.build/coverage" ]]
-check "machine-wide: build output touched within --days stays" $?
-[[ ! -e "$other/packages/Pkg A/.build/coverage" && ! -e "$other/packages/Pkg A/.build/diff-coverage" \
-  && ! -e "$other/packages/Pkg A/.build/index-build" && ! -e "$other/tools/Tool/.build/coverage" \
-  && -d "$other/packages/Pkg A/.build/arm64-apple-macosx" ]]
-check "machine-wide: build output untouched for --days goes, the plain build stays" $?
-[[ -d "$work/dd/Live-aaa" && ! -e "$work/dd/Gone-bbb" && ! -e "$work/dd/Old-ccc" ]]
-check "DerivedData: a live workspace's stays; a gone workspace's and an untouched one go" $?
+trees | diff - "$work/trees" > "$work/diff"
+status=$?; cp "$work/diff" "$work/out"
+check "machine-wide: worktrees are left to the daemon (run output, old builds, profiles all stay)" $status
+[[ -d "$work/dd/Live-aaa" && -d "$work/dd/Gone-bbb" && ! -e "$work/dd/Old-ccc" ]]
+check "DerivedData: a recent one stays (also one whose workspace is gone: the daemon's, #802); an untouched one goes" $?
 [[ -d "$work/dd/ModuleCache.noindex" && -d "$work/dd/Broken-ddd" && -d "$work/dd/NoPath-eee" ]]
 check "DerivedData: no info.plist, an unreadable one, one without WorkspacePath are left alone" $?
 s1="$work/sims/S1/data"
@@ -296,18 +279,18 @@ fixture
 run STUB_NO_GOLDEN=1 STUB_NO_SIMS=1 --
 [[ $status -eq 0 ]] && ! grep -q '^tart delete' "$work/log" && ! grep -q 'tart image' "$work/out"
 check "tart: without the golden image the pulled images stay" $?
-grep -q 'skipping simulators' "$work/out" && [[ ! -e "$work/dd/Gone-bbb" && -d "$s1/Library/Caches/com.apple.coresymbolicationd" ]]
+grep -q 'skipping simulators' "$work/out" && [[ ! -e "$work/dd/Old-ccc" && -d "$s1/Library/Caches/com.apple.coresymbolicationd" ]]
 check "simulators: no list skips them, the rest still runs" $?
 
 # What cannot be removed is named, not listed or counted; the run goes on.
 fixture
-chmod 555 "$main/.build/vm-results"
+chmod 555 "$work/dd"
 run STUB_TART_FAIL=1 STUB_SIMCTL_FAIL=1 --
-chmod 755 "$main/.build/vm-results"
-[[ $status -eq 0 ]] && grep -q "^gc.sh: could not remove $main/.build/vm-results/20261111-101010-vm1\$" "$work/out" \
-  && ! listed "$main/.build/vm-results/20261111-101010-vm1" && [[ -d "$main/.build/vm-results/20261111-101010-vm1" ]]
+chmod 755 "$work/dd"
+[[ $status -eq 0 ]] && grep -q "^gc.sh: could not remove $work/dd/Old-ccc\$" "$work/out" \
+  && ! listed "$work/dd/Old-ccc" && [[ -d "$work/dd/Old-ccc" ]]
 check "a path that cannot be removed is named on stderr and not listed" $?
-[[ ! -e "$main/.build/bench/run1/work" && ! -e "$work/dd/Gone-bbb" ]] && grep -Eq '^freed [0-9.]+ (KB|MB|GB)$' "$work/out"
+[[ ! -e "$s1/Library/Caches/com.apple.coresymbolicationd" ]] && grep -Eq '^freed [0-9.]+ (KB|MB|GB)$' "$work/out"
 check "a path that cannot be removed does not stop the rest" $?
 grep -q 'tart delete .* failed' "$work/out" && ! grep -q '	tart image' "$work/out" \
   && grep -q 'simctl delete unavailable failed' "$work/out" && ! grep -q '	unavailable simulator' "$work/out"
@@ -315,8 +298,9 @@ check "an image or simulator that was not deleted is not counted as freed" $?
 
 fixture
 run -- --days 0
-[[ $status -eq 0 && ! -e "$main/packages/Pkg A/.build/coverage" && ! -e "$work/dd/Live-aaa" && -d "$work/dd/ModuleCache.noindex" ]]
-check "--days 0: every build output and DerivedData folder with a workspace is stale" $?
+[[ $status -eq 0 && ! -e "$work/dd/Live-aaa" && ! -e "$work/dd/Gone-bbb" && -d "$work/dd/ModuleCache.noindex" \
+  && -d "$main/packages/Pkg A/.build/coverage" ]]
+check "--days 0: every DerivedData folder with a workspace is stale; worktrees still untouched" $?
 
 fixture
 old "$work/dd/Live-aaa"
@@ -324,18 +308,6 @@ touch "$work/dd/Live-aaa/Build"
 run -- --days 30
 [[ -d "$work/dd/Live-aaa" && ! -e "$work/dd/Old-ccc" ]]
 check "DerivedData: one change inside keeps the folder" $?
-
-fixture
-run PERCOLATOR_VM_RESULTS_KEEP=2 PERCOLATOR_PERF_KEEP=1 --
-[[ $(ls "$other/.build/vm-results" | wc -l) -eq 3 && $(ls -d "$other/.build/perf"/*.xcresult | wc -l) -eq 1 ]]
-check "the retention knobs apply to every worktree" $?
-
-# A folder that is no git repository: itself only.
-fixture
-rm -rf "$main/.git"
-run --
-[[ $status -eq 0 && $(ls "$main/.build/vm-results" | wc -l) -eq 6 && $(ls "$other/.build/vm-results" | wc -l) -eq 8 ]]
-check "machine-wide outside a git repository: this folder only" $?
 
 fixture
 snapshot > "$work/before"
@@ -346,8 +318,32 @@ for arguments in "--days" "--days x" "--all"; do
   check "'$arguments' is a usage error, nothing removed" $?
 done
 run PERCOLATOR_VM_RESULTS_KEEP=0 -- --worktree
-[[ $status -eq 2 ]] && grep -q "PERCOLATOR_VM_RESULTS_KEEP='0' is not a count" "$work/out" && snapshot | diff -q - "$work/before" > /dev/null
-check "a bad retention count exits 2, nothing removed" $?
+[[ $status -eq 0 ]]; check "gc.sh no longer reads the retention knobs (the writers and the daemon apply them)" $?
+
+# MARK: this repo's disk.disposable (#807)
+
+repo=$(cd -- "$here/../.." && pwd)
+# `.percolator.json` is JSON5: its comments are whole `//` lines.
+rules=$(grep -v '^[[:space:]]*//' "$repo/.percolator.json" | jq -c '.disk.disposable // [] | .[]' 2> "$work/out")
+[[ $? -eq 0 && -n "$rules" ]]; check "disk.disposable: the root .percolator.json declares rules" $?
+ignored_all=0
+while IFS= read -r rule; do
+  glob=$(jq -r .glob <<< "$rule")
+  # One concrete path the glob matches: a digit class -> 0, any other wildcard -> x.
+  sample=$(sed 's/\[0-9\]/0/g; s/[*?]/x/g' <<< "$glob")
+  if ! git -C "$repo" check-ignore -q -- "$sample"; then
+    echo "not git-ignored: $glob ($sample)" >> "$work/ignored"
+    ignored_all=1
+  fi
+done <<< "$rules"
+[[ $ignored_all -eq 0 ]]; status=$?; cp "$work/ignored" "$work/out" 2> /dev/null || : > "$work/out"
+check "disk.disposable: every declared glob is git-ignored (the daemon deletes nothing else)" $status
+keeps() { jq -rs --arg dir "$1" '[.[] | select(.glob | startswith($dir)) | .keep] | unique | join(",")' <<< "$rules"; }
+[[ $(keeps .build/vm-results/) == "$RETENTION_VM_RESULTS_DEFAULT" && $(keeps .build/perf/) == "$RETENTION_PERF_DEFAULT" ]]
+status=$?; echo "vm $(keeps .build/vm-results/) perf $(keeps .build/perf/)" > "$work/out"
+check "disk.disposable: vm-results and perf keep counts are retention.sh's defaults" $status
+! jq -r .glob <<< "$rules" | grep -Eq '(^|/)\.build/(vm-derived|perf/DerivedData)(/|$)|^\.build/(arm64|x86_64)|\*\*'
+check "disk.disposable: never the VM lane's DerivedData, perf's DerivedData, a plain build; no **" $?
 
 if [[ $failures -gt 0 ]]; then
   echo "$failures failed"

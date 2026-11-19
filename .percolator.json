@@ -1,5 +1,22 @@
 {
   "version": 1,
   // Pooled worktrees (#748) keep ignored files across sessions; a stray profraw outside `.build` fails diff-coverage (#468).
-  "worktrees": {"reuse": {"wipe": ["*.profraw"]}}
+  "worktrees": {"reuse": {"wipe": ["*.profraw"]}},
+  // What the daemon prunes in every checkout (#807, ADR 0017). Run output mirrors scripts/retention.sh (same stamp, same
+  // keep counts: its defaults); a builder's own scratch lives while its `.running` pid does. Stale coverage builds,
+  // indexes and profiles go after 14 days untouched (each build rewrites their `debug` link and `.lock`). Never the plain
+  // build, `.build/vm-derived`, `.build/perf/DerivedData`. tests/test-gc.sh checks each glob is git-ignored.
+  "disk": {"disposable": [
+    {"glob": ".build/vm-results/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*", "keep": 5},
+    {"glob": ".build/perf/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*.xcresult", "keep": 5},
+    {"glob": ".build/perf/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*.trace", "keep": 5},
+    {"glob": ".build/perf/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*.trace.log", "keep": 5},
+    {"glob": ".build/bench/*/work", "olderThanDays": 1},
+    {"glob": "packages/*/.build/coverage", "olderThanDays": 14},
+    {"glob": "packages/*/.build/index-build", "olderThanDays": 14},
+    {"glob": "packages/*/.build/diff-coverage", "olderThanDays": 14},
+    {"glob": "tools/*/.build/coverage", "olderThanDays": 14},
+    {"glob": "tools/*/.build/index-build", "olderThanDays": 14},
+    {"glob": "tools/*/.build/diff-coverage", "olderThanDays": 14}
+  ]}
 }

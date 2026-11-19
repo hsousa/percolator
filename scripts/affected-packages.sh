@@ -99,6 +99,11 @@ while IFS= read -r path; do
     apps/mac/*) lane_mac=1; [[ "$path" != *.xcodeproj/* ]] || add ProjectFormatCheck ;;
     apps/ios/*) lane_ios=1; [[ "$path" != *.xcodeproj/* ]] || add ProjectFormatCheck ;;
     helpers/browser-host/*|scripts/browser-host/*) lane_host=1 ;;
+    # This repo's disk.disposable rules (#807): Core RepoDisposableRulesTests and test-gc.sh read both.
+    .percolator.json|.gitignore)
+      add PercolatorCore
+      gc_test="scripts/tests/test-gc.sh"
+      [[ ! -f "$root/$gc_test" || "$script_tests" == *" $gc_test "* ]] || script_tests="$script_tests$gc_test " ;;
     scripts/tests/*/*) add_tests_naming "" ;;  # a helper shared by the script tests: all of them
     scripts/tests/*.sh)  # a deleted test is no lane
       [[ ! -f "$root/$path" || "$script_tests" == *" $path "* ]] || script_tests="$script_tests$path " ;;

@@ -84,6 +84,9 @@ check "a rerun into the same --out appends its batch; each fast n=1 row counts o
 "$bench" --yes --keep-work --n 1 --jobs fast,boom --jobs-file "$work/jobs.sh" --out "$work/kept" > "$work/out" 2>&1 \
   && [[ -d "$work/kept/work" ]]
 check "#798: --keep-work keeps the work folder" $?
+pid=$(cat "$work/kept/work/.running" 2> /dev/null)
+[[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2> /dev/null
+check "#807: work/ held the run's .running pid (the daemon's sweep spares it while it lives), dead once the run ended" $?
 "$bench" --yes --n 1 --jobs boom --jobs-file "$work/jobs.sh" --out "$work/kept" > "$work/out" 2>&1 \
   && [[ ! -e "$work/kept/work" && $(wc -l < "$work/kept/batches.tsv") -eq 1 ]]
 check "#798: a rerun without it removes a kept work folder (also when every job was skipped)" $?

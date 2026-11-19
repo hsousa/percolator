@@ -43,7 +43,7 @@ for argument in "$@"; do
   esac
 done
 
-keep=$(retention_keep PERCOLATOR_PERF_KEEP 5) || exit 2
+keep=$(retention_keep PERCOLATOR_PERF_KEEP "$RETENTION_PERF_DEFAULT") || exit 2
 
 if [[ $confirmed -eq 0 ]]; then
   if [[ ! -t 0 ]]; then

@@ -63,6 +63,10 @@ expect "Slots cold detection -> Slots + Core + its live check" "PercolatorSlots 
   packages/PercolatorSlots/Sources/Slots/BuildState.swift packages/PercolatorSlots/Sources/xcslot/ColdStateCommand.swift
 expect "other Slots sources -> no live check" "PercolatorSlots PercolatorCore $g" packages/PercolatorSlots/Sources/Slots/Ticket.swift
 rm "$repo/scripts/tests/test-xcslot-cold.sh"
+touch "$repo/scripts/tests/test-gc.sh"
+expect "repo config, gitignore -> Core + test-gc (both check this repo's disk.disposable, #807)" \
+  "PercolatorCore $g scripts/tests/test-gc.sh" .percolator.json .gitignore
+rm "$repo/scripts/tests/test-gc.sh"
 expect "Core -> Core" "PercolatorCore $g" packages/PercolatorCore/Sources/PercolatorCore/C.swift
 expect "Core tests -> Core" "PercolatorCore $g" packages/PercolatorCore/Tests/PercolatorCoreTests/CTests.swift
 expect "Client -> Client + Core (MCP/harness kits, Core tests) + UI + apps" "PercolatorCore PercolatorClient PercolatorUI $g --mac --ios" packages/PercolatorClient/Package.swift

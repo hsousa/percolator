@@ -261,6 +261,9 @@ unset XCSLOT_TICKET XCSLOT_POOL XCSLOT_HELD XCSLOT_JOBS
 store=$out/store
 work=$out/work
 mkdir -p "$store" "$work" "$out/logs"
+# In use while this pid lives (#807): the daemon's disk.disposable sweep leaves a work/ holding a live .running alone,
+# a second guard beside the outer hold's ticket (the sweep skips a checkout with a ticket).
+echo "$$" > "$work/.running"
 # However the run ends (also Ctrl-C/TERM). A batch still running would refill work/ behind the rm: its copies (and what
 # they started: xcslot, the build) are stopped first. The job logs live outside work/.
 pids=()

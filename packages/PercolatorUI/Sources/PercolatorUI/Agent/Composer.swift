@@ -101,8 +101,6 @@ struct Composer: View {
     let model: ComposerModel
     /// The host's stored text: the field's text until the model or the draft holds one.
     let initialText: String
-    /// Whether the field is empty (`ComposerState.isEmpty`), at once on every change and on appear.
-    var onEmptyChange: (Bool) -> Void = { _ in }
     /// The project's last known commands, united with the agent's own (#197).
     var projectCommands: [String]?
     /// The host's commands, known only while the agent's and the project's lists are both empty (#197).
@@ -140,7 +138,7 @@ struct Composer: View {
         initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in },
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
-        model: ComposerModel, onEmptyChange: @escaping (Bool) -> Void = { _ in },
+        model: ComposerModel,
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         providerSlashCommands: Bool = true, attachments: ComposerAttachmentsInput? = nil,
         commandDetails: [String: SlashCommandDetail] = [:], typeAhead: Bool = false, surfaceHasFocus: Bool = false
@@ -160,7 +158,6 @@ struct Composer: View {
         self.onClear = onClear
         self.model = model
         self.initialText = initialText
-        self.onEmptyChange = onEmptyChange
         self.projectCommands = projectCommands
         self.hostCommands = hostCommands
         self.providerID = providerID
@@ -175,6 +172,9 @@ struct Composer: View {
     /// The field's caret/selection (model offsets), which finds the `/command` token being typed anywhere in the prompt (#269).
     var selection: ComposerSelection { model.selection(in: text) }
     var notice: ComposerNotice? { model.notice }
+    private var emptyReport: ComposerEmptyReport {
+        ComposerEmptyReport(model: ComposerModelIdentity(model), empty: ComposerState.isEmpty(text))
+    }
 
     /// The field's bindings: every edit goes through the model, never an `onChange` here (a kept composer would take an
     /// agent switch for an edit).
@@ -255,7 +255,9 @@ struct Composer: View {
             .onChange(of: draft.map { ComposerDraftState(draft: $0, value: $0.text) }) { old, new in
                 if let old, let new, old.draft === new.draft, old.value != new.value { model.draftTextChanged(to: new.value) }
             }
-            .onChange(of: ComposerState.isEmpty(text), initial: true) { _, empty in onEmptyChange(empty) }
+            // Text the model didn't write (the host's stored text, a draft's own change) told to the model it shows: keyed
+            // by the model too, so a composer handed another agent reports for it even when both hold text (#794).
+            .onChange(of: emptyReport, initial: true) { _, report in report.model.model.noteEmpty(report.empty) }
             // The agent changed under a kept composer: the previous agent's pending draft write lands on it now, and its
             // picker or Quick Look ends.
             .onChange(of: ComposerModelIdentity(model)) { old, _ in
@@ -448,4 +450,10 @@ struct ComposerModelIdentity: Equatable {
     init(_ model: ComposerModel) { self.model = model }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.model === rhs.model }
+}
+
+/// Whether the text a composer shows for a model is empty, per model (#794).
+struct ComposerEmptyReport: Equatable {
+    let model: ComposerModelIdentity
+    let empty: Bool
 }

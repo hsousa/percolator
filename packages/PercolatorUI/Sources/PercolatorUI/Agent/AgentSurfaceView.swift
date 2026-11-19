@@ -55,8 +55,8 @@ public struct AgentSurfaceView: View {
     @State private var ownState = AgentSurfaceState()
     /// Per-agent view state (follow and jump requests, the composer's model): never `@State` here.
     private var surface: AgentSurfaceState { state ?? ownState }
-    /// The composer holds no text (it reports it): a queued message's Edit is offered only then.
-    @State private var composerEmpty = true
+    /// The agent shown now, for work that finishes after a switch (it focuses only its own agent's composer).
+    @State private var shown = AgentSurfaceShown()
     /// The surface's height: a pending request's body scrolls past a share of it (#583).
     @State private var surfaceHeight = 0.0
     /// The transcript's attachment thumbnails and Quick Look for this agent (one per surface: the table compares identity).
@@ -165,6 +165,8 @@ public struct AgentSurfaceView: View {
                     },
                     onArchive: onArchiveInstead
                 )
+                // Throwaway per-agent leaves (ADR 0016): a Check Again result or a Switch confirmation is the agent's.
+                .id(session.agentID)
             }
             if showsEmptyState {
                 AgentEmptyState()
@@ -175,30 +177,14 @@ public struct AgentSurfaceView: View {
                 )
             }
             AgentTodoSection(session: session, provider: provider, onOpenTasks: onOpenTasks)
-            ForEach(Array(facts.pendingRequests.enumerated()), id: \.element.id) { index, request in
-                PendingRequestView(
-                    request: request,
-                    draft: session.questionDraftBinding(for: request),
-                    isResponding: session.respondingTo.contains(request.id),
-                    // Only the oldest request answers to ⏎ / ⌘⌫, and not while the person is typing in the composer.
-                    bindsShortcuts: PendingShortcuts.binds(index: index, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus),
-                    bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(
-                        surfaceHeight: surfaceHeight, requests: facts.pendingRequests.count)
-                ) { decision in
-                    Task { await session.respond(to: request.id, decision: decision) }
-                }
-                // A click on the request chooses this surface, so its keys bind (as a click in the composer does).
-                .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
-                .padding(.horizontal, AgentSurfaceRules.blockInset)
-                .contentColumn()
-            }
+            Group { pendingRequests(facts.pendingRequests) }.id(session.agentID)
             if let limit = LimitBannerModel.bannerLimit(for: activity) {
                 LimitBanner(
                     limit: limit, accountName: limitAccountName, accountChoices: accountChoices,
                     onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL,
                     usageURL: LimitBannerModel.usageURL(for: provider)
                 )
-                .contentColumn()
+                .contentColumn()  // no state of its own: kept across agents (its account menu is an AppKit pop-up, #794)
             }
             if let startError {
                 Text(startError)
@@ -212,11 +198,11 @@ public struct AgentSurfaceView: View {
                     .accessibilityIdentifier("composer-start-error")
             }
             Composer(
-                session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused,
+                session: session, isTurnActive: activity.isTurnActive, focus: shown.focus($composerFocused, for: session.agentID),
                 disabled: AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock),
                 initialText: draft, onSend: { [surface] in surface.follow(); onSent() }, onDraftChange: onDraftChange,
                 statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear,
-                model: surface.composer, onEmptyChange: { composerEmpty = $0 },
+                model: surface.composer,
                 projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
                 providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
                 commandDetails: commandDetails,
@@ -228,7 +214,8 @@ public struct AgentSurfaceView: View {
             .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
             .contentColumn()
             if activity.mode != .terminal, let statusBar, let onPick {
-                StatusBar(input: statusBar, slot: slot, context: context, onPick: onPick)
+                // Kept across agents (its menus are AppKit pop-ups): per-agent state in `surface.statusBar` (#794).
+                StatusBar(input: statusBar, slot: slot, context: context, onPick: onPick, state: surface.statusBar)
                     .contentColumn()
             }
         }
@@ -245,16 +232,26 @@ public struct AgentSurfaceView: View {
         .onChange(of: composerFocused) { _, focused in
             if focused { onFocusGained?() }
         }
-        .task {
-            // The composer exists once the view is on screen: restore the focus the person had when they left.
-            guard wantsFocus else { return }
-            // One turn later: set while the view is first being attached, the text field isn't in the window yet.
-            try? await Task.sleep(for: .milliseconds(100))
+        .task(id: session.agentID) {
+            // Per agent shown (ADR 0016): the focus the person had in this agent when they left it.
+            let switched = shown.restoring(session.agentID)
+            guard wantsFocus else {
+                // A kept field switched to an agent whose focus was elsewhere lets it go.
+                if switched { composerFocused = false }
+                return
+            }
+            // One turn later when the view (re)appears: set while it is being attached, the text field isn't in the
+            // window yet. A kept field switched to another agent is.
+            if !switched {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+            }
             composerFocused = true
         }
-        .onChange(of: showsEmptyState) { _, shows in
-            // A fresh agent invites its first prompt: put the cursor where it is typed.
-            if shows { composerFocused = true }
+        .onChange(of: EmptyStateChange(agent: session.agentID, shows: showsEmptyState)) { old, new in
+            // A fresh agent invites its first prompt: put the cursor where it is typed. Not an agent switch of a kept
+            // surface to one already empty (that would take the window's focus).
+            if new.shows, old.agent == new.agent { composerFocused = true }
         }
         .onChange(of: facts.pendingRequests.first?.id) { old, new in
             // The composer usually keeps focus after sending, which would leave ⏎ / ⌘⌫ unreachable.
@@ -279,10 +276,32 @@ public struct AgentSurfaceView: View {
         .accessibilityIdentifier("agent-surface")
     }
 
+    /// The pending-request cards: throwaway per-agent leaves (ADR 0016, `.id` by the caller).
+    @ViewBuilder
+    private func pendingRequests(_ requests: [PermissionRequest]) -> some View {
+        ForEach(Array(requests.enumerated()), id: \.element.id) { index, request in
+            PendingRequestView(
+                request: request,
+                draft: session.questionDraftBinding(for: request),
+                isResponding: session.respondingTo.contains(request.id),
+                // Only the oldest request answers to ⏎ / ⌘⌫, and not while the person is typing in the composer.
+                bindsShortcuts: PendingShortcuts.binds(index: index, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus),
+                bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(surfaceHeight: surfaceHeight, requests: requests.count)
+            ) { decision in
+                Task { await session.respond(to: request.id, decision: decision) }
+            }
+            // A click on the request chooses this surface, so its keys bind (as a click in the composer does).
+            .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
+            .padding(.horizontal, AgentSurfaceRules.blockInset)
+            .contentColumn()
+        }
+    }
+
     /// The body's session reads, counted as one `view.body` run (#638).
     private func bodyFacts() -> AgentSurfaceFacts {
         Perf.client.emitEvent(Perf.Name.viewBody, "agent.surface")
-        switchMarker.mark(.surfaceBody, on: switchProbe ?? .shared)
+        shown.show(session.agentID)
+        switchMarker.mark(.surfaceBody, on: switchProbe ?? .shared, shown: session.agentID)
         return AgentSurfaceFacts(session: session)
     }
 
@@ -309,9 +328,11 @@ public struct AgentSurfaceView: View {
     private var queueActions: QueueActions {
         // Locked = nothing can be sent: a terminal hand-off or an unavailable provider (#235); the actions say which.
         let locked = AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock)
-        let edit = AgentSurfaceRules.queueEditState(composerEmpty: composerEmpty, locked: locked)
         let surface = self.surface
+        let edit = AgentSurfaceRules.queueEditState(composerEmpty: surface.composer.isEmpty, locked: locked)
         let target = composerTarget
+        // Focuses the composer only while it still shows this agent when the take is answered (#794).
+        let focus = shown.focus($composerFocused, for: session.agentID)
         return QueueActions(
             sendNow: { [session] id in
                 surface.follow()
@@ -321,15 +342,21 @@ public struct AgentSurfaceView: View {
             edit: { [session] id in
                 // Re-checked when clicked: a cell may still show an Edit enabled a frame before the composer had text.
                 let locked = AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock)
-                guard AgentSurfaceRules.queueEditState(composerEmpty: composerEmpty, locked: locked).canEdit else { return }
+                guard AgentSurfaceRules.queueEditState(composerEmpty: surface.composer.isEmpty, locked: locked).canEdit else { return }
                 Task {
                     guard surface.insert(taking: await session.takeQueued(id), in: target) else { return }
-                    composerFocused = true
+                    focus.wrappedValue = true
                 }
             },
             canEdit: edit.canEdit, locked: locked, revision: edit.revision
         )
     }
+}
+
+/// Whether the shown agent's empty state shows, with the agent (a kept surface's switch is no change of it).
+struct EmptyStateChange: Equatable {
+    let agent: AgentID
+    let shows: Bool
 }
 
 enum AgentSurfaceRules {

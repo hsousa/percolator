@@ -33,11 +33,14 @@ import Testing
         private let sink: AsyncStream<SequencedEvent>.Continuation
         private let seq = Mutex<UInt64>(0)
 
-        init(session: Session) {
-            let project = Project(id: session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
+        convenience init(session: Session) { self.init(sessions: [session]) }
+
+        /// Sessions of one project (the first's).
+        init(sessions: [Session]) {
+            let project = Project(id: sessions[0].projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
             welcome = Welcome(
                 protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: WorkspaceBodyRunTests.host,
-                snapshot: Snapshot(projects: [project], sessions: [session]), seq: 0
+                snapshot: Snapshot(projects: [project], sessions: sessions), seq: 0
             )
             (events, sink) = AsyncStream.makeStream(of: SequencedEvent.self)
         }

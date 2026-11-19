@@ -33,10 +33,10 @@ struct SurfaceBody: View {
                 description: Text("Press ⌘D for the diff or ⌘T for a terminal.")
             )
         case .agent(let id)?:
+            // No `.id`: one surface and transcript table for every agent this region shows (ADR 0016).
             AgentTab(
                 agentID: id, activity: AgentActivity(agent: id, in: session), session: session, scene: scene, host: host
             )
-                .id(id)
         case .diff?:
             DiffTab(session: session, scene: scene, host: host).id(session.id)
         case .terminal(let id)?:
@@ -76,60 +76,99 @@ struct SurfaceBody: View {
     }
 }
 
-/// Holds the agent's shared `AgentSession` (`AgentSessionRegistry`) while the tab is on screen: every window showing
-/// the agent uses the same session, and the last one to go stops it. Re-runs on every upsert of the session (it is
-/// handed the whole `Session`) but only computes `AgentSurfaceInputs`: the surface is rebuilt when those changed (#634).
+/// Holds the shown agent's shared `AgentSession` (`AgentSessionRegistry`) while the tab is on screen: every window
+/// showing the agent uses the same session, and the last one to go stops it. One tab for every agent its region shows
+/// (ADR 0016): `AgentTabTarget` retargets the lease and the per-session objects in the pass that shows another agent.
+/// Re-runs on every upsert of the session (it is handed the whole `Session`) but only computes `AgentSurfaceInputs`:
+/// the surface's body re-runs when those changed (#634).
 private struct AgentTab: View {
     let agentID: AgentID
     let activity: AgentActivity
     let session: Session
     let scene: SceneModel
     let host: HostScope
-    @State private var lease: SessionLease<AgentSession>?
-    /// Opens the transcript's links for this session's window (`HostScope.linkPreviewer(scene:session:)`); made on appear.
-    @State private var linkPreviewer: LinkPreviewer?
-    /// File links, inline images and the picture viewer (`HostScope.transcriptFiles(scene:session:)`); made on appear.
-    @State private var transcriptFiles: TranscriptFiles?
-    /// Decided once, when the tab appears: a later focus change must not re-trigger the restore.
-    @State private var wantsFocus: Bool?
+    /// Unobserved: retargeting from the body invalidates nothing.
+    @State private var target = AgentTabTarget()
 
     var body: some View {
         // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
         let _ = Perf.client.emitEvent(Perf.Name.viewBody, "agent.tab")
-        // A stable container: the lifecycle modifiers must sit on a view that exists while `session` is still nil.
-        ZStack {
-            Color.clear
-            if let agentSession = lease?.session {
-                AgentSurfaceHost(
-                    agentSession: agentSession,
-                    inputs: AgentSurfaceInputs(
-                        agentID: agentID, activity: activity, session: session, store: host.store,
-                        wantsFocus: wantsFocus ?? false, hasSurfaceFocus: scene.hasFocus(.agent(agentID), in: session),
-                        startError: scene.startError(for: agentID)
-                    ),
-                    actions: AgentSurfaceActions(
-                        agentID: agentID, sessionID: session.id, projectID: session.projectID, scene: scene, host: host
-                    ),
-                    draft: scene.unobservedState.draft(for: agentID),  // the composer's initial text only (#632)
-                    linkPreviewer: linkPreviewer, transcriptFiles: transcriptFiles
-                )
-                .equatable()
-                .id(agentID)
-            }
-        }
-        .onAppear {
-            guard lease == nil else { return }
-            if wantsFocus == nil { wantsFocus = scene.hasFocus(.agent(agentID), in: session) }
-            if linkPreviewer == nil { linkPreviewer = host.linkPreviewer(scene: scene, session: session.id) }
-            if transcriptFiles == nil { transcriptFiles = host.transcriptFiles(scene: scene, session: session.id) }
-            lease = SessionLease.acquire(agentID, from: host.agentSessions)
-        }
-        .onDisappear {
+        let shown = target.resolve(agent: agentID, session: session, scene: scene, host: host)
+        AgentSurfaceHost(
+            agentSession: shown.session,
+            inputs: AgentSurfaceInputs(
+                agentID: agentID, activity: activity, session: session, store: host.store,
+                wantsFocus: shown.wantsFocus, hasSurfaceFocus: scene.hasFocus(.agent(agentID), in: session),
+                startError: scene.startError(for: agentID)
+            ),
+            actions: AgentSurfaceActions(
+                agentID: agentID, sessionID: session.id, projectID: session.projectID, scene: scene, host: host
+            ),
+            draft: scene.unobservedState.draft(for: agentID),  // the composer's initial text only (#632)
+            linkPreviewer: shown.linkPreviewer, transcriptFiles: shown.transcriptFiles
+        )
+        .equatable()
+        // Shown again without a body pass (a tab moved back): the lease released on disappear is taken again.
+        .onAppear { [target, registry = host.agentSessions] in target.lease.reacquire(from: registry) }
+        .onDisappear { [target] in
             Perf.client.emitEvent(Perf.Name.viewTeardown, "agent.tab")
-            guard let held = lease else { return }
-            lease = nil
-            held.release()
+            target.lease.release()
         }
+    }
+}
+
+/// What a kept `AgentTab` holds for the agent it shows (ADR 0016, #794), resolved from its body in the pass that first
+/// shows an agent, never a frame later (`onChange`): the agent's lease (the previous agent's released next turn, kept
+/// warm by the registry), a `LinkPreviewer` and `TranscriptFiles` for its session (the transcript compares them by
+/// identity: new per agent shown or host), and the focus restore, decided once per agent shown. A plain class: nothing
+/// here is observed.
+@MainActor
+final class AgentTabTarget {
+    struct Shown {
+        let session: AgentSession
+        let linkPreviewer: LinkPreviewer
+        let transcriptFiles: TranscriptFiles
+        let wantsFocus: Bool
+    }
+
+    /// The objects of one agent shown: its session's previewer and files, made for that agent (their hover and viewer
+    /// state is its own) on that host scope (held weakly: a freed scope's address may come back).
+    private struct Objects {
+        let agent: AgentID
+        let session: SessionID
+        weak var host: HostScope?
+        let previewer: LinkPreviewer
+        let files: TranscriptFiles
+    }
+
+    let lease: RetargetingLease<AgentID, AgentSession>
+    private var objects: Objects?
+    private var focus: (agent: AgentID, wants: Bool)?
+
+    init(schedule: @escaping RetargetingLease<AgentID, AgentSession>.Schedule = { work in Task { @MainActor in work() } }) {
+        lease = RetargetingLease(schedule: schedule)
+    }
+
+    func resolve(agent: AgentID, session: Session, scene: SceneModel, host: HostScope) -> Shown {
+        let agentSession = lease.session(for: agent, from: host.agentSessions)
+        let objects: Objects
+        if let kept = self.objects, kept.agent == agent, kept.session == session.id, kept.host === host {
+            objects = kept
+        } else {
+            objects = Objects(
+                agent: agent, session: session.id, host: host, previewer: host.linkPreviewer(scene: scene, session: session.id),
+                files: host.transcriptFiles(scene: scene, session: session.id))
+            self.objects = objects
+        }
+        // Decided when the agent is first shown: a later focus change must not re-trigger the restore.
+        let wantsFocus: Bool
+        if let focus, focus.agent == agent {
+            wantsFocus = focus.wants
+        } else {
+            wantsFocus = scene.hasFocus(.agent(agent), in: session)
+            focus = (agent, wantsFocus)
+        }
+        return Shown(session: agentSession, linkPreviewer: objects.previewer, transcriptFiles: objects.files, wantsFocus: wantsFocus)
     }
 }
 
@@ -231,8 +270,8 @@ private struct AgentSurfaceHost: View, Equatable {
     let actions: AgentSurfaceActions
     /// The composer's initial text only (#632): not compared, a later value never reaches a composer already shown.
     let draft: String
-    let linkPreviewer: LinkPreviewer?
-    let transcriptFiles: TranscriptFiles?
+    let linkPreviewer: LinkPreviewer
+    let transcriptFiles: TranscriptFiles
     @Environment(AppModel.self) private var app
     @Environment(\.openSettings) private var openSettings
     @Environment(\.bodyProbe) private var bodyProbe

@@ -112,6 +112,23 @@ import Testing
         #expect(probe.marked == [.surfaceBody])
     }
 
+    /// ADR 0016, #794: a kept surface shown another agent marks the switch that shows it, as a new surface would; the
+    /// same agent's later bodies don't take a newer switch.
+    @Test func aKeptMarkerShownAnotherAgentBelongsToTheSwitchThatShowsIt() {
+        let probe = SessionSwitchProbe()
+        let (one, other) = (AgentID(host: HostID(rawValue: "h"), local: "a"), AgentID(host: HostID(rawValue: "h"), local: "b"))
+        let marker = SessionSwitchMarker()
+        marker.mark(.surfaceBody, on: probe, shown: one)
+        probe.begin()
+        marker.mark(.surfaceBody, on: probe, shown: one)
+        #expect(probe.marked.isEmpty, "the same agent: still the earlier switch's")
+        marker.mark(.surfaceBody, on: probe, shown: other)
+        #expect(probe.marked == [.surfaceBody])
+        probe.begin()
+        marker.mark(.surfaceBody, on: probe, shown: one)
+        #expect(probe.marked == [.surfaceBody], "back to the first agent: a new switch again")
+    }
+
     @Test func theTableMarksItsMakeAndFirstFill() async {
         let probe = SessionSwitchProbe()
         probe.begin()

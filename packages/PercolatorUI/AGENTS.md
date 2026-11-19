@@ -8,7 +8,7 @@ Tokens + components both apps use (ADR 0002). UI-test ids/suites: `apps/mac/UITe
 - UIKit twins: every AppKit-backed view (NSView, `NSViewRepresentable`, NSTableView/NSTextView host) has an `#if os(iOS)` twin beside its `#if os(macOS)` file (transcript = UICollectionView, composer = UITextView) or is wrapped in `#if os(macOS)`. Twins share one logic layer: behavior changes go there with package tests, never into one host.
 - iOS build (`generic/platform=iOS`): a shared view embedding a macOS-only host guards it in place (`#if os(macOS)`, iOS `EmptyView()` naming the twin issue, e.g. composer field/paste/drop #437). macOS-only SwiftUI API goes through `Platform.swift` (`linkButtonStyle()`, `checkboxToggleStyle()`, `Color.platformTextBackground`/`platformWindowBackground`, `PlatformImage` + `Image(platformImage:)`); add a helper there, never `Color(nsColor:)`/`.buttonStyle(.link)` in a shared view. `PercolatorHome.root()`/`socket()` and Client `SocketConnector` are macOS-only.
 - Pure presentation/rules types (no AppKit/UIKit, tested without views); view code only draws.
-- `AgentSurfaceView` state (ADR 0016): per-agent in `AgentSurfaceState` (host-owned; nil = view's own), else `@State`.
+- `AgentSurfaceView` kept across agents (ADR 0016): state in `AgentSurfaceState`, `@State` if same for all, or a guard leaf's `.id(session.agentID)`.
 - Icon-only buttons: `.help` + `.accessibilityLabel`. Row/control ids set inside the view, never by the host. Never `.accessibilityIdentifier` on an NSViewRepresentable wrapping a scroll view (two matches).
 - Provider names in strings: `ProviderDisplay.name(for:)`/`home(for:)`, never a "Claude" literal.
 

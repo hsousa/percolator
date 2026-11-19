@@ -104,8 +104,15 @@ public final class SessionSwitchProbe {
 @MainActor
 final class SessionSwitchMarker {
     private var token: UInt64?
+    private var agent: AgentID?
 
-    func mark(_ phase: SessionSwitchProbe.Phase, on probe: SessionSwitchProbe) {
+    /// `agent`: what a kept view shows (ADR 0016); another one than at the last mark takes the switch open now, as a
+    /// view built for it would.
+    func mark(_ phase: SessionSwitchProbe.Phase, on probe: SessionSwitchProbe, shown agent: AgentID? = nil) {
+        if agent != self.agent {
+            self.agent = agent
+            self.token = nil
+        }
         let token = self.token ?? probe.generation
         self.token = token
         probe.mark(phase, since: token)

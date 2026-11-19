@@ -18,9 +18,11 @@ struct StatusBar: View {
     /// Read here too (#630): replaces `input.agent.context`, so an `agent.context` tick re-runs only this view.
     var context: (@MainActor () -> ContextUsage?)?
     let onPick: (AgentSettings) async -> Void
-    @State private var pending: Field?
-    @State private var showsUsage = false
+    /// The shown agent's pick in flight and popover (kept across agents: no per-agent `.id`, #794).
+    let state: StatusBarState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var pending: Field? { state.pending }
 
     var body: some View {
         Perf.client.emitEvent(Perf.Name.viewBody, "statusbar")
@@ -28,6 +30,8 @@ struct StatusBar: View {
         return TimelineView(.periodic(from: .now, by: 30)) { [input] context in
             content(StatusBarModel(input, now: context.date))
         }
+        .onChange(of: StatusBarStateIdentity(state: state)) { old, _ in old.state.endPresentations() }
+        .onDisappear { state.endPresentations() }
     }
 
     private func content(_ model: StatusBarModel) -> some View {
@@ -146,18 +150,13 @@ struct StatusBar: View {
             .accessibilityIdentifier(id)
     }
 
-    private func run(_ field: Field, _ pick: AgentSettings) {
-        pending = field
-        Task {
-            await onPick(pick)
-            pending = nil
-        }
-    }
+    private func run(_ field: Field, _ pick: AgentSettings) { state.run(field, pick, onPick) }
 
     // MARK: Usage
 
     private func usageButton(_ model: StatusBarModel) -> some View {
-        Button { showsUsage.toggle() } label: {
+        @Bindable var state = state
+        return Button { state.showsUsage.toggle() } label: {
             HStack(spacing: Spacing.xs) {
                 UsageRing(fraction: model.contextFraction ?? 0, level: model.level)
                 Text(verbatim: model.gaugeText).monospacedDigit()
@@ -168,8 +167,34 @@ struct StatusBar: View {
         .accessibilityLabel(Text("Usage", bundle: .module))
         .accessibilityValue(Text(verbatim: model.gaugeText))
         .accessibilityIdentifier("status-usage")
-        .popover(isPresented: $showsUsage, arrowEdge: .top) { UsagePopover(model: model) }
+        .popover(isPresented: $state.showsUsage, arrowEdge: .top) { UsagePopover(model: model) }
     }
+}
+
+/// The status bar's per-agent state (ADR 0016, #794), held by `AgentSurfaceState`: one status bar, and its menus' AppKit
+/// pop-up buttons, is kept across agents. A pick in flight is its agent's wherever it lands.
+@MainActor @Observable final class StatusBarState {
+    /// The field whose pick is in flight: its spinner shows and every menu is disabled.
+    private(set) var pending: StatusBar.Field?
+    var showsUsage = false
+
+    func run(_ field: StatusBar.Field, _ pick: AgentSettings, _ onPick: @escaping (AgentSettings) async -> Void) {
+        pending = field
+        Task {
+            await onPick(pick)
+            pending = nil
+        }
+    }
+
+    /// The usage popover belongs to the bar showing this agent: it ends when the bar stops showing it, so it never
+    /// reopens on its own when the agent shows again.
+    func endPresentations() { showsUsage = false }
+}
+
+/// Changes when the bar is handed another agent's state.
+struct StatusBarStateIdentity: Equatable {
+    let state: StatusBarState
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.state === rhs.state }
 }
 
 /// The gauge's ring: context used, in the level's colour (the track takes it too once usage warns).

@@ -73,6 +73,8 @@ struct AgentTodoSection: View {
             chip: TasksGating.gated(TasksChipModel(tasks: session.tasks), provider: provider),
             onOpenTasks: TasksGating.gated(onOpenTasks.map { open in { open(nil) } }, provider: provider)
         )
+        // A throwaway per-agent leaf (ADR 0016): its expansion is the agent's.
+        .id(session.agentID)
         .contentColumn()
     }
 }

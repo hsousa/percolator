@@ -49,24 +49,39 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
     }
 
     /// The key's shared session, started on first use. Balance every call with `release`.
-    public func acquire(_ key: Key) -> Session {
-        if var entry = entries[key] {
-            entry.count += 1
-            entries[key] = entry
-            if entry.count == 1 {
-                warm.removeAll { $0 == key }
-                entry.session.setShown(true)
-            }
-            return entry.session
+    ///
+    /// `showing` (a view body, ADR 0016): the use is taken at once, but a warm session is told it is shown (which
+    /// publishes what it held back, observed state) only in its work, and only if the use is still held then. A new
+    /// session needs none: making and starting one only spawns its task.
+    public func acquire(_ key: Key, showing schedule: ((@escaping @MainActor () -> Void) -> Void)? = nil) -> Session {
+        guard var entry = entries[key] else {
+            let session = make(key)
+            entries[key] = Entry(session: session, count: 1)
+            session.start(after: stopping[key])
+            return session
         }
-        let session = make(key)
-        entries[key] = Entry(session: session, count: 1)
-        session.start(after: stopping[key])
+        entry.count += 1
+        entries[key] = entry
+        let session = entry.session
+        if entry.count == 1 {
+            warm.removeAll { $0 == key }
+            if let schedule {
+                schedule { [weak self] in
+                    guard let self, let current = entries[key], current.session === session, current.count > 0 else { return }
+                    session.setShown(true)
+                }
+            } else {
+                session.setShown(true)
+            }
+        }
         return session
     }
 
     /// The running (held or warm) session for the key, without taking a use.
     public func existing(_ key: Key) -> Session? { entries[key]?.session }
+
+    /// A view holds the key's session (a warm one is held by none).
+    public func isHeld(_ key: Key) -> Bool { useCount(of: key) > 0 }
 
     /// Drops one use; the last one stops the session.
     public func release(_ key: Key) {

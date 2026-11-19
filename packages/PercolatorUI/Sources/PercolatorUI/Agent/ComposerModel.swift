@@ -42,6 +42,16 @@ final class ComposerModel {
     var importing = false
     /// Quick Look's file.
     var previewURL: URL?
+    /// The text is empty (`ComposerState.isEmpty`): a queued message's Edit is offered only then (#794). Kept by this
+    /// model's own writes and reported by the composer showing it, so a surface reads it without reading the text. Text
+    /// written elsewhere while no composer showed it (a stored draft, a simulator attach) counts once a composer shows
+    /// the agent, in that update; an Edit taken before puts its text after it (`ComposerState.text(afterTaking:)`).
+    private(set) var isEmpty = true
+
+    /// The text shown for this model is (not) empty: assigned only on a change, so an observer wakes only then.
+    func noteEmpty(_ empty: Bool) {
+        if isEmpty != empty { isEmpty = empty }
+    }
 
     @ObservationIgnored private let clock: any Clock<Duration>
     /// The target of the debounced write: written with its text as it is when the write runs.
@@ -76,6 +86,7 @@ final class ComposerModel {
         let oldToken = SlashCommands.token(in: old, selection: selection(in: old))
         let new = edit()
         if let draft = target.draft { draft.setText(new) } else { ownText = new }
+        noteEmpty(ComposerState.isEmpty(new))
         guard new != old else { return }
         textChanged(to: new)
         followToken(from: oldToken, in: target)
@@ -85,6 +96,7 @@ final class ComposerModel {
     /// The draft changed its text itself (a stored attach, its send's clear): what a text change does to the notice and
     /// the popover; the draft has already stored the text.
     func draftTextChanged(to new: String) {
+        noteEmpty(ComposerState.isEmpty(new))
         textChanged(to: new)
     }
 

@@ -13,6 +13,8 @@ public final class AgentSurfaceState {
     private(set) var jumpRequest = 0
     /// The composer's text, selection, notice, sends and draft write (#792).
     @ObservationIgnored let composer: ComposerModel
+    /// The status bar's pick in flight and usage popover (#794).
+    @ObservationIgnored let statusBar = StatusBarState()
 
     public convenience init() { self.init(composer: ComposerModel()) }
 

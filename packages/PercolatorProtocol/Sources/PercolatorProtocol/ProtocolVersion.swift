@@ -110,6 +110,8 @@
 /// 103: `project.emptyWorktreePool` (`ProjectTarget`) -> `worktreePool` (`WorktreePoolCounts`), `Project.worktreePool`,
 ///     `ProjectSettingKey` `worktrees.reuse.enabled|maxFree|idleDays|wipe`, `ProjectSettingValue` bool/int/strings (#750)
 /// 104: `SlotJob.memoryWait` (`SlotMemoryPressure`, optional): a waiting job only the xcslot memory gate holds (#696)
+/// 105: `SlotJob.folderWait` (`SlotFolderWait{folder, holderID}`, optional): a waiting job whose build folder another job
+///     holds (#815)
 public enum ProtocolVersion {
-    public static let current = 104
+    public static let current = 105
 }

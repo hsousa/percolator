@@ -14,17 +14,17 @@ public struct SlotJobPopover: View {
     private let onShowSession: (() -> Void)?
     private let onOpenJob: (String) -> Void
     private let onOpenReport: ((String) -> Void)?
-    private let memoryWait: @MainActor () -> SlotMemoryPressure?
+    private let waitReason: @MainActor () -> SlotWaitReason?
     @State private var model: SlotJobWindowModel?
 
     /// `registry` nil: the host is gone (the unavailable state). `onOpenJob` opens a parent or child run's window;
-    /// `onOpenReport` and `memoryWait` as `SlotJobDetailView`'s.
+    /// `onOpenReport` and `waitReason` as `SlotJobDetailView`'s.
     public init(
         id: SlotJobWindowID, registry: SlotTimelineRegistry?, source: @escaping @MainActor () -> (any SlotTimelineSource)?,
         onOpenWindow: @escaping () -> Void, onShowSession: (() -> Void)?, onOpenJob: @escaping (String) -> Void,
-        onOpenReport: ((String) -> Void)?, memoryWait: @escaping @MainActor () -> SlotMemoryPressure? = { nil }
+        onOpenReport: ((String) -> Void)?, waitReason: @escaping @MainActor () -> SlotWaitReason? = { nil }
     ) {
-        self.memoryWait = memoryWait
+        self.waitReason = waitReason
         self.id = id
         self.registry = registry
         self.source = source
@@ -55,7 +55,7 @@ public struct SlotJobPopover: View {
     @ViewBuilder private var content: some View {
         if let timeline = model?.timeline {
             SlotJobDetailView(
-                timeline: timeline, children: model?.children ?? [], onOpenJob: onOpenJob, onOpenReport: onOpenReport, memoryWait: memoryWait)
+                timeline: timeline, children: model?.children ?? [], onOpenJob: onOpenJob, onOpenReport: onOpenReport, waitReason: waitReason)
         } else if model?.isHostMissing == true {
             ContentUnavailableView {
                 Label(String(localized: "Host Unavailable", bundle: #bundle), systemImage: "network.slash")

@@ -34,6 +34,19 @@ public enum SlotMemoryPressure: String, Codable, Hashable, Sendable {
     }
 }
 
+/// The build folder a waiting job needs and the job that holds it (105, #815): xcslot runs one build per folder (a
+/// second xcodebuild on one DerivedData folder fails). `holderID` = the holder's `SlotJob.id`: running, or waiting ahead
+/// and admitted first.
+public struct SlotFolderWait: Codable, Hashable, Sendable {
+    public var folder: String
+    public var holderID: String
+
+    public init(folder: String, holderID: String) {
+        self.folder = folder
+        self.holderID = holderID
+    }
+}
+
 /// Added in 46 (#192).
 public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
     /// `<pool>:<seq>`.
@@ -53,11 +66,15 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
     /// Waiting jobs only: set when it fits the budget but the memory gate holds it (pool busy under pressure); nil
     /// otherwise, from older daemons, or a wrong type (104, #696).
     public var memoryWait: SlotMemoryPressure?
+    /// Waiting jobs only: set when its build folder is held (it waits whatever the budget); nil otherwise, from older
+    /// daemons, or malformed (105, #815).
+    public var folderWait: SlotFolderWait?
 
     public init(
         id: String, pool: String, weight: Int, state: SlotJobState, position: Int? = nil,
         project: String, worktree: String, sessionID: SessionID? = nil,
-        label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil, memoryWait: SlotMemoryPressure? = nil
+        label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil, memoryWait: SlotMemoryPressure? = nil,
+        folderWait: SlotFolderWait? = nil
     ) {
         self.id = id
         self.pool = pool
@@ -72,6 +89,7 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
         self.enqueuedAt = enqueuedAt
         self.admittedAt = admittedAt
         self.memoryWait = memoryWait
+        self.folderWait = folderWait
     }
 
     public init(from decoder: any Decoder) throws {
@@ -89,6 +107,7 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
         enqueuedAt = try container.decode(Date.self, forKey: .enqueuedAt)
         admittedAt = try container.decodeIfPresent(Date.self, forKey: .admittedAt)
         memoryWait = try? container.decodeIfPresent(SlotMemoryPressure.self, forKey: .memoryWait)
+        folderWait = try? container.decodeIfPresent(SlotFolderWait.self, forKey: .folderWait)
     }
 }
 

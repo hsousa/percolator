@@ -58,16 +58,39 @@ import Testing
     @Test func aMemoryHeldJobSaysItWaitsForMemory() {
         let queued = [Self.event(0, "queued")]
         let held = SlotJobDetail(jobID: "xcode:7", phase: .live, meta: Self.meta(), events: queued, linesSkipped: false, exit: nil,
-                                 now: Self.at(60), memoryWait: .critical)
+                                 now: Self.at(60), waitReason: .memory(.critical))
         #expect(held.status == .waiting)
         #expect(held.statusText == "Waiting for memory (pressure critical)")
         #expect(held.notices == [.waitingForMemory(.critical)])
         let warn = SlotJobDetail(jobID: "xcode:7", phase: .live, meta: Self.meta(), events: queued, linesSkipped: false, exit: nil,
-                                 now: Self.at(60), memoryWait: .warn)
+                                 now: Self.at(60), waitReason: .memory(.warn))
         #expect(warn.statusText == "Waiting for memory (pressure warn)")
         #expect(Self.detail(events: queued).statusText == "Waiting for a slot")
         let running = SlotJobDetail(jobID: "xcode:7", phase: .live, meta: Self.meta(), events: queued + [Self.event(5, "admitted")],
-                                    linesSkipped: false, exit: nil, now: Self.at(60), memoryWait: .warn)
+                                    linesSkipped: false, exit: nil, now: Self.at(60), waitReason: .memory(.warn))
+        #expect(running.status == .running && running.statusText == "Running" && running.notices.isEmpty)
+    }
+
+    /// #815: a job its build folder holds says so and names the holder when the queue lists it.
+    @Test func aFolderHeldJobSaysItWaitsForItsBuildFolder() {
+        let queued = [Self.event(0, "queued")]
+        let held = SlotJobDetail(jobID: "xcode:7", phase: .live, meta: Self.meta(), events: queued, linesSkipped: false, exit: nil,
+                                 now: Self.at(60), waitReason: .folder(holder: "snout/snt-2 (build)", running: true))
+        #expect(held.status == .waiting)
+        #expect(held.statusText == "Waiting for its build folder")
+        #expect(held.notices == [.waitingForFolder(holder: "snout/snt-2 (build)", running: true)])
+        #expect(held.waitSymbol == "folder.badge.gearshape")
+        #expect(SlotJobDetail.Notice.waitingForFolder(holder: "snout/snt-2 (build)", running: true).text
+            == "Waiting for its build folder: snout/snt-2 (build) builds in it, and a folder takes one build at a time.")
+        #expect(SlotJobDetail.Notice.waitingForFolder(holder: "snout/snt-2 (build)", running: false).text
+            == "Waiting for its build folder: snout/snt-2 (build) is ahead in line for it, and a folder takes one build at a time.")
+        #expect(SlotJobDetail.Notice.waitingForFolder(holder: nil, running: false).text
+            == "Waiting for its build folder: another run builds in it, and a folder takes one build at a time.")
+        #expect(SlotJobDetail.Notice.waitingForFolder(holder: nil, running: false).symbol == "folder.badge.gearshape")
+        #expect(SlotJobDetail.Notice.waitingForFolder(holder: nil, running: false).id == "waiting-folder")
+        #expect(SlotJobDetail.Notice.waitingForMemory(.warn).text.hasPrefix("Waiting for memory: it fits"))
+        let running = SlotJobDetail(jobID: "xcode:7", phase: .live, meta: Self.meta(), events: queued + [Self.event(5, "admitted")],
+                                    linesSkipped: false, exit: nil, now: Self.at(60), waitReason: .folder(holder: nil, running: false))
         #expect(running.status == .running && running.statusText == "Running" && running.notices.isEmpty)
     }
 

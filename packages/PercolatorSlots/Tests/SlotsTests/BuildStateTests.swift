@@ -171,12 +171,12 @@ struct BuildStateTests {
     }
 
     @Test func detectIsNilWithoutAProbe() {
-        #expect(BuildState.detect(command: ["true"], environment: [:], cwd: "/", derivedDataRoot: root) == nil)
+        #expect(BuildState.probe(command: ["true"], environment: [:], cwd: "/", derivedDataRoot: root).map(BuildState.isCold) == nil)
         let folder = Folder()
         let env = [BuildState.folderVariable: folder.path]
-        #expect(BuildState.detect(command: ["true"], environment: env, cwd: "/", derivedDataRoot: root) == true)
+        #expect(BuildState.probe(command: ["true"], environment: env, cwd: "/", derivedDataRoot: root).map(BuildState.isCold) == true)
         folder.make("build.db")
-        #expect(BuildState.detect(command: ["true"], environment: env, cwd: "/", derivedDataRoot: root) == false)
+        #expect(BuildState.probe(command: ["true"], environment: env, cwd: "/", derivedDataRoot: root).map(BuildState.isCold) == false)
     }
 
     // MARK: persisted and keyed

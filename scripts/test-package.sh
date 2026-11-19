@@ -37,9 +37,19 @@ fi
 if [[ $ios -eq 1 ]]; then
   scheme=$(basename -- "$dir")
   echo "== $scheme (iOS build)"
+  # The iOS build's DerivedData lives in the lane's scratch path (the caller's --scratch-path, else <pkg>/.build): the one
+  # folder the ticket claims (XCSLOT_BUILD_DIR), so two lanes of one package (test.sh and diff-coverage.sh) never build
+  # in one shared DerivedData at once (#815: "database is locked").
+  scratch="$dir/.build" previous=""
+  for argument in "$@"; do
+    [[ "$previous" == --scratch-path ]] && scratch=$argument
+    [[ "$argument" == --scratch-path=* ]] && scratch=${argument#--scratch-path=}
+    previous=$argument
+  done
+  [[ "$scratch" == /* ]] || scratch="$PWD/$scratch"
   rc=0
   (cd "$dir" && xcodebuild build -quiet -scheme "$scheme" -destination generic/platform=iOS -skipPackagePluginValidation \
-    ${xcode_jobs[@]+"${xcode_jobs[@]}"}) || rc=$?
+    -derivedDataPath "$scratch/ios-derived-data" ${xcode_jobs[@]+"${xcode_jobs[@]}"}) || rc=$?
   if [[ $rc -ne 0 ]]; then
     echo "test-package.sh: $scheme does not build for iOS (xcodebuild exit $rc)" >&2
     [[ $status -eq 0 ]] && status=$rc

@@ -146,6 +146,28 @@ import PercolatorProtocol
         #expect(alone.chipText(now: Self.now) == "Waiting for memory (pressure critical)")
     }
 
+    /// #815: the holder named is the folder's (`folderWait.holderID`), not the pool's first running job.
+    @Test func aFolderHeldJobNamesTheJobHoldingItsFolder() throws {
+        let other = Self.job("xcode:1", state: .running, worktree: "/w/other", session: nil, label: "test Core", admittedAgo: 900)
+        let holder = Self.job("xcode:2", state: .running, worktree: "/w/snt-2", session: nil, label: "build", admittedAgo: 360)
+        var held = Self.job("xcode:3", state: .waiting, position: 1)
+        held.folderWait = SlotFolderWait(folder: "/dd/Snout-abc", holderID: "xcode:2")
+        let status = try #require(SlotStatus.of(Self.mine, in: Self.snapshot([other, holder, held])))
+        #expect(status.phase == .waiting(position: 1, behind: holder))
+        #expect(status.chipText(now: Self.now) == "Waiting for its build folder while snout/snt-2 runs (build, 6m)")
+        #expect(status.compactText(now: Self.now) == "Waiting for build folder")
+        // Held by a waiter ahead that gets in first.
+        let ahead = Self.job("xcode:4", state: .waiting, position: 1, worktree: "/w/snt-2", session: nil, label: "build")
+        held.position = 2
+        held.folderWait = SlotFolderWait(folder: "/dd/Snout-abc", holderID: "xcode:4")
+        let next = try #require(SlotStatus.of(Self.mine, in: Self.snapshot([ahead, held])))
+        #expect(next.chipText(now: Self.now) == "Waiting for its build folder, next for snout/snt-2 (build)")
+        // The holder left the snapshot (cut to fit a frame): the reason alone.
+        held.folderWait = SlotFolderWait(folder: "/dd/Snout-abc", holderID: "xcode:9")
+        let gone = try #require(SlotStatus.of(Self.mine, in: Self.snapshot([held])))
+        #expect(gone.chipText(now: Self.now) == "Waiting for its build folder")
+    }
+
     @Test func memoryWaitOnARunningJobIsIgnored() throws {
         var running = Self.job("xcode:1", state: .running, admittedAgo: 180)
         running.memoryWait = .critical

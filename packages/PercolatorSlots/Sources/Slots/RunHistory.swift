@@ -44,12 +44,18 @@ public struct RunRecord: Codable, Sendable, Equatable {
     /// older writer.
     public var failedTests: [String]?
     public var failedTestCount: Int?
+    /// The ticket's `buildFolder` (#815); nil = none or an older writer.
+    public var buildFolder: String?
+    /// Some admission attempt found the build folder held (`AdmissionResult.waitingForFolder`); nil = never or an older
+    /// writer.
+    public var folderWait: Bool?
 
     public init(
         formatVersion: Int = RunRecord.currentFormatVersion, pool: String, seq: UInt64, pid: Int32, label: String, command: String,
         project: String, worktree: String, weight: Int, budget: Int?, usedAtAdmission: Int?, jobs: Int?, cores: Int?,
         startedAt: Date? = nil, enqueuedAt: Date, admittedAt: Date?, endedAt: Date, exit: Int32, cpuSeconds: Double?,
-        peakMemoryBytes: UInt64?, qos: String? = nil, cold: Bool? = nil, failedTests: [String]? = nil, failedTestCount: Int? = nil
+        peakMemoryBytes: UInt64?, qos: String? = nil, cold: Bool? = nil, failedTests: [String]? = nil, failedTestCount: Int? = nil,
+        buildFolder: String? = nil, folderWait: Bool? = nil
     ) {
         self.formatVersion = formatVersion
         self.pool = pool
@@ -75,18 +81,21 @@ public struct RunRecord: Codable, Sendable, Equatable {
         self.cold = cold
         self.failedTests = failedTests
         self.failedTestCount = failedTestCount
+        self.buildFolder = buildFolder
+        self.folderWait = folderWait
     }
 
     /// The record of `ticket` (admitted) ending now.
     public init(
         ticket: Ticket, startedAt: Date?, budget: Int?, usedAtAdmission: Int?, jobs: Int?, cores: Int?, endedAt: Date, exit: Int32,
-        cpuSeconds: Double?, peakMemoryBytes: UInt64?, qos: String? = nil, failed: FailedTests? = nil
+        cpuSeconds: Double?, peakMemoryBytes: UInt64?, qos: String? = nil, failed: FailedTests? = nil, folderWait: Bool? = nil
     ) {
         self.init(
             pool: ticket.pool, seq: ticket.seq, pid: ticket.pid, label: ticket.label, command: ticket.command, project: ticket.project,
             worktree: ticket.worktree, weight: ticket.weight, budget: budget, usedAtAdmission: usedAtAdmission, jobs: jobs, cores: cores,
             startedAt: startedAt, enqueuedAt: ticket.enqueuedAt, admittedAt: ticket.admittedAt, endedAt: endedAt, exit: exit, cpuSeconds: cpuSeconds,
-            peakMemoryBytes: peakMemoryBytes, qos: qos, cold: ticket.cold, failedTests: failed?.names, failedTestCount: failed?.count
+            peakMemoryBytes: peakMemoryBytes, qos: qos, cold: ticket.cold, failedTests: failed?.names, failedTestCount: failed?.count,
+            buildFolder: ticket.buildFolder, folderWait: folderWait
         )
     }
 
@@ -102,7 +111,7 @@ public struct RunRecord: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case formatVersion, pool, seq, pid, label, command, project, worktree, weight, budget, usedAtAdmission, jobs, cores
         case startedAt, enqueuedAt, admittedAt, endedAt, exit, cpuSeconds, peakMemoryBytes, qos, cold
-        case failedTests, failedTestCount
+        case failedTests, failedTestCount, buildFolder, folderWait
     }
 
     public init(from decoder: any Decoder) throws {
@@ -132,6 +141,8 @@ public struct RunRecord: Codable, Sendable, Equatable {
         cold = optional(.cold)
         failedTests = optional(.failedTests)
         failedTestCount = optional(.failedTestCount)
+        buildFolder = optional(.buildFolder)
+        folderWait = optional(.folderWait)
     }
 }
 
@@ -267,9 +278,10 @@ public struct RunHistory: Sendable {
                 column == row.count - 1 ? text : text + String(repeating: " ", count: widths[column] - text.count)
             }.joined(separator: "  ")
         }
-        // A row with failed tests gets them on the next line (#759).
-        return ([lines[0]] + zip(records, lines.dropFirst()).flatMap { record, line in [line] + (failedLine(record).map { [$0] } ?? []) })
-            .joined(separator: "\n")
+        // A row with failed tests gets them on the next line (#759), one that waited for its build folder that (#815).
+        return ([lines[0]] + zip(records, lines.dropFirst()).flatMap { record, line in
+            [line] + [failedLine(record), folderLine(record)].compactMap(\.self)
+        }).joined(separator: "\n")
     }
 
     /// `  failed 5: a(), b(), +3 more`; nil when none failed or unknown.
@@ -278,6 +290,12 @@ public struct RunHistory: Sendable {
         let count = max(record.failedTestCount ?? names.count, names.count)
         let more = count > names.count ? ", +\(count - names.count) more" : ""
         return "  failed \(count): " + names.joined(separator: ", ") + more
+    }
+
+    /// `  waited for build folder <folder>`; nil when it never waited for it (#815).
+    static func folderLine(_ record: RunRecord) -> String? {
+        guard record.folderWait == true else { return nil }
+        return "  waited for build folder " + (record.buildFolder ?? "?")
     }
 
     /// `512M`, `1.5G`.

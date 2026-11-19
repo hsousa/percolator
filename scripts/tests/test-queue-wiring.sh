@@ -170,7 +170,10 @@ check "every run's temp root is removed after it" $leftover
 [[ $(grep -c '^swift-width 64$' "$work/log") -eq $(grep -c '^swift test ' "$work/log") ]]
 check "every package run caps Swift Testing's parallelism at 64" $?
 # ADR 0002: Protocol, Client and UI also build for iOS, inside the package's own ticket, right after its swift test.
-ios_build() { echo "^xcodebuild build -quiet -scheme $1 -destination generic/platform=iOS -skipPackagePluginValidation\$"; }
+# #815: its DerivedData is inside the lane's scratch path (the folder the ticket claims), not Xcode's shared one.
+ios_build() {
+  echo "^xcodebuild build -quiet -scheme $1 -destination generic/platform=iOS -skipPackagePluginValidation -derivedDataPath $root/packages/$1/.build/ios-derived-data\$"
+}
 for pkg in PercolatorProtocol PercolatorClient PercolatorUI; do
   logged "^xcslot run --weight auto:1 --label test $pkg -- $lane --ios $root/packages/$pkg\$" && logged "^swift test --package-path $root/packages/$pkg\$"
   check "package lane queues $pkg with its iOS build (auto:1, label 'test $pkg')" $?
@@ -194,7 +197,7 @@ check "a caller's SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH wins" $?
 # #682: the ticket's XCSLOT_JOBS reaches swift test (before the caller's args, so a caller's -j wins) and the iOS build.
 run env XCSLOT_JOBS=5 "$test_sh" PercolatorClient --scratch-path s
 logged "^swift test --package-path $root/packages/PercolatorClient -j 5 --scratch-path s\$" \
-  && logged "^xcodebuild build -quiet -scheme PercolatorClient -destination generic/platform=iOS -skipPackagePluginValidation -jobs 5\$"
+  && logged "^xcodebuild build -quiet -scheme PercolatorClient -destination generic/platform=iOS -skipPackagePluginValidation -derivedDataPath /.*/s/ios-derived-data -jobs 5\$"
 check "a package lane passes the ticket's XCSLOT_JOBS to swift test and the iOS build" $?
 run env XCSLOT_JOBS=lots "$test_sh" PercolatorSlots
 logged "^swift test --package-path $root/packages/PercolatorSlots\$"; check "an unusable XCSLOT_JOBS adds no flag" $?
@@ -242,15 +245,15 @@ run env "$test_sh" PercolatorUI --skip=Composer
 # diff-coverage.sh is the verify step (#604): its unscoped run (build flags, own scratch path) keeps the iOS build.
 run env "$test_sh" PercolatorUI --scratch-path /tmp/cov -Xswiftc -profile-generate
 logged "^xcslot run --weight auto:1 --label test PercolatorUI -- $lane --ios $root/packages/PercolatorUI --scratch-path /tmp/cov -Xswiftc -profile-generate\$" \
-  && logged "$(ios_build PercolatorUI)"
-check "build flags without --filter/--skip keep the iOS build" $?
+  && logged "^xcodebuild build -quiet -scheme PercolatorUI -destination generic/platform=iOS -skipPackagePluginValidation -derivedDataPath /tmp/cov/ios-derived-data\$"
+check "build flags without --filter/--skip keep the iOS build, its DerivedData in the caller's scratch path" $?
 # #753: `--build` = the build-only verify lane (`build:PercolatorUI`): sources and tests built, iOS too, nothing run.
 run env XCSLOT_JOBS=3 "$test_sh" PercolatorUI --build
 check "--build: exits 0" $((status == 0 ? 0 : 1))
 logged "^xcslot run --weight auto:1 --label build PercolatorUI -- $lane --ios --build-only $root/packages/PercolatorUI\$" \
   && logged "^swift build --package-path $root/packages/PercolatorUI --build-tests -j 3\$" && ! logged '^swift test'
 check "--build: one ticket (auto:1, label 'build PercolatorUI') builds sources + tests, runs no tests" $?
-logged "^xcodebuild build -quiet -scheme PercolatorUI -destination generic/platform=iOS -skipPackagePluginValidation -jobs 3\$"
+logged "^xcodebuild build -quiet -scheme PercolatorUI -destination generic/platform=iOS -skipPackagePluginValidation -derivedDataPath $root/packages/PercolatorUI/.build/ios-derived-data -jobs 3\$"
 check "--build: the iOS build still runs" $?
 run env "$test_sh" PercolatorCore --build
 logged "^xcslot run --weight auto:1 --label build PercolatorCore -- $lane --build-only $root/packages/PercolatorCore\$" && ! logged '^xcodebuild'

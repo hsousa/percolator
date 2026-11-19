@@ -166,6 +166,26 @@ struct DeviceLeaseCLITests {
         #expect(mine.last?.events().items.last?.kind == .exit)
     }
 
+    /// #815: a folder wait before a yield still counts once the re-enqueued ticket gets in with the folder free.
+    @Test func aFolderWaitBeforeAYieldIsRecorded() async throws {
+        let box = try CLISandbox(budget: 2)
+        let link = try box.fakeXcodebuild()
+        let folder = [BuildState.folderVariable: box.dir.appending(path: "f").path, "XCSLOT_MAX_WAIT": "30"]
+        // B holds folder f, then (on go-b) its script runs a nested device test on X.
+        let script = "while [ ! -e '\(box.dir.path)/go-b' ]; do sleep 0.05; done; "
+            + "'\(box.binary)' run -- '\(link)' -c 'echo b >> \(box.order.path)' test -destination id=X"
+        let b = try box.launch(["run", "--label", "b", "--", "sh", "-c", script], env: folder)
+        #expect(await eventually { box.tickets().count == 1 })
+        // A leases X, then waits for folder f.
+        let a = try box.launch(["run", "--label", "a", "--"] + box.deviceRun("X", box.marker("a")), env: folder)
+        #expect(await eventually { a.stderr.contains("xcslot: waiting: ") })
+        box.go("b")
+        #expect(await b.wait() == 0, "B: \(b.stderr)")
+        #expect(await a.wait() == 0, "A: \(a.stderr)")
+        #expect(a.stderr.contains("xcslot: yielding device X"))
+        #expect(box.store.history.records().first { $0.label == "a" }?.folderWait == true)
+    }
+
     @Test func shimRefusalRunsUnqueuedHoldingTheLease() async throws {
         let box = try CLISandbox()
         let link = try box.fakeXcodebuild()

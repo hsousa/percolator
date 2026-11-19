@@ -28,7 +28,8 @@ extension SlotJob {
 public struct SlotStatus: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         case running(since: Date)
-        /// `behind`: the pool's first running holder (by `admittedAt`), nil when nothing runs. Ages are formatted at render.
+        /// `behind`: the pool's first running holder (by `admittedAt`), nil when nothing runs; for a `folderWait` job the
+        /// folder's holder (running or waiting ahead), nil when not listed (#815). Ages are formatted at render.
         case waiting(position: Int, behind: SlotJob?)
     }
 
@@ -47,6 +48,11 @@ public struct SlotStatus: Equatable, Sendable {
             return SlotStatus(job: running, phase: .running(since: running.admittedAt ?? running.enqueuedAt))
         }
         guard let waiting = mine.min(by: { ($0.position ?? .max) < ($1.position ?? .max) }) else { return nil }
+        // Held by its build folder (#815): the job holding it, when the snapshot still lists it.
+        if let folder = waiting.folderWait {
+            let holder = snapshot.jobs.first { $0.id == folder.holderID }
+            return SlotStatus(job: waiting, phase: .waiting(position: waiting.position ?? 1, behind: holder))
+        }
         let holder = snapshot.jobs
             .filter { $0.pool == waiting.pool && $0.state == .running }
             .min { ($0.admittedAt ?? $0.enqueuedAt) < ($1.admittedAt ?? $1.enqueuedAt) }
@@ -54,11 +60,19 @@ public struct SlotStatus: Equatable, Sendable {
     }
 
     /// `Queued · 2nd, behind snout/snt-2 (test --ui, 6m)`, `Running build · 3m`, or for a job only the memory gate holds
-    /// (#696) `Waiting for memory (pressure warn) while snout/snt-2 runs (test --ui, 6m)`.
+    /// (#696) `Waiting for memory (pressure warn) while snout/snt-2 runs (test --ui, 6m)`, for one its build folder holds
+    /// (#815) `Waiting for its build folder while snout/snt-2 runs (build, 6m)` (`, next for snout/snt-2 (build)` when the
+    /// holder waits ahead of it).
     public func chipText(now: Date) -> String {
         switch phase {
         case .running(let since):
             return "Running \(job.shortLabel) · \(Self.age(now.timeIntervalSince(since)))"
+        case .waiting(_, let behind) where job.folderWait != nil:
+            let waiting = "Waiting for its build folder"
+            guard let behind else { return waiting }
+            guard behind.state == .running else { return "\(waiting), next for \(behind.displayName) (\(behind.shortLabel))" }
+            let age = Self.age(now.timeIntervalSince(behind.admittedAt ?? behind.enqueuedAt))
+            return "\(waiting) while \(behind.displayName) runs (\(behind.shortLabel), \(age))"
         case .waiting(let position, let behind):
             let waiting = job.memoryWait.map { "Waiting for memory (pressure \($0.rawValue))" }
             guard let behind else { return waiting ?? "Queued · \(Self.ordinal(position))" }
@@ -68,11 +82,12 @@ public struct SlotStatus: Equatable, Sendable {
         }
     }
 
-    /// `Queued · 2nd`, `Running · 3m` or `Waiting for memory`: what a narrow chip shows (the full `chipText` goes in its
-    /// help).
+    /// `Queued · 2nd`, `Running · 3m`, `Waiting for memory` or `Waiting for build folder`: what a narrow chip shows (the
+    /// full `chipText` goes in its help).
     public func compactText(now: Date) -> String {
         switch phase {
         case .running(let since): "Running · \(Self.age(now.timeIntervalSince(since)))"
+        case .waiting where job.folderWait != nil: "Waiting for build folder"
         case .waiting(let position, _): job.memoryWait == nil ? "Queued · \(Self.ordinal(position))" : "Waiting for memory"
         }
     }

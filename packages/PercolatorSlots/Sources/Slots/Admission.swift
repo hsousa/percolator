@@ -6,6 +6,9 @@ public enum AdmissionResult: Sendable, Equatable {
     case waiting(position: Int, used: Int, budget: Int, holders: [Ticket])
     /// Heads the line and fits, but the system is under memory `level` pressure and the pool is not empty (#685).
     case waitingForMemory(level: MemoryPressure, used: Int, budget: Int, holders: [Ticket])
+    /// `folder` (`Ticket.buildFolder`) is in use by `holder` (running), or will be by `holder` (unadmitted: a waiter
+    /// ahead in line that gets in first) (#815). Takes no budget.
+    case waitingForFolder(folder: String, holder: Ticket)
 }
 
 /// Weighted admission by response ratio (#752), with backfill and aging (#688). Pure: the store calls it under the pool `.lock`.
@@ -53,8 +56,10 @@ public enum Admission {
     /// nor is reserved ahead of it) reserves its weight; `own` is admitted iff it fits when reached. A ticket that does
     /// not fit is backfilled past, unless it has waited `agingThreshold`: then everyone behind it waits. Each
     /// decision still checks fit against what is admitted, so older strict head-of-line binaries only under-admit.
-    /// `budget` below 1 counts as 1. `predicted` orders the line (`order`). Memory gate: under `memory` warn/critical (`MemoryGate.level`) a ticket that
-    /// fits waits unless nothing runs.
+    /// `budget` below 1 counts as 1. `predicted` orders the line (`order`). Build folder (#815): a running ticket on
+    /// `own.buildFolder`, or a waiter ahead on it that gets in first, holds `own` (`.waitingForFolder`, before any fit or
+    /// memory check). Memory gate: under `memory` warn/critical (`MemoryGate.level`) a ticket that fits waits unless
+    /// nothing runs.
     public static func decide(
         own: Ticket, live: [Ticket], budget: Int, priority: Priority?, now: Date, memory: MemoryPressure = .normal,
         predicted: RunPrediction = .none
@@ -63,30 +68,55 @@ public enum Admission {
         let budget = max(1, budget)
         let others = live.filter { !isSame($0, own) }
         let running = holders(others)
+        if let folder = own.buildFolder, let holder = running.first(where: { $0.buildFolder == folder }) {
+            return .waitingForFolder(folder: folder, holder: holder)
+        }
         let used = usedWeight(running)
         let line = order(others.filter { $0.admittedAt == nil } + [own], priority: priority, now: now, predicted: predicted)
         let index = line.firstIndex { isSame($0, own) } ?? 0
-        guard fits(index, line: line, free: budget - used, idle: used == 0, now: now) else {
-            return .waiting(position: index + 1, used: used, budget: budget, holders: running)
+        switch walk(index, line: line, free: budget - used, idle: used == 0, now: now, held: folders(running)) {
+        case .noRoom: return .waiting(position: index + 1, used: used, budget: budget, holders: running)
+        case .folder(let folder, let ahead): return .waitingForFolder(folder: folder, holder: ahead)
+        case .fits: break
         }
         // Per pool, not across `gatedPools`: a vm holder's nested `boot ui vm` xcode ticket would wait for itself.
         guard used > 0, memory != .normal else { return .admitted }
         return .waitingForMemory(level: memory, used: used, budget: budget, holders: running)
     }
 
-    /// Whether `line[target]` gets capacity after every ticket ahead of it that fits reserves its weight.
-    static func fits(_ target: Int, line: [Ticket], free: Int, idle: Bool, now: Date) -> Bool {
+    enum Walk: Equatable {
+        case fits, noRoom
+        /// A waiter ahead that gets in first takes the target's build folder.
+        case folder(String, Ticket)
+    }
+
+    /// Whether `line[target]` gets capacity after every ticket ahead of it that fits reserves its weight and its build
+    /// folder. `held` = the running tickets' folders: a waiter ahead on one of them (or on one reserved ahead of it)
+    /// reserves nothing and never stops backfill (freed budget would not admit it).
+    static func walk(_ target: Int, line: [Ticket], free: Int, idle: Bool, now: Date, held: Set<String>) -> Walk {
         var free = free, reserved = false
+        var taken: [String: Ticket] = [:]
         for ticket in line[..<target] {
+            if let folder = ticket.buildFolder, held.contains(folder) || taken[folder] != nil { continue }
             if ticket.weight <= free || (idle && !reserved) {
                 free -= ticket.weight
                 reserved = true
+                if let folder = ticket.buildFolder { taken[folder] = ticket }
             } else if now.timeIntervalSince(ticket.enqueuedAt) >= agingThreshold {
-                return false
+                return .noRoom
             }
         }
-        return line[target].weight <= free || (idle && !reserved)
+        if let folder = line[target].buildFolder, let ahead = taken[folder] { return .folder(folder, ahead) }
+        return line[target].weight <= free || (idle && !reserved) ? .fits : .noRoom
     }
+
+    /// `walk` reaches `.fits` (the memory gate's question, `StoreSnapshot.Pool.memoryHold`).
+    static func fits(_ target: Int, line: [Ticket], free: Int, idle: Bool, now: Date, held: Set<String>) -> Bool {
+        walk(target, line: line, free: free, idle: idle, now: now, held: held) == .fits
+    }
+
+    /// The build folders `running` holds.
+    static func folders(_ running: [Ticket]) -> Set<String> { Set(running.compactMap(\.buildFolder)) }
 
     /// The weight other admitted tickets in `live` hold (`own` excluded): what `own` runs beside (`XCSLOT_JOBS`).
     static func used(besides own: Ticket, live: [Ticket]) -> Int {

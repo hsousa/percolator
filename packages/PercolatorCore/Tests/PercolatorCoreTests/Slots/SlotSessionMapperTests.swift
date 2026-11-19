@@ -142,6 +142,30 @@ import Testing
         #expect(snapshot.jobs.map(\.memoryWait) == [nil, nil, .critical, .critical, nil, .warn, nil, nil])
     }
 
+    /// #815: a waiting job whose build folder a running job (or a waiter ahead admitted first) holds names the folder and
+    /// that job; other waiters and running jobs carry none, and the folder hold wins over the memory gate.
+    @Test func folderHeldJobsNameTheFolderAndItsHolder() {
+        let now = Date(timeIntervalSince1970: 2_010)
+        func on(_ folder: String?, _ ticket: Ticket) -> Ticket {
+            var ticket = ticket
+            ticket.buildFolder = folder
+            return ticket
+        }
+        let xcode = StoreSnapshot.Pool(
+            name: "xcode", budget: 4, running: [on("/dd/A", Self.ticket(1, worktree: "/x", admitted: true))],
+            waiting: [
+                on("/dd/A", Self.ticket(2, worktree: "/x")), on("/dd/B", Self.ticket(3, worktree: "/x")),
+                on("/dd/B", Self.ticket(4, worktree: "/x")), on(nil, Self.ticket(5, worktree: "/x")),
+            ],
+            memory: .warn
+        )
+        let snapshot = SlotSessionMapper.map(Self.store([xcode]), sessions: [], projects: [], now: now, caseInsensitive: { _ in false })
+        #expect(snapshot.jobs.map(\.folderWait) == [
+            nil, SlotFolderWait(folder: "/dd/A", holderID: "xcode:1"), nil, SlotFolderWait(folder: "/dd/B", holderID: "xcode:3"), nil,
+        ])
+        #expect(snapshot.jobs.map(\.memoryWait) == [nil, nil, .warn, nil, .warn])
+    }
+
     @Test func caseIsIgnoredOnlyWhenTheVolumeIgnoresIt() {
         let wt = Self.session("wt", Self.worktree("/nonexistent-percolator-slots/Snout-WT"))
         let pools = Self.store([StoreSnapshot.Pool(name: "xcode", budget: 1, running: [], waiting: [Self.ticket(1, worktree: "/NONEXISTENT-percolator-slots/snout-wt/App")])])

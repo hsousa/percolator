@@ -70,12 +70,48 @@ public enum BuildState {
         }
     }
 
-    /// `probe` + `isCold` on the real filesystem; nil = unknown.
-    public static func detect(command: [String], environment: [String: String], cwd: String, derivedDataRoot: String) -> Bool? {
-        let found = probe(command: command, environment: environment, cwd: cwd, derivedDataRoot: derivedDataRoot) {
+    /// The folder `command` builds in, one run at a time (#815: a second xcodebuild on a DerivedData folder fails "database
+    /// is locked"; SwiftPM waits on its `.build` lock holding an idle slot): `probe`'s folder, `resolved`. nil for an
+    /// `xcodebuild` with an info flag (`-showBuildSettings`, `-list`, …) or whose only heavy action is
+    /// `test-without-building` (reads built products, never the build database).
+    public static func exclusiveFolder(command: [String], probe: Probe?) -> String? {
+        let folder: String
+        switch probe {
+        case nil: return nil
+        case .swiftPM(let scratch)?: folder = scratch
+        case .folder(let path)?: folder = path
+        case .xcode(let derivedData, _)?:
+            let arguments = Set(command.dropFirst())
+            guard arguments.isDisjoint(with: ShimPlan.xcodebuildInfoFlags),
+                  arguments.intersection(ShimPlan.heavyActions) != ["test-without-building"] else { return nil }
+            folder = derivedData
+        }
+        let path = resolved(folder)
+        return path.isEmpty ? nil : path
+    }
+
+    /// `path` standardized, with its deepest existing ancestor `realpath`'d (symlinks and the stored case resolved), the
+    /// missing rest (a cold build's folder) appended: two spellings of one folder give one key.
+    static func resolved(_ path: String) -> String {
+        var head = URL(fileURLWithPath: path).standardizedFileURL.path
+        var tail: [String] = []
+        while head.count > 1 {
+            if let real = realpath(head, nil) {
+                defer { free(real) }
+                let base = String(cString: real)
+                return tail.isEmpty ? base : (base == "/" ? "" : base) + "/" + tail.reversed().joined(separator: "/")
+            }
+            tail.append((head as NSString).lastPathComponent)
+            head = (head as NSString).deletingLastPathComponent
+        }
+        return "/" + tail.reversed().joined(separator: "/")
+    }
+
+    /// `probe` on the real filesystem (`cwd`'s entries listed); nil = unknown.
+    public static func probe(command: [String], environment: [String: String], cwd: String, derivedDataRoot: String) -> Probe? {
+        probe(command: command, environment: environment, cwd: cwd, derivedDataRoot: derivedDataRoot) {
             (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? []
         }
-        return found.map(isCold)
     }
 
     /// `swift build|test|run [--package-path P | -C P] [--scratch-path S]`; arguments after `--` are the tool's.

@@ -41,9 +41,23 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
         public func memoryHold(_ ticket: Ticket, now: Date) -> MemoryPressure? {
             guard let memory, memory != .normal, used > 0,
                   let index = waiting.firstIndex(where: { Admission.isSame($0, ticket) }),
-                  Admission.fits(index, line: waiting, free: max(1, budget) - used, idle: false, now: now)
+                  folderHold(ticket, now: now) == nil,
+                  Admission.fits(index, line: waiting, free: max(1, budget) - used, idle: false, now: now, held: Admission.folders(running))
             else { return nil }
             return memory
+        }
+
+        /// The ticket `ticket` waits on for its build folder (#815): the running one on it, else a waiter ahead that gets
+        /// in first (`Admission.decide`'s rule over `waiting` as ordered); nil when it runs or the folder is free.
+        public func folderHold(_ ticket: Ticket, now: Date) -> Ticket? {
+            guard ticket.admittedAt == nil, let folder = ticket.buildFolder else { return nil }
+            if let holder = running.first(where: { $0.buildFolder == folder }) { return holder }
+            guard let index = waiting.firstIndex(where: { Admission.isSame($0, ticket) }) else { return nil }
+            let walk = Admission.walk(
+                index, line: waiting, free: max(1, budget) - used, idle: used == 0, now: now, held: Admission.folders(running)
+            )
+            guard case .folder(_, let ahead) = walk else { return nil }
+            return ahead
         }
 
         /// Sum of the running tickets' weights.

@@ -25,6 +25,9 @@ public struct SlotJobDetail: Equatable, Sendable {
         case waiting
         /// It fits, but the xcslot memory gate holds it at this pressure (#696): no output yet.
         case waitingForMemory(SlotMemoryPressure)
+        /// Its build folder is held (#815); `holder` = the holding job, nil when the queue doesn't list it; `running` as
+        /// `SlotWaitReason.folder`'s.
+        case waitingForFolder(holder: String?, running: Bool)
         /// Terminal or watchdog-off run: xcslot keeps no output.
         case outputNotCaptured
         /// The connection dropped; the content is the last one seen.
@@ -63,8 +66,8 @@ public struct SlotJobDetail: Equatable, Sendable {
 
     public let jobID: String
     public let status: Status
-    /// While `.waiting`: the queue snapshot's `SlotJob.memoryWait` (the memory gate holds it), else nil.
-    public let memoryWait: SlotMemoryPressure?
+    /// While `.waiting`: why, from the queue snapshot (`SlotWaitReason.of`), else nil.
+    public let waitReason: SlotWaitReason?
     /// The label, else the command, else the job id.
     public let title: String
     public let poolTag: String?
@@ -92,7 +95,7 @@ public struct SlotJobDetail: Equatable, Sendable {
 
     public init(
         jobID: String, phase: SlotTimeline.Phase, meta: SlotTimelineMeta?, events: [SlotTimelineEvent], linesSkipped: Bool,
-        exit: Int32?, now: Date, memoryWait: SlotMemoryPressure? = nil
+        exit: Int32?, now: Date, waitReason: SlotWaitReason? = nil
     ) {
         self.jobID = jobID
         title = Self.title(jobID: jobID, meta: meta)
@@ -121,7 +124,7 @@ public struct SlotJobDetail: Equatable, Sendable {
         case .live, .reconnecting:
             status = admitted == nil ? .waiting : .running
         }
-        self.memoryWait = status == .waiting ? memoryWait : nil
+        self.waitReason = status == .waiting ? waitReason : nil
 
         // Frozen once ended: the end is the exit event, else the last thing written.
         let end = ended ? (exitEvent?.at ?? events.last?.at) : nil
@@ -151,7 +154,7 @@ public struct SlotJobDetail: Equatable, Sendable {
         var notices: [Notice] = []
         if Self.showsContent(phase) {
             if phase == .reconnecting { notices.append(.connectionLost) }
-            if status == .waiting { notices.append(self.memoryWait.map(Notice.waitingForMemory) ?? .waiting) }
+            if status == .waiting { notices.append(Self.waitingNotice(self.waitReason)) }
             if admitted?.output == "notCaptured" { notices.append(.outputNotCaptured) }
             if linesSkipped { notices.append(.linesSkipped) }
         }
@@ -163,13 +166,25 @@ public struct SlotJobDetail: Equatable, Sendable {
         [meta?.label, meta?.command].compactMap(\.self).first { !$0.isEmpty } ?? jobID
     }
 
+    static func waitingNotice(_ reason: SlotWaitReason?) -> Notice {
+        switch reason {
+        case .memory(let level)?: .waitingForMemory(level)
+        case .folder(let holder, let running)?: .waitingForFolder(holder: holder, running: running)
+        case nil: .waiting
+        }
+    }
+
     public var statusText: String {
-        switch memoryWait {
-        case .warn?: String(localized: "Waiting for memory (pressure warn)", bundle: #bundle)
-        case .critical?: String(localized: "Waiting for memory (pressure critical)", bundle: #bundle)
+        switch waitReason {
+        case .memory(.warn)?: String(localized: "Waiting for memory (pressure warn)", bundle: #bundle)
+        case .memory(.critical)?: String(localized: "Waiting for memory (pressure critical)", bundle: #bundle)
+        case .folder?: String(localized: "Waiting for its build folder", bundle: #bundle)
         case nil: Self.statusText(status)
         }
     }
+
+    /// The status glyph's override while a reason holds the job (folder, memory).
+    public var waitSymbol: String? { waitReason?.symbol }
 
     public static func statusText(_ status: Status) -> String {
         switch status {
@@ -330,5 +345,50 @@ public enum SlotTimelineID {
 
     private static func isDigits(_ part: Substring) -> Bool {
         !part.isEmpty && part.unicodeScalars.allSatisfy { ("0"..."9").contains($0) }
+    }
+}
+
+extension SlotJobDetail.Notice {
+    /// What the job window and popover say for this notice.
+    public var text: String {
+        switch self {
+        case .waiting: String(localized: "Waiting for a slot: output starts once it runs.", bundle: #bundle)
+        case .waitingForMemory: String(
+            localized: "Waiting for memory: it fits, but the Mac is under memory pressure, so it runs once that eases or the pool empties.",
+            bundle: #bundle)
+        case .waitingForFolder(let holder?, true): String(
+            localized: "Waiting for its build folder: \(holder) builds in it, and a folder takes one build at a time.", bundle: #bundle)
+        case .waitingForFolder(let holder?, false): String(
+            localized: "Waiting for its build folder: \(holder) is ahead in line for it, and a folder takes one build at a time.",
+            bundle: #bundle)
+        case .waitingForFolder(nil, _): String(
+            localized: "Waiting for its build folder: another run builds in it, and a folder takes one build at a time.", bundle: #bundle)
+        case .outputNotCaptured: String(localized: "Output not captured: this run writes to a terminal.", bundle: #bundle)
+        case .connectionLost: String(localized: "Connection lost: showing the last state seen. Reconnecting…", bundle: #bundle)
+        case .linesSkipped: String(localized: "Earlier output lines are not shown.", bundle: #bundle)
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .waiting: "hourglass"
+        case .waitingForMemory(let level): SlotWaitReason.memory(level).symbol
+        case .waitingForFolder(let holder, let running): SlotWaitReason.folder(holder: holder, running: running).symbol
+        case .outputNotCaptured: "terminal"
+        case .connectionLost: "wifi.exclamationmark"
+        case .linesSkipped: "scissors"
+        }
+    }
+
+    /// The notice's a11y id suffix (`slot-job-notice-<id>`).
+    public var id: String {
+        switch self {
+        case .waiting: "waiting"
+        case .waitingForMemory: "waiting-memory"
+        case .waitingForFolder: "waiting-folder"
+        case .outputNotCaptured: "not-captured"
+        case .connectionLost: "connection-lost"
+        case .linesSkipped: "lines-skipped"
+        }
     }
 }

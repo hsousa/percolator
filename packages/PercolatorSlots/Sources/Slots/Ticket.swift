@@ -33,11 +33,15 @@ public struct Ticket: Codable, Sendable, Equatable {
     /// The writer orders the line by response ratio (#752): set by every enqueue since. nil = an older writer, which orders
     /// by `seq`; `Admission.order` ranks such tickets after the ratio-ranked ones so the two never wait on each other.
     public var ratioOrder: Bool?
+    /// The build folder the run builds in (`BuildState.exclusiveFolder`, standardized path, #815): one running ticket per
+    /// folder (`Admission`). nil = unknown or not a build (an older writer, a script, `test-without-building`); never blocks.
+    public var buildFolder: String?
 
     public init(
         formatVersion: Int = Ticket.currentFormatVersion, seq: UInt64, pid: Int32, pool: String, weight: Int,
         project: String, worktree: String, label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil,
-        maxRun: Int? = nil, maxIdle: Int? = nil, lastActivityAt: Date? = nil, cold: Bool? = nil, ratioOrder: Bool? = true
+        maxRun: Int? = nil, maxIdle: Int? = nil, lastActivityAt: Date? = nil, cold: Bool? = nil, ratioOrder: Bool? = true,
+        buildFolder: String? = nil
     ) {
         self.formatVersion = formatVersion
         self.seq = seq
@@ -55,6 +59,7 @@ public struct Ticket: Codable, Sendable, Equatable {
         self.lastActivityAt = lastActivityAt
         self.cold = cold
         self.ratioOrder = ratioOrder
+        self.buildFolder = buildFolder.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The label as `status` and wait lines show it: `<label> (cold)` for a cold run.
@@ -69,7 +74,7 @@ public struct Ticket: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case formatVersion, seq, pid, pool, weight, project, worktree, label, command, enqueuedAt, admittedAt, maxRun, maxIdle, lastActivityAt, cold
-        case ratioOrder
+        case ratioOrder, buildFolder
     }
 
     public init(from decoder: any Decoder) throws {
@@ -90,6 +95,7 @@ public struct Ticket: Codable, Sendable, Equatable {
         lastActivityAt = (try? c.decodeIfPresent(Date.self, forKey: .lastActivityAt)) ?? nil
         cold = (try? c.decodeIfPresent(Bool.self, forKey: .cold)) ?? nil
         ratioOrder = (try? c.decodeIfPresent(Bool.self, forKey: .ratioOrder)) ?? nil
+        buildFolder = ((try? c.decodeIfPresent(String.self, forKey: .buildFolder)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// Whether this ticket's worktree is `root` or inside it (path-component prefix: `/a/wt` contains `/a/wt/x`, not `/a/wt2`).

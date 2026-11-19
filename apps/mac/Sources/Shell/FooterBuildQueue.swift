@@ -118,6 +118,6 @@ struct FooterBuildQueue: View {
             onShowSession: job.sessionID.flatMap { store.session($0) } == nil ? nil : { model.showSession(of: job) { store.session($0) != nil } },
             onOpenJob: { [app] id in app.openSlotJob(SlotJobWindowID(host: ref, jobID: id)) },
             onOpenReport: ref == .local && !app.options.isUITesting ? { SlotJobWindow.reveal($0) } : nil,
-            memoryWait: { [slots = model.slots] in slots.snapshot.jobs.first { $0.id == job.id }?.memoryWait })
+            waitReason: { [slots = model.slots] in SlotWaitReason.of(jobID: job.id, in: slots.snapshot) })
     }
 }

@@ -431,6 +431,8 @@ public enum JobsFlag {
 public enum WaitMessage {
     /// `xcslot: waiting for xcode (4/4 used, 2nd in line): snout/snt-2 "test --ui" 6m [2], …`; empty when admitted.
     /// Memory gate (#685): `xcslot: waiting for memory (pressure warn, xcode 1/3 used): percolator/ptr-3 "build" 1m [1]`.
+    /// Build folder (#815): `xcslot: waiting: <folder> in use by percolator/ptr-3 "build" 1m [1]` (`next for` when the
+    /// holder is a waiter ahead that gets in first).
     public static func render(pool: String, result: AdmissionResult, now: Date) -> String {
         var line: String
         let holders: [Ticket]
@@ -443,11 +445,19 @@ public enum WaitMessage {
         case .waitingForMemory(let level, let used, let budget, let running):
             line = "xcslot: waiting for memory (pressure \(level.rawValue), \(pool) \(used)/\(budget) used)"
             holders = running
+        case .waitingForFolder(let folder, let holder):
+            return "xcslot: waiting: \(folder) \(folderHolder(holder, now: now))"
         }
         if !holders.isEmpty {
             line += ": " + holders.map { describe($0, now: now) }.joined(separator: ", ")
         }
         return line
+    }
+
+    /// `in use by <describe>` (running) or `next for <describe>` (a waiter ahead that gets in first): who holds a build
+    /// folder (#815), in the wait line and `xcslot status`.
+    public static func folderHolder(_ holder: Ticket, now: Date) -> String {
+        "\(holder.admittedAt == nil ? "next for" : "in use by") \(describe(holder, now: now))"
     }
 
     /// `project/worktree-basename "label" age [weight]`.
@@ -516,8 +526,8 @@ public enum WaitMessage {
 
     /// `xcslot: gave up after 60m waiting for xcode` (whole minutes when exact, else `elapsed`); held by the memory gate
     /// at the end: `xcslot: gave up after 60m waiting for memory (pressure warn, xcode)`.
-    public static func gaveUp(pool: String, after limit: Duration, memory: MemoryPressure? = nil) -> String {
-        let what = memory.map { "memory (pressure \($0.rawValue), \(pool))" } ?? pool
+    public static func gaveUp(pool: String, after limit: Duration, memory: MemoryPressure? = nil, folder: String? = nil) -> String {
+        let what = folder ?? memory.map { "memory (pressure \($0.rawValue), \(pool))" } ?? pool
         return "xcslot: gave up after \(limitText(limit)) waiting for \(what)"
     }
 
@@ -532,6 +542,8 @@ public struct WaitReporter: Sendable {
         var position: Int
         var used: Int
         var memory: MemoryPressure?
+        var folder: String?
+        var folderInUse = false
     }
 
     public let pool: String
@@ -546,6 +558,8 @@ public struct WaitReporter: Sendable {
         case .waiting(let position, let used, _, let holders): key = Key(holders: holders.map(\.seq), position: position, used: used)
         case .waitingForMemory(let level, let used, _, let holders):
             key = Key(holders: holders.map(\.seq), position: 1, used: used, memory: level)
+        case .waitingForFolder(let folder, let holder):
+            key = Key(holders: [holder.seq], position: 0, used: 0, folder: folder, folderInUse: holder.admittedAt != nil)
         }
         guard key != last else { return nil }
         last = key

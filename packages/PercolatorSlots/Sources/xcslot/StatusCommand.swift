@@ -52,7 +52,10 @@ enum StatusCommand {
             if let priority = pool.priority {
                 lines.append("  priority \(priority.worktree) until \(priority.until.formatted(date: .omitted, time: .shortened))")
             }
-            lines += table(pool.running.map { row("running", $0, now: now) } + pool.waiting.map { row("waiting", $0, now: now) })
+            lines += table(pool.running.map { row("running", $0, now: now) } + pool.waiting.map { waiting in
+                // Held by its build folder (#815): who holds it, not just the age.
+                row("waiting", waiting, now: now) + (pool.folderHold(waiting, now: now).map { [folderText($0, now: now)] } ?? [])
+            })
         }
         // Device leases (#487): `held|waiting  UDID  project/worktree  label  pid N  age`, only when any exist.
         let deviceRows = snapshot.devices.flatMap { status in
@@ -79,6 +82,11 @@ enum StatusCommand {
                 column == row.count - 1 ? text : text.padding(toLength: widths[column], withPad: " ", startingAt: 0)
             }.joined(separator: "  ")
         }
+    }
+
+    /// `folder in use by p/wt "build" 2m [1]` (`next for` a waiter ahead that gets in first).
+    static func folderText(_ holder: Ticket, now: Date) -> String {
+        "folder " + WaitMessage.folderHolder(holder, now: now)
     }
 
     private static func row(_ state: String, _ ticket: Ticket, now: Date) -> [String] {

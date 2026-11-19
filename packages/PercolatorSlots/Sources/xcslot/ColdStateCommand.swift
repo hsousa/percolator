@@ -20,7 +20,7 @@ enum ColdStateCommand {
         let probe = BuildState.probe(
             command: command, environment: environment, cwd: Paths.currentDirectory.path,
             derivedDataRoot: DerivedData.root(environment: environment)
-        ) { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }
+        )
         guard let probe else {
             Console.out("unknown")
             return ExitCode.ok

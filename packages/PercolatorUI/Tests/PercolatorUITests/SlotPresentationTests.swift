@@ -135,6 +135,45 @@ import Testing
         #expect(chip.symbol == "memorychip" && !chip.isRunning)
     }
 
+    /// #815: a job its build folder holds draws a folder glyph and says why; it stays a waiting row (Run Next).
+    @Test func aFolderHeldRowAndChipSaySo() throws {
+        var job = Self.job("xcode:2", state: .waiting, position: 1, enqueuedAgo: 120)
+        job.folderWait = SlotFolderWait(folder: "/dd/Snout-abc", holderID: "xcode:1")
+        let held = SlotJobPresentation(job: job, sessionName: "snt-1", now: Self.now)
+        #expect(held.state == .waiting && held.canRunNext)
+        #expect(held.symbol == "folder.badge.gearshape")
+        #expect(held.accessibilityLabel == "snt-1, snout, build, Xcode, waiting 2m for its build folder")
+        let status = try #require(SlotStatus.of(Self.mine, in: SlotSnapshot(revision: 1, pools: [], jobs: [job])))
+        let chip = SlotChipPresentation(status: status, now: Self.now)
+        #expect(chip.text == "Waiting for build folder")
+        #expect(chip.label == "Waiting for its build folder")
+        #expect(chip.symbol == "folder.badge.gearshape" && !chip.isRunning)
+    }
+
+    /// The reason a job's popover/window shows, read from the live queue snapshot.
+    @Test func waitReasonComesFromTheSnapshot() {
+        let holder = Self.job("xcode:1", state: .running, admittedAgo: 60)
+        var folder = Self.job("xcode:2", state: .waiting, position: 1)
+        folder.folderWait = SlotFolderWait(folder: "/dd/Snout-abc", holderID: "xcode:1")
+        var memory = Self.job("xcode:3", state: .waiting, position: 2)
+        memory.memoryWait = .warn
+        let plain = Self.job("xcode:4", state: .waiting, position: 3)
+        var orphan = Self.job("xcode:5", state: .waiting, position: 4)
+        orphan.folderWait = SlotFolderWait(folder: "/dd/Snout-abc", holderID: "xcode:9")
+        var next = Self.job("xcode:6", state: .waiting, position: 5)
+        next.folderWait = SlotFolderWait(folder: "/dd/Other", holderID: "xcode:4")
+        let snapshot = SlotSnapshot(revision: 1, pools: [], jobs: [holder, folder, memory, plain, orphan, next])
+        #expect(SlotWaitReason.of(jobID: "xcode:2", in: snapshot) == .folder(holder: "snout/snt-1 (build)", running: true))
+        #expect(SlotWaitReason.of(jobID: "xcode:6", in: snapshot) == .folder(holder: "snout/snt-1 (build)", running: false))
+        #expect(SlotWaitReason.of(jobID: "xcode:3", in: snapshot) == .memory(.warn))
+        #expect(SlotWaitReason.of(jobID: "xcode:4", in: snapshot) == nil)
+        #expect(SlotWaitReason.of(jobID: "xcode:5", in: snapshot) == .folder(holder: nil, running: false))
+        #expect(SlotWaitReason.of(jobID: "xcode:1", in: snapshot) == nil, "running")
+        #expect(SlotWaitReason.of(jobID: "xcode:7", in: snapshot) == nil, "gone")
+        #expect(SlotWaitReason.memory(.critical).symbol == "memorychip")
+        #expect(SlotWaitReason.folder(holder: nil, running: false).symbol == "folder.badge.gearshape")
+    }
+
     @Test func aRowWithoutALabelShowsItsCommand() {
         var job = Self.job("xcode:1", state: .running, admittedAgo: 5)
         job.label = ""

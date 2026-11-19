@@ -56,7 +56,7 @@ public struct SlotStore: Sendable {
     /// Throws when the sweep does (unlistable tickets dir, failed lock probe): the CLI then fails open.
     public func enqueue(
         pool: String, weight: Int, identity: WorkspaceIdentity, label: String, command: [String], maxRun: Int? = nil, maxIdle: Int? = nil,
-        cold: Bool? = nil, now: Date = Date(),
+        cold: Bool? = nil, buildFolder: String? = nil, now: Date = Date(),
         terminate: @escaping Terminate = SlotStore.terminateWithSIGTERM,
         grace: TimeInterval = SlotStore.overdueGrace
     ) throws -> HeldTicket {
@@ -71,7 +71,7 @@ public struct SlotStore: Sendable {
             let ticket = Ticket(
                 seq: seq, pid: pid, pool: pool, weight: weight, project: identity.project, worktree: identity.worktree,
                 label: label, command: Ticket.commandLine(command), enqueuedAt: Date(), maxRun: maxRun, maxIdle: maxIdle,
-                cold: cold
+                cold: cold, buildFolder: buildFolder
             )
             let url = tickets.appending(path: Self.ticketName(seq: seq, pid: pid))
             let (data, onDisk) = try StoreCoding.encodeRoundTrip(ticket)

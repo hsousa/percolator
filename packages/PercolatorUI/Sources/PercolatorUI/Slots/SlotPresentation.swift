@@ -20,12 +20,54 @@ public struct SlotChipPresentation: Equatable, Sendable {
             symbol = "hammer"
         } else {
             isRunning = false
-            symbol = status.job.memoryWait == nil ? "hourglass" : Self.memorySymbol
+            symbol = Self.waitSymbol(status.job) ?? "hourglass"
         }
     }
 
     /// A job only the memory gate holds (#696): chip and queue row.
     static let memorySymbol = "memorychip"
+    /// A job its build folder holds (#815).
+    static let folderSymbol = "folder.badge.gearshape"
+
+    /// The glyph of a waiting job's reason (folder, memory); nil for a plain budget wait.
+    static func waitSymbol(_ job: SlotJob) -> String? { SlotWaitReason(job: job, holder: nil)?.symbol }
+}
+
+/// Why a waiting job waits besides its place in line, for its popover and window (read from the live queue snapshot).
+public enum SlotWaitReason: Hashable, Sendable {
+    /// It fits, but the memory gate holds it (#696).
+    case memory(SlotMemoryPressure)
+    /// Its build folder is held (#815); `holder` = `project/worktree (lane)` of the holding job, nil when not listed;
+    /// `running`: the holder runs (else it waits ahead and gets in first).
+    case folder(holder: String?, running: Bool)
+
+    /// `job`'s reason (folder over memory: the daemon never sets both); `holder` = the folder's holding job, if listed.
+    /// nil when it runs or waits only for budget.
+    public init?(job: SlotJob, holder: SlotJob?) {
+        guard job.state == .waiting else { return nil }
+        if job.folderWait != nil {
+            self = .folder(holder: holder.map { "\($0.displayName) (\($0.shortLabel))" }, running: holder?.state == .running)
+        } else if let level = job.memoryWait {
+            self = .memory(level)
+        } else {
+            return nil
+        }
+    }
+
+    /// The reason of `jobID` in `snapshot`; nil when it runs, is gone, or waits only for budget.
+    public static func of(jobID: String, in snapshot: SlotSnapshot) -> SlotWaitReason? {
+        guard let job = snapshot.jobs.first(where: { $0.id == jobID }) else { return nil }
+        let holder = job.folderWait.flatMap { folder in snapshot.jobs.first { $0.id == folder.holderID } }
+        return SlotWaitReason(job: job, holder: holder)
+    }
+
+    /// The reason's glyph: chip, queue row, job window status and notice.
+    public var symbol: String {
+        switch self {
+        case .memory: SlotChipPresentation.memorySymbol
+        case .folder: SlotChipPresentation.folderSymbol
+        }
+    }
 }
 
 /// The queue's counts: the toolbar button's and the menu bar helper's line. Pure.
@@ -149,13 +191,14 @@ public struct SlotJobPresentation: Equatable, Sendable, Identifiable {
         } else {
             state = .waiting
             elapsed = SlotStatus.age(now.timeIntervalSince(job.enqueuedAt))
-            phrase = switch job.memoryWait {
-            case .warn?: String(localized: "waiting \(elapsed) for memory (pressure warn)", bundle: #bundle)
-            case .critical?: String(localized: "waiting \(elapsed) for memory (pressure critical)", bundle: #bundle)
-            case nil: String(localized: "waiting \(elapsed)", bundle: #bundle)
+            phrase = switch (job.folderWait, job.memoryWait) {
+            case (_?, _): String(localized: "waiting \(elapsed) for its build folder", bundle: #bundle)
+            case (nil, .warn?): String(localized: "waiting \(elapsed) for memory (pressure warn)", bundle: #bundle)
+            case (nil, .critical?): String(localized: "waiting \(elapsed) for memory (pressure critical)", bundle: #bundle)
+            case (nil, nil): String(localized: "waiting \(elapsed)", bundle: #bundle)
             }
         }
-        symbol = state == .waiting && job.memoryWait != nil ? SlotChipPresentation.memorySymbol : state.symbol
+        symbol = state == .waiting ? SlotChipPresentation.waitSymbol(job) ?? state.symbol : state.symbol
         let multiplier = job.weight > 1 ? "×\(job.weight)" : nil
         accessibilityLabel = [title, job.project, fullLane, SlotPoolPresentation.displayName(forPool: job.pool), multiplier, phrase]
             .compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")

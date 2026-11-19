@@ -184,6 +184,13 @@ protocol AgentProvider: Sendable {
     ) -> ProcessConfiguration
     /// Runs one probe; nil on any failure. The process is always gone when this returns.
     func probe(_ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry) async -> CatalogProbeResult?
+    /// A project's token-free probe of its slash commands (#823): `binary` launched in `project` as its agents are; nil
+    /// (the default) for a provider whose agents list none.
+    func projectProbeConfiguration(
+        binary: URL, config: ResolvedConfig, baseEnvironment: [String: String], accountOverlay: [String: String], project: URL
+    ) -> ProcessConfiguration?
+    /// Runs a project's probe: the commands and their details only; nil on any failure (the default: never runs).
+    func probeCommands(_ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry) async -> CatalogProbeResult?
 
     // MARK: Accounts
 
@@ -238,6 +245,16 @@ protocol AgentProvider: Sendable {
 }
 
 extension AgentProvider {
+    /// None: the provider's agents list no slash commands.
+    func projectProbeConfiguration(
+        binary: URL, config: ResolvedConfig, baseEnvironment: [String: String], accountOverlay: [String: String], project: URL
+    ) -> ProcessConfiguration? { nil }
+
+    /// Nil: nothing to probe.
+    func probeCommands(_ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry) async -> CatalogProbeResult? {
+        nil
+    }
+
     /// What compacts this provider's conversation as a turn (Claude: `/compact`), sent as the daemon's idle compaction
     /// (#449, `IdleCompactor`); nil (the default): its agents are never compacted while idle.
     var idleCompactionPrompt: String? { nil }

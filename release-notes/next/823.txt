@@ -1,0 +1,1 @@
+NEW: A new session in a project no agent has run in yet lists the project's slash commands. (#823)

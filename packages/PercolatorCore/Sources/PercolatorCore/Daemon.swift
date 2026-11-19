@@ -297,7 +297,7 @@ public final class Daemon: Sendable {
         }
         let probers = Self.makeProbers(
             enabled: catalogProbe, timeout: catalogProbeTimeout, registry: registry, accounts: accounts, hostCache: hostCache,
-            loader: loader, base: base, home: paths.root, providers: providers,
+            loader: loader, base: base, home: paths.root, providers: providers, store: store, hub: hub, manager: manager,
             cliDefaults: { [weak hostSettings] provider, settings in await hostSettings?.recordCLIDefaults(settings, provider: provider) })
         // A CLI settings file edit (#668): ask the CLIs again what they apply.
         await hostSettings.onCLIFilesChanged { await probers.reprobeDefaults() }
@@ -405,16 +405,19 @@ public final class Daemon: Sendable {
     private static func makeProbers(
         enabled: Bool, timeout: Duration, registry: ProcessGroupRegistry, accounts: AccountStore, hostCache: HostCacheStore,
         loader: ConfigLoader, base: @escaping @Sendable () async -> [String: String], home: URL, providers: AgentProviders,
-        cliDefaults: @escaping @Sendable (ProviderID, AgentSettings) async -> Void
+        store: StateStore, hub: EventHub, manager: SessionManager, cliDefaults: @escaping @Sendable (ProviderID, AgentSettings) async -> Void
     ) -> DaemonProbers {
         let accountsProvider = AgentProviders.accountsProvider
+        let projects = ProjectCommandsProber.daemon(
+            enabled: enabled, timeout: timeout, registry: registry, accounts: accounts, loader: loader, base: base, store: store, hub: hub,
+            manager: manager)
         return DaemonProbers(
             accounts: CatalogProber(
                 enabled: enabled, provider: accountsProvider, timeout: timeout, registry: registry, accounts: accounts,
                 hostCache: hostCache, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: home,
                 usageRefreshInterval: DaemonProbers.claudeUsageRefreshInterval, cliDefaults: cliDefaults
             ),
-            accountsProvider: accountsProvider.id, providers: providers
+            accountsProvider: accountsProvider.id, providers: providers, projects: projects
         )
     }
     // swiftlint:enable function_parameter_count

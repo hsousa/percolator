@@ -36,9 +36,26 @@ struct CatalogProbe: Sendable {
         )
     }
 
+    /// A project's probe (#823): run in the project's folder with the settings its agents launch with (`--settings`,
+    /// and `--setting-sources user` while its Claude files aren't approved, `ClaudeLaunch.settingSourcesArguments`), so
+    /// it lists the commands a launch there would.
+    static func projectConfiguration(
+        binary: URL, config: ResolvedConfig, baseEnvironment: [String: String], accountOverlay: [String: String], project: URL
+    ) -> ProcessConfiguration {
+        var arguments = ClaudeLaunch.streamArguments
+        if let settings = config.claudeSettingsFile(forProjectAt: project.path) { arguments += ["--settings", settings] }
+        arguments += ClaudeLaunch.settingSourcesArguments(config: config, workspace: project)
+        return ProcessConfiguration(
+            executable: binary, arguments: arguments,
+            environment: ClaudeLaunch.environment(base: baseEnvironment, config: config, accountOverlay: accountOverlay),
+            currentDirectory: project
+        )
+    }
+
     /// Runs one probe. Nil on a spawn failure, an early exit, an `error` answer, the timeout or cancellation; the
-    /// process is always ended (stdin closed, its group terminated) and waited for before this returns.
-    func run(_ configuration: ProcessConfiguration) async -> CatalogProbeResult? {
+    /// process is always ended (stdin closed, its group terminated) and waited for before this returns. `commandsOnly`
+    /// (a project's probe) asks `initialize` alone: no `get_usage` (its endpoint 429s readily) or `get_settings`.
+    func run(_ configuration: ProcessConfiguration, commandsOnly: Bool = false) async -> CatalogProbeResult? {
         guard !Task.isCancelled else { return nil }
         let process: ManagedProcess
         do {
@@ -68,7 +85,7 @@ struct CatalogProbe: Sendable {
         }
         // Claude reads the plan's windows from its usage endpoint; without an answer the probe still stands.
         var usage: ProbedUsage?
-        if case .success = outcome {
+        if case .success = outcome, !commandsOnly {
             let usageID = await channel.newRequestID()
             if (try? process.write(ClaudeAdapter.getUsage(requestID: usageID))) != nil,
                case .success(let payload) = await channel.await(usageID) {
@@ -77,7 +94,7 @@ struct CatalogProbe: Sendable {
         }
         // What a launch without model/effort flags gets (whatever its settings files say); unanswered = unknown.
         var applied: (model: String?, effort: String?) = (nil, nil)
-        if case .success = outcome {
+        if case .success = outcome, !commandsOnly {
             let settingsID = await channel.newRequestID()
             if (try? process.write(ClaudeAdapter.getSettings(requestID: settingsID))) != nil,
                case .success(let payload) = await channel.await(settingsID) {

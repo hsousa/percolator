@@ -230,6 +230,18 @@ struct ClaudeProvider: AgentProvider {
         await CatalogProbe(timeout: timeout, registry: registry).run(configuration)
     }
 
+    /// `CatalogProbe.projectConfiguration`.
+    func projectProbeConfiguration(
+        binary: URL, config: ResolvedConfig, baseEnvironment: [String: String], accountOverlay: [String: String], project: URL
+    ) -> ProcessConfiguration? {
+        CatalogProbe.projectConfiguration(binary: binary, config: config, baseEnvironment: baseEnvironment, accountOverlay: accountOverlay, project: project)
+    }
+
+    /// `CatalogProbe.run`, `initialize` only.
+    func probeCommands(_ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry) async -> CatalogProbeResult? {
+        await CatalogProbe(timeout: timeout, registry: registry).run(configuration, commandsOnly: true)
+    }
+
     // MARK: Naming
 
     /// Haiku: Claude's cheapest model, whatever the catalog says.

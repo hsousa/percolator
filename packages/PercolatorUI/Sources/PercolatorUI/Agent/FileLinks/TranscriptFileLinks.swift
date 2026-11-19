@@ -11,9 +11,9 @@ enum TranscriptFileLinks {
     /// A longer path is never a file (`PATH_MAX`, as the daemon).
     static let maxPathBytes = 4096
 
-    /// Extensions a code span without a `/` must have to count as a file: `ProtocolVersion.current` or `Session.git` are
-    /// symbols, `README.md` and `Package.swift` files. Extensions that are also common member names (`console.log`,
-    /// `mutex.lock`, `event.key`, `rect.h`) are left out: such a file needs its folder (`src/a.h`).
+    /// File extensions a scheme-less link destination's first component may end in and still be a file (`build.sh`, not
+    /// a host `tool.sh/install`). Extensions that are also common member names (`console.log`, `mutex.lock`,
+    /// `event.key`, `rect.h`) are left out.
     static let knownExtensions: Set<String> = [
         "md", "markdown", "mdx", "txt", "rtf", "pdf", "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "svg", "tif", "tiff",
         "bmp", "ico", "json", "jsonl", "yaml", "yml", "toml", "xml", "plist", "csv", "tsv", "html", "htm", "css", "scss",
@@ -74,21 +74,21 @@ enum TranscriptFileLinks {
         return URL(string: "\(scheme):\(encoded)")
     }
 
-    /// The file an inline code span names: no spaces, not a URL, a last component with an extension (any with a `/`, a
-    /// known one without); a `:line[:column]` suffix is dropped.
+    /// The file an inline code span names: no spaces, not a URL, a `/` and a last component with an extension; a
+    /// `:line[:column]` suffix is dropped. A bare name (`TranscriptTable.swift`, `README.md`) never links (#821): it
+    /// rarely sits at the workspace root, so its root-relative link opens "file not found".
     static func codeSpanPath(_ code: String) -> String? {
         var text = Substring(code.trimmingCharacters(in: .whitespaces))
         guard !text.isEmpty, !text.contains("://"), !text.contains(where: { $0.isWhitespace || forbidden.contains($0) }),
               text.first != "-" else { return nil }
         if let suffix = text.firstMatch(of: lineSuffix) { text = text[..<suffix.range.lowerBound] }
         let path = String(text)
-        guard !path.hasSuffix("/"), let last = path.split(separator: "/").last,
+        guard path.contains("/"), !path.hasSuffix("/"), let last = path.split(separator: "/").last,
               let dot = last.lastIndex(of: "."), dot != last.startIndex else { return nil }
         let name = last[..<dot]
         let ext = last[last.index(after: dot)...]
         guard !name.hasPrefix("."), (1...10).contains(ext.count), ext.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
               ext.contains(where: \.isLetter) else { return nil }
-        if !path.contains("/"), !knownExtensions.contains(ext.lowercased()) { return nil }
         return validated(path)
     }
 

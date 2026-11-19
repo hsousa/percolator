@@ -175,7 +175,7 @@ import Testing
     /// out again just the blocks that link a file; the rest keep their streamed pieces.
     @Test func finishingRelaysOutOnlyBlocksThatLinkFiles() throws {
         let context = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: true)
-        let text = "Intro paragraph.\n\n| a |\n|---|\n| 1 |\n\nSee `Main.swift` for it."
+        let text = "Intro paragraph.\n\n| a |\n|---|\n| 1 |\n\nSee `Sources/Main.swift` for it."
         let pieces = TranscriptPieceCache()
         func layout(_ text: String, streaming: Bool, version: Int) -> RowLayout? {
             TranscriptLayoutBuilder.layout(.text(id: "r", text: text, isStreaming: streaming), version: version,

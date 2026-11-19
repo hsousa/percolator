@@ -7,7 +7,7 @@ How terminal and transcript links show where they go before they open (#535, ADR
 - Printable ASCII only. `URL.absoluteString` already gives the host as punycode (`аpple.com` -> `xn--pple-43d.com`, a fraction slash folds into the label) and percent-encodes path/query; `escaped` encodes anything left (controls, space, DEL, non-ASCII). `LinkAskPrompt.destination` uses the same `escaped`.
 - Up to `maxLength` (300) the full URL shows. Longer, with an authority: scheme (max 32) + `://`, userinfo -> `…@`, host (Foundation-decoded so IDN stays punycode, then every delimiter `/?#@%:[]\` re-escaped so a `%2F`/`%40` can't fake the host's end; IPv6 in brackets; over 120 keeps its end), port, then path+query+fragment losing their middle. Without an authority (`mailto:`, `data:`): the string loses its middle, never gains a `//`.
 - Transcript file links (`percolator-file:`) show their workspace path (`text(forTranscriptLink:)`).
-- What makes a file link (`TranscriptFileLinks`, mirrors daemon `TouchedPaths`): no `..`, `~` only as `~/`, a `:line` suffix dropped; a code span links only with an extension, or a known name without `/`.
+- What makes a file link (`TranscriptFileLinks`, mirrors daemon `TouchedPaths`): no `..`, `~` only as `~/`, a `:line` suffix dropped; a code span links only with a `/` and an extension (a bare name like `Foo.swift` stays code, #821: it rarely sits at the root); an explicit link to a bare name (`[x](README.md)`) still links.
 
 ## Bubble, not tooltip
 

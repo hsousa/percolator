@@ -57,15 +57,14 @@ import Testing
     @Test(arguments: [
         ("docs/spec.md", "docs/spec.md"),
         ("apps/mac/AGENTS.md", "apps/mac/AGENTS.md"),
-        ("README.md", "README.md"),
-        ("Package.swift", "Package.swift"),
+        ("./README.md", "./README.md"),
         ("/tmp/cv.pdf", "/tmp/cv.pdf"),
         ("~/Downloads/shot.png", "~/Downloads/shot.png"),
         ("Sources/App/Main.swift:42", "Sources/App/Main.swift"),
         ("Sources/App/Main.swift:42:7", "Sources/App/Main.swift"),
         ("src/thing.weird1", "src/thing.weird1"),
         (" docs/spec.md ", "docs/spec.md"),
-        ("foo.test.ts", "foo.test.ts"),
+        ("src/foo.test.ts", "src/foo.test.ts"),
         ("src/a.h", "src/a.h"),
         ("logs/app.log", "logs/app.log")
     ])
@@ -78,7 +77,9 @@ import Testing
         "src/", "1.2.3", "v1.2", ".gitignore", "src/.env", "https://example.com/a.md", "file:///tmp/a.png",
         "-flag.md", "../up.md", "a/../../b.md", "~root/a.md", "foo(a.md)", "$HOME/a.md", "*.swift", "a.md,b.md",
         "example.com", "", "src/a.toolongextension", "a.b_c", "console.log", "mutex.lock", "event.key", "rect.h", "os.log",
-        "self.m", "x.c"
+        "self.m", "x.c",
+        // A bare name (#821): the file may sit anywhere in the workspace, so a root-relative link would open "not found".
+        "README.md", "Package.swift", "TranscriptTable.swift", "TranscriptTable+Layouts.swift", "Main.swift:12", "foo.test.ts"
     ])
     func otherCodeSpansAreNotFiles(code: String) {
         #expect(TranscriptFileLinks.codeSpanPath(code) == nil)
@@ -97,7 +98,19 @@ import Testing
     }
 
     @Test func aCodeSpanWithALineSuffixLinksTheFileAndKeepsItsText() {
-        #expect(TranscriptFileLinks.rewrite("At `Main.swift:12`.") == "At [`Main.swift:12`](percolator-file:Main.swift).")
+        #expect(TranscriptFileLinks.rewrite("At `App/Main.swift:12`.") == "At [`App/Main.swift:12`](percolator-file:App/Main.swift).")
+    }
+
+    @Test func bareFileNamesStayCodeWhileFullPathsLink() {
+        let text = "**Files:** `TranscriptTable.swift` (`applyRows`/`commit`), `TranscriptTable+Layouts.swift`, "
+            + "`TranscriptRetargetTests.swift`, `docs/internals/transcript-layout.md`"
+        #expect(TranscriptFileLinks.rewrite(text) == "**Files:** `TranscriptTable.swift` (`applyRows`/`commit`), "
+            + "`TranscriptTable+Layouts.swift`, `TranscriptRetargetTests.swift`, "
+            + "[`docs/internals/transcript-layout.md`](percolator-file:docs/internals/transcript-layout.md)")
+    }
+
+    @Test func anExplicitLinkToABareNameStillLinks() {
+        #expect(TranscriptFileLinks.rewrite("[readme](README.md)") == "[readme](percolator-file:README.md)")
     }
 
     @Test func pathLinksGetTheFileSchemeWebLinksStay() {

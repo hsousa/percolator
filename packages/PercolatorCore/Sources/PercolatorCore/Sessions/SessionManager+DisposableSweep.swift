@@ -33,67 +33,91 @@ extension SessionManager {
     func runDisposableSweep(_ id: ProjectID) async {
         pendingDisposableSweeps.remove(id)
         guard !removingProjects.contains(id), let project = await store.project(id), project.isGitRepository else { return }
-        // Read now, not when queued: a rule removed meanwhile deletes nothing.
+        // Read now, not when queued: a rule removed meanwhile deletes nothing. No rules: no git or xcslot reads either.
         let rules = await configs.config(for: project).disposable
-        guard !rules.isEmpty else { return }
+        guard !rules.isEmpty, let context = await disposableContext(project, rules: rules) else { return }
+        for checkout in context.checkouts {
+            await disposableSweeper.sweep(checkout: checkout, rules: rules, protected: context.protected)
+        }
+    }
+
+    /// What applying `rules` to the project needs, read now from one snapshot: the checkouts they apply to (root + every
+    /// live, non-creating session's workspace; canonical, existing, deduped) minus any an xcslot ticket's worktree lies in
+    /// (a build queued or running there may be writing what a rule matches), every checkout path a match must never hold
+    /// (canonical) and the tickets' worktrees (canonical). Nil when one of them can't be known (`git worktree list`
+    /// failed, the xcslot store is unreadable): nothing may be deleted then.
+    func disposableContext(_ project: Project, rules: [DisposableRule]) async -> DisposableContext? {
         let snapshot = await store.snapshot
         let live = snapshot.sessions.filter { $0.status != .archived }
-        var checkouts: [URL] = [URL(fileURLWithPath: project.path, isDirectory: true)]
-        for session in live where session.projectID == id && session.status != .creating {
-            checkouts.append(session.workspace(in: project))
-        }
         // Every other place a checkout lives (one being created included): a match holding one is never deleted.
         var protected = snapshot.projects.map { URL(fileURLWithPath: $0.path, isDirectory: true) }
         for session in live {
             if let owner = snapshot.projects.first(where: { $0.id == session.projectID }) { protected.append(session.workspace(in: owner)) }
         }
+        let checkouts = [URL(fileURLWithPath: project.path, isDirectory: true)]
+            + Self.workingSessions(of: project.id, in: snapshot.sessions).map { $0.workspace(in: project) }
         // Unknown registered worktrees would leave someone's checkout unprotected: no list, no sweep (as an unreadable store).
         guard let registered = try? await worktrees.list(repository: URL(fileURLWithPath: project.path, isDirectory: true)) else {
-            Self.logger.error("Skipped the disposable sweep of \(project.name, privacy: .public): git worktree list failed")
-            return
+            Self.logger.error("Skipped disposable paths of \(project.name, privacy: .public): git worktree list failed")
+            return nil
         }
         protected += registered.map { URL(fileURLWithPath: $0.path, isDirectory: true) }
-        protected += poolSlots(id).map { URL(fileURLWithPath: $0.path, isDirectory: true) }
+        protected += poolSlots(project.id).map { URL(fileURLWithPath: $0.path, isDirectory: true) }
         let tickets: [String]
         if let ticketWorktrees {
             guard let read = await ticketWorktrees() else {
-                Self.logger.error("Skipped the disposable sweep of \(project.name, privacy: .public): the xcslot store is unreadable")
-                return
+                Self.logger.error("Skipped disposable paths of \(project.name, privacy: .public): the xcslot store is unreadable")
+                return nil
             }
             tickets = read
         } else {
             tickets = []
         }
-        let resolved = await BlockingIO.runToCompletion { [checkouts, protected] in
-            (
-                checkouts: Self.uniqueExisting(checkouts),
-                protected: protected.map(\.canonicalized.path),
-                tickets: tickets.map { URL(fileURLWithPath: $0, isDirectory: true).canonicalized.path }
-            )
-        }
-        for checkout in resolved.checkouts {
-            let caseInsensitive = checkout.caseInsensitive
-            // A build queued or running in this checkout may be writing what a rule matches.
-            if resolved.tickets.contains(where: { Confinement.isInside($0, checkout.url.path, caseInsensitive: caseInsensitive) }) {
-                continue
+        return await BlockingIO.runToCompletion { [protected] in
+            let tickets = tickets.map { URL(fileURLWithPath: $0, isDirectory: true).canonicalized.path }
+            let unticketed = Self.uniqueExisting(checkouts).filter { checkout in
+                !tickets.contains { Confinement.isInside($0, checkout.url.path, caseInsensitive: checkout.caseInsensitive) }
             }
-            await disposableSweeper.sweep(checkout: checkout.url, rules: rules, protected: resolved.protected)
+            return DisposableContext(
+                rules: rules, checkouts: unticketed.map(\.url), protected: protected.map(\.canonicalized.path), tickets: tickets)
         }
     }
 
+    /// The project's sessions that work in a checkout: neither archived nor still being created.
+    nonisolated static func workingSessions(of project: ProjectID, in sessions: [Session]) -> [Session] {
+        sessions.filter { $0.projectID == project && $0.status != .archived && $0.status != .creating }
+    }
+
     /// Canonical, existing folders, first spelling of each kept.
-    private nonisolated static func uniqueExisting(_ folders: [URL]) -> [(url: URL, caseInsensitive: Bool)] {
+    nonisolated static func uniqueExisting(_ folders: [URL]) -> [(url: URL, caseInsensitive: Bool)] {
         var seen = Set<String>()
-        var result: [(url: URL, caseInsensitive: Bool)] = []
-        for folder in folders {
-            let canonical = folder.canonicalized
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: canonical.path, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
-            let caseInsensitive = canonical.isOnCaseInsensitiveVolume
-            let key = caseInsensitive ? canonical.path.lowercased() : canonical.path
-            guard seen.insert(key).inserted else { continue }
-            result.append((canonical, caseInsensitive))
+        return folders.compactMap { folder in
+            guard let checkout = existingFolder(folder), seen.insert(checkout.key).inserted else { return nil }
+            return (checkout.url, checkout.caseInsensitive)
         }
-        return result
+    }
+
+    /// `folder` canonicalized when it is an existing folder, with the key two spellings of it share (lowercased on a
+    /// case-insensitive volume). Blocking.
+    nonisolated static func existingFolder(_ folder: URL) -> (url: URL, caseInsensitive: Bool, key: String)? {
+        let canonical = folder.canonicalized
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: canonical.path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
+        let caseInsensitive = canonical.isOnCaseInsensitiveVolume
+        return (canonical, caseInsensitive, caseInsensitive ? canonical.path.lowercased() : canonical.path)
+    }
+}
+
+/// `SessionManager.disposableContext`'s answer.
+struct DisposableContext: Sendable {
+    var rules: [DisposableRule]
+    /// Where the rules apply now (unticketed).
+    var checkouts: [URL]
+    var protected: [String]
+    var tickets: [String]
+
+    /// A ticket's worktree lies at or inside `checkout`.
+    func isTicketed(_ checkout: String, caseInsensitive: Bool) -> Bool {
+        tickets.contains { Confinement.isInside($0, checkout, caseInsensitive: caseInsensitive) }
     }
 }

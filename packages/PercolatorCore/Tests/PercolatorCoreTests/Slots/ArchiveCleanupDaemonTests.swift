@@ -39,7 +39,9 @@ import Testing
         let registry = SimRegistry(root: SlotStore.defaultRoot(environment: ["XCSLOT_HOME": xcslot.path]))
         let canonical = URL(fileURLWithPath: worktree).canonicalized.path
         try registry.register(udid: "SIM-IN", worktree: canonical)
-        try registry.register(udid: "SIM-OUT", worktree: "/elsewhere")
+        // Another checkout that still exists: a missing one would be ownerless, and the sweep queued after the archive
+        // (#802) would delete its simulator too.
+        try registry.register(udid: "SIM-OUT", worktree: repo.canonicalized.path)
 
         _ = try await client.request(3, .sessionArchive(SessionArchiveParams(sessionID: created.session.id, removeWorktree: true, force: false)))
         #expect(try await waitFor { try registry.entries().map(\.udid) == ["SIM-OUT"] })

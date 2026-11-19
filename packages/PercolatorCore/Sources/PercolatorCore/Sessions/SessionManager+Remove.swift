@@ -102,6 +102,7 @@ extension SessionManager {
             throw ProtocolError(code: .internalError, message: "Couldn't remove \(project.name): \(error.localizedDescription)")
         }
         worktreePools[id] = nil
+        dropDiskUsage(id)
         await configWatcher?.unwatch(id)
         await projectSettings.forget(id)
         IconThumbnailCache(root: paths.iconCacheRoot).removeProject(id)

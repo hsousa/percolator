@@ -297,6 +297,8 @@ import PercolatorProtocol
             .projectImportIcon(ImportProjectIconParams(projectID: project, data: Data(), ext: "png")),
             .projectIconCandidates(ProjectIconCandidatesParams(projectID: project)),
             .projectEmptyWorktreePool(ProjectTarget(projectID: project)),
+            .diskUsage(DiskUsageParams(projectID: project)),
+            .diskReclaim(DiskReclaimParams(projectID: project, dryRun: true)),
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project, name: "n")),
             .projectRemove(ProjectRemoveParams(projectID: project, removeWorktrees: false, force: true)),
@@ -430,7 +432,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 146
+    static let kindCount = 148
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -613,6 +615,8 @@ import PercolatorProtocol
         case .slotsTimelines: 143
         case .sessionVisible: 144
         case .projectEmptyWorktreePool: 145
+        case .diskUsage: 146
+        case .diskReclaim: 147
         }
     }
 }

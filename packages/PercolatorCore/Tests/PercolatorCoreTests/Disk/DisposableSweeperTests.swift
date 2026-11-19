@@ -348,4 +348,73 @@ import Testing
         #expect(deleted.isEmpty)
         #expect(FileManager.default.fileExists(atPath: folder.path))
     }
+
+    @Test func aPlanDeletesNothing() async throws {
+        let rig = try await Rig.make()
+        defer { rig.temp.remove() }
+        try rig.folder("results/old", daysAgo: 10)
+        try rig.folder("results/new", daysAgo: 1)
+
+        let plan = await rig.sweeper.plan(checkout: rig.repo, rules: [DisposableRule(glob: "results/*", olderThanDays: 7)])
+        #expect(plan.root == rig.repo.canonicalized)
+        #expect(plan.targets == ["results/old"])
+        #expect(rig.exists("results/old") && rig.exists("results/new"))
+    }
+
+    @Test func ignoringRetentionPlansEveryEligibleMatch() async throws {
+        let rig = try await Rig.make()
+        defer { rig.temp.remove() }
+        try rig.folder("results/old", daysAgo: 10)
+        try rig.folder("results/new", daysAgo: 1)
+        try rig.file("tracked.log", daysAgo: 10)
+        try await GitFixture.git(["add", "-f", "tracked.log"], in: rig.repo)
+
+        let plan = await rig.sweeper.plan(
+            checkout: rig.repo, rules: [DisposableRule(glob: "results/*", keep: 5), DisposableRule(glob: "*.log", keep: 1)],
+            ignoringRetention: true)
+        // Still only what git ignores: retention is the only rule set aside.
+        #expect(plan.targets == ["results/new", "results/old"])
+    }
+
+    @Test func aMatchInsideAnotherIsPlannedButMeasuredOnce() async throws {
+        let rig = try await Rig.make()
+        defer { rig.temp.remove() }
+        try rig.folder("results/run/inner", daysAgo: 10)
+        try rig.age("results/run", daysAgo: 10)
+
+        let rules = [DisposableRule(glob: "results/*", olderThanDays: 7), DisposableRule(glob: "results/*/*", olderThanDays: 7)]
+        let plan = await rig.sweeper.plan(checkout: rig.repo, rules: rules)
+        #expect(plan.targets == ["results/run", "results/run/inner"])
+        #expect(DisposableSweeper.outermost(plan.targets, caseInsensitive: false) == ["results/run"])
+        #expect(await rig.sweep(rules) == ["results/run"])
+        #expect(!rig.exists("results/run"))
+    }
+
+    @Test func anOuterMatchKeptAtDeleteTimeLeavesItsInnerOnesToGo() async throws {
+        let rig = try await Rig.make()
+        defer { rig.temp.remove() }
+        try rig.folder("results/run/inner", daysAgo: 10)
+        try "\(getpid())\n".write(to: rig.repo.appending(path: "results/run/.running"), atomically: true, encoding: .utf8)
+        try rig.age("results/run", daysAgo: 10)
+
+        let rules = [DisposableRule(glob: "results/*", olderThanDays: 7), DisposableRule(glob: "results/*/*", olderThanDays: 7)]
+        #expect(await rig.sweep(rules) == ["results/run/inner"])
+        #expect(rig.exists("results/run/.running"))
+    }
+
+    @Test func outermostKeepsWholeComponentParentsOnly() {
+        #expect(DisposableSweeper.outermost(["a/b/c", "a/b-c", "a/b", "a/bc/d", "x"], caseInsensitive: false) == ["a/b", "a/b-c", "a/bc/d", "x"])
+        #expect(DisposableSweeper.outermost(["A/b", "a/B/c", "a/b"], caseInsensitive: true).count == 1)
+        #expect(DisposableSweeper.outermost(["A/b", "a/B/c"], caseInsensitive: false) == ["A/b", "a/B/c"])
+        #expect(DisposableSweeper.outermost([], caseInsensitive: false).isEmpty)
+    }
+
+    @Test func noValidRuleMeansAnEmptyPlan() async throws {
+        let rig = try await Rig.make()
+        defer { rig.temp.remove() }
+        try rig.folder("results/old", daysAgo: 10)
+        let plan = await rig.sweeper.plan(checkout: rig.repo, rules: [DisposableRule(glob: "../x", olderThanDays: 1)])
+        #expect(plan.targets.isEmpty)
+        #expect(plan.root == rig.repo.canonicalized)
+    }
 }

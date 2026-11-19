@@ -660,6 +660,7 @@ public final class DaemonStore {
         case .browserApprovalRequested, .browserApprovalResolved: break  // applied above, before the seq guard
         case .personApprovalRequested, .personApprovalResolved: break  // applied above, before the seq guard
         case .diskLowSpace: break  // one-shot report, no state; the menu bar helper notifies from it (#806)
+        case .diskUsageProgress: break  // a scan's progress; the Disk section reads it from the hub when it shows one (#804)
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
             // ordinary reconnect path.

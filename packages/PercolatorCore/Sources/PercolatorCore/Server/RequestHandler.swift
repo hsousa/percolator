@@ -182,6 +182,10 @@ public struct RequestHandler: RequestHandling {
                 return .projectIconCandidates(try await iconCandidates(params))
             case .projectEmptyWorktreePool(let params):
                 return .worktreePool(try await manager.emptyWorktreePool(params.projectID))
+            case .diskUsage(let params):
+                return .diskUsage(try await manager.diskUsage(params))
+            case .diskReclaim(let params):
+                return .diskReclaim(try await manager.diskReclaim(params))
             case .hostBrowse(let params):
                 return .hostDirectory(try await browseHost(params))
             case .sessionCreate(let params):

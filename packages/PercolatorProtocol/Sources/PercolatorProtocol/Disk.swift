@@ -25,3 +25,206 @@ public struct DiskLowSpace: Codable, Hashable, Sendable {
         self.stillLow = stillLow
     }
 }
+
+/// `disk.usage` (109, #804, ADR 0017): the project's disk use. Answered from the cache unless `refresh` or nothing is
+/// cached; a request during a scan joins it. Owner-only (tools refused).
+public struct DiskUsageParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    /// True: scan again even when a cached result exists.
+    public var refresh: Bool?
+
+    public init(projectID: ProjectID, refresh: Bool? = nil) {
+        self.projectID = projectID
+        self.refresh = refresh
+    }
+}
+
+/// Space of a volume holding the project's checkouts.
+public struct DiskVolumeUsage: Codable, Hashable, Sendable {
+    /// The volume's mount point.
+    public var path: String
+    public var freeBytes: Int64
+    public var totalBytes: Int64
+
+    public init(path: String, freeBytes: Int64, totalBytes: Int64) {
+        self.path = path
+        self.freeBytes = freeBytes
+        self.totalBytes = totalBytes
+    }
+}
+
+/// A worktree pool slot's state: held by a session, or free (warm, reusable).
+public enum DiskSlotState: String, Codable, Hashable, Sendable {
+    case free, held
+}
+
+/// One checkout of the project (its root, a session's worktree, or a pool slot) and what it costs. Allocated sizes in
+/// bytes; nested checkouts are counted on their own, never in the enclosing one.
+public struct DiskCheckoutUsage: Codable, Hashable, Sendable {
+    /// Canonical path.
+    public var path: String
+    /// The non-archived sessions working in it (empty for a free slot).
+    public var sessionIDs: [SessionID]
+    /// Nil when the checkout isn't a pool slot (root, adopted or legacy worktree).
+    public var slot: DiskSlotState?
+    /// The whole folder, ignored files included.
+    public var worktreeBytes: Int64
+    /// Xcode DerivedData folders whose workspace lies in it.
+    public var derivedDataBytes: Int64
+    /// Simulators xcslot registered to it.
+    public var simulatorBytes: Int64
+    /// What the project's `disk.disposable` rules would delete now (part of `worktreeBytes`).
+    public var disposableBytes: Int64
+
+    public init(
+        path: String, sessionIDs: [SessionID], slot: DiskSlotState?, worktreeBytes: Int64, derivedDataBytes: Int64,
+        simulatorBytes: Int64, disposableBytes: Int64
+    ) {
+        self.path = path
+        self.sessionIDs = sessionIDs
+        self.slot = slot
+        self.worktreeBytes = worktreeBytes
+        self.derivedDataBytes = derivedDataBytes
+        self.simulatorBytes = simulatorBytes
+        self.disposableBytes = disposableBytes
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        path = try container.decode(String.self, forKey: .path)
+        sessionIDs = try container.decode([SessionID].self, forKey: .sessionIDs)
+        // An unknown state reads as "not a slot".
+        slot = (try? container.decodeIfPresent(DiskSlotState.self, forKey: .slot)) ?? nil
+        worktreeBytes = try container.decode(Int64.self, forKey: .worktreeBytes)
+        derivedDataBytes = try container.decode(Int64.self, forKey: .derivedDataBytes)
+        simulatorBytes = try container.decode(Int64.self, forKey: .simulatorBytes)
+        disposableBytes = try container.decode(Int64.self, forKey: .disposableBytes)
+    }
+}
+
+/// `disk.usage`'s answer: one scan of the project.
+public struct DiskUsage: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    /// When the scan finished.
+    public var scannedAt: Date
+    public var volumes: [DiskVolumeUsage]
+    public var checkouts: [DiskCheckoutUsage]
+
+    public init(projectID: ProjectID, scannedAt: Date, volumes: [DiskVolumeUsage], checkouts: [DiskCheckoutUsage]) {
+        self.projectID = projectID
+        self.scannedAt = scannedAt
+        self.volumes = volumes
+        self.checkouts = checkouts
+    }
+
+    /// A malformed volume or checkout entry is dropped alone.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        projectID = try container.decode(ProjectID.self, forKey: .projectID)
+        scannedAt = try container.decode(Date.self, forKey: .scannedAt)
+        volumes = container.decodeLossyList(DiskVolumeUsage.self, forKey: .volumes) ?? []
+        checkouts = container.decodeLossyList(DiskCheckoutUsage.self, forKey: .checkouts) ?? []
+    }
+}
+
+/// `disk.usageProgress` event (109): a `disk.usage` scan of the project measured `done` of its `total` checkouts.
+public struct DiskUsageProgress: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var done: Int
+    public var total: Int
+
+    public init(projectID: ProjectID, done: Int, total: Int) {
+        self.projectID = projectID
+        self.done = done
+        self.total = total
+    }
+}
+
+/// What `disk.reclaim` may delete.
+public enum DiskReclaimKind: String, Codable, Hashable, Sendable {
+    /// The project's `disk.disposable` rules over its checkouts, as the daemon's own sweep.
+    case automatic
+    /// A free pool slot (`path`), trashed whole.
+    case freeSlot
+    /// The declared-disposable matches (retention ignored) and DerivedData of an idle held slot (`path`).
+    case slotBuildOutput
+    /// The `com.apple.coresymbolicationd` and `PRBPosterExtensionDataStore` caches of a shut-down simulator xcslot
+    /// registered to one of the project's checkouts (`udid`).
+    case simulatorCaches
+}
+
+/// One reclaimable thing: `path` for slots, `udid` for simulators, neither for `automatic`.
+public struct DiskReclaimItem: Codable, Hashable, Sendable {
+    public var kind: DiskReclaimKind
+    public var path: String?
+    public var udid: String?
+
+    public init(kind: DiskReclaimKind, path: String? = nil, udid: String? = nil) {
+        self.kind = kind
+        self.path = path
+        self.udid = udid
+    }
+}
+
+/// `disk.reclaim` (109): `dryRun` lists the candidates (`items` nil = every one) with sizes and deletes nothing; otherwise
+/// each of `items` is re-checked for use and deleted. Owner-only.
+public struct DiskReclaimParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var dryRun: Bool
+    public var items: [DiskReclaimItem]?
+
+    public init(projectID: ProjectID, dryRun: Bool, items: [DiskReclaimItem]? = nil) {
+        self.projectID = projectID
+        self.dryRun = dryRun
+        self.items = items
+    }
+}
+
+/// What became of one item.
+public enum DiskReclaimOutcome: String, Codable, Hashable, Sendable {
+    /// Dry run: would be deleted.
+    case candidate
+    case removed
+    /// In use, gone, or no longer reclaimable when its turn came (`reason`).
+    case skipped
+}
+
+public struct DiskReclaimEntry: Codable, Hashable, Sendable {
+    public var item: DiskReclaimItem
+    /// Size measured just before deleting (candidate: now; skipped: 0).
+    public var bytes: Int64
+    public var outcome: DiskReclaimOutcome
+    public var reason: String?
+
+    public init(item: DiskReclaimItem, bytes: Int64, outcome: DiskReclaimOutcome, reason: String? = nil) {
+        self.item = item
+        self.bytes = bytes
+        self.outcome = outcome
+        self.reason = reason
+    }
+}
+
+/// `disk.reclaim`'s answer.
+public struct DiskReclaimResult: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var dryRun: Bool
+    public var entries: [DiskReclaimEntry]
+    /// Sum of the removed entries' bytes (0 for a dry run).
+    public var freedBytes: Int64
+
+    public init(projectID: ProjectID, dryRun: Bool, entries: [DiskReclaimEntry], freedBytes: Int64) {
+        self.projectID = projectID
+        self.dryRun = dryRun
+        self.entries = entries
+        self.freedBytes = freedBytes
+    }
+
+    /// A malformed entry (an unknown kind or outcome) is dropped alone.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        projectID = try container.decode(ProjectID.self, forKey: .projectID)
+        dryRun = try container.decode(Bool.self, forKey: .dryRun)
+        entries = container.decodeLossyList(DiskReclaimEntry.self, forKey: .entries) ?? []
+        freedBytes = try container.decode(Int64.self, forKey: .freedBytes)
+    }
+}

@@ -33,6 +33,8 @@ import Testing
         case .projectImportIcon: "project.importIcon"
         case .projectIconCandidates: "project.iconCandidates"
         case .projectEmptyWorktreePool: "project.emptyWorktreePool"
+        case .diskUsage: "disk.usage"
+        case .diskReclaim: "disk.reclaim"
         case .linkPreview: "link.preview"
         case .projectRename: "project.rename"
         case .projectRemove: "project.remove"
@@ -188,6 +190,8 @@ import Testing
         case .projectIconImported: "projectIconImported"
         case .projectIconCandidates: "projectIconCandidates"
         case .worktreePool: "worktreePool"
+        case .diskUsage: "diskUsage"
+        case .diskReclaim: "diskReclaim"
         case .hostDirectory: "hostDirectory"
         case .linkPreview: "linkPreview"
         case .browserTab: "browserTab"
@@ -270,6 +274,7 @@ import Testing
         case .personApprovalRequested: "person.approval"
         case .personApprovalResolved: "person.approval.resolved"
         case .diskLowSpace: "disk.lowSpace"
+        case .diskUsageProgress: "disk.usageProgress"
         }
     }
 
@@ -429,6 +434,7 @@ import Testing
         106: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         107: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         108: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        109: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -495,6 +501,7 @@ import Testing
         106: ["mac", "ios", "cli", "test", "tool"],
         107: ["mac", "ios", "cli", "test", "tool"],
         108: ["mac", "ios", "cli", "test", "tool"],
+        109: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -558,6 +565,7 @@ import Testing
         106: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         107: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         108: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        109: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -589,6 +597,8 @@ import Testing
             .projectImportIcon(ImportProjectIconParams(projectID: project.id, data: Data(), ext: "png")),
             .projectIconCandidates(ProjectIconCandidatesParams(projectID: project.id)),
             .projectEmptyWorktreePool(ProjectTarget(projectID: project.id)),
+            .diskUsage(DiskUsageParams(projectID: project.id)),
+            .diskReclaim(DiskReclaimParams(projectID: project.id, dryRun: true)),
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project.id, name: "n")),
             .projectRemove(ProjectRemoveParams(projectID: project.id, removeWorktrees: false, force: false)),
@@ -739,6 +749,8 @@ import Testing
             .projectIconImported(ImportProjectIconResult(path: "icon.png")),
             .projectIconCandidates(ProjectIconCandidates(candidates: [IconCandidate(path: "a.png", kind: .file, token: "t")])),
             .worktreePool(WorktreePoolCounts(free: 1, held: 2)),
+            .diskUsage(DiskWireTests.usage),
+            .diskReclaim(DiskWireTests.reclaim),
             .hostDirectory(HostDirectory(path: "/", home: "/", parent: nil, entries: [], places: [], projectFolders: [])),
             .linkPreview(LinkPreview(url: "https://example.com", kind: .generic, title: "t", fetchedAt: Date(timeIntervalSince1970: 0))),
             .browserTab(browserTab),
@@ -809,6 +821,7 @@ import Testing
             .personApprovalRequested(PersonApprovalRequest(id: "r", summary: "s", origin: "o", provenance: "p", expiresAt: Date(timeIntervalSince1970: 0))),
             .personApprovalResolved("r"),
             .diskLowSpace(DiskLowSpaceWireTests.report),
+            .diskUsageProgress(DiskUsageProgress(projectID: project.id, done: 1, total: 2)),
         ]
     }
 
@@ -986,6 +999,7 @@ import Testing
         106: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         107: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         108: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        109: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1120,5 +1134,6 @@ extension WireSurfaceTests {
         106: [64, 96, 96],
         107: [64, 96, 96],
         108: [64, 96, 96],
+        109: [64, 96, 96],
     ]
 }

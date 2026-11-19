@@ -30,20 +30,33 @@ struct DisposableSweeper: Sendable {
     /// with a match that holds them.
     @discardableResult
     func sweep(checkout: URL, rules: [DisposableRule], protected: [String] = []) async -> [String] {
+        let plan = await plan(checkout: checkout, rules: rules, protected: protected)
+        guard !plan.targets.isEmpty else { return [] }
+        return await BlockingIO.runToCompletion {
+            plan.targets.filter { Self.delete($0, in: plan.root) }
+        }
+    }
+
+    /// What a sweep would delete in `checkout` now (relative paths, sorted), and the checkout's canonical path. Deletes
+    /// nothing. `ignoringRetention` (#804, an idle held slot's build output): every eligible match, whatever `keep` and
+    /// `olderThanDays` say.
+    func plan(
+        checkout: URL, rules: [DisposableRule], protected: [String] = [], ignoringRetention: Bool = false
+    ) async -> (root: URL, targets: [String]) {
         let patterns = rules.compactMap { rule -> (rule: DisposableRule, components: [String])? in
             guard case .success(let components) = rule.check() else { return nil }
             return (rule, components)
         }
-        guard !patterns.isEmpty else { return [] }
         let root = await BlockingIO.runToCompletion { checkout.canonicalized }
+        guard !patterns.isEmpty else { return (root, []) }
         let perRule = await BlockingIO.runToCompletion {
             patterns.map { Self.matches(of: $0.components, in: root) }
         }
         let candidates = Set(perRule.flatMap { $0.map(\.relative) }).sorted()
-        guard !candidates.isEmpty, let ignored = await ignored(candidates, in: root) else { return [] }
+        guard !candidates.isEmpty, let ignored = await ignored(candidates, in: root) else { return (root, []) }
         // Only what git ignores goes on to `ls-files` (a broad glob can match thousands of paths: keep argv short).
         let ignoredCandidates = candidates.filter(ignored.contains)
-        guard !ignoredCandidates.isEmpty, let tracked = await tracked(ignoredCandidates, in: root) else { return [] }
+        guard !ignoredCandidates.isEmpty, let tracked = await tracked(ignoredCandidates, in: root) else { return (root, []) }
         let caseInsensitive = await BlockingIO.runToCompletion { root.isOnCaseInsensitiveVolume }
         func inside(_ path: String, _ folder: String) -> Bool { Confinement.isInside(path, folder, caseInsensitive: caseInsensitive) }
         // Other checkouts strictly inside this one: a match holding one, or inside one (its own index decides there), stays.
@@ -64,15 +77,29 @@ struct DisposableSweeper: Sendable {
             for (rank, match) in ordered.enumerated() {
                 let beyondKeep = rank >= (rule.keep ?? 0)
                 let oldEnough = rule.olderThanDays.map { match.modified < cutoffNow.addingTimeInterval(-Double($0) * 86_400) } ?? true
-                if beyondKeep && oldEnough { doomed.insert(match.relative) } else { kept.insert(match.relative) }
+                if ignoringRetention || (beyondKeep && oldEnough) { doomed.insert(match.relative) } else { kept.insert(match.relative) }
             }
         }
         // Kept by any rule wins: a path is never deleted when it, or anything inside it, is what another rule keeps.
-        let targets = doomed.filter { folder in !kept.contains { inside($0, folder) } }.sorted()
-        guard !targets.isEmpty else { return [] }
-        return await BlockingIO.runToCompletion {
-            targets.filter { Self.delete($0, in: root) }
+        return (root, doomed.filter { folder in !kept.contains { inside($0, folder) } }.sorted())
+    }
+
+    /// The targets no other target holds (relative or absolute, whole components): what to measure so nested matches
+    /// count once. Deletion still tries every target: an outer one the delete-time checks keep leaves its inner ones to go.
+    static func outermost(_ targets: [String], caseInsensitive: Bool) -> [String] {
+        func components(_ path: String) -> [String] {
+            path.split(separator: "/").map { caseInsensitive ? $0.lowercased() : String($0) }
         }
+        // Component order puts a folder right before everything inside it: one pass against the last kept target.
+        let ordered = targets.map { ($0, components($0)) }.sorted { $0.1.lexicographicallyPrecedes($1.1) }
+        var kept: [(path: String, components: [String])] = []
+        for (path, parts) in ordered {
+            if let last = kept.last, parts.count >= last.components.count, Array(parts.prefix(last.components.count)) == last.components {
+                continue
+            }
+            kept.append((path, parts))
+        }
+        return kept.map(\.path)
     }
 
     // MARK: Matching

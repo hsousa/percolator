@@ -20,6 +20,10 @@ public enum Request: Sendable, Equatable {
     /// `project.emptyWorktreePool`: trashes every free slot of the project's worktree pool (held ones stay); answered
     /// `.worktreePool` with the counts after. Added in 103 (#750).
     case projectEmptyWorktreePool(ProjectTarget)
+    /// `disk.usage`: the project's disk use (cached, or a background scan); answered `.diskUsage`. Added in 109 (#804).
+    case diskUsage(DiskUsageParams)
+    /// `disk.reclaim`: dry-run candidates or deletion of chosen items; answered `.diskReclaim`. Added in 109 (#804).
+    case diskReclaim(DiskReclaimParams)
     /// `project.remove`: answered with `.projectRemoved`. Added in 42 (#242).
     case projectRemove(ProjectRemoveParams)
     /// `sidebar.apply`: an atomic batch of sidebar ops; answered with `.sidebarLayout`. Added in 66 (#304).
@@ -250,6 +254,8 @@ public enum Request: Sendable, Equatable {
         case .projectImportIcon: "project.importIcon"
         case .projectIconCandidates: "project.iconCandidates"
         case .projectEmptyWorktreePool: "project.emptyWorktreePool"
+        case .diskUsage: "disk.usage"
+        case .diskReclaim: "disk.reclaim"
         case .linkPreview: "link.preview"
         case .layoutApply: "layout.apply"
         case .layoutReveal: "layout.reveal"
@@ -402,6 +408,8 @@ public enum Request: Sendable, Equatable {
         case .projectImportIcon(let params): try container.encode(params, forKey: key)
         case .projectIconCandidates(let params): try container.encode(params, forKey: key)
         case .projectEmptyWorktreePool(let params): try container.encode(params, forKey: key)
+        case .diskUsage(let params): try container.encode(params, forKey: key)
+        case .diskReclaim(let params): try container.encode(params, forKey: key)
         case .linkPreview(let params): try container.encode(params, forKey: key)
         case .layoutApply(let params): try container.encode(params, forKey: key)
         case .layoutReveal(let params): try container.encode(params, forKey: key)
@@ -529,6 +537,8 @@ public enum Request: Sendable, Equatable {
         case "project.importIcon": .projectImportIcon(try container.decode(ImportProjectIconParams.self, forKey: key))
         case "project.iconCandidates": .projectIconCandidates(try container.decode(ProjectIconCandidatesParams.self, forKey: key))
         case "project.emptyWorktreePool": .projectEmptyWorktreePool(try container.decode(ProjectTarget.self, forKey: key))
+        case "disk.usage": .diskUsage(try container.decode(DiskUsageParams.self, forKey: key))
+        case "disk.reclaim": .diskReclaim(try container.decode(DiskReclaimParams.self, forKey: key))
         case "link.preview": .linkPreview(try container.decode(LinkPreviewParams.self, forKey: key))
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
         case "layout.reveal": .layoutReveal(try container.decode(LayoutRevealParams.self, forKey: key))
@@ -686,6 +696,10 @@ public enum Response: Sendable, Equatable {
     case projectIconCandidates(ProjectIconCandidates)
     /// `project.emptyWorktreePool`'s answer. Added in 103 (#750).
     case worktreePool(WorktreePoolCounts)
+    /// `disk.usage`'s answer. Added in 109 (#804).
+    case diskUsage(DiskUsage)
+    /// `disk.reclaim`'s answer. Added in 109 (#804).
+    case diskReclaim(DiskReclaimResult)
     /// host.browse's answer. Added in 42 (#208).
     case hostDirectory(HostDirectory)
     /// `link.preview`'s answer. Added in 43 (#228).
@@ -788,6 +802,8 @@ public enum Response: Sendable, Equatable {
         case .projectIconImported(let value): try put("projectIconImported", value)
         case .projectIconCandidates(let value): try put("projectIconCandidates", value)
         case .worktreePool(let value): try put("worktreePool", value)
+        case .diskUsage(let value): try put("diskUsage", value)
+        case .diskReclaim(let value): try put("diskReclaim", value)
         case .hostDirectory(let value): try put("hostDirectory", value)
         case .linkPreview(let value): try put("linkPreview", value)
         case .browserTab(let value): try put("browserTab", value)
@@ -856,6 +872,8 @@ public enum Response: Sendable, Equatable {
         case "projectIconImported": .projectIconImported(try container.decode(ImportProjectIconResult.self, forKey: key))
         case "projectIconCandidates": .projectIconCandidates(try container.decode(ProjectIconCandidates.self, forKey: key))
         case "worktreePool": .worktreePool(try container.decode(WorktreePoolCounts.self, forKey: key))
+        case "diskUsage": .diskUsage(try container.decode(DiskUsage.self, forKey: key))
+        case "diskReclaim": .diskReclaim(try container.decode(DiskReclaimResult.self, forKey: key))
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
         case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))
         case "browserTab": .browserTab(try container.decode(BrowserTabID.self, forKey: key))
@@ -974,6 +992,8 @@ public enum Event: Sendable, Equatable {
     /// The low-space monitor reclaimed on a volume, or it stays low with nothing left to free; once per episode. Carries no
     /// state. Added in 106 (#803).
     case diskLowSpace(DiskLowSpace)
+    /// A `disk.usage` scan of a project advanced by one checkout. Added in 109 (#804).
+    case diskUsageProgress(DiskUsageProgress)
 
     public var name: String {
         switch self {
@@ -1008,6 +1028,7 @@ public enum Event: Sendable, Equatable {
         case .personApprovalRequested: "person.approval"
         case .personApprovalResolved: "person.approval.resolved"
         case .diskLowSpace: "disk.lowSpace"
+        case .diskUsageProgress: "disk.usageProgress"
         }
     }
 
@@ -1045,6 +1066,7 @@ public enum Event: Sendable, Equatable {
         case .personApprovalRequested(let request): try container.encode(request, forKey: key)
         case .personApprovalResolved(let id): try container.encode(id, forKey: key)
         case .diskLowSpace(let report): try container.encode(report, forKey: key)
+        case .diskUsageProgress(let progress): try container.encode(progress, forKey: key)
         }
     }
 
@@ -1081,6 +1103,7 @@ public enum Event: Sendable, Equatable {
         case "person.approval": .personApprovalRequested(try container.decode(PersonApprovalRequest.self, forKey: key))
         case "person.approval.resolved": .personApprovalResolved(try container.decode(String.self, forKey: key))
         case "disk.lowSpace": .diskLowSpace(try container.decode(DiskLowSpace.self, forKey: key))
+        case "disk.usageProgress": .diskUsageProgress(try container.decode(DiskUsageProgress.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

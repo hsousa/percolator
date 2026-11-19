@@ -9,6 +9,28 @@ protocol WorktreeArtifactCleaning: Sendable {
     /// Leftovers whose owner is gone (#802): DerivedData whose checkout is gone from one of `roots` (Percolator's worktree
     /// folders, `isOwnerless`), and every registered simulator whose worktree is gone.
     func sweepOwnerless(roots: [String]) async
+    /// Read-only (#804): the DerivedData folders and xcslot-registered simulators of each of `checkouts` (canonical
+    /// paths), each one given to the deepest checkout holding its workspace or worktree. Checkouts with none are absent.
+    func artifacts(of checkouts: [String]) async -> [String: CheckoutArtifacts]
+}
+
+extension WorktreeArtifactCleaning {
+    func artifacts(of checkouts: [String]) async -> [String: CheckoutArtifacts] { [:] }
+}
+
+/// What Xcode and the simulator keep for one checkout, outside it (#804).
+struct CheckoutArtifacts: Sendable, Equatable {
+    var derivedData: [URL] = []
+    var simulators: [RegisteredSimulator] = []
+}
+
+/// A simulator xcslot registered to a checkout.
+struct RegisteredSimulator: Sendable, Equatable {
+    var udid: String
+    /// Its device folder (`…/Devices/<udid>`).
+    var directory: URL
+    /// `simctl list` reports it `Shutdown`; false when it is in any other state or the list couldn't be read.
+    var isShutDown: Bool
 }
 
 /// Deletes the worktree's DerivedData folders (matched by `info.plist` `WorkspacePath`) and the simulators `xcslot`
@@ -85,6 +107,77 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
     struct Root: Sendable {
         var path: String
         var caseInsensitive: Bool
+    }
+
+    func artifacts(of checkouts: [String]) async -> [String: CheckoutArtifacts] {
+        guard !checkouts.isEmpty else { return [:] }
+        let context = await context()
+        let caseInsensitive = await onIO { checkouts.map { URL(fileURLWithPath: $0, isDirectory: true).isOnCaseInsensitiveVolume } }
+        let roots = zip(checkouts, caseInsensitive).map { Root(path: $0, caseInsensitive: $1) }
+        /// The deepest checkout holding `path` (canonical).
+        @Sendable func owner(_ path: String) -> String? {
+            roots.filter { Self.path(path, isInside: $0.path, caseInsensitive: $0.caseInsensitive) }
+                .max { $0.path.count < $1.path.count }?.path
+        }
+        var result: [String: CheckoutArtifacts] = [:]
+        let root = await derivedDataRoot(home: context.home)
+        let derived = await onIO { () -> [(String, URL)] in
+            let children = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+            return children.sorted().compactMap { name in
+                let folder = root.appending(path: name, directoryHint: .isDirectory)
+                guard let workspace = Self.workspacePath(in: folder),
+                      let owner = owner(URL(fileURLWithPath: workspace).canonicalized.path) else { return nil }
+                return (owner, folder)
+            }
+        }
+        for (owner, folder) in derived { result[owner, default: CheckoutArtifacts()].derivedData.append(folder) }
+        let registry = context.sims
+        let entries = await onIO { () -> [(String, String)] in
+            ((try? registry.entries()) ?? []).compactMap { entry in
+                owner(URL(fileURLWithPath: entry.worktree, isDirectory: true).canonicalized.path).map { ($0, entry.udid) }
+            }
+        }
+        guard !entries.isEmpty else { return result }
+        let devices = await listedDevices(xcrun: context.xcrun)
+        let fallback = context.home.appending(path: "Library/Developer/CoreSimulator/Devices", directoryHint: .isDirectory)
+        for (owner, udid) in entries {
+            let listed = devices[udid]
+            result[owner, default: CheckoutArtifacts()].simulators.append(RegisteredSimulator(
+                udid: udid, directory: listed?.directory ?? fallback.appending(path: udid, directoryHint: .isDirectory),
+                isShutDown: listed?.state == "Shutdown"
+            ))
+        }
+        return result
+    }
+
+    /// `simctl list devices --json` by udid: state and device folder (the parent of `dataPath`); empty when it fails.
+    private func listedDevices(xcrun: URL) async -> [String: (state: String, directory: URL?)] {
+        struct Listing: Decodable {
+            struct Device: Decodable {
+                var udid: String
+                var state: String
+                var dataPath: String?
+            }
+            var devices: [String: [Device]]
+        }
+        do {
+            let result = try await runner.run(
+                xcrun, arguments: ["simctl", "list", "devices", "--json"], currentDirectory: nil, environment: nil, timeout: Self.simctlTimeout
+            )
+            guard result.status == 0 else {
+                Self.logger.error("simctl list failed (\(result.status)): \(result.stderr, privacy: .public)")
+                return [:]
+            }
+            let listing = try JSONDecoder().decode(Listing.self, from: Data(result.stdout.utf8))
+            var devices: [String: (state: String, directory: URL?)] = [:]
+            for device in listing.devices.values.joined() {
+                devices[device.udid] = (device.state, device.dataPath.map { URL(fileURLWithPath: $0, isDirectory: true).deletingLastPathComponent() })
+            }
+            return devices
+        } catch {
+            Self.logger.error("simctl list failed: \(String(describing: error), privacy: .public)")
+            return [:]
+        }
     }
 
     /// The workspace's checkout is gone from a root: the workspace is missing (ENOENT/ENOTDIR, never an unreadable path),

@@ -116,6 +116,8 @@
 /// 107: `HostSettings.agentDefaults|cliDefaults|legacyAgentDefaults` (optional), `HostSettingKey`
 ///     `<provider>.model|effort|permissionMode`: host-wide agent defaults per provider (#668)
 /// 108: `AgentNotice.toolUseID` (optional): a notice about one tool call, e.g. Claude's auto mode denying it (#812)
+/// 109: `disk.usage` (`DiskUsageParams`) -> `diskUsage` (`DiskUsage`), `disk.reclaim` (`DiskReclaimParams`) -> `diskReclaim`
+///     (`DiskReclaimResult`), event `disk.usageProgress` (`DiskUsageProgress`) (#804)
 public enum ProtocolVersion {
-    public static let current = 108
+    public static let current = 109
 }

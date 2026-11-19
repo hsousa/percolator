@@ -127,6 +127,16 @@ public actor SessionManager {
     var lowSpaceCheckPending = false
     /// Mount points reported low this episode (`disk.lowSpace` sent); dropped once the volume is above the threshold.
     var lowSpaceEpisodes: Set<String> = []
+    /// `disk.usage` (#804, `+DiskUsage`): the newest scan per project, kept until the next one or the project's removal.
+    var diskUsageCache: [ProjectID: DiskUsage] = [:]
+    /// The scan running per project: a request meanwhile joins it.
+    var diskUsageScans: [ProjectID: Task<DiskUsage, any Error>] = [:]
+    /// Bumped by each `dropDiskUsage`: a scan started under an older generation answers but never fills the cache.
+    var diskUsageGenerations: [ProjectID: Int] = [:]
+    /// Requests that joined a running scan (test observation).
+    var diskUsageJoins = 0
+    /// Test seam: runs at the start of each scan.
+    var diskScanHook: (@Sendable () async -> Void)?
 
     init(
         store: StateStore,

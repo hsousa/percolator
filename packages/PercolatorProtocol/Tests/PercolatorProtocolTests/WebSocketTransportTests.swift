@@ -103,7 +103,8 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
     private func rawPair(gated: Bool = false, headers: [String: String] = [:]) async throws -> (raw: NWConnection, server: WebSocketTransport, listener: WebSocketListener) {
         let listener = WebSocketListener(host: "127.0.0.1", port: 0)
         let port = try await listener.start()
-        let raw = NWConnection(to: .url(URL(string: "ws://127.0.0.1:\(port)")!), using: WebSocketTransport.parameters(tls: false, headers: headers))
+        let url = URL(string: "ws://127.0.0.1:\(port)")!
+        let raw = NWConnection(to: .url(url), using: WebSocketTransport.dialParameters(url: url, headers: headers))
         async let ready: Void = startAndWait(raw)
         var accepted = listener.accepted.makeAsyncIterator()
         let server = try #require(await accepted.next())
@@ -321,7 +322,8 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
 
     @Test(.timeLimit(.minutes(1)))
     func cancelOnAnUnstartedTransportFinishesFramesAndStartThrows() async throws {
-        let connection = NWConnection(host: "127.0.0.1", port: 9, using: WebSocketTransport.parameters(tls: false, headers: [:]))
+        let url = URL(string: "ws://127.0.0.1:9")!
+        let connection = NWConnection(to: .url(url), using: WebSocketTransport.dialParameters(url: url, headers: [:]))
         let transport = WebSocketTransport(connection)
         transport.cancel()
         #expect(await finishes { _ = await finalError(of: transport) })

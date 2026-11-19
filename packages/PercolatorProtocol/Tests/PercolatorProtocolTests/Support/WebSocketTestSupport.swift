@@ -50,7 +50,7 @@ func finishes(within seconds: Double = 10, _ operation: @escaping @Sendable () a
 
 /// Dials plain TCP (no WebSocket) and waits until connected.
 func dialTCP(port: UInt16) async throws -> NWConnection {
-    let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+    let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: LoopbackSource.tcpParameters(forHost: "127.0.0.1"))
     try await startAndWait(connection)
     return connection
 }

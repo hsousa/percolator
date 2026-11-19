@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import PercolatorProtocol
 @testable import PercolatorUIHarnessKit
 import Testing
 
@@ -259,7 +260,9 @@ private struct Boom: Error, CustomStringConvertible {
 
     /// Sends each part as its own write, 50 ms apart (so the server reads them separately).
     static func exchange(port: UInt16, _ parts: [Data]) async -> String {
-        let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        let connection = NWConnection(
+            host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: LoopbackSource.tcpParameters(forHost: "127.0.0.1")
+        )
         connection.start(queue: .global())
         defer { connection.cancel() }
         for (index, part) in parts.enumerated() {

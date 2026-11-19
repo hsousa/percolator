@@ -115,6 +115,14 @@ import Testing
         #expect(!RouteProbe.isRefusal(.dns(-65554)))
     }
 
+    /// #789: a loopback probe pins its local endpoint (an unpinned loopback dial can fail `EADDRINUSE` under churn).
+    @Test func onlyALoopbackProbePinsItsLocalEndpoint() {
+        #expect(RouteProbe.parameters(forHost: "127.0.0.1").requiredLocalEndpoint == .hostPort(host: .ipv4(.loopback), port: .any))
+        #expect(RouteProbe.parameters(forHost: "::1").requiredLocalEndpoint == .hostPort(host: .ipv6(.loopback), port: .any))
+        #expect(RouteProbe.parameters(forHost: "192.168.1.20").requiredLocalEndpoint == nil)
+        #expect(RouteProbe.parameters(forHost: "studio.local").requiredLocalEndpoint == nil)
+    }
+
     @Test func aRealListenerAnswersAndAClosedPortDoesNot() async throws {
         let holder = try await LocalPortHolder()
         defer { holder.release() }

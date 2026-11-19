@@ -12,7 +12,8 @@ private func yields(of listener: WebSocketListener) async -> Int {
 
 /// Dials with a raw WebSocket `NWConnection` and reports whether it became ready (false: failed or cancelled).
 private func rawDial(port: UInt16, headers: [String: String]) async -> (connection: NWConnection, ready: Bool) {
-    let connection = NWConnection(to: .url(URL(string: "ws://127.0.0.1:\(port)")!), using: WebSocketTransport.parameters(tls: false, headers: headers))
+    let url = URL(string: "ws://127.0.0.1:\(port)")!
+    let connection = NWConnection(to: .url(url), using: WebSocketTransport.dialParameters(url: url, headers: headers))
     do {
         try await startAndWait(connection)
         return (connection, true)

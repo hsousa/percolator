@@ -50,7 +50,8 @@ private func pairingHello(_ peer: Peer) async throws -> PairingInfo {
 
 /// Dials with a raw WebSocket `NWConnection` carrying `headers`; true once it became ready.
 private func rawDial(port: UInt16, headers: [String: String]) async -> (NWConnection, Bool) {
-    let connection = NWConnection(to: .url(URL(string: "ws://127.0.0.1:\(port)")!), using: WebSocketTransport.parameters(tls: false, headers: headers))
+    let url = URL(string: "ws://127.0.0.1:\(port)")!
+    let connection = NWConnection(to: .url(url), using: WebSocketTransport.dialParameters(url: url, headers: headers))
     let ready: Bool = await withCheckedContinuation { continuation in
         let done = Locked(false)
         connection.stateUpdateHandler = { state in

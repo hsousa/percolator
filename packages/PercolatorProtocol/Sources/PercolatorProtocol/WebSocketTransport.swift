@@ -119,12 +119,20 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
         return params
     }
 
+    /// Parameters `connect` dials `url` with (`wss` = TLS): a loopback host's local endpoint pinned (`LoopbackSource`).
+    /// Raw `NWConnection`s to a WebSocket URL (tests) use these too.
+    public static func dialParameters(url: URL, headers: [String: String]) -> NWParameters {
+        let params = parameters(tls: url.scheme?.lowercased() == "wss", headers: headers)
+        if let host = url.host(percentEncoded: false) { LoopbackSource.pin(params, forHost: host) }
+        return params
+    }
+
     /// Dials `ws://` or `wss://`; `headers` are added to the upgrade request. Returns a started transport.
     public static func connect(url: URL, headers: [String: String] = [:]) async throws -> WebSocketTransport {
         guard let scheme = url.scheme?.lowercased(), scheme == "ws" || scheme == "wss" else {
             throw URLError(.unsupportedURL)
         }
-        let connection = NWConnection(to: .url(url), using: parameters(tls: scheme == "wss", headers: headers))
+        let connection = NWConnection(to: .url(url), using: dialParameters(url: url, headers: headers))
         let transport = WebSocketTransport(connection)
         try await transport.start()
         // Ready just as the dial was cancelled: nobody takes the transport, so close it here.

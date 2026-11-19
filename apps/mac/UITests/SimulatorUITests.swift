@@ -270,8 +270,11 @@ final class SimulatorUITests: PercolatorUITestCase {
         XCTAssertTrue(moveToMain.waitForExistence(timeout: 5))
         moveToMain.click()
         XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10), "wide bar")
+        // The surface reaches Main's width only once the emptied side region has closed: wait for it, never read it once
+        // (#789: read mid-relayout under memory pressure it was 534 wide).
         let surface = element("simulator-surface")
-        XCTAssertGreaterThanOrEqual(surface.frame.width, 600, "Main is expected to be wide enough for the inline hinge: \(surface.frame)")
+        XCTAssertTrue(surface.waitFor(NSPredicate { _, _ in surface.frame.width >= 600 }, timeout: 10),
+                      "Main is expected to be wide enough for the inline hinge: \(surface.frame)")
         XCTAssertTrue(element("simulator-pose-closed").waitForEnabled(timeout: 10), "the Duo offers the poses")
         XCTAssertTrue(element("simulator-pose-open").exists && element("simulator-pose-slider").waitForExistence(timeout: 5))
         XCTAssertFalse(element("simulator-pose-hinge").exists, "the wide bar has the hinge inline")

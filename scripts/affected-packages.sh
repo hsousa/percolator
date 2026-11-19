@@ -16,7 +16,7 @@
 #                        ProjectFormatCheck
 #   guards               PercolatorProtocol filtered to `--guards-filter`: the repo-wide guard suites (they scan AGENTS.md
 #                        files, manifests and every package's tests, so any change can break them) and the Protocol suites
-#                        reading files outside the package (BrowserRemoteInputTests: helpers/browser-host)
+#                        reading files outside the package (BrowserRemoteInputTests: helpers/browser-host; LoopbackSourceTests: every Swift file)
 #   --host               scripts/test.sh lane
 #   build:PercolatorUI   `scripts/test.sh PercolatorUI --build`: sources + tests built (macOS, iOS), no tests run (#753)
 #   build:--ios          `scripts/build.sh --ios`: the iOS app built, no tests run. Each build lane is dropped when its
@@ -27,7 +27,7 @@
 set -euo pipefail
 
 # A test that reads a file outside its own package adds that path's row below (or its suite here, when in Protocol).
-guards_filter='AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|WallClockWaitGuardTests|IndexAfterExpectGuardTests|SpawnInheritanceGuardTests|BlockingIOGuardTests|ManualClockSyncTests|BrowserRemoteInputTests'
+guards_filter='AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|WallClockWaitGuardTests|IndexAfterExpectGuardTests|SpawnInheritanceGuardTests|BlockingIOGuardTests|ManualClockSyncTests|BrowserRemoteInputTests|LoopbackSourceTests'
 mode=default base="" range=""
 while [[ $# -gt 0 ]]; do
   case "$1" in

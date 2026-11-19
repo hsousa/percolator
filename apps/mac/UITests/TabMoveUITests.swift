@@ -66,9 +66,11 @@ final class TabMoveUITests: PercolatorUITestCase {
 
     /// A mouse drag from `source`'s centre. `click(forDuration:thenDragTo:)` on coordinates: the `press(…withVelocity:
     /// thenHoldForDuration:)` variant reaches no SwiftUI drag on macOS (VM lane, nothing moved), and the element form
-    /// refuses a tab title inside the strip's scroll view as "not hittable".
+    /// refuses a tab title inside the strip's scroll view as "not hittable". Holds at the target before the release: the
+    /// workspace drop leaf exists only once the app saw the drag start, which a loaded VM shows late (#789: a drop on
+    /// the workspace released at once moved nothing under memory pressure).
     private func drag(_ source: XCUIElement, to target: XCUICoordinate) {
-        center(source).click(forDuration: 0.3, thenDragTo: target)
+        center(source).click(forDuration: 0.3, thenDragTo: target, withVelocity: .default, thenHoldForDuration: 0.5)
     }
 
     private func assertNoOverlay(_ when: String) {

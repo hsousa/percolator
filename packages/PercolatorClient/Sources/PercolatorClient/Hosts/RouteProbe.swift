@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import PercolatorProtocol
 import Synchronization
 
 /// What kind of network an invitation route (`ws://` / `wss://` URL) goes over (#433), from its host alone.
@@ -125,9 +126,14 @@ public struct RouteProbe: Sendable {
         return [.ECONNREFUSED, .EHOSTUNREACH, .ENETUNREACH, .EHOSTDOWN, .ENETDOWN].contains(code)
     }
 
+    /// Plain TCP; a loopback route's local endpoint pinned (`LoopbackSource`, #789).
+    static func parameters(forHost host: String) -> NWParameters {
+        LoopbackSource.tcpParameters(forHost: host)
+    }
+
     public static let tcp: Connect = { endpoint in
         guard let port = NWEndpoint.Port(rawValue: endpoint.port) else { return false }
-        let connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: port, using: .tcp)
+        let connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: port, using: parameters(forHost: endpoint.host))
         let resumed = Mutex<CheckedContinuation<Bool, Never>?>(nil)
         @Sendable func finish(_ answer: Bool) {
             resumed.withLock { continuation in

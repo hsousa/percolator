@@ -1,0 +1,1 @@
+INTERNAL: The pairing-approve gate test reads local events until it has both the result and the device list, instead of exactly two, so a second device list (the device connected after its hello) arriving before the result no longer fails it under load. (#797)

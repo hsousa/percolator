@@ -186,12 +186,23 @@ import Testing
         await reloaded.load()
         let device = try #require(await reloaded.device(forKey: key.publicKey.rawRepresentation))
         #expect(device.name == "iPad")
-        // Local clients hear the result and the new list (their order is not fixed: the result is a queued notice).
-        var events = [try await local.event(), try await local.event()]
-        events.sort { $0.name < $1.name }
-        guard case .devicesUpdated(let list) = events[0] else { Issue.record("expected devices, got \(events)"); return }
-        #expect(list.map(\.id) == [device.id])
-        #expect(events[1] == .pairingResult(PairingResult(id: info.id, outcome: .approved)))
+        // Local clients hear the result and the new list. Their order is not fixed (the result is a queued notice), and
+        // the list can come twice (approval, then `connected` after the hello) before the result (#797).
+        var sawResult = false, sawDevices = false
+        while !(sawResult && sawDevices) {
+            let event = try await local.event()
+            switch event {
+            case .devicesUpdated(let list):
+                #expect(list.map(\.id) == [device.id])
+                sawDevices = true
+            case .pairingResult(let result):
+                #expect(result == PairingResult(id: info.id, outcome: .approved))
+                sawResult = true
+            default:
+                Issue.record("unexpected event \(event)")
+                return
+            }
+        }
         await f.finish()
     }
 

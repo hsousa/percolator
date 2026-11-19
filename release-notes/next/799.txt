@@ -1,0 +1,1 @@
+INTERNAL: Decided how the daemon reclaims disk for the checkouts it manages (ADR 0017): project-declared ignored paths, ownerless leftovers, a low-space trigger and an on-request Disk view. (#799)

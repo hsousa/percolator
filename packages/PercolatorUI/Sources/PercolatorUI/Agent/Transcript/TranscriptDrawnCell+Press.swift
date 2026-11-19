@@ -64,9 +64,11 @@ extension TranscriptDrawnCell {
             copyButtons[index].press()
             return true
         case .retry, .openTask:
-            // The button's own action: one implementation for a click, VoiceOver and the keyboard.
+            // The button's own action: one implementation for a click, VoiceOver and the keyboard. Sent, never
+            // `performClick` (#825): the press already highlighted it, and `performClick` waits out a second flash in a
+            // nested event loop whose leftover HIToolbox block stops the main run loop's next outer run.
             guard let button = button(for: press), !button.isHidden else { return false }
-            button.performClick(nil)
+            button.sendAction(button.action, to: button.target)
             return true
         }
     }

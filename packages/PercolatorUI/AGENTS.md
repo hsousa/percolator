@@ -32,7 +32,7 @@ Tokens + components both apps use (ADR 0002). UI-test ids/suites: `apps/mac/UITe
 - Expansion animates height (both states laid out), landings/streaming never. Unpinned collapse keeps the row bottom fixed (`TranscriptScroller.anchor(_:keepingBottomOf:)`). Drawn-cell clicks: `Press`, buttons' `hitTest` nil.
 - Open cost (#456): cells only around the viewport, each row asked of the layout store once per context; a width above the conversation column changes nothing. `TranscriptOpenCostTests`, `TranscriptOpenBenchmark`.
 - Metric types (`TranscriptRowInsets`, `PromptBubbleMetrics`, `CodeBlockMetrics`, `ToolBodyMetrics`, `RawJSONTileMetrics`, `AnsweredQuestionsMetrics`, `TurnActivityMetrics`) are shared by the layouts and the SwiftUI rows: a change moves both.
-- Hosted tests suspend (`runMainLoop(for:)`, `Task.sleep`), never `RunLoop.main.run` (#452); polls (`waitUntil`, `HostFixtures.eventually`) have no deadline.
+- Hosted tests suspend (`runMainLoop(for:)`, `Task.sleep`), never `RunLoop.main.run` (#452) or `performClick` (#825: run exits 0); polls have no deadline.
 - UI tests: `app.scrollViews["transcript"].firstMatch`, scope lookups to it. Hitch run `scripts/perf.sh`: policy `apps/mac/UITests/AGENTS.md`.
 - User prompt = right-aligned bubble (`PromptBlock`); `[Image|File #n]` tokens = runs in the one `Text` (`PromptTokenRuns`, regex = `ComposerAttachments.tokenRegex`); Copy/retry use raw `message.text`. Subagent rows (`messageActionsEnabled` off): `SubagentPrompt`, never a bubble. Attachment tiles under the bubble outside its clamp (`PromptAttachmentRow`: no-`info` entries dropped, first per number wins).
 

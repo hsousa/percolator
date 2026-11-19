@@ -32,7 +32,17 @@ fi
 if [[ $build_only -eq 1 ]]; then
   swift build --package-path "$dir" --build-tests ${jobs[@]+"${jobs[@]}"} "$@" || status=$?
 else
-  swift test --package-path "$dir" ${jobs[@]+"${jobs[@]}"} "$@" || status=$?
+  # A test process that ends mid-run without a crash (#825: its main run loop stopped, the async `main` exited 0) leaves
+  # `swift test` at 0 with tests never run; only Swift Testing's closing `Test run with N tests …` line shows the run
+  # finished. Output still streams (both streams, merged, as callers read them); a copy is searched for that line.
+  output=$(mktemp)
+  trap 'rm -f "$output"' EXIT
+  swift test --package-path "$dir" ${jobs[@]+"${jobs[@]}"} "$@" 2>&1 | tee "$output"
+  status=${PIPESTATUS[0]}
+  if [[ $status -eq 0 ]] && ! grep -Eq 'Test run with [0-9]+ tests?( in [0-9]+ suites?)? (passed|failed)' "$output"; then
+    echo "test-package.sh: $(basename -- "$dir"): swift test exited 0 without a Swift Testing summary: the test process ended mid-run" >&2
+    status=1
+  fi
 fi
 if [[ $ios -eq 1 ]]; then
   scheme=$(basename -- "$dir")

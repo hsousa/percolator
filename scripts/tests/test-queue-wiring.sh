@@ -37,14 +37,20 @@ if [[ -n "${FAKE_RC124_LABEL:-}" && "$label" == "$FAKE_RC124_LABEL" ]]; then
 fi
 exec "${cmd[@]}"
 STUB
-# swift fails for the package named in STUB_FAIL_PKG; xcodebuild exits STUB_XCODEBUILD_RC, or 65 for the scheme named
-# in STUB_XCODEBUILD_FAIL_SCHEME, and logs its working directory.
+# swift fails for the package named in STUB_FAIL_PKG; `swift test` prints a Swift Testing summary (on stderr, as the
+# real one) except for the package named in STUB_NO_SUMMARY_PKG (#825: a run that stops early with exit 0); xcodebuild
+# exits STUB_XCODEBUILD_RC, or 65 for the scheme named in STUB_XCODEBUILD_FAIL_SCHEME, and logs its working directory.
 cat > "$work/bin/swift" << 'STUB'
 #!/usr/bin/env bash
 echo "swift $*" >> "$STUB_LOG"
 [[ -d "${PERCOLATOR_TEST_ROOT:-/nonexistent}" ]] && echo "swift-root $PERCOLATOR_TEST_ROOT" >> "$STUB_LOG"
 echo "swift-width ${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH-unset}" >> "$STUB_LOG"
 [[ -n "${STUB_FAIL_PKG:-}" && "$*" == *"/packages/$STUB_FAIL_PKG"* ]] && exit 1
+if [[ "$1" == test ]]; then
+  echo "◇ Test aTest() started."
+  [[ -n "${STUB_NO_SUMMARY_PKG:-}" && "$*" == *"/$STUB_NO_SUMMARY_PKG"* ]] && exit 0
+  echo "✔ Test run with 1 test in 1 suite passed after 0.001 seconds." >&2
+fi
 exit 0
 STUB
 # `-version` prints STUB_XCODE_VERSION (default 27.2); build-for-testing with -derivedDataPath D leaves an .xctestrun in
@@ -220,6 +226,19 @@ grep -q 'PercolatorClient does not build for iOS (xcodebuild exit 65)' "$work/ou
 run env STUB_FAIL_PKG=PercolatorUI "$test_sh" PercolatorUI
 check "failing tests with a passing iOS build exit 1" $((status == 1 ? 0 : 1))
 logged "$(ios_build PercolatorUI)"; check "failing tests still run the iOS build" $?
+# #825: `swift test` exited 0 after the test process stopped mid-run; without Swift Testing's summary the lane fails.
+run env STUB_NO_SUMMARY_PKG=PercolatorUI "$test_sh" PercolatorUI
+check "a run with no Swift Testing summary exits 1" $((status == 1 ? 0 : 1))
+grep -q 'PercolatorUI: swift test exited 0 without a Swift Testing summary' "$work/out"
+check "a run with no summary says so" $?
+logged "$(ios_build PercolatorUI)"; check "a run with no summary still runs the iOS build" $?
+run env STUB_NO_SUMMARY_PKG=PercolatorSlots "$test_sh" PercolatorSlots
+check "a run with no summary fails a lane without an iOS build too" $((status == 1 ? 0 : 1))
+run env "$test_sh" PercolatorSlots
+grep -q 'Test run with 1 test in 1 suite passed' "$work/out" && grep -q 'Test aTest() started' "$work/out"
+check "swift test's output (stdout and stderr) still reaches the caller" $?
+run env STUB_NO_SUMMARY_PKG=PercolatorUI "$test_sh" PercolatorUI --build
+check "a build-only lane needs no summary" $((status == 0 ? 0 : 1))
 run env "$test_sh" PercolatorClient
 check "one iOS package: exits 0" $((status == 0 ? 0 : 1))
 logged "$(ios_build PercolatorClient)"; check "one iOS package: builds for iOS too" $?

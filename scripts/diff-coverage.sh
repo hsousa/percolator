@@ -67,6 +67,7 @@ if [[ $run -eq 1 ]]; then
     while read -r file; do echo "  ${file#"$root"/}" >&2; done <<< "$stray"
     echo "diff-coverage: \`xcrun llvm-profdata show --all-functions <file>\` names the binary; delete the file(s) once fixed" >&2
   fi
+  # Also nonzero for a run that ended mid-suite with exit 0 (#825: test-package.sh needs Swift Testing's summary line).
   if [[ $rc -ne 0 ]]; then
     echo "diff-coverage: $package tests failed; coverage would be partial. See ${log#"$root"/}" >&2
     exit 2

@@ -279,7 +279,7 @@ import Testing
         cell.taskKeys = ["s": "task-1"]
         let button = try #require(cell.openTaskButton)
         #expect(!button.isHidden && button.accessibilityIdentifier() == "open-in-tasks")
-        button.performClick(nil)
+        button.sendAction(button.action, to: button.target)
         #expect(opened == ["task-1"])
         cell.show(block, expansion: ["s#subagent": false])
         cell.setFrameSize(NSSize(width: Self.width, height: block.height(cell.expansion)))
@@ -323,7 +323,12 @@ import Testing
         let hit = frameView.hitTest(frameView.convert(cell.convert(centre, to: nil), from: nil))
         #expect(hit === cell, "got \(String(describing: hit))")
         #expect(cell.press(at: centre) == .openTask("task-1"))
-        #expect(cell.click(at: centre))
+        var clicked = false
+        // #825: the press sends the button's action; `performClick` waited out its flash in a nested event loop, whose
+        // leftover HIToolbox block later stopped the test process's main run loop (exit 0 mid-run).
+        let nested = nestedRunLoopEntries { clicked = cell.click(at: centre) }
+        #expect(clicked)
+        #expect(nested == 0, "the press ran \(nested) nested run loop(s)")
         #expect(opened == ["task-1"])
         #expect(!cell.click(at: CGPoint(x: button.frame.maxX + 40, y: centre.y)), "beside it: nothing")
     }
@@ -396,7 +401,7 @@ import Testing
         #expect(cell.press(at: centre) == .retry)
         #expect(cell.click(at: centre))
         #expect(retries == 1)
-        button.performClick(nil)
+        button.sendAction(button.action, to: button.target)
         #expect(retries == 2, "its native press still resends")
     }
 

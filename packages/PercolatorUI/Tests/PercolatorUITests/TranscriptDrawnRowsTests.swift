@@ -265,7 +265,7 @@ import Testing
         #expect(cell.button.isEnabled)
         #expect(abs(Double(table.rect(ofRow: 1).height) - TranscriptLoadEarlierCell.height) < 0.5)
         #expect(coordinator.showsNoHostingRoot)
-        cell.button.performClick(nil)
+        cell.button.sendAction(cell.button.action, to: cell.button.target)
         #expect(await waitUntil { loads.count == 1 })
     }
 

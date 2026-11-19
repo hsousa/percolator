@@ -8,6 +8,21 @@ import Foundation
     try? await Task.sleep(for: .seconds(seconds))
 }
 
+/// How many runs of the main run loop start while `body` runs: each is a nested event loop (e.g. `NSButton.performClick`
+/// waiting out its flash, #825). Such a wait leaves HIToolbox blocks that stop the main run loop's innermost run; run
+/// once the nested one is gone, they stop the async `main`'s own run, and the test process exits 0 mid-run.
+@MainActor func nestedRunLoopEntries(during body: () -> Void) -> Int {
+    final class Count: @unchecked Sendable { var value = 0 }
+    let count = Count()
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.entry.rawValue, true, 0) { _, _ in count.value += 1 }
+    let modes = [CFRunLoopMode.commonModes, .defaultMode, CFRunLoopMode("NSEventTrackingRunLoopMode" as CFString),
+                 CFRunLoopMode("NSModalPanelRunLoopMode" as CFString)]
+    for mode in modes { CFRunLoopAddObserver(CFRunLoopGetMain(), observer, mode) }
+    defer { for mode in modes { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, mode) } }
+    body()
+    return count.value
+}
+
 /// Whether `seen` holds at some pass of the main run loop within `window` seconds, spun in `step`-second passes while
 /// holding the main actor. Only for catching a transient (an animation in flight) that a suspension could sleep through
 /// on a loaded run; keep `window` well under a second (it starves other main-actor tests while it runs). Never a wait

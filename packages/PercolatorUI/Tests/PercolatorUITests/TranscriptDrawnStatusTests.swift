@@ -359,7 +359,7 @@ import Testing
         let slot = try #require(layout.pieces.first?.layout.decorations.compactMap { if case .retry(let r) = $0 { r } else { nil } }.first)
         let x = TranscriptDrawnCell.contentX(width: Self.width)
         #expect(abs(button.frame.maxX - (x + slot.maxX)) < 0.5)
-        button.performClick(nil)
+        button.sendAction(button.action, to: button.target)
         #expect(retried == 1)
         cell.retry = nil
         #expect(button.isHidden)

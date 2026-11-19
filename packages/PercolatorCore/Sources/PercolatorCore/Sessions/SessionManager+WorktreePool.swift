@@ -270,7 +270,8 @@ extension SessionManager {
     }
 
     /// Prunes the project's free slots: idle longer than `idleDays`, then the least recently released over `maxFree`.
-    func pruneSlots(of project: Project) async {
+    /// `sweep` false: the caller queues the `disk.disposable` sweep itself (archive: after its own cleanup).
+    func pruneSlots(of project: Project, sweep: Bool = true) async {
         let config = await configs.config(for: project)
         let live = await livePaths(in: project.id)
         let cutoff = now().addingTimeInterval(-Double(config.worktreeReuse.idleDays) * 86_400)
@@ -283,6 +284,8 @@ extension SessionManager {
                 await trashSlot(slot, project: project, reason: "Pruned surplus", onlyIfFree: true)
             }
         }
+        // Prune (archive, startup, daily) is the other trigger of `disk.disposable` (#801).
+        if sweep { scheduleDisposableSweep(project.id) }
     }
 
     /// Every free slot nobody live uses goes to the trash (project removal, Empty Pool #750). `refusal`, checked before

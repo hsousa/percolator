@@ -277,6 +277,8 @@ public final class Daemon: Sendable {
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
             terminals: terminals, accounts: accounts, paths: paths, hostID: hostID, cleaner: Self.makeCleaner(environment: environment)
         )
+        // A disposable sweep (#801) skips a checkout an xcslot ticket is held or queued for.
+        await manager.setTicketWorktrees { await slots.ticketWorktrees() }
         // Before any terminal is restored: an agent's TUI comes back with its command built again, and ends its hand-off on exit.
         await manager.installTerminalHooks()
         // Before any prompt: a turn's end starts the agent's next queued prompt.

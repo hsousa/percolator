@@ -167,7 +167,8 @@ import Testing
         remote: RemoteConfig(enabled: true, bind: ["127.0.0.1"], port: 7000, invitationOnly: true),
         linkPreviews: LinkPreviewsConfig(generic: true, ghBinaryPath: "/gh"),
         xcslot: XcslotConfig(shims: true),
-        attachments: AttachmentsConfig(imageSize: "medium")
+        attachments: AttachmentsConfig(imageSize: "medium"),
+        disk: DiskConfig(disposable: [DisposableRule(glob: "results/*", keep: 2, olderThanDays: 7)])
     )
 
     /// Nil optionals or empty collections anywhere in `value`, as paths.
@@ -237,11 +238,14 @@ import Testing
         #expect(try JSONDecoder().decode(PercolatorConfig.self, from: data) == Self.populated)
     }
 
-    /// End to end: a fully populated global config written to disk loads with no issue.
+    /// End to end: a fully populated global config written to disk loads with no issue (`disk.disposable` is a project's:
+    /// `DisposableConfigTests`).
     @Test func aFullyPopulatedConfigLoadsWithoutIssues() throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        try JSONEncoder().encode(Self.populated).write(to: f.global)
+        var global = Self.populated
+        global.disk = nil
+        try JSONEncoder().encode(global).write(to: f.global)
         let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
         #expect(issues.isEmpty)
         #expect(config.agentModel == "m")

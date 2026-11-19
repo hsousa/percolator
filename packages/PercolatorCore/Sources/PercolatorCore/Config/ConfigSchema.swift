@@ -71,6 +71,23 @@ extension PercolatorConfig: ConfigTable {
         case .linkPreviews: LinkPreviewsConfig.schema
         case .xcslot: XcslotConfig.schema
         case .attachments: AttachmentsConfig.schema
+        case .disk: DiskConfig.schema
+        }
+    }
+}
+
+extension DiskConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .disposable: .list(DisposableRule.schema)
+        }
+    }
+}
+
+extension DisposableRule: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .glob, .keep, .olderThanDays: .value
         }
     }
 }

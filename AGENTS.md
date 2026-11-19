@@ -22,7 +22,7 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
   - `packages/PercolatorClient/` DaemonStore, Hosts, per-session models + topics
   - `packages/PercolatorProtocol/` wire, Noise
   - `packages/PercolatorSlots/` `xcslot` build/test slot queue store, admission, watchdog
-  - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`, `Attachments/`; fixtures), `Config/` (layers, trust gate, file editor, watcher), `Git/` (live `Session.git`), `Diff/`, `Sessions/` (unread), `Accounts/`, `Terminals/`, `MenuBar/`, `Files/` (Full Disk Access), `LinkPreviews/`, `Slots/`, `Icons/`, `Ports/`, `Notifications/`, `Person/`, `Browser/` (`BrowserHostClient`, `UnixSocketHostLauncher`), `Simulators/`
+  - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`, `Attachments/`; fixtures), `Config/` (layers, trust gate, file editor, watcher), `Git/` (live `Session.git`), `Diff/`, `Disk/`, `Sessions/` (unread), `Accounts/`, `Terminals/`, `MenuBar/`, `Files/` (Full Disk Access), `LinkPreviews/`, `Slots/`, `Icons/`, `Ports/`, `Notifications/`, `Person/`, `Browser/` (`BrowserHostClient`, `UnixSocketHostLauncher`), `Simulators/`
   - `packages/PercolatorCore/Sources/PercolatorMCPKit/` `percolator-mcp` (agent browser, simulator, workspace tools MCP server, stdio)
   - `helpers/browser-host/` CEF browser host (only non-Swift code: Obj-C++/C++20), build/sign/fetch scripts `scripts/browser-host/`
   - `packages/PercolatorCore/Sources/PercolatorSimWorkerKit/` `percolator-sim-worker` (per-simulator worker, embedded in `Contents/Helpers`)
@@ -77,6 +77,6 @@ scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release, d
 
 ## Context hygiene
 
-- Read ranges (offset/limit) or Grep; no whole-file dumps of Swift files >200 lines.
+- Read ranges or Grep; no whole-file dumps of Swift files >200 lines.
 - Work inline by default: main-thread context is cached, a subagent starts cold. Subagent only for parallel work on disjoint files or a broad read-only sweep whose detail you won't need; always pass `model`. Builds/tests run inline through xcsift; never paste raw logs.
 - Context >250k: finish the current step, report state, suggest a fresh session.

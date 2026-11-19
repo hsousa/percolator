@@ -249,6 +249,11 @@ public struct ConfigLoader: Sendable {
                 issues.append(ConfigIssue(file: url.path, message: #""attachments.imageSize" "\#(size)" isn't one of \#(names); ignored"#))
                 config.attachments?.imageSize = nil
             }
+            if let rules = config.disk?.disposable {
+                config.disk?.disposable = isGlobal
+                    ? Self.refusingGlobalDisposable(file: url.path, issues: &issues)
+                    : Self.validatedDisposable(rules, file: url.path, issues: &issues)
+            }
             if let object = try JSONSerialization.jsonObject(with: data, options: .json5Allowed) as? [String: Any] {
                 // `AppearanceConfig` reads an icon it can't decode as none; say so (and not its keys again).
                 let rawIcon = (object["appearance"] as? [String: Any])?["icon"]
@@ -288,6 +293,30 @@ public struct ConfigLoader: Sendable {
         }
         let posix = error.domain == NSPOSIXErrorDomain ? error : error.userInfo[NSUnderlyingErrorKey] as? NSError
         return posix?.domain == NSPOSIXErrorDomain && (posix?.code == Int(ENOENT) || posix?.code == Int(ENOTDIR))
+    }
+
+    /// `disk.disposable` is a project's declaration (ADR 0017): the global config can't set it for every project.
+    private static func refusingGlobalDisposable(file: String, issues: inout [ConfigIssue]) -> [DisposableRule]? {
+        issues.append(ConfigIssue(file: file, message: #""disk.disposable" is only allowed in a project's config; ignored"#))
+        return nil
+    }
+
+    /// Drops refused `disk.disposable` rules (`DisposableRule.check`) and those past `maxRules`, reporting each. The layer
+    /// keeps the list (possibly empty) so it still replaces an earlier layer's.
+    static func validatedDisposable(_ rules: [DisposableRule], file: String, issues: inout [ConfigIssue]) -> [DisposableRule] {
+        if rules.count > DisposableRule.maxRules {
+            issues.append(ConfigIssue(
+                file: file,
+                message: #""disk.disposable": only the first \#(DisposableRule.maxRules) of \#(rules.count) are used; the rest are ignored"#
+            ))
+        }
+        return rules.prefix(DisposableRule.maxRules).enumerated().compactMap { index, rule in
+            if case .failure(let refusal) = rule.check() {
+                issues.append(ConfigIssue(file: file, message: #""disk.disposable[\#(index)]" "\#(rule.glob)" \#(refusal.reason); ignored"#))
+                return nil
+            }
+            return rule
+        }
     }
 
     /// Drops references whose pattern doesn't compile or has no `(?<id>…)` group, and the `resolve` of one whose argv is

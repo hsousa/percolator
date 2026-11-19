@@ -37,6 +37,7 @@ let package = Package(
                 "Agents/Attachments/AGENTS.md", "Agents/Attachments/CLAUDE.md",
                 "Config/AGENTS.md", "Config/CLAUDE.md",
                 "Diff/AGENTS.md", "Diff/CLAUDE.md",
+                "Disk/AGENTS.md", "Disk/CLAUDE.md",
                 "Agents/Providers/Codex/AGENTS.md", "Agents/Providers/Codex/CLAUDE.md",
                 "Browser/AGENTS.md", "Browser/CLAUDE.md",
                 "Files/AGENTS.md", "Files/CLAUDE.md",

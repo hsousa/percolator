@@ -228,6 +228,59 @@ public struct AttachmentsConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case imageSize }
 }
 
+/// One `disk.disposable` rule (#801, ADR 0017): ignored paths matching `glob` in a checkout that the daemon may delete.
+/// `glob` is relative to the checkout, matched one component at a time (`fnmatch`, a leading `.` only matched by a
+/// literal `.`; no `**`). `keep`: the newest N matches by mtime are kept; `olderThanDays`: only matches older than D days
+/// go; both: both conditions. A rule that would delete every match (neither set, or both below 1) is refused (ADR 0017:
+/// retention, never "delete all").
+public struct DisposableRule: Codable, Sendable, Equatable {
+    public var glob: String
+    public var keep: Int?
+    public var olderThanDays: Int?
+
+    public init(glob: String, keep: Int? = nil, olderThanDays: Int? = nil) {
+        self.glob = glob
+        self.keep = keep
+        self.olderThanDays = olderThanDays
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case glob, keep, olderThanDays }
+
+    /// Most rules a layer may declare; the rest are ignored with an issue.
+    static let maxRules = 32
+
+    /// The glob's components, or why the rule is refused.
+    func check() -> Result<[String], Refusal> {
+        let trimmed = glob.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .failure(Refusal(reason: "has an empty glob")) }
+        guard !trimmed.hasPrefix("/"), !trimmed.hasPrefix("~") else { return .failure(Refusal(reason: "isn't relative")) }
+        guard !trimmed.contains("\0") else { return .failure(Refusal(reason: "contains NUL")) }
+        let components = trimmed.split(separator: "/").map(String.init).filter { $0 != "." }
+        guard !components.isEmpty else { return .failure(Refusal(reason: "names the checkout itself")) }
+        guard !components.contains("..") else { return .failure(Refusal(reason: "climbs out with \"..\"")) }
+        guard keep != nil || olderThanDays != nil else { return .failure(Refusal(reason: "needs keep or olderThanDays")) }
+        if let keep, keep < 0 { return .failure(Refusal(reason: "has a negative keep")) }
+        if let olderThanDays, olderThanDays < 0 { return .failure(Refusal(reason: "has a negative olderThanDays")) }
+        guard (keep ?? 0) >= 1 || (olderThanDays ?? 0) >= 1 else {
+            return .failure(Refusal(reason: "would delete every match (needs keep >= 1 or olderThanDays >= 1)"))
+        }
+        return .success(components)
+    }
+
+    struct Refusal: Error, Equatable {
+        var reason: String
+    }
+}
+
+/// `disk`: what the daemon may reclaim (ADR 0017). `disposable` is read from the project layers only.
+public struct DiskConfig: Codable, Sendable, Equatable {
+    public var disposable: [DisposableRule]?
+
+    public init(disposable: [DisposableRule]? = nil) { self.disposable = disposable }
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case disposable }
+}
+
 /// One config layer as written on disk; every field optional.
 public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var version: Int?
@@ -243,9 +296,10 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var linkPreviews: LinkPreviewsConfig?
     public var xcslot: XcslotConfig?
     public var attachments: AttachmentsConfig?
+    public var disk: DiskConfig?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot, attachments
+        case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot, attachments, disk
     }
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
@@ -382,7 +436,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 ghBinaryPath: overlay.linkPreviews?.ghBinaryPath ?? linkPreviews?.ghBinaryPath
             ),
             xcslot: XcslotConfig(shims: overlay.xcslot?.shims ?? xcslot?.shims),
-            attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize)
+            attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize),
+            disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable)
         )
     }
 }

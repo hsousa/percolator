@@ -11,6 +11,7 @@ Consumers: `Project.settings`, `project.updateSetting`, migration (#248): `../Se
 - Issue logging: `ConfigIssueLog` per source (`global config`, `project <id>`), re-logged only on change; no client channel. Global `sessions.autoName.references` issues are per project.
 - `sessions.autoName.references` unset in every layer -> `ResolvedAutoName.referencesSet` false -> `matchReferences` = `builtInReferences` (#582; resolved via `gh` by the namer, #612); any set value (`[]` included) replaces it. Match only via `matchReferences`; `references` (Settings) = configured list.
 - `worktrees.reuse` (#748): bool (= `enabled`) or table `{enabled, maxFree, idleDays, wipe}`, merged per field across layers (a bool over a table keeps the table's other fields), always encoded as a table. Resolved `ResolvedWorktreeReuse`: on, 4 (>=0), 7 (>=1), `[]` (blank dropped). Not trust-gated (wipe touches only a slot's ignored files). Project settings keys (#750): `../Sessions/AGENTS.md` Worktree pool.
+- `disk.disposable` (#801): project layers only (global -> dropped + issue), each rule checked at read (`validatedDisposable`); rules + sweep: `../Disk/AGENTS.md`.
 - Global-only keys (`removingGlobalOnlyKeys`: `claude`, `codex`, `remote`, `linkPreviews`, `xcslot`, `sessions.autoName.instructions`) are dropped from repo layers with an issue. `xcslot.shims`: `../Slots/AGENTS.md`. `claude.settings` paths absolute or `~`. `remote.port` outside 1-65535 -> unset + issue, rest of the layer applies (`../Remote/AGENTS.md`).
 
 ## Trust gate

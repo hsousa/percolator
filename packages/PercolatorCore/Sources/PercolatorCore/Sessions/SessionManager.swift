@@ -102,6 +102,16 @@ public actor SessionManager {
     var retiredSlotPaths: Set<String> = []
     /// Test seam: runs in `removeProject` right before it waits for the project's pending cleanups.
     var beforeWorktreeCleanupWait: (@Sendable () async -> Void)?
+    /// Applies `disk.disposable` (#801, `+DisposableSweep`).
+    var disposableSweeper: DisposableSweeper
+    /// Projects with a disposable sweep queued and not started: a second request rides on it.
+    var pendingDisposableSweeps: Set<ProjectID> = []
+    /// Per project, the newest disposable sweep; each waits for the cleanups queued before it and the sweep before it,
+    /// but no cleanup waits for a sweep (`waitForWorktreeCleanups` holds unarchive's create slot).
+    var disposableSweeps: [ProjectID: Task<Void, Never>] = [:]
+    /// Worktree paths of xcslot tickets held or queued (`SlotMonitor.ticketWorktrees`); nil reads the store as unusable
+    /// (no sweep). Unset (tests) = no tickets.
+    var ticketWorktrees: (@Sendable () async -> [String]?)?
 
     init(
         store: StateStore,
@@ -126,6 +136,7 @@ public actor SessionManager {
         self.accounts = accounts
         self.paths = paths
         self.worktreeTrash = WorktreeTrash(root: paths.worktreeTrashRoot)
+        self.disposableSweeper = DisposableSweeper(now: now)
         self.rememberedProjects = RememberedProjects(url: paths.rememberedProjectsFile)
         self.hostID = hostID
         self.now = now
@@ -461,7 +472,12 @@ public actor SessionManager {
         // Trashed (#606): prune, branch delete and the deletion run after the reply, also when the commit below throws
         // (the folder is gone either way).
         var pendingCleanup: WorktreeCleanup?
-        defer { if let pendingCleanup { scheduleWorktreeCleanup(pendingCleanup, in: session.projectID) } }
+        // Once committed, the project's `disk.disposable` rules run after this archive's cleanup and prune (#801).
+        var committed = false
+        defer {
+            if let pendingCleanup { scheduleWorktreeCleanup(pendingCleanup, in: session.projectID) }
+            if committed { scheduleDisposableSweep(session.projectID) }
+        }
         // A pool slot (#748) is released whatever `removeWorktree` says; with reuse off it is removed like any worktree.
         var slotPath: String?
         if case let .worktree(path, _, _, true) = session.workspace, poolSlot(at: path, in: session.projectID) != nil { slotPath = path }
@@ -540,10 +556,11 @@ public actor SessionManager {
                 $0.agents[index].runningTasks = nil
             }
         }
+        committed = true
         // Only once committed is the slot free to take; the pool's cap applies from here.
         if let released {
             markSlotReleased(released, in: session.projectID)
-            await pruneSlots(of: project)
+            await pruneSlots(of: project, sweep: false)
         } else if let slotPath, !releasing {
             // Reuse off: the folder (removed above, or kept for the session) is no pool slot any more.
             await dropPoolSlot(at: slotPath)

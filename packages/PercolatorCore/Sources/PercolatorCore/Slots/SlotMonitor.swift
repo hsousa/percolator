@@ -126,6 +126,16 @@ actor SlotMonitor: SlotSubscribing {
 
     func resolvedStore() async -> SlotStore { await resolved().store }
 
+    /// The `worktree` of every ticket running or waiting, as written; nil when the store can't be read (#801: a disposable
+    /// sweep then skips rather than guess). Read on `io` like every store call.
+    func ticketWorktrees() async -> [String]? {
+        let resolved = await resolved()
+        let store = resolved.store, environment = resolved.environment
+        return try? await onIO {
+            try store.snapshot(environment: environment).pools.flatMap { $0.running + $0.waiting }.map(\.worktree)
+        }
+    }
+
     /// `.pidAlive` only in DEBUG builds with `PERCOLATOR_SLOTS_PID_LIVENESS=1` (UI tests write tickets without holding
     /// their locks); `.flock` otherwise.
     static func liveness(environment: [String: String]) -> Liveness {

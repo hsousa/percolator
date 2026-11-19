@@ -113,8 +113,11 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var linkPreviews: ResolvedLinkPreviews
     public var xcslot: ResolvedXcslot
     public var autoName: ResolvedAutoName
+    /// `disk.disposable` from the project layers, every rule passed `DisposableRule.check` (#801).
+    public var disposable: [DisposableRule]
 
     init(_ config: PercolatorConfig) {
+        disposable = config.disk?.disposable ?? []
         let auto = config.sessions?.autoName
         autoName = ResolvedAutoName(
             enabled: auto?.enabled ?? true, models: auto?.model?.resolved(default: ResolvedAutoName.defaultModels) ?? ResolvedAutoName.defaultModels,

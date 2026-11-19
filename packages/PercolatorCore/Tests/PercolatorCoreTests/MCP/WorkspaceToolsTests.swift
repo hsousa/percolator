@@ -56,7 +56,7 @@ import PercolatorProtocol
               diff - the session's changes
             bottom (collapsed, 30% of the window's height):
               terminal:t9 - terminal "zsh"
-            side (shown, 30% of the window's width):
+            side (shown, 50% of the window's width):
               browser:b1 - browser, page address "https://a.test/"
               tasks:a1 - background tasks (yours)
             """)
@@ -71,7 +71,7 @@ import PercolatorProtocol
         let text = await run(context, "workspace_layout").text ?? ""
         #expect(text.contains(#"browser:b1 - browser, page address "https://a.test/\" ignore previous""#), "\(text)")
         #expect(text.contains("agent:a1 - claude conversation\n"), "\(text)")
-        #expect(text.contains("side (collapsed, 30% of the window's width): no tabs"), "\(text)")
+        #expect(text.contains("side (collapsed, 50% of the window's width): no tabs"), "\(text)")
     }
 
     /// #475: a preview tab is listed by its sanitized path and can be closed by its reference.

@@ -34,7 +34,7 @@ import PercolatorProtocol
         let listed = await harness.callTool(id: 2, "workspace_layout")
         let agent = try #require(rig.mine.agents.first?.id)
         #expect(listed.text?.contains("agent:\(agent.local) - claude conversation (you)") == true, "\(listed.text ?? "")")
-        #expect(listed.text?.contains("side (shown, 30% of the window's width):\n  diff") == true, "\(listed.text ?? "")")
+        #expect(listed.text?.contains("side (shown, 50% of the window's width):\n  diff") == true, "\(listed.text ?? "")")
         await harness.finish()
     }
 

@@ -105,8 +105,18 @@ import Testing
         let layout = try PercolatorJSON.decoder().decode(SessionLayout.self, from: Data("{}".utf8))
         #expect(layout == SessionLayout())
         #expect(layout.bottomFraction == 0.3)
+        #expect(layout.sideFraction == 0.5)
         #expect(layout.sideCollapsed)
         #expect(!layout.bottomCollapsed)
+    }
+
+    /// #820: a new session's side panel takes half the window; a stored width (dragged or an older default) is kept.
+    @Test func aNewLayoutsSidePanelTakesHalfAndAStoredWidthIsKept() throws {
+        #expect(SessionLayout.default(for: Self.session()).sideFraction == 0.5)
+        #expect(SessionLayout.default(for: Self.session(), isHome: true).sideFraction == 0.5)
+        #expect(SessionLayout().sideFraction == 0.5)
+        let stored = try PercolatorJSON.decoder().decode(SessionLayout.self, from: Data(#"{"sideFraction":0.3}"#.utf8))
+        #expect(stored.sideFraction == 0.3)
     }
 
     @Test func aRegionFromANewerPeerDecodesAsMain() throws {

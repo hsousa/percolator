@@ -148,7 +148,8 @@ extension Surface: Codable {
 public struct SessionLayout: Codable, Hashable, Sendable {
     public static let fractionRange: ClosedRange<Double> = 0.1 ... 0.8
     public static let defaultBottomFraction = 0.3
-    public static let defaultSideFraction = 0.3
+    /// Half the window (#820). Stored layouts keep their fraction; only new ones (and a divider reset) take this.
+    public static let defaultSideFraction = 0.5
 
     public var main: [Surface]
     public var bottom: [Surface]

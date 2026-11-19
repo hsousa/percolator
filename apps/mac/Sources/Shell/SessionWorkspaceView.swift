@@ -1,3 +1,4 @@
+import AppKit
 import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
@@ -50,7 +51,7 @@ struct SessionWorkspaceView: View {
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { frames.column = $0 }
                 if !layout.sideCollapsed {
-                    sideDivider(width: row.size.width)
+                    sideDivider(width: row.size.width, daemon: layout.sideFraction)
                     SidePanel(facts: facts, selected: selection.side, scene: scene, host: host, frames: frames)
                         .frame(width: sideWidth(layout: layout, total: row.size.width))
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { frames.side = $0 }
@@ -253,7 +254,9 @@ struct SessionWorkspaceView: View {
     }
 
     /// The drag handle between the main column and the side panel; as `divider(height:)`, sent once the drag ends.
-    private func sideDivider(width: CGFloat) -> some View {
+    /// The drag snaps onto the default share near it (with an alignment haptic on the way in); a double-click animates
+    /// back to it (#820).
+    private func sideDivider(width: CGFloat, daemon: Double) -> some View {
         Divider()
             .overlay {
                 Rectangle()
@@ -261,27 +264,50 @@ struct SessionWorkspaceView: View {
                     .frame(width: 8)
                     .contentShape(Rectangle())
                     .pointerStyle(.columnResize)
+                    .highPriorityGesture(TapGesture(count: 2).onEnded {
+                        sendSideFraction(SessionLayout.defaultSideFraction, animation: Motion.toggle(reduceMotion: reduceMotion))
+                    })
                     .gesture(
                         DragGesture(coordinateSpace: .named("workspace-row"))
                             .onChanged { value in
-                                sideDragFraction = SidePanelWidth.fraction(forDragX: value.location.x, total: width)
+                                dragSide(to: sideFraction(forDragX: value.location.x, total: width), shown: sideDragFraction ?? daemon)
                             }
                             .onEnded { value in
-                                let fraction = SidePanelWidth.fraction(forDragX: value.location.x, total: width)
-                                sideDragFraction = fraction
-                                guard let session = current else { return }
-                                Task { [id = session.id] in
-                                    let updated = await actions.setFraction(.side, fraction, in: session)
-                                    guard id == scene.selectedSessionID else { return }
-                                    sideDragFraction = Self.localFraction(
-                                        drag: updated == nil ? nil : fraction,
-                                        daemon: updated?.effectiveLayout.sideFraction ?? fraction
-                                    )
-                                }
+                                sendSideFraction(sideFraction(forDragX: value.location.x, total: width))
                             }
                     )
                     .accessibilityIdentifier("side-divider")
             }
+    }
+
+    private func sideFraction(forDragX x: CGFloat, total: CGFloat) -> Double {
+        SidePanelWidth.snapped(SidePanelWidth.fraction(forDragX: x, total: total), total: total)
+    }
+
+    /// Follows the drag; moving onto or off the snap point animates the jump, landing on it taps the trackpad.
+    private func dragSide(to fraction: Double, shown: Double) {
+        let snap = SessionLayout.defaultSideFraction
+        guard (fraction == snap) != (shown == snap) else {
+            sideDragFraction = fraction
+            return
+        }
+        if fraction == snap { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+        withAnimation(Motion.dropSlide(reduceMotion: reduceMotion)) { sideDragFraction = fraction }
+    }
+
+    /// Shows `fraction` at once (animated by `animation`) and sends it; keeps it until the daemon's agrees, drops it if
+    /// the change failed.
+    private func sendSideFraction(_ fraction: Double, animation: Animation? = nil) {
+        withAnimation(animation) { sideDragFraction = fraction }
+        guard let session = current else { return }
+        Task { [id = session.id] in
+            let updated = await actions.setFraction(.side, fraction, in: session)
+            guard id == scene.selectedSessionID else { return }
+            sideDragFraction = Self.localFraction(
+                drag: updated == nil ? nil : fraction,
+                daemon: updated?.effectiveLayout.sideFraction ?? fraction
+            )
+        }
     }
 
     private func fraction(forDragY offset: CGFloat, height: CGFloat) -> Double {

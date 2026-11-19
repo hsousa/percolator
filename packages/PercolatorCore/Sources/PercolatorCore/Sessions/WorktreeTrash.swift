@@ -10,7 +10,8 @@ struct WorktreeTrash: Sendable {
     var delete: @Sendable (URL) async throws -> Void = WorktreeTrash.removeOnThread
 
     /// Moves `folder` into the trash under a fresh name (`<label>-<uuid>`) and returns where it went. Throws (folder left
-    /// in place) when the move can't be a rename; the caller then removes it the slow way.
+    /// in place) when the move can't be a rename; the caller then removes it the slow way. Daemon code calls
+    /// `SessionManager.trashOwned` instead: an unclaimed entry is an ownerless remnant (#802).
     func trash(_ folder: URL, label: String) throws -> URL {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let safe = String(label.map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "-" }.prefix(64))

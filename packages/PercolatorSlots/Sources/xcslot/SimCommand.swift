@@ -78,7 +78,7 @@ enum SimCommand {
         do {
             plan = try SimEnsure.plan(
                 catalog: catalog, name: name, type: type, runtime: runtime, registry: registry, worktree: worktree,
-                isDirectory: directoryExists)
+                isDirectory: SimRegistry.mayBeDirectory)
         } catch {
             Console.error("xcslot: \(error.message)")
             return failed
@@ -114,7 +114,7 @@ enum SimCommand {
     private static func pruneGone(_ sims: SimRegistry, xcrun: String) throws -> Bool {
         var failed = false
         var removed: Set<String> = []
-        for entry in try sims.entries() where SimRegistry.worktreeIsGone(entry.worktree, isDirectory: directoryExists) {
+        for entry in try sims.entries() where SimRegistry.worktreeIsGone(entry.worktree, isDirectory: SimRegistry.mayBeDirectory) {
             let result = run(xcrun, ["simctl", "delete", entry.udid])
             if result.status == 0 || result.stderr.contains("Invalid device") {
                 removed.insert(entry.udid)

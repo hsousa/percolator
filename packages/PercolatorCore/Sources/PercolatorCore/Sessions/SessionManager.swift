@@ -87,7 +87,7 @@ public actor SessionManager {
     /// Test seam: runs in `restoreRememberedSettings` after the account/provider checks, before the update.
     var afterRestoreAccountCheck: (@Sendable () async -> Void)?
     /// Deletes a removed worktree's DerivedData and simulators, off the archive's answer path.
-    private let cleaner: (any WorktreeArtifactCleaning)?
+    let cleaner: (any WorktreeArtifactCleaning)?
     /// Where archive and project removal move a worktree before deleting it in the background (#606).
     var worktreeTrash: WorktreeTrash
     /// Per project, the newest background cleanup (prune, branch delete, trash deletion); each waits for the one before.
@@ -109,6 +109,13 @@ public actor SessionManager {
     /// Per project, the newest disposable sweep; each waits for the cleanups queued before it and the sweep before it,
     /// but no cleanup waits for a sweep (`waitForWorktreeCleanups` holds unarchive's create slot).
     var disposableSweeps: [ProjectID: Task<Void, Never>] = [:]
+    /// Trash entry names (#802) a cleanup or the startup sweep will delete: never an ownerless remnant. Claimed when moved
+    /// into the trash, released once its deletion was tried.
+    var ownedTrash: Set<String> = []
+    /// The newest ownerless sweep (`+OwnerlessSweep`); each waits for the one before.
+    var ownerlessSweep: Task<Void, Never>?
+    /// An ownerless sweep is queued and not started: another request rides on it.
+    var ownerlessSweepPending = false
     /// Worktree paths of xcslot tickets held or queued (`SlotMonitor.ticketWorktrees`); nil reads the store as unusable
     /// (no sweep). Unset (tests) = no tickets.
     var ticketWorktrees: (@Sendable () async -> [String]?)?
@@ -476,7 +483,10 @@ public actor SessionManager {
         var committed = false
         defer {
             if let pendingCleanup { scheduleWorktreeCleanup(pendingCleanup, in: session.projectID) }
-            if committed { scheduleDisposableSweep(session.projectID) }
+            if committed {
+                scheduleDisposableSweep(session.projectID)
+                scheduleOwnerlessSweep()
+            }
         }
         // A pool slot (#748) is released whatever `removeWorktree` says; with reuse off it is removed like any worktree.
         var slotPath: String?

@@ -1,0 +1,1 @@
+NEW: After an archive and daily, Percolator deletes leftovers whose worktree is gone: Xcode DerivedData of checkouts removed from its worktree folders, simulators xcslot made for gone worktrees, and stale worktree trash. (#802)

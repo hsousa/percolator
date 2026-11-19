@@ -45,6 +45,15 @@ public struct SimRegistry: Sendable {
         return true
     }
 
+    /// `worktreeIsGone`'s probe for deleting: a directory, or `stat` failing other than ENOENT/ENOTDIR (no permission, a
+    /// TCC-protected folder): unknown is never gone.
+    public static func mayBeDirectory(_ path: String) -> Bool {
+        guard !path.isEmpty else { return false }
+        var info = stat()
+        guard stat(path, &info) == 0 else { return errno != ENOENT && errno != ENOTDIR }
+        return info.st_mode & S_IFMT == S_IFDIR
+    }
+
     /// Another holder kept the ensure lock past the timeout (a hung `simctl` must not block every later run).
     public struct EnsureLockTimeout: Error, Sendable {}
 

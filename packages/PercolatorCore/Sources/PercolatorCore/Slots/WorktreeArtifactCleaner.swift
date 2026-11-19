@@ -6,6 +6,9 @@ import Slots
 protocol WorktreeArtifactCleaning: Sendable {
     /// `worktree`: the path as stored, already removed from disk.
     func clean(worktree: String) async
+    /// Leftovers whose owner is gone (#802): DerivedData whose checkout is gone from one of `roots` (Percolator's worktree
+    /// folders, `isOwnerless`), and every registered simulator whose worktree is gone.
+    func sweepOwnerless(roots: [String]) async
 }
 
 /// Deletes the worktree's DerivedData folders (matched by `info.plist` `WorkspacePath`) and the simulators `xcslot`
@@ -62,9 +65,69 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
         await cleanSimulators(target: target, context: context)
     }
 
+    func sweepOwnerless(roots: [String]) async {
+        let context = await context()
+        // A root that doesn't exist (an unmounted volume) makes every path under it look gone.
+        let existing = await onIO {
+            roots.compactMap { root -> Root? in
+                var isDirectory: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: root, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
+                let url = URL(fileURLWithPath: root, isDirectory: true).canonicalized
+                return Root(path: url.path, caseInsensitive: url.isOnCaseInsensitiveVolume)
+            }
+        }
+        if !existing.isEmpty {
+            await removeDerivedData(home: context.home) { Self.isOwnerless(workspace: $0, roots: existing) }
+        }
+        await sweepGoneSimulators(context: context)
+    }
+
+    struct Root: Sendable {
+        var path: String
+        var caseInsensitive: Bool
+    }
+
+    /// The workspace's checkout is gone from a root: the workspace is missing (ENOENT/ENOTDIR, never an unreadable path),
+    /// its nearest existing ancestor lies inside a root, and no folder from there up to the root holds `.git`. A live
+    /// checkout missing only its project file (a slot on another branch, a generated project after `git clean -fdx`) keeps
+    /// its DerivedData.
+    static func isOwnerless(workspace: String, roots: [Root]) -> Bool {
+        var ancestor = URL(fileURLWithPath: workspace).standardizedFileURL
+        guard isMissing(ancestor.path) else { return false }
+        repeat {
+            guard ancestor.path != "/" else { return false }
+            ancestor = ancestor.deletingLastPathComponent()
+        } while isMissing(ancestor.path)
+        var current = ancestor.canonicalized.path
+        guard let root = roots.first(where: { path(current, isInside: $0.path, caseInsensitive: $0.caseInsensitive) }) else { return false }
+        let rootDepth = root.path.split(separator: "/").count
+        while true {
+            var info = stat()
+            if lstat(current + "/.git", &info) == 0 { return false }
+            // Can't tell (no permission): never gone.
+            guard errno == ENOENT || errno == ENOTDIR else { return false }
+            if current.split(separator: "/").count <= rootDepth { return true }
+            current = (current as NSString).deletingLastPathComponent
+        }
+    }
+
+    /// Only ENOENT/ENOTDIR count as gone; a path `stat` can't look at (no permission) exists as far as a sweep cares.
+    private static func isMissing(_ path: String) -> Bool {
+        var info = stat()
+        return stat(path, &info) != 0 && (errno == ENOENT || errno == ENOTDIR)
+    }
+
     // MARK: DerivedData
 
     private func cleanDerivedData(target: String, caseInsensitive: Bool, home: URL) async {
+        await removeDerivedData(home: home) { workspace in
+            let resolved = URL(fileURLWithPath: workspace).canonicalized.path
+            return Self.path(resolved, isInside: target, caseInsensitive: caseInsensitive)
+        }
+    }
+
+    /// Deletes each DerivedData folder whose absolute `WorkspacePath` `matches` (called on `io`).
+    private func removeDerivedData(home: URL, matching matches: @escaping @Sendable (String) -> Bool) async {
         let root = await derivedDataRoot(home: home)
         await onIO {
             let children: [String]
@@ -79,9 +142,7 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
             }
             for name in children {
                 let folder = root.appending(path: name, directoryHint: .isDirectory)
-                guard let workspace = Self.workspacePath(in: folder) else { continue }
-                let resolved = URL(fileURLWithPath: workspace).canonicalized.path
-                guard Self.path(resolved, isInside: target, caseInsensitive: caseInsensitive) else { continue }
+                guard let workspace = Self.workspacePath(in: folder), matches(workspace) else { continue }
                 do {
                     try FileManager.default.removeItem(at: folder)
                 } catch {
@@ -128,9 +189,26 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
 
     private func cleanSimulators(target: String, context: Context) async {
         let registry = context.sims
+        await deleteSimulators(context: context) { try registry.entries(inside: target) }
+    }
+
+    /// Every registry entry whose worktree is gone, wherever it was: xcslot made each of them for that worktree. Unreadable
+    /// (no permission) is never gone.
+    private func sweepGoneSimulators(context: Context) async {
+        let registry = context.sims
+        await deleteSimulators(context: context) {
+            try registry.entries().filter { entry in
+                SimRegistry.worktreeIsGone(entry.worktree, isDirectory: SimRegistry.mayBeDirectory)
+            }
+        }
+    }
+
+    /// Deletes the simulators `select` lists (read on `io`) and drops the ones gone from the registry.
+    private func deleteSimulators(context: Context, select: @escaping @Sendable () throws -> [SimRegistry.Entry]) async {
+        let registry = context.sims
         let entries: [SimRegistry.Entry]
         do {
-            entries = try await throwingOnIO { try registry.entries(inside: target) }
+            entries = try await throwingOnIO(select)
         } catch {
             Self.logger.error("Couldn't read the simulator registry: \(String(describing: error), privacy: .public)")
             return

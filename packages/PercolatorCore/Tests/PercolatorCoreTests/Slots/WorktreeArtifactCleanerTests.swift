@@ -188,6 +188,100 @@ final class SimctlRunner: CommandRunning, @unchecked Sendable {
         for name in ["empty", "root", "dotdot", "relative"] { #expect(rig.exists(name), "\(name)") }
     }
 
+    // MARK: Ownerless sweep (#802)
+
+    @Test func ownerlessSweepDeletesDerivedDataOfGonePathsInsideARootOnly() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let root = rig.temp.url.appending(path: "root", directoryHint: .isDirectory)
+        let live = root.appending(path: "live", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: live, withIntermediateDirectories: true)
+        try rig.folder("dead-inside", workspace: root.path + "/gone/App.xcodeproj")
+        try rig.folder("dead-root-itself", workspace: root.path + "/App.xcworkspace")
+        try rig.folder("live-inside", workspace: live.path)
+        try rig.folder("dead-outside", workspace: rig.temp.url.path + "/elsewhere/App.xcodeproj")
+        try rig.folder("dead-sibling", workspace: root.path + "2/App.xcodeproj")
+        try rig.folder("escapes-root", workspace: root.path + "/../elsewhere/App.xcodeproj")
+        try rig.folder("unmounted-root", workspace: rig.temp.url.path + "/missing-root/gone/App.xcodeproj")
+        try rig.folder("noplist", workspace: nil)
+        try rig.folder("corrupt", workspace: nil, rawPlist: Data("not a plist".utf8))
+        try rig.folder("relative", workspace: "root/gone/App.xcodeproj")
+        let derived = rig.derived
+        let roots = [root.path, rig.temp.url.path + "/missing-root"]
+        await rig.cleaner(derivedData: { derived }).sweepOwnerless(roots: roots)
+        #expect(!rig.exists("dead-inside"))
+        #expect(!rig.exists("dead-root-itself"))
+        for kept in ["live-inside", "dead-outside", "dead-sibling", "escapes-root", "unmounted-root", "noplist", "corrupt", "relative"] {
+            #expect(rig.exists(kept), "\(kept)")
+        }
+    }
+
+    @Test func ownerlessSweepKeepsDerivedDataOfALiveCheckoutMissingOnlyItsProject() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let fm = FileManager.default
+        let root = rig.temp.url.appending(path: "root", directoryHint: .isDirectory)
+        // A pool slot on a branch without the project, a generated project after `git clean -fdx`: `.git` is a file in a
+        // linked worktree, a folder in a clone.
+        let slot = root.appending(path: "wt-01", directoryHint: .isDirectory)
+        try fm.createDirectory(at: slot.appending(path: "sub"), withIntermediateDirectories: true)
+        try Data("gitdir: /x".utf8).write(to: slot.appending(path: ".git"))
+        let clone = root.appending(path: "clone", directoryHint: .isDirectory)
+        try fm.createDirectory(at: clone.appending(path: ".git"), withIntermediateDirectories: true)
+        try rig.folder("slot-project", workspace: slot.path + "/App.xcodeproj")
+        try rig.folder("slot-nested", workspace: slot.path + "/sub/gen/App.xcodeproj")
+        try rig.folder("clone-project", workspace: clone.path + "/App.xcworkspace")
+        // Can't look (no permission): unknown, never gone.
+        let locked = root.appending(path: "locked", directoryHint: .isDirectory)
+        try fm.createDirectory(at: locked, withIntermediateDirectories: true)
+        try rig.folder("unreadable", workspace: locked.path + "/wt/App.xcodeproj")
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        try rig.folder("gone", workspace: root.path + "/wt-02/App.xcodeproj")
+        let derived = rig.derived
+        await rig.cleaner(derivedData: { derived }).sweepOwnerless(roots: [root.path])
+        for kept in ["slot-project", "slot-nested", "clone-project", "unreadable"] { #expect(rig.exists(kept), "\(kept)") }
+        #expect(!rig.exists("gone"))
+    }
+
+    @Test func ownerlessSweepMatchesRootsThroughSymlinks() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let canonical = rig.temp.url.path
+        try #require(canonical.hasPrefix("/private/tmp/"))
+        let root = rig.temp.url.appending(path: "root", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let viaSymlink = "/tmp/" + canonical.dropFirst("/private/tmp/".count) + "/root"
+        try rig.folder("dead", workspace: viaSymlink + "/gone/App.xcodeproj")
+        let derived = rig.derived
+        await rig.cleaner(derivedData: { derived }).sweepOwnerless(roots: [root.path])
+        #expect(!rig.exists("dead"))
+    }
+
+    @Test func ownerlessSweepDeletesSimulatorsOfGoneWorktreesAnywhere() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let live = rig.temp.url.appending(path: "live", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: live, withIntermediateDirectories: true)
+        let registry = rig.registry
+        try registry.register(udid: "GONE", worktree: rig.temp.url.path + "/root/gone")
+        try registry.register(udid: "GONE-OUTSIDE", worktree: rig.temp.url.path + "/elsewhere/gone")
+        try registry.register(udid: "LIVE", worktree: live.path)
+        try registry.register(udid: "FAIL", worktree: rig.temp.url.path + "/root/failing")
+        try registry.register(udid: "UNMOUNTED", worktree: "/Volumes/percolator-not-mounted-\(UUID().uuidString)/wt")
+        let locked = rig.temp.url.appending(path: "locked", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: locked.appending(path: "wt"), withIntermediateDirectories: true)
+        try registry.register(udid: "UNREADABLE", worktree: locked.path + "/wt")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        let runner = SimctlRunner()
+        runner.replies["FAIL"] = CommandResult(status: 164, stdout: "", stderr: "Unable to delete: busy")
+        let derived = rig.derived
+        await rig.cleaner(runner, derivedData: { derived }).sweepOwnerless(roots: [])
+        #expect(Set(runner.simctlCalls.map { $0.last ?? "" }) == ["GONE", "GONE-OUTSIDE", "FAIL"])
+        #expect(try registry.entries().map(\.udid).sorted() == ["FAIL", "LIVE", "UNMOUNTED", "UNREADABLE"])
+    }
+
     @Test func pathComponentPrefix() {
         #expect(WorktreeArtifactCleaner.path("/a/wt/x", isInside: "/a/wt", caseInsensitive: false))
         #expect(!WorktreeArtifactCleaner.path("/a/wt2", isInside: "/a/wt", caseInsensitive: false))

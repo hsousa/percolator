@@ -6,8 +6,12 @@ import Testing
 
 final class RecordingCleaner: WorktreeArtifactCleaning {
     private let paths = Mutex<[String]>([])
+    private let sweeps = Mutex<[[String]]>([])
     var cleaned: [String] { paths.withLock { $0 } }
+    /// The roots of each ownerless sweep (#802).
+    var sweptRoots: [[String]] { sweeps.withLock { $0 } }
     func clean(worktree: String) async { paths.withLock { $0.append(worktree) } }
+    func sweepOwnerless(roots: [String]) async { sweeps.withLock { $0.append(roots) } }
 }
 
 /// Never finishes until `release()`.
@@ -31,6 +35,8 @@ final class HangingCleaner: WorktreeArtifactCleaning {
             if resumeNow { continuation.resume() }
         }
     }
+
+    func sweepOwnerless(roots: [String]) async {}
 
     func release() {
         let waiter = state.withLock { state -> CheckedContinuation<Void, Never>? in

@@ -26,6 +26,14 @@ extension SessionManager {
     func setWorktreeTrashForTesting(_ trash: WorktreeTrash) { worktreeTrash = trash }
     func setBeforeWorktreeCleanupWaitForTesting(_ hook: (@Sendable () async -> Void)?) { beforeWorktreeCleanupWait = hook }
 
+    /// Moves `folder` into the trash and claims the entry (`ownedTrash`) for the cleanup that will delete it, so an
+    /// ownerless sweep (#802) never takes it first.
+    func trashOwned(_ folder: URL, label: String) throws -> URL {
+        let trashed = try worktreeTrash.trash(folder, label: label)
+        ownedTrash.insert(trashed.lastPathComponent)
+        return trashed
+    }
+
     /// Moves `worktree` into the trash; nil (folder untouched) when it can't be a rename, so the caller removes it with git.
     /// A locked worktree (or one git can't list) is never trashed: `git worktree remove` refuses it as before #606, where a
     /// rename would delete it anyway.
@@ -35,7 +43,7 @@ extension SessionManager {
               !listed.contains(where: { $0.isLocked && URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path == target })
         else { return nil }
         do {
-            return try worktreeTrash.trash(worktree, label: session.local)
+            return try trashOwned(worktree, label: session.local)
         } catch {
             Self.logger.notice("Couldn't move \(worktree.path, privacy: .public) to the trash, removing it in place: \(String(describing: error), privacy: .public)")
             return nil
@@ -114,6 +122,8 @@ extension SessionManager {
             } catch {
                 left.append("its folder was left in \(trashed.path)")
             }
+            // Tried: what's left is a remnant for the next ownerless sweep.
+            ownedTrash.remove(trashed.lastPathComponent)
             cleanArtifacts(ofRemovedWorktree: cleanup.originalPath)
         }
         guard !left.isEmpty else { return }
@@ -127,14 +137,14 @@ extension SessionManager {
     /// At daemon start, before serving: takes the trash's contents (a previous daemon's unfinished deletions) and deletes
     /// them in the background, after pruning every git project. Entries trashed later belong to their own cleanup.
     func startWorktreeTrashSweep() {
-        let leftovers = worktreeTrash.leftovers()
+        let leftovers = claimUnownedTrash()
         guard !leftovers.isEmpty else { return }
         Task { await sweep(leftovers) }
     }
 
     /// The sweep, awaited (tests).
     func sweepWorktreeTrash() async {
-        await sweep(worktreeTrash.leftovers())
+        await sweep(claimUnownedTrash())
     }
 
     private func sweep(_ leftovers: [URL]) async {
@@ -146,12 +156,25 @@ extension SessionManager {
                 Self.logger.error("Couldn't prune the worktrees of \(project.name, privacy: .public): \(String(describing: error), privacy: .public)")
             }
         }
-        for folder in leftovers {
+        await deleteTrashEntries(leftovers)
+    }
+
+    /// Trash entries no cleanup or sweep owns, claimed for the caller (synchronous: nobody claims them in between).
+    func claimUnownedTrash() -> [URL] {
+        let unowned = worktreeTrash.leftovers().filter { !ownedTrash.contains($0.lastPathComponent) }
+        ownedTrash.formUnion(unowned.map(\.lastPathComponent))
+        return unowned
+    }
+
+    /// Deletes claimed trash entries one by one, releasing each claim once tried; failures are logged.
+    func deleteTrashEntries(_ entries: [URL]) async {
+        for folder in entries {
             do {
                 try await worktreeTrash.delete(folder)
             } catch {
                 Self.logger.error("Couldn't delete \(folder.path, privacy: .public): \(String(describing: error), privacy: .public)")
             }
+            ownedTrash.remove(folder.lastPathComponent)
         }
     }
 }

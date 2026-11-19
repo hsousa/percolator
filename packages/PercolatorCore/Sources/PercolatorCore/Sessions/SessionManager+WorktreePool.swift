@@ -248,7 +248,7 @@ extension SessionManager {
             return false
         }
         do {
-            let trashed = try worktreeTrash.trash(folder, label: slot.name)
+            let trashed = try trashOwned(folder, label: slot.name)
             scheduleWorktreeCleanup(cleanup(of: slot, repository: repository, trashed: trashed, reason: reason), in: project.id)
         } catch {
             Self.logger.notice("Couldn't trash \(slot.path, privacy: .public), removing it in place: \(String(describing: error), privacy: .public)")
@@ -322,11 +322,13 @@ extension SessionManager {
         await pruneSlots(of: project)
     }
 
-    /// Idle pruning for every git project (startup and daily).
+    /// Idle pruning for every git project (startup and daily), then an ownerless sweep.
     public func pruneWorktreePools() async {
         for project in await store.projects where project.isGitRepository && !removingProjects.contains(project.id) {
             await pruneSlots(of: project)
         }
+        // Once per pass, not per project: the ownerless sweep is daemon-wide (#802).
+        scheduleOwnerlessSweep()
     }
 
     /// Startup, before serving: each git project's pool against `git worktree list` and the sessions. Held = a non-archived

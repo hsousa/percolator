@@ -83,4 +83,24 @@ import Testing
         #expect(!SimRegistry.worktreeIsGone("/Volumes/Unplugged/wt", isDirectory: isDirectory))
         #expect(!SimRegistry.worktreeIsGone("/Volumes/Unplugged/a/../wt", isDirectory: isDirectory))
     }
+
+    @Test func onlyAMissingPathIsNotMaybeADirectory() throws {
+        let fm = FileManager.default
+        let dir = root.url.appending(path: "wt", directoryHint: .isDirectory)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = root.url.appending(path: "file")
+        try Data().write(to: file)
+        #expect(SimRegistry.mayBeDirectory(dir.path))
+        #expect(!SimRegistry.mayBeDirectory(root.url.appending(path: "missing").path))
+        #expect(!SimRegistry.mayBeDirectory(file.path))
+        #expect(!SimRegistry.mayBeDirectory(file.path + "/below"), "ENOTDIR is gone")
+        #expect(!SimRegistry.mayBeDirectory(""))
+        // No permission to look (a TCC-protected or locked folder): unknown, never gone.
+        let locked = root.url.appending(path: "locked", directoryHint: .isDirectory)
+        try fm.createDirectory(at: locked.appending(path: "wt"), withIntermediateDirectories: true)
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        #expect(SimRegistry.mayBeDirectory(locked.path + "/wt"))
+        #expect(!SimRegistry.worktreeIsGone(locked.path + "/wt", isDirectory: SimRegistry.mayBeDirectory))
+    }
 }

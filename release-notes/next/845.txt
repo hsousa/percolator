@@ -1,0 +1,1 @@
+INTERNAL: The transcript builder can group each run of consecutive tool calls into one row with a per-kind summary ("Ran 2 commands, read 3 files"), kept up to date incrementally; off in both apps until they draw groups. (#845)

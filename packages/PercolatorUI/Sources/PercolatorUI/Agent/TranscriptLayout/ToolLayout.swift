@@ -45,6 +45,32 @@ enum ToolLayout {
         return line(tool, version: version, context: context)
     }
 
+    // MARK: Tool group
+
+    /// A run of calls (#580) as one line: tile + the group's summary (`ToolGroupText.header`). A stand-in with no
+    /// toggle until #846 draws the group's entries; no host groups calls before then.
+    static func group(_ group: ToolGroup, version: Int, context: TranscriptLayoutContext) -> RowLayout {
+        let inset = TranscriptRowInsets.compact
+        let tile = ToolLine.tileSize
+        let text = ToolGroupText.header(group)
+        let titleX = tile + Double(Spacing.m)
+        let title = TextLayout(TranscriptText.plain(text, font: TranscriptFonts.system(size: TranscriptType.size(.callout, bodySize: context.bodySize))),
+                               x: 0, width: max(context.width - titleX, 1), lineSpacing: 0, maxLines: 1, truncation: .middle)
+        let height = max(tile, title.height)
+        let decorations: [PieceLayout.Decoration] = [
+            .fill(CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile), radius: tileRadius, .quaternary),
+            .symbol(SymbolSlot(name: "square.stack", rect: CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile),
+                               tint: .primary, pointSize: TranscriptType.size(.caption, bodySize: context.bodySize))),
+        ]
+        let piece = PieceLayout(texts: [.init(layout: title, origin: CGPoint(x: titleX, y: (height - title.height) / 2), role: .body)],
+                                quoteBar: nil, height: height, decorations: decorations)
+        var build = Build(top: inset)
+        build.add(piece, at: CGPoint(x: 0, y: inset))
+        build.regions.append(AccessibleRegion(id: "tool-group-\(group.tools.first?.id ?? "")", rect: CGRect(x: 0, y: inset, width: context.width, height: height),
+                                              text: text))
+        return build.row(id: group.id, version: version, context: context, height: height + 2 * inset)
+    }
+
     // MARK: Tool line
 
     private static func line(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext) -> RowLayout {

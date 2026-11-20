@@ -3,7 +3,8 @@ import PercolatorClient
 import PercolatorProtocol
 
 /// `TranscriptBuilder.rows` kept up to date from `AgentSession.conversationChanges(since:)` (#628): a streamed chunk
-/// rebuilds only the top-level item it lands in (with what is nested under it), not the whole transcript, and the
+/// rebuilds only the top-level item it lands in (with what is nested under it, and the run of tool calls it is in when
+/// grouping), not the whole transcript, and the
 /// rows it hands out say what changed (`TranscriptRows.changes`) so the table compares only those. One per transcript
 /// host (`@State`), never shared: each output's generation follows the one before it.
 ///
@@ -25,6 +26,8 @@ public final class IncrementalTranscript {
     let markingForkPoints: Bool
     /// The live activity row ends a working turn's rows (#579); the agent surface passes true.
     let showingActivity: Bool
+    /// Runs of tool calls become `.toolGroup` rows (#580); a run crossing top-level items makes them one entry.
+    let groupingToolCalls: Bool
     private(set) var counters = Counters()
 
     private(set) var revision = -1
@@ -57,19 +60,43 @@ public final class IncrementalTranscript {
     /// Top-level items registering made dirty besides the registered one: a call that took waiting denials, and those
     /// notices (they lose their rows). Cleared by every `rebuild` and `dirtyTops`.
     private var registerDirty = Set<Int>()
-    /// Top-level item offsets, ascending, and where each one's rows start in `output` and how many there are.
+    /// Top-level item offsets, ascending.
     private var topOffsets: [Int] = []
+    /// Entries = the units rebuilt, in order: consecutive top-level items (`topOffsets` indices from `entryFirst` to the
+    /// next entry's), where each one's rows start in `output`, how many there are, and the ends of its rows before
+    /// grouping. One item each, except where a run of tool calls crosses items (#580): invariant, no entry ends with a
+    /// call (`TranscriptBuilder.joinsRun`) while the next starts with one or has no rows. Rebuilt entries are
+    /// repartitioned by one rule (`entries(of:from:)`, `rebuildWindows`): they merge and split, so an entry is one run
+    /// at most, never a whole turn.
+    private var entryFirst: [Int] = []
     private var entryStart: [Int] = []
     private var entryCount: [Int] = []
+    private var entryEdge: [Edge] = []
     /// Positions in `output` of prompt rows, of finished replies (a `.text` with `sentAt`: fork candidates), and of
     /// the rows marked forkable; ascending.
     private var prompts: [Int] = []
     private var replies: [Int] = []
     private var marked: [Int] = []
 
-    public init(markingForkPoints: Bool = true, showingActivity: Bool = false) {
+    /// An entry's rows before grouping: whether the first and last join a run, and whether there are none.
+    private struct Edge {
+        var starts = false
+        var ends = false
+        var empty = true
+
+        init() {}
+
+        init(_ rows: [TranscriptRow]) {
+            starts = rows.first.map(TranscriptBuilder.joinsRun) ?? false
+            ends = rows.last.map(TranscriptBuilder.joinsRun) ?? false
+            empty = rows.isEmpty
+        }
+    }
+
+    public init(markingForkPoints: Bool = true, showingActivity: Bool = false, groupingToolCalls: Bool = false) {
         self.markingForkPoints = markingForkPoints
         self.showingActivity = showingActivity
+        self.groupingToolCalls = groupingToolCalls
     }
 
     /// The session's transcript rows, updated from what changed since the last call. Another session than last time
@@ -129,13 +156,16 @@ public final class IncrementalTranscript {
             streamingOffset = TranscriptBuilder.streamingOffset(in: conversation, activity: activity)
             limitTurn = TranscriptBuilder.limitTurn(top: topOffsets.reversed(), items: conversation.items, activity: activity, now: now)
             let context = context(for: conversation)
+            entryFirst = []
             entryStart = []
             entryCount = []
-            for top in topOffsets {
-                let built = build(top, context)
+            entryEdge = []
+            for entry in entries(of: topOffsets.indices.map { build(topOffsets[$0], context) }, from: 0) {
+                entryFirst.append(entry.first)
                 entryStart.append(rows.count)
-                entryCount.append(built.count)
-                rows.append(contentsOf: built)
+                entryCount.append(entry.rows.count)
+                entryEdge.append(entry.edge)
+                rows.append(contentsOf: entry.rows)
             }
             indexKinds(of: rows, from: 0)
             marked = []
@@ -146,7 +176,8 @@ public final class IncrementalTranscript {
         } else {
             isFallback = true
             let all = TranscriptBuilder.rows(
-                from: conversation, activity: activity, now: now, markingForkPoints: markingForkPoints, showingActivity: showingActivity
+                from: conversation, activity: activity, now: now, markingForkPoints: markingForkPoints, showingActivity: showingActivity,
+                groupingToolCalls: groupingToolCalls
             )
             counters.rowsBuilt += all.count
             rows.append(contentsOf: all)
@@ -160,9 +191,18 @@ public final class IncrementalTranscript {
 
     /// Rebuilds what `changes` touched; false when it can't be placed (then the caller rebuilds everything).
     private func update(_ conversation: Conversation, changes: ConversationChanges, activity: AgentActivity, now: Date) -> Bool {
-        let oldEntries = topOffsets.count
+        let oldTops = topOffsets.count
         guard let dirty = dirtyTops(conversation, changes: changes, activity: activity, now: now) else { return false }
         let baseCount = output.count - tailCount
+        // Each new top-level item starts an entry (rebuilt with its neighbours below when it continues a run); entries
+        // before them keep their places.
+        let firstNew = entryFirst.count
+        for index in oldTops ..< topOffsets.count {
+            entryFirst.append(index)
+            entryStart.append(baseCount)
+            entryCount.append(0)
+            entryEdge.append(Edge())
+        }
         let activityChanged = activity.isTurnActive != isTurnActive
         isTurnActive = activity.isTurnActive
         if dirty.isEmpty, !activityChanged,
@@ -175,32 +215,57 @@ public final class IncrementalTranscript {
         var rows = output
         rows.truncate(to: baseCount)
         let context = context(for: conversation)
+        // Rows rebuilt for entries laid out again, by their first item's `topOffsets` index (indices move as windows
+        // change their entry counts; a first item doesn't).
         var built: [Int: [TranscriptRow]] = [:]
-        for entry in dirty.compactMap({ entryIndex(ofTop: $0) }) { built[entry] = build(topOffsets[entry], context) }
-        // The first entry whose rows can't stay in place (new, or a different count): it and everything after it are
-        // laid out again; before it, rows are replaced one for one.
-        // (Entries only grow: `oldEntries` is the first new one, or the end.) A row whose id changed (a block's kind
-        // changed in place) can't be replaced one for one either: the table would keep the old id's index.
-        var structural = oldEntries
-        for (entry, entryRows) in built where entry < structural {
-            let start = entryStart[entry]
-            if entryRows.count != entryCount[entry] || entryRows.indices.contains(where: { entryRows[$0].id != rows[start + $0].id }) {
-                structural = entry
+        var inPlace: [(entry: Int, first: Int, rows: [TranscriptRow])] = []
+        // The first entry whose rows can't stay in place (new, repartitioned, a different count): it and everything
+        // after it are laid out again; before it, rows are replaced one for one. A row whose id changed (a block's kind
+        // changed in place, a call joining a group) can't be replaced one for one either: the table would keep the old
+        // id's index. (`firstNew` is the first new entry, or the end.)
+        var relayout = Int.max
+        var relayoutStart = baseCount
+        // Highest first: a window's entries only move the ones after it.
+        for window in rebuildWindows(Set(dirty.compactMap { entryIndex(ofTop: $0) }), context).reversed() {
+            let old = window.range
+            if old.count == 1, window.entries.count == 1, old.lowerBound < firstNew {
+                let entry = old.lowerBound
+                let newRows = window.entries[0].rows
+                let start = entryStart[entry]
+                if newRows.count == entryCount[entry], newRows.indices.allSatisfy({ newRows[$0].id == rows[start + $0].id }) {
+                    entryEdge[entry] = window.entries[0].edge
+                    inPlace.append((entry, entryFirst[entry], newRows))
+                    continue
+                }
             }
+            relayout = old.lowerBound
+            relayoutStart = entryStart[old.lowerBound]
+            entryFirst.replaceSubrange(old, with: window.entries.map(\.first))
+            entryStart.replaceSubrange(old, with: repeatElement(baseCount, count: window.entries.count))
+            entryCount.replaceSubrange(old, with: repeatElement(0, count: window.entries.count))
+            entryEdge.replaceSubrange(old, with: window.entries.map(\.edge))
+            for entry in window.entries { built[entry.first] = entry.rows }
         }
+        // Entries below `relayout` kept their indices: `firstNew` too when it is lower.
+        let structural = min(relayout, firstNew)
         var changed = IndexSet()
-        for (entry, entryRows) in built where entry < structural {
+        for (entry, first, entryRows) in inPlace {
+            guard entry < structural else {
+                // Laid out again (and maybe moved): from `built`, by its first item.
+                built[first] = entryRows
+                continue
+            }
             for (index, row) in entryRows.enumerated() {
                 rows[entryStart[entry] + index] = row
                 changed.insert(entryStart[entry] + index)
             }
             reindexKinds(of: rows, in: entryStart[entry] ..< entryStart[entry] + entryRows.count)
         }
-        let stablePrefix = structural < oldEntries ? entryStart[structural] : baseCount
-        if structural < topOffsets.count { layOut(from: structural, at: stablePrefix, in: &rows, built: built) }
+        let stablePrefix = structural == relayout ? relayoutStart : baseCount
+        if structural < entryFirst.count { layOut(from: structural, at: stablePrefix, in: &rows, built: built) }
         if markingForkPoints {
             for position in changed { remarkSegment(containing: position, in: &rows, changed: &changed) }
-            if structural < topOffsets.count { remarkSegments(in: &rows, from: max(0, stablePrefix - 1), changed: &changed) }
+            if structural < entryFirst.count { remarkSegments(in: &rows, from: max(0, stablePrefix - 1), changed: &changed) }
             if let last = rows.indices.last { remarkSegment(containing: last, in: &rows, changed: &changed) }
         }
         let tail = TranscriptBuilder.tail(of: conversation, activity: activity, after: rows, showingActivity: showingActivity)
@@ -249,12 +314,12 @@ public final class IncrementalTranscript {
     }
 
     /// Lays out the entries from `structural` on again from `start` (their counts changed, or they are new): rebuilt
-    /// ones from `built`, the others carried over.
+    /// ones from `built` (by first item), the others carried over.
     private func layOut(from structural: Int, at start: Int, in rows: inout TranscriptRows, built: [Int: [TranscriptRow]]) {
         var laidOut: [TranscriptRow] = []
         var counts: [Int] = []
-        for entry in structural ..< topOffsets.count {
-            let entryRows = built[entry] ?? Array(rows[entryStart[entry] ..< entryStart[entry] + entryCount[entry]])
+        for entry in structural ..< entryFirst.count {
+            let entryRows = built[entryFirst[entry]] ?? Array(rows[entryStart[entry] ..< entryStart[entry] + entryCount[entry]])
             counts.append(entryRows.count)
             laidOut.append(contentsOf: entryRows)
         }
@@ -327,8 +392,92 @@ public final class IncrementalTranscript {
         TranscriptBuilder.Context(
             items: conversation.items, results: conversation.toolResults, activity: conversation.toolActivity,
             children: children, streamingOffset: streamingOffset, base: conversation.baseIndex, limitTurn: limitTurn,
-            denials: denials
+            denials: denials, groupsToolCalls: groupingToolCalls
         )
+    }
+
+    /// An entry as (re)built: its first item (`topOffsets` index), rows, edge.
+    private struct Built {
+        let first: Int
+        let rows: [TranscriptRow]
+        let edge: Edge
+    }
+
+    /// Entries (see `entryFirst`) rebuilt together: `range` of the old ones, `entries` replacing them.
+    private struct Window {
+        var range: ClosedRange<Int>
+        var entries: [Built]
+    }
+
+    /// A run of calls crosses from an entry with `left` edge into the one after it with `right`.
+    private static func joins(_ left: Edge, _ right: Edge) -> Bool { left.ends && (right.starts || right.empty) }
+
+    /// Consecutive items' rows (`flats`, the first being item `first`) as entries: an item joins the entry before it when
+    /// a run of calls crosses into it (`joins`); grouped. The one rule for full builds and windows.
+    private func entries(of flats: [[TranscriptRow]], from first: Int) -> [Built] {
+        var built: [Built] = []
+        var flat: [TranscriptRow] = []
+        var start = 0
+        func close() {
+            built.append(Built(first: first + start, rows: groupingToolCalls ? TranscriptBuilder.grouping(flat) : flat, edge: Edge(flat)))
+        }
+        for (index, rows) in flats.enumerated() {
+            if index > 0, !(groupingToolCalls && Self.joins(Edge(flat), Edge(rows))) {
+                close()
+                flat = []
+                start = index
+            }
+            flat.append(contentsOf: rows)
+        }
+        if !flats.isEmpty { close() }
+        return built
+    }
+
+    /// The `dirty` entries rebuilt in windows: adjacent ones together, each window widened to a neighbour a run of calls
+    /// now crosses into or out of (so no window boundary breaks the `entryFirst` invariant), its items repartitioned
+    /// (entries split as well as merge). An item is built once per update.
+    private func rebuildWindows(_ dirty: Set<Int>, _ context: TranscriptBuilder.Context) -> [Window] {
+        var cache: [Int: [TranscriptRow]] = [:]
+        func flat(_ index: Int) -> [TranscriptRow] {
+            if let rows = cache[index] { return rows }
+            let rows = build(topOffsets[index], context)
+            cache[index] = rows
+            return rows
+        }
+        var spans: [ClosedRange<Int>] = []
+        for entry in dirty.sorted() {
+            if let last = spans.last, last.upperBound + 1 == entry {
+                spans[spans.count - 1] = last.lowerBound ... entry
+            } else {
+                spans.append(entry ... entry)
+            }
+        }
+        var windows: [Window] = []
+        var next = 0
+        while next < spans.count {
+            var range = spans[next]
+            next += 1
+            while true {
+                let end = range.upperBound + 1 < entryFirst.count ? entryFirst[range.upperBound + 1] : topOffsets.count
+                let items = entryFirst[range.lowerBound] ..< end
+                let entries = entries(of: items.map(flat), from: items.lowerBound)
+                // A neighbour that is dirty too has a stale edge: take it in.
+                if next < spans.count, spans[next].lowerBound == range.upperBound + 1 {
+                    range = range.lowerBound ... spans[next].upperBound
+                    next += 1
+                } else if groupingToolCalls, range.lowerBound > 0, let first = entries.first,
+                          Self.joins(entryEdge[range.lowerBound - 1], first.edge) {
+                    range = range.lowerBound - 1 ... range.upperBound
+                } else if groupingToolCalls, range.upperBound + 1 < entryFirst.count, let last = entries.last,
+                          Self.joins(last.edge, entryEdge[range.upperBound + 1]) {
+                    range = range.lowerBound ... range.upperBound + 1
+                } else {
+                    windows.append(Window(range: range, entries: entries))
+                    break
+                }
+            }
+        }
+        return windows
     }
 
     private func build(_ top: Int, _ context: TranscriptBuilder.Context) -> [TranscriptRow] {
@@ -338,9 +487,11 @@ public final class IncrementalTranscript {
         return rows
     }
 
+    /// The entry holding top-level item `offset`.
     private func entryIndex(ofTop offset: Int) -> Int? {
         let index = Self.lowerBound(of: offset, in: topOffsets)
-        return index < topOffsets.count && topOffsets[index] == offset ? index : nil
+        guard index < topOffsets.count, topOffsets[index] == offset else { return nil }
+        return Self.lowerBound(of: index + 1, in: entryFirst) - 1
     }
 
     // MARK: Fork points

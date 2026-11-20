@@ -70,9 +70,8 @@ enum TurnActivityRules {
             }
         }
         let turn = rows[(boundary.map { rows.index(after: $0) } ?? rows.startIndex)...]
-        let running = turn.compactMap { row -> ToolRow? in
-            if case .tool(let tool) = row, tool.isRunning { tool } else { nil }
-        }
+        // A group's members (#580) run like the calls they are.
+        let running = turn.flatMap(\.toolRows).filter(\.isRunning)
         if running.contains(where: { $0.activity?.checkingPermission == true }) { return .checkingPermission }
         if let first = running.first {
             if running.allSatisfy({ ToolSummary.isSubagent($0.name) }) { return .subagents(running.count) }

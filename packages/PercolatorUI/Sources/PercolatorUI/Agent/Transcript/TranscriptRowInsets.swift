@@ -12,6 +12,7 @@ enum TranscriptRowInsets {
         guard case .row(let row) = item else { return standard }
         switch row {
         case .tool(let tool): return AnsweredQuestions.entries(for: tool) == nil ? compact : standard
+        case .toolGroup: return compact
         case .thinking: return compact
         default: return standard
         }

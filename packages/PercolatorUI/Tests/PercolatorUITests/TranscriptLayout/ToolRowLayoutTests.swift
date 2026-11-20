@@ -362,4 +362,17 @@ import UniformTypeIdentifiers
         state.prune(keeping: ["u"])
         #expect(state.isExpanded("u#output", default: false))
     }
+
+    /// #845's stand-in until #846 draws groups: one header line reading the group's summary, no toggle.
+    @Test func aToolGroupIsOneSummaryLine() {
+        let group = ToolGroup(tools: [Self.tool(id: "a", result: Self.result("x", id: "a")), Self.tool(id: "b", result: Self.result("y", id: "b"))])
+        let row = TranscriptLayoutBuilder.layout(.toolGroup(group), version: 1, context: Self.context,
+                                                 pieces: TranscriptPieceCache(), markdown: MarkdownBlockCache(countLimit: 50))
+        #expect(row.id == "group-a")
+        #expect(Self.texts(row) == ["Ran 2 commands"])
+        #expect(row.folds.isEmpty && row.toggle == nil)
+        #expect(row.regions.map(\.id) == ["tool-group-a"])
+        #expect(row.regions.first?.text == "Ran 2 commands")
+        #expect(row.height == 2 * TranscriptRowInsets.compact + ToolLine.tileSize)
+    }
 }

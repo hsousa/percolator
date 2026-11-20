@@ -14,6 +14,13 @@ import Testing
         #expect(SubagentSummary.text(for: Self.tool(children: [Self.inner], result: false)) == "code-reviewer · 1 tool · running")
     }
 
+    /// #580: a group's calls count one each.
+    @Test func countsTheCallsInsideAGroup() {
+        let calls = (0 ..< 3).map { ToolRow(id: "g\($0)", name: "Read", input: .null, result: nil, children: []) }
+        let children = [TranscriptRow.toolGroup(ToolGroup(tools: calls)), Self.inner]
+        #expect(SubagentSummary.text(for: Self.tool(children: children, result: true)) == "code-reviewer · 4 tools · done")
+    }
+
     @Test func anUnnamedSubagentShowsOnlyItsCounts() {
         // The row's label already reads "Subagent"; the summary must not repeat it.
         let tool = ToolRow(id: "t", name: "Task", input: .object([:]), result: nil, children: [])

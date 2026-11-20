@@ -180,7 +180,7 @@ public struct ToolSummary: Equatable, Sendable {
 
     /// The percolator MCP server's browser tools (#258, #318): Claude names them `mcp__percolator__<tool>`, Codex reports
     /// an `mcpToolCall` item with `server`/`tool`. Anything else (other servers, unknown tool names) is not one.
-    private static let browserTools: Set<String> = [
+    static let browserTools: Set<String> = [
         "browser_open", "browser_list", "browser_snapshot", "browser_click", "browser_type", "browser_press_key",
         "browser_scroll", "browser_wait_for", "browser_navigate", "browser_back", "browser_forward", "browser_screenshot",
     ]
@@ -206,7 +206,7 @@ public struct ToolSummary: Equatable, Sendable {
     }
 
     /// The tool name of a percolator MCP server call, either provider's shape; nil for any other tool.
-    private static func percolatorTool(_ tool: ToolRow) -> String? {
+    static func percolatorTool(_ tool: ToolRow) -> String? {
         if tool.name == "mcpToolCall" {
             guard tool.input["server"]?.stringValue == "percolator" else { return nil }
             return tool.input["tool"]?.stringValue

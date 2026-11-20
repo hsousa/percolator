@@ -135,6 +135,11 @@ struct TranscriptRowView: View {
             } else {
                 ToolLine(tool: tool)
             }
+        case .toolGroup(let group):
+            // Its calls one per line until #847's sheet; no host groups calls before then.
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(group.tools) { ToolLine(tool: $0) }
+            }
         case .turn(_, let result, let limit): TurnFooter(result: result, limit: limit)
         case .exit(_, let exit): ExitRow(exit: exit, retry: retry)
         case .agentExit(let exit): ExitRow(exit: exit, retry: retry)

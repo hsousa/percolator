@@ -9,6 +9,8 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
     case text(id: String, text: String, isStreaming: Bool, sentAt: Date? = nil, forkable: Bool = false)
     case thinking(id: String, text: String, isStreaming: Bool)
     case tool(ToolRow)
+    /// 2+ consecutive tool calls (#580, `TranscriptBuilder.grouping`), only when the host groups them.
+    case toolGroup(ToolGroup)
     /// A turn's end; `limit` is set on the last turn while the agent waits on the usage limit it hit.
     case turn(id: String, TurnResult, limit: AgentLimit?)
     case exit(id: String, ProcessExit)
@@ -32,10 +34,39 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
         case .text(let id, _, _, _, _), .thinking(let id, _, _), .turn(let id, _, _), .exit(let id, _), .notice(let id, _),
              .agentNotice(let id, _): id
         case .tool(let tool): tool.id
+        case .toolGroup(let group): group.id
         case .agentExit: "agent-exit"
         case .queued(let prompt, _): "queued-\(prompt.id)"
         }
     }
+}
+
+extension TranscriptRow {
+    /// The tool calls this row draws: a call's own, a group's members; none for other rows. Nested rows not included.
+    var toolRows: [ToolRow] {
+        switch self {
+        case .tool(let tool): [tool]
+        case .toolGroup(let group): group.tools
+        default: []
+        }
+    }
+}
+
+/// A run of tool calls shown as one row (#580): no visible row between them, none a subagent or an answered question.
+public struct ToolGroup: Equatable, Identifiable, Sendable {
+    /// In call order; at least two when built.
+    public let tools: [ToolRow]
+    /// Named after the run's first call: stable while the run grows (an older page extending it renames it).
+    public let id: String
+
+    public init(tools: [ToolRow]) {
+        self.tools = tools
+        id = "group-" + (tools.first?.id ?? "")
+    }
+    /// Members that ended badly (an error result or a denial).
+    public var failedCount: Int { tools.count(where: \.isFailed) }
+    /// The newest member still running, the one a live group shows; nil once all have ended.
+    public var runningTool: ToolRow? { tools.last(where: \.isRunning) }
 }
 
 /// A tool call with its result and, for a subagent (`Task`), the nested transcript it produced.

@@ -86,13 +86,14 @@ public final class TranscriptRowState {
         entered.removeAll()
     }
 
-    /// The ids of `rows` and of the rows nested in their subagents.
+    /// The ids of `rows`, of a group's members (#580, their own expansion keys) and of the rows nested in their subagents.
     public static func ids(in rows: some Sequence<TranscriptRow>) -> Set<String> {
         var result: Set<String> = []
         func visit(_ rows: some Sequence<TranscriptRow>) {
             for row in rows {
                 result.insert(row.id)
-                if case .tool(let tool) = row { visit(tool.children) }
+                if case .toolGroup(let group) = row { result.formUnion(group.tools.map(\.id)) }
+                for tool in row.toolRows { visit(tool.children) }
             }
         }
         visit(rows)

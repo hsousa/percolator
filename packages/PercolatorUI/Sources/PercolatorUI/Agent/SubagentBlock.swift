@@ -5,7 +5,7 @@ enum SubagentSummary {
     static func text(for tool: ToolRow) -> String {
         // The row already says "Subagent", so an unnamed one shows only its counts.
         let name = tool.input["subagent_type"]?.stringValue ?? tool.input["description"]?.stringValue
-        let count = tool.children.filter { if case .tool = $0 { true } else { false } }.count
+        let count = tool.children.reduce(0) { $0 + $1.toolRows.count }
         let tools = count == 1 ? String(localized: "1 tool", bundle: #bundle) : String(localized: "\(count) tools", bundle: #bundle)
         let state = if tool.denial != nil {
             String(localized: "not run", bundle: #bundle)

@@ -1,0 +1,140 @@
+import Foundation
+import PercolatorProtocol
+
+/// What a tool group (#580) reads as: its header, one phrase per kind of call in the order each kind first ran
+/// ("Ran 2 commands, read 3 files"), and each call's entry line, a verb and its subject. Pure, so it is tested.
+public enum ToolGroupText {
+    /// The kinds the header counts; calls of one kind share a phrase.
+    enum Kind: Equatable, Sendable {
+        case command, read, edit, search, fetch, skill, image, todos, browser, other
+    }
+
+    /// One entry line: `verb` drawn secondary (nil when the subject is a sentence of its own), `subject` primary.
+    public struct Entry: Equatable, Sendable {
+        public let verb: String?
+        public let subject: String
+
+        public init(verb: String?, subject: String) {
+            self.verb = verb
+            self.subject = subject
+        }
+    }
+
+    /// Kinds past this many are counted as "+N more" calls.
+    static let shownKinds = 3
+
+    static func kind(of tool: ToolRow) -> Kind {
+        if let name = ToolSummary.percolatorTool(tool), ToolSummary.browserTools.contains(name) { return .browser }
+        switch tool.name {
+        case "Bash", "commandExecution": return .command
+        case "Read": return .read
+        case "Edit", "MultiEdit", "Write", "fileChange": return .edit
+        case "Grep", "Glob", "WebSearch", "webSearch": return .search
+        case "WebFetch": return .fetch
+        case "Skill": return .skill
+        case "imageView": return .image
+        case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet": return .todos
+        default: return .other
+        }
+    }
+
+    /// The header: a phrase per kind in first-seen order, past the first `shownKinds` ", +N more" (the calls left), the
+    /// first phrase capitalized. A kind with a call still running says so ("Running 2 commands, read a file").
+    public static func header(_ group: ToolGroup) -> String {
+        var kinds: [(kind: Kind, count: Int, running: Bool)] = []
+        for tool in group.tools {
+            let kind = kind(of: tool)
+            if let index = kinds.firstIndex(where: { $0.kind == kind }) {
+                kinds[index].count += 1
+                kinds[index].running = kinds[index].running || tool.isRunning
+            } else {
+                kinds.append((kind, 1, tool.isRunning))
+            }
+        }
+        var phrases = kinds.prefix(shownKinds).map { phrase($0.kind, count: $0.count, running: $0.running) }
+        let rest = kinds.dropFirst(shownKinds).reduce(0) { $0 + $1.count }
+        if rest > 0 { phrases.append(String(localized: "+\(rest) more", bundle: #bundle)) }
+        let text = phrases.joined(separator: ", ")
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// A call's line: its `description` when it has one (first line), else its one-line title without the title's own
+    /// verb; the verb from its kind.
+    public static func entry(_ tool: ToolRow) -> Entry {
+        let summary = ToolSummary(tool)
+        let described = tool.input["description"]?.stringValue?
+            .split(separator: "\n", omittingEmptySubsequences: true).first
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+        let titleSubject: String
+        if let lead = summary.lead, summary.title.hasPrefix(lead + " ") {
+            titleSubject = String(summary.title.dropFirst(lead.count + 1))
+        } else {
+            titleSubject = summary.title
+        }
+        let verb: String? = switch kind(of: tool) {
+        case .command: String(localized: "Ran", bundle: #bundle)
+        case .read: String(localized: "Read", bundle: #bundle)
+        case .edit: editVerb(summary.lead)
+        case .search: String(localized: "Searched", bundle: #bundle)
+        case .fetch: String(localized: "Fetched", bundle: #bundle)
+        case .skill: String(localized: "Ran skill", bundle: #bundle)
+        case .image: String(localized: "Viewed", bundle: #bundle)
+        case .todos, .browser, .other: nil
+        }
+        let subject = kind(of: tool) == .skill ? tool.input["skill"]?.stringValue ?? titleSubject : titleSubject
+        return Entry(verb: verb, subject: described ?? subject)
+    }
+
+    private static func editVerb(_ lead: String?) -> String {
+        switch lead {
+        case "Write": String(localized: "Wrote", bundle: #bundle)
+        case "Delete": String(localized: "Deleted", bundle: #bundle)
+        default: String(localized: "Edited", bundle: #bundle)
+        }
+    }
+
+    /// One kind's phrase, lowercase (the header capitalizes its first).
+    static func phrase(_ kind: Kind, count: Int, running: Bool) -> String {
+        let one = count == 1
+        switch (kind, running) {
+        case (.command, false):
+            return one ? String(localized: "ran a command", bundle: #bundle) : String(localized: "ran \(count) commands", bundle: #bundle)
+        case (.command, true):
+            return one ? String(localized: "running a command", bundle: #bundle) : String(localized: "running \(count) commands", bundle: #bundle)
+        case (.read, false):
+            return one ? String(localized: "read a file", bundle: #bundle) : String(localized: "read \(count) files", bundle: #bundle)
+        case (.read, true):
+            return one ? String(localized: "reading a file", bundle: #bundle) : String(localized: "reading \(count) files", bundle: #bundle)
+        case (.edit, false):
+            return one ? String(localized: "edited a file", bundle: #bundle) : String(localized: "edited \(count) files", bundle: #bundle)
+        case (.edit, true):
+            return one ? String(localized: "editing a file", bundle: #bundle) : String(localized: "editing \(count) files", bundle: #bundle)
+        case (.search, false):
+            return one ? String(localized: "ran a search", bundle: #bundle) : String(localized: "ran \(count) searches", bundle: #bundle)
+        case (.search, true):
+            return one ? String(localized: "running a search", bundle: #bundle) : String(localized: "running \(count) searches", bundle: #bundle)
+        case (.fetch, false):
+            return one ? String(localized: "fetched a page", bundle: #bundle) : String(localized: "fetched \(count) pages", bundle: #bundle)
+        case (.fetch, true):
+            return one ? String(localized: "fetching a page", bundle: #bundle) : String(localized: "fetching \(count) pages", bundle: #bundle)
+        case (.skill, false):
+            return one ? String(localized: "ran a skill", bundle: #bundle) : String(localized: "ran \(count) skills", bundle: #bundle)
+        case (.skill, true):
+            return one ? String(localized: "running a skill", bundle: #bundle) : String(localized: "running \(count) skills", bundle: #bundle)
+        case (.image, false):
+            return one ? String(localized: "viewed an image", bundle: #bundle) : String(localized: "viewed \(count) images", bundle: #bundle)
+        case (.image, true):
+            return one ? String(localized: "viewing an image", bundle: #bundle) : String(localized: "viewing \(count) images", bundle: #bundle)
+        // Todo and browser calls are steps of one thing: no count.
+        case (.todos, false): return String(localized: "updated todos", bundle: #bundle)
+        case (.todos, true): return String(localized: "updating todos", bundle: #bundle)
+        case (.browser, false): return String(localized: "used the browser", bundle: #bundle)
+        case (.browser, true): return String(localized: "using the browser", bundle: #bundle)
+        case (.other, false):
+            return one ? String(localized: "used a tool", bundle: #bundle) : String(localized: "used \(count) tools", bundle: #bundle)
+        case (.other, true):
+            return one ? String(localized: "using a tool", bundle: #bundle) : String(localized: "using \(count) tools", bundle: #bundle)
+        }
+    }
+}

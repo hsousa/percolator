@@ -13,9 +13,11 @@ public enum TranscriptBuilder {
     /// passes true.
     /// `showingActivity` ends a working turn's rows with the live `.activity` row (#579), before the queued prompts;
     /// the agent surface passes true.
+    /// `groupingToolCalls` turns each run of 2+ tool calls into one `.toolGroup` row (#580, `grouping(_:)`), at every
+    /// level; off until the hosts draw groups (#846, #847).
     public static func rows(
         from conversation: Conversation, activity: AgentActivity = AgentActivity(), now: Date = .now,
-        markingForkPoints: Bool = false, showingActivity: Bool = false
+        markingForkPoints: Bool = false, showingActivity: Bool = false, groupingToolCalls: Bool = false
     ) -> [TranscriptRow] {
         let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptRows, id: Perf.transcript.makeSignpostID())
         defer { Perf.transcript.endInterval(Perf.Name.transcriptRows, signpost) }
@@ -37,10 +39,12 @@ public enum TranscriptBuilder {
         let context = Context(
             items: items, results: conversation.toolResults, activity: conversation.toolActivity, children: children,
             streamingOffset: streamingOffset(in: conversation, activity: activity), base: conversation.baseIndex,
-            limitTurn: limitTurn(top: top.reversed(), items: items, activity: activity, now: now), denials: denials
+            limitTurn: limitTurn(top: top.reversed(), items: items, activity: activity, now: now), denials: denials,
+            groupsToolCalls: groupingToolCalls
         )
         var visited = Set<String>()
         var rows = build(top, context, visited: &visited)
+        if groupingToolCalls { rows = grouping(rows) }
         if markingForkPoints { rows = Self.markingForkPoints(rows, isTurnActive: activity.isTurnActive) }
         rows.append(contentsOf: tail(of: conversation, activity: activity, after: rows, showingActivity: showingActivity))
         return rows
@@ -110,17 +114,50 @@ public enum TranscriptBuilder {
     }
 
     /// The rows nested under a subagent's tool call (its own transcript); empty when the call isn't in the conversation.
-    public static func subagentRows(from conversation: Conversation, toolUseID: String) -> [TranscriptRow] {
-        children(of: toolUseID, in: rows(from: conversation)) ?? []
+    public static func subagentRows(from conversation: Conversation, toolUseID: String, groupingToolCalls: Bool = false) -> [TranscriptRow] {
+        children(of: toolUseID, in: rows(from: conversation, groupingToolCalls: groupingToolCalls)) ?? []
     }
 
-    /// The rows nested under tool call `toolUseID`, searched through `rows` and their nested rows; nil when absent.
+    /// The rows nested under tool call `toolUseID`, searched through `rows` (groups' members too) and their nested
+    /// rows; nil when absent.
     static func children(of toolUseID: String, in rows: [TranscriptRow]) -> [TranscriptRow]? {
-        for case let .tool(tool) in rows {
-            if tool.id == toolUseID { return tool.children }
-            if let found = children(of: toolUseID, in: tool.children) { return found }
+        for row in rows {
+            for tool in row.toolRows {
+                if tool.id == toolUseID { return tool.children }
+                if let found = children(of: toolUseID, in: tool.children) { return found }
+            }
         }
         return nil
+    }
+
+    /// A row a run of tool calls can take in: a call drawn as a tool line. A subagent keeps its own block and an
+    /// answered question its card (by name, so a question's answer landing never moves it in or out of a run).
+    static func joinsRun(_ row: TranscriptRow) -> Bool {
+        guard case .tool(let tool) = row else { return false }
+        return !ToolSummary.isSubagent(tool.name) && tool.name != AnsweredQuestions.toolName
+    }
+
+    /// `rows` with each run of 2+ consecutive `joinsRun` rows made one `.toolGroup` (#580); every other row, and a lone
+    /// call, as it was. A run ends at any other row (text, a thought with text, a notice, a prompt, a turn's end, an
+    /// exit, a subagent, an answered question): rows with no row (an empty thought, #578) never split one.
+    static func grouping(_ rows: [TranscriptRow]) -> [TranscriptRow] {
+        var out: [TranscriptRow] = []
+        out.reserveCapacity(rows.count)
+        var run: [ToolRow] = []
+        func endRun() {
+            if run.count == 1 { out.append(.tool(run[0])) } else if run.count > 1 { out.append(.toolGroup(ToolGroup(tools: run))) }
+            run = []
+        }
+        for row in rows {
+            if joinsRun(row), case .tool(let tool) = row {
+                run.append(tool)
+            } else {
+                endRun()
+                out.append(row)
+            }
+        }
+        endRun()
+        return out
     }
 
     /// The tool calls `item` makes, in block order.
@@ -143,6 +180,8 @@ public enum TranscriptBuilder {
         /// The newest notice naming each tool call in the conversation (#812, `AgentNotice.toolUseID`): shown on that
         /// call's row, never as a row of its own. A notice naming no call here stays a notice row.
         let denials: [String: AgentNotice]
+        /// Group a subagent's runs of calls (`grouping`); the top level's own are grouped by the caller.
+        let groupsToolCalls: Bool
     }
 
     /// The turn result the usage limit labels: the latest turn's own error result (after the latest top-level prompt),
@@ -190,9 +229,10 @@ public enum TranscriptBuilder {
                         if isEmptyThought(text) { continue }
                         rows.append(.thinking(id: id, text: text, isStreaming: streaming))
                     case .toolUse(let use):
-                        let nested = visited.insert(use.id).inserted
+                        var nested = visited.insert(use.id).inserted
                             ? build(context.children[use.id] ?? [], context, visited: &visited)
                             : []
+                        if context.groupsToolCalls { nested = grouping(nested) }
                         let result = context.results[use.id]
                         rows.append(.tool(ToolRow(
                             id: use.id, name: use.name, input: use.input, result: result, children: nested,

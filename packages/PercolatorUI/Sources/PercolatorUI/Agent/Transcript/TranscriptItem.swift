@@ -58,13 +58,11 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
             hasher.combine(isStreaming)
         case .tool(let tool):
             hasher.combine(3)
-            hasher.combine(tool.id)
-            hasher.combine(tool.name)
-            hasher.combine(tool.input)
-            hasher.combine(tool.result)
-            hasher.combine(tool.activity)
-            hasher.combine(tool.children.count)
-            for child in tool.children { combine(child, into: &hasher) }
+            combine(tool, into: &hasher)
+        case .toolGroup(let group):
+            hasher.combine(11)
+            hasher.combine(group.tools.count)
+            for tool in group.tools { combine(tool, into: &hasher) }
         case .turn(let id, let result, let limit):
             hasher.combine(4)
             hasher.combine(id)
@@ -94,5 +92,17 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
             hasher.combine(10)
             hasher.combine(activity)
         }
+    }
+
+    /// A call's content, standalone or a group's member.
+    private static func combine(_ tool: ToolRow, into hasher: inout Hasher) {
+        hasher.combine(tool.id)
+        hasher.combine(tool.name)
+        hasher.combine(tool.input)
+        hasher.combine(tool.result)
+        hasher.combine(tool.activity)
+        hasher.combine(tool.denial)
+        hasher.combine(tool.children.count)
+        for child in tool.children { combine(child, into: &hasher) }
     }
 }

@@ -18,7 +18,7 @@ enum MarkdownPrewarm {
     static func texts(in row: TranscriptRow) -> [String] {
         switch row {
         case .text(_, let text, false, _, _): [text]
-        case .tool(let tool): tool.children.flatMap { texts(in: $0) }
+        case .tool, .toolGroup: row.toolRows.flatMap { $0.children.flatMap { texts(in: $0) } }
         default: []
         }
     }

@@ -33,9 +33,10 @@ import Testing
 
         mutating func publish() { journal.commit() }
 
-        func reference(markingForkPoints: Bool = true, showingActivity: Bool = false) -> [TranscriptRow] {
+        func reference(markingForkPoints: Bool = true, showingActivity: Bool = false, groupingToolCalls: Bool = false) -> [TranscriptRow] {
             TranscriptBuilder.rows(
-                from: conversation, activity: activity, now: now, markingForkPoints: markingForkPoints, showingActivity: showingActivity
+                from: conversation, activity: activity, now: now, markingForkPoints: markingForkPoints, showingActivity: showingActivity,
+                groupingToolCalls: groupingToolCalls
             )
         }
 
@@ -72,7 +73,10 @@ import Testing
     static func check(_ driver: Driver, _ transcript: IncrementalTranscript, previous: inout TranscriptRows?, _ comment: Comment? = nil,
                       sourceLocation: SourceLocation = #_sourceLocation) {
         let rows = driver.build(transcript)
-        let reference = driver.reference(markingForkPoints: transcript.markingForkPoints, showingActivity: transcript.showingActivity)
+        let reference = driver.reference(
+            markingForkPoints: transcript.markingForkPoints, showingActivity: transcript.showingActivity,
+            groupingToolCalls: transcript.groupingToolCalls
+        )
         #expect(Array(rows) == reference, comment, sourceLocation: sourceLocation)
         if let previous, let changes = rows.changes {
             #expect(changes.previous == previous.generation || rows.generation == previous.generation, comment, sourceLocation: sourceLocation)
@@ -237,7 +241,11 @@ import Testing
         for seed in 1 ... 40 {
             var random = SeededRandom(seed: UInt64(seed))
             var driver = Driver()
-            let transcript = IncrementalTranscript(markingForkPoints: seed.isMultiple(of: 5) == false, showingActivity: seed.isMultiple(of: 3) == false)
+            // Half the seeds group tool calls (#845): runs merge entries as calls land in any message.
+            let transcript = IncrementalTranscript(
+                markingForkPoints: seed.isMultiple(of: 5) == false, showingActivity: seed.isMultiple(of: 3) == false,
+                groupingToolCalls: seed.isMultiple(of: 2)
+            )
             var previous: TranscriptRows?
             var messages: [(id: String, parent: String?, blocks: Int)] = []
             var tools: [String] = []
@@ -262,11 +270,25 @@ import Testing
                     if let index = messages.indices.randomElement(using: &random) {
                         let id = "t\(stepIndex)"
                         let isTask = Int.random(in: 0 ..< 3, using: &random) == 0
-                        driver.apply(Self.block(messages[index].id, messages[index].blocks, Self.tool(id, isTask ? "Task" : "Bash")))
-                        messages[index].blocks += 1
+                        // Mostly the newest message (a turn's run of calls), now and then any.
+                        let target = Int.random(in: 0 ..< 3, using: &random) == 0 ? index : messages.count - 1
+                        driver.apply(Self.block(messages[target].id, messages[target].blocks, Self.tool(id, isTask ? "Task" : "Bash")))
+                        messages[target].blocks += 1
                         tools.append(id)
                         if isTask { subagents.append(id) }
                     }
+                case 93 ..< 97:
+                    // A message that is only a call (or an empty thought, #578): a run of calls across messages.
+                    let id = "m\(stepIndex)"
+                    let call = "t\(stepIndex)"
+                    driver.apply(Self.start(id, parent: parent))
+                    if Int.random(in: 0 ..< 4, using: &random) == 0 {
+                        driver.apply(Self.block(id, 0, .thinking("")))
+                    } else {
+                        driver.apply(Self.block(id, 0, Self.tool(call)))
+                        tools.append(call)
+                    }
+                    messages.append((id, parent, 1))
                 case 55 ..< 63:
                     if let id = tools.randomElement(using: &random) { driver.apply(Self.result(id, error: Bool.random(using: &random))) }
                 case 63 ..< 70:
@@ -423,6 +445,127 @@ import Testing
         #expect(short.built == 1 && long.built == 1)
         #expect(short.changed == long.changed && short.changed <= 1)
         #expect(short.stablePrefix == long.stablePrefix)
+    }
+
+    /// #845: a run of calls grows across messages, splits at text, joins through an empty thought, and an older message
+    /// gaining a trailing call joins the run after it; every step equals the full build.
+    @Test func groupedRunsMatchTheFullBuildAtEveryStep() {
+        var driver = Driver()
+        let transcript = IncrementalTranscript(showingActivity: true, groupingToolCalls: true)
+        var previous: TranscriptRows?
+        func step(_ events: AgentEvent..., activity: AgentActivity? = nil) {
+            for event in events { driver.apply(event) }
+            if let activity { driver.activity = activity }
+            driver.publish()
+            Self.check(driver, transcript, previous: &previous)
+        }
+        step(Self.user("u1"), activity: AgentActivity(isTurnActive: true))
+        step(Self.start("m1"), Self.block("m1", 0, .text("look")), Self.block("m1", 1, Self.tool("a")))
+        step(Self.start("m2"), Self.block("m2", 0, Self.tool("b", "Read")))
+        #expect(previous?.map(\.id) == ["u1", "m1#0", "group-a", TurnActivity.rowID])
+        step(Self.result("a"), Self.result("b", error: true))
+        step(Self.start("m3"), Self.block("m3", 0, .thinking("")))
+        step(Self.block("m3", 1, Self.tool("c")))
+        #expect(previous.flatMap { ToolGroupingTests.members($0[2]) } == ["a", "b", "c"])
+        // Text after the run ends it; the next call starts alone.
+        step(Self.block("m3", 2, .text("so")))
+        step(Self.start("m4"), Self.block("m4", 0, Self.tool("d")))
+        // The text's message gains a call after its text: it and m4's call are one run now.
+        step(Self.block("m3", 3, Self.tool("e")))
+        #expect(previous?.map(\.id) == ["u1", "m1#0", "group-a", "m3#2", "group-e", TurnActivity.rowID])
+        // A subagent splits the run; its own calls group inside it.
+        step(Self.start("m5"), Self.block("m5", 0, Self.tool("task", "Task")))
+        step(Self.start("s", parent: "task"), Self.block("s", 0, Self.tool("s1")), Self.block("s", 1, Self.tool("s2")))
+        #expect(transcript.subagentRows(toolUseID: "task").map(\.id) == ["group-s1"])
+        #expect(transcript.subagentRows(toolUseID: "task")
+            == TranscriptBuilder.subagentRows(from: driver.conversation, toolUseID: "task", groupingToolCalls: true))
+        step(Self.start("m6"), Self.block("m6", 0, Self.tool("f")), Self.block("m6", 1, Self.tool("g")))
+        step(Self.final("m6", [Self.tool("f"), Self.tool("g")]), Self.turn(), activity: AgentActivity())
+        step(Self.user("u2"), activity: AgentActivity(isTurnActive: true))
+        #expect(transcript.counters.fullBuilds == 1)
+    }
+
+    /// A streamed chunk after long grouped history costs what it costs ungrouped; a call joining the live run rebuilds
+    /// only that run's messages.
+    @Test func aStreamedChunkCostsTheSameWithGroupedRuns() {
+        func cost(exchanges: Int) -> (chunk: Int, call: Int, stablePrefix: Int, count: Int) {
+            var driver = Driver()
+            for exchange in 0 ..< exchanges {
+                driver.apply(Self.user("u\(exchange)"))
+                driver.apply(Self.start("m\(exchange)"))
+                driver.apply(Self.final("m\(exchange)", [.text("a"), Self.tool("t\(exchange)"), Self.tool("r\(exchange)")]))
+                driver.apply(Self.start("n\(exchange)"))
+                driver.apply(Self.final("n\(exchange)", [Self.tool("s\(exchange)"), .text("b")]))
+                driver.apply(Self.turn())
+            }
+            driver.apply(Self.user("now"))
+            driver.apply(Self.start("one"))
+            driver.apply(Self.block("one", 0, Self.tool("x")))
+            driver.apply(Self.start("two"))
+            driver.apply(Self.block("two", 0, Self.tool("y")))
+            driver.activity = AgentActivity(isTurnActive: true)
+            driver.publish()
+            let transcript = IncrementalTranscript(groupingToolCalls: true)
+            _ = driver.build(transcript)
+            var before = transcript.counters
+            driver.apply(Self.block("two", 1, .text("")))
+            driver.apply(Self.delta("two", 1, "chunk"))
+            driver.publish()
+            _ = driver.build(transcript)
+            let chunk = transcript.counters.rowsBuilt - before.rowsBuilt
+            before = transcript.counters
+            driver.apply(Self.start("three"))
+            driver.apply(Self.block("three", 0, Self.tool("z")))
+            driver.publish()
+            let rows = driver.build(transcript)
+            #expect(Array(rows) == driver.reference(groupingToolCalls: true))
+            #expect(transcript.counters.fullBuilds == before.fullBuilds)
+            return (chunk, transcript.counters.rowsBuilt - before.rowsBuilt, rows.count - (rows.changes?.stablePrefix ?? 0), rows.count)
+        }
+        let short = cost(exchanges: 40)
+        let long = cost(exchanges: 400)
+        #expect(short.count > 150 && long.count > 1_500)
+        // The chunk rebuilt the live run's entry (both calls and the text); the new call its own row plus that entry,
+        // which stopped streaming (its run ended at the text, so the call joins nothing).
+        #expect(short.chunk == long.chunk && short.chunk == 3)
+        #expect(short.call == long.call && short.call == 4)
+        #expect(short.stablePrefix == long.stablePrefix)
+    }
+
+    /// A reply that starts as an empty thought joins the run before it (it has no rows yet); once it streams text it is
+    /// split out again, so each later chunk rebuilds the reply alone, however long the run.
+    @Test func aReplyAfterALongRunIsSplitOutOfItsEntry() {
+        func cost(calls: Int) -> (first: Int, next: Int) {
+            var driver = Driver()
+            driver.activity = AgentActivity(isTurnActive: true)
+            driver.apply(Self.user("u"))
+            for call in 0 ..< calls {
+                driver.apply(Self.start("m\(call)"))
+                driver.apply(Self.block("m\(call)", 0, Self.tool("t\(call)")))
+            }
+            driver.apply(Self.start("reply"))
+            driver.apply(Self.block("reply", 0, .thinking("")))
+            driver.publish()
+            let transcript = IncrementalTranscript(groupingToolCalls: true)
+            var previous: TranscriptRows?
+            Self.check(driver, transcript, previous: &previous)
+            var before = transcript.counters.rowsBuilt
+            driver.apply(.blockDelta(BlockDelta(messageID: "reply", index: 0, kind: .thinking, text: "hmm")))
+            driver.publish()
+            Self.check(driver, transcript, previous: &previous)
+            let first = transcript.counters.rowsBuilt - before
+            before = transcript.counters.rowsBuilt
+            driver.apply(.blockDelta(BlockDelta(messageID: "reply", index: 0, kind: .thinking, text: " more")))
+            driver.publish()
+            Self.check(driver, transcript, previous: &previous)
+            #expect(transcript.counters.fullBuilds == 1)
+            return (first, transcript.counters.rowsBuilt - before)
+        }
+        let short = cost(calls: 5)
+        let long = cost(calls: 50)
+        // The first text rebuilt the run it was merged into; after the split, a chunk costs the reply's row.
+        #expect(short.first == 6 && long.first == 51)
+        #expect(short.next == 1 && long.next == 1)
     }
 }
 

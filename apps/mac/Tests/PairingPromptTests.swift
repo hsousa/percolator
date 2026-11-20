@@ -221,6 +221,25 @@ enum PairingFixtures {
         #expect(scene.sheet(pairing: false) == nil)
     }
 
+    /// #805: the Reclaim sheet waits behind a trust review, keeps the pairing prompt away and goes with its project or host.
+    @Test func theReclaimSheetQueuesBlocksThePromptAndGoesWithItsProject() {
+        let scene = SceneModel()
+        let store = DaemonStore(connector: HostScopeFixtures.NeverConnects())
+        scene.diskReclaim = DiskReclaimModel(projectID: Self.project, store: store, titles: [:], onReclaimed: {})
+        scene.trustReview = Self.review
+        #expect(scene.sheet(pairing: false) == .trustReview)
+        scene.trustReview = nil
+        #expect(scene.sheet(pairing: false) == .diskReclaim)
+        #expect(!scene.canPresentPairing(showingPairing: false))
+        // A provider-loss alert or invitation waits for it (they check only `hasOtherPresentation`).
+        #expect(scene.hasOtherPresentation)
+        let project = Project(id: Self.project, name: "p", path: "/p", isGitRepository: true)
+        scene.projectsChanged([project], sessions: [])
+        #expect(scene.diskReclaim != nil)
+        scene.projectsChanged([], sessions: [])
+        #expect(scene.diskReclaim == nil && scene.sheet(pairing: false) == nil)
+    }
+
     @Test func aWindowShowingAnotherSheetCantPresentThePrompt() {
         let scene = SceneModel()
         #expect(scene.canPresentPairing(showingPairing: false))

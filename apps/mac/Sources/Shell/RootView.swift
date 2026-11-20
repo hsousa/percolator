@@ -42,6 +42,8 @@ struct RootView: View {
                 )
             case .addHost:
                 AddHostSheet(scene: scene)
+            case .diskReclaim(let model):
+                DiskReclaimSheet(model: model) { scene.diskReclaim = nil }
             case .browserApproval(let model):
                 BrowserApprovalSheet(model: model)
             case .personApproval(let model):
@@ -202,6 +204,7 @@ struct RootView: View {
                 switch scene.sheet(pairing: pairing != nil) {
                 case .pairing: return pairing.map(WindowSheetItem.pairing)
                 case .trustReview: return scene.trustReview.map(WindowSheetItem.trustReview)
+                case .diskReclaim: return scene.diskReclaim.map(WindowSheetItem.diskReclaim)
                 case .addHost: return .addHost
                 // Last: never over another sheet (they wait behind them, kept by `SceneSideEffects`); a person approval
                 // and a site approval are never both chosen (a presented one keeps the other waiting; a tie goes to
@@ -213,6 +216,7 @@ struct RootView: View {
                 guard item == nil else { return }
                 switch scene.sheet(pairing: app.pairingPrompt(for: scene.id) != nil) {
                 case .trustReview: scene.trustReview = nil
+                case .diskReclaim: scene.diskReclaim = nil
                 case .addHost: scene.showsAddHost = false
                 case .pairing, nil: break
                 }
@@ -564,6 +568,7 @@ private enum WindowSheetItem: Identifiable {
     case pairing(PairingPromptModel)
     case trustReview(SceneModel.TrustReview)
     case addHost
+    case diskReclaim(DiskReclaimModel)
     case browserApproval(BrowserApprovalSheetModel)
     case personApproval(PersonApprovalSheetModel)
 
@@ -572,6 +577,7 @@ private enum WindowSheetItem: Identifiable {
         case .pairing(let model): "pairing-\(model.info.id)"
         case .trustReview(let review): "trust-\(review.id.description)"
         case .addHost: "add-host"
+        case .diskReclaim(let model): "disk-reclaim-\(model.id)"
         case .browserApproval(let model): "browser-approval-\(model.request.id)"
         case .personApproval(let model): "person-approval-\(model.request.id)"
         }

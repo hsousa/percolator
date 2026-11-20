@@ -67,6 +67,9 @@ public final class DaemonStore {
     /// Whether this host's daemon has Full Disk Access: from Welcome, `host.access` and `checkFullDiskAccess()`'s answer;
     /// nil from a daemon that doesn't report it (older), and until connected.
     public private(set) var fullDiskAccess: Bool?
+    /// The newest `disk.usageProgress` of each project's scan (#805): events only, reset per link, dropped with the
+    /// project. A finished scan's last count stays (`DiskUsageModel` hides `done == total`).
+    public private(set) var diskScanProgress: [ProjectID: DiskUsageProgress] = [:]
     /// The daemon counts this connection as an unverified local caller (`Welcome.unverified`, #561): person-only answers
     /// are refused (`personRequired`) and browser requests ask for site approval. Per link; false when not connected.
     public private(set) var isUnverified = false
@@ -590,7 +593,7 @@ public final class DaemonStore {
         modelCatalogs = welcome.snapshot.modelCatalogs
         adoptSlashCommands(welcome.snapshot)
         lowSpaceVolumes = welcome.snapshot.lowSpaceVolumes
-        accountLogins = [:]
+        accountLogins = [:]; diskScanProgress = [:]
         pendingBrowserApprovals = []
         pendingPersonApprovals = []
         pendingPairing = nil
@@ -670,7 +673,7 @@ public final class DaemonStore {
         case .personApprovalRequested, .personApprovalResolved: break  // applied above, before the seq guard
         case .diskLowSpace(let report): lowSpaceReportFanOut.yield(report)  // one-shot; the menu bar helper notifies from it
         case .diskLowSpaceState(let state): lowSpaceVolumes = state.volumes
-        case .diskUsageProgress: break  // a scan's progress; the Disk section reads it from the hub when it shows one (#804)
+        case .diskUsageProgress(let progress): diskScanProgress[progress.projectID] = progress
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
             // ordinary reconnect path.
@@ -710,7 +713,7 @@ public final class DaemonStore {
     /// `project.removed` then finds the project gone and clears those orphans.
     private func dropProject(_ id: ProjectID) {
         let knew = projects.contains { $0.id == id }
-        if knew { projects.removeAll { $0.id == id } }
+        if knew { projects.removeAll { $0.id == id }; diskScanProgress[id] = nil }
         setSidebar(Self.pruned(sidebar, removing: id))
         // Only the project's sessions: removals, without diffing the rest of the store.
         applySessions(Dictionary(uniqueKeysWithValues: sessionStore.values.filter { $0.projectID == id }.map { ($0.id, Session?.none) }))

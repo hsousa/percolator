@@ -366,6 +366,9 @@ final class SceneModel {
 
     var trustReview: TrustReview?
 
+    /// The Reclaim sheet of a project's Disk section (#805); cleared with the host or when its project goes.
+    var diskReclaim: DiskReclaimModel?
+
     // MARK: Browser approval (#321)
 
     /// The pending browser approval this window presents (`BrowserApprovalPresentation`); set by the window's side effects.
@@ -413,7 +416,7 @@ final class SceneModel {
 
     /// The window's own sheet. A window presents one sheet at a time (alerts and dialogs too), so the pairing prompt,
     /// a trust review and Add Host share one presentation.
-    enum Sheet: Equatable, Sendable { case pairing, trustReview, addHost }
+    enum Sheet: Equatable, Sendable { case pairing, trustReview, diskReclaim, addHost }
 
     /// The sheet this window shows: the pairing prompt first (`pairing`: this window has it), then a trust review,
     /// then Add Host; the others wait and show once it goes. The prompt never interrupts another sheet: a window
@@ -421,6 +424,7 @@ final class SceneModel {
     func sheet(pairing: Bool) -> Sheet? {
         if pairing { return .pairing }
         if trustReview != nil { return .trustReview }
+        if diskReclaim != nil { return .diskReclaim }
         if showsAddHost { return .addHost }
         return nil
     }
@@ -431,7 +435,7 @@ final class SceneModel {
         !presentations.isEmpty || errorMessage != nil || handoffConfirmation != nil || returnConfirmation != nil
             || closeConfirmation != nil || newSessionProject != nil || confirmingArchive != nil || dirtyArchive != nil
             || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
-            || forkingSession != nil || providerLoss != nil || personApprovalID != nil
+            || forkingSession != nil || providerLoss != nil || personApprovalID != nil || diskReclaim != nil
     }
 
     /// Whether this window can present the pairing prompt (`showingPairing`: it has it now): it shows it already, or
@@ -440,7 +444,7 @@ final class SceneModel {
         switch sheet(pairing: showingPairing) {
         case .pairing: true
         case nil: !hasOtherPresentation
-        case .trustReview, .addHost: false
+        case .trustReview, .diskReclaim, .addHost: false
         }
     }
 
@@ -500,6 +504,7 @@ final class SceneModel {
         confirmingAccountSwitch = nil
         dirtyArchive = nil
         trustReview = nil
+        diskReclaim = nil
         personApprovalID = nil
         newSessionClosed()
         forkingSession = nil
@@ -682,6 +687,7 @@ final class SceneModel {
         if let id = newSessionProject, !projectIDs.contains(id) { newSessionClosed() }
         if let id = tintProject, !projectIDs.contains(id) { tintProject = nil }
         if let review = trustReview, !projectIDs.contains(review.id) { trustReview = nil }
+        if let reclaim = diskReclaim, !projectIDs.contains(reclaim.projectID) { diskReclaim = nil }
         if let pending = confirmingRemoveProject, !projectIDs.contains(pending.projectID) { confirmingRemoveProject = nil }
         if let session = confirmingArchive, !sessionIDs.contains(session.id) { confirmingArchive = nil }
         if let pending = dirtyArchive, !sessionIDs.contains(pending.id) { dirtyArchive = nil }

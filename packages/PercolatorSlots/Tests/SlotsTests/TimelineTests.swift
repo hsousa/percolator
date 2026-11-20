@@ -29,6 +29,17 @@ struct TimelineTests {
         }
     }
 
+    /// The final flush's backlog deadline (#830): 1 s by default (`finish` waits 1 s more), test hook bounded.
+    @Test func finalFlushDeadlineDefaultsAndIsBounded() {
+        #expect(Timeline.finalFlushSeconds([:]) == 1 && Timeline.finishGrace == 1)
+        #expect(Timeline.finalFlushSeconds(["XCSLOT_TIMELINE_FINAL_FLUSH": "0"]) == 0)
+        #expect(Timeline.finalFlushSeconds(["XCSLOT_TIMELINE_FINAL_FLUSH": "0.5"]) == 0.5)
+        #expect(Timeline.finalFlushSeconds(["XCSLOT_TIMELINE_FINAL_FLUSH": "60"]) == 60)
+        for bad in ["-1", "61", "nan", "inf", "x"] {
+            #expect(Timeline.finalFlushSeconds(["XCSLOT_TIMELINE_FINAL_FLUSH": bad]) == Timeline.finalFlushSeconds, "\(bad)")
+        }
+    }
+
     @Test func parentPrefersTimelineIDOverTicket() {
         #expect(Timeline.parent(["XCSLOT_TIMELINE_ID": "xcode-3-77", "XCSLOT_TICKET": "xcode:3"]) == "xcode-3-77")
         #expect(Timeline.parent(["XCSLOT_TICKET": "vm:9"]) == "vm:9")

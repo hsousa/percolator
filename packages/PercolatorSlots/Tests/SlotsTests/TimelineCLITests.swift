@@ -147,18 +147,36 @@ struct TimelineCLITests {
         #expect(events.first?.kind == .queued)
     }
 
-    /// Output written to a regular file faster than the per-flush read budget (1 MiB) still lands in full by the exit.
-    /// 1.2 MB, not more (#818): this debug `xcslot` parses ~2.4 MB/s (release ~40 MB/s), all of it in the final flush
-    /// (the child exits before the first one), and `finish` waits only 2 s; 4 MB took ~1.7 s and missed it in loaded runs.
+    /// Output written to a regular file faster than the per-flush read budget (1 MiB) still lands in full by the exit:
+    /// the final flush drains it in chunks. The deadline is raised to 30 s (#830): this debug `xcslot` parses ~2.4 MB/s
+    /// (release ~40 MB/s), slower instrumented under load, so the default 1 s would truncate 1.2 MB.
     @Test func fastFileOutputIsDrainedAtExit() async throws {
         let script = #"print "x" x 100, "\n" for 1..12000; print "END\n"; exit 0"#
-        let (status, _) = try await box.run(["run", "--", "perl", "-e", script], env: fixture.env)
+        let env = fixture.env.merging(["XCSLOT_TIMELINE_FINAL_FLUSH": "30"]) { $1 }
+        let (status, _) = try await box.run(["run", "--", "perl", "-e", script], env: env)
         #expect(status == 0)
         let reader = try only()
         #expect(reader.outputTail(lines: 1).lines == ["END"])
         let events = reader.events().items
         #expect(!events.contains { $0.kind == .truncated })
         #expect(events.last?.kind == .exit, "the final flush finished within finish's wait")
+    }
+
+    /// A final backlog bigger than the final flush's deadline allows (#830; deadline 0 = no backlog read at all) is
+    /// counted as unread and the ending still lands: `truncated` then `exit`, never a timeline that reads as died.
+    @Test func finalBacklogPastTheDeadlineStillEndsWithExit() async throws {
+        let script = #"print "x" x 100, "\n" for 1..40000; print "END\n"; exit 5"#
+        let env = fixture.env.merging(["XCSLOT_TIMELINE_FINAL_FLUSH": "0"]) { $1 }
+        let (status, _) = try await box.run(["run", "--", "perl", "-e", script], env: env)
+        #expect(status == 5)
+        let reader = try only()
+        let events = reader.events().items
+        let truncated = try #require(events.last { $0.kind == .truncated }, "\(events.map(\.kind.rawValue))")
+        let unread = try #require(truncated.message.flatMap { Int64($0.split(separator: " ").first ?? "") })
+        #expect(unread > 0 && truncated.message?.hasSuffix(" bytes of output not read") == true, "\(truncated.message ?? "")")
+        #expect(events.last?.kind == .exit && events.last?.exit == 5, "\(events.map(\.kind.rawValue))")
+        #expect(reader.outputTail(lines: 1).lines != ["END"], "the backlog past the deadline is not read")
+        #expect(!reader.holderAlive())
     }
 
     // MARK: - Samples, rotation, watchdog

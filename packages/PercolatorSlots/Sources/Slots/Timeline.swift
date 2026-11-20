@@ -19,6 +19,14 @@ public enum Timeline {
     public static let maxSampleBytes = 8 * 1024 * 1024
     public static let sampleInterval: Double = 2
     public static let flushInterval: Double = 0.25
+    /// The final flush reads followed-file backlog until this long after `finish` (#830), then always writes the ending
+    /// events; the rest is a `truncated` event.
+    public static let finalFlushSeconds: Double = 1
+    /// `finish` waits the final flush's deadline plus this (the chunk in progress and the ending write); the exit never
+    /// hangs on the timeline.
+    public static let finishGrace: Double = 1
+    /// Largest `XCSLOT_TIMELINE_FINAL_FLUSH`.
+    public static let maxFinalFlushSeconds: Double = 60
     public static let maxAge: TimeInterval = 24 * 3600
     public static let keepFinished = 50
     /// How long creating or pruning waits for `live/.lock` (a stuck holder must never hang a run).
@@ -55,6 +63,12 @@ public enum Timeline {
     /// `XCSLOT_TIMELINE_SEGMENT_BYTES` (> 0, test hook), default `segmentBytes`.
     public static func segmentBytes(_ environment: [String: String]) -> Int {
         environment["XCSLOT_TIMELINE_SEGMENT_BYTES"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil } ?? segmentBytes
+    }
+
+    /// `XCSLOT_TIMELINE_FINAL_FLUSH` (seconds, 0...`maxFinalFlushSeconds`, test hook), default `finalFlushSeconds`.
+    public static func finalFlushSeconds(_ environment: [String: String]) -> Double {
+        environment["XCSLOT_TIMELINE_FINAL_FLUSH"].flatMap(Double.init).flatMap { (0...maxFinalFlushSeconds).contains($0) ? $0 : nil }
+            ?? finalFlushSeconds
     }
 
     /// The enclosing run: its timeline id (`XCSLOT_TIMELINE_ID`), else its ticket (`XCSLOT_TICKET`, an older parent).

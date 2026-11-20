@@ -8,18 +8,24 @@ import Synchronization
 /// re-read from their size at admission) and writes them every `Timeline.flushInterval` on its own thread. Disk I/O
 /// (writes, file reads) happens outside the buffer lock, so relays never wait on it. Any write failure prints one note
 /// and turns the recorder off (nothing is buffered after); it never changes the run. `finish` hands the last events to
-/// the thread and waits at most `finishWait` (the exit never hangs on the timeline).
+/// the thread and waits at most `finalFlush + Timeline.finishGrace` (the exit never hangs on the timeline). The final
+/// flush drains followed-file backlog in `readBytes` chunks (each written) until `finalFlush` after `finish`, then
+/// writes the rest as unread plus the ending events (#830), so a big backlog never costs the `exit`.
 final class TimelineRecorder: Sendable {
-    static let finishWait: Double = 2
-    /// Followed regular-file output read per flush; the final flush reads up to `finalReadBytes` more.
+    /// Followed regular-file output read per flush (and per final-flush chunk).
     static let readBytes = 1 << 20
-    static let finalReadBytes = 64 << 20
 
     private struct Buffer {
         var events: [TimelineEvent] = []
         var samples: [TimelineSample] = []
         var lines = TimelineLines()
-        var final: [TimelineEvent]?
+        var final: (events: [TimelineEvent], deadline: ContinuousClock.Instant)?
+    }
+
+    private enum Written {
+        case failed
+        /// `read` = some followed-file bytes were read; `unread` = what they still hold.
+        case written(read: Bool, unread: Int64)
     }
 
     private struct FollowedFile {
@@ -30,6 +36,8 @@ final class TimelineRecorder: Sendable {
 
     let id: String
     let sampleInterval: Double
+    /// Seconds.
+    private let finalFlush: Double
     private let store: TimelineStore
     private let buffer = Mutex(Buffer())
     /// Only the flush thread reads them (after `follow`, before the thread's end).
@@ -40,10 +48,11 @@ final class TimelineRecorder: Sendable {
     private let done = DispatchSemaphore(value: 0)
     private let finished = Atomic<Bool>(false)
 
-    private init(writer: TimelineWriter, store: TimelineStore, sampleInterval: Double) {
+    private init(writer: TimelineWriter, store: TimelineStore, sampleInterval: Double, finalFlush: Double) {
         id = writer.dir.lastPathComponent
         self.store = store
         self.sampleInterval = sampleInterval
+        self.finalFlush = finalFlush
         self.writer = Mutex(writer)
     }
 
@@ -62,7 +71,10 @@ final class TimelineRecorder: Sendable {
             Console.error(unavailable(error))
             return nil
         }
-        let recorder = TimelineRecorder(writer: writer, store: store, sampleInterval: Timeline.sampleInterval(environment))
+        let recorder = TimelineRecorder(
+            writer: writer, store: store, sampleInterval: Timeline.sampleInterval(environment),
+            finalFlush: Timeline.finalFlushSeconds(environment)
+        )
         recorder.event(TimelineEvent(at: ticket.enqueuedAt, kind: .queued))
         let thread = Thread { [recorder] in recorder.run() }
         thread.name = "xcslot.timeline"
@@ -106,13 +118,14 @@ final class TimelineRecorder: Sendable {
         files.withLock { $0 += opened }
     }
 
-    /// Writes `events` last (e.g. `exit`), stops the thread and closes the timeline; waits at most `finishWait`.
-    /// Idempotent (later calls do nothing).
+    /// Writes `events` last (e.g. `exit`), stops the thread and closes the timeline; waits at most
+    /// `finalFlush + Timeline.finishGrace`. Idempotent (later calls do nothing).
     func finish(_ events: [TimelineEvent]) {
         guard !finished.exchange(true, ordering: .acquiringAndReleasing) else { return }
-        buffer.withLock { $0.final = events }
+        let deadline = ContinuousClock.now + .seconds(finalFlush)
+        buffer.withLock { $0.final = (events, deadline) }
         wake.signal()
-        _ = done.wait(timeout: .now() + .nanoseconds(Int(Self.finishWait * 1e9)))
+        _ = done.wait(timeout: .now() + .nanoseconds(Int((finalFlush + Timeline.finishGrace) * 1e9)))
     }
 
     // MARK: - Thread
@@ -131,27 +144,42 @@ final class TimelineRecorder: Sendable {
         done.signal()
     }
 
-    /// One write of everything buffered; true once the final events were written (or writing failed).
+    /// One write of everything buffered; true once the final events were written (or writing failed). The final one
+    /// writes backlog chunks until the deadline, then the ending (reading nothing more: the rest counts as unread).
     private func flush() -> Bool {
-        let last = buffer.withLock { $0.final != nil }
-        let (unread, chunks) = readFiles(budget: Self.readBytes + (last ? Self.finalReadBytes : 0))
+        guard let deadline = buffer.withLock({ $0.final?.deadline }) else {
+            if case .failed = write(budget: Self.readBytes, ending: false) { return true }
+            return false
+        }
+        while ContinuousClock.now < deadline {
+            guard case .written(let read, let unread) = write(budget: Self.readBytes, ending: false) else { return true }
+            if !read || unread == 0 { break }
+        }
+        _ = write(budget: 0, ending: true)
+        return true
+    }
+
+    /// Reads up to `budget` per followed file and writes it with everything buffered; `ending` adds the unread count
+    /// (`truncated`) and the final events last.
+    private func write(budget: Int, ending: Bool) -> Written {
+        let (unread, chunks) = readFiles(budget: budget)
         let (events, samples, batch, final) = buffer.withLock { buffer in
             for chunk in chunks { chunk.bytes.withUnsafeBytes { buffer.lines.feed($0, source: chunk.source) } }
-            if buffer.final != nil { buffer.lines.finishPartials() }
+            if ending { buffer.lines.finishPartials() }
             let batch = buffer.lines.drain()
             defer {
                 buffer.events = []
                 buffer.samples = []
             }
-            return (buffer.events, buffer.samples, batch, buffer.final)
+            return (buffer.events, buffer.samples, batch, ending ? buffer.final?.events ?? [] : [])
         }
         var derived = batch.events(at: Date())
-        if final != nil, unread > 0 {
+        if ending, unread > 0 {
             derived.append(TimelineEvent(at: Date(), kind: .truncated, message: "\(unread) bytes of output not read"))
         }
         let ordered = (events + derived).enumerated()
             .sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }
-            .map(\.element) + (final ?? [])
+            .map(\.element) + final
         do {
             try writer.withLock { writer in
                 try writer?.append(lines: batch.lines)
@@ -162,9 +190,9 @@ final class TimelineRecorder: Sendable {
             active.store(false, ordering: .relaxed)
             buffer.withLock { $0 = Buffer() }
             BoundedStderr(wall: 1).write(Self.unavailable(error))
-            return true
+            return .failed
         }
-        return final != nil
+        return .written(read: !chunks.isEmpty, unread: unread)
     }
 
     /// What each followed file gained since the last read (from 0 again when it shrank: rewritten), at most `budget`

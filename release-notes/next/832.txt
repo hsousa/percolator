@@ -1,0 +1,1 @@
+INTERNAL: The test that closes a stored terminal with no live process reads the session's exact upserts up to a sentinel, so under load a held earlier upsert still listing the terminal no longer fails it. (#832)

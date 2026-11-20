@@ -304,19 +304,28 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
 
     @Test(.timeLimit(.minutes(1)))
     func closingAStoredTerminalWithNoLiveProcessRemovesItFromTheSession() async throws {
-        let f = try await ManagerFixture.make()
+        // The exact upserts (#630): with a window, the `[stale]` upsert can be held and go out after the subscribe (#832).
+        let f = try await ManagerFixture.make(upsertWindow: .zero)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         // As after a daemon restart: the session says running, but this run never opened it.
         let stale = TerminalInfo(id: TerminalID(host: ManagerFixture.host), name: "shell", command: nil, cwd: f.repo.path, createdAt: ManagerFixture.now)
         try await f.store.updateSession(session.id) { $0.terminals = [stale] }
         var events = f.hub.subscribe().makeAsyncIterator()
+        // An unrelated upsert of the session still carrying the stale terminal (#832: a background update under load).
+        try await f.store.updateSession(session.id) { $0.name = "busy" }
 
         try await f.terminals.close(stale.id)
         #expect(await f.store.session(session.id)?.terminals == [])
-        let event = try #require(await events.next())
-        guard case let .sessionUpserted(published) = event.event else { Issue.record("expected session.upserted"); return }
-        #expect(published.id == session.id && published.terminals.isEmpty)
+        // Everything this session published since subscribing, up to a sentinel: the busy upsert, then the close's one.
+        try await f.store.updateSession(session.id) { $0.name = "sentinel" }
+        var sawTerminals: [[TerminalInfo]] = []
+        while let event = await events.next() {
+            guard case let .sessionUpserted(published) = event.event, published.id == session.id else { continue }
+            if published.name == "sentinel" { break }
+            sawTerminals.append(published.terminals)
+        }
+        #expect(sawTerminals == [[stale], []])
         await expectProtocolError(.notFound) { try await f.terminals.close(stale.id) }
     }
 

@@ -43,7 +43,10 @@ struct EditorTabStrip: View {
                 if let pinned { tabIfOpen(bySurface[pinned]) }
                 // Over the payloads themselves: the reorder container matches its items by `TabDragPayload` identity.
                 ForEach(payloads.filter { $0.surface != pinned }) { payload in
-                    tabIfOpen(bySurface[payload.surface])
+                    // The ZStack is load-bearing (#860): on macOS 27.0 a drag lift traps in SwiftUI ("Unexpected
+                    // identifier type. Expected TabDragID, got TabDragID") when a reorderable item's subtree holds a
+                    // conditional (`tabIfOpen`'s `if let`, `TabItem`'s favicon and close button). 27.2 is fixed.
+                    ZStack { tabIfOpen(bySurface[payload.surface]) }
                 }
                 .reorderable()
             }

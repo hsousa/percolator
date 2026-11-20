@@ -1,0 +1,1 @@
+FIXED mac: Dragging a tab no longer crashes Percolator on macOS 27.0. (#860)

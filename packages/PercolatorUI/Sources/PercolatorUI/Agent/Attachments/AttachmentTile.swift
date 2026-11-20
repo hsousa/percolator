@@ -52,9 +52,11 @@ struct AttachmentTile: View {
             content
             // An image's badge sits over its corner; a file chip carries its badge in its own row.
             if case .file = face { EmptyView() } else { badgeView.padding(4) }
+        }
+        // An overlay takes the tile's size; a flexible ZStack sibling would grow the tile to the row's offer (#584).
+        .overlay {
             if let uploadFraction {
                 ProgressView(value: uploadFraction).progressViewStyle(.circular).controlSize(.small)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .opacity(opacity)

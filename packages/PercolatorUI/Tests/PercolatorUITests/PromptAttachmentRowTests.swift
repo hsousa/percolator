@@ -109,6 +109,24 @@ import Testing
         #expect(badge.minX >= max(name.maxX, size.maxX) - 0.5)
     }
 
+    // MARK: Upload spinner (#584)
+
+    /// The tile's size when offered more room than it needs, as the composer's attachment row offers it.
+    @MainActor private func tileSize(kind: AttachmentKind, side: CGFloat, uploadFraction: Double?) -> CGSize {
+        let tile = AttachmentTile(
+            agent: nil, kind: kind, name: "report.pdf", size: 1_234, info: nil, side: side, badge: "#1",
+            uploadFraction: uploadFraction)
+        return NSHostingController(rootView: tile).sizeThatFits(in: CGSize(width: 300, height: 300))
+    }
+
+    @MainActor @Test(arguments: [AttachmentKind.file, .image], [56.0, 64.0])
+    func anUploadingTileKeepsItsSize(kind: AttachmentKind, side: Double) {
+        let idle = tileSize(kind: kind, side: side, uploadFraction: nil)
+        let uploading = tileSize(kind: kind, side: side, uploadFraction: 0.5)
+        #expect(uploading == idle, "uploading \(uploading), idle \(idle)")
+        #expect(abs(Double(idle.height) - side) < 0.5, "idle \(idle), uploading \(uploading)")
+    }
+
     // MARK: Rendered height (the SwiftUI row, `SwiftUIRowHeight`)
 
     @MainActor private func measured(_ message: UserMessage) throws -> Double {

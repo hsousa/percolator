@@ -90,7 +90,7 @@ public struct AgentSurfaceView: View {
     /// thumbnails (`\.attachmentPreviews`); nil: none (#130).
     /// `providerBlock` (#235: the agent's provider can't run on the host, `ProviderAvailability.composerBlock`) shows
     /// `ProviderUnavailableBanner` and disables send, slash commands, Retry, Fork and queue edits; Interrupt stays.
-    /// `onNewSessionInstead` gets the last prompt (`""` when none); `onArchiveInstead` nil hides Archive… (the home).
+    /// `onNewSessionInstead` gets the last prompt (`""` when none); `onArchiveInstead` nil hides Archive (the home).
     /// `providerRecovery` (#457): the banner's Check Again, Open Settings and Switch.
     /// `state` (ADR 0016): the host's per-agent state object for this agent; nil keeps one with the view.
     public init(

@@ -42,6 +42,9 @@ import Testing
     @Test func otherErrorsAreNotARefusalToAskAbout() {
         #expect(ArchiveRefusal(ProtocolError(code: .gitFailed, message: "m"), session: owned) == nil)
         #expect(ArchiveRefusal(ProtocolError(code: .sessionBusy, message: "m"), session: owned) == nil)
+        // Running work (#836) asks through the Mac's own confirmation, never the dirty-worktree alert.
+        #expect(ArchiveRefusal(ProtocolError(code: .workRunning, message: "m"), session: owned) == nil)
+        #expect(ErrorMessage.text(for: ProtocolError(code: .workRunning, message: "")) == "Work is still running in the session.")
         #expect(ArchiveRefusal(ClientError.connectionClosed, session: owned) == nil)
     }
 

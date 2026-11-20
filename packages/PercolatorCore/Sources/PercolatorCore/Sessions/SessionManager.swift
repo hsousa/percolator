@@ -478,6 +478,13 @@ public actor SessionManager {
         return archived
     }
 
+    /// What an `ifIdle` archive would cut short (#836), named for the refusal; nil when nothing runs.
+    private func runningWork(in session: Session) async -> String? {
+        if await agents.isBusy(session.agents.map(\.id)) { return "The agent's turn" }
+        if session.agents.contains(where: { ($0.runningTasks ?? 0) > 0 }) { return "A background task" }
+        return await terminals.runningJobs(session.terminals.map(\.id)).first.map { "\($0.name)'s job" }
+    }
+
     private func archive(_ params: SessionArchiveParams) async throws -> Session {
         guard await store.session(params.sessionID) != nil else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
@@ -492,9 +499,18 @@ public actor SessionManager {
         if session.status == .archived { return session }
         try await refuseHomeArchive(session)
         let agentIDs = session.agents.map(\.id)
-        // A working agent is never killed by a plain archive; `force` is the explicit way to discard its turn.
-        if !params.force, await agents.isBusy(agentIDs) {
-            throw ProtocolError(code: .sessionBusy, message: "\(session.name)'s agent is working; interrupt it first or force-archive.")
+        // A working agent is never killed by a plain archive; `force` (which also discards changes) or `stopWork` (#836)
+        // is the explicit way to stop its turn.
+        if !params.force, params.stopWork != true {
+            if params.ifIdle == true {
+                // `ifIdle` (#836): a client archiving without asking. Running work makes it ask first: a working agent, an
+                // agent's background task (a build or test run outliving its turn), a job in a terminal.
+                if let running = await runningWork(in: session) {
+                    throw ProtocolError(code: .workRunning, message: "\(running) in \(session.name) is still running.")
+                }
+            } else if await agents.isBusy(agentIDs) {
+                throw ProtocolError(code: .sessionBusy, message: "\(session.name)'s agent is working; interrupt it first or force-archive.")
+            }
         }
         // Trashed (#606): prune, branch delete and the deletion run after the reply, also when the commit below throws
         // (the folder is gone either way).

@@ -43,7 +43,7 @@ final class SettingsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
         XCTAssertFalse(element("toolbar-settings").exists, "the toolbar has a Settings button")
         element("session-row-feature").rightClick()
-        XCTAssertTrue(app.menuItems["Archive…"].waitForExistence(timeout: 5), "the row's menu has no Archive…")
+        XCTAssertTrue(app.menuItems["Archive"].waitForExistence(timeout: 5), "the row's menu has no Archive")
         XCTAssertFalse(app.menuItems["Session Settings…"].exists, "the row's menu still offers Session Settings…")
         app.typeKey(.escape, modifierFlags: [])
     }
@@ -104,16 +104,7 @@ final class SettingsUITests: PercolatorUITestCase {
         }
     }
 
-    // MARK: Archive (the window's confirmation, from the sidebar)
-
-    /// Clicks Archive in the "Archive this session?" confirmation (a sheet on macOS, else a dialog).
-    private func confirmArchive() {
-        let sheet = app.sheets.firstMatch
-        let container = sheet.waitForExistence(timeout: 5) ? sheet : app.dialogs.firstMatch
-        let archive = container.buttons["Archive"]
-        XCTAssertTrue(archive.waitForExistence(timeout: 5), "no Archive in the confirmation")
-        archive.click()
-    }
+    // MARK: Archive (from the sidebar; asks only when something still runs, #836)
 
     /// Waits until the daemon reports the session archived.
     private func expectArchived(_ session: Session) async throws {
@@ -131,7 +122,7 @@ final class SettingsUITests: PercolatorUITestCase {
         waitForHomeTitle()
         homeHeader().rightClick()
         XCTAssertTrue(app.menuItems["Tint…"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.menuItems["Archive…"].exists, "the header's menu offers Archive…")
+        XCTAssertFalse(app.menuItems["Archive"].exists, "the header's menu offers Archive")
         app.typeKey(.escape, modifierFlags: [])
     }
 
@@ -141,11 +132,12 @@ final class SettingsUITests: PercolatorUITestCase {
         let row = element("session-row-feature")
         XCTAssertTrue(row.waitForExistence(timeout: 20))
         row.rightClick()
-        let item = app.menuItems["Archive…"]
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "the row's menu has no Archive…")
+        let item = app.menuItems["Archive"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "the row's menu has no Archive")
+        // Nothing runs in it: archived at once, no confirmation.
         item.click()
-        confirmArchive()
         waitUntilGone("session-row-feature")
+        XCTAssertFalse(app.sheets.firstMatch.exists || app.dialogs.firstMatch.exists, "the archive asked first")
         try await expectArchived(seed.sessions[1])
     }
 

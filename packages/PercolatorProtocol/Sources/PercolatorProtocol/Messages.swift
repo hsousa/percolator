@@ -407,18 +407,6 @@ public struct ProjectBranches: Codable, Hashable, Sendable {
     public init(branches: [BranchInfo], defaultBase: String) { self.branches = branches; self.defaultBase = defaultBase }
 }
 
-public struct SessionArchiveParams: Codable, Hashable, Sendable {
-    public var sessionID: SessionID
-    public var removeWorktree: Bool
-    public var force: Bool
-
-    public init(sessionID: SessionID, removeWorktree: Bool, force: Bool) {
-        self.sessionID = sessionID
-        self.removeWorktree = removeWorktree
-        self.force = force
-    }
-}
-
 public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringConvertible {
     public enum Code: String, Codable, Hashable, Sendable, CaseIterable {
         case invalidRequest, notFound, gitFailed, workspaceDirty, versionMismatch, internalError, sessionBusy, launchFailed
@@ -483,6 +471,9 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// neither into the project's `HEAD` nor into the base's upstream; `force` deletes the branch anyway. Until 98
         /// this was `workspaceDirty`, which now means uncommitted changes only.
         case branchUnmerged
+        /// Added in 114 (#836): an `ifIdle` `session.archive` of a session with work running (a working agent, a
+        /// background task, a terminal's job); `stopWork` (or `force`) archives anyway.
+        case workRunning
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

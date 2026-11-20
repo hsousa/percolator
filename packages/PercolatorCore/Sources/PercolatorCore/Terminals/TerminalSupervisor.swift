@@ -629,6 +629,18 @@ actor TerminalSupervisor: TerminalAttaching {
         return true
     }
 
+    /// The terminals among `ids` running a job that stopping them would cut short (#836): a preset command or a hand-off
+    /// still running, or a shell with a foreground job. An idle shell, an exited or closing terminal runs none.
+    func runningJobs(_ ids: [TerminalID]) -> [TerminalInfo] {
+        ids.compactMap { id in
+            guard let entry = entries[id], !entry.closing, entry.info.state == .running, let process = entry.process,
+                  process.termination == nil
+            else { return nil }
+            let runsJob = entry.info.command != nil || entry.info.agentID != nil || process.hasForegroundJob
+            return runsJob ? entry.info : nil
+        }
+    }
+
     /// Process roots of every session's running terminals for port attribution (#257): the shell (or program) pid, sourced to
     /// the terminal, or to its agent for a hand-off terminal; sorted by pid. Exited or closing terminals have none (their pid
     /// may be reused); sessions without a running terminal are absent.

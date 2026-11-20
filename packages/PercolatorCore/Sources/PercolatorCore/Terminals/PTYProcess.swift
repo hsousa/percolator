@@ -386,6 +386,17 @@ final class PTYProcess: Sendable {
         }
     }
 
+    /// True while the terminal's foreground process group isn't the child's own (#836): a shell running a job (job
+    /// control gives each its own group). The master answers `TIOCGPGRP` for a terminal the daemon doesn't control. An
+    /// unreadable group counts as a job (the caller then asks before stopping it); a closed master as none.
+    var hasForegroundJob: Bool {
+        master.withLock { fd in
+            guard fd >= 0 else { return false }
+            let group = tcgetpgrp(fd)
+            return group != pid
+        }
+    }
+
     /// Resolves when the child has exited and its output has drained (or 2 s after exit if a stray holder keeps the slave open).
     func waitForExit() async -> Termination {
         let termination = await group.waitForExit()

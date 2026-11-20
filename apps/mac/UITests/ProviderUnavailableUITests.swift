@@ -2,7 +2,7 @@ import PercolatorProtocol
 import XCTest
 
 /// An agent whose provider can't run on the host (#235, #457): the composer is disabled, the banner says why and offers
-/// Check Again, Open Settings, Switch (an agent with no conversation) or New Session… (a started one) and Archive…. The
+/// Check Again, Open Settings, Switch (an agent with no conversation) or New Session… (a started one) and Archive. The
 /// harness's real Codex is unavailable (`TestDaemon.codexOff`: its binary doesn't exist), so a session edited to run
 /// Codex while the daemon is down (`setProvider`) is that agent.
 final class ProviderUnavailableUITests: PercolatorUITestCase {
@@ -50,16 +50,12 @@ final class ProviderUnavailableUITests: PercolatorUITestCase {
         waitUntilGone("new-session-prompt")
     }
 
-    func testArchiveAsksFirstThenArchives() async throws {
+    /// Nothing runs in the session (#836): archived at once, no confirmation.
+    func testArchiveArchivesAnIdleSessionWithoutAsking() async throws {
         let seed = try await launchOnUnavailableCodex()
         let archive = element("provider-unavailable-archive")
-        XCTAssertTrue(archive.waitForExistence(timeout: 10), "no Archive… on the banner")
+        XCTAssertTrue(archive.waitForExistence(timeout: 10), "no Archive on the banner")
         archive.click()
-        let sheet = app.sheets.firstMatch
-        let container = sheet.waitForExistence(timeout: 5) ? sheet : app.dialogs.firstMatch
-        let confirm = container.buttons["Archive"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "no Archive in the confirmation")
-        confirm.click()
         let work = seed.sessions[1].id
         _ = try await daemon.poll("work archived", timeout: .seconds(10)) {
             try await self.daemon.withConnection { _, welcome in

@@ -618,7 +618,7 @@ final class TestDaemon: @unchecked Sendable {
         return id
     }
 
-    /// Archives a session (`session.archive`, as the sidebar's Archive… does: never removing the worktree, a pool slot is
+    /// Archives a session (`session.archive`, as the sidebar's Archive does: never removing the worktree, a pool slot is
     /// released). `blockingRestore` then checks its branch out in a worktree outside Percolator (`<repo>-held-<branch>`),
     /// so a restore can't check it out again and is refused `worktreeMissing` (#749).
     func archive(_ session: Session, blockingRestore repo: URL? = nil) async throws {

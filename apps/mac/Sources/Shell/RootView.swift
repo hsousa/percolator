@@ -106,12 +106,13 @@ struct RootView: View {
         } message: { confirmation in
             Text(confirmation.message)
         }
-        // Archive… from the sidebar or the Settings tab. Archiving acts on the host the window shows.
+        // An Archive the daemon refused `workRunning` (#836); Archive stops that work (`stopWork`, never `force`). Acts on
+        // the host the window shows.
         .confirmationDialog("Archive this session?", item: $scene.confirmingArchive) { session in
             // One choice (#749): a pooled worktree goes back to the pool, a legacy one is kept (Remove Project deletes it).
-            Button("Archive") { archive(session, force: false) }
+            Button("Archive") { archive(session, force: false, stopWork: true) }
         } message: { session in
-            Text("\(session.name) stops its agent and terminals.")
+            Text("\(session.name) is still running something. Archiving stops its agent and terminals.")
         }
         // Fork from Here (#147) on a reply of the host the window shows; the new session opens like a created one.
         .sheet(item: $scene.forkingSession) { request in
@@ -182,9 +183,9 @@ struct RootView: View {
         return ProviderDisplay.name(for: host.store.providerInfo(for: provider))
     }
 
-    private func archive(_ session: Session, force: Bool) {
+    private func archive(_ session: Session, force: Bool, stopWork: Bool = false) {
         let actions = WorkspaceActions(store: host.store, scene: scene)
-        Task { await actions.archive(session, force: force) }
+        Task { await actions.archive(session, force: force, stopWork: stopWork) }
     }
 
     /// Clears the request first (synchronously, before the request starts): the dialog closes at once and can't be

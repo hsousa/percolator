@@ -2,7 +2,7 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// What the unavailable-provider banner can do besides New Session… and Archive… (#457), given by the host app. A nil
+/// What the unavailable-provider banner can do besides New Session… and Archive (#457), given by the host app. A nil
 /// action hides its button.
 public struct ProviderRecovery {
     /// Check Again (`DaemonStore.checkProviders`): nil on success (the banner goes once the provider runs), else the error
@@ -62,7 +62,7 @@ enum ProviderBannerText {
 /// Above an agent whose provider isn't registered on the host or can't run there (#235, #457): the composer below is
 /// disabled, the transcript stays readable. Check Again re-probes, Open Settings goes to the provider's pane, Switch moves
 /// an agent that can still move (a home's started one after a confirmation); New Session… starts over in the same project
-/// and Archive… asks first, offered when no switch is.
+/// and Archive (asks only when something still runs, #836), offered when no switch is.
 struct ProviderUnavailableBanner: View {
     let block: ProviderBlock
     let recovery: ProviderRecovery
@@ -159,7 +159,7 @@ struct ProviderUnavailableBanner: View {
             }
         }
         if let onArchive {
-            Button(action: onArchive) { Text("Archive…", bundle: #bundle) }
+            Button(action: onArchive) { Text("Archive", bundle: #bundle) }
                 .accessibilityIdentifier("provider-unavailable-archive")
         }
     }

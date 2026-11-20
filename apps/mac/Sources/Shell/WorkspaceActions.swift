@@ -218,15 +218,27 @@ struct WorkspaceActions {
         scene.select(surface, in: target)
     }
 
-    /// Archives the session (after `scene.confirmingArchive` asked). Never asks for the worktree's removal (#749: a pool
-    /// slot is released whatever, a legacy folder kept). Uncommitted changes in a pool slot (`ArchiveRefusal`) ask again
-    /// through `scene.dirtyArchive`; `force` discards them and archives.
-    func archive(_ session: Session, force: Bool) async {
+    /// Archive (sidebar, unavailable-provider banner), without asking (#836): the daemon refuses `workRunning` while an
+    /// agent works, a background task runs or a terminal runs a job, and only then `scene.confirmingArchive` asks.
+    func requestArchive(_ session: Session) async {
+        await archive(session, force: false, ifIdle: true)
+    }
+
+    /// Archives the session. Never asks for the worktree's removal (#749: a pool slot is released whatever, a legacy
+    /// folder kept). `workRunning` asks through `scene.confirmingArchive`, whose Archive sends `stopWork` (stops the
+    /// work, keeps refusing uncommitted changes). Uncommitted changes in a pool slot (`ArchiveRefusal`) ask through
+    /// `scene.dirtyArchive`; `force` discards them and archives. One archive per session at a time (`scene.archiving`):
+    /// a second click while one is in flight sends nothing.
+    func archive(_ session: Session, force: Bool, ifIdle: Bool = false, stopWork: Bool = false) async {
+        guard scene.archiving.insert(session.id).inserted else { return }
+        defer { scene.archiving.remove(session.id) }
         do {
-            _ = try await store.archiveSession(session.id, force: force)
+            _ = try await store.archiveSession(session.id, force: force, ifIdle: ifIdle, stopWork: stopWork)
             scene.didArchive(session.id, agents: session.agents.map(\.id))
         } catch {
-            if let refusal = ArchiveRefusal(error, session: session) {
+            if (error as? ProtocolError)?.code == .workRunning {
+                scene.confirmingArchive = session
+            } else if let refusal = ArchiveRefusal(error, session: session) {
                 scene.dirtyArchive = SceneModel.PendingArchive(session: session, refusal: refusal)
             } else {
                 scene.errorMessage = ErrorMessage.text(for: error)

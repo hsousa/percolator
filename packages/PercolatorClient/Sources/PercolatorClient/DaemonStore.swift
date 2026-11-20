@@ -781,10 +781,11 @@ public final class DaemonStore {
     }
 
     /// Archives a session (`session.archive`). Never asks for the worktree's removal (#749): a pool slot is released, a
-    /// legacy folder kept. `force` discards uncommitted changes (and stops a working agent).
+    /// legacy folder kept. `force` discards uncommitted changes (and stops a working agent). `ifIdle` (#836) is refused
+    /// `workRunning` while work runs: archive without asking, ask on that refusal; `stopWork` then stops it.
     @discardableResult
-    public func archiveSession(_ id: SessionID, force: Bool) async throws -> Session {
-        let params = SessionArchiveParams(sessionID: id, removeWorktree: false, force: force)
+    public func archiveSession(_ id: SessionID, force: Bool, ifIdle: Bool = false, stopWork: Bool = false) async throws -> Session {
+        let params = SessionArchiveParams(sessionID: id, removeWorktree: false, force: force, ifIdle: ifIdle, stopWork: stopWork)
         guard case .session(let session) = try await send(.sessionArchive(params)) else { throw ClientError.unexpectedResponse }
         return session
     }

@@ -371,10 +371,11 @@ private struct AgentSurfaceHost: View, Equatable {
             onNewSessionInstead: { [projectID = actions.projectID] prompt in
                 scene.requestNewSession(in: projectID, prompt: prompt)
             },
-            // Archive… goes through the window's confirmation, as the sidebar's does; never for the project's home.
+            // Archive asks only when something still runs, as the sidebar's does (#836); never for the project's home.
             onArchiveInstead: inputs.isHome ? nil : {
                 guard let current = store.session(sessionID) else { return }
-                scene.confirmingArchive = current
+                let actions = WorkspaceActions(store: store, scene: scene)
+                Task { await actions.requestArchive(current) }
             },
             providerRecovery: providerRecovery,
             // The window's per-agent state (ADR 0016): fetched here, never an `AgentTab` input (#634).

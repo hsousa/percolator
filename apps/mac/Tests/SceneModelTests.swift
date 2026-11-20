@@ -123,6 +123,63 @@ import Testing
         await store.stop()
     }
 
+    /// #836: Archive asks the daemon `ifIdle` first; only its `workRunning` (something still runs) asks the person.
+    @Test func archiveAsksOnlyWhenTheDaemonSaysWorkRuns() async {
+        let link = ArchiveRefusingLink(host: Self.host, code: .workRunning)
+        let store = DaemonStore(connector: SingleLinkConnector(link))
+        store.start()
+        #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
+        let model = SceneModel()
+        await WorkspaceActions(store: store, scene: model).requestArchive(Self.session)
+        #expect(link.archived.map(\.ifIdle) == [true])
+        #expect(link.archived.map(\.force) == [false])
+        #expect(model.confirmingArchive == Self.session)
+        #expect(model.errorMessage == nil)
+        #expect(model.archiving.isEmpty)
+        await store.stop()
+    }
+
+    /// #836: a held session guard (`sessionBusy`: a rename, a create finishing) is no running work: an error, no
+    /// confirmation.
+    @Test func aBusyGuardIsNotRunningWork() async {
+        let link = ArchiveRefusingLink(host: Self.host, code: .sessionBusy)
+        let store = DaemonStore(connector: SingleLinkConnector(link))
+        store.start()
+        #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
+        let model = SceneModel()
+        await WorkspaceActions(store: store, scene: model).requestArchive(Self.session)
+        #expect(model.confirmingArchive == nil)
+        #expect(model.errorMessage == "The session is busy. (refused)")
+        await store.stop()
+    }
+
+    /// #836: the confirmation stops the work (`stopWork`), never forces (uncommitted changes stay refused).
+    @Test func theConfirmedArchiveStopsWorkWithoutForcing() async {
+        let link = ArchiveRefusingLink(host: Self.host, code: .workspaceDirty)
+        let store = DaemonStore(connector: SingleLinkConnector(link))
+        store.start()
+        #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
+        let model = SceneModel()
+        await WorkspaceActions(store: store, scene: model).archive(Self.session, force: false, stopWork: true)
+        #expect(link.archived.map(\.stopWork) == [true])
+        #expect(link.archived.map(\.force) == [false])
+        #expect(model.dirtyArchive?.refusal.reason == .uncommittedChanges)
+        await store.stop()
+    }
+
+    /// #836: one archive per session at a time; a second click while one is in flight sends nothing.
+    @Test func aSecondArchiveWhileOneIsInFlightSendsNothing() async {
+        let link = ArchiveRefusingLink(host: Self.host, code: .gitFailed)
+        let store = DaemonStore(connector: SingleLinkConnector(link))
+        store.start()
+        #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
+        let model = SceneModel()
+        model.archiving.insert(Self.session.id)
+        await WorkspaceActions(store: store, scene: model).requestArchive(Self.session)
+        #expect(link.archived.isEmpty)
+        await store.stop()
+    }
+
     @Test func openingTasksFocusesAnOpenTabWithoutAskingTheDaemon() async {
         let agent = AgentID(host: Self.host, local: "a1")
         var session = Self.session

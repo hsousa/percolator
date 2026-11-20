@@ -732,7 +732,11 @@ struct SidebarView: View {
             Divider()
             // The project's home is never archived from here (it isn't a row, but be defensive).
             if store.projects.first(where: { $0.id == session.projectID })?.homeSessionID != session.id {
-                Button("Archive…", role: .destructive) { scene.confirmingArchive = session }
+                // Asks only when something still runs (#836): `WorkspaceActions.requestArchive`.
+                Button("Archive", role: .destructive) {
+                    let actions = WorkspaceActions(store: store, scene: scene)
+                    Task { await actions.requestArchive(session) }
+                }
             }
         }
     }

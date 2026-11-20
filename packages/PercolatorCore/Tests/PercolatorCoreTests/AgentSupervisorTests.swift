@@ -293,6 +293,29 @@ import PercolatorProtocol
         await f.agents.stop([agent])
     }
 
+    /// #836: a working agent refuses an `ifIdle` archive `workRunning` untouched; the confirmation's `stopWork` stops it
+    /// and archives without `force`.
+    @Test(.timeLimit(.minutes(1)))
+    func aWorkingAgentRefusesAnIfIdleArchiveAndStopWorkStopsIt() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
+        var events = f.hub.subscribe().makeAsyncIterator()
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "long"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .running)
+
+        let ifIdle = SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false, ifIdle: true)
+        let refused = await #expect(throws: ProtocolError.self) { try await f.manager.archiveSession(ifIdle) }
+        #expect(refused?.code == .workRunning)
+        #expect(await f.agents.isProcessRunning(agent))
+
+        let stop = SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false, ifIdle: true, stopWork: true)
+        #expect(try await f.manager.archiveSession(stop).status == .archived)
+        #expect(!(await f.agents.isProcessRunning(agent)))
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aForcedArchiveMidTurnStopsTheAgentAndClosesTheConversation() async throws {
         let f = try await ManagerFixture.make()

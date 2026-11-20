@@ -318,6 +318,62 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         #expect(await reader.until("alive"))
     }
 
+    /// #836: `ifIdle` archives a session whose shells sit at their prompt, without asking.
+    @Test(.timeLimit(.minutes(1)))
+    func anIfIdleArchiveGoesThroughWithAnIdleShell() async throws {
+        let rig = try await Rig.make()
+        defer { await rig.teardown() }
+        let (client, _) = try await rig.connect()
+        defer { Task { await client.close() } }
+        let session = try await rig.session(client)
+        let info = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
+        let (_, events) = try await client.subscribe(terminal: info.id)
+        var reader = StreamReader(events)
+        #expect(await reader.until("READY"))
+
+        let params = SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false, ifIdle: true)
+        guard case let .session(archived) = try await client.request(.sessionArchive(params)) else {
+            Issue.record("expected the archive to go through")
+            return
+        }
+        #expect(archived.status == .archived)
+    }
+
+    /// #836: a shell running a foreground job refuses an `ifIdle` archive `workRunning` and keeps running; `stopWork`
+    /// archive then stops it.
+    @Test(.timeLimit(.minutes(1)))
+    func anIfIdleArchiveIsRefusedWhileAShellRunsAJob() async throws {
+        let rig = try await Rig.make()
+        defer { await rig.teardown() }
+        let (client, _) = try await rig.connect()
+        defer { Task { await client.close() } }
+        let session = try await rig.session(client)
+        let info = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
+        let (_, events) = try await client.subscribe(terminal: info.id)
+        var reader = StreamReader(events)
+        #expect(await reader.until("READY"))
+        let group = try #require(rig.registry.live.first)
+        try await client.sendInput(Data("fgjob\n".utf8), to: info.id)
+        #expect(await reader.until("FG:"))
+
+        let ifIdle = SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false, ifIdle: true)
+        guard case let .failure(error) = try await client.request(.sessionArchive(ifIdle)) else {
+            Issue.record("expected a refusal")
+            return
+        }
+        #expect(error.code == .workRunning)
+        #expect(kill(-group, 0) == 0)
+        #expect(try await rig.stored(session.id)?.status != .archived)
+
+        let stop = SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false, ifIdle: true, stopWork: true)
+        guard case let .session(archived) = try await client.request(.sessionArchive(stop)) else {
+            Issue.record("expected the archive to go through")
+            return
+        }
+        #expect(archived.status == .archived)
+        #expect(await TerminalProbe.eventually { groupIsGone(group) })
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func archivingASessionWithAnExitedTerminalClearsIt() async throws {
         let rig = try await Rig.make()

@@ -131,8 +131,11 @@ final class SceneModel {
 
     /// Fork from Here was chosen on a reply (#147): the fork sheet.
     var forkingSession: ForkRequest?
-    /// Archive… was chosen (the sidebar or the Settings tab): asks first, then whether to remove an owned worktree.
+    /// An Archive the daemon refused `workRunning` (#836: an agent works, a background task or a terminal's job runs):
+    /// asks before stopping it.
     var confirmingArchive: Session?
+    /// Sessions with an archive request in flight (`WorkspaceActions.archive`): a second click sends nothing.
+    var archiving: Set<SessionID> = []
     /// A provider that went unavailable with something on it (#235), taken from `AppModel.providerLosses` by this window.
     var providerLoss: ProviderLoss?
     /// The archive the daemon refused because the worktree has uncommitted changes or its branch unmerged commits

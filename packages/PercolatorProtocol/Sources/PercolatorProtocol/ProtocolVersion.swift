@@ -127,6 +127,7 @@
 ///     per host (#824)
 /// 113: event `disk.lowSpaceState` (`DiskLowSpaceState`), `Snapshot.lowSpaceVolumes` (`DiskLowVolume`, optional): the
 ///     volumes below `disk.lowSpace` now (#806)
+/// 114: `SessionArchiveParams.ifIdle|stopWork` (optional), error `workRunning`: archive unasked unless work runs (#836)
 public enum ProtocolVersion {
-    public static let current = 113
+    public static let current = 114
 }

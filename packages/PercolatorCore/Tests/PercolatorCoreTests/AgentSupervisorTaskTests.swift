@@ -248,6 +248,22 @@ import PercolatorProtocol
         #expect(archived.agents[0].runningTasks == nil)
     }
 
+    /// #836: a background task outliving its turn (a build, a test run) refuses an `ifIdle` archive `workRunning`;
+    /// `stopWork` archives.
+    @Test func runningTasksRefuseAnIfIdleArchive() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        try await f.store.updateSession(session.id) { $0.agents[0].runningTasks = 1 }
+
+        let ifIdle = SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false, ifIdle: true)
+        await #expect { try await f.manager.archiveSession(ifIdle) } throws: { ($0 as? ProtocolError)?.code == .workRunning }
+        #expect(await f.store.session(session.id)?.status != .archived)
+
+        let stop = SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false, ifIdle: true, stopWork: true)
+        #expect(try await f.manager.archiveSession(stop).status == .archived)
+    }
+
     @Test func anArchivedSessionIsNotUpdated() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

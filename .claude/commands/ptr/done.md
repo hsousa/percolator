@@ -24,37 +24,40 @@ In a **worktree**, `main` is checked out elsewhere: never `git switch main`, nev
 
 ## 3. Verify
 
-`scripts/verified-tree.sh check` exit 0 (`/ptr:issue` recorded this exact tree green, any session; commits, squashes and release notes keep the match): say "verified tree <hash>, skipping". Otherwise verify the lanes `scripts/affected-packages.sh` prints (one plain call each), with plain runs, no coverage:
-- `all` → `scripts/test.sh 2>&1 | xcsift -f toon -E` (every package + browser host). `<Package>` → `scripts/test.sh <Package>`. `guards` (when PercolatorProtocol isn't a lane) → `scripts/test.sh PercolatorProtocol --filter 'AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|WallClockWaitGuardTests|IndexAfterExpectGuardTests|SpawnInheritanceGuardTests|BlockingIOGuardTests|ManualClockSyncTests|BrowserRemoteInputTests|LoopbackSourceTests'`. `--host`/`--mac`/`--ios` → `scripts/test.sh <lane>`. `build:PercolatorUI` → `scripts/test.sh PercolatorUI --build`; `build:--ios` → `scripts/build.sh --ios`. `scripts/tests/<t>.sh` → run it.
-- Always `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings).
+`scripts/verified-tree.sh check` exit 0 (`/ptr:issue` recorded this exact tree green, any session; commits, squashes and release notes keep the match): say "verified tree <hash>, skipping". Otherwise verify the lanes `scripts/affected-packages.sh` prints (one plain call each, at most 2 in flight), with plain runs, no coverage. Lane → command (also for step 5's `--rebase` lanes):
+- `all` → `scripts/test.sh 2>&1 | xcsift -f toon -E` (every package + browser host). `<Package>` → `scripts/test.sh <Package>`; `build:<Package>` → `scripts/test.sh <Package> --build`. `guards` (when PercolatorProtocol isn't a lane) → `scripts/test.sh PercolatorProtocol --filter 'AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|WallClockWaitGuardTests|IndexAfterExpectGuardTests|SpawnInheritanceGuardTests|BlockingIOGuardTests|ManualClockSyncTests|BrowserRemoteInputTests|LoopbackSourceTests'`. `--host`/`--ios` → `scripts/test.sh <lane>`; `--mac` → `scripts/test.sh --mac 2>&1 | xcsift -f toon -E` (zero warnings: it builds the app `build.sh` would). `build:--mac` → `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings); `build:--ios` → `scripts/build.sh --ios`. `scripts/tests/<t>.sh` → run it.
+- No lane printed (docs, release notes, commands) → nothing to verify.
 
 A failing test: re-run just that suite once; a known flake (shell-spawn errors under load) that then passes is fine, anything else stops the flow. `--ui` only as AGENTS.md allows (scoped, once; on the local lane also announced), and never auto-run it from here.
 
-## 4. Squash, then rebase
+## 4. Squash
 
-Squash first so conflicts surface on one commit.
+Squash first so conflicts surface on one commit. Outside the lock: it needs no current `main`.
 
 ```bash
-git fetch origin main
 BASE=$(git merge-base HEAD origin/main)
 git log --oneline "$BASE"..HEAD
 ```
 
-One commit per issue: group commits by `(#N)` (fold obviously related untagged ones; leave unrelated ones standalone). `git reset --soft "$BASE"`, then per group stage by name and commit `type: summary of the whole body of work (#N)` (feat > fix > refactor > chore) with a why-body, via HEREDOC. Add no attribution lines unless the harness reminder asks for them. Verify nothing is left unstaged, then:
+One commit per issue: group commits by `(#N)` (fold obviously related untagged ones; leave unrelated ones standalone). `git reset --soft "$BASE"`, then per group stage by name and commit `type: summary of the whole body of work (#N)` (feat > fix > refactor > chore) with a why-body, via HEREDOC. Add no attribution lines unless the harness reminder asks for them. Verify nothing is left unstaged.
+
+## 5. Lock, rebase, verify the rebase, push
+
+One worktree at a time integrates (#838): `scripts/integrate-lock.sh acquire` (xcslot pool `integrate`; waits while another worktree integrates: run it in the background, fallback Monitor/loop while `scripts/integrate-lock.sh status` prints `waiting`; then `held` → go on, `not held` → read acquire's output: 75 = gave up, report, stop). The lock is tied to this agent session (it frees if the session dies) and capped at 60m. From here **every** exit path, push or stop, runs `scripts/integrate-lock.sh release` first; release right after the push succeeds, before step 6.
 
 ```bash
+git fetch origin main
 git rebase origin/main
 ```
 
-Conflicts: resolve them, never stop to ask. Keep both sides' intent: main's changes stand, the branch's are re-applied on top (a wire addition that collides on `ProtocolVersion` moves to the next free version: renumber its pins, `+MessageFieldsNN` file, docs; a colliding exhaustive-switch index takes the next free one). `git add` each file, `git rebase --continue`. Only stop if a conflict's intent is genuinely ambiguous (both sides rewrote the same logic differently): then `git rebase --abort` and report the files and why.
+Conflicts: resolve them, never stop to ask. Keep both sides' intent: main's changes stand, the branch's are re-applied on top (a wire addition that collides on `ProtocolVersion` moves to the next free version: renumber its pins, `+MessageFieldsNN` file, docs; a colliding exhaustive-switch index takes the next free one). `git add` each file, `git rebase --continue`. Only stop if a conflict's intent is genuinely ambiguous (both sides rewrote the same logic differently): then `git rebase --abort`, release, and report the files and why.
 
-After the rebase, verify (step 3's lane commands) only what it can have broken. With parallel worktrees `main` has nearly always moved, so this runs on almost every `/ptr:done`; keep it to compile-level unless the two sides touched the same code (#759):
-- **Conflicts:** the lanes of `scripts/affected-packages.sh -- <every conflicted file>`, plus the semantic check below.
-- **Semantic conflicts (every rebase):** `R` = `<vbase>..origin/main` (`<vbase>` = `scripts/verified-tree.sh base`; no record: `$BASE` from above). Same code = a package dir (`packages/<P>/`, `tools/<P>/`, `helpers/browser-host/`, `apps/<a>/`) that both `git diff --name-only R` and `git diff --name-only origin/main...HEAD` touch. Then:
-  - `guards` always (two AGENTS.md additions can pass the budget only apart), `scripts/build.sh` always.
-  - Each lane shared by `scripts/affected-packages.sh --range R` and this branch's `scripts/affected-packages.sh` (`all` on either side = every lane of the other): a package touched on both sides → its full lane (`scripts/test.sh <P>`; an app → `--mac`/`--ios`); otherwise a package lane → `scripts/test.sh <P> --build` (compiles its tests: renamed/removed API shows), `--mac` → covered by `build.sh`, `--ios`/`build:--ios` → `scripts/build.sh --ios`, `--host` → `scripts/test.sh --host`, `scripts/tests/<t>.sh` → run it (seconds).
+Then verify only what the rebase can have broken, with step 3's lane commands (one plain call each):
+- `scripts/affected-packages.sh --rebase <vbase>..origin/main` (`<vbase>` = `scripts/verified-tree.sh base`; no record: `$BASE` from step 4): the lanes main's new commits and the branch both reach, at compile level unless both touched that code (its header). Nothing printed → nothing to verify (docs-only main, disjoint areas).
+- Conflicts: plus the lanes of `scripts/affected-packages.sh -- <every conflicted file>`.
+- No `--mac` or `--ios` full lane beside its `build:` twin: the full lane builds the same app.
 
-## 5. Integrate and push
+Push. Right before each push, `scripts/integrate-lock.sh status` must print `held`; otherwise (the 60m cap hit during a long verify) acquire again, then take the non-fast-forward retry path below.
 
 **Main checkout:**
 ```bash
@@ -70,12 +73,12 @@ SHA=$(git rev-parse HEAD)
 git push origin "$SHA":main
 ```
 
-Non-fast-forward (`main` moved during verify): catch up and retry, at most 3 pushes in total. Each retry:
-1. `PREV=$(git rev-parse origin/main)` (the tip you last rebased onto), `git fetch origin main`, `git rebase origin/main` (conflicts as in step 4).
-2. Verify step 4's way with `R` = `$PREV..origin/main` (only the new commits), plus conflict lanes.
+Non-fast-forward (rare under the lock: a push from outside it, e.g. the person's): catch up and retry, at most 3 pushes in total, holding the lock. Each retry:
+1. `git rev-parse origin/main` (the tip you last rebased onto: note the sha), `git fetch origin main`, `git rebase origin/main` (conflicts as above).
+2. Verify only the delta: `scripts/affected-packages.sh --rebase <that sha>..origin/main` (literal sha), plus conflict lanes.
 3. Push the new tip again.
 
-After the 3rd rejection, or on any other push failure (hook, network, auth): stop and report. Never `--no-verify` or `--force`. Until a push succeeds, do NOT delete the branch or close issues.
+After the 3rd rejection, or on any other push failure (hook, network, auth): release, stop and report. Never `--no-verify` or `--force`. Until a push succeeds, do NOT delete the branch or close issues.
 
 ## 6. Close issues
 

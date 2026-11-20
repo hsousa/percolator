@@ -53,13 +53,14 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
 ## 5. Verify
 
 - Iterating: the touched package, filtered (`scripts/test.sh <Package> --filter <X> 2>&1 | xcsift -f toon -E`).
-- Once at the end: one full run per affected package, no more. `scripts/affected-packages.sh` prints the lanes; run each (one plain call each):
-  - `<Package>` → `scripts/diff-coverage.sh <Package>`: the instrumented run IS the verify run and the coverage (exit 2 = tests failed, read the log it names; 1 = uncovered lines, handled in Review). Never also a plain `test.sh <Package>`.
+- Once at the end: one full run per affected package, no more. `scripts/affected-packages.sh` prints the lanes; run each (one plain call each, in the printed order, at most 2 in flight per worktree: more only queue behind each other and stretch every run, #838):
+  - `<Package>` → `scripts/diff-coverage.sh <Package>`: the instrumented run IS the package's one full run and the coverage (exit 2 = tests failed, read the log it names; 1 = uncovered lines, handled in Review). Never also a plain `test.sh <Package>`, before or after it, on any tree.
   - `all` → `diff-coverage.sh` for each of the six packages (`affected-packages.sh` header), then `scripts/test.sh --host`.
   - `guards` (only when PercolatorProtocol isn't already a lane) → `scripts/test.sh PercolatorProtocol --filter 'AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|WallClockWaitGuardTests|IndexAfterExpectGuardTests|SpawnInheritanceGuardTests|BlockingIOGuardTests|ManualClockSyncTests|BrowserRemoteInputTests|LoopbackSourceTests'`.
-  - `--host`, `--mac`, `--ios` → `scripts/test.sh <lane>`; `scripts/tests/<t>.sh` → run it.
+  - `--host`, `--ios` → `scripts/test.sh <lane>`; `--mac` → `scripts/test.sh --mac 2>&1 | xcsift -f toon -E` (its warning count is the app's zero-warnings check); `scripts/tests/<t>.sh` → run it.
   - `build:PercolatorUI` → `scripts/test.sh PercolatorUI --build`; `build:--ios` → `scripts/build.sh --ios` (Protocol wire changes: built, not tested).
-  - Always `scripts/build.sh` (zero warnings); `scripts/test.sh --ui -only-testing:PercolatorMacUITests/<Suite>` for UI-flow changes per the `apps/mac/UITests/AGENTS.md` run policy.
+  - `build:--mac` → `scripts/build.sh` (zero warnings). Printed only when no `--mac` lane is: `test --mac` builds the same app (scheme, Debug, macOS), so its xcsift warnings are the zero-warnings check. No Mac lane at all (Core, Slots, scripts, docs) → no app build: the app only embeds the daemon its package lane compiles.
+  - `scripts/test.sh --ui -only-testing:PercolatorMacUITests/<Suite>` for UI-flow changes per the `apps/mac/UITests/AGENTS.md` run policy.
 - All green → `scripts/verified-tree.sh record`: `/ptr:done` (any session) skips its verify while the tree matches; any edit invalidates it.
 - No claim of passing without output from a run after the last edit. Failing target: fix the root cause; a failure that reproduces before your change → bisect, own bug issue, no retry loop.
 
@@ -69,8 +70,8 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
 - **Coverage** first: Verify's `diff-coverage.sh` output (uncovered changed lines; `diff-coverage.sh --no-run <Package>` reprints it from the kept profile, no tests). Each uncovered line → write the test, or name it `manual: <why>` in the summary. Then the **coverage map**: one line per behaviour added/changed → covering test (`Suite/test`) or `manual: <why>`; executed is not asserted, so check the test actually checks it. "No test yet" is not a reason: write it. Mac app code (`apps/mac`) has no script: map only.
 - Checklist: test posture per class (missing mandated test = blocker), AGENTS.md rules, cleanup on remove/delete, dangling refs, leaked processes/files, blank/broken UI states.
 - Every finding: verify against the code, then **fix now** (anything this issue introduced, AGENTS.md/ADR contradictions, cheap polish in touched code; "minor" is no reason to defer) or **dismiss** with a one-line reason. **Follow-up issue** only when pre-existing or needing something unavailable now (real `claude`, a device, a decision) and harmless left open. Missing tests are never a follow-up.
-- After review fixes: only the lanes of `scripts/affected-packages.sh -- <files the fixes touched>` (dependents included); a lane it doesn't print is not re-run (#759: `--mac`/`--ios` were half the same-tree re-runs). Never a full package run again: each package lane filtered to the affected suites (`scripts/test.sh <Package> --filter <Suite>`; it still builds the whole package, so dependents' compile breaks show); `--mac` filtered too (`scripts/test.sh --mac -only-testing:PercolatorMacTests/<Suite>`); `guards`, `--host`, `--ios`, `build:*` and script tests as in Verify; `build.sh` if code changed. Then `scripts/verified-tree.sh record`.
-- Verify runs once per tree: re-run a lane only after an edit it covers. A green lane is never re-run "to be sure".
+- After review fixes: only the lanes of `scripts/affected-packages.sh -- <files the fixes touched>` (dependents included); a lane it doesn't print is not re-run (#759: `--mac`/`--ios` were half the same-tree re-runs). Never a full package run again: each package lane filtered to the affected suites (`scripts/test.sh <Package> --filter <Suite>`; it still builds the whole package, so dependents' compile breaks show); `--mac` filtered too (`scripts/test.sh --mac -only-testing:PercolatorMacTests/<Suite>`); `guards`, `--host`, `--ios`, `build:*` and script tests as in Verify; `build.sh` only when that output prints `build:--mac`. Then `scripts/verified-tree.sh record`.
+- Verify runs once per tree: re-run a lane only after an edit it covers (`scripts/affected-packages.sh -- <edited files>` prints it). A green lane is never re-run "to be sure", nor its command under another name (`build.sh` after `--mac`).
 
 ## 7. Present
 

@@ -1,0 +1,1 @@
+INTERNAL: Finishing work in parallel worktrees now integrates one worktree at a time and re-checks only what the rebase can have broken, and verification skips app builds and guard runs that add nothing, so the build queue waits far less. (#838)

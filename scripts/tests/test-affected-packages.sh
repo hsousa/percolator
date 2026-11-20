@@ -32,13 +32,14 @@ expect() { # expect <description> <expected lanes, space-separated> <paths...>
   local description=$1 expected=$2
   shift 2
   lanes "$@"
-  [[ $rc -eq 0 && "$(tr '\n' ' ' < "$work/out" | sed 's/ $//')" == "$expected" ]]
-  check "$description" $?
-  [[ $? -eq 0 ]] || echo "     | expected: $expected"
+  local ok=0
+  [[ $rc -eq 0 && "$(tr '\n' ' ' < "$work/out" | sed 's/ $//')" == "$expected" ]] || ok=1
+  check "$description" $ok
+  [[ $ok -eq 0 ]] || echo "     | expected: $expected"
 }
 
 g=guards
-b="build:PercolatorUI build:--ios"
+b="build:PercolatorUI build:--ios build:--mac"
 expect "Protocol sources -> Protocol + Core + Client, UI and iOS app built (#753)" \
   "PercolatorProtocol PercolatorCore PercolatorClient $g $b" packages/PercolatorProtocol/Sources/P/W.swift
 expect "Protocol tests -> Protocol + Core + Client, UI and iOS app built" \
@@ -51,13 +52,13 @@ expect "Protocol + Client: full UI and iOS lanes absorb the build lanes" \
 expect "Protocol + UI: the UI lane absorbs its build lane" \
   "PercolatorProtocol PercolatorCore PercolatorClient PercolatorUI $g --mac --ios" \
   packages/PercolatorProtocol/Sources/P/W.swift packages/PercolatorUI/Sources/U/V.swift
-expect "Protocol + Mac app: --mac, UI and iOS app still built" \
-  "PercolatorProtocol PercolatorCore PercolatorClient $g $b --mac" packages/PercolatorProtocol/Sources/P/W.swift apps/mac/A.swift
+expect "Protocol + Mac app: --mac absorbs build:--mac, UI and iOS app still built" \
+  "PercolatorProtocol PercolatorCore PercolatorClient $g build:PercolatorUI build:--ios --mac" packages/PercolatorProtocol/Sources/P/W.swift apps/mac/A.swift
 expect "Protocol + iOS app: --ios absorbs build:--ios" \
-  "PercolatorProtocol PercolatorCore PercolatorClient $g build:PercolatorUI --ios" \
+  "PercolatorProtocol PercolatorCore PercolatorClient $g build:PercolatorUI build:--mac --ios" \
   packages/PercolatorProtocol/Sources/P/W.swift apps/ios/A.swift
 expect "all absorbs the build lanes" "all --mac --ios" packages/PercolatorProtocol/Sources/P/W.swift .swiftlint.yml
-expect "Slots -> Slots + Core" "PercolatorSlots PercolatorCore $g" packages/PercolatorSlots/Sources/Slots/S.swift
+expect "Slots -> Slots + Core (the app only embeds the built daemon: no build:--mac)" "PercolatorSlots PercolatorCore $g" packages/PercolatorSlots/Sources/Slots/S.swift
 touch "$repo/scripts/tests/test-xcslot-cold.sh"
 expect "Slots cold detection -> Slots + Core + its live check" "PercolatorSlots PercolatorCore $g scripts/tests/test-xcslot-cold.sh" \
   packages/PercolatorSlots/Sources/Slots/BuildState.swift packages/PercolatorSlots/Sources/xcslot/ColdStateCommand.swift
@@ -65,10 +66,12 @@ expect "other Slots sources -> no live check" "PercolatorSlots PercolatorCore $g
 rm "$repo/scripts/tests/test-xcslot-cold.sh"
 touch "$repo/scripts/tests/test-gc.sh"
 expect "repo config, gitignore -> Core + test-gc (both check this repo's disk.disposable, #807)" \
-  "PercolatorCore $g scripts/tests/test-gc.sh" .percolator.json .gitignore
+  "PercolatorCore scripts/tests/test-gc.sh" .percolator.json .gitignore
 rm "$repo/scripts/tests/test-gc.sh"
 expect "Core -> Core" "PercolatorCore $g" packages/PercolatorCore/Sources/PercolatorCore/C.swift
 expect "Core tests -> Core" "PercolatorCore $g" packages/PercolatorCore/Tests/PercolatorCoreTests/CTests.swift
+expect "Core / Slots manifests -> the Mac app built too (embed-daemon.sh builds their products)" \
+  "PercolatorSlots PercolatorCore $g build:--mac" packages/PercolatorCore/Package.swift packages/PercolatorSlots/Package.swift
 expect "Client -> Client + Core (MCP/harness kits, Core tests) + UI + apps" "PercolatorCore PercolatorClient PercolatorUI $g --mac --ios" packages/PercolatorClient/Package.swift
 expect "UI -> UI + apps" "PercolatorUI $g --mac --ios" packages/PercolatorUI/Sources/PercolatorUI/V.swift
 expect "shared package lint config -> all, apps" "all --mac --ios" packages/swiftlint-tests.yml
@@ -81,21 +84,22 @@ expect "apps/ios project -> --ios + ProjectFormatCheck" "ProjectFormatCheck $g -
 expect "workspace -> ProjectFormatCheck" "ProjectFormatCheck $g" apps/Percolator.xcworkspace/contents.xcworkspacedata
 expect "tools/ProjectFormatCheck -> itself" "ProjectFormatCheck $g" tools/ProjectFormatCheck/Sources/P/main.swift
 expect "browser host -> --host" "$g --host" helpers/browser-host/src/host.mm
-expect "browser host scripts -> --host" "$g --host" scripts/browser-host/test.sh
-expect "a script -> the script tests naming it" "$g scripts/tests/test-a.sh" scripts/a.sh
-expect "test.sh -> its tests, not those naming browser-host/test.sh" "$g scripts/tests/test-a.sh" scripts/test.sh
-expect "a script dir -> the tests naming it" "$g scripts/tests/test-b.sh" scripts/release-notes/compile.sh
-expect "a script test -> itself" "$g scripts/tests/test-c.sh" scripts/tests/test-c.sh
-expect "a nested script-test helper -> every script test" "$g scripts/tests/test-a.sh scripts/tests/test-b.sh scripts/tests/test-c.sh" scripts/tests/lib/stub.sh
-expect "a deleted script test is not a lane" "$g" scripts/tests/test-gone.sh
+expect "browser host scripts -> --host (guards read only helpers/)" "--host" scripts/browser-host/test.sh
+expect "a script -> the script tests naming it, no guards" "scripts/tests/test-a.sh" scripts/a.sh
+expect "test.sh -> its tests, not those naming browser-host/test.sh" "scripts/tests/test-a.sh" scripts/test.sh
+expect "a script dir -> the tests naming it" "scripts/tests/test-b.sh" scripts/release-notes/compile.sh
+expect "a script test -> itself" "scripts/tests/test-c.sh" scripts/tests/test-c.sh
+expect "a nested script-test helper -> every script test" "scripts/tests/test-a.sh scripts/tests/test-b.sh scripts/tests/test-c.sh" scripts/tests/lib/stub.sh
+expect "a deleted script test is not a lane" "" scripts/tests/test-gone.sh
 expect "a yml inside a package -> that package only" "PercolatorCore $g" packages/PercolatorCore/Tests/Fixtures/config.yml
 expect "scripts docs -> guards only" "$g" scripts/AGENTS.md
 expect "area agent docs (excluded from every target) -> guards only (#790)" "$g" \
   packages/PercolatorCore/Sources/PercolatorCore/Agents/AGENTS.md packages/PercolatorClient/AGENTS.md \
   packages/PercolatorUI/CLAUDE.md packages/PercolatorProtocol/AGENTS.md apps/mac/AGENTS.md apps/mac/UITests/CLAUDE.md \
   apps/ios/AGENTS.md helpers/browser-host/AGENTS.md
-expect "docs only -> guards (AGENTS.md size, layering...)" "$g" AGENTS.md docs/internals/xcslot.md
-expect "release notes / commands -> guards" "$g" release-notes/next/1.txt .claude/commands/ptr/issue.md
+expect "root agent doc -> guards (AGENTS.md size)" "$g" AGENTS.md docs/internals/xcslot.md
+expect "docs, release notes, commands -> nothing (no guard reads them, #838)" "" \
+  docs/internals/xcslot.md release-notes/next/1.txt .claude/commands/ptr/issue.md README.md
 expect "several areas merge, each lane once, in order" \
   "PercolatorSlots PercolatorCore PercolatorClient PercolatorUI $g --host --mac --ios scripts/tests/test-a.sh scripts/tests/test-b.sh" \
   scripts/b.sh apps/mac/A.swift packages/PercolatorClient/X.swift helpers/browser-host/x.cc packages/PercolatorCore/Y.swift \
@@ -129,6 +133,58 @@ git -C "$repo" add -A; git -C "$repo" commit -qm host
 echo e > "$repo/scripts/a.sh"
 (cd "$repo" && "$script" --range "$base..$mid") > "$work/out" 2>&1
 [[ $? -eq 0 && "$(tr '\n' ' ' < "$work/out")" == "PercolatorCore $g --mac " ]]; check "--range: that range only, no working tree" $?
+
+# --rebase A..B (#838): after /ptr:done's rebase, only what main's new commits (A..B) and the branch (merge-base with
+# origin/main..working tree) both reach. Each case: a fresh repo, main's paths committed and made origin/main, the branch's
+# committed on top (the rebased state).
+cases=0
+rebase_expect() { # rebase_expect <description> <expected lanes> <main's paths, space-separated> <branch's paths...>
+  local description=$1 expected=$2 main_paths=$3 r p from
+  shift 3
+  cases=$((cases + 1)) r="$work/rebase-$cases"
+  mkdir -p "$r/scripts/tests"
+  git -C "$r" init -q; git -C "$r" config user.name t; git -C "$r" config user.email t@t
+  printf 'script="$here/../a.sh"\n' > "$r/scripts/tests/test-a.sh"
+  touch "$r/README.md"; git -C "$r" add -A; git -C "$r" commit -qm base
+  from=$(git -C "$r" rev-parse HEAD)
+  for p in $main_paths; do mkdir -p "$r/$(dirname "$p")"; echo main >> "$r/$p"; done
+  git -C "$r" add -A; git -C "$r" commit -qm main
+  git -C "$r" update-ref refs/remotes/origin/main HEAD
+  for p in "$@"; do mkdir -p "$r/$(dirname "$p")"; echo branch >> "$r/$p"; done
+  git -C "$r" add -A; git -C "$r" commit -qm branch
+  (cd "$r" && "$script" --rebase "$from..origin/main") > "$work/out" 2>&1
+  rc=$? ok=0
+  [[ $rc -eq 0 && "$(tr '\n' ' ' < "$work/out" | sed 's/ $//')" == "$expected" ]] || ok=1
+  check "--rebase: $description" $ok
+  [[ $ok -eq 0 ]] || echo "     | expected: $expected"
+}
+P=packages/PercolatorProtocol/Sources/P/W.swift C=packages/PercolatorCore/Sources/C/C.swift
+rebase_expect "main docs/release notes only -> nothing" "" "docs/internals/x.md release-notes/next/1.txt" "$C"
+rebase_expect "both in one package -> its full lane" "PercolatorCore $g" "$C" packages/PercolatorCore/Tests/T/T.swift
+rebase_expect "a shared dependent, not the same package -> compile only" "build:PercolatorCore $g" \
+  "$C" packages/PercolatorSlots/Sources/Slots/S.swift
+rebase_expect "main's wire change vs branch's Mac app -> the Mac app built" "$g build:--mac" "$P" apps/mac/Sources/A.swift
+rebase_expect "both in the Mac app -> --mac (it builds the app)" "$g --mac" apps/mac/Sources/A.swift apps/mac/Sources/B.swift
+rebase_expect "main's Client vs branch's UI -> UI and both apps compiled" \
+  "build:PercolatorUI $g build:--mac build:--ios" packages/PercolatorClient/Sources/C/C.swift packages/PercolatorUI/Sources/U/V.swift
+rebase_expect "main's UI vs branch's iOS app -> the iOS app built" "$g build:--ios" packages/PercolatorUI/Sources/U/V.swift apps/ios/Sources/A.swift
+rebase_expect "both in one script -> its tests, no guards" "scripts/tests/test-a.sh" scripts/a.sh scripts/a.sh
+rebase_expect "agent docs on both sides -> guards only (the doc budget)" "$g" AGENTS.md packages/PercolatorCore/AGENTS.md
+rebase_expect "main's agent doc vs branch's script -> nothing" "" AGENTS.md scripts/a.sh
+rebase_expect "all on main's side -> the branch's own lanes, compile level" "build:PercolatorCore $g" .swiftlint.yml "$C"
+# Lanes reached from outside their package dir: both sides touching those files is "the same code" too.
+rebase_expect "both in an app project -> the format check runs" "ProjectFormatCheck $g --mac" \
+  apps/mac/Percolator.xcodeproj/project.xcproj apps/mac/Percolator.xcodeproj/project.xcproj
+rebase_expect "main's Core tests vs branch's repo disk rules -> Core runs (RepoDisposableRulesTests reads them)" \
+  "PercolatorCore" packages/PercolatorCore/Tests/T/RepoDisposableRulesTests.swift .percolator.json
+rebase_expect "both in embed-daemon.sh -> Core (LaunchEffectsTests) and --mac run" "PercolatorCore $g --mac" \
+  apps/mac/Scripts/embed-daemon.sh apps/mac/Scripts/embed-daemon.sh
+rebase_expect "no lane in common -> nothing" "" "$C" scripts/a.sh
+rebase_expect "only guard-read files in common -> guards" "$g" "$C" apps/ios/Sources/A.swift
+(cd "$repo" && "$script" --rebase "$base") > "$work/out" 2>&1
+check "--rebase without .. exits 2" $([[ $? -eq 2 ]]; echo $?)
+(cd "$repo" && "$script" --rebase "nope..$mid") > "$work/out" 2>&1
+check "--rebase with a bad ref exits 2" $([[ $? -eq 2 ]]; echo $?)
 
 (cd "$repo" && "$script" --bogus) > "$work/out" 2>&1
 check "unknown option exits 2" $([[ $? -eq 2 ]]; echo $?)

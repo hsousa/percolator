@@ -798,8 +798,10 @@ private struct Rig {
         rig.server.adopt(transport)
         try transport.receive(1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test)))
         try transport.receive(2, .terminalSubscribe(TerminalSubscribeParams(terminalID: id, streamID: 1)))
-        #expect(await TerminalProbe.eventually { rig.f.terminals.hub.subscriberCount(id) == 1 })
-        // The peer stops reading: the next output leaves the forwarder blocked in a send.
+        // Arm only once the subscribe response is out (#831): the subscriber counts from the attach, before that send, and
+        // arming in between parks the read loop itself, which then never reads the unsubscribe.
+        #expect(await TerminalProbe.eventually { transport.log.contains("exit:stream1") })
+        // The peer stops reading: the forwarder's next send blocks.
         transport.arm()
         _ = await rig.f.terminals.write(Data("echo STUCK\n".utf8), to: id)
         #expect(await TerminalProbe.eventually { transport.armedSends >= 1 })

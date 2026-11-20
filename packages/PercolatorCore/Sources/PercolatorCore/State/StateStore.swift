@@ -75,6 +75,8 @@ public actor StateStore {
     /// Each provider's slash command descriptions and hints (#269; probes and agent launches, `mergeSlashCommandDetails`);
     /// only commands with text, never persisted. A provider with none has no entry.
     public private(set) var slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:]
+    /// Each provider's slash command usage (#824; `HostCacheStore` owns and persists it). A provider with none has no entry.
+    public private(set) var slashCommandUsage: [ProviderID: [String: SlashCommandUse]] = [:]
     /// The agent providers this host knows and whether each can run (`setProviders`; computed by the daemon, never persisted).
     public private(set) var providers: [ProviderInfo] = []
     /// Whether the daemon has Full Disk Access (`FullDiskAccessProbe`); nil when this daemon doesn't probe (tests).
@@ -362,7 +364,8 @@ public actor StateStore {
             projects: projects, sessions: sessionsByID.values.sorted(by: Self.createdFirst), accounts: accounts,
             usage: usage, providers: providers, modelCatalogs: modelCatalogs, sidebar: sidebar,
             defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands,
-            fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails, hostSettings: hostSettings, drain: drain
+            fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails, hostSettings: hostSettings, drain: drain,
+            slashCommandUsage: slashCommandUsage
         )
     }
 
@@ -909,10 +912,21 @@ public actor StateStore {
 
     /// Seeds the host cache's mirror at startup, without events (`HostCacheStore.load`).
     /// Every provider's catalog and commands; an empty list is no entry.
-    func restoreHostCache(usage: [AccountID: AccountUsage], modelCatalogs: [ProviderID: [ModelInfo]], slashCommands: [ProviderID: [String]]) {
+    func restoreHostCache(
+        usage: [AccountID: AccountUsage], modelCatalogs: [ProviderID: [ModelInfo]], slashCommands: [ProviderID: [String]],
+        slashCommandUsage: [ProviderID: [String: SlashCommandUse]] = [:]
+    ) {
         self.usage = usage
         self.modelCatalogs = modelCatalogs.filter { !$0.value.isEmpty }
         self.slashCommands = slashCommands.filter { !$0.value.isEmpty }
+        self.slashCommandUsage = slashCommandUsage.filter { !$0.value.isEmpty }
+    }
+
+    /// Replaces `provider`'s slash command usage and publishes it (`slashCommandUsage {provider, usage}`); every recorded
+    /// run changes it. An empty map removes the entry.
+    func setSlashCommandUsage(provider: ProviderID, _ usage: [String: SlashCommandUse]) {
+        slashCommandUsage[provider] = usage.isEmpty ? nil : usage
+        publish(.slashCommandUsageUpdated(provider: provider, usage: usage))
     }
 
     /// Sets one account's usage and publishes the whole map (`HostCacheStore` owns and persists it).

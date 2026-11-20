@@ -85,6 +85,29 @@ import Testing
         #expect(plain.text == "look")
     }
 
+    /// #824: the popover ranks by the host's usage, and a send that runs a command reports it once.
+    @Test func thePopoverRanksByUsageAndARunIsReported() async {
+        let session = AgentSession(agent: Self.agent, source: { nil })
+        let now = Date()
+        let usage = ["review": SlashCommandUse(score: 3, at: now), "clear": SlashCommandUse(score: 1, at: now)]
+        let ranked = Composer(
+            session: session, isTurnActive: false, focus: .constant(false), initialText: "/", onClear: {}, model: ComposerModel(),
+            hostCommands: ["compact", "review"], commandUsage: usage)
+        #expect(ranked.slashRows?.map(\.name) == ["review", "clear", "compact"])
+
+        var used: [String] = []
+        let cleared = Composer(
+            session: session, isTurnActive: false, focus: .constant(false), initialText: "/clear", onClear: {}, model: ComposerModel(),
+            hostCommands: ["compact"], onSlashCommandUsed: { used.append($0) })
+        cleared.send()
+        #expect(used == ["clear"])
+        let unknown = Composer(
+            session: session, isTurnActive: false, focus: .constant(false), initialText: "/nope", model: ComposerModel(),
+            hostCommands: ["compact"], onSlashCommandUsed: { used.append($0) })
+        unknown.send()
+        #expect(used == ["clear"], "an unknown command isn't counted")
+    }
+
     @Test func attachPutsTheTokenAtTheConvertedCaretAndTheCaretAfterIt() throws {
         let draft = Self.draft()
         let text = "🙂 look here"

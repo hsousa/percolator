@@ -1169,6 +1169,11 @@ extension AgentSupervisor {
         return Account.usageKey(pin: session?.accountID, provider: provider)
     }
 
+    /// `slashCommands.used` (#824): one run of `name` for `provider`, counted in the host cache at `now()`.
+    func recordSlashCommandUse(_ name: String, provider: ProviderID) async {
+        await hostCache.recordSlashCommandUse(name, provider: provider, at: now())
+    }
+
     /// Context and effective settings go on the agent (published by the store only when they changed, so at most once per
     /// message); usage windows and the catalog go to the host cache, slash commands to the project, their descriptions and
     /// hints to the host's (state only). None touches the session's lifecycle fields.

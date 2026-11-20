@@ -5,9 +5,42 @@ import PercolatorProtocol
 
 @Suite(.timeLimit(.minutes(1))) struct SlashPopoverRulesTests {
     private func rows(
-        _ query: String, commands: [String] = [], native: [String] = [], details: [String: SlashCommandDetail] = [:]
+        _ query: String, commands: [String] = [], native: [String] = [], details: [String: SlashCommandDetail] = [:],
+        usage: [String: Double] = [:]
     ) -> [SlashRow] {
-        SlashPopoverRules.rows(for: query, provider: "claude", commands: commands, native: native, details: details)
+        SlashPopoverRules.rows(for: query, provider: "claude", commands: commands, native: native, details: details, usage: usage)
+    }
+
+    // MARK: Usage order (#824)
+
+    @Test func theMostUsedCommandsRankFirstInAnEmptyList() {
+        let names = rows("", commands: ["compact", "ptr:done", "ptr:issue", "review"], native: ["clear", "model"],
+                         usage: ["ptr:issue": 9, "ptr:done": 4.5, "model": 1]).map(\.name)
+        #expect(names == ["ptr:issue", "ptr:done", "model", "clear", "compact", "review"])
+    }
+
+    @Test func unusedCommandsKeepNativeFirstThenAlphabetical() {
+        let names = rows("", commands: ["b", "a"], native: ["model", "clear"], usage: ["zzz": 3]).map(\.name)
+        #expect(names == ["clear", "model", "a", "b"], "a usage entry for an unlisted command changes nothing")
+    }
+
+    @Test func equalScoresFallBackToNativeThenAlphabetical() {
+        let names = rows("", commands: ["b", "a"], native: ["model"], usage: ["a": 2, "b": 2, "model": 2]).map(\.name)
+        #expect(names == ["model", "a", "b"])
+    }
+
+    @Test func matchQualityBeatsUsageWhichOrdersWithinATier() {
+        // "re": "review" and "release" are prefix matches, "ptr:refresh" a boundary one, "score" a substring.
+        let names = rows("re", commands: ["review", "release", "ptr:refresh", "score"], usage: ["score": 50, "ptr:refresh": 20, "review": 1])
+            .map(\.name)
+        #expect(names == ["review", "release", "ptr:refresh", "score"])
+        let exact = rows("review", commands: ["review", "reviewer"], usage: ["reviewer": 99]).map(\.name)
+        #expect(exact == ["review", "reviewer"], "an exact name stays first")
+    }
+
+    @Test func aNonPositiveOrNonFiniteScoreCountsAsUnused() {
+        let names = rows("", commands: ["a", "b", "c"], usage: ["a": -1, "b": .nan, "c": .infinity]).map(\.name)
+        #expect(names == ["a", "b", "c"])
     }
 
     @Test func tiersOrderPrefixBoundarySubstringSubsequence() {
@@ -286,12 +319,14 @@ import PercolatorProtocol
         #expect(cap(0) == 0, "not measured yet")
     }
 
-    @Test func theListShowsUpToEightRowsShortenedToTheRoomButNeverBelowOne() {
+    @Test func theListShowsUpToFiveRowsShortenedToTheRoomButNeverBelowOne() {
         let list = { (count: Int, available: Double) in
             Double(SlashPopoverPlacement.listHeight(rowCount: count, rowHeight: 24, padding: 4, available: available))
         }
         #expect(list(3, 1000) == 3 * 24 + 8, "a short list takes its own height")
-        #expect(list(20, 1000) == 8 * 24 + 8, "at most eight rows")
+        #expect(SlashPopoverPlacement.maxVisibleRows == 5)
+        #expect(list(5, 1000) == 5 * 24 + 8)
+        #expect(list(20, 1000) == 5 * 24 + 8, "at most five rows (the rest scroll)")
         #expect(list(20, 100) == 100, "a short window shortens the list")
         #expect(list(20, 10) == 24 + 8, "one row at least")
         #expect(list(20, -50) == 24 + 8, "even with no room at all")

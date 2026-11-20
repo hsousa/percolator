@@ -163,6 +163,9 @@ public enum Request: Sendable, Equatable {
     /// `usage.refresh`: re-read one account's usage now (its key: an account id or a System id); answered `.accepted`
     /// at once, the figures arrive on the `usage` event. The daemon may skip it (fresh, in flight, backing off). Added in 110.
     case usageRefresh(AccountTarget)
+    /// `slashCommands.used`: the person ran a slash command; answered `.accepted`, the figures arrive on the
+    /// `slashCommandUsage` event. Added in 112 (#824).
+    case slashCommandUsed(SlashCommandUsedParams)
     case agentSetSettings(SetAgentSettingsParams)
     case pairingApprove(id: String)
     case pairingDeny(id: String)
@@ -340,6 +343,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetDefault: "project.setDefault"
         case .accountSetDefault: "account.setDefault"
         case .usageRefresh: "usage.refresh"
+        case .slashCommandUsed: "slashCommands.used"
         case .agentSetSettings: "agent.setSettings"
         case .pairingApprove: "pairing.approve"
         case .pairingDeny: "pairing.deny"
@@ -487,6 +491,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetDefault(let params): try container.encode(params, forKey: key)
         case .accountSetDefault(let params): try container.encode(params, forKey: key)
         case .usageRefresh(let params): try container.encode(params, forKey: key)
+        case .slashCommandUsed(let params): try container.encode(params, forKey: key)
         case .agentSetSettings(let params): try container.encode(params, forKey: key)
         case .pairingApprove(let id), .pairingDeny(let id), .deviceRevoke(let id), .invitationCancel(let id): try container.encode(id, forKey: key)
         case .daemonShutdown(let params): try container.encode(params, forKey: key)
@@ -625,6 +630,7 @@ public enum Request: Sendable, Equatable {
         case "project.setDefault": .projectSetDefault(try container.decode(SetProjectDefaultParams.self, forKey: key))
         case "account.setDefault": .accountSetDefault(try container.decode(SetDefaultAccountParams.self, forKey: key))
         case "usage.refresh": .usageRefresh(try container.decode(AccountTarget.self, forKey: key))
+        case "slashCommands.used": .slashCommandUsed(try container.decode(SlashCommandUsedParams.self, forKey: key))
         case "agent.setSettings": .agentSetSettings(try container.decode(SetAgentSettingsParams.self, forKey: key))
         case "pairing.approve": .pairingApprove(id: try container.decode(String.self, forKey: key))
         case "pairing.deny": .pairingDeny(id: try container.decode(String.self, forKey: key))
@@ -951,6 +957,9 @@ public enum Event: Sendable, Equatable {
     case modelCatalogUpdated(provider: ProviderID, models: [ModelInfo])
     /// One provider's host slash commands (wire `{provider, names, details?}` since 53, `{provider, names}` since 39). Carries no state. Added in 35.
     case slashCommandsUpdated(provider: ProviderID, names: [String], details: [SlashCommandDetail] = [])
+    /// One provider's slash command usage on this host (`Snapshot.slashCommandUsage`), pushed whenever a run is recorded.
+    /// Carries state: a client replaces that provider's map with it. Added in 112 (#824).
+    case slashCommandUsageUpdated(provider: ProviderID, usage: [String: SlashCommandUse])
     /// The host's providers (`Snapshot.providers`), re-sent whenever one's availability changes. Added in 39.
     case providersUpdated([ProviderInfo])
     /// A browser sign-in asked for the code from the sign-in page to be pasted (`account.loginSubmitCode`). Carries no state.
@@ -1014,6 +1023,7 @@ public enum Event: Sendable, Equatable {
         case .usageUpdated: "usage"
         case .modelCatalogUpdated: "modelCatalog"
         case .slashCommandsUpdated: "slashCommands"
+        case .slashCommandUsageUpdated: "slashCommandUsage"
         case .providersUpdated: "providers"
         case .accountLoginNeedsCode: "account.loginNeedsCode"
         case .accountLoginResult: "account.loginResult"
@@ -1052,6 +1062,8 @@ public enum Event: Sendable, Equatable {
         case .modelCatalogUpdated(let provider, let models): try container.encode(ProviderModels(provider: provider, models: models), forKey: key)
         case .slashCommandsUpdated(let provider, let names, let details):
             try container.encode(ProviderSlashCommands(provider: provider, names: names, details: details.isEmpty ? nil : details), forKey: key)
+        case .slashCommandUsageUpdated(let provider, let usage):
+            try container.encode(ProviderSlashCommandUsage(provider: provider, usage: usage), forKey: key)
         case .providersUpdated(let providers): try container.encode(providers, forKey: key)
         case .accountLoginNeedsCode(let target): try container.encode(target, forKey: key)
         case .accountLoginResult(let result): try container.encode(result, forKey: key)
@@ -1089,6 +1101,7 @@ public enum Event: Sendable, Equatable {
         case "usage": .usageUpdated(try container.decode([AccountID: AccountUsage].self, forKey: key))
         case "modelCatalog": try container.decode(ProviderModels.self, forKey: key).event
         case "slashCommands": try container.decode(ProviderSlashCommands.self, forKey: key).event
+        case "slashCommandUsage": try container.decode(ProviderSlashCommandUsage.self, forKey: key).event
         case "providers": .providersUpdated(try container.decode([ProviderInfo].self, forKey: key))
         case "account.loginNeedsCode": .accountLoginNeedsCode(try container.decode(AccountTarget.self, forKey: key))
         case "account.loginResult": .accountLoginResult(try container.decode(AccountLoginResult.self, forKey: key))

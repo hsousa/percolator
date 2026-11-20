@@ -37,6 +37,10 @@ actor LateHostCache: HostCaching {
         await inner?.recordSlashCommandDetails(details, provider: provider)
     }
 
+    func recordSlashCommandUse(_ name: String, provider: ProviderID, at date: Date) async {
+        await inner?.recordSlashCommandUse(name, provider: provider, at: date)
+    }
+
     func recordPlan(_ plan: String?, account: AccountID, at date: Date) async {
         await inner?.recordPlan(plan, account: account, at: date)
     }

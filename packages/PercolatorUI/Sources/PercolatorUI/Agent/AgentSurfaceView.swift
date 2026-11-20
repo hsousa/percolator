@@ -30,6 +30,8 @@ public struct AgentSurfaceView: View {
     let hostCommands: [String]
     let providerID: String
     let commandDetails: [String: SlashCommandDetail]
+    let commandUsage: [String: SlashCommandUse]
+    let onSlashCommandUsed: ((String) -> Void)?
     let startError: String?
     let onSent: () -> Void
     let provider: ProviderInfo?
@@ -78,7 +80,8 @@ public struct AgentSurfaceView: View {
     /// inline in the composer); nil hides/sends those commands as prompts. `projectCommands` (the project's last known slash
     /// commands, united with the agent's own) and `hostCommands` (used while both are empty) feed the composer's known
     /// list (`SlashCommandSource.known`, #197). `commandDetails` (the provider's descriptions and argument hints by name)
-    /// fill the slash popover's footer and decide whether a pick runs or only completes.
+    /// fill the slash popover's footer and decide whether a pick runs or only completes. `commandUsage` (the host's run
+    /// counts, #824) ranks the popover; `onSlashCommandUsed` reports a run (nil: none counted).
     /// `startError` (why the session's first prompt couldn't start) shows above the composer; `onSent` runs on every
     /// prompt sent from the composer (the host clears the error then). `provider` is what gates the tasks chip, the turn
     /// cost and the usage link (`ProviderInfo.effective`: nil is Claude's capabilities). `linkPreviewer` gives transcript links
@@ -103,6 +106,7 @@ public struct AgentSurfaceView: View {
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         commandDetails: [String: SlashCommandDetail] = [:],
+        commandUsage: [String: SlashCommandUse] = [:], onSlashCommandUsed: ((String) -> Void)? = nil,
         startError: String? = nil, onSent: @escaping () -> Void = {}, provider: ProviderInfo? = nil,
         linkPreviewer: LinkPreviewer? = nil, files: TranscriptFiles? = nil,
         onFork: (@MainActor @Sendable (MessageTarget) -> Void)? = nil,
@@ -124,6 +128,8 @@ public struct AgentSurfaceView: View {
         self.hostCommands = hostCommands
         self.providerID = providerID
         self.commandDetails = commandDetails
+        self.commandUsage = commandUsage
+        self.onSlashCommandUsed = onSlashCommandUsed
         self.startError = startError
         self.onSent = onSent
         self.onOpenTasks = onOpenTasks
@@ -207,7 +213,7 @@ public struct AgentSurfaceView: View {
                 providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
                 commandDetails: commandDetails,
                 typeAhead: PendingShortcuts.allowsTypeAhead(pendingRequests: facts.pendingRequests.count, surfaceHasFocus: hasSurfaceFocus),
-                surfaceHasFocus: hasSurfaceFocus
+                surfaceHasFocus: hasSurfaceFocus, commandUsage: commandUsage, onSlashCommandUsed: onSlashCommandUsed
             )
             // A click in the composer chooses it even when `composerFocused` doesn't change (the field already first
             // responder while this surface wasn't the chosen one).

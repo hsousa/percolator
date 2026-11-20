@@ -191,6 +191,9 @@ struct AgentSurfaceInputs: Equatable, Sendable {
     /// The agent's provider (Claude for an agent no longer in the session).
     let provider: ProviderID
     let commandDetails: [String: SlashCommandDetail]
+    /// The host's slash command run counts for the provider (#824): the popover ranks the most used first. Native
+    /// commands count too, so this doesn't follow `providerInfo.slashCommands`.
+    let commandUsage: [String: SlashCommandUse]
     /// New Session's first prompt couldn't start: said above the composer until the next send.
     let startError: String?
     /// What the agent's provider supports (`ProviderInfo.effective`, the one rule: Claude while unreported or unavailable
@@ -241,6 +244,7 @@ struct AgentSurfaceInputs: Equatable, Sendable {
         hostCommands = providerInfo.slashCommands ? store.slashCommands(for: provider) : []
         self.provider = provider
         commandDetails = providerInfo.slashCommands ? store.slashCommandDetails(for: provider) : [:]
+        commandUsage = store.slashCommandUsageByProvider[provider] ?? [:]
         self.startError = startError
         self.providerInfo = providerInfo
         self.providerBlock = providerBlock
@@ -341,6 +345,11 @@ private struct AgentSurfaceHost: View, Equatable {
             hostCommands: inputs.hostCommands,
             providerID: inputs.provider.rawValue,
             commandDetails: inputs.commandDetails,
+            commandUsage: inputs.commandUsage,
+            // Counted by the host (#824); a refusal or lost link only costs that one count.
+            onSlashCommandUsed: { [provider = inputs.provider] name in
+                Task { try? await store.recordSlashCommandUse(name, provider: provider) }
+            },
             startError: inputs.startError,
             onSent: { scene.clearStartError(agentID) },
             provider: inputs.providerInfo,

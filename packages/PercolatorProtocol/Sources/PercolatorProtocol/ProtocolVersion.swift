@@ -122,6 +122,9 @@
 ///     `AccountUsage.modelWeeklyUpdatedAt` (optional) (#826)
 /// 111: session-scoped disk (ADR 0018): `DiskUsageParams.sessionID`, `DiskReclaimParams.sessionID`,
 ///     `DiskVolumeUsage.lowSpaceBytes`, `DiskCheckoutUsage.disposablePaths`, `DiskReclaimEntry.paths` (all optional) (#810)
+/// 112: `slashCommands.used` (`SlashCommandUsedParams`) -> `.accepted`, event `slashCommandUsage`
+///     (`ProviderSlashCommandUsage`), `Snapshot.slashCommandUsage` (`SlashCommandUse`, optional): slash command usage
+///     per host (#824)
 public enum ProtocolVersion {
-    public static let current = 111
+    public static let current = 112
 }

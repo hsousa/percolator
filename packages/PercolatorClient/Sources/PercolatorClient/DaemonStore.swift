@@ -80,10 +80,13 @@ public final class DaemonStore {
     public private(set) var modelCatalogs: [ProviderID: [ModelInfo]] = [:]
     /// Each provider's host slash commands (the catalog probe's, without any project's own); a provider is missing until
     /// known. Each `slashCommands` event replaces only its provider's list (#197, #220).
-    public private(set) var slashCommandsByProvider: [ProviderID: [String]] = [:]
+    public internal(set) var slashCommandsByProvider: [ProviderID: [String]] = [:]
     /// Description and argument hint per provider's slash command (#269); a command with neither is absent. Each `slashCommands`
     /// event replaces its provider's details (none removes the entry); a Welcome replaces all.
-    public private(set) var slashCommandDetailsByProvider: [ProviderID: [SlashCommandDetail]] = [:]
+    public internal(set) var slashCommandDetailsByProvider: [ProviderID: [SlashCommandDetail]] = [:]
+    /// How often each slash command ran on this host, per provider (#824); a provider with none is absent. Each
+    /// `slashCommandUsage` event replaces its provider's map (empty removes the entry); a Welcome replaces all.
+    public internal(set) var slashCommandUsageByProvider: [ProviderID: [String: SlashCommandUse]] = [:]
     /// The models this host's Claude offers (empty until known).
     public var modelCatalog: [ModelInfo] { modelCatalog(for: .claude) }
 
@@ -580,8 +583,7 @@ public final class DaemonStore {
         hostSettings = welcome.snapshot.hostSettings
         drain = welcome.snapshot.drain
         modelCatalogs = welcome.snapshot.modelCatalogs
-        slashCommandsByProvider = welcome.snapshot.slashCommands
-        slashCommandDetailsByProvider = welcome.snapshot.slashCommandDetails
+        adoptSlashCommands(welcome.snapshot)
         accountLogins = [:]
         pendingBrowserApprovals = []
         pendingPersonApprovals = []
@@ -628,6 +630,7 @@ public final class DaemonStore {
         case .slashCommandsUpdated(let provider, let names, let details):
             slashCommandsByProvider[provider] = names
             slashCommandDetailsByProvider[provider] = details.isEmpty ? nil : details
+        case .slashCommandUsageUpdated(let provider, let usage): slashCommandUsageByProvider[provider] = usage.isEmpty ? nil : usage
         case .providersUpdated(let providers): self.providers = providers
         case .accountsUpdated(let accounts):
             self.accounts = accounts

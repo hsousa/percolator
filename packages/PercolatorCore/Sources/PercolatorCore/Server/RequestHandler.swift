@@ -267,6 +267,12 @@ public struct RequestHandler: RequestHandling {
                 return await checkFullDiskAccess()
             case .providersCheck:
                 return .providers(await agents.checkProviders())
+            case .slashCommandUsed(let params):
+                guard HostCacheStore.isUsableCommandName(params.name) else {
+                    return .failure(ProtocolError(code: .invalidRequest, message: "That isn't a slash command name"))
+                }
+                await agents.recordSlashCommandUse(params.name, provider: params.provider)
+                return .accepted
             case .hostSetSetting(let params):
                 return try await setHostSetting(params)
             case .daemonShutdown, .daemonCancelDrain:

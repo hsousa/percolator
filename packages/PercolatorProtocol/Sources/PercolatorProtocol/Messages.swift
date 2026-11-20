@@ -92,6 +92,9 @@ public struct Snapshot: Codable, Hashable, Sendable {
     public var slashCommands: [ProviderID: [String]]
     /// Each provider's host slash commands with description and argument hint; a superset of `slashCommands` (missing until known). Added in 53 (#269).
     public var slashCommandDetails: [ProviderID: [SlashCommandDetail]]
+    /// How often each slash command ran on this host, per provider and name (`SlashCommandUse`); empty from a daemon that
+    /// predates it, omitted when empty, a bad entry drops itself only. Added in 112 (#824).
+    public var slashCommandUsage: [ProviderID: [String: SlashCommandUse]]
     /// Whether the daemon has Full Disk Access (`HostAccess.fullDiskAccess`); nil from a daemon that predates it. Added in 44 (#243).
     public var fullDiskAccess: Bool?
     /// The host's settings (`host.setSetting`); nil from a daemon that predates it, and when the field doesn't decode
@@ -106,7 +109,8 @@ public struct Snapshot: Codable, Hashable, Sendable {
         providers: [ProviderInfo] = [], modelCatalogs: [ProviderID: [ModelInfo]] = [:], sidebar: SidebarLayout? = nil,
         defaultAccountID: AccountID? = nil, defaultAccountIDs: [ProviderID: AccountID] = [:],
         slashCommands: [ProviderID: [String]] = [:], fullDiskAccess: Bool? = nil,
-        slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:], hostSettings: HostSettings? = nil, drain: DaemonDrain? = nil
+        slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:], hostSettings: HostSettings? = nil, drain: DaemonDrain? = nil,
+        slashCommandUsage: [ProviderID: [String: SlashCommandUse]] = [:]
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -119,6 +123,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.defaultAccountIDs = defaultAccountIDs
         self.slashCommands = slashCommands
         self.slashCommandDetails = slashCommandDetails
+        self.slashCommandUsage = slashCommandUsage
         self.fullDiskAccess = fullDiskAccess
         self.hostSettings = hostSettings
         self.drain = drain
@@ -126,7 +131,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case projects, sessions, accounts, usage, providers, modelCatalogs, sidebar, defaultAccountID, defaultAccountIDs, slashCommands, slashCommandDetails, fullDiskAccess,
-            hostSettings, drain
+            hostSettings, drain, slashCommandUsage
     }
 
     /// Tolerant: a daemon that predates accounts sends none.
@@ -143,6 +148,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         defaultAccountIDs = try container.decodeIfPresent([ProviderID: AccountID].self, forKey: .defaultAccountIDs) ?? [:]
         slashCommands = try container.decodeIfPresent([ProviderID: [String]].self, forKey: .slashCommands) ?? [:]
         slashCommandDetails = try container.decodeIfPresent([ProviderID: [SlashCommandDetail]].self, forKey: .slashCommandDetails) ?? [:]
+        slashCommandUsage = SlashCommandUsageCoding.snapshot(container, forKey: .slashCommandUsage)
         fullDiskAccess = try container.decodeIfPresent(Bool.self, forKey: .fullDiskAccess)
         hostSettings = (try? container.decodeIfPresent(HostSettings.self, forKey: .hostSettings)) ?? nil
         drain = (try? container.decodeIfPresent(DaemonDrain.self, forKey: .drain)) ?? nil
@@ -161,19 +167,10 @@ public struct Snapshot: Codable, Hashable, Sendable {
         try container.encode(defaultAccountIDs, forKey: .defaultAccountIDs)
         try container.encode(slashCommands, forKey: .slashCommands)
         if !slashCommandDetails.isEmpty { try container.encode(slashCommandDetails, forKey: .slashCommandDetails) }
+        if !slashCommandUsage.isEmpty { try container.encode(slashCommandUsage, forKey: .slashCommandUsage) }
         try container.encodeIfPresent(fullDiskAccess, forKey: .fullDiskAccess)
         try container.encodeIfPresent(hostSettings, forKey: .hostSettings)
         try container.encodeIfPresent(drain, forKey: .drain)
-    }
-}
-
-/// Whether the daemon can read what only Full Disk Access grants. Added in 44 (#243).
-public struct HostAccess: Codable, Hashable, Sendable {
-    /// Whether the daemon can read what only Full Disk Access grants (`TCC.db`). Added in 44.
-    public var fullDiskAccess: Bool
-
-    public init(fullDiskAccess: Bool) {
-        self.fullDiskAccess = fullDiskAccess
     }
 }
 

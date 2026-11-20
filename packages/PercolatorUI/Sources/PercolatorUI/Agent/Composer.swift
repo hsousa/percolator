@@ -127,6 +127,11 @@ struct Composer: View {
     /// The provider's descriptions and argument hints by command name (`DaemonStore.slashCommandDetails`); a missing
     /// entry has none. The composer's own commands describe themselves (`SlashNativeDetails`).
     var commandDetails: [String: SlashCommandDetail] = [:]
+    /// How often each command ran on the host (`DaemonStore.slashCommandUsageByProvider`, #824): the popover ranks the most
+    /// used first. Decayed to now as the rows are built.
+    var commandUsage: [String: SlashCommandUse] = [:]
+    /// A send ran a slash command (`SlashCommandPlan.usedCommand`): the host counts it. Nil counts nothing.
+    var onSlashCommandUsed: ((String) -> Void)?
     /// Printable keys typed while nothing that takes keys has focus go to the field (#600; `ComposerTextView.typeAhead`).
     var typeAhead = false
     /// The agent surface has its window's focus (empty-space keys come here only then).
@@ -156,9 +161,12 @@ struct Composer: View {
         model: ComposerModel,
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         providerSlashCommands: Bool = true, attachments: ComposerAttachmentsInput? = nil,
-        commandDetails: [String: SlashCommandDetail] = [:], typeAhead: Bool = false, surfaceHasFocus: Bool = false
+        commandDetails: [String: SlashCommandDetail] = [:], typeAhead: Bool = false, surfaceHasFocus: Bool = false,
+        commandUsage: [String: SlashCommandUse] = [:], onSlashCommandUsed: ((String) -> Void)? = nil
     ) {
         self.commandDetails = commandDetails
+        self.commandUsage = commandUsage
+        self.onSlashCommandUsed = onSlashCommandUsed
         self.typeAhead = typeAhead
         self.surfaceHasFocus = surfaceHasFocus
         self.session = session
@@ -231,7 +239,7 @@ struct Composer: View {
             for: token.query, provider: providerID, commands: knownCommands,
             native: SlashCommandRouter.availableNames(
                 hasStatus: hasSettingsCommands, canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil),
-            details: commandDetails)
+            details: commandDetails, usage: commandUsage.mapValues { $0.score(at: .now) })
         let key = SlashDismissal(text: text, range: token.range)
         return SlashPopoverRules.visible(rows, at: key, dismissed: model.slashDismissed).map { ($0, token) }
     }
@@ -433,10 +441,12 @@ struct Composer: View {
     func send() {
         guard ComposerState.canSend(text: text, attachments: attachments, isSending: isBusy, isDisabled: isDisabled) else { return }
         let prompt = text
+        let known = knownCommands
         let action = SlashCommandPlan.action(
-            for: prompt, known: knownCommands,
+            for: prompt, known: known,
             status: hasSettingsCommands ? statusBar.map { StatusBarModel($0, now: .now) } : nil,
             canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil)
+        if let used = SlashCommandPlan.usedCommand(for: prompt, known: known, action: action) { onSlashCommandUsed?(used) }
         switch action {
         case .send:
             model.notice = nil

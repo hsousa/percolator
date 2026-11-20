@@ -49,7 +49,7 @@ public final class EventHub: Sendable {
         case let .browserApprovalRequested(request): .keys([CoalescingKey.session(request.sessionID)])
         case .projectRemoved, .sidebar, .personApprovalRequested: .all
         case .sessionUpserted, .projectUpserted, .accountsDefault, .accountsUpdated, .usageUpdated, .modelCatalogUpdated,
-             .slashCommandsUpdated, .providersUpdated, .accountLoginNeedsCode, .accountLoginResult, .pairingRequested,
+             .slashCommandsUpdated, .slashCommandUsageUpdated, .providersUpdated, .accountLoginNeedsCode, .accountLoginResult, .pairingRequested,
              .pairingResult, .devicesUpdated, .remoteStatusUpdated, .invitationResult, .daemonStopping, .daemonDrain,
              .hostAccessUpdated, .hostSettingsUpdated, .browserApprovalResolved, .personApprovalResolved, .diskLowSpace,
              .diskUsageProgress:

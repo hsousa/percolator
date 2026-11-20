@@ -32,22 +32,28 @@ actor HostCacheStore: HostCaching {
         var modelCatalogs: [String: [ModelInfo]]
         var slashCommands: [String: [String]]
         var contextWindows: [String: Int]?
+        /// Per provider, each slash command's decayed run count (#824); entries checked on load (`sanitized(usage:)`).
+        var slashCommandUsage: [String: [String: SlashCommandUse]] = [:]
         /// What the lenient decode dropped (a provider entry that isn't a list of the right type), for the load's issues.
         /// Never written.
         var dropped: [String] = []
 
         private enum CodingKeys: String, CodingKey {
-            case version, usage, modelCatalogs, providerSlashCommands, contextWindows
+            case version, usage, modelCatalogs, providerSlashCommands, contextWindows, slashCommandUsage
             /// Before providers: Claude's catalog and commands. Read, never written.
             case modelCatalog, slashCommands
         }
 
-        init(version: Int, usage: [AccountID: AccountUsage], modelCatalogs: [String: [ModelInfo]], slashCommands: [String: [String]], contextWindows: [String: Int]?) {
+        init(
+            version: Int, usage: [AccountID: AccountUsage], modelCatalogs: [String: [ModelInfo]], slashCommands: [String: [String]],
+            contextWindows: [String: Int]?, slashCommandUsage: [String: [String: SlashCommandUse]]
+        ) {
             self.version = version
             self.usage = usage
             self.modelCatalogs = modelCatalogs
             self.slashCommands = slashCommands
             self.contextWindows = contextWindows
+            self.slashCommandUsage = slashCommandUsage
         }
 
         init(from decoder: any Decoder) throws {
@@ -59,6 +65,7 @@ actor HostCacheStore: HostCaching {
             modelCatalogs = Self.lenientMap(container, .modelCatalogs, legacy: .modelCatalog, dropped: &dropped)
             slashCommands = Self.lenientMap(container, .providerSlashCommands, legacy: .slashCommands, dropped: &dropped)
             contextWindows = (try? container.decodeIfPresent([String: Int].self, forKey: .contextWindows)) ?? nil
+            slashCommandUsage = Self.lenientUsage(container, dropped: &dropped)
             self.dropped = dropped
         }
 
@@ -81,6 +88,27 @@ actor HostCacheStore: HostCaching {
             return map
         }
 
+        /// `slashCommandUsage`, a wrong-typed map, provider entry or command entry dropped (each named in `dropped`).
+        private static func lenientUsage(_ container: KeyedDecodingContainer<CodingKeys>, dropped: inout [String]) -> [String: [String: SlashCommandUse]] {
+            let key = CodingKeys.slashCommandUsage
+            guard container.contains(key), (try? container.decodeNil(forKey: key)) != true else { return [:] }
+            guard let providers = try? container.decode([String: Lenient<[String: Lenient<SlashCommandUse>]>].self, forKey: key) else {
+                dropped.append("\(key.stringValue): dropped the whole map (not an object of objects)")
+                return [:]
+            }
+            var result: [String: [String: SlashCommandUse]] = [:]
+            for (provider, entries) in providers.sorted(by: { $0.key < $1.key }) {
+                guard let entries = entries.value else {
+                    dropped.append("\(key.stringValue): dropped provider \"\(provider)\" (not an object of uses)")
+                    continue
+                }
+                let bad = entries.filter { $0.value.value == nil }.count
+                if bad > 0 { dropped.append("\(key.stringValue): dropped \(bad) unreadable use(s) of provider \"\(provider)\"") }
+                result[provider] = entries.compactMapValues(\.value)
+            }
+            return result
+        }
+
         func encode(to encoder: any Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encode(version, forKey: .version)
@@ -88,6 +116,7 @@ actor HostCacheStore: HostCaching {
             try container.encode(modelCatalogs, forKey: .modelCatalogs)
             try container.encode(slashCommands, forKey: .providerSlashCommands)
             try container.encodeIfPresent(contextWindows, forKey: .contextWindows)
+            if !slashCommandUsage.isEmpty { try container.encode(slashCommandUsage, forKey: .slashCommandUsage) }
         }
     }
 
@@ -108,6 +137,8 @@ actor HostCacheStore: HostCaching {
     private var usage: [AccountID: AccountUsage] = [:]
     private var catalogs: [ProviderID: [ModelInfo]] = [:]
     private var slashCommands: [ProviderID: [String]] = [:]
+    /// Each provider's slash command usage (#824): at most `SlashCommandList.maxCount` names per provider, `maxProviders`.
+    private var slashCommandUsage: [ProviderID: [String: SlashCommandUse]] = [:]
     /// Each model's context window, by the model name Claude reported it under (daemon-only, not on the wire).
     private var contextWindows: [String: Int] = [:]
     static let maxContextWindowModels = 64
@@ -257,6 +288,7 @@ actor HostCacheStore: HostCaching {
                 slashCommands = Self.sanitized(providers: file.slashCommands, name: "providerSlashCommands", dropped: &dropped) {
                     SlashCommandList.sanitized($0)
                 }
+                slashCommandUsage = Self.sanitized(usage: file.slashCommandUsage, dropped: &dropped)
                 // The rest still loads: these are warnings, so a hand edit's mistake is visible in the log.
                 issues += dropped.map { StateIssue(file: url.path, message: $0) }
             } else {
@@ -267,7 +299,7 @@ actor HostCacheStore: HostCaching {
         for issue in issues {
             Self.logger.warning("\(issue.file, privacy: .public): \(issue.message, privacy: .public)")
         }
-        await state.restoreHostCache(usage: usage, modelCatalogs: catalogs, slashCommands: slashCommands)
+        await state.restoreHostCache(usage: usage, modelCatalogs: catalogs, slashCommands: slashCommands, slashCommandUsage: slashCommandUsage)
         return issues
     }
 
@@ -375,6 +407,60 @@ actor HostCacheStore: HostCaching {
         await state.mergeSlashCommandDetails(provider: provider, details)
     }
 
+    /// Whether `name` is a command name `SlashCommandList` keeps as it is (no `/`, not empty or over-long, no control or
+    /// format characters): only such a name is counted.
+    static func isUsableCommandName(_ name: String) -> Bool {
+        SlashCommandList.sanitized([name]) == [name]
+    }
+
+    private static func isUsableProviderKey(_ key: String) -> Bool {
+        !key.isEmpty && key.utf8.count <= maxProviderKeyBytes
+    }
+
+    /// One run of `name` for `provider` at `date` (#824): its decayed count plus 1 (`SlashCommandUse.recorded`), persisted
+    /// and published as the provider's whole map. An unusable name or provider key, or a provider beyond `maxProviders`, is
+    /// refused; a new name in a full provider (`SlashCommandList.maxCount`) replaces the least used one.
+    func recordSlashCommandUse(_ name: String, provider: ProviderID, at date: Date) async {
+        guard Self.isUsableCommandName(name), Self.isUsableProviderKey(provider.rawValue) else { return }
+        guard slashCommandUsage[provider] != nil || slashCommandUsage.count < Self.maxProviders else { return }
+        var uses = slashCommandUsage[provider] ?? [:]
+        if uses[name] == nil, uses.count >= SlashCommandList.maxCount {
+            for evicted in Self.leastUsed(uses, count: uses.count - SlashCommandList.maxCount + 1, at: date) { uses[evicted] = nil }
+        }
+        uses[name] = SlashCommandUse.recorded(uses[name], at: date)
+        slashCommandUsage[provider] = uses
+        persist()
+        await state.setSlashCommandUsage(provider: provider, uses)
+    }
+
+    /// The `count` names of `uses` with the lowest score at `date` (ties: the later name first, so the earlier stays).
+    private static func leastUsed(_ uses: [String: SlashCommandUse], count: Int, at date: Date) -> [String] {
+        uses.map { ($0.key, $0.value.score(at: date)) }
+            .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0 > $1.0 }
+            .prefix(max(0, count)).map(\.0)
+    }
+
+    /// A file's usage map: unusable provider keys and command names dropped, at most `SlashCommandList.maxCount` names
+    /// per provider (the highest scores, as of their own stamps) and `maxProviders` providers (Claude first, then by id).
+    static func sanitized(usage map: [String: [String: SlashCommandUse]], dropped: inout [String]) -> [ProviderID: [String: SlashCommandUse]] {
+        var result: [ProviderID: [String: SlashCommandUse]] = [:]
+        for (key, uses) in map.sorted(by: { $0.key < $1.key }) {
+            guard isUsableProviderKey(key) else {
+                dropped.append("slashCommandUsage: dropped provider \"\(key.prefix(16))\" (empty or over-long provider id)")
+                continue
+            }
+            var kept = uses.filter { isUsableCommandName($0.key) }
+            if kept.count < uses.count { dropped.append("slashCommandUsage: dropped \(uses.count - kept.count) unusable name(s) of provider \"\(key)\"") }
+            if kept.count > SlashCommandList.maxCount {
+                let latest = kept.values.map(\.at).max() ?? .distantPast
+                for name in leastUsed(kept, count: kept.count - SlashCommandList.maxCount, at: latest) { kept[name] = nil }
+                dropped.append("slashCommandUsage: kept the \(SlashCommandList.maxCount) most used commands of provider \"\(key)\"")
+            }
+            if !kept.isEmpty { result[ProviderID(key)] = kept }
+        }
+        return result.cappedClaudeFirst(maxProviders)
+    }
+
     func recordContextWindow(_ window: Int, model: String) {
         guard Self.validWindow(window, model: model), contextWindows[model] != window else { return }
         guard contextWindows[model] != nil || contextWindows.count < Self.maxContextWindowModels else { return }
@@ -401,7 +487,8 @@ actor HostCacheStore: HostCaching {
                 version: Self.fileVersion, usage: usage,
                 modelCatalogs: Dictionary(uniqueKeysWithValues: catalogs.map { ($0.key.rawValue, $0.value) }),
                 slashCommands: Dictionary(uniqueKeysWithValues: slashCommands.map { ($0.key.rawValue, $0.value) }),
-                contextWindows: contextWindows
+                contextWindows: contextWindows,
+                slashCommandUsage: Dictionary(uniqueKeysWithValues: slashCommandUsage.map { ($0.key.rawValue, $0.value) })
             )
             try PercolatorJSON.encoder().encode(file).write(to: url, options: .atomic)
         } catch {

@@ -59,6 +59,9 @@ protocol HostCaching: Sendable {
     /// Merges `provider`'s slash command descriptions and hints by name (`StateStore.mergeSlashCommandDetails`; never
     /// persisted). Default: keeps nothing.
     func recordSlashCommandDetails(_ details: [SlashCommandDetail], provider: ProviderID) async
+    /// One run of slash command `name` for `provider` at `date` (#824; `HostCacheStore.recordSlashCommandUse`). Default:
+    /// keeps nothing.
+    func recordSlashCommandUse(_ name: String, provider: ProviderID, at date: Date) async
     /// Nil: Claude answered `initialize` without a plan, so a stored one is cleared.
     func recordPlan(_ plan: String?, account: AccountID, at date: Date) async
     /// Remembers a model's context window (daemon-only), so a reopened session can show a percentage before its first turn.
@@ -87,4 +90,6 @@ extension HostCaching {
     }
 
     func recordSlashCommandDetails(_ details: [SlashCommandDetail], provider: ProviderID) async {}
+
+    func recordSlashCommandUse(_ name: String, provider: ProviderID, at date: Date) async {}
 }

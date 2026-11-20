@@ -125,6 +125,7 @@ import Testing
         case .projectSetDefault: "project.setDefault"
         case .accountSetDefault: "account.setDefault"
         case .usageRefresh: "usage.refresh"
+        case .slashCommandUsed: "slashCommands.used"
         case .agentSetSettings: "agent.setSettings"
         case .pairingApprove: "pairing.approve"
         case .pairingDeny: "pairing.deny"
@@ -255,6 +256,7 @@ import Testing
         case .usageUpdated: "usage"
         case .modelCatalogUpdated: "modelCatalog"
         case .slashCommandsUpdated: "slashCommands"
+        case .slashCommandUsageUpdated: "slashCommandUsage"
         case .providersUpdated: "providers"
         case .accountLoginNeedsCode: "account.loginNeedsCode"
         case .accountLoginResult: "account.loginResult"
@@ -438,6 +440,7 @@ import Testing
         109: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         110: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         111: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        112: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -507,6 +510,7 @@ import Testing
         109: ["mac", "ios", "cli", "test", "tool"],
         110: ["mac", "ios", "cli", "test", "tool"],
         111: ["mac", "ios", "cli", "test", "tool"],
+        112: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -573,6 +577,7 @@ import Testing
         109: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         110: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         111: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        112: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -675,6 +680,7 @@ import Testing
             .projectSetDefault(SetProjectDefaultParams(projectID: project.id)),
             .accountSetDefault(SetDefaultAccountParams(accountID: nil)),
             .usageRefresh(AccountTarget(accountID: "a")),
+            .slashCommandUsed(SlashCommandUsedParams(provider: .claude, name: "a")),
             .agentSetSettings(SetAgentSettingsParams(agentID: agent, settings: AgentSettings())),
             .pairingApprove(id: "p"),
             .pairingDeny(id: "p"),
@@ -812,7 +818,7 @@ import Testing
             .sessionUpserted(session), .sessionRemoved(SessionRemoved(sessionID: session.id, projectID: project.id)),
             .agentContext(AgentContext(sessionID: session.id, agentID: AgentID(host: session.id.host, local: "a"), context: ContextUsage(usedTokens: 1))),
             .accountsUpdated([]),
-            .usageUpdated([:]), .modelCatalogUpdated(provider: .claude, models: []), .slashCommandsUpdated(provider: .claude, names: []),
+            .usageUpdated([:]), .modelCatalogUpdated(provider: .claude, models: []), .slashCommandsUpdated(provider: .claude, names: []), .slashCommandUsageUpdated(provider: .claude, usage: [:]),
             .providersUpdated([]),
             .accountLoginNeedsCode(AccountTarget(accountID: "a")), .accountLoginResult(AccountLoginResult(accountID: "a", ok: true)),
             .pairingRequested(PairingInfo(id: "p", code: "123456", deviceName: "iPhone", expiresAt: Date(timeIntervalSince1970: 0))),
@@ -1010,6 +1016,7 @@ import Testing
         109: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         110: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         111: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        112: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1147,5 +1154,6 @@ extension WireSurfaceTests {
         109: [64, 96, 96],
         110: [64, 96, 96],
         111: [64, 96, 96],
+        112: [64, 96, 96],
     ]
 }

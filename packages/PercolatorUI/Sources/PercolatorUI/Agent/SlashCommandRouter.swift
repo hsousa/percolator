@@ -164,6 +164,19 @@ enum SlashSettingsResolver {
 
 /// The composer's decision for its text: routing plus validation, pure.
 enum SlashCommandPlan {
+    /// The command a send of `text` (planned as `action`) ran, for the usage count (#824): a native command (lowercased)
+    /// unless its argument was rejected, or a provider command `known` lists; nil for text, an unknown `/word`, a
+    /// command mid-prompt, and any non-native command while `known` is empty (a typo can't be told apart yet).
+    static func usedCommand(for text: String, known: [String], action: SlashAction) -> String? {
+        if case .reject = action { return nil }
+        let name = String(text.dropFirst().prefix { !$0.isWhitespace })
+        switch SlashCommandRouter.route(text, known: known) {
+        case .native: return name.lowercased()
+        case .passThrough: return known.contains(name) ? name : nil
+        case .unknown, .notACommand: return nil
+        }
+    }
+
     /// `status` is nil when the composer has no status bar data or pick hook: settings commands are then sent as prompts, as
     /// are `/terminal` and `/clear` without their closures.
     static func action(for text: String, known: [String], status: StatusBarModel?, canOpenTerminal: Bool, canClear: Bool) -> SlashAction {

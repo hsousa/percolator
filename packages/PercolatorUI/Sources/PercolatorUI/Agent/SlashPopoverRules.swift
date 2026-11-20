@@ -48,8 +48,8 @@ enum SlashPopoverPlacement {
         max(0, capsuleTop - gap - topMargin)
     }
 
-    /// The most rows the list shows before it scrolls.
-    static let maxVisibleRows = 8
+    /// The most rows the list shows before it scrolls (#824: few, the most used first).
+    static let maxVisibleRows = 5
 
     /// The row list's height: `rowCount` rows up to `maxVisibleRows`, plus `padding` above and below; shortened to
     /// `available` but never below one row (or below the whole list when it is shorter).
@@ -140,10 +140,13 @@ enum SlashPopoverRules {
     private static let boundaries: Set<String> = [":", "-", "_"]
 
     /// Rows for `query` (the word after the slash). Tiers: exact name, prefix, boundary (starts right after `:`, `-` or `_`), substring,
-    /// subsequence; case-insensitive; within a tier native before provider, then alphabetical. A name both native and in
-    /// `commands` shows once, as native; duplicates and empty names are dropped. Empty query: everything, no offsets.
+    /// subsequence; case-insensitive; within a tier the most used first (`usage`: the host's decayed run counts by name,
+    /// #824; missing, non-positive or non-finite = unused), then native before provider, then alphabetical. A name both
+    /// native and in `commands` shows once, as native; duplicates and empty names are dropped. Empty query: everything,
+    /// no offsets.
     static func rows(
-        for query: String, provider: String, commands: [String], native: [String], details: [String: SlashCommandDetail]
+        for query: String, provider: String, commands: [String], native: [String], details: [String: SlashCommandDetail],
+        usage: [String: Double] = [:]
     ) -> [SlashRow] {
         guard query.count <= maxQueryLength else { return [] }
         let needle = query.map { $0.lowercased() }
@@ -156,8 +159,14 @@ enum SlashPopoverRules {
             ranked.append(SlashRow(
                 name: name, isNative: isNative, provider: provider, detail: detail, matchedOffsets: offsets, matchTier: tier))
         }
+        let score = { (name: String) -> Double in
+            guard let value = usage[name], value.isFinite, value > 0 else { return 0 }
+            return value
+        }
         return ranked.sorted { lhs, rhs in
             if lhs.matchTier != rhs.matchTier { return lhs.matchTier < rhs.matchTier }
+            let leftUse = score(lhs.name), rightUse = score(rhs.name)
+            if leftUse != rightUse { return leftUse > rightUse }
             if lhs.isNative != rhs.isNative { return lhs.isNative }
             let left = lhs.name.lowercased(), right = rhs.name.lowercased()
             return left != right ? left < right : lhs.name < rhs.name

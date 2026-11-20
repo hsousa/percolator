@@ -550,6 +550,21 @@ import Testing
         await f.finish()
     }
 
+    /// #833: the deadline is lifted before the welcome goes out, so a client acting on it (here: time moving on) can't
+    /// race the disarm and lose the connection it was just welcomed on.
+    @Test func theHelloDeadlineIsLiftedBeforeTheWelcomeIsSent() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (remote, _, served) = try await f.remoteClient(key: key)
+        await f.clock.waitForSleepers()
+        served.holdSends()
+        _ = try await remote.send(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios)))
+        #expect(await pollUntil { served.heldSendCount == 1 })
+        #expect(f.clock.sleeperCount == 0)
+        await f.finish()
+    }
+
     @Test func silentConnectionsNoLongerLockOutAPairedDeviceAfterTheDeadline() async throws {
         let f = try await RemoteFixture()
         let key = Curve25519.KeyAgreement.PrivateKey()

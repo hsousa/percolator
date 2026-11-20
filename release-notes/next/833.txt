@@ -1,0 +1,1 @@
+INTERNAL: A remote connection's hello deadline is lifted before the welcome is sent, so a client acting on the welcome can no longer race the deadline and lose the connection it was just welcomed on. (#833)

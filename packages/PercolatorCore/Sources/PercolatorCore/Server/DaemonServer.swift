@@ -357,7 +357,7 @@ public final class DaemonServer: @unchecked Sendable {
 
     /// The served loop of a connection past any gate (see `serve`). `replay` is a frame the gate already read (the
     /// hello that found the device paired); it is handled before `frames`. `welcomed` runs once hello is answered
-    /// with a welcome.
+    /// with a welcome, before that welcome is sent: a client acting on it can't race what it lifts (#833).
     ///
     /// One loop over every request kind, with the per-connection stream bookkeeping they share; splitting it would scatter
     /// that state across helpers.
@@ -569,11 +569,11 @@ public final class DaemonServer: @unchecked Sendable {
                         if case .welcome = response, scope == nil, let persons = served.persons {
                             catchUp += await persons.pendingNotices()
                         }
+                        if case .welcome = response { onWelcome() }
                         try await send(response, id: id, on: connection)
                         if case let .welcome(welcome) = response {
                             welcomed = true
                             (toolScope, toolToken) = (scope, token ?? "")
-                            onWelcome()
                             let tokens = served.toolTokens
                             forwarding = Task {
                                 // To this connection alone, before the live stream (it dedupes a repeat by id).

@@ -82,20 +82,21 @@ struct MessageStrip: View {
             || MessageActions.toolbarForcedVisible(for: target, context: context)
     }
 
-    /// An always-present base carries the id, so the strip stays in the accessibility tree while the toolbar on it is
-    /// transparent. A transparent toolbar's buttons leave the tree (VoiceOver doesn't land on invisible buttons; the row's
-    /// own actions cover it), so a button's presence is what says the toolbar shows. A `.contain` group exposes no value.
+    /// An always-present base carries the id, so the strip stays in the accessibility tree while it has no toolbar. The
+    /// toolbar exists only while shown (#788: a table's strips are built per switch, most never hovered); a hidden strip's
+    /// buttons are absent (VoiceOver and the keyboard reach the row's own actions: its accessibility actions and menu), so
+    /// a button's presence is what says the toolbar shows. A `.contain` group exposes no value.
     var body: some View {
-        let actions = MessageActions.actions(for: target, context: context)
         Color.clear
             .frame(maxWidth: .infinity, minHeight: MessageActions.stripHeight, maxHeight: MessageActions.stripHeight)
             .overlay(alignment: MessageStripPlacement.alignment(for: target.kind).swiftUI) {
-                MessageToolbar(target: target, actions: actions, focusedAction: $focusedAction) {
-                    if let sentAt = target.sentAt { MessageToolbarTimestamp(sentAt: sentAt, rowID: target.rowID) }
+                if isShown {
+                    MessageToolbar(target: target, actions: MessageActions.actions(for: target, context: context),
+                                   focusedAction: $focusedAction) {
+                        if let sentAt = target.sentAt { MessageToolbarTimestamp(sentAt: sentAt, rowID: target.rowID) }
+                    }
+                    .transition(.opacity)
                 }
-                    .opacity(isShown ? 1 : 0)
-                    // Hidden: clicks in the strip do nothing; the buttons stay focusable so keyboard navigation reveals them.
-                    .allowsHitTesting(isShown)
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("message-toolbar-\(target.rowID)")

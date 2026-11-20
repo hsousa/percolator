@@ -165,7 +165,9 @@ import Testing
         coordinator.refreshChrome()
         let cells = Rows.drawnCells(probe)
         let cell = try #require(cells["reply"])
-        await probe.settle { coordinator.chrome.reports["reply"]?.items.isEmpty == false }
+        await probe.settle { coordinator.chrome.reports["reply"] != nil }
+        // #788: a hidden strip builds no toolbar (only what shows without a pointer): it lays out no buttons to report.
+        #expect(coordinator.chrome.reports["reply"] == MessageStripReport(isShown: false, items: []))
         let strip = try #require(Self.strip(cell))
         #expect(strip.accessibilityIdentifier() == "message-toolbar-reply")
         #expect(strip.accessibilityRole() == .group)
@@ -218,6 +220,31 @@ import Testing
         coordinator.pointerMoved(toWindow: nil)
         await probe.settle { Self.itemIDs(Self.strip(cell)).isEmpty }
         #expect(Self.strip(cell) != nil, "the strip stays")
+        // Its toolbar is gone once hidden (#788), not kept transparent: the report says so after the fade.
+        await probe.settle { coordinator.chrome.reports["reply"]?.items.isEmpty == true }
+        #expect(coordinator.chrome.reports["reply"]?.isShown == false)
+        // Hovered again, the toolbar is built anew with its buttons.
+        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: row.midX, y: row.minY + 4), in: table))
+        await probe.settle { !Self.itemIDs(Self.strip(cell)).isEmpty }
+        #expect(Self.itemIDs(Self.strip(cell)).first == "message-action-copy-reply")
+    }
+
+    /// A reply with a send time: hidden, its strip reports nothing (#788: no toolbar, no time built); hovered, the time
+    /// shows after the buttons.
+    @Test func aHoveredReplyWithASendTimeShowsItsTime() async throws {
+        let timed = TranscriptRow.text(id: "timed", text: "Done.", isStreaming: false, sentAt: Date(timeIntervalSince1970: 0))
+        let (probe, _) = await Self.probe([Prompts.prompt("hi"), timed])
+        let coordinator = try #require(probe.coordinator)
+        let table = try #require(probe.table)
+        coordinator.refreshChrome()
+        await probe.settle { coordinator.chrome.reports["timed"] != nil }
+        #expect(coordinator.chrome.reports["timed"]?.items.isEmpty == true)
+        let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: "timed")))
+        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: row.midX, y: row.minY + 4), in: table))
+        await probe.settle { coordinator.chrome.reports["timed"]?.items.contains { $0.id == "message-time-timed" } == true }
+        let items = try #require(coordinator.chrome.reports["timed"]?.items)
+        #expect(items.last?.id == "message-time-timed" && items.last?.role == .text)
+        #expect(items.first?.id == "message-action-copy-timed")
     }
 
     /// A queued row's toolbar always shows (no hover): its buttons are elements, Edit's enabled state mirrors the

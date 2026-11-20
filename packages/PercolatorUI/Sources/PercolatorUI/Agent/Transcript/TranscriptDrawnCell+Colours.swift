@@ -26,6 +26,7 @@ extension TranscriptDrawnCell {
         // `Color.statusError` / `.statusWaiting`.
         case .error: .systemRed
         case .waiting: .systemOrange
+        case .accent: .controlAccentColor
         }
     }
     /// `ThinkingLine`'s bar (`.quaternary`).

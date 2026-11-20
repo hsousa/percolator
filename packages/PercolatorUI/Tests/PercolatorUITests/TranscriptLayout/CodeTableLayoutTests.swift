@@ -34,6 +34,12 @@ import Testing
 
     static func fence(_ code: String, _ language: String = "swift") -> String { "```\(language)\n\(code)\n```" }
 
+    /// The row's pieces drawn in `expansion` (a code block lays out every Wrap / Preview state, #859: the folds pick one).
+    static func shown(_ row: RowLayout, _ expansion: Expansion = [:]) -> [RowLayout.PlacedPiece] {
+        let geometry = FoldGeometry(folds: row.folds, expansion: row.expansion { expansion[$0] ?? $1 })
+        return row.pieces.filter { !geometry.hides(top: $0.origin.y, bottom: $0.origin.y + $0.layout.height) }
+    }
+
     // MARK: Column sizing
 
     /// Columns that fit keep their natural (widest unwrapped cell) widths.
@@ -154,8 +160,8 @@ import Testing
     @Test func aCodeBlockHasAHeaderAndUnwrappedCode() throws {
         let long = String(repeating: "x", count: 40)
         let row = try #require(Self.reply(Self.fence("let a = 1\nlet b = \"\(long)\"")))
-        try #require(row.pieces.count == 1)
-        let piece = row.pieces[0].layout
+        try #require(Self.shown(row).count == 1)
+        let piece = Self.shown(row)[0].layout
         let (code, inClip) = try #require(Self.codeText(piece))
         #expect(!inClip)
         #expect(code.layout.lines.count == 2)
@@ -172,7 +178,7 @@ import Testing
         let marks = piece.decorations.compactMap { if case .languageMark(_, let mark) = $0 { mark } else { nil } }
         #expect(marks == [.asset("language-swift")])
         #expect(piece.texts.first?.layout.string.string == "Swift")
-        #expect(row.height == TranscriptRowInsets.standard + piece.height + TranscriptRowInsets.standard)
+        #expect(row.height([:]) == TranscriptRowInsets.standard + piece.height + TranscriptRowInsets.standard)
     }
 
     /// Without a fence tag: no label, no mark; an unknown tag: as written, with the generic symbol.
@@ -241,10 +247,11 @@ import Testing
         }
         let text = Self.fence("let a = 1") + "\n\nThen:\n\n```swift\nlet b = 2"
         let streaming = try #require(Self.reply(text, isStreaming: true))
+        // Pieces: block 0's scrolling and wrapped variants, the prose, the last block's two variants (#859).
         #expect(roles(streaming, 0).contains(.keyword))
-        #expect(!roles(streaming, 2).contains(.keyword))
+        #expect(!roles(streaming, 3).contains(.keyword))
         let finished = try #require(Self.reply(text + "\n```"))
-        #expect(roles(finished, 2).contains(.keyword))
+        #expect(roles(finished, 3).contains(.keyword))
     }
 
     /// A column's minimum keeps a word with an astral character, and a chip with its padding, whole.
@@ -271,10 +278,13 @@ import Testing
     /// Blocks keep their `Spacing.m` gap around code and tables.
     @Test func codeAndTablesStackLikeBlocks() throws {
         let row = try #require(Self.reply("Before\n\n" + Self.fence("x") + "\n\n| A |\n|---|\n| b |\n\nAfter"))
-        try #require(row.pieces.count == 4)
+        let shown = Self.shown(row)
+        try #require(shown.count == 4)
+        let geometry = FoldGeometry(folds: row.folds, expansion: row.expansion { $1 })
         for index in 1..<4 {
-            let above = row.pieces[index - 1]
-            #expect(abs(Double(row.pieces[index].origin.y) - (Double(above.origin.y) + above.layout.height + Double(Spacing.m))) < 0.001)
+            let above = shown[index - 1]
+            let aboveTop = geometry.y(above.origin.y)
+            #expect(abs(geometry.y(shown[index].origin.y) - (aboveTop + above.layout.height + Double(Spacing.m))) < 0.001)
         }
     }
 
@@ -290,7 +300,7 @@ import Testing
         // One element per cell, at the cell (as the SwiftUI grid's `Text`s; one long value doesn't match UI queries).
         let cells = row.regions.suffix(4)
         #expect(cells.map(\.text) == ["A", "B", "c", "d"])
-        let table = row.pieces[2]
+        let table = row.pieces[3]
         let first = try #require(table.layout.texts.first)
         #expect(cells.first?.rect.origin == CGPoint(x: first.origin.x, y: table.origin.y + first.origin.y))
         let code = try #require(byID["code-block"])

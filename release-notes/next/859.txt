@@ -1,0 +1,1 @@
+NEW: Added Wrap and Markdown Preview toggles to transcript code blocks. (#859)

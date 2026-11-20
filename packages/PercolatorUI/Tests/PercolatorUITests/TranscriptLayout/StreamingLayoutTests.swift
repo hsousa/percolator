@@ -59,7 +59,8 @@ import Testing
             let before = pieces.builds
             let row = try #require(Self.layout(text, streaming: true, version: version, pieces: pieces))
             let built = pieces.builds - before
-            #expect(built <= 1, "flush \(version) (\(text.suffix(12).debugDescription)) laid out \(built) pieces")
+            // One block: a code block's Wrap states are two pieces (#859).
+            #expect(built <= 2, "flush \(version) (\(text.suffix(12).debugDescription)) laid out \(built) pieces")
             if built == 1 { #expect(row.pieceKeys.last.map { pieces.contains($0) } == true) }
         }
         let before = pieces.builds
@@ -80,8 +81,9 @@ import Testing
             case .prose: false
             }
         })
-        #expect(finished.count == 2)
-        guard case .code(_, _, highlighted: true) = finished.first(where: { if case .code = $0.source { true } else { false } })?.source
+        // The table and the code block's scrolling and wrapped pieces (#859).
+        #expect(finished.count == 3)
+        guard case .code(_, _, highlighted: true, _) = finished.first(where: { if case .code = $0.source { true } else { false } })?.source
         else {
             Issue.record("a code block whose fence closed highlights")
             return
@@ -223,7 +225,7 @@ import Testing
     @Test func codeHighlightsOnceItsFenceCloses() throws {
         func highlighted(_ text: String) throws -> Bool {
             let row = try #require(Self.layout(text, streaming: true, version: 1, pieces: TranscriptPieceCache()))
-            for key in row.pieceKeys { if case .code(_, _, let highlighted) = key.source { return highlighted } }
+            for key in row.pieceKeys { if case .code(_, _, let highlighted, _) = key.source { return highlighted } }
             Issue.record("no code block in \(text.debugDescription)")
             return false
         }

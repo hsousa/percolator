@@ -35,11 +35,14 @@ struct CodeLanguageMark: View {
     }
 }
 
-/// A code block's top strip (#92): its language (`Languages.label`, nothing without a fence tag) and a copy button that
-/// writes the whole code to `MessageActionContext.pasteboard` and flashes a checkmark.
+/// A code block's top strip (#92): its language (`Languages.label`, nothing without a fence tag), the Wrap and Preview /
+/// Source toggles (#859, caption, borderless, tinted while on; nil binding: not offered) and a copy button that writes
+/// the whole code to `MessageActionContext.pasteboard` and flashes a checkmark.
 struct CodeBlockHeader: View {
     let code: String
     let language: String?
+    var wrap: Binding<Bool>?
+    var previewing: Binding<Bool>?
     @Environment(\.messageActionContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var flash = ConfirmationFlash()
@@ -57,6 +60,11 @@ struct CodeBlockHeader: View {
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
+            if let wrap { toggle(wrap, symbol: CodeBlockLayout.wrapSymbol, title: Text("Wrap", bundle: #bundle), id: "code-block-wrap") }
+            if let previewing {
+                toggle(previewing, symbol: CodeBlockLayout.previewSymbol(previewing: previewing.wrappedValue),
+                       title: Text("Preview", bundle: #bundle), id: "code-block-preview")
+            }
             Button(action: copy) {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .contentTransition(.symbolEffect(.replace))
@@ -76,6 +84,24 @@ struct CodeBlockHeader: View {
         // At least the drawn header's height (macOS caption fits it); larger Dynamic Type only grows the row.
         .frame(minHeight: CodeBlockMetrics.headerHeight)
         .onDisappear { flash.reset() }
+    }
+
+    /// A header toggle: its glyph tinted while on, reading On / Off.
+    private func toggle(_ isOn: Binding<Bool>, symbol: String, title: Text, id: String) -> some View {
+        Button {
+            withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { isOn.wrappedValue.toggle() }
+        } label: {
+            Image(systemName: symbol)
+                .font(.caption)
+                .frame(minWidth: CodeBlockMetrics.headerHeight, minHeight: CodeBlockMetrics.headerHeight)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(isOn.wrappedValue ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityValue(Text(isOn.wrappedValue ? "On" : "Off", bundle: #bundle))
+        .accessibilityIdentifier(id)
     }
 
     private func copy() {

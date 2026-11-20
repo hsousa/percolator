@@ -9,7 +9,7 @@ final class TranscriptPieceCache: Sendable {
     /// What a piece is laid out from.
     enum Source: Hashable, Sendable {
         case prose(ProseRow)
-        case code(String, language: String?, highlighted: Bool)
+        case code(String, language: String?, highlighted: Bool, variant: CodeBlockVariant)
         case table(MarkdownTableModel)
     }
 
@@ -159,8 +159,9 @@ enum TranscriptLayoutBuilder {
         // A reply reads as regions in block order (#741): one per prose row (paragraph run, list item, quote, as
         // `ProseRow`s), a code block's label and code, a table's cells, a file image.
         var regions: [AccessibleRegion] = []
-        func cached(_ source: TranscriptPieceCache.Source, make: () -> PieceLayout) -> PieceLayout {
-            let key = TranscriptPieceCache.Key(source: source, width: context.width, bodySize: context.bodySize)
+        var folds: [Fold] = []
+        func cached(_ source: TranscriptPieceCache.Source, width: Double? = nil, make: () -> PieceLayout) -> PieceLayout {
+            let key = TranscriptPieceCache.Key(source: source, width: width ?? context.width, bodySize: context.bodySize)
             keys.append(key)
             return pieces.piece(key, make: make)
         }
@@ -186,16 +187,15 @@ enum TranscriptLayoutBuilder {
                 // A streaming reply's last code block is still being written: plain (no parse per chunk) until its
                 // fence's closing line ends, then highlighted once: later chunks and the finished reply reuse that piece.
                 let highlights = !isStreaming || blockIndex < blocks.count - 1 || endsAfterClosedFence
-                let piece = cached(.code(code, language: language, highlighted: highlights)) {
-                    CodeBlockLayout.make(code: code, language: language, context: context, highlights: highlights)
+                // Every state of the block (Wrap, Preview, #859) is laid out: the row's folds pick the one that shows.
+                let stack = CodeBlockStack.make(code: code, language: language, row: id, block: blockIndex, top: y,
+                                                context: context, highlights: highlights) { source, width, make in
+                    cached(source, width: width, make: make)
                 }
-                placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y), quoteBarAbove: 0))
-                if let label = CodeBlockLayout.labelRect(in: piece), let text = piece.texts.first?.layout.string.string {
-                    regions.append(AccessibleRegion(id: "code-block-language", rect: label.offsetBy(dx: 0, dy: y), text: text))
-                }
-                regions.append(AccessibleRegion(id: "code-block", rect: CodeBlockLayout.codeRect(in: piece).offsetBy(dx: 0, dy: y),
-                                                text: code))
-                y += piece.height
+                placed += stack.pieces
+                folds += stack.folds
+                regions += stack.regions
+                y += stack.height
             case .table(let table):
                 let piece = cached(.table(table)) { TableLayout.make(table, context: context).piece }
                 placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y), quoteBarAbove: 0))
@@ -219,6 +219,7 @@ enum TranscriptLayoutBuilder {
         }
         var row = RowLayout(id: id, version: version, context: context, pieces: placed,
                             height: y + inset + context.actionStrip, pieceKeys: keys, regions: regions)
+        row.folds = folds
         if isStreaming { row.streams = [id] }
         row.sweepsIn = true
         return row

@@ -3,17 +3,46 @@ import CoreText
 import Foundation
 import Synchronization
 
-/// A fenced code block (#737, `HighlightedCodeBlock`'s look): a header strip (language mark and label, Copy trailing)
-/// over the code in code mono (`TranscriptType.codeSize`), never wrapped, highlighted for its language (tree-sitter spans as `TextRole.syntax`
-/// runs, laid out off main with the row), `CodeBlockMetrics` insets, on a `SyntaxPalette.fill` with a border. Code wider
-/// than the row moves into a `ClipSlot` under the header: the cell scrolls it sideways.
+/// A fenced code block (#737, `HighlightedCodeBlock`'s look): a header strip (language mark and label, the Wrap and
+/// Preview toggles when `controls` is set, Copy trailing) over the code in code mono (`TranscriptType.codeSize`),
+/// highlighted for its language (tree-sitter spans as `TextRole.syntax` runs, laid out off main with the row),
+/// `CodeBlockMetrics` insets, on a `SyntaxPalette.fill` with a border. Unwrapped code wider than the row moves into a
+/// `ClipSlot` under the header: the cell scrolls it sideways. Wrapped (#859) it breaks at the row width. `stack` lays
+/// out every state of a block (`CodeBlockStack`).
 enum CodeBlockLayout {
     static let cornerRadius = 10.0
 
-    static func make(code: String, language: String?, context: TranscriptLayoutContext,
-                     highlightLimit: Int = HighlightedText.maxHighlightedLength, highlights: Bool = true,
-                     spans spanCache: CodeSpanCache = .shared) -> PieceLayout {
-        let width = context.width
+    /// The header toggles of one laid-out state (#859).
+    struct Controls: Hashable, Sendable {
+        /// Laid out wrapped; the Wrap button reads on.
+        var wrap = false
+        /// The Markdown preview is showing (Source reads on); no Wrap then.
+        var previewing = false
+        /// Markdown fences: Preview / Source is offered.
+        var offersPreview = false
+
+        var showsWrap: Bool { !previewing }
+    }
+
+    /// The header buttons' rects (block-relative), Wrap, Preview, then Copy trailing, each a header-high square.
+    static func buttonRects(width: Double, controls: Controls?) -> (copy: CGRect, preview: CGRect?, wrap: CGRect?) {
+        let header = CodeBlockMetrics.headerHeight
+        let copy = CGRect(x: width - Double(Spacing.xs) - header, y: 0, width: header, height: header)
+        guard let controls else { return (copy, nil, nil) }
+        let preview = controls.offersPreview ? copy.offsetBy(dx: -header, dy: 0) : nil
+        let wrap = controls.showsWrap ? (preview ?? copy).offsetBy(dx: -header, dy: 0) : nil
+        return (copy, preview, wrap)
+    }
+
+    /// The Wrap button's symbol; Preview's reads Source (a code glyph) while previewing.
+    static let wrapSymbol = "arrow.turn.down.left"
+    static func previewSymbol(previewing: Bool) -> String {
+        previewing ? "chevron.left.forwardslash.chevron.right" : "eye"
+    }
+
+    /// The header strip's texts and chrome: the language mark and label, the toggles, Copy.
+    private static func header(code: String, language: String?, context: TranscriptLayoutContext,
+                               controls: Controls?) -> (texts: [PieceLayout.PlacedText], chrome: [PieceLayout.Decoration]) {
         let padding = CodeBlockMetrics.padding
         let header = CodeBlockMetrics.headerHeight
         var texts: [PieceLayout.PlacedText] = []
@@ -24,24 +53,48 @@ enum CodeBlockLayout {
             chrome.append(.languageMark(CGRect(x: padding, y: (header - size) / 2, width: size, height: size), mark))
             labelX += size + Double(Spacing.xs)
         }
-        let copy = CGRect(x: width - Double(Spacing.xs) - header, y: 0, width: header, height: header)
+        let rects = buttonRects(width: context.width, controls: controls)
+        let leftmost = rects.wrap ?? rects.preview ?? rects.copy
         if let label = Languages.label(for: language) {
             let font = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
             let layout = TextLayout(TranscriptText.plain(label, font: font, role: .secondary), x: 0,
-                                    width: max(copy.minX - Double(Spacing.s) - labelX, 1), lineSpacing: 0, maxLines: 1)
+                                    width: max(leftmost.minX - Double(Spacing.s) - labelX, 1), lineSpacing: 0, maxLines: 1)
             texts.append(.init(layout: layout, origin: CGPoint(x: labelX, y: (header - layout.height) / 2), role: .chrome))
         }
-        chrome.append(.copyCode(copy, code: code))
+        let pointSize = TranscriptType.size(.caption, bodySize: context.bodySize)
+        if let controls {
+            if let wrap = rects.wrap {
+                chrome.append(.symbol(SymbolSlot(name: wrapSymbol, rect: wrap, tint: controls.wrap ? .accent : .secondary,
+                                                 pointSize: pointSize)))
+            }
+            if let preview = rects.preview {
+                chrome.append(.symbol(SymbolSlot(name: previewSymbol(previewing: controls.previewing), rect: preview,
+                                                 tint: controls.previewing ? .accent : .secondary, pointSize: pointSize)))
+            }
+        }
+        chrome.append(.copyCode(rects.copy, code: code))
+        return (texts, chrome)
+    }
+
+    static func make(code: String, language: String?, context: TranscriptLayoutContext,
+                     highlightLimit: Int = HighlightedText.maxHighlightedLength, highlights: Bool = true,
+                     spans spanCache: CodeSpanCache = .shared, controls: Controls? = nil) -> PieceLayout {
+        let width = context.width
+        let padding = CodeBlockMetrics.padding
+        let header = CodeBlockMetrics.headerHeight
+        var (texts, chrome) = Self.header(code: code, language: language, context: context, controls: controls)
         let font = TranscriptFonts.monospaced(size: TranscriptType.codeSize(bodySize: context.bodySize))
         let spans = highlights && language != nil && code.utf16.count <= highlightLimit
             ? spanCache.spans(code, language: language) : []
+        let wraps = controls?.wrap == true
         let text = TextLayout(DiffLayout.attributed(code.isEmpty ? " " : code, spans: spans, font: font), x: 0,
-                              width: .greatestFiniteMagnitude, lineSpacing: CodeBlockMetrics.lineSpacing)
+                              width: wraps ? max(width - 2 * padding, 1) : .greatestFiniteMagnitude,
+                              lineSpacing: CodeBlockMetrics.lineSpacing)
         let height = header + CodeBlockMetrics.topPadding + text.height + padding
         let full = CGRect(x: 0, y: 0, width: width, height: height)
         var decorations: [PieceLayout.Decoration] = [.fill(full, radius: cornerRadius, .code)] + chrome
         let contentWidth = (text.lines.map(\.width).max() ?? 0) + 2 * padding
-        if contentWidth > width + 0.5 {
+        if contentWidth > width + 0.5 && !wraps {
             // Inside the 1 pt border: the clip view covers what it frames.
             let frame = CGRect(x: 1, y: header, width: width - 2, height: height - header - 1)
             let content = PieceLayout(texts: [.init(layout: text, origin: CGPoint(x: padding - 1, y: CodeBlockMetrics.topPadding),
@@ -53,6 +106,19 @@ enum CodeBlockLayout {
         }
         decorations.append(.border(full, radius: cornerRadius, .quaternary))
         return PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: decorations)
+    }
+
+    /// A block's frame with nothing but its header inside (the Markdown preview's: its content is placed pieces over
+    /// the `contentHeight` it leaves).
+    static func frame(code: String, language: String?, context: TranscriptLayoutContext, contentHeight: Double,
+                      controls: Controls) -> PieceLayout {
+        let header = CodeBlockMetrics.headerHeight
+        let parts = Self.header(code: code, language: language, context: context, controls: controls)
+        let height = header + CodeBlockMetrics.topPadding + contentHeight + CodeBlockMetrics.padding
+        let full = CGRect(x: 0, y: 0, width: context.width, height: height)
+        let decorations: [PieceLayout.Decoration] = [.fill(full, radius: cornerRadius, .code)] + parts.chrome
+            + [.border(full, radius: cornerRadius, .quaternary)]
+        return PieceLayout(texts: parts.texts, quoteBar: nil, height: height, decorations: decorations)
     }
 
     /// Where the code reads in a block laid out by `make` (under the header, across it).

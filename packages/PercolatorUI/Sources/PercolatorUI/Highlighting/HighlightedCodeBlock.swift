@@ -114,21 +114,55 @@ struct HighlightedCodeBlock: View {
     let code: String
     let language: String?
     var cache: CodeHighlightCache = .shared
+    /// The transcript row and the block's index in it: the toggles' state lives in `TranscriptRowState` under their
+    /// `CodeBlockOptions` keys (#859). Without them (streaming text, previews) it is the view's own.
+    var row: String?
+    var index = 0
+    @Environment(\.transcriptRowState) private var rowState
     @State private var highlighted: HighlightedText.Tagged<HighlightedText.CodeInput>?
+    @State private var ownWrap: Bool?
+    @State private var ownPreview = false
+
+    private func key(_ control: CodeBlockOptions.Control) -> String? {
+        row.map { CodeBlockOptions.key(row: $0, block: index, control) }
+    }
+
+    private var wrapsByDefault: Bool { CodeBlockOptions.wrapsByDefault(language: language) }
+
+    private var wrap: Binding<Bool> {
+        Binding {
+            if let rowState, let key = key(.wrap) { return rowState.isExpanded(key, default: wrapsByDefault) }
+            return ownWrap ?? wrapsByDefault
+        } set: { value in
+            if let rowState, let key = key(.wrap) { rowState.setExpanded(key, value) } else { ownWrap = value }
+        }
+    }
+
+    private var previewing: Binding<Bool> {
+        Binding {
+            if let rowState, let key = key(.preview) { return rowState.isExpanded(key, default: false) }
+            return ownPreview
+        } set: { value in
+            if let rowState, let key = key(.preview) { rowState.setExpanded(key, value) } else { ownPreview = value }
+        }
+    }
 
     var body: some View {
         let input = HighlightedText.CodeInput(code: code, language: language)
+        let offersPreview = CodeBlockOptions.offersPreview(language: language)
+        let isPreviewing = offersPreview && previewing.wrappedValue
         VStack(alignment: .leading, spacing: 0) {
-            CodeBlockHeader(code: code, language: language)
-            ScrollView(.horizontal) {
-                Text(HighlightedText.shown(code, language: language, cache: cache, highlighted: highlighted))
-                    .font(TranscriptType.code).lineSpacing(CodeBlockMetrics.lineSpacing).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, CodeBlockMetrics.padding)
-                    .padding(.top, CodeBlockMetrics.topPadding)
-                    .padding(.bottom, CodeBlockMetrics.padding)
+            CodeBlockHeader(code: code, language: language, wrap: isPreviewing ? nil : wrap,
+                            previewing: offersPreview ? previewing : nil)
+            if isPreviewing {
+                inset(AgentMarkdownBlocks(blocks: AgentMarkdown.parse(code, imageScheme: nil), fileRow: nil))
+                    .accessibilityIdentifier("code-block")
+            } else if wrap.wrappedValue {
+                inset(codeText).accessibilityIdentifier("code-block")
+            } else {
+                ScrollView(.horizontal) { inset(codeText) }
+                    .accessibilityIdentifier("code-block")
             }
-            .accessibilityIdentifier("code-block")
         }
         .background(SyntaxPalette.fill.color, in: .rect(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
@@ -138,5 +172,18 @@ struct HighlightedCodeBlock: View {
             else { return }
             highlighted = .init(source: input, text: [text])
         }
+    }
+
+    private func inset(_ content: some View) -> some View {
+        content
+            .padding(.horizontal, CodeBlockMetrics.padding)
+            .padding(.top, CodeBlockMetrics.topPadding)
+            .padding(.bottom, CodeBlockMetrics.padding)
+    }
+
+    private var codeText: some View {
+        Text(HighlightedText.shown(code, language: language, cache: cache, highlighted: highlighted))
+            .font(TranscriptType.code).lineSpacing(CodeBlockMetrics.lineSpacing).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

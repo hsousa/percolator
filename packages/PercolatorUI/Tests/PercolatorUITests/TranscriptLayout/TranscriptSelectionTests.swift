@@ -134,7 +134,8 @@ import Testing
 
     @Test func aCodeBlocksLanguageLabelIsNeverSelected() throws {
         let map = Self.map(try Self.reply("```swift\nlet x = 1\n```"))
-        #expect(map.texts.map(\.layout.string.string) == ["let x = 1"])
+        // `texts` lists every state of the block (#859); `shown` the one that draws.
+        #expect(map.shown.map { $0.text.layout.string.string } == ["let x = 1"])
     }
 
     @Test func aSelectionOfAnotherRowCopiesNothing() throws {
@@ -220,7 +221,8 @@ import Testing
         let code = String(repeating: "abcdefghij", count: 30)
         let row = try Self.reply("Intro\n\n```\n\(code)\n```", width: 300)
         let map = Self.map(row, scroll: { _ in 200 })
-        try #require(map.texts.count == 2)
+        // The intro, the scrolling code (in its clip) and its wrapped twin (#859, folded away).
+        try #require(map.texts.count == 3)
         let all = try #require(map.all())
         let highlights = map.highlights(for: all)
         #expect(highlights.row.count == 1)

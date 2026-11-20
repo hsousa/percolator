@@ -284,6 +284,8 @@ struct AccessibleRegion: Equatable, Sendable {
     var collapsedText: String?
     /// The fold a `.toggle` toggles and whose state it reads; nil: the row's (`expansionID`).
     var key: String?
+    /// A `.toggle` that is a switch (a code block's Wrap, #859): its value reads On/Off, not Expanded/Collapsed.
+    var onOff = false
     /// An element only while the row is expanded (a thought's text).
     var expandedOnly = false
     /// Where a `.container`'s own text sits (an answered card's title); nil: across `rect`.
@@ -294,16 +296,28 @@ struct AccessibleRegion: Equatable, Sendable {
     /// The region moved down by `dy` (a piece's regions placed in its row).
     func offsetBy(dy: Double) -> AccessibleRegion {
         AccessibleRegion(id: id, rect: rect.offsetBy(dx: 0, dy: dy), collapsedRect: collapsedRect?.offsetBy(dx: 0, dy: dy),
-                         text: text, kind: kind, collapsedText: collapsedText, key: key, expandedOnly: expandedOnly,
-                         textRect: textRect?.offsetBy(dx: 0, dy: dy))
+                         text: text, kind: kind, collapsedText: collapsedText, key: key, onOff: onOff,
+                         expandedOnly: expandedOnly, textRect: textRect?.offsetBy(dx: 0, dy: dy))
     }
     func text(expanded: Bool) -> String { expanded ? text : collapsedText ?? text }
+
+    /// What a toggle reads as its value.
+    static func toggleValue(onOff: Bool, expanded: Bool) -> String {
+        switch (onOff, expanded) {
+        case (true, true): String(localized: "On", bundle: .module)
+        case (true, false): String(localized: "Off", bundle: .module)
+        case (false, true): String(localized: "Expanded", bundle: .module)
+        case (false, false): String(localized: "Collapsed", bundle: .module)
+        }
+    }
 }
 
 /// A tinted SF Symbol in a row (a footer's warning, a notice's glyph).
 struct SymbolSlot: Equatable, Sendable {
     enum Tint: Equatable, Sendable {
         case primary, secondary, tertiary, error, waiting
+        /// The accent colour: a code block's toggle that is on.
+        case accent
     }
 
     let name: String

@@ -213,7 +213,8 @@ enum ToolLayout {
             regions += own.map { region in
                 var moved = AccessibleRegion(id: region.id, rect: region.rect.offsetBy(dx: origin.x, dy: origin.y),
                                              text: region.text, kind: region.kind, collapsedText: region.collapsedText,
-                                             key: region.kind == .toggle ? region.key ?? layout.expansionID : region.key)
+                                             key: region.kind == .toggle ? region.key ?? layout.expansionID : region.key,
+                                             onOff: region.onOff)
                 moved.collapsedRect = region.collapsedRect?.offsetBy(dx: origin.x, dy: origin.y)
                 return moved
             }
@@ -774,7 +775,7 @@ extension RowLayout {
         }
         let kept = regions.filter { !$0.expandedOnly && !($0.kind == .toggle && $0.key == nil) }.map { region in
             AccessibleRegion(id: region.id, rect: region.rect(expanded: false), text: region.text(expanded: false),
-                             kind: region.kind, key: region.key)
+                             kind: region.kind, key: region.key, onOff: region.onOff)
         }
         var row = RowLayout(id: id, version: version, context: context, pieces: shown, height: collapsedHeight ?? height,
                             pieceKeys: pieceKeys, regions: kept)

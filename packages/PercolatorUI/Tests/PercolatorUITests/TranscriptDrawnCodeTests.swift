@@ -186,9 +186,9 @@ import Testing
         let x = TranscriptDrawnCell.contentX(width: Double(cell.bounds.width))
         let scale = Double(bitmap.pixelsWide) / Double(cell.bounds.width)
         var inked = 0
-        for placed in layout.pieces {
+        for placed in layout.pieces where cell.isShown(placed) {
             for case .languageMark(let rect, _) in placed.layout.decorations {
-                let frame = rect.offsetBy(dx: x + placed.origin.x, dy: placed.origin.y)
+                let frame = rect.offsetBy(dx: x + placed.origin.x, dy: cell.geometry.y(placed.origin.y))
                 let fill = bitmap.colorAt(x: Int(frame.minX * scale) - 2, y: Int(frame.midY * scale))
                 let marked = stride(from: frame.minX, to: frame.maxX, by: 1).contains { px in
                     stride(from: frame.minY, to: frame.maxY, by: 1).contains { py in
@@ -233,7 +233,7 @@ import Testing
         let coordinator = try #require(probe.coordinator)
         #expect(coordinator.showsNoHostingRoot, "no hosting root for code or tables")
         let layout = try #require(store.layout(for: Self.narrow, in: coordinator.layoutContext))
-        #expect(abs(try Prose.rowHeight(probe, "n") - layout.height) < 0.5)
+        #expect(abs(try Prose.rowHeight(probe, "n") - layout.height([:])) < 0.5)
         let cell = try #require(Rows.drawnCells(probe)["n"])
         Self.shownCopies(cell).first?.press()
         #expect(copied.strings == ["let a = 1"])
@@ -254,6 +254,51 @@ import Testing
         #expect(copied.strings == ["print(2)"])
         #expect(copy.copied)
         #expect(cell.press(at: CGPoint(x: center.x - 200, y: center.y)) != .copy(1))
+    }
+
+    // MARK: Wrap and Preview (#859)
+
+    static let markdown = TranscriptRow.text(id: "m", text: "```md\n# Title\n\nSome text\n```", isStreaming: false)
+
+    /// The wrap / preview toggle regions' centres and values in `cell`.
+    private static func toggle(_ cell: TranscriptDrawnCell, _ id: String) -> (centre: CGPoint, value: String?)? {
+        guard let element = cell.accessibilityRegions.compactMap({ $0 as? TranscriptDrawnCell.RegionElement })
+            .first(where: { $0.region.id == id }) else { return nil }
+        let frame = element.rectInCell
+        return (CGPoint(x: frame.midX, y: frame.midY), element.accessibilityValue() as? String)
+    }
+
+    /// A click on a block's Wrap button toggles its key (default: the language's); its element reads On / Off.
+    @Test func aClickOnWrapTogglesItAndReadsOnOff() throws {
+        let layout = try Tools.layout(Self.markdown)
+        let wrapKey = CodeBlockOptions.key(row: "m", block: 0, .wrap)
+        let cell = Tools.cell(layout, expansion: [:])
+        let on = try #require(Self.toggle(cell, "code-block-wrap"))
+        #expect(on.value == "On", "a Markdown fence wraps by default")
+        #expect(cell.press(at: on.centre) == .toggle(key: wrapKey, default: true))
+        cell.show(layout, expansion: [wrapKey: false])
+        let off = try #require(Self.toggle(cell, "code-block-wrap"))
+        #expect(off.value == "Off")
+        #expect(cell.press(at: off.centre) == .toggle(key: wrapKey, default: true))
+    }
+
+    /// Preview swaps the source for the rendered prose; its button (in the preview's header too) toggles back.
+    @Test func previewSwapsTheSourceForProse() throws {
+        let layout = try Tools.layout(Self.markdown)
+        let previewKey = CodeBlockOptions.key(row: "m", block: 0, .preview)
+        let cell = Tools.cell(layout, expansion: [:])
+        let source = try #require(Self.toggle(cell, "code-block-preview"))
+        #expect(source.value == "Off")
+        #expect(cell.press(at: source.centre) == .toggle(key: previewKey, default: false))
+        #expect(layout.pieces.filter(cell.isShown).flatMap(\.layout.texts).contains { $0.layout.string.string.contains("# Title") })
+        cell.show(layout, expansion: [previewKey: true])
+        let preview = try #require(Self.toggle(cell, "code-block-preview"))
+        #expect(preview.value == "On")
+        #expect(cell.press(at: preview.centre) == .toggle(key: previewKey, default: false))
+        #expect(Self.toggle(cell, "code-block-wrap") == nil, "no Wrap while previewing")
+        let texts = layout.pieces.filter(cell.isShown).flatMap(\.layout.texts).map(\.layout.string.string)
+        #expect(texts.contains { $0.contains("Title") })
+        #expect(!texts.contains { $0.contains("# Title") })
     }
 }
 #endif

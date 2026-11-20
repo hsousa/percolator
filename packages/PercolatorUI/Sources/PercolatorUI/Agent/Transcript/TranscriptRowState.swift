@@ -22,6 +22,7 @@ public final class TranscriptRowState {
         if let range = key.range(of: previewInfix, options: .backwards), Int(key[range.upperBound...]) != nil {
             return String(key[..<range.lowerBound])
         }
+        if let row = CodeBlockOptions.row(ofKey: key) { return row }
         return key
     }
 

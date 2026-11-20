@@ -148,7 +148,7 @@ struct AgentMarkdownBlocks: View {
                 switch blocks[index] {
                 case .prose(let rows): ProseRows(rows: rows)
                 case .code(let code, let language):
-                    HighlightedCodeBlock(code: code, language: language)
+                    HighlightedCodeBlock(code: code, language: language, row: fileRow, index: index)
                 case .table(let table): MarkdownTableView(table: table)
                 case .rule: Divider()
                 case .image(let path, let caption):

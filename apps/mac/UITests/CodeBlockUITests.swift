@@ -53,4 +53,46 @@ final class CodeBlockUITests: PercolatorUITestCase {
         let pasted = element("composer-field").value as? String ?? ""
         XCTAssertFalse(pasted.contains("greeting") || pasted.contains("DISPLAY"), "copied more than one block: \(pasted)")
     }
+
+    /// #859: a Markdown block wraps by default (Wrap reads On) and offers Preview; a code block scrolls (Wrap reads Off) and
+    /// offers none. Each toggle flips its own block, and Preview swaps the source for the rendered prose.
+    func testWrapAndPreviewTogglePerBlock() async throws {
+        let reply = [
+            "Two blocks:",
+            "```md\\n# Heading text\\n\\nSome **prose** here\\n```",
+            "```swift\\nlet answer = 42\\n```",
+        ].joined(separator: "\\n\\n")
+        let turn = try String(contentsOf: Self.textTurnFixture, encoding: .utf8)
+            .replacingOccurrences(of: "Hello from Claude.", with: reply)
+        try installFakeClaude(turn: turn)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectHomeAgent(timeout: 20)
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("hello")
+        element("composer-send").click()
+
+        let transcript = app.scrollViews["transcript"].firstMatch
+        XCTAssertTrue(transcript.staticTexts.matching(NSPredicate(format: "value CONTAINS 'answer'")).firstMatch
+            .waitForExistence(timeout: 20), "no code blocks in the reply")
+        let wraps = transcript.buttons.matching(identifier: "code-block-wrap")
+        XCTAssertEqual(wraps.count, 2, "one Wrap per block")
+        XCTAssertEqual(wraps.element(boundBy: 0).value as? String, "On", "prose fences wrap by default")
+        XCTAssertEqual(wraps.element(boundBy: 1).value as? String, "Off", "code scrolls by default")
+        let previews = transcript.buttons.matching(identifier: "code-block-preview")
+        XCTAssertEqual(previews.count, 1, "Preview only on the Markdown block")
+
+        wraps.element(boundBy: 1).click()
+        XCTAssertTrue(waitForValue(wraps.element(boundBy: 1), "On"), "Wrap didn't turn on")
+        XCTAssertEqual(wraps.element(boundBy: 0).value as? String, "On", "the other block changed")
+
+        previews.element(boundBy: 0).click()
+        XCTAssertTrue(waitForValue(previews.element(boundBy: 0), "On"), "Preview didn't turn on")
+        let source = transcript.staticTexts.matching(NSPredicate(format: "value CONTAINS '# Heading text'"))
+        XCTAssertEqual(source.count, 0, "the Markdown source stayed after Preview")
+        XCTAssertEqual(transcript.buttons.matching(identifier: "code-block-wrap").count, 1,
+                       "no Wrap on a block showing its preview")
+    }
 }

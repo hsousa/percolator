@@ -59,10 +59,12 @@ public struct ToolGroup: Equatable, Identifiable, Sendable {
     public let tools: [ToolRow]
     /// Named after the run's first call: stable while the run grows (an older page extending it renames it).
     public let id: String
+    /// What `id` starts with.
+    static let idPrefix = "group-"
 
     public init(tools: [ToolRow]) {
         self.tools = tools
-        id = "group-" + (tools.first?.id ?? "")
+        id = Self.idPrefix + (tools.first?.id ?? "")
     }
     /// Members that ended badly (an error result or a denial).
     public var failedCount: Int { tools.count(where: \.isFailed) }

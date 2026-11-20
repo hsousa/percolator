@@ -27,7 +27,7 @@ struct AgentTranscriptSection: View {
     let fork: ForkAction?
     let linkPreviewer: LinkPreviewer?
     /// The transcript's rows, rebuilt per publish only where the conversation changed (#628).
-    @State private var transcript = IncrementalTranscript(showingActivity: true)
+    @State private var transcript = IncrementalTranscript(showingActivity: true, groupingToolCalls: IncrementalTranscript.groupsToolCallsHere)
 
     var body: some View {
         TranscriptView(

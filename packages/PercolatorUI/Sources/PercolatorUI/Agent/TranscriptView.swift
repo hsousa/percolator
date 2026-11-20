@@ -136,7 +136,7 @@ struct TranscriptRowView: View {
                 ToolLine(tool: tool)
             }
         case .toolGroup(let group):
-            // Its calls one per line until #847's sheet; no host groups calls before then.
+            // Its calls one per line until #847's sheet; the Mac draws groups itself (#846), iOS groups no calls before then.
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(group.tools) { ToolLine(tool: $0) }
             }

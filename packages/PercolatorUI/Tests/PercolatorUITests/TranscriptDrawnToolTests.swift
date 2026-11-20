@@ -511,6 +511,79 @@ import Testing
         #expect(cell.frame == rowView.bounds, "laid out: cell \(cell.frame) in a \(rowView.bounds) row view")
     }
 
+    // MARK: Groups
+
+    static let group = TranscriptRow.toolGroup(ToolGroup(tools: [
+        Layouts.tool(id: "g1", result: Layouts.result("x", id: "g1")),
+        Layouts.tool(id: "g2", result: Layouts.result("y\nz", id: "g2")),
+    ]))
+
+    /// #846: a group is drawn (no hosting root) closed; its key opens the entries, a member's key its body, both through
+    /// the row state without a layout; closing the group keeps the member's state.
+    @Test func aGroupIsDrawnAndOpensTwoLevelsWithoutALayout() async throws {
+        let (probe, store) = await Prose.probe(Rows.proseRows(2) + [Self.group])
+        let coordinator = try #require(probe.coordinator)
+        coordinator.reduceMotionOverride = false
+        #expect(coordinator.showsNoHostingRoot, "no hosting root for a group")
+        let layout = try #require(store.layout(for: Self.group, in: coordinator.layoutContext))
+        #expect(abs(try Prose.rowHeight(probe, "group-g1") - layout.height(["group-g1": false])) < 0.5)
+        let requests = coordinator.counters.layoutRequests
+
+        coordinator.rowState.toggle("group-g1", default: false)
+        await probe.settle()
+        let opened = try Prose.rowHeight(probe, "group-g1")
+        #expect(abs(opened - layout.height(["group-g1": true])) < 0.5)
+        coordinator.rowState.toggle("g2", default: false)
+        await probe.settle()
+        let member = try Prose.rowHeight(probe, "group-g1")
+        #expect(member > opened + 1 && abs(member - layout.height(["group-g1": true, "g2": true])) < 0.5)
+        coordinator.rowState.toggle("group-g1", default: false)
+        await probe.settle()
+        #expect(abs(try Prose.rowHeight(probe, "group-g1") - layout.height(["group-g1": false])) < 0.5)
+        #expect(coordinator.rowState.isExpanded("g2", default: false), "the member keeps its state")
+        #expect(coordinator.counters.layoutRequests == requests, "toggles lay nothing out")
+    }
+
+    /// #846: reading a group while Load earlier extends its run (`group-g5` becomes `group-g3`): the table keeps the
+    /// reading position on the renamed group, though it is a row that didn't exist before.
+    @Test func loadingEarlierKeepsTheReadingPositionOnARenamedGroup() async throws {
+        func group(_ ids: [String]) -> TranscriptRow {
+            .toolGroup(ToolGroup(tools: ids.map { Layouts.tool(id: $0, result: Layouts.result("x", id: $0)) }))
+        }
+        let (probe, _) = await Prose.probe(Rows.proseRows(10) + [group(["g5", "g6"])] + Rows.proseRows(10, from: 10))
+        let coordinator = try #require(probe.coordinator)
+        let table = try #require(probe.table)
+        let row = try #require(coordinator.tableRow(forID: "group-g5"))
+        await probe.scroll(to: table.rect(ofRow: row).minY)
+        try #require(!coordinator.scroller.pin.isPinned)
+        let older = Rows.proseRows(3, from: 100)
+        probe.model.replace(older + Rows.proseRows(10) + [group(["g3", "g4", "g5", "g6"])] + Rows.proseRows(10, from: 10),
+                            hasMore: false)
+        await probe.settle()
+        let renamed = try #require(coordinator.tableRow(forID: "group-g3"))
+        #expect(coordinator.tableRow(forID: "group-g5") == nil)
+        #expect(abs(coordinator.visibleTop - Double(table.rect(ofRow: renamed).minY)) < 1.5,
+                "scrolled to \(coordinator.visibleTop), the group is at \(table.rect(ofRow: renamed).minY)")
+    }
+
+    /// A group's cell: closed, one toggle element (`tool-group-<first>`); open, its entries' toggles too; a press on the
+    /// header toggles the group's key, one on an entry its call's.
+    @Test func aGroupCellExposesItsToggleAndItsEntries() throws {
+        let layout = try Self.layout(Self.group)
+        let cell = Self.cell(layout)
+        func ids() -> [String] { cell.accessibilityRegions.compactMap { $0.accessibilityIdentifier() }.filter { !$0.isEmpty } }
+        #expect(ids() == ["tool-group-g1"])
+        #expect(cell.accessibilityRegions.first?.accessibilityValue() as? String == "Collapsed")
+        #expect(cell.press(at: Self.point(try #require(layout.folds.first { $0.key == "group-g1" }).toggle, in: cell))
+                == .toggle(key: "group-g1", default: false))
+
+        cell.show(layout, expansion: ["group-g1": true])
+        #expect(ids() == ["tool-group-g1", "tool-line-g1", "tool-line-g2"])
+        #expect(cell.accessibilityRegions.first?.accessibilityValue() as? String == "Expanded")
+        let entry = try #require(layout.folds.first { $0.key == "g2" })
+        #expect(cell.press(at: Self.point(cell.geometry.rect(entry.toggle), in: cell)) == .toggle(key: "g2", default: false))
+    }
+
     /// Highlighted diff runs draw in their `SyntaxPalette` colour, washes in the diff colours.
     @Test func syntaxRolesHaveTheirPaletteColours() {
         #expect(TranscriptDrawnCell.color(TextRole.keyword) != TranscriptDrawnCell.color(TextRole.primary))

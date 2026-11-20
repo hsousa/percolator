@@ -1,0 +1,161 @@
+import CoreGraphics
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+/// #846: a tool group's row (`ToolLayout.group`): a summary header over its entry lines, two folds deep (the group's
+/// key, then each call's own), both states laid out once.
+@Suite(.timeLimit(.minutes(1))) struct ToolGroupLayoutTests {
+    typealias Rows = ToolRowLayoutTests
+
+    static func call(_ id: String, description: String? = nil, result: String? = "out", error: Bool = false, running: Bool = false)
+        -> ToolRow {
+        var input: [String: JSONValue] = ["command": .string("ls \(id)")]
+        if let description { input["description"] = .string(description) }
+        return ToolRow(id: id, name: "Bash", input: .object(input),
+                       result: result.map { Rows.result($0, id: id, error: error) },
+                       children: [], activity: running ? ToolActivity(toolUseID: id, checkingPermission: true) : nil)
+    }
+
+    static func layout(_ tools: [ToolRow], context: TranscriptLayoutContext = Rows.context) -> RowLayout {
+        TranscriptLayoutBuilder.layout(.toolGroup(ToolGroup(tools: tools)), version: 1, context: context,
+                                       pieces: TranscriptPieceCache(), markdown: MarkdownBlockCache(countLimit: 50))
+    }
+
+    static let two = [call("a", description: "List a"), call("b", description: "List b")]
+
+    // MARK: Collapsed and expanded
+
+    /// Collapsed, a group is its header line (tile, summary, chevron) between compact insets: the whole line toggles the
+    /// group's key (its row id, default collapsed) and reads as `tool-group-<first call>`.
+    @Test func aCollapsedGroupIsItsHeaderLine() throws {
+        let row = Self.layout(Self.two)
+        let fold = try Rows.fold(row, "group-a")
+        #expect(!fold.expandsByDefault && fold.inverted == false)
+        #expect(row.height(["group-a": false]) == 2 * TranscriptRowInsets.compact + fold.toggle.height)
+        #expect(fold.toggle == CGRect(x: 0, y: TranscriptRowInsets.compact, width: Rows.width, height: fold.toggle.height))
+        let chevron = try #require(fold.chevron)
+        #expect(abs(chevron.maxX - Rows.width) < 0.5 && chevron.midY == fold.toggle.midY)
+        #expect(Rows.texts(row).first == "Ran 2 commands")
+        #expect(row.regions.first == AccessibleRegion(id: "tool-group-a", rect: fold.toggle, text: "Ran 2 commands", kind: .toggle,
+                                                      key: "group-a"))
+        #expect(row.id == "group-a")
+    }
+
+    /// Expanded, one entry line per call (verb secondary, subject primary) nested `Spacing.xl` in behind a 1 pt bar, each
+    /// a fold of its own call's key whose toggle is `tool-line-<id>`.
+    @Test func anExpandedGroupListsItsCallsAsEntryFolds() throws {
+        let row = Self.layout(Self.two)
+        let group = try Rows.fold(row, "group-a")
+        let a = try Rows.fold(row, "a"), b = try Rows.fold(row, "b")
+        #expect(a.start > group.start && b.end <= group.end && b.start >= a.end, "members sit inside the group's band, in order")
+        #expect(a.toggle.minX == Double(Spacing.xl) && a.toggle.width == Rows.width - Double(Spacing.xl))
+        #expect(!a.expandsByDefault && !b.expandsByDefault)
+        #expect(row.regions.contains { $0.id == "tool-line-a" && $0.kind == .toggle && $0.key == "a" })
+        #expect(row.regions.contains { $0.id == "tool-line-b" && $0.kind == .toggle && $0.key == "b" })
+        let texts = Rows.texts(row)
+        #expect(texts.contains("Ran List a") && texts.contains("Ran List b"))
+        let bar = try #require(row.backdrops.first { $0.kind == .fill(.quaternary) })
+        #expect(bar.rect.width == 1 && bar.rect.maxY == group.end)
+        // The whole group opening adds its band; a member opening adds its body, only while the group is open.
+        let shut = row.height(["group-a": false]), open = row.height(["group-a": true, "a": false, "b": false])
+        // Fold bands are laid out with every fold open: the group's band holds its members' bodies.
+        #expect(abs(open - shut - (group.height - a.height - b.height)) < 0.001)
+        let withBody = row.height(["group-a": true, "a": true, "b": false])
+        #expect(withBody - open == a.height)
+        #expect(row.height(["group-a": false, "a": true]) == shut)
+    }
+
+    /// An entry is truncated to one line in the middle; a call without a `description` reads its title.
+    @Test func anEntryIsOneTruncatedLine() throws {
+        let long = String(repeating: "word ", count: 80)
+        let row = Self.layout([Self.call("a", description: long), Self.call("b")])
+        let a = try Rows.fold(row, "a")
+        #expect(a.toggle.height < 2 * ToolLine.tileSize, "one line")
+        #expect(Rows.texts(row).contains("Ran ls b"))
+    }
+
+    /// A call with nothing to expand is a bare entry: no toggle, no fold, but still listed.
+    @Test func anEmptyCallIsABareEntry() {
+        let bare = ToolRow(id: "a", name: "Bash", input: .null, result: nil, children: [], activity: nil)
+        let row = Self.layout([bare, Self.call("b")])
+        #expect(!row.folds.contains { $0.key == "a" })
+        #expect(!row.regions.contains { $0.key == "a" })
+        #expect(row.regions.contains { $0.id == "tool-line-a" })
+    }
+
+    // MARK: Live and failed
+
+    /// While a call runs, the collapsed group shows its newest running call's line under the header with a spinner; the
+    /// line is a band the open group drops (its entries show it).
+    @Test func aLiveGroupShowsItsNewestRunningCall() throws {
+        let tools = [Self.call("a", description: "List a"), Self.call("b", description: "List b", result: nil, running: true)]
+        let row = Self.layout(tools)
+        let live = try #require(row.folds.first { $0.inverted })
+        #expect(live.key == "group-a" && live.height > 0)
+        #expect(Rows.texts(row).first == "Running 2 commands")
+        let ended = Self.layout([Self.call("a", description: "List a"), Self.call("b", description: "List b")])
+        #expect(!ended.folds.contains { $0.inverted }, "no live line once the run ends")
+        let closed = row.height(["group-a": false]), opened = row.height(["group-a": true, "a": false, "b": false])
+        let header = try Rows.fold(row, "group-a").toggle.height
+        #expect(closed > 2 * TranscriptRowInsets.compact + header, "the live line adds a row while closed")
+        let entries = try Rows.fold(row, "group-a").height - Rows.fold(row, "a").height - Rows.fold(row, "b").height
+        #expect(abs(opened - (2 * TranscriptRowInsets.compact + header + entries)) < 0.001, "open: the entries replace it")
+        #expect(row.pieces.contains { $0.layout.decorations.contains { if case .spinner = $0 { true } else { false } } })
+        #expect(row.regions.contains { $0.text.contains("List b") && $0.kind != .toggle }, "the live line reads aloud")
+    }
+
+    /// A failed or denied member flags the collapsed header: triangle + "N failed" in `.error`, spoken after the summary.
+    @Test func aFailedMemberFlagsTheHeader() throws {
+        let tools = [Self.call("a"), Self.call("b", result: "boom", error: true), Self.call("c", result: "no", error: true)]
+        let row = Self.layout(tools)
+        let header = try #require(row.pieces.first)
+        let failed = try #require(header.layout.texts.first { $0.layout.string.string == "2 failed" })
+        #expect(failed.role == .body)
+        #expect(header.layout.texts.contains { $0.layout.string.string == "2 failed" })
+        #expect(header.layout.decorations.contains { if case .symbol(let s) = $0 { s.tint == .error } else { false } })
+        #expect(row.regions.first?.text == "Ran 3 commands, 2 failed")
+        let clean = Self.layout(Self.two)
+        #expect(!Rows.texts(clean).contains { $0.hasSuffix("failed") })
+    }
+
+    // MARK: Nested
+
+    /// A group inside a subagent nests like any row: its folds keep their keys, shifted in.
+    @Test func aGroupInsideASubagentKeepsItsFolds() throws {
+        let group = TranscriptRow.toolGroup(ToolGroup(tools: Self.two))
+        let row = try #require(Rows.layout(Rows.subagent([group])))
+        let fold = try Rows.fold(row, "group-a")
+        #expect(abs(fold.toggle.minX - Double(Spacing.xl)) < 0.001)
+        #expect(row.regions.contains { $0.id == "tool-group-a" && $0.kind == .toggle && $0.key == "group-a" })
+        let a = try Rows.fold(row, "a")
+        #expect(a.start > fold.start && a.end <= fold.end)
+        #expect(row.height(["s#subagent": true, "group-a": true]) > row.height(["s#subagent": true, "group-a": false]))
+    }
+
+    // MARK: Row state
+
+    /// A group's key is its row id, and members keep theirs: pruning with the rows' ids keeps both.
+    @Test @MainActor func aGroupAndItsMembersKeepTheirExpansionWhilePresent() {
+        let rows: [TranscriptRow] = [.toolGroup(ToolGroup(tools: Self.two))]
+        let state = TranscriptRowState()
+        state.setExpanded("group-a", true)
+        state.setExpanded("a", true)
+        state.setExpanded("a" + ToolLayout.outputSuffix, true)
+        state.prune(keeping: TranscriptRowState.ids(in: rows))
+        #expect(state.isExpanded("group-a", default: false) && state.isExpanded("a", default: false))
+        #expect(state.isExpanded("a#output", default: false))
+        state.prune(keeping: TranscriptRowState.ids(in: []))
+        #expect(!state.isExpanded("group-a", default: false) && !state.isExpanded("a", default: false))
+    }
+
+    /// The Mac draws groups (surface and Tasks detail build with grouping); iOS keeps them off until #847.
+    @Test func theMacGroupsToolCalls() {
+        #if os(macOS)
+        #expect(IncrementalTranscript.groupsToolCallsHere)
+        #else
+        #expect(!IncrementalTranscript.groupsToolCallsHere)
+        #endif
+    }
+}

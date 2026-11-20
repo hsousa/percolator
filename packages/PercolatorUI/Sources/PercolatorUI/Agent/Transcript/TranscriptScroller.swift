@@ -32,8 +32,11 @@ struct TranscriptScroller {
     /// `itemTops` is the new tops in display order. Without an anchor that is the bottom (pinned, or nothing was
     /// visible to keep). With one, its item keeps its distance below the viewport top. When it is gone, the first
     /// item (in the new order) whose top is at or below the anchor's former top takes its place at the viewport
-    /// top, and when there is none, the viewport returns to where it was. Non-finite or negative sizes count as 0.
-    func offset(restoring anchor: Anchor?, itemTops: [(id: String, top: Double)], contentHeight: Double, viewportHeight: Double) -> Double {
+    /// top, and when there is none, the viewport returns to where it was. A gone `group-<call>` anchor (#846: an older
+    /// page extending the run renamed it) resolves first to the row whose `members` (row id -> its calls' ids) hold
+    /// `<call>`, keeping its distance. Non-finite or negative sizes count as 0.
+    func offset(restoring anchor: Anchor?, itemTops: [(id: String, top: Double)], members: [String: [String]] = [:],
+                contentHeight: Double, viewportHeight: Double) -> Double {
         let content = contentHeight.isFinite ? max(0, contentHeight) : 0
         let viewport = viewportHeight.isFinite ? max(0, viewportHeight) : 0
         let maxOffset = max(0, content - viewport)
@@ -44,12 +47,34 @@ struct TranscriptScroller {
         let target: Double
         if let kept = items.first(where: { $0.id == anchor.id }) {
             target = kept.top - distance
+        } else if let renamed = Self.group(renamedFrom: anchor.id, in: items, members: members) {
+            target = renamed.top - distance
         } else if let next = items.first(where: { $0.top >= former }) {
             target = next.top
         } else {
             target = former - distance
         }
         return min(max(0, target), maxOffset)
+    }
+
+    /// The row of `items` whose `members` include the call a `group-<call>` id was named after.
+    private static func group(renamedFrom id: String, in items: [(id: String, top: Double)],
+                              members: [String: [String]]) -> (id: String, top: Double)? {
+        guard id.hasPrefix(ToolGroup.idPrefix) else { return nil }
+        let call = String(id.dropFirst(ToolGroup.idPrefix.count))
+        return items.first { members[$0.id]?.contains(call) ?? false }
+    }
+
+    /// The group rows of `items` (row id -> their calls' ids) holding the call a gone `group-<call>` anchor was named
+    /// after (#846); none for any other id.
+    static func groups(in items: [TranscriptItem], holdingCallOf anchorID: String) -> [String: [String]] {
+        guard anchorID.hasPrefix(ToolGroup.idPrefix) else { return [:] }
+        let call = String(anchorID.dropFirst(ToolGroup.idPrefix.count))
+        var groups: [String: [String]] = [:]
+        for case .row(.toolGroup(let group)) in items where group.tools.contains(where: { $0.id == call }) {
+            groups[group.id] = group.tools.map(\.id)
+        }
+        return groups
     }
 
     /// A collapse of rows (`shrinks`: id → height lost, from expansions only): when the anchor is one of them, its

@@ -93,6 +93,15 @@ public final class IncrementalTranscript {
         }
     }
 
+    /// Whether this platform draws tool-call groups (#580): the Mac does (#846), iOS keeps one row per call until #847.
+    public nonisolated static var groupsToolCallsHere: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+
     public init(markingForkPoints: Bool = true, showingActivity: Bool = false, groupingToolCalls: Bool = false) {
         self.markingForkPoints = markingForkPoints
         self.showingActivity = showingActivity

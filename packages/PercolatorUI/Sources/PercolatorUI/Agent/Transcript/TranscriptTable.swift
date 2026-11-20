@@ -734,15 +734,17 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if anchor == nil, scroller.pin.isPinned, slides || followIsLive(), slideToBottom() { return }
         stopFollow()
         var tops: [(id: String, top: Double)] = []
+        var members: [String: [String]] = [:]
         if let anchor {
             if let index = indexByID[anchor.id] {
                 tops = [(anchor.id, top(ofItem: index))]
             } else {
-                for (index, item) in items.enumerated() where eligible?(item.id) ?? true { tops.append((item.id, top(ofItem: index))) }
+                members = TranscriptScroller.groups(in: items, holdingCallOf: anchor.id)
+                for (index, item) in items.enumerated() where eligible?(item.id) ?? true || members[item.id] != nil { tops.append((item.id, top(ofItem: index))) }
             }
         }
         let offset = scroller.offset(
-            restoring: anchor, itemTops: tops, contentHeight: Double(tableView.frame.height),
+            restoring: anchor, itemTops: tops, members: members, contentHeight: Double(tableView.frame.height),
             viewportHeight: Double(scrollView.contentView.bounds.height)
         )
         scroll(to: offset)

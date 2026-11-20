@@ -47,36 +47,60 @@ enum ToolLayout {
 
     // MARK: Tool group
 
-    /// A run of calls (#580) as one line: tile + the group's summary (`ToolGroupText.header`). A stand-in with no
-    /// toggle until #846 draws the group's entries; no host groups calls before then.
+    /// A run of calls (#580) as `▤ Ran 2 commands, read 3 files` over its entries (`ToolGroupText`), two folds deep. The
+    /// group's key is its row id (default collapsed, a toggle over the header); opened, one entry line per call
+    /// (`line` with `entry`: verb secondary, subject primary) nests `Spacing.xl` in behind a 1 pt bar, each its own
+    /// call's fold to today's body, so a call's state is the same grouped or not. While a call runs, the closed group
+    /// also shows the newest running call's line under the header (an inverted band of the same key: the open group
+    /// drops it, its entries show the call).
     static func group(_ group: ToolGroup, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         let inset = TranscriptRowInsets.compact
-        let tile = ToolLine.tileSize
-        let text = ToolGroupText.header(group)
-        let titleX = tile + Double(Spacing.m)
-        let title = TextLayout(TranscriptText.plain(text, font: TranscriptFonts.system(size: TranscriptType.size(.callout, bodySize: context.bodySize))),
-                               x: 0, width: max(context.width - titleX, 1), lineSpacing: 0, maxLines: 1, truncation: .middle)
-        let height = max(tile, title.height)
-        let decorations: [PieceLayout.Decoration] = [
-            .fill(CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile), radius: tileRadius, .quaternary),
-            .symbol(SymbolSlot(name: "square.stack", rect: CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile),
-                               tint: .primary, pointSize: TranscriptType.size(.caption, bodySize: context.bodySize))),
-        ]
-        let piece = PieceLayout(texts: [.init(layout: title, origin: CGPoint(x: titleX, y: (height - title.height) / 2), role: .body)],
-                                quoteBar: nil, height: height, decorations: decorations)
+        let key = group.id
+        let indent = Double(Spacing.xl)
+        var nested = context
+        nested.width = max(context.width - indent, 1)
+        nested.nested = true
+        nested.actionStrip = 0
+        let header = Header.group(group, context: context)
         var build = Build(top: inset)
-        build.add(piece, at: CGPoint(x: 0, y: inset))
-        build.regions.append(AccessibleRegion(id: "tool-group-\(group.tools.first?.id ?? "")", rect: CGRect(x: 0, y: inset, width: context.width, height: height),
-                                              text: text))
-        return build.row(id: group.id, version: version, context: context, height: height + 2 * inset)
+        build.add(header.piece, at: CGPoint(x: 0, y: inset))
+        let headerBottom = inset + header.height
+        var bandStart = headerBottom
+        if let running = group.runningTool {
+            let live = Header.entry(running, context: context, indent: ToolLine.tileSize + Double(Spacing.m))
+            let top = headerBottom + Double(Spacing.s)
+            build.add(live.piece, at: CGPoint(x: 0, y: top))
+            let rect = CGRect(x: 0, y: top, width: context.width, height: live.height)
+            build.regions.append(AccessibleRegion(id: "tool-group-live-\(running.id)", rect: rect, text: live.label))
+            bandStart = rect.maxY
+            build.folds.append(Fold(key: key, expandsByDefault: false, start: headerBottom, end: bandStart, toggle: rect, inverted: true))
+        }
+        let stackTop = bandStart + Double(Spacing.s)
+        var y = stackTop
+        for (index, tool) in group.tools.enumerated() {
+            if index > 0 { y += Double(Spacing.s) }
+            let layout = line(tool, version: version, context: nested, entry: true)
+            build.embed(layout, at: CGPoint(x: indent, y: y - inset))
+            y += layout.height - 2 * inset
+        }
+        let stackEnd = y
+        build.backdrops.append(.init(rect: CGRect(x: 0, y: stackTop, width: 1, height: stackEnd - stackTop), radius: 0,
+                                     kind: .fill(.quaternary)))
+        let fold = Fold(key: key, expandsByDefault: false, start: bandStart, end: stackEnd,
+                        toggle: CGRect(x: 0, y: inset, width: context.width, height: header.height),
+                        chevron: header.chevron.offsetBy(dx: 0, dy: inset))
+        build.folds.insert(fold, at: 0)
+        build.regions.insert(AccessibleRegion(id: "tool-group-\(group.tools.first?.id ?? "")", rect: fold.toggle, text: header.label,
+                                              kind: .toggle, key: key), at: 0)
+        return build.row(id: group.id, version: version, context: context, height: stackEnd + inset)
     }
 
     // MARK: Tool line
 
-    private static func line(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext) -> RowLayout {
+    /// `entry`: a group's entry line (`Header.entry`, no preview band), nested in the group.
+    private static func line(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext, entry: Bool = false) -> RowLayout {
         let inset = TranscriptRowInsets.compact
-        let summary = ToolSummary(tool)
-        let header = Header.tool(summary, tool: tool, context: context)
+        let header = entry ? Header.entry(tool, context: context) : Header.tool(ToolSummary(tool), tool: tool, context: context)
         var build = Build(top: inset)
         build.add(header.piece, at: CGPoint(x: 0, y: inset))
         let headerBottom = inset + header.height
@@ -91,7 +115,8 @@ enum ToolLayout {
         let body = Body(tool: tool, context: context)
         // A closed edit's diff preview (#858) is a band of its own, gone while the row is open; the body's fold starts
         // after it.
-        let previewEnd = body.layPreview(into: &build, from: headerBottom, expandsByDefault: ToolSummary.opensExpanded(tool))
+        let previewEnd = entry ? headerBottom
+            : body.layPreview(into: &build, from: headerBottom, expandsByDefault: ToolSummary.opensExpanded(tool))
         body.lay(into: &build, from: previewEnd + Double(Spacing.s))
         let bodyEnd = build.y
         let fold = Fold(key: tool.id, expandsByDefault: ToolSummary.opensExpanded(tool), start: previewEnd, end: bodyEnd,
@@ -220,8 +245,31 @@ enum ToolLayout {
             let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
             let gap = Double(Spacing.m)
             let tile = ToolLine.tileSize
-            var trailing = Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: context.bodySize))
             var spoken = summary.title
+            let trailing = Self.trailing(summary, tool: tool, context: context, spoken: &spoken)
+            let titleX = tile + gap
+            let titleWidth = max(trailing.left - gap - titleX, 1)
+            let title = TextLayout(titleString(summary, size: callout), x: 0, width: titleWidth, lineSpacing: 0, maxLines: 1,
+                                   truncation: .middle)
+            let height = max(tile, title.height, trailing.height)
+            var decorations: [PieceLayout.Decoration] = [
+                .fill(CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile), radius: ToolLayout.tileRadius, .quaternary),
+                .symbol(SymbolSlot(name: summary.symbol, rect: CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile),
+                                   tint: .primary, pointSize: TranscriptType.size(.caption, bodySize: context.bodySize))),
+            ]
+            var texts: [PieceLayout.PlacedText] = [.init(layout: title, origin: CGPoint(x: titleX, y: (height - title.height) / 2),
+                                                         role: .body)]
+            trailing.place(height: height, texts: &texts, decorations: &decorations)
+            return Header(piece: PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: decorations),
+                          height: height, chevron: trailing.chevron(height: height), label: spoken)
+        }
+
+        /// A call's trailing items: running = spinner and activity words, failed = the result's words (or "failed") and a
+        /// triangle, else the result's words; `spoken` gains what they say.
+        private static func trailing(_ summary: ToolSummary, tool: ToolRow, context: TranscriptLayoutContext,
+                                     spoken: inout String) -> Trailing {
+            let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
+            var trailing = Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: context.bodySize))
             switch summary.status {
             case .running:
                 trailing.spinner()
@@ -240,17 +288,58 @@ enum ToolLayout {
                     spoken += ", " + text
                 }
             }
+            return trailing
+        }
+
+        /// A group's header: tile, its summary (`ToolGroupText.header`, one line truncated in the middle), "N failed" and
+        /// a triangle in `.error` when members ended badly, chevron.
+        static func group(_ group: ToolGroup, context: TranscriptLayoutContext) -> Header {
+            let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
+            let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
+            let gap = Double(Spacing.m)
+            let tile = ToolLine.tileSize
+            var trailing = Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: context.bodySize))
+            let summary = ToolGroupText.header(group)
+            var spoken = summary
+            if group.failedCount > 0 {
+                let text = String(localized: "\(group.failedCount) failed", bundle: .module)
+                trailing.text(text, size: meta, role: .error, spacing: 0)
+                trailing.symbol("exclamationmark.triangle.fill", size: meta, tint: .error, spacing: Double(Spacing.xs))
+                spoken += ", " + text
+            }
             let titleX = tile + gap
-            let titleWidth = max(trailing.left - gap - titleX, 1)
-            let title = TextLayout(titleString(summary, size: callout), x: 0, width: titleWidth, lineSpacing: 0, maxLines: 1,
-                                   truncation: .middle)
+            let title = TextLayout(TranscriptText.plain(summary, font: TranscriptFonts.system(size: callout)), x: 0,
+                                   width: max(trailing.left - gap - titleX, 1), lineSpacing: 0, maxLines: 1, truncation: .middle)
             let height = max(tile, title.height, trailing.height)
             var decorations: [PieceLayout.Decoration] = [
                 .fill(CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile), radius: ToolLayout.tileRadius, .quaternary),
-                .symbol(SymbolSlot(name: summary.symbol, rect: CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile),
+                .symbol(SymbolSlot(name: "square.stack", rect: CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile),
                                    tint: .primary, pointSize: TranscriptType.size(.caption, bodySize: context.bodySize))),
             ]
             var texts: [PieceLayout.PlacedText] = [.init(layout: title, origin: CGPoint(x: titleX, y: (height - title.height) / 2),
+                                                         role: .body)]
+            trailing.place(height: height, texts: &texts, decorations: &decorations)
+            return Header(piece: PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: decorations),
+                          height: height, chevron: trailing.chevron(height: height), label: spoken)
+        }
+
+        /// A group member's line (`ToolGroupText.entry`): the verb secondary, the subject primary, one line truncated in
+        /// the middle, then the call's trailing; `indent` in from the leading edge (a live line sits under a header's title).
+        static func entry(_ tool: ToolRow, context: TranscriptLayoutContext, indent: Double = 0) -> Header {
+            let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
+            let gap = Double(Spacing.m)
+            let entry = ToolGroupText.entry(tool)
+            var spoken = [entry.verb, entry.subject].compactMap { $0 }.joined(separator: " ")
+            let trailing = Self.trailing(ToolSummary(tool), tool: tool, context: context, spoken: &spoken)
+            let font = TranscriptFonts.system(size: callout)
+            let string = NSMutableAttributedString()
+            if let verb = entry.verb { string.append(TranscriptText.plain(verb + " ", font: font, role: .secondary)) }
+            string.append(TranscriptText.plain(entry.subject, font: font))
+            let title = TextLayout(string, x: 0, width: max(trailing.left - gap - indent, 1), lineSpacing: 0, maxLines: 1,
+                                   truncation: .middle)
+            let height = max(title.height, trailing.height)
+            var decorations: [PieceLayout.Decoration] = []
+            var texts: [PieceLayout.PlacedText] = [.init(layout: title, origin: CGPoint(x: indent, y: (height - title.height) / 2),
                                                          role: .body)]
             trailing.place(height: height, texts: &texts, decorations: &decorations)
             return Header(piece: PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: decorations),

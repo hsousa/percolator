@@ -112,6 +112,40 @@ import Testing
         #expect(offset == 100)
     }
 
+    /// #846: Load earlier extending a run renames its group (`group-c5` -> `group-c3`): the anchor resolves to the row
+    /// whose members include the old first call, keeping its distance from the viewport top.
+    @Test func aRenamedGroupAnchorFollowsItsMember() {
+        let scroller = unpinned()
+        let anchor = TranscriptScroller.Anchor(id: "group-c5", offsetFromTop: 20, top: 300)
+        let after: Tops = [(id: "p", top: 0), (id: "group-c3", top: 500), (id: "x", top: 700)]
+        let members = ["group-c3": ["c3", "c4", "c5", "c6"]]
+        let offset = scroller.offset(restoring: anchor, itemTops: after, members: members, contentHeight: 2000, viewportHeight: 200)
+        #expect(offset == 480)
+        // Without the members it falls back to the first row at or below the old top.
+        #expect(scroller.offset(restoring: anchor, itemTops: after, contentHeight: 2000, viewportHeight: 200) == 500)
+        // A member of another row, or an anchor that isn't a group, changes nothing.
+        let other = ["group-c9": ["c9", "c5"]]
+        #expect(scroller.offset(restoring: anchor, itemTops: after, members: other, contentHeight: 2000, viewportHeight: 200) == 500)
+        let plain = TranscriptScroller.Anchor(id: "c5", offsetFromTop: 20, top: 300)
+        #expect(scroller.offset(restoring: plain, itemTops: after, members: members, contentHeight: 2000, viewportHeight: 200) == 500)
+        // A row still there wins over a rename lookup.
+        let same: Tops = [(id: "group-c5", top: 320), (id: "group-c3", top: 500)]
+        #expect(scroller.offset(restoring: anchor, itemTops: same, members: members, contentHeight: 2000, viewportHeight: 200) == 300)
+    }
+
+    /// #846: which group rows stand in for a gone group anchor.
+    @Test func groupsHoldingTheCallOfAGoneGroupAnchor() {
+        func call(_ id: String) -> ToolRow { ToolRow(id: id, name: "Bash", input: .null, result: nil, children: [], activity: nil) }
+        let items: [TranscriptItem] = [
+            .row(.toolGroup(ToolGroup(tools: [call("c3"), call("c4"), call("c5")]))),
+            .row(.toolGroup(ToolGroup(tools: [call("c8"), call("c9")]))),
+            .row(.text(id: "t", text: "hi", isStreaming: false)),
+        ]
+        #expect(TranscriptScroller.groups(in: items, holdingCallOf: "group-c5") == ["group-c3": ["c3", "c4", "c5"]])
+        #expect(TranscriptScroller.groups(in: items, holdingCallOf: "group-zz").isEmpty)
+        #expect(TranscriptScroller.groups(in: items, holdingCallOf: "c5").isEmpty, "not a group id")
+    }
+
     @Test func removedAnchorWithManyFollowersGoneStillFindsTheNextSurvivor() {
         let scroller = unpinned()
         let before = stack(Array(repeating: 10, count: 60), ids: (0..<60).map { "i\($0)" })

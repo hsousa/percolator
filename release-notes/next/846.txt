@@ -1,0 +1,1 @@
+NEW: On the Mac, a run of consecutive tool calls is one row ("Ran 2 commands, read 3 files") that opens to one line per call, each opening to its output or diff; a failed call flags the row. (#846)

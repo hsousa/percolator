@@ -370,6 +370,25 @@ extension PercolatorUITestCase {
         try writeConfig(binary: script)
     }
 
+    /// A fake `claude` whose first turn runs three `Bash` calls in a row (ids `toolu_g1`...`toolu_g3`, descriptions "List
+    /// one"...: one tool group, row `tool-group-toolu_g1`) and ends in `THE-END-MARKER`.
+    func installToolRunFakeClaude() throws {
+        let turn = daemon.home.appending(path: "tool-run-turn.jsonl")
+        var lines = [#"{"type":"system","subtype":"init","cwd":"/work/project","session_id":"bcaaf952-1190-46ac-8fc4-cd91862b53be","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}"#]
+        for (number, word) in [(1, "one"), (2, "two"), (3, "three")] {
+            lines.append(#"{"type":"assistant","message":{"id":"msg_g\#(number)","role":"assistant","content":[{"type":"tool_use","id":"toolu_g\#(number)","name":"Bash","input":{"command":"echo \#(word)","description":"List \#(word)"}}]},"parent_tool_use_id":null}"#)
+            lines.append(#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_g\#(number)","content":"\#(word)","is_error":false}]},"parent_tool_use_id":null}"#)
+        }
+        lines.append(#"{"type":"assistant","message":{"id":"msg_end","role":"assistant","content":[{"type":"text","text":"THE-END-MARKER"}]},"parent_tool_use_id":null}"#)
+        lines.append(#"{"type":"result","subtype":"success","is_error":false,"result":"Done.","duration_ms":1,"total_cost_usd":0}"#)
+        try (lines.joined(separator: "\n") + "\n").write(to: turn, atomically: true, encoding: .utf8)
+        let script = daemon.home.appending(path: "fake-claude-tool-run")
+        try "#!/bin/zsh -f\n\(Self.awaitPrompt)\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try writeConfig(binary: script)
+    }
+
     /// The browser finishes the sign-in: the fake `claude auth login` exits 0.
     func finishBrowserLogin() throws {
         try Data().write(to: daemon.home.appending(path: "login-callback"))

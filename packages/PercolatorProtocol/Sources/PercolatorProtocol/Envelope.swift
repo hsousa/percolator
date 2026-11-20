@@ -8,6 +8,8 @@ public enum Request: Sendable, Equatable {
     case hostBrowse(HostBrowseParams)
     case projectTrust(ProjectTarget)
     case projectSetTrust(SetTrustParams)
+    /// One Claude project file a trust review lists, now and as approved. Result: .trustFile. Added in 115 (#744).
+    case projectTrustFile(TrustFileParams)
     /// Added in 49 (#248). Result: .project.
     case projectUpdateSetting(UpdateProjectSettingParams)
     case projectRename(ProjectRenameParams)
@@ -245,6 +247,7 @@ public enum Request: Sendable, Equatable {
         case .hostBrowse: "host.browse"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
+        case .projectTrustFile: "project.trustFile"
         case .projectUpdateSetting: "project.updateSetting"
         case .projectRename: "project.rename"
         case .projectRemove: "project.remove"
@@ -401,6 +404,7 @@ public enum Request: Sendable, Equatable {
         case .hostBrowse(let params): try container.encode(params, forKey: key)
         case .projectTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
+        case .projectTrustFile(let params): try container.encode(params, forKey: key)
         case .projectUpdateSetting(let params): try container.encode(params, forKey: key)
         case .projectRename(let params): try container.encode(params, forKey: key)
         case .projectRemove(let params): try container.encode(params, forKey: key)
@@ -532,6 +536,7 @@ public enum Request: Sendable, Equatable {
         case "host.browse": .hostBrowse(try container.decodeIfPresent(HostBrowseParams.self, forKey: key) ?? HostBrowseParams())
         case "project.trust": .projectTrust(try container.decode(ProjectTarget.self, forKey: key))
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
+        case "project.trustFile": .projectTrustFile(try container.decode(TrustFileParams.self, forKey: key))
         case "project.updateSetting": .projectUpdateSetting(try container.decode(UpdateProjectSettingParams.self, forKey: key))
         case "project.rename": .projectRename(try container.decode(ProjectRenameParams.self, forKey: key))
         case "project.remove": .projectRemove(try container.decode(ProjectRemoveParams.self, forKey: key))
@@ -692,6 +697,8 @@ public enum Response: Sendable, Equatable {
     /// `account.setDefault`'s answer: the default account now in force. Added in 33.
     case defaultAccount(DefaultAccount)
     case projectTrust(ProjectTrustStatus)
+    /// `project.trustFile`'s answer. Added in 115 (#744).
+    case trustFile(TrustFile)
     case session(Session)
     /// `session.create`'s answer. Added in 37.
     case sessionCreated(SessionCreated)
@@ -805,6 +812,7 @@ public enum Response: Sendable, Equatable {
         case .sidebarLayout(let value): try put("sidebarLayout", value)
         case .defaultAccount(let value): try put("defaultAccount", value)
         case .projectTrust(let value): try put("projectTrust", value)
+        case .trustFile(let value): try put("trustFile", value)
         case .session(let value): try put("session", value)
         case .sessionCreated(let value): try put("sessionCreated", value)
         case .agent(let value): try put("agent", value)
@@ -875,6 +883,7 @@ public enum Response: Sendable, Equatable {
         case "sidebarLayout": .sidebarLayout(try container.decode(SidebarLayout.self, forKey: key))
         case "defaultAccount": .defaultAccount(try container.decode(DefaultAccount.self, forKey: key))
         case "projectTrust": .projectTrust(try container.decode(ProjectTrustStatus.self, forKey: key))
+        case "trustFile": .trustFile(try container.decode(TrustFile.self, forKey: key))
         case "session": .session(try container.decode(Session.self, forKey: key))
         case "sessionCreated": .sessionCreated(try container.decode(SessionCreated.self, forKey: key))
         case "agent": .agent(try container.decode(Agent.self, forKey: key))

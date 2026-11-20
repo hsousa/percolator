@@ -73,6 +73,11 @@ public final class TrustCenter {
         return .approved
     }
 
+    /// One Claude project file of `id`'s review, now and as last approved (#744): fetched when the person opens it.
+    public func file(_ file: String, of id: ProjectID) async throws -> TrustFile {
+        try await store.projectTrustFile(id, file: file)
+    }
+
     public func revoke(_ id: ProjectID) async throws {
         supersede(id)
         try await store.setProjectTrust(id, hash: nil)

@@ -42,6 +42,8 @@ extension SessionManager {
             failure = error
         }
         var mutation = writes.mutation
+        // A mode-only re-pin of the shared gate: the approved Claude files' review copies follow it (#744).
+        var repinned: (from: String?, to: String?)?
         // The files of the shared gate this request wrote: `.percolator.json`, and a local file git tracks.
         var gatedFiles: Set<String> = []
         if shared != nil { gatedFiles.insert(ConfigLoader.repositoryFileName) }
@@ -51,6 +53,7 @@ extension SessionManager {
             if Self.repinAllowed(before: snapshot.trust.shared.items, after: after.items, writtenFiles: gatedFiles) {
                 let hash = after.hash
                 mutation = Self.combine(mutation) { $0.trustedConfigHash = hash }
+                repinned = (before.trustedConfigHash, hash)
             }
         }
         // An untracked local file the daemon wrote a mode into: its own pin follows when nothing else changed (#517).
@@ -63,6 +66,7 @@ extension SessionManager {
         let previous: ResolvedConfig?
         do {
             previous = try await projectSettings.update(params.projectID, mutation).previous
+            if let repinned { await rebindApprovedFiles(of: before, from: repinned.from, to: repinned.to) }
         } catch {
             previous = await projectSettings.refreshReportingPrevious(params.projectID).previous
             failure = failure ?? ProtocolError(code: .internalError, message: "Couldn't save the project's settings: \(error.localizedDescription)")

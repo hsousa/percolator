@@ -27,6 +27,7 @@ import Testing
         case .hostBrowse: "host.browse"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
+        case .projectTrustFile: "project.trustFile"
         case .projectUpdateSetting: "project.updateSetting"
         case .projectBranches: "project.branches"
         case .projectIconImage: "project.iconImage"
@@ -183,6 +184,7 @@ import Testing
         case .sidebarLayout: "sidebarLayout"
         case .defaultAccount: "defaultAccount"
         case .projectTrust: "projectTrust"
+        case .trustFile: "trustFile"
         case .session: "session"
         case .sessionCreated: "sessionCreated"
         case .agent: "agent"
@@ -444,6 +446,7 @@ import Testing
         112: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         113: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         114: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        115: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -516,6 +519,7 @@ import Testing
         112: ["mac", "ios", "cli", "test", "tool"],
         113: ["mac", "ios", "cli", "test", "tool"],
         114: ["mac", "ios", "cli", "test", "tool"],
+        115: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -585,6 +589,7 @@ import Testing
         112: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         113: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         114: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        115: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -610,6 +615,7 @@ import Testing
             .hostBrowse(HostBrowseParams(path: "/")),
             .projectTrust(ProjectTarget(projectID: project.id)),
             .projectSetTrust(SetTrustParams(projectID: project.id, hash: nil)),
+            .projectTrustFile(TrustFileParams(projectID: project.id, file: ".mcp.json")),
             .projectUpdateSetting(UpdateProjectSettingParams(projectID: project.id, key: .tint, user: .remove)),
             .projectBranches(ProjectBranchesParams(projectID: project.id)),
             .projectIconImage(ProjectIconImageParams(projectID: project.id)),
@@ -761,6 +767,7 @@ import Testing
             .sidebarLayout(SidebarLayout(entries: [.project(project.id)])),
             .defaultAccount(DefaultAccount(accountID: nil)),
             .projectTrust(ProjectTrustStatus(projectID: project.id, state: .noCommands, hash: nil, items: [])),
+            .trustFile(TrustFile(file: ".mcp.json", current: .absent, approved: nil)),
             .session(session),
             .sessionCreated(SessionCreated(session: session, promptError: nil)),
             .agent(Agent(id: agent, conversationID: nil, previousConversationIDs: [])),
@@ -1026,6 +1033,7 @@ import Testing
         112: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         113: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         114: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        115: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1166,5 +1174,6 @@ extension WireSurfaceTests {
         112: [64, 96, 96],
         113: [64, 96, 96],
         114: [64, 96, 96],
+        115: [64, 96, 96],
     ]
 }

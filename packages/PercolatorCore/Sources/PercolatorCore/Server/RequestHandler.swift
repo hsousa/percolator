@@ -169,7 +169,7 @@ public struct RequestHandler: RequestHandling {
             switch request {
             case .hello(let hello):
                 return await welcome(hello)
-            case .projectAdd, .projectTrust, .projectSetTrust, .projectBranches, .projectRename, .projectRemove,
+            case .projectAdd, .projectTrust, .projectSetTrust, .projectTrustFile, .projectBranches, .projectRename, .projectRemove,
                 .projectUpdateSetting, .projectSetDefaultAccount, .projectSetDefault:
                 return try await handleProject(request)
             case .sidebarApply(let params):
@@ -583,6 +583,8 @@ public struct RequestHandler: RequestHandling {
             return .projectTrust(try await manager.projectTrust(target))
         case .projectSetTrust(let params):
             return .project(try await manager.setProjectTrust(params))
+        case .projectTrustFile(let params):
+            return .trustFile(try await manager.projectTrustFile(params))
         case .projectBranches(let params):
             return .branches(try await manager.projectBranches(params))
         case .projectRename(let params):

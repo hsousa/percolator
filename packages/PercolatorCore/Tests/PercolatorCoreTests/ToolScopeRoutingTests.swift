@@ -291,6 +291,7 @@ import PercolatorProtocol
             .hostBrowse(HostBrowseParams(path: "/")),
             .projectTrust(ProjectTarget(projectID: project)),
             .projectSetTrust(SetTrustParams(projectID: project, hash: nil)),
+            .projectTrustFile(TrustFileParams(projectID: project, file: ".mcp.json")),
             .projectUpdateSetting(UpdateProjectSettingParams(projectID: project, key: .tint, user: .remove)),
             .projectBranches(ProjectBranchesParams(projectID: project)),
             .projectIconImage(ProjectIconImageParams(projectID: project)),
@@ -434,7 +435,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 150
+    static let kindCount = 151
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -621,6 +622,7 @@ import PercolatorProtocol
         case .diskReclaim: 147
         case .usageRefresh: 148
         case .slashCommandUsed: 149
+        case .projectTrustFile: 150
         }
     }
 }

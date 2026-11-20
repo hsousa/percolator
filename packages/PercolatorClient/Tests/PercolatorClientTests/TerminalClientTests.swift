@@ -582,6 +582,10 @@ final class Counter: @unchecked Sendable {
                 try await TerminalPeer.reply(connection, id, .projectTrust(ProjectTrustStatus(projectID: target.projectID, state: .untrusted, hash: "h", items: [item])))
             case .projectSetTrust(let params):
                 try await TerminalPeer.reply(connection, id, .project(Project(id: params.projectID, name: "p", path: "/", isGitRepository: true, trustedConfigHash: params.hash)))
+            case .projectTrustFile(let params) where params.file == ".mcp.json":
+                try await TerminalPeer.reply(connection, id, .trustFile(TrustFile(file: params.file, current: .absent, approved: nil)))
+            case .projectTrustFile:
+                try await TerminalPeer.reply(connection, id, .failure(ProtocolError(code: .invalidRequest, message: "no")))
             default:
                 break
             }
@@ -596,6 +600,8 @@ final class Counter: @unchecked Sendable {
         #expect(status.state == .untrusted && status.hash == "h" && status.items.count == 1)
         #expect(try await client.setProjectTrust(project, hash: "h").trustedConfigHash == "h")
         #expect(try await client.setProjectTrust(project, hash: nil).trustedConfigHash == nil)
+        #expect(try await client.projectTrustFile(project, file: ".mcp.json") == TrustFile(file: ".mcp.json", current: .absent, approved: nil))
+        await #expect(throws: ProtocolError.self) { try await client.projectTrustFile(project, file: ".percolator.json") }
     }
 
     @Test(.timeLimit(.minutes(1)))

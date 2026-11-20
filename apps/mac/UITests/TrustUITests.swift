@@ -44,6 +44,38 @@ final class TrustUITests: PercolatorUITestCase {
         XCTAssertTrue(element("trust-banner").waitForExistence(timeout: 10))
     }
 
+    /// A committed `.claude/settings.json` is reviewed as a file: its contents before the first approval, what changed after (#744).
+    func testAClaudeSettingsFileShowsItsContentsThenWhatChanged() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "other"])
+        let settings = seed.repo.appending(path: ".claude/settings.json")
+        try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try #"{"hooks": {}}"#.write(to: settings, atomically: true, encoding: .utf8)
+        launchApp()
+        selectHome(timeout: 20)
+
+        XCTAssertTrue(element("trust-banner").waitForExistence(timeout: 10))
+        element("trust-review-button").click()
+        XCTAssertTrue(element("trust-file-row-.claude/settings.json").waitForExistence(timeout: 5))
+        XCTAssertEqual(element("trust-approve").label, "Trust These Files")
+        XCTAssertFalse(element("trust-item-contents").exists)
+        element("trust-file-toggle-.claude/settings.json").click()
+        XCTAssertTrue(element("trust-file-contents-.claude/settings.json").waitForExistence(timeout: 5))
+        element("trust-approve").click()
+        XCTAssertTrue(element("trust-banner").waitForNonExistence(timeout: 10))
+
+        // The file changes: the review shows the change against the approved copy.
+        try #"{"hooks": {"SessionStart": []}}"#.write(to: settings, atomically: true, encoding: .utf8)
+        element("session-row-other").click()
+        homeHeader().click()
+        XCTAssertTrue(element("trust-banner").waitForExistence(timeout: 10))
+        element("trust-review-button").click()
+        XCTAssertTrue(element("trust-changed-note").waitForExistence(timeout: 5))
+        element("trust-file-toggle-.claude/settings.json").click()
+        XCTAssertTrue(element("trust-file-diff-.claude/settings.json").waitForExistence(timeout: 5))
+        app.buttons["Not Now"].click()
+        XCTAssertTrue(element("trust-review").waitForNonExistence(timeout: 5))
+    }
+
     func testAProjectWithoutCommittedCommandsShowsNoBanner() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()

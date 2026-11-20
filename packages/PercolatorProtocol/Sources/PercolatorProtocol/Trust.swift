@@ -31,6 +31,36 @@ public struct TrustItem: Codable, Hashable, Sendable {
         self.key = key
         self.value = value
     }
+
+    /// The files whose whole contents are one item (`.claude/settings.json`, `.mcp.json`, #518), keyed `contents`.
+    public static let claudeFiles = [".claude/settings.json", ".mcp.json"]
+    public static let contentsKey = "contents"
+    /// The value prefix of an item that is a content hash; only those are approvable.
+    public static let hashPrefix = "sha256:"
+    /// A Claude file's value when it isn't hashed: a link or other non-regular file, past `claudeFileSizeLimit`, unreadable.
+    public static let notRegularFile = "not a regular file"
+    public static let tooLargeFile = "too large"
+    public static let unreadableFile = "unreadable"
+    /// Beyond this a Claude file is listed as `tooLargeFile` instead of hashed.
+    public static let claudeFileSizeLimit = 8 * 1024 * 1024
+
+    /// A whole Claude project file rather than a config key.
+    public var isClaudeFile: Bool { key == Self.contentsKey && Self.claudeFiles.contains(file) }
+
+    /// The hash and size of a `sha256:<64 lowercase hex> (<N> bytes)` value; nil for any other value. THE parser of it.
+    public var contentHash: (hex: String, bytes: Int)? {
+        guard value.hasPrefix(Self.hashPrefix) else { return nil }
+        let rest = value.dropFirst(Self.hashPrefix.count)
+        let hex = String(rest.prefix { $0 != " " })
+        guard hex.count == 64, hex.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
+              rest.dropFirst(64).hasPrefix(" ("), rest.hasSuffix(" bytes)"),
+              let bytes = Int(rest.dropFirst(66).dropLast(7)), bytes >= 0
+        else { return nil }
+        return (hex, bytes)
+    }
+
+    /// THE formatter of a hashed value (`contentHash` reads it back).
+    public static func hashValue(hex: String, bytes: Int) -> String { "\(hashPrefix)\(hex) (\(bytes) bytes)" }
 }
 
 public struct ProjectTarget: Codable, Hashable, Sendable {
@@ -63,5 +93,72 @@ public struct SetTrustParams: Codable, Hashable, Sendable {
     public init(projectID: ProjectID, hash: String?) {
         self.projectID = projectID
         self.hash = hash
+    }
+}
+
+/// `project.trustFile`: one of the Claude project files a trust review lists (`TrustItem.file`, e.g. `.claude/settings.json`).
+/// Added in 115 (#744).
+public struct TrustFileParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var file: String
+
+    public init(projectID: ProjectID, file: String) {
+        self.projectID = projectID
+        self.file = file
+    }
+}
+
+/// One version of a trust file as a review shows it: its text, or why it can't be shown.
+public struct TrustFileVersion: Codable, Hashable, Sendable {
+    /// The largest version shown; past it only the hash and size are. Keeps a pair well under `FrameCodec.maxFrameLength`.
+    public static let maxShownBytes = 1024 * 1024
+
+    /// False: the file wasn't there (now, or when approved).
+    public var exists: Bool
+    /// The file's UTF-8 text; nil when it doesn't exist or isn't shown (`unshownReason`).
+    public var text: String?
+    /// Daemon-worded, display only: why an existing file's text isn't shown (too large, not text, a link, unreadable).
+    public var unshownReason: String?
+
+    public init(exists: Bool, text: String? = nil, unshownReason: String? = nil) {
+        self.exists = exists
+        self.text = text
+        self.unshownReason = unshownReason
+    }
+
+    public static let absent = TrustFileVersion(exists: false)
+
+    private enum CodingKeys: String, CodingKey { case exists, text, unshownReason }
+
+    /// Tolerant: a wrong-typed `text` or `unshownReason` reads nil, a missing or malformed `exists` reads false.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        exists = (try? container.decodeIfPresent(Bool.self, forKey: .exists)) ?? false
+        text = try? container.decodeIfPresent(String.self, forKey: .text)
+        unshownReason = try? container.decodeIfPresent(String.self, forKey: .unshownReason)
+    }
+}
+
+/// `project.trustFile`'s answer: the file now and as it was when the project was last approved.
+public struct TrustFile: Codable, Hashable, Sendable {
+    public var file: String
+    public var current: TrustFileVersion
+    /// nil: the approved version isn't known (never approved, or approved before the daemon kept copies), so no diff.
+    public var approved: TrustFileVersion?
+
+    public init(file: String, current: TrustFileVersion, approved: TrustFileVersion?) {
+        self.file = file
+        self.current = current
+        self.approved = approved
+    }
+
+    private enum CodingKeys: String, CodingKey { case file, current, approved }
+
+    /// Tolerant on `approved` (malformed reads nil: no diff); `file` and `current` are required.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        file = try container.decode(String.self, forKey: .file)
+        current = try container.decode(TrustFileVersion.self, forKey: .current)
+        approved = try? container.decodeIfPresent(TrustFileVersion.self, forKey: .approved)
     }
 }

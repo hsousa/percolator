@@ -132,4 +132,33 @@ import PercolatorProtocol
         #expect(trust.needsReview(Self.project.id))
         await store.stop()
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFileIsFetchedFromTheDaemonOnDemand() async throws {
+        let answer = TrustFile(file: ".mcp.json", current: TrustFileVersion(exists: true, text: "{}"), approved: .absent)
+        let (trust, store, link) = await make { request in
+            if case .projectTrustFile = request { return .trustFile(answer) }
+            return .projectTrust(Self.status(.changed))
+        }
+        #expect(try await trust.file(".mcp.json", of: Self.project.id) == answer)
+        #expect(link.requests.contains(.projectTrustFile(TrustFileParams(projectID: Self.project.id, file: ".mcp.json"))))
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRefusedFileReadThrowsTheDaemonsError() async {
+        let (trust, store, _) = await make { request in
+            if case .projectTrustFile = request { return .failure(ProtocolError(code: .invalidRequest, message: "no")) }
+            return .projectTrust(Self.status(.changed))
+        }
+        await #expect(throws: ProtocolError.self) { try await trust.file(".percolator.json", of: Self.project.id) }
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anUnexpectedAnswerToAFileReadThrows() async {
+        let (trust, store, _) = await make { _ in .projectTrust(Self.status(.changed)) }
+        await #expect(throws: ClientError.self) { try await trust.file(".mcp.json", of: Self.project.id) }
+        await store.stop()
+    }
 }

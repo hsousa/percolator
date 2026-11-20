@@ -247,12 +247,18 @@ public actor SessionManager {
         // Approving what was shown pins each gate to its part of it: `.percolator.json` (+ a tracked local file) and an
         // untracked local file (#517). Revoking clears both.
         var hashes: (shared: String?, local: String?) = (nil, nil)
+        // The approved Claude files' bytes, kept so a later review can show what changed (#744); read after the hash
+        // check and kept only where they still hash to what was shown.
+        var approvedFiles: (items: [TrustItem], contents: [String: Data])?
         if let hash = params.hash {
             let trust = await configs.layers(for: project).trust
             guard trust.hash == hash else {
                 throw ProtocolError(code: .invalidRequest, message: "\(project.name)'s commands changed since they were shown; review them again")
             }
             hashes = (trust.shared.hash, trust.local.hash)
+            let items = trust.items.filter(\.isClaudeFile)
+            let root = URL(fileURLWithPath: project.path, isDirectory: true)
+            approvedFiles = (items, await BlockingIO.runToCompletion { ClaudeProjectFiles.contents(root: root, matching: items) })
         }
         // Whether a gated value applies (`sharedApplied`, `userApplied`) follows the trust: one upsert carries both.
         // Running agents then pick up a gated value (`agent.permissionMode`) now applied or stripped.
@@ -266,6 +272,7 @@ public actor SessionManager {
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the project's trust: \(error.localizedDescription)")
         }
+        await keepApprovedFiles(approvedFiles, of: project, trustHash: hashes.shared)
         // Without a refresh before this one, the config under the old trust (the stored `project`).
         let before: ResolvedConfig = if let previous { previous } else { await configs.config(for: project) }
         await reconcileAgents(previousConfig: before, sessions: sessions)
@@ -273,6 +280,67 @@ public actor SessionManager {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
         return stored
+    }
+
+    /// Records an approval's Claude files (`files`, pinned as `trustHash`), or forgets them on a revoke (nil). A failure
+    /// only costs the next review its diff: trust is the hash, already saved.
+    private func keepApprovedFiles(
+        _ files: (items: [TrustItem], contents: [String: Data])?, of project: Project, trustHash: String?
+    ) async {
+        let copies = TrustedFileCopies(projectDirectory: paths.projectDirectory(project.id))
+        let failure: String? = await BlockingIO.runToCompletion {
+            do {
+                if let files {
+                    try copies.record(items: files.items, contents: files.contents, trustHash: trustHash)
+                } else {
+                    try copies.clear()
+                }
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
+        if let failure {
+            Self.logger.error("Couldn't keep the approved Claude files of \(project.id.description, privacy: .public): \(failure, privacy: .public)")
+        }
+    }
+
+    /// A re-pin moved the shared hash without changing the Claude files: their review copies follow it.
+    func rebindApprovedFiles(of project: Project, from old: String?, to new: String?) async {
+        let copies = TrustedFileCopies(projectDirectory: paths.projectDirectory(project.id))
+        let failure: String? = await BlockingIO.runToCompletion {
+            do {
+                try copies.rebind(from: old, to: new)
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
+        if let failure {
+            Self.logger.error("Couldn't move the approved Claude files of \(project.id.description, privacy: .public): \(failure, privacy: .public)")
+        }
+    }
+
+    /// `project.trustFile`: one Claude project file a trust review lists, now and as last approved (#744).
+    public func projectTrustFile(_ params: TrustFileParams) async throws -> TrustFile {
+        guard let project = await store.project(params.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        guard ClaudeProjectFiles.paths.contains(params.file) else {
+            throw ProtocolError(code: .invalidRequest, message: "\(params.file) isn't a file trust reviews")
+        }
+        let root = URL(fileURLWithPath: project.path, isDirectory: true)
+        let copies = TrustedFileCopies(projectDirectory: paths.projectDirectory(project.id))
+        // A project with no approval has no approved version, whatever a stale record says; a record is read only for
+        // the hash it was written for.
+        let approved = project.trustedConfigHash != nil || project.trustedLocalHash != nil
+        let trustHash = project.trustedConfigHash
+        return await BlockingIO.runToCompletion {
+            TrustFile(
+                file: params.file, current: ClaudeProjectFiles.review(root: root, path: params.file),
+                approved: approved ? copies.approved(params.file, trustHash: trustHash) : nil
+            )
+        }
     }
 
     // MARK: Agent settings

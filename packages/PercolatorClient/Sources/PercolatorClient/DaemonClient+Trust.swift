@@ -22,4 +22,13 @@ extension DaemonClient {
         default: throw ClientError.unexpectedResponse
         }
     }
+
+    /// One Claude project file a trust review lists (`TrustItem.isClaudeFile`), now and as last approved (#744).
+    public func projectTrustFile(_ id: ProjectID, file: String) async throws -> TrustFile {
+        switch try await request(.projectTrustFile(TrustFileParams(projectID: id, file: file))) {
+        case .trustFile(let file): return file
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
 }

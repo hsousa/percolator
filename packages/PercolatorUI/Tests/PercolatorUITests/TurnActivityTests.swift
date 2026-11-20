@@ -89,6 +89,20 @@ import Testing
         #expect(Self.status([Builder.user("u", "go"), Builder.assistant("m", [.thinking("hmm"), .text("par")])]) == .writing)
     }
 
+    /// #578: an empty thought has no row, yet the indicator still says it is thinking while it streams.
+    @Test func anEmptyStreamingThoughtStillReadsAsThinking() {
+        #expect(Self.status([Builder.user("u", "go"), Builder.assistant("m", [.thinking("")])]) == .thinking)
+        #expect(Self.status([Builder.user("u", "go"), Builder.assistant("m", [.text("a"), .thinking(" ")])]) == .thinking)
+        #expect(Self.status([Builder.user("u", "go"), Builder.assistant("m", [.thinking(""), .text("par")])]) == .writing)
+        let notice = ConversationItem.notice(AgentNotice(level: .info, text: "note"))
+        #expect(Self.status([Builder.user("u", "go"), Builder.assistant("m", [.thinking("")]), notice]) == .thinking)
+        // A running tool still wins; an empty thought a later item ended no longer streams.
+        let tool = [Builder.user("u", "go"), Builder.assistant("m", [Self.use("t", "Bash")]), Builder.assistant("n", [.thinking("")])]
+        #expect(Self.status(tool) == .tool("Bash"))
+        let ended = [Builder.user("u", "go"), Builder.assistant("m", [.thinking("")]), Builder.assistant("n", [Self.use("t", "Bash")])]
+        #expect(Self.status(ended, results: ["t": Self.result("t")]) == .working)
+    }
+
     @Test func aRunningToolIsNamedAndAFinishedOneIsJustWork() {
         let items = [Builder.user("u", "go"), Builder.assistant("m", [.text("first"), Self.use("t", "Bash")])]
         #expect(Self.status(items) == .tool("Bash"))

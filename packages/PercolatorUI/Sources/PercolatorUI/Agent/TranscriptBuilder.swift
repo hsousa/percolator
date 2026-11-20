@@ -55,7 +55,8 @@ public enum TranscriptBuilder {
     ) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
         if showingActivity, TurnActivityRules.shows(activity: activity, conversation: conversation), !TurnActivityRules.endsFinished(body) {
-            rows.append(.activity(TurnActivity(status: TurnActivityRules.status(for: body), startedAt: activity.turnStartedAt)))
+            let status = TurnActivityRules.status(for: body, streamingEmptyThought: streamsEmptyThought(conversation, activity: activity))
+            rows.append(.activity(TurnActivity(status: status, startedAt: activity.turnStartedAt)))
         }
         if let queue = conversation.queue {
             rows.append(contentsOf: queue.items.map { .queued($0, paused: queue.paused) })
@@ -65,6 +66,17 @@ public enum TranscriptBuilder {
             if let last = conversation.lastRecognizedItem, case .processExit = last.item {} else { rows.append(.agentExit(exit)) }
         }
         return rows
+    }
+
+    static func isEmptyThought(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
+
+    /// Whether the block streaming now is a thought with no text: it has no row (#578), so `body` can't say so.
+    static func streamsEmptyThought(_ conversation: Conversation, activity: AgentActivity) -> Bool {
+        guard let offset = streamingOffset(in: conversation, activity: activity),
+              case .assistant(let message) = conversation.items[offset],
+              case .thinking(let text) = message.blocks.last
+        else { return false }
+        return isEmptyThought(text)
     }
 
     /// The item whose last block streams: the newest recognized one, while a turn runs and it is a reply.
@@ -173,7 +185,10 @@ public enum TranscriptBuilder {
                     let streaming = context.streamingOffset == offset && index == message.blocks.count - 1
                     switch block {
                     case .text(let text): rows.append(.text(id: id, text: text, isStreaming: streaming, sentAt: message.sentAt))
-                    case .thinking(let text): rows.append(.thinking(id: id, text: text, isStreaming: streaming))
+                    case .thinking(let text):
+                        // A thought with no text (a signature only, #578) gets no row; the activity row says it's thinking.
+                        if isEmptyThought(text) { continue }
+                        rows.append(.thinking(id: id, text: text, isStreaming: streaming))
                     case .toolUse(let use):
                         let nested = visited.insert(use.id).inserted
                             ? build(context.children[use.id] ?? [], context, visited: &visited)

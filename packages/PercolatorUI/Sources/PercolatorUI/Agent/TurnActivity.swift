@@ -59,7 +59,10 @@ enum TurnActivityRules {
     /// From the top-level rows of the turn in flight, which begins after the latest prompt or the latest turn end (a
     /// turn a background task woke has no prompt; a tool an interrupted turn left without a result is not running):
     /// its tools without a result, else the block it is streaming (lines only shown, notices, don't end the stream).
-    static func status<Rows: BidirectionalCollection<TranscriptRow>>(for rows: Rows) -> TurnActivity.Status {
+    /// `streamingEmptyThought`: the streaming block is a thought with no text, which has no row (#578).
+    static func status<Rows: BidirectionalCollection<TranscriptRow>>(
+        for rows: Rows, streamingEmptyThought: Bool = false
+    ) -> TurnActivity.Status {
         let boundary = rows.lastIndex {
             switch $0 {
             case .prompt, .turn, .exit: true
@@ -75,6 +78,7 @@ enum TurnActivityRules {
             if running.allSatisfy({ ToolSummary.isSubagent($0.name) }) { return .subagents(running.count) }
             return running.count == 1 ? .tool(toolName(first)) : .tools(running.count)
         }
+        if streamingEmptyThought { return .thinking }
         let last = turn.last {
             switch $0 {
             case .notice, .agentNotice: false

@@ -40,6 +40,28 @@ import Testing
         #expect(rows[2] == .text(id: "m1#1", text: "hello", isStreaming: false))
     }
 
+    /// #578: a thought with no text (a signature only) gets no row, streaming or not; the rows after it keep their
+    /// block-index ids.
+    @Test func anEmptyThoughtHasNoRow() {
+        let conversation = Conversation(items: [
+            Self.user("u", "go"),
+            Self.assistant("m", [.thinking(""), .text("par"), .thinking(" \n\t"), .text("end")]),
+            Self.assistant("n", [.thinking("")]),
+            Self.done,
+        ])
+        let rows = TranscriptBuilder.rows(from: conversation)
+        #expect(rows.map(\.id) == ["u", "m#1", "m#3", "item-3"])
+        let streaming = Conversation(items: [Self.user("u", "go"), Self.assistant("m", [.text("par"), .thinking("")])])
+        #expect(TranscriptBuilder.rows(from: streaming, activity: AgentActivity(isTurnActive: true)).map(\.id) == ["u", "m#0"])
+    }
+
+    @Test func aThoughtWithTextKeepsItsRowWhileStreamingAndAfter() {
+        let streaming = Conversation(items: [Self.user("u", "go"), Self.assistant("m", [.thinking("hmm")])])
+        let rows = TranscriptBuilder.rows(from: streaming, activity: AgentActivity(isTurnActive: true))
+        #expect(rows[1] == .thinking(id: "m#0", text: "hmm", isStreaming: true))
+        #expect(TranscriptBuilder.rows(from: streaming)[1] == .thinking(id: "m#0", text: "hmm", isStreaming: false))
+    }
+
     @Test func onlyTheLastBlockOfAnActiveTurnIsStreaming() {
         let conversation = Conversation(items: [Self.user("u", "go"), Self.assistant("m", [.thinking("a"), .text("par")])])
         let rows = TranscriptBuilder.rows(from: conversation, activity: AgentActivity(isTurnActive: true))

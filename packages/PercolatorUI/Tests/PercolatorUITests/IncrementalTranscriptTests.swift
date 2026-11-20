@@ -132,6 +132,10 @@ import Testing
         // A second turn; the first turn's last reply becomes a fork point once the prompt lands.
         step(Self.user("u2"), activity: running)
         step(Self.start("m4"), Self.block("m4", 0, .thinking("")))
+        // #578: the empty thought has no row; its first text gives it one, the reply after it its own.
+        step(.blockDelta(BlockDelta(messageID: "m4", index: 0, kind: .thinking, text: "hmm")))
+        step(Self.block("m4", 1, .thinking("")))
+        step(Self.block("m4", 2, .text("ok")))
         step(.notice(AgentNotice(level: .info, text: "note")), .unrecognized(.string("?")))
         step(Self.turn(error: true), activity: AgentActivity(limit: AgentLimit(kind: .session)))
         // The limit labels the latest error result; a new prompt moves it off.

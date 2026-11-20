@@ -23,7 +23,8 @@ extension SessionManager {
 
     public func diskUsage(_ params: DiskUsageParams) async throws -> DiskUsage {
         let id = params.projectID
-        guard !removingProjects.contains(id), await store.project(id) != nil else { throw Self.noSuchProject(id) }
+        guard !removingProjects.contains(id), let project = await store.project(id) else { throw Self.noSuchProject(id) }
+        if let sessionID = params.sessionID { return try await sessionDiskUsage(session: sessionID, in: project) }
         if let scan = diskUsageScans[id] {
             diskUsageJoins += 1
             return try await scan.value
@@ -79,15 +80,25 @@ extension SessionManager {
             ))
             await store.publishNotice(.diskUsageProgress(DiskUsageProgress(projectID: id, done: index + 1, total: checkouts.count)))
         }
+        let volumes = await diskVolumes(of: checkouts.map(\.url))
+        return DiskUsage(projectID: id, scannedAt: now(), volumes: volumes, checkouts: measured)
+    }
+
+    /// The volumes holding `folders` (deduped by mount point, unreadable ones left out), each with its `disk.lowSpace`
+    /// threshold (global config, read now; nil when off).
+    func diskVolumes(of folders: [URL]) async -> [DiskVolumeUsage] {
         let reader = volumeSpace
-        let volumes = await BlockingIO.runToCompletion { [checkouts] in
+        let loader = configs.loader
+        return await BlockingIO.runToCompletion {
+            let configuredGB = loader.load(repositoryRoot: nil).config.lowSpaceGB
             var seen = Set<String>()
-            return checkouts.compactMap { checkout -> DiskVolumeUsage? in
-                guard let space = reader.space(of: checkout.url), seen.insert(space.mountPath).inserted else { return nil }
-                return DiskVolumeUsage(path: space.mountPath, freeBytes: space.free, totalBytes: space.total)
+            return folders.compactMap { folder -> DiskVolumeUsage? in
+                guard let space = reader.space(of: folder), seen.insert(space.mountPath).inserted else { return nil }
+                return DiskVolumeUsage(
+                    path: space.mountPath, freeBytes: space.free, totalBytes: space.total,
+                    lowSpaceBytes: LowSpaceThreshold.bytes(configuredGB: configuredGB, total: space.total))
             }
         }
-        return DiskUsage(projectID: id, scannedAt: now(), volumes: volumes, checkouts: measured)
     }
 
     /// The project's checkouts: its root (first, when it exists), then every pool slot and every working session's

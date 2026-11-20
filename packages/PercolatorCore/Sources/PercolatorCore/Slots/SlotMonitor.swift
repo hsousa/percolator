@@ -126,13 +126,16 @@ actor SlotMonitor: SlotSubscribing {
 
     func resolvedStore() async -> SlotStore { await resolved().store }
 
-    /// The `worktree` of every ticket running or waiting, as written; nil when the store can't be read (#801: a disposable
-    /// sweep then skips rather than guess). Read on `io` like every store call.
-    func ticketWorktrees() async -> [String]? {
+    /// The `worktree` of every ticket running or waiting, as written, and whether it runs; nil when the store can't be
+    /// read (#801: a disposable sweep then skips rather than guess). Read on `io` like every store call.
+    func ticketWorktrees() async -> [TicketPlace]? {
         let resolved = await resolved()
         let store = resolved.store, environment = resolved.environment
         return try? await onIO {
-            try store.snapshot(environment: environment).pools.flatMap { $0.running + $0.waiting }.map(\.worktree)
+            try store.snapshot(environment: environment).pools.flatMap { pool in
+                pool.running.map { TicketPlace(worktree: $0.worktree, running: true) }
+                    + pool.waiting.map { TicketPlace(worktree: $0.worktree, running: false) }
+            }
         }
     }
 
@@ -434,4 +437,10 @@ final class SlotWatcher: @unchecked Sendable {
             sources[path] = source
         }
     }
+}
+
+/// Where an xcslot ticket's build works (`SlotMonitor.ticketWorktrees`): a queued one (`running` false) hasn't started.
+struct TicketPlace: Sendable, Hashable {
+    var worktree: String
+    var running: Bool
 }

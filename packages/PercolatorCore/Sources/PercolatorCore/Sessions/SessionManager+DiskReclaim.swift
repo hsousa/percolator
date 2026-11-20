@@ -11,6 +11,7 @@ extension SessionManager {
         guard project.isGitRepository else {
             throw ProtocolError(code: .invalidRequest, message: "\(project.name) isn't a git repository: nothing to reclaim")
         }
+        if let sessionID = params.sessionID { return try await sessionDiskReclaim(params, session: sessionID, in: project) }
         var unique: [DiskReclaimItem] = []
         for item in params.items ?? [] where !unique.contains(item) { unique.append(item) }
         if params.dryRun {
@@ -192,7 +193,7 @@ extension SessionManager {
 
     /// Runs `work` as the project's newest disposable sweep: after the cleanups and sweeps queued before it, and before
     /// any queued after it.
-    private func serializedWithDisposableSweeps<T: Sendable>(_ id: ProjectID, _ work: @escaping @Sendable () async -> T) async -> T {
+    func serializedWithDisposableSweeps<T: Sendable>(_ id: ProjectID, _ work: @escaping @Sendable () async -> T) async -> T {
         let cleanups = worktreeCleanups[id]?.task
         let previous = disposableSweeps[id]
         let task = Task {

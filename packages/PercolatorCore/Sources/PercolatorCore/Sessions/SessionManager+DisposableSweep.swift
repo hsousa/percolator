@@ -5,7 +5,7 @@ import PercolatorProtocol
 /// `disk.disposable` (#801, ADR 0017): after an archive or a slot prune, the project's rules are applied to every checkout
 /// with a live session, its root included, once the project's cleanups (#606) queued before it are done.
 extension SessionManager {
-    func setTicketWorktrees(_ provider: (@Sendable () async -> [String]?)?) { ticketWorktrees = provider }
+    func setTicketWorktrees(_ provider: (@Sendable () async -> [TicketPlace]?)?) { ticketWorktrees = provider }
 
     /// Queues a sweep of `project` behind its queued cleanups and sweeps; one already queued and not started covers this
     /// request. Returns at once.
@@ -63,7 +63,7 @@ extension SessionManager {
         }
         protected += registered.map { URL(fileURLWithPath: $0.path, isDirectory: true) }
         protected += poolSlots(project.id).map { URL(fileURLWithPath: $0.path, isDirectory: true) }
-        let tickets: [String]
+        let tickets: [TicketPlace]
         if let ticketWorktrees {
             guard let read = await ticketWorktrees() else {
                 Self.logger.error("Skipped disposable paths of \(project.name, privacy: .public): the xcslot store is unreadable")
@@ -74,12 +74,13 @@ extension SessionManager {
             tickets = []
         }
         return await BlockingIO.runToCompletion { [protected] in
-            let tickets = tickets.map { URL(fileURLWithPath: $0, isDirectory: true).canonicalized.path }
+            let canonical = tickets.map { TicketPlace(worktree: URL(fileURLWithPath: $0.worktree, isDirectory: true).canonicalized.path, running: $0.running) }
+            let paths = canonical.map(\.worktree)
             let unticketed = Self.uniqueExisting(checkouts).filter { checkout in
-                !tickets.contains { Confinement.isInside($0, checkout.url.path, caseInsensitive: checkout.caseInsensitive) }
+                !paths.contains { Confinement.isInside($0, checkout.url.path, caseInsensitive: checkout.caseInsensitive) }
             }
             return DisposableContext(
-                rules: rules, checkouts: unticketed.map(\.url), protected: protected.map(\.canonicalized.path), tickets: tickets)
+                rules: rules, checkouts: unticketed.map(\.url), protected: protected.map(\.canonicalized.path), tickets: canonical)
         }
     }
 
@@ -114,10 +115,11 @@ struct DisposableContext: Sendable {
     /// Where the rules apply now (unticketed).
     var checkouts: [URL]
     var protected: [String]
-    var tickets: [String]
+    /// Canonical worktrees.
+    var tickets: [TicketPlace]
 
-    /// A ticket's worktree lies at or inside `checkout`.
-    func isTicketed(_ checkout: String, caseInsensitive: Bool) -> Bool {
-        tickets.contains { Confinement.isInside($0, checkout, caseInsensitive: caseInsensitive) }
+    /// A ticket's worktree (queued or running; only running ones when `runningOnly`) lies at or inside `checkout`.
+    func isTicketed(_ checkout: String, caseInsensitive: Bool, runningOnly: Bool = false) -> Bool {
+        tickets.contains { (!runningOnly || $0.running) && Confinement.isInside($0.worktree, checkout, caseInsensitive: caseInsensitive) }
     }
 }

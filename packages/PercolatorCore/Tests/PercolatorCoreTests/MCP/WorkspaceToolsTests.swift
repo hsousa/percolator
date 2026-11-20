@@ -21,9 +21,10 @@ import PercolatorProtocol
         return result
     }
 
-    @Test func theRegistryServesTheWorkspaceToolsLast() async throws {
+    @Test func theRegistryServesTheWorkspaceToolsBeforeTheDiskTools() async throws {
         #expect(ToolRegistry.workspace().tools.map(\.name) == Self.workspaceToolNames)
-        #expect(Array(MCPLaunch.registry.tools.map(\.name).suffix(7)) == Self.workspaceToolNames)
+        let served = MCPLaunch.registry.tools.map(\.name)
+        #expect(Array(served.suffix(9)) == Self.workspaceToolNames + DiskToolsTests.diskToolNames)
         let harness = MCPHarness(registry: .workspace(), context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         for tool in tools {

@@ -143,6 +143,31 @@ actor FakeToolContext: ToolContext {
         current.name = title
     }
 
+    // MARK: disk (#810)
+
+    var diskUsageAnswer = DiskUsage(projectID: ProjectID(host: host, local: "p"), scannedAt: Date(timeIntervalSince1970: 0), volumes: [], checkouts: [])
+    var pruneAnswer = DiskReclaimResult(projectID: ProjectID(host: host, local: "p"), dryRun: false, entries: [], freedBytes: 0)
+    var diskUsageCalls = 0
+    /// `dryRun` of each prune.
+    var pruneCalls: [Bool] = []
+
+    func setDisk(usage: DiskUsage? = nil, prune: DiskReclaimResult? = nil) {
+        if let usage { diskUsageAnswer = usage }
+        if let prune { pruneAnswer = prune }
+    }
+
+    func diskUsage() async throws -> DiskUsage {
+        diskUsageCalls += 1
+        if let failure { throw failure }
+        return diskUsageAnswer
+    }
+
+    func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult {
+        pruneCalls.append(dryRun)
+        if let failure { throw failure }
+        return pruneAnswer
+    }
+
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab {
         workspaceCalls.append(.openPreview(path, region))
         if let once = previewFailure {

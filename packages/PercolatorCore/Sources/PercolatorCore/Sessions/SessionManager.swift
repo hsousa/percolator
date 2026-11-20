@@ -118,7 +118,7 @@ public actor SessionManager {
     var ownerlessSweepPending = false
     /// Worktree paths of xcslot tickets held or queued (`SlotMonitor.ticketWorktrees`); nil reads the store as unusable
     /// (no sweep). Unset (tests) = no tickets.
-    var ticketWorktrees: (@Sendable () async -> [String]?)?
+    var ticketWorktrees: (@Sendable () async -> [TicketPlace]?)?
     /// Reads volume free space for the low-space monitor (#803, `+LowSpace`).
     var volumeSpace: any VolumeSpaceReading = SystemVolumeSpace()
     /// The newest low-space check; each waits for the one before.

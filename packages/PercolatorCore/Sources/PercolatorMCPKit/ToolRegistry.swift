@@ -28,6 +28,12 @@ public protocol ToolContext: Sendable {
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab
     func renameSession(title: String) async throws
 
+    // Disk tools (#810, ADR 0018): this session's checkout only (the daemon refuses anything else).
+    /// `disk.usage` scoped to this session: scanned now.
+    func diskUsage() async throws -> DiskUsage
+    /// `disk.reclaim` of the declared rules (`automatic`) over this session's checkout.
+    func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult
+
     // Browser page tools (#318): one CDP call on a tab this session holds (the daemon checks the method allowlist,
     // takeover and pacing; a page-side CDP error is the answer's `error`), and the tab's navigation. `resend` false:
     // never sent again after a lost connection (it may have reached the page).
@@ -184,9 +190,13 @@ public struct ToolRegistry: Sendable {
         ToolRegistry(WorkspaceTools.all)
     }
 
-    /// What `percolator-mcp` serves: the browser tools, the simulator tools, then the workspace tools.
+    public static func disk() -> ToolRegistry {
+        ToolRegistry(DiskTools.all)
+    }
+
+    /// What `percolator-mcp` serves: the browser tools, the simulator tools, the workspace tools, then the disk tools.
     public static func all() -> ToolRegistry {
-        ToolRegistry(BrowserTools.all + SimulatorTools.all + WorkspaceTools.all)
+        ToolRegistry(BrowserTools.all + SimulatorTools.all + WorkspaceTools.all + DiskTools.all)
     }
 
     public func tool(named name: String) -> ToolDefinition? {

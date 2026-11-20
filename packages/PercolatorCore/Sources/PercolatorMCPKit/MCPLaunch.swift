@@ -46,6 +46,8 @@ struct UnavailableContext: ToolContext {
     func openTerminal(preset: String?) async throws -> TerminalInfo { throw ToolError(message) }
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab { throw ToolError(message) }
     func renameSession(title: String) async throws { throw ToolError(message) }
+    func diskUsage() async throws -> DiskUsage { throw ToolError(message) }
+    func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult { throw ToolError(message) }
     func closeTerminal(_ id: TerminalID) async throws { throw ToolError(message) }
     func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool) async throws -> BrowserCdpResult {
         throw ToolError(message)

@@ -112,6 +112,24 @@ public actor DaemonSession: ToolContext {
         guard case .session = response else { throw Self.unexpected(response) }
     }
 
+    /// `disk.usage` of this session's checkout (#810). Resent after a lost connection: it only reads.
+    public func diskUsage() async throws -> DiskUsage {
+        let project = try await session().projectID
+        let response = try await send(.diskUsage(DiskUsageParams(projectID: project, sessionID: sessionID)))
+        guard case .diskUsage(let usage) = response else { throw Self.unexpected(response) }
+        return usage
+    }
+
+    /// `disk.reclaim` of the declared rules over this session's checkout (#810). Only a dry run is resent: a resent prune
+    /// would find the first one's deletions gone and report nothing deleted.
+    public func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult {
+        let project = try await session().projectID
+        let params = DiskReclaimParams(projectID: project, dryRun: dryRun, items: [DiskReclaimItem(kind: .automatic)], sessionID: sessionID)
+        let response = try await send(.diskReclaim(params), resend: dryRun, what: "the prune", lost: .disk)
+        guard case .diskReclaim(let result) = response else { throw Self.unexpected(response) }
+        return result
+    }
+
     public func reveal(_ surface: Surface) async throws {
         let response = try await send(.layoutReveal(LayoutRevealParams(sessionID: sessionID, surface: surface)))
         if case .session(let session) = response { await settle(on: session) }
@@ -305,12 +323,15 @@ public actor DaemonSession: ToolContext {
         case simulator
         /// A new terminal (#67).
         case workspace
+        /// A prune (#810).
+        case disk
 
         var name: String {
             switch self {
             case .page: "page"
             case .simulator: "simulator"
             case .workspace: "workspace"
+            case .disk: "checkout"
             }
         }
 
@@ -319,6 +340,7 @@ public actor DaemonSession: ToolContext {
             case .page: "browser_snapshot or browser_screenshot"
             case .simulator: "simulator_screenshot or simulator_ui_tree"
             case .workspace: "workspace_layout"
+            case .disk: "disk_usage"
             }
         }
     }

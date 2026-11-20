@@ -6,18 +6,18 @@ enum ReclaimDeletion {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "disk")
 
     /// Deletes each declared match through the daemon sweep's own checks (no link on the way, no checkout or live
-    /// `.running` inside), measuring it first.
-    static func matches(_ relatives: [String], in root: URL) -> (bytes: Int64, removedAny: Bool) {
+    /// `.running` inside), measuring it first. `removed` = the relatives deleted, in order.
+    static func matches(_ relatives: [String], in root: URL) -> (bytes: Int64, removedAny: Bool, removed: [String]) {
         var bytes: Int64 = 0
-        var removedAny = false
+        var removed: [String] = []
         for relative in relatives {
             let size = DiskSizer.allocatedBytes(of: root.path + "/" + relative)
             if DisposableSweeper.delete(relative, in: root) {
                 bytes += size
-                removedAny = true
+                removed.append(relative)
             }
         }
-        return (bytes, removedAny)
+        return (bytes, !removed.isEmpty, removed)
     }
 
     /// Deletes folders Percolator found outside any checkout (DerivedData, simulator caches), measuring each first.

@@ -372,7 +372,8 @@ public struct RequestHandler: RequestHandling {
     /// whose ops (at least one) all pass `toolMayApply`; `layout.reveal` and `preview.open` (#475) of its own session (#67, ADR 0001);
     /// `terminal.open` in its own session (shell or preset, the params carry no command) and `terminal.close` of a
     /// terminal its session holds, never a hand-off's; read-only `diff.file`/`files.*` of its own session; the agent
-    /// simulator tools' requests (`allowsSimulator`).
+    /// simulator tools' requests (`allowsSimulator`); `disk.usage` and `disk.reclaim` (`automatic` items only) scoped to its
+    /// own session (#810, ADR 0018).
     private func allows(_ request: Request, for scope: ToolScope) async -> Bool {
         if request.simulatorSessionID != nil { return await allowsSimulator(request, for: scope) }
         if let target = request.browserTarget { return await allowsBrowser(request, target: target, for: scope) }
@@ -399,6 +400,16 @@ public struct RequestHandler: RequestHandling {
             return params.sessionID == scope.sessionID
         case .filesSearch(let params):
             return params.sessionID == scope.sessionID
+        case .diskUsage(let params):
+            // ADR 0018: its own session's checkout only, never the project's answer.
+            guard params.sessionID == scope.sessionID else { return false }
+            return await store.session(scope.sessionID)?.projectID == params.projectID
+        case .diskReclaim(let params):
+            // ADR 0018: the declared rules over its own checkout only; free slots, held-slot build output and simulator
+            // caches stay the person's.
+            guard params.sessionID == scope.sessionID, let items = params.items, !items.isEmpty,
+                  items.allSatisfy({ $0.kind == .automatic }) else { return false }
+            return await store.session(scope.sessionID)?.projectID == params.projectID
         default:
             return false
         }

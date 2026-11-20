@@ -108,7 +108,7 @@ import Testing
         let taker = try await DiskRig.create(r.f, r.project, "taker")
         #expect(try DiskRig.slotPath(taker) == r.free)
         let held = r.held
-        await r.manager.setTicketWorktrees { [held + "/sub"] }
+        await r.manager.setTicketWorktrees { [TicketPlace(worktree: held + "/sub", running: false)] }
         r.setSimulators([DiskRig.Simulator(udid: "SIM-OFF", state: "Booted"), DiskRig.Simulator(udid: "SIM-ON", state: "Booted")])
 
         let result = try await reclaim(r, dryRun: false, items: dry.entries.map(\.item).filter { $0.kind != .automatic })
@@ -126,7 +126,7 @@ import Testing
         defer { r.f.temp.remove() }
         let s = try stage(r)
         let root = r.root
-        await r.manager.setTicketWorktrees { [root] }
+        await r.manager.setTicketWorktrees { [TicketPlace(worktree: root, running: false)] }
         let dry = try await reclaim(r, dryRun: true)
         #expect(!dry.entries.contains { $0.item.kind == .automatic })
         let result = try await reclaim(r, dryRun: false, items: [DiskReclaimItem(kind: .automatic)])

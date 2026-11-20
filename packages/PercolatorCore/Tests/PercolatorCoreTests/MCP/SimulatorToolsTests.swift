@@ -31,8 +31,9 @@ import PercolatorProtocol
         let harness = MCPHarness(context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         let names = tools.compactMap { $0["name"]?.stringValue }
-        #expect(names == MCPServerTests.browserToolNames + Self.simulatorToolNames + WorkspaceToolsTests.workspaceToolNames)
-        #expect(Set(names).count == MCPServerTests.browserToolNames.count + Self.simulatorToolNames.count + WorkspaceToolsTests.workspaceToolNames.count)
+        let expected = MCPServerTests.browserToolNames + Self.simulatorToolNames + WorkspaceToolsTests.workspaceToolNames + DiskToolsTests.diskToolNames
+        #expect(names == expected)
+        #expect(Set(names).count == expected.count)
         for tool in tools {
             let name = tool["name"]?.stringValue ?? "?"
             #expect((tool["description"]?.stringValue ?? "").count > 40, "\(name)")
@@ -65,7 +66,8 @@ import PercolatorProtocol
 
     @Test func theRegistriesComposeWithoutDuplicates() {
         #expect(ToolRegistry.simulator().tools.map(\.name) == Self.simulatorToolNames)
-        #expect(ToolRegistry.all().tools.count == ToolRegistry.browser().tools.count + ToolRegistry.simulator().tools.count + ToolRegistry.workspace().tools.count)
+        #expect(ToolRegistry.all().tools.count == ToolRegistry.browser().tools.count + ToolRegistry.simulator().tools.count
+            + ToolRegistry.workspace().tools.count + ToolRegistry.disk().tools.count)
         #expect(MCPLaunch.registry.tools.map(\.name) == ToolRegistry.all().tools.map(\.name))
     }
 

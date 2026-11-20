@@ -48,8 +48,13 @@ struct McpServerLaunch: Sendable, Hashable {
         `workspace_move` and `workspace_close` move and close tabs, and `workspace_region` collapses or sizes the bottom \
         and side regions. `session_rename` renames this session, only when the person asks for it.
         """
-    /// What an agent launch is told: browser, simulator, then workspace.
-    static let toolsHint = browserHint + "\n\n" + simulatorHint + "\n\n" + workspaceHint
+    /// The built-in hint for the disk tools (#810, ADR 0018); when to prune is in `MCPServer.instructions`.
+    static let diskHint = """
+        `disk_usage` measures this session's checkout (its DerivedData, simulators, declared-disposable output, free \
+        space) and `disk_prune` deletes what the project declares disposable from it.
+        """
+    /// What an agent launch is told: browser, simulator, workspace, then disk.
+    static let toolsHint = browserHint + "\n\n" + simulatorHint + "\n\n" + workspaceHint + "\n\n" + diskHint
 
     /// The path a percolator `workspace_open kind:file` call names (#478, ADR 0004: the call touches it), given the call's
     /// MCP server, tool and arguments (an object, or the JSON text of one); nil for any other call.

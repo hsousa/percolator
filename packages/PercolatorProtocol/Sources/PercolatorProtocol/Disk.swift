@@ -27,15 +27,18 @@ public struct DiskLowSpace: Codable, Hashable, Sendable {
 }
 
 /// `disk.usage` (109, #804, ADR 0017): the project's disk use. Answered from the cache unless `refresh` or nothing is
-/// cached; a request during a scan joins it. Owner-only (tools refused).
+/// cached; a request during a scan joins it. A tool connection may ask only with its own `sessionID` (111, ADR 0018).
 public struct DiskUsageParams: Codable, Hashable, Sendable {
     public var projectID: ProjectID
     /// True: scan again even when a cached result exists.
     public var refresh: Bool?
+    /// Set (111): only this session's checkout and the volume holding it, scanned now (never the project's cache).
+    public var sessionID: SessionID?
 
-    public init(projectID: ProjectID, refresh: Bool? = nil) {
+    public init(projectID: ProjectID, refresh: Bool? = nil, sessionID: SessionID? = nil) {
         self.projectID = projectID
         self.refresh = refresh
+        self.sessionID = sessionID
     }
 }
 
@@ -45,11 +48,22 @@ public struct DiskVolumeUsage: Codable, Hashable, Sendable {
     public var path: String
     public var freeBytes: Int64
     public var totalBytes: Int64
+    /// The `disk.lowSpace` threshold for this volume (111); nil when the monitor is off (or an older daemon).
+    public var lowSpaceBytes: Int64?
 
-    public init(path: String, freeBytes: Int64, totalBytes: Int64) {
+    public init(path: String, freeBytes: Int64, totalBytes: Int64, lowSpaceBytes: Int64? = nil) {
         self.path = path
         self.freeBytes = freeBytes
         self.totalBytes = totalBytes
+        self.lowSpaceBytes = lowSpaceBytes
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        path = try container.decode(String.self, forKey: .path)
+        freeBytes = try container.decode(Int64.self, forKey: .freeBytes)
+        totalBytes = try container.decode(Int64.self, forKey: .totalBytes)
+        lowSpaceBytes = (try? container.decodeIfPresent(Int64.self, forKey: .lowSpaceBytes)) ?? nil
     }
 }
 
@@ -75,10 +89,13 @@ public struct DiskCheckoutUsage: Codable, Hashable, Sendable {
     public var simulatorBytes: Int64
     /// What the project's `disk.disposable` rules would delete now (part of `worktreeBytes`).
     public var disposableBytes: Int64
+    /// Session-scoped answers only (111): those matches, outermost, relative to `path`, at most
+    /// `DiskReclaimEntry.maxPaths`.
+    public var disposablePaths: [String]?
 
     public init(
         path: String, sessionIDs: [SessionID], slot: DiskSlotState?, worktreeBytes: Int64, derivedDataBytes: Int64,
-        simulatorBytes: Int64, disposableBytes: Int64
+        simulatorBytes: Int64, disposableBytes: Int64, disposablePaths: [String]? = nil
     ) {
         self.path = path
         self.sessionIDs = sessionIDs
@@ -87,6 +104,7 @@ public struct DiskCheckoutUsage: Codable, Hashable, Sendable {
         self.derivedDataBytes = derivedDataBytes
         self.simulatorBytes = simulatorBytes
         self.disposableBytes = disposableBytes
+        self.disposablePaths = disposablePaths
     }
 
     public init(from decoder: any Decoder) throws {
@@ -99,6 +117,7 @@ public struct DiskCheckoutUsage: Codable, Hashable, Sendable {
         derivedDataBytes = try container.decode(Int64.self, forKey: .derivedDataBytes)
         simulatorBytes = try container.decode(Int64.self, forKey: .simulatorBytes)
         disposableBytes = try container.decode(Int64.self, forKey: .disposableBytes)
+        disposablePaths = (try? container.decodeIfPresent([String].self, forKey: .disposablePaths)) ?? nil
     }
 }
 
@@ -167,16 +186,20 @@ public struct DiskReclaimItem: Codable, Hashable, Sendable {
 }
 
 /// `disk.reclaim` (109): `dryRun` lists the candidates (`items` nil = every one) with sizes and deletes nothing; otherwise
-/// each of `items` is re-checked for use and deleted. Owner-only.
+/// each of `items` is re-checked for use and deleted. A tool connection may ask only with its own `sessionID` and
+/// `automatic` items (111, ADR 0018).
 public struct DiskReclaimParams: Codable, Hashable, Sendable {
     public var projectID: ProjectID
     public var dryRun: Bool
     public var items: [DiskReclaimItem]?
+    /// Set (111): `automatic` only, applied to this session's checkout only; other kinds `invalidRequest`.
+    public var sessionID: SessionID?
 
-    public init(projectID: ProjectID, dryRun: Bool, items: [DiskReclaimItem]? = nil) {
+    public init(projectID: ProjectID, dryRun: Bool, items: [DiskReclaimItem]? = nil, sessionID: SessionID? = nil) {
         self.projectID = projectID
         self.dryRun = dryRun
         self.items = items
+        self.sessionID = sessionID
     }
 }
 
@@ -195,12 +218,28 @@ public struct DiskReclaimEntry: Codable, Hashable, Sendable {
     public var bytes: Int64
     public var outcome: DiskReclaimOutcome
     public var reason: String?
+    /// Session-scoped `automatic` entries only (111): what was (or would be) deleted, outermost, relative to the session's
+    /// checkout, at most `maxPaths`.
+    public var paths: [String]?
 
-    public init(item: DiskReclaimItem, bytes: Int64, outcome: DiskReclaimOutcome, reason: String? = nil) {
+    /// Bound on `paths` and `DiskCheckoutUsage.disposablePaths` (keeps an answer well inside a frame).
+    public static let maxPaths = 100
+
+    public init(item: DiskReclaimItem, bytes: Int64, outcome: DiskReclaimOutcome, reason: String? = nil, paths: [String]? = nil) {
         self.item = item
         self.bytes = bytes
         self.outcome = outcome
         self.reason = reason
+        self.paths = paths
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        item = try container.decode(DiskReclaimItem.self, forKey: .item)
+        bytes = try container.decode(Int64.self, forKey: .bytes)
+        outcome = try container.decode(DiskReclaimOutcome.self, forKey: .outcome)
+        reason = try container.decodeIfPresent(String.self, forKey: .reason)
+        paths = (try? container.decodeIfPresent([String].self, forKey: .paths)) ?? nil
     }
 }
 

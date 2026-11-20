@@ -1,0 +1,1 @@
+NEW: Agents can check their own session's disk use (`disk_usage`) and delete what the project declares disposable from their own checkout (`disk_prune`), never while a build runs there. (#810)

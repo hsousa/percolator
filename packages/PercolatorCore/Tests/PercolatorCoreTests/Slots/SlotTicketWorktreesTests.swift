@@ -15,7 +15,14 @@ import Testing
         defer { first.release() }
         let second = try rig.enqueue(in: rig.worktreePath + "/App")
         defer { second.release() }
-        #expect(Set(await monitor.ticketWorktrees() ?? []) == [rig.projectPath, rig.worktreePath + "/App"])
+        #expect(Set(await monitor.ticketWorktrees() ?? []) == [
+            TicketPlace(worktree: rig.projectPath, running: false), TicketPlace(worktree: rig.worktreePath + "/App", running: false),
+        ])
+        // #810: an admitted ticket runs; a session-scoped prune is blocked only by those.
+        #expect(try first.tryAdmit(budget: 1, now: Date()) == .admitted)
+        #expect(Set(await monitor.ticketWorktrees() ?? []) == [
+            TicketPlace(worktree: rig.projectPath, running: true), TicketPlace(worktree: rig.worktreePath + "/App", running: false),
+        ])
         await monitor.shutdown()
     }
 

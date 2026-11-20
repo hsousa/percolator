@@ -146,7 +146,7 @@ import Testing
         let liveOld = try result("old", in: live, daysAgo: 10)
         // A ticket for a folder inside the root checkout (not its own checkout) holds the root; the live worktree is free.
         let busy = f.repo.appending(path: "Sub").path
-        await f.manager.setTicketWorktrees { [busy] }
+        await f.manager.setTicketWorktrees { [TicketPlace(worktree: busy, running: false)] }
 
         try await archive(f, doomed.id)
         await settle(f, project)

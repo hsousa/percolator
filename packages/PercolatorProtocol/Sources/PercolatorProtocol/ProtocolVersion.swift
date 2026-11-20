@@ -120,6 +120,8 @@
 ///     (`DiskReclaimResult`), event `disk.usageProgress` (`DiskUsageProgress`) (#804)
 /// 110: `usage.refresh` (`AccountTarget`) -> `.accepted`: re-read an account's usage when a usage popover opens;
 ///     `AccountUsage.modelWeeklyUpdatedAt` (optional) (#826)
+/// 111: session-scoped disk (ADR 0018): `DiskUsageParams.sessionID`, `DiskReclaimParams.sessionID`,
+///     `DiskVolumeUsage.lowSpaceBytes`, `DiskCheckoutUsage.disposablePaths`, `DiskReclaimEntry.paths` (all optional) (#810)
 public enum ProtocolVersion {
-    public static let current = 110
+    public static let current = 111
 }

@@ -3,9 +3,22 @@ import PercolatorProtocol
 import SwiftUI
 
 enum TurnFooterText {
+    /// A successful turn shows a footer only when it ran at least this long, seconds.
+    static let minimumSuccessSeconds = 30.0
+
+    /// Whether a turn gets a footer row: failures, interrupts and limit waits always; a success only when it ran
+    /// `minimumSuccessSeconds` or more (no duration: not known to be long, so no row).
+    static func isShown(_ result: TurnResult, limit: AgentLimit?) -> Bool {
+        if limit != nil || result.isError { return true }
+        guard let ms = result.durationMs else { return false }
+        return Double(ms) / 1000 >= minimumSuccessSeconds
+    }
+
+    /// `Worked for 4m 12s · 9:47 · $0.03`: the clock time (with the date when `at` isn't today) only when known.
     /// `limit` is set only for the turn that hit the usage limit still in force (`TranscriptBuilder`): a wait, said
     /// plainly instead of Claude's raw error text.
-    static func text(for result: TurnResult, limit: AgentLimit? = nil, showsCost: Bool = true) -> String {
+    static func text(for result: TurnResult, limit: AgentLimit? = nil, showsCost: Bool = true, at: Date? = nil,
+                     now: Date = .now, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
         if limit != nil { return String(localized: "Limit reached", bundle: #bundle) }
         if result.isError {
             // Claude reports a user interrupt as an execution error, Codex as an `interrupted` turn.
@@ -15,9 +28,29 @@ enum TurnFooterText {
                     ?? String(localized: "Failed", bundle: #bundle))
         }
         var parts: [String] = []
-        if let ms = result.durationMs { parts.append(String(format: "%.1fs", Double(ms) / 1000)) }
+        if let ms = result.durationMs {
+            parts.append(String(localized: "Worked for \(duration(seconds: ms / 1000))", bundle: #bundle))
+        }
+        if let at { parts.append(clock(at, now: now, locale: locale, timeZone: timeZone)) }
         if showsCost, let cost = result.costUSD { parts.append(String(format: "$%.2f", cost)) }
         return parts.isEmpty ? String(localized: "Done", bundle: #bundle) : parts.joined(separator: " · ")
+    }
+
+    /// `45s`, `4m 12s`, `1h 2m`.
+    static func duration(seconds: Int) -> String {
+        if seconds < 60 { return "\(seconds)s" }
+        if seconds < 3600 { return "\(seconds / 60)m \(seconds % 60)s" }
+        return "\(seconds / 3600)h \(seconds % 3600 / 60)m"
+    }
+
+    private static func clock(_ at: Date, now: Date, locale: Locale, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        var style: Date.FormatStyle = .dateTime.locale(locale)
+        style.timeZone = timeZone
+        let time = at.formatted(style.hour().minute())
+        if calendar.isDate(at, inSameDayAs: now) { return time }
+        return at.formatted(style.month(.abbreviated).day()) + " " + time
     }
 }
 
@@ -45,6 +78,7 @@ enum ExitRowText {
 struct TurnFooter: View {
     let result: TurnResult
     var limit: AgentLimit?
+    var at: Date?
     @Environment(\.providerInfo) private var provider
 
     var body: some View {
@@ -55,7 +89,7 @@ struct TurnFooter: View {
             } else if result.isError {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusError).accessibilityHidden(true)
             }
-            Text(verbatim: TurnFooterText.text(for: result, limit: limit, showsCost: ProviderInfo.showsCost(provider)))
+            Text(verbatim: TurnFooterText.text(for: result, limit: limit, showsCost: ProviderInfo.showsCost(provider), at: at))
                 .monospacedDigit().foregroundStyle(style)
         }
         .font(TranscriptType.metadata)

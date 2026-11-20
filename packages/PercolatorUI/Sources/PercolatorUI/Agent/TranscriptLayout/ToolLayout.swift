@@ -81,6 +81,13 @@ enum ToolLayout {
         build.add(header.piece, at: CGPoint(x: 0, y: inset))
         let headerBottom = inset + header.height
         build.y = headerBottom
+        // Nothing to expand (#857): the bare header, no chevron, no toggle.
+        guard ToolSummary.isExpandable(tool) else {
+            build.regions.append(AccessibleRegion(id: "tool-line-\(tool.id)",
+                                                  rect: CGRect(x: 0, y: inset, width: context.width, height: header.height),
+                                                  text: header.label))
+            return build.row(id: tool.id, version: version, context: context, height: headerBottom + inset)
+        }
         let body = Body(tool: tool, context: context)
         // A closed edit's diff preview (#858) is a band of its own, gone while the row is open; the body's fold starts
         // after it.
@@ -483,7 +490,7 @@ enum ToolLayout {
 
         /// The result's text (clamped) and its "Output truncated" note from `top`; returns the bottom.
         private func output(_ result: ToolResult, top: Double, into build: inout Build) -> Double {
-            let font = TranscriptFonts.monospaced(size: TranscriptType.size(.callout, bodySize: context.bodySize))
+            let font = TranscriptFonts.monospaced(size: TranscriptType.codeSize(bodySize: context.bodySize))
             let text = TextLayout(TranscriptText.plain(result.content, font: font), x: 0, width: context.width, lineSpacing: 0)
             var y = clamp(text, x: 0, top: top, cap: ToolBodyMetrics.maxContentHeight, into: &build)
             guard result.truncated else { return y }
@@ -562,7 +569,7 @@ enum ToolLayout {
 }
 
 /// An Edit/Write diff (`InlineDiffView`): one row per line, its `+`/`−` gutter (secondary, `gutterWidth`) and text
-/// (callout mono, wrapped, highlighted for the file's language up to `maxHighlightedLines`), `Spacing.m` in, added and
+/// (code mono, wrapped, highlighted for the file's language up to `maxHighlightedLines`), `Spacing.m` in, added and
 /// removed lines on a wash; the border is the row's backdrop.
 enum DiffLayout {
     static let maxHighlightedLines = 2_000
@@ -575,7 +582,7 @@ enum DiffLayout {
     }
 
     static func make(_ lines: [DiffLine], language: String?, width: Double, bodySize: Double) -> Result {
-        let font = TranscriptFonts.monospaced(size: TranscriptType.size(.callout, bodySize: bodySize))
+        let font = TranscriptFonts.monospaced(size: TranscriptType.codeSize(bodySize: bodySize))
         let padding = Double(Spacing.m)
         let textX = padding + ToolLayout.gutterWidth + Double(Spacing.s)
         let textWidth = max(width - textX - padding, 1)

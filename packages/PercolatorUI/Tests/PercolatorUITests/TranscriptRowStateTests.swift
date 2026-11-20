@@ -138,6 +138,28 @@ import AppKit
         return await hosted.settle()
     }
 
+    /// #857: a call with nothing to expand is a bare header: a stored expansion adds nothing.
+    @Test func aToolLineWithNothingToExpandIgnoresStoredExpansion() async {
+        let bare = ToolRow(id: "b1", name: "TodoWrite", input: .object(["todos": .array([])]), result: nil, children: [],
+                           activity: nil)
+        #expect(!ToolSummary.isExpandable(bare))
+        let state = TranscriptRowState()
+        state.setExpanded("b1", true)
+        let expanded = await Self.height(of: ToolLine(tool: bare), state: state)
+        let collapsed = await Self.height(of: ToolLine(tool: bare), state: TranscriptRowState())
+        #expect(expanded > 0)
+        #expect(abs(expanded - collapsed) < 0.5)
+    }
+
+    /// #857: the SwiftUI footer takes the turn's time and still lays out one line.
+    @Test func theSwiftUIFooterTakesTheTurnTime() async {
+        let result = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 252_000, costUSD: nil)
+        let plain = await Self.height(of: TurnFooter(result: result), state: nil)
+        let timed = await Self.height(of: TurnFooter(result: result, at: .now), state: nil)
+        #expect(plain > 0)
+        #expect(abs(plain - timed) < 0.5)
+    }
+
     @Test func toolLineRebuiltFromScratchKeepsStoredExpansion() async {
         let tool = Self.readTool(id: "r1")
         let collapsed = await Self.height(of: ToolLine(tool: tool), state: TranscriptRowState())

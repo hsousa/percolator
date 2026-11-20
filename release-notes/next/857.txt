@@ -1,0 +1,1 @@
+NEW: Transcript polish: rounder prompt bubble, 13 pt code, footers only for long turns. (#857)

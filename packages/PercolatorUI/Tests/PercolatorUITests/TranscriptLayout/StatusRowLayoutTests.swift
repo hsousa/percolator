@@ -26,26 +26,26 @@ import Testing
         Set(row.pieces.flatMap(\.layout.texts).flatMap { $0.layout.lines.flatMap(\.runs).map(\.role) })
     }
 
-    static let done = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 4200, costUSD: 0.126)
+    static let done = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 252_000, costUSD: 0.126)
 
     // MARK: Turn footer
 
     /// A finished turn: duration and cost, secondary, no glyph, no action strip.
     @Test func aFinishedTurnShowsDurationAndCost() throws {
         let row = try Self.layout(.turn(id: "t", Self.done, limit: nil))
-        #expect(Self.texts(row) == ["4.2s · $0.13"])
+        #expect(Self.texts(row) == ["Worked for 4m 12s · $0.13"])
         #expect(Self.symbols(row).isEmpty)
         #expect(Self.roles(row) == [.secondary])
         let text = try #require(row.pieces.first?.layout.texts.first)
         #expect(near(row.height, 2 * Self.inset + text.layout.height))
-        #expect(row.regions.map(\.text) == ["4.2s · $0.13"])
+        #expect(row.regions.map(\.text) == ["Worked for 4m 12s · $0.13"])
     }
 
     /// The provider doesn't report cost: duration only (`ProviderInfo.showsCost` in the context).
     @Test func costFollowsTheProvider() throws {
         var context = Self.context
         context.showsCost = false
-        #expect(Self.texts(try Self.layout(.turn(id: "t", Self.done, limit: nil), context: context)) == ["4.2s"])
+        #expect(Self.texts(try Self.layout(.turn(id: "t", Self.done, limit: nil), context: context)) == ["Worked for 4m 12s"])
     }
 
     /// A failed turn: the warning glyph in error red, its text in the error role; an interrupt says so.

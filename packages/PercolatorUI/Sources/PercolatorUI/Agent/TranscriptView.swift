@@ -140,7 +140,7 @@ struct TranscriptRowView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(group.tools) { ToolLine(tool: $0) }
             }
-        case .turn(_, let result, let limit): TurnFooter(result: result, limit: limit)
+        case .turn(_, let result, let limit, let at): TurnFooter(result: result, limit: limit, at: at)
         case .exit(_, let exit): ExitRow(exit: exit, retry: retry)
         case .agentExit(let exit): ExitRow(exit: exit, retry: retry)
         case .notice(_, let value):

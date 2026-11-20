@@ -218,10 +218,11 @@ import UniformTypeIdentifiers
         #expect(abs(Double(tile.rect.maxY) - Double(output.toggle.maxY) - Double(RawJSONTileMetrics.padding)) < 0.001)
     }
 
-    /// A call with no diff, result or input has an empty body: the fold removes nothing.
-    @Test func anEmptyBodyFoldsNothing() throws {
+    /// A call with no diff, result or input has nothing to expand (#857): just its header, no fold (see
+    /// `TranscriptPolishTests`).
+    @Test func anEmptyBodyIsJustTheHeader() throws {
         let row = try #require(Self.layout(Self.tool("Mystery", input: .null)))
-        #expect(try Self.fold(row, "u").height == 0)
+        #expect(row.folds.isEmpty)
         #expect(row.height(["u": true]) == row.height(["u": false]))
     }
 

@@ -117,8 +117,8 @@ enum TranscriptLayoutBuilder {
         // Edit, Cancel and Send now live in its action strip: the table overlay's (#739).
         case .queued(let prompt, let paused):
             PromptLayout.queued(prompt, paused: paused, rowID: row.id, version: version, context: context)
-        case .turn(let id, let result, let limit):
-            StatusRowLayout.turn(id: id, result: result, limit: limit, version: version, context: context)
+        case .turn(let id, let result, let limit, let at):
+            StatusRowLayout.turn(id: id, result: result, limit: limit, at: at, version: version, context: context)
         case .exit(let id, let exit):
             StatusRowLayout.exit(id: id, title: ExitRowText.title(exit), message: exit.message, version: version,
                                  context: context)

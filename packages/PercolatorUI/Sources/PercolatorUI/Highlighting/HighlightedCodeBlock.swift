@@ -122,7 +122,7 @@ struct HighlightedCodeBlock: View {
             CodeBlockHeader(code: code, language: language)
             ScrollView(.horizontal) {
                 Text(HighlightedText.shown(code, language: language, cache: cache, highlighted: highlighted))
-                    .font(.callout.monospaced()).lineSpacing(CodeBlockMetrics.lineSpacing).textSelection(.enabled)
+                    .font(TranscriptType.code).lineSpacing(CodeBlockMetrics.lineSpacing).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, CodeBlockMetrics.padding)
                     .padding(.top, CodeBlockMetrics.topPadding)

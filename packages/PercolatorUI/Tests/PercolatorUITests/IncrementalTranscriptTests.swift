@@ -66,7 +66,7 @@ import Testing
         .toolResult(ToolResult(toolUseID: id, content: "out \(id)", isError: error, truncated: false))
     }
     static func turn(error: Bool = false) -> AgentEvent {
-        .turnCompleted(TurnResult(isError: error, subtype: error ? "error" : "success", text: nil, durationMs: 10, costUSD: nil))
+        .turnCompleted(TurnResult(isError: error, subtype: error ? "error" : "success", text: nil, durationMs: error ? 10 : 60_000, costUSD: nil))
     }
 
     /// Builds after each step and checks it against the full build and the previous output.
@@ -100,6 +100,29 @@ import Testing
             }
         }
         previous = rows
+    }
+
+    /// A reply's `sentAt` is its turn footer's time (#857): one landing after the footer exists still reaches it, and a
+    /// reply belongs to the turn result that follows it, not to a second one after that.
+    @Test func aReplyTimeLandingAfterTheTurnResultReachesItsFooter() {
+        var driver = Driver()
+        let transcript = IncrementalTranscript(showingActivity: false)
+        var previous: TranscriptRows?
+        func step(_ events: AgentEvent...) {
+            for event in events { driver.apply(event) }
+            driver.publish()
+            Self.check(driver, transcript, previous: &previous)
+        }
+        func footerTimes() -> [Date?] {
+            (previous.map(Array.init) ?? []).compactMap { if case let .turn(_, _, _, at) = $0 { at } else { nil } }
+        }
+        step(Self.user("u1"))
+        step(Self.start("m1"), Self.block("m1", 0, .text("hi")))
+        step(Self.turn(), Self.turn())
+        #expect(footerTimes() == [nil, nil])
+        step(.assistantBlocks(AssistantBlocks(messageID: "m1", parentToolUseID: nil, startIndex: 0, blocks: [],
+                                              sentAt: Date(timeIntervalSince1970: 1_800_000_000))))
+        #expect(footerTimes() == [Date(timeIntervalSince1970: 1_800_000_000), nil])
     }
 
     @Test func aScriptedConversationMatchesTheFullBuildAtEveryStep() {

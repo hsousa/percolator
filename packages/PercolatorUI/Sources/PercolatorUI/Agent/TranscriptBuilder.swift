@@ -212,6 +212,23 @@ public enum TranscriptBuilder {
         }
     }
 
+    /// The turn's last top-level reply's `sentAt` before the result at `offset` (nil: none, or an old transcript): a long turn's footer
+    /// says when it ended. Reads the items, not the rows built so far, so the incremental build (one item at a time)
+    /// agrees with the full one.
+    static func lastReplyTime(before offset: Int, _ context: Context) -> Date? {
+        for index in stride(from: offset - 1, through: 0, by: -1) {
+            switch context.items[index] {
+            case .user(let message) where message.parentToolUseID == nil: return nil
+            // A reply belongs to the turn result that follows it, not to a later one.
+            case .turnResult: return nil
+            case .assistant(let message) where message.parentToolUseID == nil:
+                if let sentAt = message.sentAt { return sentAt }
+            default: break
+            }
+        }
+        return nil
+    }
+
     /// `visited` holds the tool calls already expanded, so a tool id nested under itself (malformed output) can't recurse.
     static func build(_ offsets: some Sequence<Int>, _ context: Context, visited: inout Set<String>) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
@@ -248,7 +265,9 @@ public enum TranscriptBuilder {
                 }
             case .turnResult(let result):
                 let limit = context.limitTurn.flatMap { $0.offset == offset ? $0.limit : nil }
-                rows.append(.turn(id: "item-\(context.base + offset)", result, limit: limit))
+                if TurnFooterText.isShown(result, limit: limit) {
+                    rows.append(.turn(id: "item-\(context.base + offset)", result, limit: limit, at: lastReplyTime(before: offset, context)))
+                }
             case .processExit(let exit): rows.append(.exit(id: "item-\(context.base + offset)", exit))
             case .unrecognized(let value): rows.append(.notice(id: "item-\(context.base + offset)", value))
             case .notice(let notice):

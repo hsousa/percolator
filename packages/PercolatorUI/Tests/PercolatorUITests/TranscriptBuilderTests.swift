@@ -15,7 +15,7 @@ import Testing
     static func user(_ id: String, _ text: String, parent: String? = nil) -> ConversationItem {
         .user(UserMessage(id: id, text: text, parentToolUseID: parent))
     }
-    static let done = ConversationItem.turnResult(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 1000, costUSD: nil))
+    static let done = ConversationItem.turnResult(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 60_000, costUSD: nil))
 
     @Test func everyTextBlockOfAMessageCarriesItsSendTime() {
         let sent = Date(timeIntervalSince1970: 1_800_000_000)

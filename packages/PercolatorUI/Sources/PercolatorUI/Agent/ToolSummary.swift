@@ -160,6 +160,18 @@ public struct ToolSummary: Equatable, Sendable {
         return verbs.first { title.hasPrefix($0 + " ") }
     }
 
+    /// Whether expanding the row would show anything (`ToolBody`): a denial, a diff, a picture, result text, or the raw
+    /// input of a call with no result. The task-list tools (`TodoState`) have their own surface: only a denial or an
+    /// error shows. A row that can't expand draws no chevron and isn't a button (#857).
+    static func isExpandable(_ tool: ToolRow) -> Bool {
+        if tool.denial != nil { return true }
+        if TodoState.toolNames.contains(tool.name) { return tool.result?.isError == true }
+        if EditDiff.lines(for: tool) != nil { return true }
+        guard let result = tool.result else { return tool.input != .null }
+        if result.images?.isEmpty == false { return true }
+        return !result.content.isEmpty
+    }
+
     /// `expandsByDefault` alone, without the rest of the summary: a tool row's fold default (`ToolLayout`), so a large
     /// edit is ruled out by counting lines, never by diffing it (#456).
     static func opensExpanded(_ tool: ToolRow) -> Bool {

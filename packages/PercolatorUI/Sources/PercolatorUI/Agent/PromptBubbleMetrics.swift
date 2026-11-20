@@ -7,7 +7,7 @@ enum PromptBubbleMetrics {
     static let horizontalPadding = 14.0
     /// Between the text and the bubble's top and bottom edges, each side.
     static let verticalPadding = 10.0
-    static let cornerRadius = 10.0
+    static let cornerRadius = 16.0
     /// A collapsed long prompt shows this much of its text; longer text gets the Show more toggle.
     static let clampHeight = 220.0
     /// The fade over the bottom of a clamped prompt's text.

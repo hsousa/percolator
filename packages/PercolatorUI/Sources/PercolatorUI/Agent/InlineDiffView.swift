@@ -19,7 +19,7 @@ public struct InlineDiffView: View {
                     if let styled = styledLines[safe: index] { Text(styled) } else { Text(verbatim: line.text.isEmpty ? " " : line.text) }
                     Spacer(minLength: 0)
                 }
-                .font(.callout.monospaced())
+                .font(TranscriptType.code)
                 .padding(.horizontal, Spacing.m)
                 .background(Self.background(line.kind))
             }

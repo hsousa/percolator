@@ -28,23 +28,22 @@ public struct ToolLine: View {
 
     public var body: some View {
         let summary = ToolSummary(tool)
+        let expandable = ToolSummary.isExpandable(tool)
         VStack(alignment: .leading, spacing: Spacing.s) {
-            Button { toggle() } label: {
-                HStack(spacing: Spacing.m) {
-                    Image(systemName: summary.symbol)
-                        .font(.caption).frame(width: Self.tileSize, height: Self.tileSize)
-                        .background(.quaternary, in: .rect(cornerRadius: 5))
-                    Self.title(summary).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: Spacing.m)
-                    trailing(summary)
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).rotationEffect(.degrees(expanded ? 90 : 0))
+            if expandable {
+                Button { toggle() } label: {
+                    header(summary, chevron: true)
                 }
-                .contentShape(.rect)
+                .buttonStyle(.plain)
+                .accessibilityValue(expanded ? Text("Expanded", bundle: .module) : Text("Collapsed", bundle: .module))
+                .accessibilityIdentifier("tool-line-\(tool.id)")
+            } else {
+                // Nothing more to show (#857): not a button, no chevron.
+                header(summary, chevron: false)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("tool-line-\(tool.id)")
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(expanded ? Text("Expanded", bundle: .module) : Text("Collapsed", bundle: .module))
-            .accessibilityIdentifier("tool-line-\(tool.id)")
-            if expanded { ToolBody(tool: tool) } else if let diff = EditDiff.lines(for: tool), !diff.isEmpty {
+            if expandable && expanded { ToolBody(tool: tool) } else if expandable, let diff = EditDiff.lines(for: tool), !diff.isEmpty {
                 preview(diff)
             }
         }
@@ -65,6 +64,21 @@ public struct ToolLine: View {
         .buttonStyle(.plain)
         .padding(.leading, ToolBodyMetrics.previewInset)
         .accessibilityIdentifier("tool-preview-\(tool.id)")
+    }
+
+    private func header(_ summary: ToolSummary, chevron: Bool) -> some View {
+        HStack(spacing: Spacing.m) {
+            Image(systemName: summary.symbol)
+                .font(.caption).frame(width: Self.tileSize, height: Self.tileSize)
+                .background(.quaternary, in: .rect(cornerRadius: 5))
+            Self.title(summary).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: Spacing.m)
+            trailing(summary)
+            if chevron {
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).rotationEffect(.degrees(expanded ? 90 : 0))
+            }
+        }
+        .contentShape(.rect)
     }
 
     /// The title with its verb (`ToolSummary.lead`) medium and primary, the arguments after it secondary (#660); a title
@@ -134,7 +148,7 @@ struct ToolBody: View {
             }
             if !tool.resultRepeatsDenial {
                 ScrollView(.vertical) {
-                    Text(verbatim: result.content).font(.callout.monospaced()).textSelection(.enabled)
+                    Text(verbatim: result.content).font(TranscriptType.code).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: ToolBodyMetrics.maxContentHeight)

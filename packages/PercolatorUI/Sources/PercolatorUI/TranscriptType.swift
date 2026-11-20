@@ -15,11 +15,14 @@ enum TranscriptType {
     static let metadata = Font.subheadline
     /// An expanded thought.
     static let thinking = Font.body
+    /// Code blocks, tool output and diffs (`codeSize`).
+    static let code = Font.system(size: 13, design: .monospaced)
     #else
     static let defaultBodySize = 17.0
     static let prose = Font.body
     static let metadata = Font.caption
     static let thinking = Font.callout
+    static let code = Font.callout.monospaced()
     #endif
     /// Between an expanded thought's lines (13/19 on macOS).
     static let thinkingLineSpacing = 3.0
@@ -99,6 +102,15 @@ enum TranscriptType {
 
     /// Inline code a point under the prose around it: SF Mono reads larger than SF Pro at one size.
     static func inlineCodeSize(bodySize: Double) -> Double { bodySize * 13 / designBodySize }
+
+    /// Code blocks, tool output and diffs (#857): prose − 1, so 13 pt beside 14 pt prose on macOS, scaled with the body
+    /// size. iOS keeps its callout (16 beside 17).
+    static func codeSize(bodySize: Double) -> Double { bodySize * designCodeSize / defaultBodySize }
+    #if os(macOS)
+    private static let designCodeSize = 13.0
+    #else
+    private static let designCodeSize = 16.0
+    #endif
 
     /// Widest a prose row draws (`ContentWidth.prose`, about 88 characters a line), wider with the body size so the line
     /// length holds; never narrower.

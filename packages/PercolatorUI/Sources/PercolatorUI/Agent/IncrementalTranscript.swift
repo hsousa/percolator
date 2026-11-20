@@ -289,6 +289,13 @@ public final class IncrementalTranscript {
             guard offset >= 0, offset < itemCount else { continue }
             guard rescanTools(offset, in: items) else { return nil }
             dirty.insert(itemOwner[offset])
+            // A reply's `sentAt` is its turn's footer time (`TranscriptBuilder.lastReplyTime`): the footer follows it.
+            if case .assistant(let message) = items[offset], message.parentToolUseID == nil {
+                for next in offset + 1 ..< itemCount {
+                    if case .user(let user) = items[next], user.parentToolUseID == nil { break }
+                    if case .turnResult = items[next] { dirty.insert(itemOwner[next]); break }
+                }
+            }
         }
         for offset in itemCount ..< items.count {
             guard register(offset, in: items) else { return nil }

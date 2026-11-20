@@ -11,8 +11,9 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
     case tool(ToolRow)
     /// 2+ consecutive tool calls (#580, `TranscriptBuilder.grouping`), only when the host groups them.
     case toolGroup(ToolGroup)
-    /// A turn's end; `limit` is set on the last turn while the agent waits on the usage limit it hit.
-    case turn(id: String, TurnResult, limit: AgentLimit?)
+    /// A turn's end; `limit` is set on the last turn while the agent waits on the usage limit it hit; `at` is its
+    /// last reply's `sentAt` (nil for old transcripts), the footer's clock time.
+    case turn(id: String, TurnResult, limit: AgentLimit?, at: Date? = nil)
     case exit(id: String, ProcessExit)
     /// The daemon's record of an abnormal end (`Agent.lastExit`), shown after the transcript when it has no exit row.
     case agentExit(AgentExit)
@@ -31,7 +32,7 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
         switch self {
         case .activity: TurnActivity.rowID
         case .prompt(let message): message.id
-        case .text(let id, _, _, _, _), .thinking(let id, _, _), .turn(let id, _, _), .exit(let id, _), .notice(let id, _),
+        case .text(let id, _, _, _, _), .thinking(let id, _, _), .turn(let id, _, _, _), .exit(let id, _), .notice(let id, _),
              .agentNotice(let id, _): id
         case .tool(let tool): tool.id
         case .toolGroup(let group): group.id

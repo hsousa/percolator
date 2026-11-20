@@ -4,7 +4,7 @@ import Foundation
 import Synchronization
 
 /// A fenced code block (#737, `HighlightedCodeBlock`'s look): a header strip (language mark and label, Copy trailing)
-/// over the code in callout mono, never wrapped, highlighted for its language (tree-sitter spans as `TextRole.syntax`
+/// over the code in code mono (`TranscriptType.codeSize`), never wrapped, highlighted for its language (tree-sitter spans as `TextRole.syntax`
 /// runs, laid out off main with the row), `CodeBlockMetrics` insets, on a `SyntaxPalette.fill` with a border. Code wider
 /// than the row moves into a `ClipSlot` under the header: the cell scrolls it sideways.
 enum CodeBlockLayout {
@@ -32,7 +32,7 @@ enum CodeBlockLayout {
             texts.append(.init(layout: layout, origin: CGPoint(x: labelX, y: (header - layout.height) / 2), role: .chrome))
         }
         chrome.append(.copyCode(copy, code: code))
-        let font = TranscriptFonts.monospaced(size: TranscriptType.size(.callout, bodySize: context.bodySize))
+        let font = TranscriptFonts.monospaced(size: TranscriptType.codeSize(bodySize: context.bodySize))
         let spans = highlights && language != nil && code.utf16.count <= highlightLimit
             ? spanCache.spans(code, language: language) : []
         let text = TextLayout(DiffLayout.attributed(code.isEmpty ? " " : code, spans: spans, font: font), x: 0,

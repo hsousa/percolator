@@ -24,7 +24,10 @@ extension ComposerNSTextView {
         let bare = modifiers.isEmpty
         switch selector {
         case #selector(insertNewline(_:)):
-            if Self.insertsLineOnReturn(modifiers) { return insertNewlineIgnoringFieldEditor(nil) }
+            if Self.insertsLineOnReturn(modifiers) {
+                if continueMarkdownList() { return }
+                return insertNewlineIgnoringFieldEditor(nil)
+            }
             if bare, onKey?(.returnKey) == true { return }
             onSubmit?()
         case #selector(moveUp(_:)), #selector(moveDown(_:)):
@@ -32,8 +35,10 @@ extension ComposerNSTextView {
             super.doCommand(by: selector)
         case #selector(insertTab(_:)):
             if bare, onKey?(.tab) == true { return }
+            if bare, reindentMarkdownList(outdent: false) { return }
             window?.selectNextKeyView(self)
         case #selector(insertBacktab(_:)):
+            if reindentMarkdownList(outdent: true) { return }
             window?.selectPreviousKeyView(self)
         case #selector(cancelOperation(_:)):
             escape(bare: bare)

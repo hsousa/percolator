@@ -21,6 +21,8 @@ final class ComposerNSTextView: NSTextView {
     /// runs neither).
     var literalTokenChecks = 0
     var canonicalizeScans = 0
+    /// Markdown restyles that changed attributes (tests: plain typing changes none).
+    var markdownRestyles = 0
 
     // Behaviour (`ComposerNSTextView+Behaviour.swift`): keys, height, placeholder, focus.
     /// ↑ ↓ Tab Esc Return without Control/Option/Command (Return also without Shift), outside a composition: `true` = handled.
@@ -124,6 +126,7 @@ final class ComposerNSTextView: NSTextView {
     func loadModelText(_ text: String) {
         textStorage?.setAttributedString(attributed(ComposerTokenText(model: text)))
         setSelectedRange(NSRange(location: textStorage?.length ?? 0, length: 0))
+        restyleMarkdown()
         textChangedForBehaviour()
     }
 
@@ -263,6 +266,7 @@ final class ComposerNSTextView: NSTextView {
     override func didChangeText() {
         super.didChangeText()
         canonicalize()
+        restyleMarkdown()   // before the height: it's measured from the storage's attributes
         textChangedForBehaviour()
     }
 

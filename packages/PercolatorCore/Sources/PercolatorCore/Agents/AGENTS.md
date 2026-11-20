@@ -13,7 +13,7 @@ Read `docs/internals/agents.md` before changing environment capture/retries, wok
 - Pre-turn account check (`hasAccountCheck`/`accountCheck`, `startTurn(checksAccount:)`, non-System pins): signed out -> `.authFailed` + failed result, prompt unsent, process retired; refusal/timeout (10 s)/unreadable -> turn goes on.
 - `generateName(NameRequest, …)`: process done on return, nil on any failure; `NameRequest.model` resolved (never `cheapest`/`apple`/`-`-prefixed).
 - Agents start only through `ManagedProcess` (own process group, explicit env, utility QoS #644): login-shell env, inherited account vars cleared, then `DaemonShims` (xcslot shims first on PATH; a `PATH` in config `env`/`agent.env` replaces it; `../Slots/AGENTS.md`). Only `StateStore` publishes state events. Idle conversations evicted; reloads recent-first (`loadOlder` = all, #648). `agent.subscribe` runs per agent off the read loop; a slow stream ends itself only (`streamDropped`).
-- Tool result pictures (#318): base64 `image` blocks -> JPEG thumbnails (edge <=640, <=256 KiB, max 4); skipped > 16 Mi pixels or > 32768 px/edge (checked before decode).
+- Tool result pictures (#318): base64 `image` blocks -> JPEG thumbnails (edge <=640, <=256 KiB, max 4); skipped > 16 Mi pixels or > 32768 px/edge (checked before decode). Result text (#855, `ClaudeAdapter.resultContent`): a thumbnailed block adds no text, a skipped one `[image not shown]`; Claude Code's whole-block `[Image: source: …]` note is dropped. Codex keeps `[image]`.
 
 ## Tool connections (#258, #319; code `../Server/`, client `percolator-mcp`)
 - `ToolTokenRegistry`: `mint(scope: ToolScope{sessionID, agentID})`, `revoke(agent:|session:)`/`revokeAll()`.

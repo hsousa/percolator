@@ -23,12 +23,16 @@ enum ToolResultImages {
         var images: [ToolResultImage] = []
         for block in blocks where block["type"]?.stringValue == "image" {
             guard images.count < ToolResultImage.maxCount else { break }
-            guard block["source"]?["type"]?.stringValue == "base64", let base64 = block["source"]?["data"]?.stringValue,
-                  base64.utf8.count <= maxSourceBytes / 3 * 4 + 4, let data = Data(base64Encoded: base64),
-                  let thumbnail = thumbnail(data) else { continue }
-            images.append(thumbnail)
+            if let thumbnail = thumbnail(ofBlock: block) { images.append(thumbnail) }
         }
         return images.isEmpty ? nil : images
+    }
+
+    /// The thumbnail of one `image` block, nil when it can't be shown (not base64, too big, undecodable).
+    static func thumbnail(ofBlock block: JSONValue) -> ToolResultImage? {
+        guard block["source"]?["type"]?.stringValue == "base64", let base64 = block["source"]?["data"]?.stringValue,
+              base64.utf8.count <= maxSourceBytes / 3 * 4 + 4, let data = Data(base64Encoded: base64) else { return nil }
+        return thumbnail(data)
     }
 
     static func thumbnail(_ data: Data) -> ToolResultImage? {

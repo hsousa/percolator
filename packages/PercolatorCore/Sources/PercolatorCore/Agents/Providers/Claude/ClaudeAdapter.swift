@@ -389,10 +389,11 @@ struct ClaudeAdapter {
                 case "tool_result":
                     guard let toolUseID = block["tool_use_id"]?.stringValue else { continue }
                     let resultContent = block["content"] ?? .null
-                    let (content, truncated) = Self.truncated(Self.text(of: resultContent))
+                    let resolved = Self.resultContent(of: resultContent)
+                    let (content, truncated) = Self.truncated(resolved.text)
                     events.append(.toolResult(ToolResult(
                         toolUseID: toolUseID, content: content, isError: block["is_error"]?.boolValue ?? false, truncated: truncated,
-                        images: ToolResultImages.images(of: resultContent), questionAnswers: answers
+                        images: resolved.images, questionAnswers: answers
                     )))
                 default:
                     continue
@@ -692,22 +693,46 @@ struct ClaudeAdapter {
         return AgentNotice(id: json["uuid"]?.stringValue, level: .warning, text: text, toolUseID: toolUseID)
     }
 
-    /// Tool result content is a string or a list of blocks; only text is kept.
+    /// Tool result content is a string or a list of blocks; only text is kept (a picture adds nothing: see `resultContent`).
     static func text(of content: JSONValue) -> String {
+        resultContent(of: content, decodingImages: false).text
+    }
+
+    /// A tool result's text and picture thumbnails (#318, #855). A picture shown as a thumbnail leaves no text; one that
+    /// can't be (skipped, past the cap) says `[image not shown]`. Claude Code's model-facing image note (a whole text
+    /// block `[Image: source: …]`, with a local path) is dropped.
+    static func resultContent(of content: JSONValue, decodingImages: Bool = true) -> (text: String, images: [ToolResultImage]?) {
         switch content {
         case .string(let text):
-            return text
+            return (text, nil)
         case .array(let blocks):
-            return blocks.map { block in
+            var parts: [String] = []
+            var images: [ToolResultImage] = []
+            for block in blocks {
                 switch block["type"]?.stringValue {
-                case "text": block["text"]?.stringValue ?? ""
-                case "image": "[image]"
-                case let type: "[\(type ?? "content")]"
+                case "text":
+                    let text = block["text"]?.stringValue ?? ""
+                    if !isImageNote(text) { parts.append(text) }
+                case "image":
+                    guard decodingImages else { continue }
+                    if images.count < ToolResultImage.maxCount, let thumbnail = ToolResultImages.thumbnail(ofBlock: block) {
+                        images.append(thumbnail)
+                    } else {
+                        parts.append("[image not shown]")
+                    }
+                case let type: parts.append("[\(type ?? "content")]")
                 }
-            }.joined(separator: "\n")
+            }
+            return (parts.joined(separator: "\n"), images.isEmpty ? nil : images)
         default:
-            return ""
+            return ("", nil)
         }
+    }
+
+    /// `[Image: source: <path>, original WxH, displayed at WxH. …]` as one whole single-line text block.
+    private static func isImageNote(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        return trimmed.hasPrefix("[Image: source: ") && trimmed.hasSuffix("]") && !trimmed.contains("\n")
     }
 
     /// Longest string kept inside a tool input or an unrecognized payload; longer ones are cut and say so.

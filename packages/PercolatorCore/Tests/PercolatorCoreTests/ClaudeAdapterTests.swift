@@ -173,7 +173,7 @@ import PercolatorProtocol
         #expect(events(adapter.decode(Data(line.utf8))) == [
             .userMessage(UserMessage(id: "u9", text: "also this\nand that", parentToolUseID: "toolu_p")),
             .toolResult(ToolResult(toolUseID: "t1", content: "ok", isError: false, truncated: false)),
-            .toolResult(ToolResult(toolUseID: "t2", content: "line\n[image]", isError: true, truncated: false)),
+            .toolResult(ToolResult(toolUseID: "t2", content: "line\n[image not shown]", isError: true, truncated: false)),
         ])
         // With no text left, only the results remain.
         let resultsOnly = #"{"type":"user","uuid":"u10","message":{"role":"user","content":["#

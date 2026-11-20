@@ -1,0 +1,1 @@
+FIXED: Stopped screenshot results showing an [image] placeholder and Claude Code's image note under the picture. (#855)

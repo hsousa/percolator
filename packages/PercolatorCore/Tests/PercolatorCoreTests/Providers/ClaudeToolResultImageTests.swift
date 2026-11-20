@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// Tool result pictures (#318): Claude's `image` blocks in a `tool_result` become small JPEG thumbnails on the
-/// `ToolResult` (live and rebuilt alike); the text keeps its `[image]` marker; hostile blocks are skipped.
+/// `ToolResult` (live and rebuilt alike); the text carries no marker for a shown picture (#855), `[image not shown]` for a skipped one, and Claude Code's image note is dropped; hostile blocks are skipped.
 @Suite(.timeLimit(.minutes(1))) struct ClaudeToolResultImageTests {
     static func block(_ png: Data) -> JSONValue {
         .object(["type": .string("image"), "source": .object([
@@ -116,14 +116,14 @@ import PercolatorProtocol
         #expect(ToolResultImages.thumbnail(noisy) == nil)
     }
 
-    @Test func theAdapterCarriesThePictureOnTheToolResultAndKeepsTheTextMarker() throws {
+    @Test func theAdapterCarriesThePictureOnTheToolResultWithoutAPlaceholder() throws {
         var adapter = ClaudeAdapter()
         let line = FakeLine.imageToolResult(toolUseID: "t1", text: "Screenshot of mac:b1 1200x800 pixels.", png: IconFixture.png(width: 1200, height: 800))
         let results = adapter.decode(Data(line.utf8)).compactMap { output -> ToolResult? in
             if case .event(.toolResult(let result)) = output { result } else { nil }
         }
         let result = try #require(results.first)
-        #expect(result.content == "Screenshot of mac:b1 1200x800 pixels.\n[image]")
+        #expect(result.content == "Screenshot of mac:b1 1200x800 pixels.")
         #expect(result.images?.count == 1)
         #expect(result.images?.first?.width == ToolResultImage.maxLongEdge)
     }
@@ -138,7 +138,7 @@ import PercolatorProtocol
 
     @Test func aConversationWithPicturesRoundTripsAndOlderDataWithoutTheFieldLoads() throws {
         let image = try #require(ToolResultImages.thumbnail(IconFixture.png(width: 100, height: 60)))
-        let with = ToolResult(toolUseID: "a", content: "c\n[image]", isError: false, truncated: false, images: [image])
+        let with = ToolResult(toolUseID: "a", content: "c", isError: false, truncated: false, images: [image])
         let without = ToolResult(toolUseID: "b", content: "c", isError: false, truncated: false)
         var conversation = Conversation()
         conversation.toolResults = ["a": with, "b": without]
@@ -147,6 +147,59 @@ import PercolatorProtocol
         let older = #"{"items":[],"toolResults":{"a":{"toolUseID":"a","content":"c","isError":false,"truncated":false}}}"#
         let loaded = try PercolatorJSON.decoder().decode(Conversation.self, from: Data(older.utf8))
         #expect(loaded.toolResults["a"]?.images == nil)
+    }
+
+    /// Claude Code's model-facing note after a tool picture, as recorded in a real transcript (path scrubbed).
+    static let imageNote = "[Image: source: /tmp/claude/work-project/tool-results/mcp-percolator-blob-1795193485192-nu2lxc.png, original 2664x1800, displayed at 2324x1571. Multiply coordinates by 1.15 to map to original image.]"
+
+    static func text(_ text: String) -> JSONValue { .object(["type": .string("text"), "text": .string(text)]) }
+
+    @Test func aShownPictureLeavesNoTextAndTheNoteIsDropped() {
+        let content: JSONValue = .array([Self.text("Screenshot of claudia:x 2664x1800 pixels."), Self.block(IconFixture.png(width: 40, height: 30)), Self.text(Self.imageNote)])
+        let (text, images) = ClaudeAdapter.resultContent(of: content)
+        #expect(text == "Screenshot of claudia:x 2664x1800 pixels.")
+        #expect(images?.count == 1)
+    }
+
+    @Test func aSkippedPictureSaysItCouldNotBeShown() {
+        let bad: JSONValue = .object(["type": .string("image"), "source": .object(["type": .string("base64"), "data": .string("!!!")])])
+        let (text, images) = ClaudeAdapter.resultContent(of: .array([Self.text("shot"), bad, Self.text(Self.imageNote)]))
+        #expect(text == "shot\n[image not shown]")
+        #expect(images == nil)
+    }
+
+    @Test func picturesPastTheCapAreSaidToBeNotShown() {
+        let good = Self.block(IconFixture.png(width: 8, height: 8))
+        let (text, images) = ClaudeAdapter.resultContent(of: .array(Array(repeating: good, count: ToolResultImage.maxCount + 1)))
+        #expect(images?.count == ToolResultImage.maxCount)
+        #expect(text == "[image not shown]")
+    }
+
+    @Test func contentThatIsNeitherStringNorListHasNoTextOrPictures() {
+        for content: JSONValue in [.null, .number(5), .object([:])] {
+            let (text, images) = ClaudeAdapter.resultContent(of: content)
+            #expect(text.isEmpty && images == nil)
+        }
+    }
+
+    @Test func onlyAWholeNoteBlockIsDropped() {
+        let mention = "see [Image: source: x.png] above"
+        let twoLines = Self.imageNote + "\nmore"
+        let (text, _) = ClaudeAdapter.resultContent(of: .array([Self.text(mention), Self.text(twoLines), Self.text("[Image: source: /a/b.png]")]))
+        #expect(text == mention + "\n" + twoLines)
+        #expect(ClaudeAdapter.resultContent(of: .string(Self.imageNote)).text == Self.imageNote)
+    }
+
+    @Test(arguments: [ClaudeAdapter.Mode.stream, .transcript]) func theNoteIsDroppedOnTheStreamAndHistoryPaths(mode: ClaudeAdapter.Mode) throws {
+        let png = IconFixture.png(width: 400, height: 300)
+        let line = #"{"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"Screenshot of claudia:x 2664x1800 pixels."},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"\#(png.base64EncodedString())"}},{"type":"text","text":"\#(Self.imageNote)"}],"is_error":false}]}}"#
+        var adapter = ClaudeAdapter(mode: mode)
+        let results = adapter.decode(Data(line.utf8)).compactMap { output -> ToolResult? in
+            if case .event(.toolResult(let result)) = output { result } else { nil }
+        }
+        let result = try #require(results.first)
+        #expect(result.content == "Screenshot of claudia:x 2664x1800 pixels.")
+        #expect(result.images?.count == 1)
     }
 
     @Test func codexImageResultsAreNotCarried() throws {
@@ -174,7 +227,7 @@ import PercolatorProtocol
         try await f.start("look at the page")
         _ = await updates.collect { $0 == .turnEnded(succeeded: true) }
         let result = try #require(f.hub.conversation(AgentRunnerTests.agent).toolResults["t1"])
-        #expect(result.content == "Screenshot of mac:b1 1200x800 pixels.\n[image]")
+        #expect(result.content == "Screenshot of mac:b1 1200x800 pixels.")
         let image = try #require(result.images?.first)
         #expect(image.mimeType == "image/jpeg")
         #expect(max(image.width, image.height) == ToolResultImage.maxLongEdge)

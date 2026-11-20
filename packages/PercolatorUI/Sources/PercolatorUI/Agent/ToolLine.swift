@@ -44,8 +44,27 @@ public struct ToolLine: View {
             .buttonStyle(.plain)
             .accessibilityValue(expanded ? Text("Expanded", bundle: .module) : Text("Collapsed", bundle: .module))
             .accessibilityIdentifier("tool-line-\(tool.id)")
-            if expanded { ToolBody(tool: tool) }
+            if expanded { ToolBody(tool: tool) } else if let diff = EditDiff.lines(for: tool), !diff.isEmpty {
+                preview(diff)
+            }
         }
+    }
+
+    /// A closed edit's first `previewLineCount` diff lines under the title (#858), a click expands the row.
+    private func preview(_ diff: [DiffLine]) -> some View {
+        let shown = Array(diff.prefix(ToolBodyMetrics.previewLineCount))
+        let more = ToolBodyMetrics.previewMore(total: diff.count, shown: shown.count)
+        return Button { toggle() } label: {
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                InlineDiffView(lines: shown, language: Languages.canonical(ToolFile.fileExtension(of: tool)))
+                if let more { Text(verbatim: more).font(.caption).foregroundStyle(.secondary) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, ToolBodyMetrics.previewInset)
+        .accessibilityIdentifier("tool-preview-\(tool.id)")
     }
 
     /// The title with its verb (`ToolSummary.lead`) medium and primary, the arguments after it secondary (#660); a title
@@ -83,6 +102,17 @@ public struct ToolLine: View {
 enum ToolBodyMetrics {
     /// Tallest a result picture or the result text may draw, points.
     static let maxContentHeight = 240.0
+    /// Lines of an edit's diff a closed row previews under its title (#858).
+    static let previewLineCount = 8
+    /// How far a preview sits in from the row's leading edge: the title's (tile + gap).
+    static let previewInset = ToolLine.tileSize + Double(Spacing.m)
+
+    /// "N more lines" under a preview of `shown` of `total` diff lines; nil when it shows them all.
+    static func previewMore(total: Int, shown: Int) -> String? {
+        let more = total - shown
+        if more <= 0 { return nil }
+        return more == 1 ? String(localized: "1 more line", bundle: #bundle) : String(localized: "\(more) more lines", bundle: #bundle)
+    }
 }
 
 /// What a tool shows when expanded.

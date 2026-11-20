@@ -1,0 +1,1 @@
+NEW mac: A closed Edit or Write row in the transcript previews the first 8 lines of its diff under the title, with the count of lines left; click it to open the full diff. (#858)

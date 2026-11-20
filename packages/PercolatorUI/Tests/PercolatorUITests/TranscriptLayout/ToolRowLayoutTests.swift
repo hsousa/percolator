@@ -159,8 +159,9 @@ import UniformTypeIdentifiers
         let row = try #require(Self.layout(edit))
         #expect(try Self.fold(row, "u").expandsByDefault)
         #expect(row.expansionKeys.first?.default == true)
-        let diff = try #require(row.pieces.dropFirst().first)
         let lines = try #require(EditDiff.lines(for: edit))
+        // The full diff (at the leading edge), not the closed row's preview (#858, inset).
+        let diff = try #require(row.pieces.first { $0.origin.x == 0 && $0.layout.texts.count == 2 * lines.count })
         #expect(diff.layout.texts.count == 2 * lines.count)
         let gutters = stride(from: 0, to: diff.layout.texts.count, by: 2).map { diff.layout.texts[$0] }
         #expect(gutters.map(\.layout.string.string) == lines.map { InlineDiffView.gutter($0.kind) })
@@ -170,7 +171,7 @@ import UniformTypeIdentifiers
         #expect(tops == tops.sorted() && Set(tops).count == tops.count, "one row per line, top-down")
         let washes = diff.layout.decorations.compactMap { if case .fill(_, _, let style) = $0 { style } else { nil } }
         #expect(washes == lines.compactMap { $0.kind == .added ? .diffAdded : $0.kind == .removed ? .diffRemoved : nil })
-        #expect(row.backdrops == [.init(rect: CGRect(x: 0, y: diff.origin.y, width: Self.width, height: diff.layout.height),
+        #expect(row.backdrops.filter { $0.rect.minX == 0 } == [.init(rect: CGRect(x: 0, y: diff.origin.y, width: Self.width, height: diff.layout.height),
                                         radius: ToolLayout.cornerRadius, kind: .border(.quaternary))])
     }
 

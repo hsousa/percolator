@@ -94,7 +94,9 @@ import AppKit
     static func editTool(id: String) -> ToolRow {
         ToolRow(
             id: id, name: "Edit",
-            input: .object(["file_path": .string("/tmp/a.swift"), "old_string": .string("a"), "new_string": .string("b")]),
+            // 15 diff lines: still opens expanded, and taller than its 8-line closed preview (#858).
+            input: .object(["file_path": .string("/tmp/a.swift"), "old_string": .string("a"),
+                            "new_string": .string((1...14).map { "line \($0)" }.joined(separator: "\n"))]),
             result: ToolResult(toolUseID: "t", content: "ok", isError: false, truncated: false), children: [])
     }
 

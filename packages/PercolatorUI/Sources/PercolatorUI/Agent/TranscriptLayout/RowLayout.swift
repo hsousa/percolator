@@ -207,7 +207,11 @@ struct RowLayout: Sendable {
 
     /// The expansion keys the row's height depends on, with each one's default (`TranscriptRowState.isExpanded`).
     var expansionKeys: [(key: String, default: Bool)] {
-        if !folds.isEmpty { return folds.map { ($0.key, $0.expandsByDefault) } }
+        if !folds.isEmpty {
+            // An inverted fold shares its key with the fold it mirrors: one entry per key.
+            var seen = Set<String>()
+            return folds.filter { seen.insert($0.key).inserted }.map { ($0.key, $0.expandsByDefault) }
+        }
         return collapsedHeight == nil ? [] : [(expansionID, false)]
     }
 
@@ -353,12 +357,18 @@ struct Fold: Equatable, Sendable {
     let toggle: CGRect
     /// Its disclosure chevron, pointing down while expanded; nil: none (Show more / Show less).
     var chevron: CGRect?
+    /// Collapsed while its key is expanded (a closed edit's diff preview, #858): the band is the state's opposite.
+    var inverted = false
 
     var height: Double { end - start }
 
+    /// Whether the band is removed with its key's state `open`.
+    func isCollapsed(open: Bool) -> Bool { inverted ? open : !open }
+
     func offsetBy(_ offset: CGPoint) -> Fold {
         Fold(key: key, expandsByDefault: expandsByDefault, start: start + offset.y, end: end + offset.y,
-             toggle: toggle.offsetBy(dx: offset.x, dy: offset.y), chevron: chevron?.offsetBy(dx: offset.x, dy: offset.y))
+             toggle: toggle.offsetBy(dx: offset.x, dy: offset.y), chevron: chevron?.offsetBy(dx: offset.x, dy: offset.y),
+             inverted: inverted)
     }
 }
 
@@ -368,7 +378,7 @@ struct FoldGeometry: Equatable, Sendable {
     let bands: [Fold]
 
     init(folds: [Fold], expansion: Expansion) {
-        let collapsed = folds.filter { !(expansion[$0.key] ?? $0.expandsByDefault) }
+        let collapsed = folds.filter { $0.isCollapsed(open: expansion[$0.key] ?? $0.expandsByDefault) }
             .sorted { $0.start == $1.start ? $0.end > $1.end : $0.start < $1.start }
         var bands: [Fold] = []
         for fold in collapsed {

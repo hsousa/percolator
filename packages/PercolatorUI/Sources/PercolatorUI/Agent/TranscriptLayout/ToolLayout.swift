@@ -82,9 +82,12 @@ enum ToolLayout {
         let headerBottom = inset + header.height
         build.y = headerBottom
         let body = Body(tool: tool, context: context)
-        body.lay(into: &build, from: headerBottom + Double(Spacing.s))
+        // A closed edit's diff preview (#858) is a band of its own, gone while the row is open; the body's fold starts
+        // after it.
+        let previewEnd = body.layPreview(into: &build, from: headerBottom, expandsByDefault: ToolSummary.opensExpanded(tool))
+        body.lay(into: &build, from: previewEnd + Double(Spacing.s))
         let bodyEnd = build.y
-        let fold = Fold(key: tool.id, expandsByDefault: ToolSummary.opensExpanded(tool), start: headerBottom, end: bodyEnd,
+        let fold = Fold(key: tool.id, expandsByDefault: ToolSummary.opensExpanded(tool), start: previewEnd, end: bodyEnd,
                         toggle: CGRect(x: 0, y: inset, width: context.width, height: header.height),
                         chevron: header.chevron.offsetBy(dx: 0, dy: inset))
         build.folds.insert(fold, at: 0)
@@ -382,6 +385,38 @@ enum ToolLayout {
     struct Body {
         let tool: ToolRow
         let context: TranscriptLayoutContext
+
+        /// A closed Edit/Write's preview (#858): the first `previewLineCount` diff lines inset to the title's leading edge
+        /// (`DiffLayout`, its border), "N more lines" under them when there are more, one toggle of the call's fold over
+        /// both; `Spacing.s` under `top`. Returns where it ends; `top` when the call has no diff lines.
+        func layPreview(into build: inout Build, from top: Double, expandsByDefault: Bool) -> Double {
+            guard let diff = EditDiff.lines(for: tool), !diff.isEmpty else { return top }
+            let inset = ToolBodyMetrics.previewInset
+            let width = max(context.width - inset, 1)
+            let shown = Array(diff.prefix(ToolBodyMetrics.previewLineCount))
+            let language = Languages.canonical(ToolFile.fileExtension(of: tool))
+            let layout = DiffLayout.make(shown, language: language, width: width, bodySize: context.bodySize)
+            let y = top + Double(Spacing.s)
+            build.add(layout.piece, at: CGPoint(x: inset, y: y))
+            build.backdrops.append(.init(rect: CGRect(x: inset, y: y, width: width, height: layout.piece.height),
+                                         radius: ToolLayout.cornerRadius, kind: .border(.quaternary)))
+            var end = y + layout.piece.height
+            var spoken = layout.text
+            if let more = ToolBodyMetrics.previewMore(total: diff.count, shown: shown.count) {
+                let caption = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
+                let note = TextLayout(TranscriptText.plain(more, font: caption, role: .secondary), x: 0, width: width, lineSpacing: 0)
+                build.add(PieceLayout(texts: [.init(layout: note, origin: .zero, role: .body)], quoteBar: nil, height: note.height),
+                          at: CGPoint(x: inset, y: end + Double(Spacing.s)))
+                end += Double(Spacing.s) + note.height
+                spoken += "\n" + more
+            }
+            let toggle = CGRect(x: inset, y: y, width: width, height: end - y)
+            build.folds.append(Fold(key: tool.id, expandsByDefault: expandsByDefault, start: top, end: end, toggle: toggle,
+                                    inverted: true))
+            build.regions.append(AccessibleRegion(id: "tool-preview-\(tool.id)", rect: toggle, text: spoken, kind: .toggle,
+                                                  key: tool.id))
+            return end
+        }
 
         func lay(into build: inout Build, from top: Double) {
             var y = top

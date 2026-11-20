@@ -76,14 +76,32 @@ import Testing
         #expect(Self.members(rows.first) == ["a", "b", "c"])
     }
 
-    /// A subagent call keeps its own block and splits the run; so does an answered question's card.
-    @Test(arguments: ["Task", "Agent", "AskUserQuestion"])
+    /// A subagent call keeps its own block and splits the run; so does an answered question's card, and an edit (#858:
+    /// it previews its diff, so it stays its own row).
+    @Test(arguments: ["Task", "Agent", "AskUserQuestion", "Edit", "MultiEdit", "Write"])
     func aCallWithItsOwnBlockSplitsTheRun(_ name: String) {
         let conversation = Conversation(items: [
             Self.assistant("m", [Self.tool("a"), Self.tool("own", name), Self.tool("b"), Self.tool("c")]),
         ])
         let rows = Self.grouped(conversation)
         #expect(rows.map(\.id) == ["a", "own", "group-b"])
+    }
+
+    /// #858: an edit in the middle of a run splits it; at an end it leaves the rest one group; alone it is its own row.
+    @Test func anEditInTheMiddleOfARunSplitsIt() {
+        let middle = Conversation(items: [
+            Self.assistant("m", [Self.tool("a"), Self.tool("b"), Self.tool("e", "Edit"), Self.tool("c"), Self.tool("d")]),
+        ])
+        let rows = Self.grouped(middle)
+        #expect(rows.map(\.id) == ["group-a", "e", "group-c"])
+        #expect(Self.members(rows.first) == ["a", "b"])
+        #expect(Self.members(rows.last) == ["c", "d"])
+        let ends = Conversation(items: [
+            Self.assistant("m", [Self.tool("e", "Write"), Self.tool("a"), Self.tool("b"), Self.tool("f", "MultiEdit")]),
+        ])
+        #expect(Self.grouped(ends).map(\.id) == ["e", "group-a", "f"])
+        let lone = Conversation(items: [Self.assistant("m", [Self.tool("e", "Edit")])])
+        #expect(Self.grouped(lone).map(\.id) == ["e"])
     }
 
     @Test func failedAndDeniedCallsStayMembersAndAreCounted() {

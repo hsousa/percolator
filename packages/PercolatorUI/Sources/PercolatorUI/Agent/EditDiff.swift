@@ -61,6 +61,9 @@ public enum EditDiff {
         }
     }
 
+    /// Whether a tool of this name makes a diff (`lines(for:)`).
+    static func isEdit(_ name: String) -> Bool { name == "Edit" || name == "MultiEdit" || name == "Write" }
+
     /// The diff an Edit, MultiEdit or Write call makes; nil for other tools or malformed input.
     public static func lines(for tool: ToolRow) -> [DiffLine]? {
         switch tool.name {

@@ -54,7 +54,7 @@ import Testing
         let bash = try #require(store.layout(for: Self.bash, in: coordinator.layoutContext))
         let edit = try #require(store.layout(for: Self.edit, in: coordinator.layoutContext))
         #expect(abs(try Prose.rowHeight(probe, "u") - bash.height(["u": false])) < 0.5)
-        #expect(abs(try Prose.rowHeight(probe, "e") - edit.height) < 0.5, "a small edit opens expanded")
+        #expect(abs(try Prose.rowHeight(probe, "e") - edit.height(["e": true])) < 0.5, "a small edit opens expanded")
         #expect(Rows.drawnCells(probe)["e"]?.isExpanded == true)
 
         let requests = coordinator.counters.layoutRequests, animations = coordinator.counters.heightAnimations
@@ -201,6 +201,31 @@ import Testing
             .map { $0.layout.texts.first?.layout.string.string } == ["Show less"])
         #expect(cell.accessibilityRegions.first { $0.accessibilityIdentifier() == "tool-output-u" }?.accessibilityLabel()
                 == "Show less")
+    }
+
+    /// #858: a closed edit draws its diff preview and a click on it (or its accessibility element) toggles the call; open,
+    /// the preview and its element are gone.
+    @Test func aClickOnAClosedEditsPreviewExpandsIt() throws {
+        let content = (0..<20).map { "line \($0)" }.joined(separator: "\n")
+        let row = TranscriptRow.tool(Layouts.tool("Write", id: "e", input: .object(["file_path": .string("/a.txt"),
+                                                                                    "content": .string(content)]),
+                                                  result: Layouts.result("ok", id: "e")))
+        let layout = try Self.layout(row)
+        let cell = Self.cell(layout, expansion: ["e": false])
+        let preview = try #require(layout.pieces.first { $0.origin.x == ToolBodyMetrics.previewInset && $0.layout.texts.count == 16 })
+        #expect(cell.isShown(preview))
+        #expect(cell.accessibilityRegions.map { $0.accessibilityIdentifier() } == ["tool-line-e", "tool-preview-e"])
+        let point = Self.point(CGRect(x: preview.origin.x + 4, y: preview.origin.y + 4, width: 1, height: 1), in: cell)
+        #expect(cell.press(at: point) == .toggle(key: "e", default: false))
+        var toggled: [String] = []
+        cell.onToggle = { key, _ in toggled.append(key) }
+        #expect(cell.accessibilityRegions.last?.accessibilityPerformPress() == true)
+        #expect(toggled == ["e"])
+
+        cell.show(layout, expansion: ["e": true])
+        #expect(!cell.isShown(preview))
+        // The full diff's own (id-less) text region is there instead.
+        #expect(cell.accessibilityRegions.map { $0.accessibilityIdentifier() }.compactMap { $0 }.filter { !$0.isEmpty } == ["tool-line-e"])
     }
 
     /// A collapse keeps drawing the expanded call until the row has shrunk to its collapsed height (a wipe).

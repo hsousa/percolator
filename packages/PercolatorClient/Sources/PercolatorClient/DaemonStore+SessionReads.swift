@@ -81,4 +81,11 @@ extension DaemonStore {
         access(keyPath: \.archivedSessions)
         return Array(projections.archived.values.values)
     }
+
+    /// Each session's name and whether it is still pending (#233: a title typing in); wakes on a rename or a pending
+    /// mark changing, and on membership.
+    public var sessionNames: [SessionID: SessionNameFacts] {
+        access(keyPath: \.sessionNames)
+        return projections.names.values
+    }
 }

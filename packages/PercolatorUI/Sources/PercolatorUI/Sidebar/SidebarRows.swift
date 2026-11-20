@@ -18,17 +18,20 @@ import SwiftUI
 /// `rowID` (given here, so the host never puts it on a wrapper); Allow / Deny are separate elements beside it.
 public struct SidebarSessionRowView: View {
     private let content: SidebarRowContent
+    /// The title as drawn (an auto-rename typing in, #233); the accessibility label keeps `content.name`, whole.
+    private let title: String?
     private let providerBadge: ProviderBadge.Label?
     private let leadingInset: CGFloat
     private let rowID: String?
     private let respond: ((PermissionDecision) -> Void)?
 
     public init(
-        content: SidebarRowContent, providerBadge: ProviderBadge.Label? = nil,
+        content: SidebarRowContent, title: String? = nil, providerBadge: ProviderBadge.Label? = nil,
         leadingInset: CGFloat = SidebarMetrics.sessionTextInset, rowID: String? = nil,
         respond: ((PermissionDecision) -> Void)? = nil
     ) {
         self.content = content
+        self.title = title
         self.providerBadge = providerBadge
         self.leadingInset = leadingInset
         self.rowID = rowID
@@ -58,7 +61,7 @@ public struct SidebarSessionRowView: View {
                 .sidebarAnchor(.glyph)
                 .padding(.leading, glyphLeading)
             SidebarRowLines(
-                content: content, title: content.name, titleWeight: style.titleWeight, providerBadge: providerBadge,
+                content: content, title: title ?? content.name, titleWeight: style.titleWeight, providerBadge: providerBadge,
                 header: false, showsDetails: true,
                 approvalInlineWidth: SidebarMetrics.approvalWrapWidth - leadingInset - SidebarMetrics.headerHorizontalPadding,
                 leaf: leaf,

@@ -362,6 +362,7 @@ public final class DaemonStore {
             mark(\.sessionBadges, !pending.badges.isEmpty)
             mark(\.notificationFacts, !pending.notifications.isEmpty)
             mark(\.archivedSessions, !pending.archived.isEmpty)
+            mark(\.sessionNames, !pending.names.isEmpty)
         }
         announce(true)
         var resort = replacingAll

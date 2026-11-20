@@ -1,0 +1,218 @@
+#if os(macOS)
+import AppKit
+import Foundation
+import Testing
+@testable import PercolatorUI
+
+/// #233: while pinned, content that lands slides the view to the new bottom (`ScrollFollow`) instead of snapping;
+/// heights still change at once. The person scrolling away stops it; Reduce Motion and `textMotion` off snap.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(1))) struct TranscriptFollowTests {
+    typealias Probe = TranscriptRenderTests.Probe
+    typealias Model = TranscriptRenderTests.Model
+
+    static let base = TranscriptRenderTests.rows(12, tables: [])
+    static func streaming(_ paragraphs: Int) -> TranscriptRow {
+        .text(id: "stream", text: (0 ..< paragraphs).map(TranscriptRenderTests.paragraph).joined(separator: "\n"), isStreaming: true)
+    }
+
+    /// Pinned at the bottom of a streaming reply, the slides' clock held still.
+    static func pinnedProbe(textMotion: Bool = true, reduceMotion: Bool = false) async throws -> (Probe, ManualClock) {
+        let model = Model(base + [streaming(1)], hasMore: false)
+        model.textMotion = textMotion
+        let probe = await Probe(model)
+        let coordinator = try #require(probe.coordinator)
+        coordinator.reduceMotionOverride = reduceMotion
+        let clock = ManualClock()
+        coordinator.followClock = clock
+        try #require(coordinator.scroller.pin.isPinned)
+        try #require(distanceToBottom(probe) < 0.5)
+        return (probe, clock)
+    }
+
+    static func distanceToBottom(_ probe: Probe) -> Double {
+        guard let coordinator = probe.coordinator else { return .infinity }
+        return coordinator.bottomOffset - coordinator.visibleTop
+    }
+
+    /// What AppKit posts around a gesture's scroll (the coordinator's `userScrolling`).
+    static func liveScroll(_ scrollView: NSScrollView, began: Bool) {
+        NotificationCenter.default.post(
+            name: began ? NSScrollView.willStartLiveScrollNotification : NSScrollView.didEndLiveScrollNotification, object: scrollView)
+    }
+
+    /// A chunk adding a paragraph lands: the view trails the new bottom, at most `maxLag`.
+    static func land(_ probe: Probe, paragraphs: Int = 2) async {
+        probe.model.replace(base + [streaming(paragraphs)], hasMore: false)
+        await probe.settle()
+    }
+
+    @Test func aLandingSlidesToTheNewBottom() async throws {
+        let (probe, clock) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe)
+        #expect(coordinator.counters.followSlides == 1)
+        #expect(coordinator.bottomFollow.isSliding)
+        let behind = Self.distanceToBottom(probe)
+        #expect(behind > 0.5 && behind <= ScrollFollow.maxLag + 0.5, "trails the bottom by \(behind)")
+        #expect(coordinator.scroller.pin.isPinned, "trailing the bottom is still following")
+
+        clock.advance(by: .milliseconds(16))
+        coordinator.stepFollow()
+        let after = Self.distanceToBottom(probe)
+        #expect(after < behind && after > 0, "one frame closes part of the way (\(behind) -> \(after))")
+
+        clock.advance(by: .milliseconds(400))
+        coordinator.stepFollow()
+        #expect(Self.distanceToBottom(probe) < 0.5)
+        #expect(!coordinator.bottomFollow.isSliding)
+        #expect(coordinator.followLink == nil)
+        #expect(coordinator.scroller.pin.isPinned)
+    }
+
+    @Test func aChunkMidSlideRetargetsTheSameSlide() async throws {
+        let (probe, clock) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe)
+        clock.advance(by: .milliseconds(16))
+        coordinator.stepFollow()
+        await Self.land(probe, paragraphs: 3)
+        #expect(coordinator.counters.followSlides == 1, "one slide, retargeted")
+        #expect(coordinator.bottomFollow.target == coordinator.bottomOffset)
+        clock.advance(by: .milliseconds(400))
+        coordinator.stepFollow()
+        #expect(Self.distanceToBottom(probe) < 0.5)
+    }
+
+    @Test(arguments: [(true, false), (false, true)])
+    func withoutTextMotionOrUnderReduceMotionTheViewSnaps(_ textMotionOff: Bool, _ reduceMotion: Bool) async throws {
+        let (probe, _) = try await Self.pinnedProbe(textMotion: !textMotionOff, reduceMotion: reduceMotion)
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe)
+        #expect(coordinator.counters.followSlides == 0)
+        #expect(Self.distanceToBottom(probe) < 0.5)
+        #expect(coordinator.scroller.pin.isPinned)
+    }
+
+    @Test func scrollingAwayMidSlideStopsItAndUnpins() async throws {
+        let (probe, _) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe)
+        try #require(coordinator.bottomFollow.isSliding)
+        await probe.scroll(to: CGFloat(coordinator.visibleTop - 300))
+        #expect(!coordinator.bottomFollow.isSliding)
+        #expect(coordinator.followLink == nil)
+        #expect(!coordinator.scroller.pin.isPinned)
+    }
+
+    /// A landing during a live scroll (a flick's momentum to the bottom) keeps following: trailing the bottom is not
+    /// the person scrolling away.
+    @Test func aLandingDuringALiveScrollStaysPinned() async throws {
+        let (probe, clock) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        let scrollView = try #require(probe.scrollView)
+        Self.liveScroll(scrollView, began: true)
+        defer { Self.liveScroll(scrollView, began: false) }
+        try #require(coordinator.scroller.pin.userScrolling)
+        await Self.land(probe)
+        #expect(coordinator.scroller.pin.isPinned)
+        #expect(coordinator.bottomFollow.isSliding)
+        clock.advance(by: .milliseconds(16))
+        coordinator.stepFollow()
+        #expect(coordinator.scroller.pin.isPinned, "a frame of the slide keeps it pinned")
+        #expect(coordinator.bottomFollow.isSliding)
+    }
+
+    /// The person scrolling down mid-slide (not yet at the bottom) is still following.
+    @Test func scrollingDownMidSlideStaysPinned() async throws {
+        let (probe, _) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe)
+        let behind = Self.distanceToBottom(probe)
+        try #require(behind > 20)
+        let scrollView = try #require(probe.scrollView)
+        Self.liveScroll(scrollView, began: true)
+        defer { Self.liveScroll(scrollView, began: false) }
+        try #require(coordinator.scroller.pin.userScrolling)
+        await probe.scroll(to: CGFloat(coordinator.visibleTop + behind / 2))
+        #expect(coordinator.scroller.pin.isPinned)
+        #expect(coordinator.bottomFollow.isSliding)
+    }
+
+    @Test func jumpToLatestMidSlideTakesOver() async throws {
+        let (probe, _) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe)
+        try #require(coordinator.bottomFollow.isSliding)
+        coordinator.reduceMotionOverride = true  // the jump snaps: no wait on its timer
+        coordinator.jumpToLatest()
+        #expect(!coordinator.bottomFollow.isSliding)
+        #expect(Self.distanceToBottom(probe) < 0.5)
+    }
+
+    @Test func reduceMotionTurnedOnMidSlideStopsItAtTheNextFrame() async throws {
+        let (probe, clock) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe)
+        try #require(coordinator.bottomFollow.isSliding)
+        let top = coordinator.visibleTop
+        coordinator.reduceMotionOverride = true
+        clock.advance(by: .milliseconds(16))
+        coordinator.stepFollow()
+        #expect(!coordinator.bottomFollow.isSliding)
+        #expect(coordinator.followLink == nil)
+        #expect(abs(coordinator.visibleTop - top) < 0.5, "that frame didn't move it")
+    }
+
+    /// The view already at the bottom (scrolled there meanwhile): the next frame ends the slide without moving.
+    @Test func reachingTheBottomMidSlideEndsIt() async throws {
+        let (probe, clock) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe)
+        try #require(coordinator.bottomFollow.isSliding)
+        await probe.scroll(to: CGFloat(coordinator.bottomOffset))
+        try #require(Self.distanceToBottom(probe) < 0.5)
+        clock.advance(by: .milliseconds(16))
+        coordinator.stepFollow()
+        #expect(!coordinator.bottomFollow.isSliding)
+        #expect(coordinator.followLink == nil)
+        #expect(coordinator.scroller.pin.isPinned)
+    }
+
+    /// A slide whose view left its window gets no more frames: the next keep-the-bottom ends it (and snaps).
+    @Test func aSlideOutOfItsWindowEnds() async throws {
+        let (probe, _) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe)
+        try #require(coordinator.bottomFollow.isSliding)
+        let host = probe.window.contentView
+        probe.window.contentView = nil
+        defer { probe.window.contentView = host }
+        #expect(!coordinator.followIsLive())
+        #expect(!coordinator.bottomFollow.isSliding)
+        #expect(coordinator.followLink == nil)
+    }
+
+    @Test func dismantlingStopsTheSlide() async throws {
+        let (probe, _) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe)
+        try #require(coordinator.followLink != nil)
+        coordinator.dismantle()
+        #expect(coordinator.followLink == nil)
+        #expect(!coordinator.bottomFollow.isSliding)
+    }
+
+    /// Reading back: new output keeps the reading position, no slide.
+    @Test func unpinnedLandingsNeverSlide() async throws {
+        let (probe, _) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await probe.scroll(to: 200)
+        try #require(!coordinator.scroller.pin.isPinned)
+        let top = coordinator.visibleTop
+        await Self.land(probe)
+        #expect(coordinator.counters.followSlides == 0)
+        #expect(abs(coordinator.visibleTop - top) < 0.5)
+    }
+}
+#endif

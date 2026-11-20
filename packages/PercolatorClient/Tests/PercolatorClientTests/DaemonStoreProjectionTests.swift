@@ -60,6 +60,38 @@ import PercolatorProtocol
         #expect(store.notificationFacts == all.mapValues(SessionNotificationFacts.init), sourceLocation: sourceLocation)
         #expect(Set(store.archivedSessions.map(\.id)) == Set(all.values.filter { $0.status == .archived }.map(\.id)), sourceLocation: sourceLocation)
         #expect(store.archivedSessions.allSatisfy { all[$0.id] == $0 }, sourceLocation: sourceLocation)
+        #expect(store.sessionNames == all.mapValues(SessionNameFacts.init), sourceLocation: sourceLocation)
+    }
+
+    /// #233: names and pending names wake `sessionNames` readers; nothing else does.
+    @Test(.timeLimit(.minutes(1)))
+    func sessionNamesWakeOnlyOnANameOrItsPendingMark() async {
+        var pending = Fixtures.session("a", in: Self.project)
+        pending.namePending = true
+        var h = await connected(sessions: [pending, Fixtures.session("b", in: Self.project)])
+        let store = h.store
+        #expect(store.sessionNames[pending.id] == SessionNameFacts(name: pending.name, pending: true))
+
+        var names = track { _ = store.sessionNames }
+        var unread = pending
+        unread.unread = true
+        await h.emit(.sessionUpserted(unread))
+        #expect(names.value == 0, "unread leaves names alone")
+
+        names = track { _ = store.sessionNames }
+        var named = unread
+        named.name = "Fix login"
+        named.namePending = false
+        await h.emit(.sessionUpserted(named))
+        #expect(names.value == 1)
+        #expect(store.sessionNames[pending.id] == SessionNameFacts(name: "Fix login", pending: false))
+
+        names = track { _ = store.sessionNames }
+        await h.emit(.sessionRemoved(SessionRemoved(sessionID: named.id, projectID: Self.project.id)))
+        #expect(names.value == 1)
+        #expect(store.sessionNames[pending.id] == nil)
+        expectMatchesFullRecomputation(store)
+        await store.stop()
     }
 
     @Test(.timeLimit(.minutes(1)))

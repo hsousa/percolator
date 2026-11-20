@@ -33,6 +33,7 @@ struct TranscriptTable: NSViewRepresentable {
         context.environment.composerTypeAheadLink?.transcript = scrollView
         coordinator.showsJumpToLatest = $showsJumpToLatest
         coordinator.environmentReducesMotion = context.environment.accessibilityReduceMotion
+        coordinator.textMotion = context.environment.textMotion
         coordinator.update(TranscriptTableCoordinator.Input(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
@@ -92,6 +93,10 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// Reduce Motion as the environment says.
     var environmentReducesMotion = false
     var reduceMotion: Bool { reduceMotionOverride ?? environmentReducesMotion }
+    /// Text arriving animates (`EnvironmentValues.textMotion`, #233): off under `-UITesting`.
+    var textMotion = true
+    /// Streamed chunks fade in and the pinned view slides to follow (`Motion.animatesText`).
+    var animatesText: Bool { Motion.animatesText(reduceMotion: reduceMotion, textMotion: textMotion) }
 
     private var store = TranscriptItemStore()
     var items: [TranscriptItem] { store.items }
@@ -147,6 +152,15 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var isAdjusting = false
     private(set) var isAnimatingScroll = false
     private var scrollAnimation: Timer?
+    /// The update under way may slide a pinned view to rows it adds (#233): not a first update.
+    private var commitSlides = false
+    /// The pinned view sliding to a new bottom (#233, `TranscriptTable+Follow`), its frames, and its clock (tests).
+    var bottomFollow = ScrollFollow()
+    var followLink: CADisplayLink?
+    var followClock: any Clock<Duration> = ContinuousClock() {
+        didSet { followNow = MotionTime.elapsed(on: followClock) }
+    }
+    var followNow: () -> Duration = MotionTime.elapsed(on: ContinuousClock())
     private(set) var publishedPinned = true
     private var lastWidth = 0.0
     private var lastViewportHeight = 0.0
@@ -238,6 +252,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         ]
         for name in names { center.removeObserver(self, name: name, object: nil) }
         endScrollAnimation()
+        stopFollow()
         wheelRouter.stop()
         rowState.onChange = nil
         chrome.pointerInWindow = nil
@@ -255,6 +270,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if retargets { retarget() }
         // The first update for this agent (a new table, or retargeted): where it was left, before its rows are applied.
         var resumed: TranscriptScroller.Anchor?
+        // Not in a first update (a made or retargeted table opens at the bottom at once).
+        commitSlides = hasUpdated
+        defer { commitSlides = false }
         if !hasUpdated {
             resumed = resume(input)
         } else if input.memory !== memory {
@@ -337,6 +355,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         layouts.drawn.removeAll()
         layouts.pendingLandings.removeAll()
         endScrollAnimation()  // nothing waits for it now
+        stopFollow()
         // A scroll the person has under way is the scroll view's, not the agent's.
         let userScrolling = scroller.pin.userScrolling
         scroller = TranscriptScroller()
@@ -448,7 +467,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             }
         }
         fitDocument()
-        restore(anchor, eligible: previous.existed)
+        // Rows added or changed in place slide into view while pinned; a full replace (first fill, retarget) snaps.
+        restore(anchor, eligible: previous.existed, slides: commitSlides && !diff.isFullReplace)
         isAdjusting = false
         observeGeometry()
     }
@@ -566,7 +586,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// `duration` (an expansion, not under Reduce Motion) the row views slide to their new frames; the table's row
     /// geometry, which the anchor and the bottom are kept against, is the new one at once.
     /// `collapses` (id → height lost) are rows an expansion toggle shrank: one holding the anchor keeps its bottom.
-    func changeHeights(_ tableRows: IndexSet, duration: Double = 0, collapses: [String: Double] = [:]) {
+    /// `slides` (landed content): a pinned view slides to the new bottom (`slideToBottom`) instead of snapping.
+    func changeHeights(_ tableRows: IndexSet, duration: Double = 0, collapses: [String: Double] = [:], slides: Bool = false) {
         guard let tableView, !tableRows.isEmpty else { return }
         counters.heightChanges += 1
         let anchor = scroller.anchor(currentAnchor(), keepingBottomOf: collapses)
@@ -586,7 +607,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: tableRows) }
         }
         fitDocument()
-        restore(anchor, eligible: nil)
+        restore(anchor, eligible: nil, slides: slides && duration == 0)
         isAdjusting = false
         observeGeometry()
         chromeHeightsChanged(animating: duration > 0)
@@ -601,7 +622,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         guard tableView != nil, !isAnimatingScroll else { return }
         isAdjusting = true
         fitDocument()
-        if scroller.pin.isPinned { scroll(to: bottomOffset) }
+        if scroller.pin.isPinned, !followIsLive() { scroll(to: bottomOffset) }
         isAdjusting = false
         observeGeometry()
     }
@@ -683,7 +704,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     // MARK: Scrolling
 
-    private var visibleTop: Double { Double(scrollView?.contentView.bounds.minY ?? 0) }
+    var visibleTop: Double { Double(scrollView?.contentView.bounds.minY ?? 0) }
 
     private func top(ofItem index: Int) -> Double { Double(tableView?.rect(ofRow: index + 1).minY ?? 0) }
 
@@ -696,11 +717,14 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     /// Scrolls so the anchor keeps its place (or to the bottom without one). `eligible` limits which rows may stand in
-    /// for an anchor row that is gone.
-    private func restore(_ anchor: TranscriptScroller.Anchor?, eligible: ((String) -> Bool)?) {
+    /// for an anchor row that is gone. `slides`: landed content, so a pinned view slides to the bottom (#233);
+    /// anything else that keeps the bottom snaps there (and ends a slide).
+    private func restore(_ anchor: TranscriptScroller.Anchor?, eligible: ((String) -> Bool)?, slides: Bool = false) {
         guard let tableView, let scrollView else { return }
         // Jump to latest is on its way to the bottom and tracks it each step: jumping there now would jitter.
         if isAnimatingScroll && anchor == nil { return }
+        if anchor == nil, scroller.pin.isPinned, slides || followIsLive(), slideToBottom() { return }
+        stopFollow()
         var tops: [(id: String, top: Double)] = []
         if let anchor {
             if let index = indexByID[anchor.id] {
@@ -716,7 +740,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         scroll(to: offset)
     }
 
-    private func scroll(to offset: Double) {
+    func scroll(to offset: Double) {
         guard let scrollView else { return }
         let clip = scrollView.contentView
         guard abs(Double(clip.bounds.minY) - offset) >= 0.5 else { return }
@@ -728,13 +752,14 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         isAdjusting = wasAdjusting
     }
 
-    private var bottomOffset: Double {
+    var bottomOffset: Double {
         guard let tableView, let scrollView else { return 0 }
         return max(0, Double(tableView.frame.height - scrollView.contentView.bounds.height))
     }
 
     func scrollToBottom(animated: Bool) {
         guard let scrollView else { return }
+        stopFollow()
         guard animated, !reduceMotion, scrollView.window != nil else {
             if isAnimatingScroll { endScrollAnimation() }
             scroll(to: bottomOffset)
@@ -795,14 +820,15 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     private func geometry() -> TranscriptPin.Geometry {
+        // A slide trailing the bottom (#233) is following: the pin sees its target, not the lag.
         TranscriptPin.Geometry(
-            offset: visibleTop, contentHeight: Double(tableView?.frame.height ?? 0),
+            offset: bottomFollow.pinOffset(visibleTop), contentHeight: Double(tableView?.frame.height ?? 0),
             containerHeight: Double(scrollView?.contentView.bounds.height ?? 0)
         )
     }
 
     /// Records the geometry our own change left (no follow: we just placed it).
-    private func observeGeometry() {
+    func observeGeometry() {
         _ = scroller.observe(geometry())
         publishPin()
     }
@@ -823,7 +849,10 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         guard !isAdjusting else { return }
         let follow = scroller.observe(geometry())
         publishPin()
-        // An animated scroll (Jump to latest) is already on its way down; following would cut it short.
+        // The person scrolled away mid-slide: it stops where they took it.
+        if !scroller.pin.isPinned { stopFollow() }
+        // An animated scroll (Jump to latest) is already on its way down; following would cut it short. A slide never
+        // asks (the pin sees its target).
         guard !isAnimatingScroll else { return }
         if follow { scrollToBottom(animated: false) }
     }

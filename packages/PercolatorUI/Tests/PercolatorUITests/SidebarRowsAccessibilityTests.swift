@@ -91,6 +91,12 @@ import Testing
         #expect(!label(SidebarSessionRowView(content: self.content()).leaf).contains("Account:"))
     }
 
+    /// #233: a title typing in draws its prefix; the row's label keeps the whole name (VoiceOver never reads "F", "Fi").
+    @Test func aTypingTitleKeepsTheWholeNameInTheLabel() {
+        let row = SidebarSessionRowView(content: content(), title: "fi", rowID: "session-row-fix-login")
+        #expect(label(row.leaf).hasPrefix("fix-login"), "\(label(row.leaf))")
+    }
+
     @Test func theSharedFolderMarkerShowsInTheSubtitleAndJoinsTheLabel() {
         var shared = SidebarRowContent(name: "fix-login", glyph: .idle)
         #expect(!SidebarRowText.showsSubtitle(shared, provider: nil, showsDetails: true))

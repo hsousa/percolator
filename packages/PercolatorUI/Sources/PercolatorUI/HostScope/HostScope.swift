@@ -66,6 +66,8 @@ public final class HostScope {
     public let attachmentPreviews: AttachmentPreviews
     /// Inline transcript images' decoded thumbnails (#477), per (session, row, path); memory only, nothing to close.
     public let transcriptThumbnails = TranscriptThumbnails()
+    /// Auto-renamed titles typing in (#233): follows the store's session names from `start()` to `stop()`.
+    public let titleReveals = TitleRevealCenter()
     /// One `AttachmentUploads` per agent, outliving the composer; an agent's go when it leaves the host's sessions.
     public let attachmentUploads: AttachmentUploadsRegistry
     /// Each agent's transcript layouts (#732, ADR 0014): made on first use, closed when the agent's `AgentSession` stops
@@ -148,6 +150,7 @@ public final class HostScope {
     /// Follows the host: its notifications (events, filter, reads) and its build/test queue. Once the app has started.
     public func start() {
         notifications.observe(store)
+        titleReveals.start(store: store)
         slots.start()
         notifications.observe(slots: slots)
         slotLinger.observe(slots: slots)
@@ -202,6 +205,7 @@ public final class HostScope {
     /// Stops following (the host was removed, or its store replaced).
     public func stop() {
         notifications.stop()
+        titleReveals.stop()
         connectionWatch?.cancel()
         connectionWatch = nil
         attachmentPruneWatch?.cancel()

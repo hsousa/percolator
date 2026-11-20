@@ -27,8 +27,18 @@ public enum Motion {
         reduceMotion ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.16)
     }
 
+    /// Text arriving animates (#233), unless Reduce Motion: a streamed chunk fades in, the pinned transcript slides to
+    /// follow it, an auto-renamed title types in.
+    public static func animatesText(reduceMotion: Bool, textMotion: Bool) -> Bool { textMotion && !reduceMotion }
+
     /// A drop overlay leaving: 0.14 s ease-out.
     public static func dropDisappear(reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : .easeOut(duration: 0.14)
     }
+}
+
+public extension EnvironmentValues {
+    /// Text arriving animates (`Motion.animatesText`, #233): on by default; the Mac app turns it off under
+    /// `-UITesting` (UI tests never wait on a fade, a slide or a title typing in).
+    @Entry var textMotion = true
 }

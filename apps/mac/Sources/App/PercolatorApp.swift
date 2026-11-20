@@ -33,6 +33,8 @@ struct PercolatorApp: App {
             RootView()
                 .environment(model)
                 .environment(\.messageActionContext, MessageActionContext(reader: model.messageReader))
+                // UI tests never wait on a fade, a slide or a title typing in (#233).
+                .environment(\.textMotion, !model.options.isUITesting)
                 // Already done at launch (`SessionCommands`); once-only, so this only covers a window that starts first.
                 .task { model.launch(delegate: appDelegate) }
         }

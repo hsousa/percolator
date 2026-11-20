@@ -89,7 +89,7 @@ struct SessionWorkspaceView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workspace")
-        .navigationTitle(facts.title)
+        .modifier(TypingWindowTitle(facts: facts, titles: host.titleReveals))
         .navigationSubtitle(facts.subtitle)
         // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
         .toolbar {
@@ -314,5 +314,19 @@ struct SessionWorkspaceView: View {
         guard height > 0 else { return SessionLayout.defaultBottomFraction }
         let range = SessionLayout.fractionRange
         return min(max(Double((height - offset) / height), range.lowerBound), range.upperBound)
+    }
+}
+
+/// The window title, an auto-renamed session's typing in with its sidebar row (#233); a home's is its project's name.
+/// A modifier of its own: a typed character re-runs this, never the workspace body (#634).
+private struct TypingWindowTitle: ViewModifier {
+    let facts: WorkspaceFacts
+    let titles: TitleRevealCenter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.textMotion) private var textMotion
+
+    func body(content: Content) -> some View {
+        let animated = !facts.isHome && Motion.animatesText(reduceMotion: reduceMotion, textMotion: textMotion)
+        content.navigationTitle(titles.title(for: facts.sessionID, name: facts.title, animated: animated))
     }
 }

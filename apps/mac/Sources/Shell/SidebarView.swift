@@ -11,18 +11,26 @@ private struct SidebarSessionRow: View {
     let row: SidebarModel.Row
     let store: DaemonStore
     let slots: SlotQueue
+    /// An auto-renamed title typing in (#233), with the window's.
+    let titles: TitleRevealCenter
     let respond: ((PermissionDecision) -> Void)?
     /// Its project header's leading padding (top level or group member): the title stays in line with the project name.
     let projectLeading: CGFloat
     @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.textMotion) private var textMotion
 
     var body: some View {
         let session = store.session(row.id)
+        let content = SidebarRowInputs.content(
+            for: row, session: session, account: session.flatMap { sidebarAccount(for: $0, store: store) },
+            slot: slots.status(for: row.id)
+        )
         SidebarSessionRowView(
-            content: SidebarRowInputs.content(
-                for: row, session: session, account: session.flatMap { sidebarAccount(for: $0, store: store) },
-                slot: slots.status(for: row.id)
-            ),
+            content: content,
+            // Drawn typing in; the row's label stays the whole name.
+            title: titles.title(
+                for: row.id, name: content.name, animated: Motion.animatesText(reduceMotion: reduceMotion, textMotion: textMotion)),
             providerBadge: providerBadge(for: session, store: store, modeRaw: providerBadgeMode),
             leadingInset: SidebarMetrics.sessionTextInset(projectLeading: projectLeading),
             rowID: "session-row-\(row.name)", respond: respond
@@ -420,7 +428,8 @@ struct SidebarView: View {
                 .opacity(dims(row.slot) ? 0.45 : 1)
         case .session(let sessionRow, _, let group):
             SidebarSessionRow(
-                row: sessionRow, store: store, slots: host.slots, respond: respond(to: sessionRow, store: store),
+                row: sessionRow, store: store, slots: host.slots, titles: host.titleReveals,
+                respond: respond(to: sessionRow, store: store),
                 projectLeading: Self.projectLeading(grouped: group != nil)
             )
                 .listRowInsets(Self.rowInsets)

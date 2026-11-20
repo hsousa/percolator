@@ -60,8 +60,22 @@ final class TranscriptDrawnCell: NSView {
     /// Asked once per row the cell starts showing that fades in (`RowLayout.fadesIn`): true = its first appearance
     /// (`TranscriptRowState.markEntered`), so it fades in.
     var onEnter: ((String) -> Bool)?
-    /// Reduce Motion (the table's): no fade-in, a still spinner.
-    var reduceMotion = false
+    /// Reduce Motion (the table's): no fade-in, a still spinner, streamed text at once.
+    var reduceMotion = false {
+        didSet { if reduceMotion { stopReveal() } }
+    }
+    /// Streamed chunks fade in (#233; the table's `Input.revealsStreaming`, off under `-UITesting`).
+    var revealsStreaming = true {
+        didSet { if !revealsStreaming { stopReveal() } }
+    }
+    /// The streamed text's fade (#233), and when it is now (`revealClock`, tests inject one).
+    var reveal = StreamingReveal()
+    var revealClock: any Clock<Duration> = ContinuousClock() {
+        didSet { revealNow = MotionTime.elapsed(on: revealClock) }
+    }
+    lazy var revealNow: () -> Duration = MotionTime.elapsed(on: revealClock)
+    /// Redraws the fading band each frame while one fades.
+    var revealLink: CADisplayLink?
     /// Now, for the activity row's ticking time (tests set it).
     var now: () -> Date = Date.init
     /// Where a code block's Copy and Copy Link write (`TranscriptTable.Input.messageActionContext`).
@@ -146,6 +160,7 @@ final class TranscriptDrawnCell: NSView {
     isolated deinit {
         thumbnailLoads.values.forEach { $0.cancel() }
         elapsedTimer?.invalidate()
+        revealLink?.invalidate()
     }
 
     override var isFlipped: Bool { true }
@@ -168,6 +183,7 @@ final class TranscriptDrawnCell: NSView {
             copyButtons.forEach { $0.resetFlash() }
             selectionDrag = nil
         }
+        let landing = revealLanding(of: layout, expansion: expansion, newRow: newRow)
         let turned = newRow ? [] : Set(expansion.keys.filter { expansion[$0] != self.expansion[$0] })
         if !newRow, !turned.isEmpty, layout.height(expansion) < layout.height(self.expansion) - 0.5 {
             collapsingFrom = collapsingFrom ?? self.expansion
@@ -184,6 +200,7 @@ final class TranscriptDrawnCell: NSView {
         updateElapsedTimer()
         loadThumbnails(layout)
         if newRow { fadeInIfEntering(layout) }
+        landReveal(landing)
         needsDisplay = true
     }
 
@@ -194,6 +211,7 @@ final class TranscriptDrawnCell: NSView {
     /// Copy flash, selection drag and code scroll offsets start over).
     func forgetRow() {
         rowLayout = nil
+        stopReveal()
         clipViews.forEach { $0.forgetRow() }
     }
 
@@ -446,6 +464,7 @@ final class TranscriptDrawnCell: NSView {
         super.viewDidMoveToWindow()
         updateElapsedTimer()
         startPendingFade()
+        if window == nil { stopReveal() } else { updateRevealLink() }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -611,12 +630,32 @@ final class TranscriptDrawnCell: NSView {
         context.saveGState()
         defer { context.restoreGState() }
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        // A streamed chunk's new text fading in (#233): the settled part opaque, each band at its opacity.
+        for pass in revealPasses() {
+            context.saveGState()
+            if let after = pass.after { context.clip(to: after.after.map { $0.offsetBy(dx: x, dy: 0) }) }
+            if let through = pass.through { context.clip(to: through.through.map { $0.offsetBy(dx: x, dy: 0) }) }
+            let faded = pass.alpha < 1
+            if faded {
+                context.setAlpha(pass.alpha)
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+            }
+            drawRow(rowLayout, at: x, dirtyRect: dirtyRect, in: context, pass: pass)
+            if faded { context.endTransparencyLayer() }
+            context.restoreGState()
+        }
+        drawElapsed(at: x, in: context)
+    }
+
+    /// The row's backdrops and shown pieces (the whole of `draw` but the elapsed time), in the current clip: only
+    /// what can fall in `pass`'s lines (each fading band draws its few lines, not the row).
+    private func drawRow(_ rowLayout: RowLayout, at x: Double, dirtyRect: NSRect, in context: CGContext, pass: StreamingReveal.Pass) {
         let geometry = self.geometry
         // The selection's highlight (#740), under each piece's text.
         let highlights = selectionHighlights
         for backdrop in rowLayout.backdrops {
             let rect = geometry.rect(backdrop.rect).offsetBy(dx: x, dy: 0)
-            guard rect.height > 0.5, rect.intersects(dirtyRect) else { continue }
+            guard rect.height > 0.5, rect.intersects(dirtyRect), pass.touches(top: rect.minY, bottom: rect.maxY) else { continue }
             Self.draw(backdrop, in: rect, context: context)
         }
         for placed in rowLayout.pieces where isShown(placed) {
@@ -625,7 +664,8 @@ final class TranscriptDrawnCell: NSView {
             let cut = geometry.clipHeight(top: top, bottom: top + placed.layout.height)
             let pieceX = x + placed.origin.x, pieceY = geometry.y(top)
             guard CGRect(x: 0, y: pieceY - placed.quoteBarAbove, width: bounds.width,
-                         height: placed.layout.height + placed.quoteBarAbove).intersects(dirtyRect) else { continue }
+                         height: placed.layout.height + placed.quoteBarAbove).intersects(dirtyRect),
+                  pass.touches(top: pieceY - placed.quoteBarAbove, bottom: pieceY + placed.layout.height) else { continue }
             context.saveGState()
             if let clip = [placed.clipHeight, cut].compactMap({ $0 }).min() {
                 context.clip(to: CGRect(x: 0, y: pieceY, width: bounds.width, height: clip))
@@ -668,7 +708,6 @@ final class TranscriptDrawnCell: NSView {
             if grouped { context.endTransparencyLayer() }
             context.restoreGState()
         }
-        drawElapsed(at: x, in: context)
     }
 
     /// The activity row's time in its slot (tertiary, monospaced digits), as of now.

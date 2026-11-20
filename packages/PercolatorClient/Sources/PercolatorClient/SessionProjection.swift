@@ -67,6 +67,21 @@ extension Session {
     }
 }
 
+/// What a session's title shows (#233): its name, and whether the daemon is still choosing it (`Session.namePending`).
+public struct SessionNameFacts: Equatable, Sendable {
+    public let name: String
+    public let pending: Bool
+
+    public init(name: String, pending: Bool) {
+        self.name = name
+        self.pending = pending
+    }
+
+    public init(_ session: Session) {
+        self.init(name: session.name, pending: session.namePending ?? false)
+    }
+}
+
 /// The store's projections (#636), moved together by `DaemonStore.applySessions`: `updates` first (the store announces
 /// the keys whose projection moved), `apply` after.
 struct SessionProjections {
@@ -75,6 +90,7 @@ struct SessionProjections {
         let badges: [SessionProjection<SessionBadgeFacts>.Update]
         let notifications: [SessionProjection<SessionNotificationFacts>.Update]
         let archived: [SessionProjection<Session>.Update]
+        let names: [SessionProjection<SessionNameFacts>.Update]
     }
 
     /// Each session's agents and the provider each runs on.
@@ -86,11 +102,13 @@ struct SessionProjections {
     private(set) var notifications = SessionProjection<SessionNotificationFacts> { SessionNotificationFacts($0) }
     /// Archived sessions only.
     private(set) var archived = SessionProjection<Session> { $0.status == .archived ? $0 : nil }
+    private(set) var names = SessionProjection<SessionNameFacts> { SessionNameFacts($0) }
 
     func updates(_ changed: [(old: Session?, new: Session?)]) -> Pending {
         Pending(
             agents: agents.updates(changed), badges: badges.updates(changed),
-            notifications: notifications.updates(changed), archived: archived.updates(changed))
+            notifications: notifications.updates(changed), archived: archived.updates(changed),
+            names: names.updates(changed))
     }
 
     mutating func apply(_ pending: Pending) {
@@ -98,5 +116,6 @@ struct SessionProjections {
         badges.apply(pending.badges)
         notifications.apply(pending.notifications)
         archived.apply(pending.archived)
+        names.apply(pending.names)
     }
 }

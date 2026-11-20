@@ -122,16 +122,20 @@ extension TranscriptTableCoordinator {
         let ids = layouts.pendingLandings
         layouts.pendingLandings.removeAll()
         var rows = IndexSet()
+        // A newer version of a row drawn at this width (a streamed chunk, a tool's result) slides a pinned view (#233);
+        // a placeholder's first layout or a resize's snaps, unless a slide is under way.
+        var grows = false
         for id in ids {
             // A row gone, or a landing for a column left behind since: nothing to show.
             guard let index = indexByID[id], case .drawn(let layout) = kind(ofItem: index) else { continue }
+            if let shown = layouts.drawn[id], shown.context == layout.context, shown.version != layout.version { grows = true }
             layouts.drawn[id] = layout
             rows.insert(index + 1)
         }
         guard !rows.isEmpty else { return }
         counters.landings += rows.count
         refreshDrawnCells(rows)
-        changeHeights(rows)
+        changeHeights(rows, slides: grows)
     }
 
     /// Shown cells take their rows' current kind: a drawn cell its layout; a cell of the wrong kind is replaced.
@@ -199,6 +203,7 @@ extension TranscriptTableCoordinator {
         cell.files = transcriptFiles
         cell.attachments = transcriptAttachments
         cell.reduceMotion = reduceMotion
+        cell.revealsStreaming = textMotion
         // Through the coordinator: the surface's current closures, whichever it hands over later.
         cell.retry = retry == nil ? nil : { [weak self] in self?.retry?() }
         cell.openTask = openTask == nil ? nil : { [weak self] key in self?.openTask?(key) }

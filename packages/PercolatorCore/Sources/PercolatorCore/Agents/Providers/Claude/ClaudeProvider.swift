@@ -187,6 +187,16 @@ struct ClaudeProvider: AgentProvider {
         ClaudeTranscripts.relocate(sessionID: conversationID, to: context.workspace, environment: context.environment)
     }
 
+    /// `ClaudeTranscriptTitle.ensure` on the transcript in the workspace's folder (the one `--resume` reads), off the pool.
+    func titleConversation(_ conversationID: String, title: String, context: HistoryContext) async {
+        await BlockingIO.runToCompletion {
+            guard let url = ClaudeTranscripts.find(
+                sessionID: conversationID, workspace: context.workspace, environment: context.environment, searchAllFolders: false
+            ) else { return }
+            ClaudeTranscriptTitle.ensure(title, sessionID: conversationID, transcript: url)
+        }
+    }
+
     // MARK: Fork
 
     /// `ClaudeTranscriptFork` on the first source whose transcript (`ClaudeTranscripts.find`) holds the reply, written

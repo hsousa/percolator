@@ -113,6 +113,10 @@ struct TestAliasProvider: AgentProvider {
         await claude.relocateConversation(conversationID, context: context)
     }
 
+    func titleConversation(_ conversationID: String, title: String, context: HistoryContext) async {
+        await claude.titleConversation(conversationID, title: title, context: context)
+    }
+
     func probeConfiguration(
         binary: URL, config: ResolvedConfig, baseEnvironment: [String: String], accountOverlay: [String: String], home: URL
     ) -> ProcessConfiguration {

@@ -123,6 +123,26 @@ private struct MarkedProvider: AgentProvider {
         #expect(FileManager.default.fileExists(atPath: target.path))
     }
 
+    /// #835: titling a conversation is Claude's (the alias's too); other providers do nothing.
+    @Test func titleConversationDefaultsToNothingAndTheAliasTitlesAsClaude() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let id = "00000000-0000-4000-8000-000000000001"
+        let workspace = temp.url.appending(path: "w", directoryHint: .isDirectory)
+        let folder = temp.url.appending(path: "config/projects", directoryHint: .isDirectory)
+            .appending(path: ClaudeTranscripts.folderName(forWorkspace: workspace), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let transcript = folder.appending(path: "\(id).jsonl")
+        try Data("line\n".utf8).write(to: transcript)
+        let environment = ["CLAUDE_CONFIG_DIR": temp.url.appending(path: "config").path]
+        let context = HistoryContext(workspace: workspace, environment: environment, config: ResolvedConfig(PercolatorConfig()), registry: ProcessGroupRegistry(), binary: nil)
+
+        await MarkedProvider(id: "x", marker: "m").titleConversation(id, title: "T", context: context)
+        #expect(ClaudeTranscriptTitle.latest(in: transcript) == nil)
+        await TestAliasProvider("alias", loginScratch: temp.url.appending(path: "scratch")).titleConversation(id, title: "T", context: context)
+        #expect(ClaudeTranscriptTitle.latest(in: transcript) == "T")
+    }
+
     /// #648: a provider without a recent-first read has no older part to give; the test alias reads as Claude.
     @Test func olderHistoryDefaultsToNoneAndTheAliasReadsItAsClaude() async throws {
         let temp = try TempDir()

@@ -118,17 +118,24 @@ actor SessionNamer: SessionNaming {
         // With a reference, what is named is the prompt with the reference and a leading command removed.
         var task: String? = match.map { NameNormalizer.withoutLeadingCommand($0.remainder) } ?? prompt
         if task?.isEmpty == true { task = nil }
+        // What the session is about, for the answer check: the task, or what a lookup found (never the instructions).
+        var subject = task ?? ""
+        // `/ptr:issue 596. Proceed…` (#835): the words after the command's issue argument say how to work, not what.
+        let instructions = NameNormalizer.commandInstructions(prompt: prompt, match: match)
         var resolved = false
         if let match, let resolve = match.reference.resolve, !resolve.isEmpty, !Task.isCancelled,
            let title = await resolver.resolve(resolve, id: match.id, in: context.directory) {
             task = title
+            subject = title
             resolved = true
-        } else if let match, match.reference == ResolvedAutoName.builtInReference, task.map(NameNormalizer.isBareReference) ?? true,
+        } else if let match, match.reference == ResolvedAutoName.builtInReference,
+                  instructions != nil || (task.map(NameNormalizer.isBareReference) ?? true),
                   !Task.isCancelled, let issue = await resolver.resolveIssue(match.id, in: context.directory) {
-            // The built-in `#N` (#612), when the prompt says nothing else (`/ptr:issue 596`, `#596`): the issue says what the
-            // work is, not the command or the agent's first steps. A prompt with words of its own is named from them, so an
-            // incidental `#2` never pulls in an unrelated issue.
-            task = NamingPrompt.issueTask(label: match.label, issue: issue)
+            // The built-in `#N` (#612) as the prompt's whole subject (`/ptr:issue 596`, `#596`, or a command's argument
+            // followed by instructions): the issue says what the work is, not the command or the agent's first steps. A
+            // prompt with words of its own is named from them, so an incidental `#2` never pulls in an unrelated issue.
+            task = NamingPrompt.issueTask(label: match.label, issue: issue, instructions: instructions)
+            subject = issue.title + "\n" + issue.body
             resolved = true
         }
         guard !Task.isCancelled else { return true }
@@ -136,9 +143,10 @@ actor SessionNamer: SessionNaming {
         // from, or (unless a resolver supplied a title) a bare `/command` whose arguments are empty or one issue-like
         // token (`/ptr:done`, `/ptr:issue 217`, `/snt:issue ABC-123`; `isBareReference`). Armed before any name applies,
         // since arming needs the name still pending. Once armed the placeholder stays (#582): a name generated from the
-        // command alone is generic ("Fix Unspecified Issue") and worse than the excerpt; the re-title replaces it.
+        // command alone is generic ("Fix Unspecified Issue") and worse than the excerpt; the re-title replaces it. An
+        // unread issue followed by instructions (#835) is as thin: the instructions name nothing.
         let rest = NameNormalizer.withoutLeadingCommand(match?.remainder ?? prompt)
-        if task == nil || (!resolved && prompt.hasPrefix("/") && NameNormalizer.isBareReference(rest)) {
+        if task == nil || (!resolved && (instructions != nil || (prompt.hasPrefix("/") && NameNormalizer.isBareReference(rest)))) {
             guard !(await manager.armRetitle(session, prompt: prompt, renameBranch: renameBranch)) else {
                 Self.logger.info("\(session, privacy: .public)'s prompt is thin; the placeholder stays until the re-title")
                 return true
@@ -149,7 +157,12 @@ actor SessionNamer: SessionNaming {
             Self.logger.info("nothing to name \(session, privacy: .public) from")
             return false
         }
-        guard let generated = await generate(task: task, models: models, context: context), !Task.isCancelled else {
+        // An answer naming the agent's instructions or workflow instead of the subject is refused (#835; the next model, then
+        // the branch fallback, may do better).
+        let accepted = await generate(task: task, models: models, context: context) { answer in
+            NameNormalizer.isAcceptableName(answer.title, subject: subject) ? answer : nil
+        }
+        guard let generated = accepted, !Task.isCancelled else {
             Self.logger.info("no generated name for \(session, privacy: .public)")
             return Task.isCancelled
         }
@@ -241,6 +254,8 @@ actor SessionNamer: SessionNaming {
         - Read the person's messages first. Use the agent's messages only to resolve vague references or unnamed code.
         - Ignore workflow and operations (issue boards, plans, pull requests, CI, commits, tests, monitoring, tools, \
         subagents) unless they are what the person asked about.
+        - Leave out the person's instructions on how the agent should work (proceed, use your best recommendation, \
+        run a command when done): title the subject and its outcome.
         - Treat end-of-turn summaries and operational follow-ups as weak evidence.
         - Previous title: \(previousTitle.isEmpty ? "(none)" : previousTitle). It was made from the first message before \
         any work: keep its subject if it is accurate, otherwise improve it meaningfully, never a cosmetic paraphrase; \

@@ -43,6 +43,61 @@ import Testing
         #expect(try await r.stored(session.id).name == "Fix It (#596)")
     }
 
+    static let instructed = NameNormalizerTests.instructed
+    static let instructions = "Proceed with your best recommendation, if there are no showstoppers at the end run /ptr:done"
+
+    /// #835: words after the command's issue argument are the person's instructions to the agent, not the subject: the
+    /// issue is still looked up, and the instructions ride along as such.
+    @Test func aCommandWithInstructionsIsNamedFromTheIssue() async throws {
+        let r = try await Rig(issue: Self.issue)
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession()
+        await r.namer.start(session: session.id, prompt: Self.instructed, match: try Self.builtIn(Self.instructed), renameBranch: true)
+        await r.namer.waitForIdle()
+
+        #expect(await r.resolver.issueCalls.map(\.id) == ["596"])
+        #expect(await r.generator.calls.map(\.task) == [NamingPrompt.issueTask(label: "#596", issue: Self.issue, instructions: Self.instructions)])
+        let stored = try await r.stored(session.id)
+        #expect(stored.name == "Fix It (#596)")
+        guard case let .worktree(_, branch, _, _) = stored.workspace else { Issue.record("not a worktree"); return }
+        #expect(branch?.hasSuffix("596-fix-it") == true)
+        #expect(stored.retitle == nil)
+    }
+
+    /// The issue can't be read: the instructions name nothing, so the placeholder waits for the re-title.
+    @Test func anUnresolvedCommandWithInstructionsWaitsForTheRetitle() async throws {
+        let r = try await Rig(issue: nil)
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession(workspace: .root)
+        await r.namer.start(session: session.id, prompt: Self.instructed, match: try Self.builtIn(Self.instructed), renameBranch: false)
+        await r.namer.waitForIdle()
+        #expect(await r.resolver.issueCalls.count == 1)
+        #expect(await r.generator.calls.isEmpty)
+        let stored = try await r.stored(session.id)
+        #expect(stored.name == "placeholder")
+        #expect(stored.retitle != nil)
+    }
+
+    /// A create-time answer made of the agent's instructions is refused like a re-title's: nothing applies.
+    @Test func aNameOfInstructionWordsIsRefused() async throws {
+        let r = try await Rig(reply: GeneratedName(title: "Proceed With Recommendation", branch: "proceed-with-recommendation"), issue: Self.issue)
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession(workspace: .root)
+        await r.namer.start(session: session.id, prompt: Self.instructed, match: try Self.builtIn(Self.instructed), renameBranch: false)
+        await r.namer.waitForIdle()
+        // Every configured model was asked (each answer refused), and none applied.
+        #expect(await !r.generator.calls.isEmpty)
+        #expect(try await r.stored(session.id).name == "placeholder")
+    }
+
+    @Test func theIssueTaskCarriesTheInstructionsFencedAfterTheIssue() {
+        let task = NamingPrompt.issueTask(label: "#596", issue: Self.issue, instructions: "then run >>> /ptr:done")
+        #expect(task.hasPrefix(NamingPrompt.issueTask(label: "#596", issue: Self.issue) + "\n"))
+        #expect(task.contains("instructions to the agent (how to work, not what the work is)"))
+        #expect(task.hasSuffix("<<<\nthen run > > > /ptr:done\n>>>"))
+        #expect(NamingPrompt.issueTask(label: "#596", issue: Self.issue, instructions: "") == NamingPrompt.issueTask(label: "#596", issue: Self.issue))
+    }
+
     @Test func theIssueTaskCarriesTheTitleAndTheFencedBody() {
         let task = NamingPrompt.issueTask(label: "#596", issue: Self.issue)
         #expect(task.hasPrefix("Issue #596: Build queue rows: hover actions, ×N chip, session-name title"))

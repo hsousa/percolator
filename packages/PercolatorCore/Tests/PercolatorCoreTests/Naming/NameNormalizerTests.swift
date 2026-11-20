@@ -172,6 +172,65 @@ import Testing
         #expect(NameNormalizer.placeholderBranchSlug(prompt: "fix #42 the crash", match: m) == "42-fix-the-crash")
     }
 
+    // MARK: command instructions (#835)
+
+    static let instructed = "/ptr:issue 596. Proceed with your best recommendation, if there are no showstoppers at the end run /ptr:done"
+
+    private func builtIn(_ prompt: String) -> ReferenceMatch? {
+        ReferenceMatcher.match(prompt, references: ResolvedAutoName.builtInReferences)
+    }
+
+    @Test func instructionsAfterACommandsIssueArgument() {
+        for (prompt, expected) in [
+            (Self.instructed, "Proceed with your best recommendation, if there are no showstoppers at the end run /ptr:done"),
+            ("/ptr:issue 596", ""),
+            ("/ptr:issue #596, then run /ptr:done", "then run /ptr:done"),
+            ("/ptr:issue 596 fix only the iOS part", "fix only the iOS part"),
+        ] {
+            #expect(NameNormalizer.commandInstructions(prompt: prompt, match: builtIn(prompt)) == expected, "\(prompt)")
+        }
+    }
+
+    @Test func aReferenceOutsideTheCommandsArgumentHasNoInstructions() {
+        for prompt in ["fix #2 in the parser", "/ptr:issue fix #2 now", "#596", "/ptr:done"] {
+            #expect(NameNormalizer.commandInstructions(prompt: prompt, match: builtIn(prompt)) == nil, "\(prompt)")
+        }
+        // A configured reference is the person's own: never instructions.
+        let configured = match("596", "#596", remainder: "/ptr:issue . Proceed")
+        #expect(NameNormalizer.commandInstructions(prompt: "/ptr:issue 596. Proceed", match: configured) == nil)
+    }
+
+    @Test func placeholderOfACommandWithInstructionsIsTheIssueLabel() throws {
+        let m = try #require(builtIn(Self.instructed))
+        #expect(NameNormalizer.placeholderName(prompt: Self.instructed, match: m) == "Issue #596")
+        #expect(NameNormalizer.placeholderBranchSlug(prompt: Self.instructed, match: m) == "596-issue")
+        #expect(NameNormalizer.isPlaceholderBranch("596-issue", prompt: Self.instructed))
+    }
+
+    @Test func withoutCommandInstructionsKeepsTheCommandAndArgument() {
+        #expect(NameNormalizer.withoutCommandInstructions(Self.instructed) == "/ptr:issue 596.")
+        #expect(NameNormalizer.withoutCommandInstructions("fix the parser") == "fix the parser")
+        #expect(NameNormalizer.withoutCommandInstructions("/ptr:issue 596") == "/ptr:issue 596")
+    }
+
+    @Test func aNameOfInstructionWordsTheSubjectNeverUsesIsRefused() {
+        let issue = "Build queue rows: hover actions"
+        #expect(!NameNormalizer.isAcceptableName("Proceed With Recommendation", subject: issue))
+        #expect(!NameNormalizer.isAcceptableName("Fix Showstoppers", subject: issue))
+        #expect(!NameNormalizer.isAcceptableName("Monitor CI Status", subject: issue))
+        #expect(NameNormalizer.isAcceptableName("Add Queue Row Hover Actions", subject: issue))
+        // The person's own subject may use them.
+        #expect(NameNormalizer.isAcceptableName("Add Recommendation Engine", subject: "build a recommendation engine"))
+        #expect(NameNormalizer.isAcceptableName("Fix CI Flake", subject: "fix the CI flake"))
+    }
+
+    @Test func aRetitleOfTheCommandsInstructionsIsRefused() {
+        #expect(!NameNormalizer.isAcceptableRetitle("Proceed With Recommendation", personMessages: [Self.instructed]))
+        #expect(NameNormalizer.isAcceptableRetitle("Add Queue Row Hover Actions", personMessages: [Self.instructed]))
+        // Said in a later message of the person's own: allowed.
+        #expect(NameNormalizer.isAcceptableRetitle("Tune Recommendation Ranking", personMessages: [Self.instructed, "the recommendation ranking is off"]))
+    }
+
     @Test func placeholderWithoutAReferenceIsTheExcerpt() {
         #expect(NameNormalizer.placeholderName(prompt: "Fix the login crash", match: nil) == "Fix the login crash")
         #expect(NameNormalizer.placeholderBranchSlug(prompt: "Fix the login crash", match: nil) == "fix-the-login-crash")

@@ -1475,6 +1475,17 @@ extension AgentSupervisor {
         }
     }
 
+    /// `session`'s name given to each agent's current conversation (`only`: that agent's alone), where its provider's
+    /// resume list reads it (#835, `AgentProvider.titleConversation`).
+    func titleConversations(of session: Session, project: Project, only: AgentID? = nil) async {
+        let config = await configs.config(for: project)
+        for agent in session.agents where only == nil || agent.id == only {
+            guard let conversationID = agent.conversationID, let provider = provider(for: agent) else { continue }
+            let history = await historyContext(for: agent, in: session, project: project, config: config)
+            await provider.titleConversation(conversationID, title: session.name, context: history)
+        }
+    }
+
     /// Writes `destination`'s conversation from `agent`'s (#147): its current conversation first, then its earlier ones
     /// newest first (turns before a `/clear` stay forkable), read in `session`'s workspace and account environment. Only
     /// the current conversation's last turn can be open (`Agent.turn` set, or the runner in a turn). The kept turns' results in `agent`'s

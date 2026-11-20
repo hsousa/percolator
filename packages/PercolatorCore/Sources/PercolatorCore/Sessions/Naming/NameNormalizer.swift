@@ -96,7 +96,7 @@ enum NameNormalizer {
     /// left plus ` (label)`; a reference with nothing else is `Issue #209` (`label` alone when it has no `#`).
     static func placeholderName(prompt: String, match: ReferenceMatch?) -> String {
         guard let match else { return PromptExcerpt.make(prompt) }
-        let rest = withoutLeadingCommand(match.remainder)
+        let rest = placeholderRest(prompt: prompt, match: match)
         if rest.isEmpty { return match.label.hasPrefix("#") ? "Issue \(match.label)" : match.label }
         return "\(PromptExcerpt.make(rest)) (\(match.label))"
     }
@@ -105,7 +105,7 @@ enum NameNormalizer {
     static func placeholderBranchSlug(prompt: String, match: ReferenceMatch?) -> String {
         let text: String
         if let match {
-            let rest = withoutLeadingCommand(match.remainder)
+            let rest = placeholderRest(prompt: prompt, match: match)
             text = "\(match.id) " + (rest.isEmpty ? "issue" : withoutEllipsis(PromptExcerpt.make(rest)))
         } else {
             text = withoutEllipsis(PromptExcerpt.make(prompt))
@@ -143,6 +143,33 @@ enum NameNormalizer {
         let trimmed = arguments.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return true }
         return !trimmed.contains(where: \.isWhitespace) && trimmed.contains(where: \.isNumber)
+    }
+
+    /// What a placeholder shows besides the label: the prompt without its reference and leading command, nothing when
+    /// the rest is the person's instructions to the agent (#835: `/ptr:issue 596. Proceed…` is `Issue #596`).
+    private static func placeholderRest(prompt: String, match: ReferenceMatch) -> String {
+        commandInstructions(prompt: prompt, match: match) != nil ? "" : withoutLeadingCommand(match.remainder)
+    }
+
+    /// For a prompt whose built-in reference is its leading command's argument (`/ptr:issue 596`, `/cmd #596, then …`),
+    /// the words after that argument: the person's instructions to the agent (#835), "" when there are none. They say how
+    /// to work, not what the work is (the issue does). Nil for a reference anywhere else (`fix #2 in the parser`) or a
+    /// configured reference.
+    static func commandInstructions(prompt: String, match: ReferenceMatch?) -> String? {
+        guard let match, match.reference == ResolvedAutoName.builtInReference, prompt.hasPrefix("/") else { return nil }
+        let parts = prompt.split(maxSplits: 2, whereSeparator: \.isWhitespace)
+        guard parts.count >= 2 else { return nil }
+        var argument = parts[1]
+        if argument.hasPrefix("#") { argument = argument.dropFirst() }
+        guard argument.hasPrefix(match.id), argument.dropFirst(match.id.count).allSatisfy({ ".,;:!?".contains($0) }) else { return nil }
+        return parts.count > 2 ? parts[2].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    }
+
+    /// `text` cut to its leading command and argument when the rest is instructions to the agent (`commandInstructions`).
+    static func withoutCommandInstructions(_ text: String) -> String {
+        let match = ReferenceMatcher.match(text, references: ResolvedAutoName.builtInReferences)
+        guard let instructions = commandInstructions(prompt: text, match: match), !instructions.isEmpty else { return text }
+        return text.split(maxSplits: 2, whereSeparator: \.isWhitespace).prefix(2).joined(separator: " ")
     }
 
     /// `text` without a leading slash command (`/ptr:issue rest` is `rest`; the command alone is empty).
@@ -215,14 +242,31 @@ enum NameNormalizer {
         "board", "status", "pr", "prs", "pull", "ci", "commit", "commits", "push", "pushed", "merge", "merged", "rebase",
         "monitor", "monitoring", "subagent", "subagents", "workflow", "progress", "plan", "plans",
     ]
+    /// How the person told the agent to work (#835: "Proceed with your best recommendation"), never what the work is.
+    private static let instructionWords: Set<String> = [
+        "proceed", "proceeding", "recommend", "recommendation", "recommendations", "recommended", "showstopper", "showstoppers",
+    ]
 
-    /// A re-title answer worth applying: no echoed-instruction or workflow word the person never used, not the previous
-    /// title again (without its label, any case: a placeholder kept says nothing new), and no reference id (`finalTitle`
-    /// adds the label; `Issue #217 (#217)` must never happen).
+    /// Whether `title` has an echoed-instruction, workflow or agent-instruction word that none of `said` uses.
+    private static func usesUnsaidWord(_ title: String, said: [String]) -> Bool {
+        let saidWords = Set(said.flatMap(lowercaseWords))
+        return lowercaseWords(title).contains {
+            (echoWords.contains($0) || workflowWords.contains($0) || instructionWords.contains($0)) && !saidWords.contains($0)
+        }
+    }
+
+    /// A create-time answer worth applying (#835): no echoed-instruction, workflow or agent-instruction word that `subject`
+    /// (what the session is about: the prompt, or the looked-up issue without the person's instructions) never uses.
+    static func isAcceptableName(_ title: String, subject: String) -> Bool {
+        !usesUnsaidWord(title, said: [subject])
+    }
+
+    /// A re-title answer worth applying: no echoed-instruction, workflow or agent-instruction word the person never used
+    /// (instructions after a command's issue argument don't count, #835), not the previous title again (without its label,
+    /// any case: a placeholder kept says nothing new), and no reference id (`finalTitle` adds the label; `Issue #217
+    /// (#217)` must never happen).
     static func isAcceptableRetitle(_ title: String, personMessages: [String], previousTitle: String? = nil, label: String? = nil) -> Bool {
-        let words = lowercaseWords(title)
-        let personWords = Set(personMessages.flatMap(lowercaseWords))
-        guard !words.contains(where: { (echoWords.contains($0) || workflowWords.contains($0)) && !personWords.contains($0) }) else { return false }
+        guard !usesUnsaidWord(title, said: personMessages.map(withoutCommandInstructions)) else { return false }
         if let label {
             let id = (label.hasPrefix("#") ? String(label.dropFirst()) : label).lowercased()
             if !id.isEmpty, title.lowercased().contains(id) { return false }

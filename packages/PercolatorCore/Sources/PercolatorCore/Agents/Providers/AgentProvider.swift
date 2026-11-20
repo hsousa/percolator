@@ -175,6 +175,9 @@ protocol AgentProvider: Sendable {
     /// another pool slot). Copies, never moves or overwrites; nothing for a provider whose history isn't kept per
     /// folder (the default). Best effort.
     func relocateConversation(_ conversationID: String, context: HistoryContext) async
+    /// Gives `conversationID` the session's name `title` where the provider's own resume list reads it (#835), when it
+    /// doesn't say it already. Never creates a conversation; nothing for a provider without one (the default). Best effort.
+    func titleConversation(_ conversationID: String, title: String, context: HistoryContext) async
 
     // MARK: Catalog probe
 
@@ -298,4 +301,6 @@ extension AgentProvider {
     }
 
     func relocateConversation(_ conversationID: String, context: HistoryContext) async {}
+
+    func titleConversation(_ conversationID: String, title: String, context: HistoryContext) async {}
 }

@@ -130,6 +130,8 @@ extension SessionManager {
                 if clearsRetitle { session.retitle = nil }
             }
             if disownsBranch { await deleteAbandonedBranch(of: current, project: project) }
+            // The new name in the agents' transcripts too, so the provider's resume list shows it (#835).
+            if name != nil { await agents.titleConversations(of: updated, project: project) }
             return updated
         } catch {
             // The store didn't take it: put the branch back so the stored workspace still names it.

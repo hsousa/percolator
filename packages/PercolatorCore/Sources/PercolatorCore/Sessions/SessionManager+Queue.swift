@@ -149,6 +149,11 @@ extension SessionManager {
         if succeeded, !housekeeping, session.retitle != nil || session.namePending == true {
             await namer?.retitle(session: sessionID, agent: agentID)
         }
+        // A transcript is written only once the agent ran: a name given before (or one the agent's own `/rename` replaced)
+        // reaches it now (#835; nothing when it already says it).
+        if !housekeeping, let project = await store.project(session.projectID) {
+            await agents.titleConversations(of: session, project: project, only: agentID)
+        }
         let queued = await !agents.queue(of: agentID, in: session).isEmpty
         guard queued || sendNowArmed[agentID] != nil else { return }
         await waitForOperation(on: sessionID)

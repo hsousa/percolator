@@ -19,6 +19,7 @@
 - Naming: any namer failure is silent; a limited agent uses only `apple` entries. Text from outside (issue bodies, transcript for re-title) goes to the model fenced as data (`NamingPrompt.fenced`). References match only through `matchReferences`.
 - `namePending`: set at create when auto-naming applies and a namer exists; answer applied only while still set, checked under the session operation guard (manual rename, archive, startup clear drop a late answer). `AutoNameSwitch` (`PERCOLATOR_AUTONAME=0`, DEBUG) disables; `TestDaemon` sets 0 unless `autoName: true`.
 - Re-title (#303) only after a successful `turnSettled`, never on a reply; cleared by request-origin rename and archive.
+- `/cmd <n> <words>` (#835): the words are instructions to the agent, never the subject; the issue is still looked up. Session name -> agents' transcripts (`titleConversations`) on rename and turn settle.
 - Read `docs/internals/session-naming.md` before changing generators, the Claude one-shot flags, references/issue lookup, branch fallback or re-title.
 
 - Follow HEAD (#817, `+Rename`): a branch rename finding HEAD off the stored branch stores HEAD's (`baseRef: nil`, not ours); the owned branch it left is deleted when merged (`mergedTip` + `deleteBranch(verifiedTip:)`), kept when unmerged. Nothing else would ever reference it.

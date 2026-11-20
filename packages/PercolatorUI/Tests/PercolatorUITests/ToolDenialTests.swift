@@ -136,6 +136,47 @@ import Testing
         #expect(with.regions.first { $0.id == "tool-line-t1" }?.text.contains("not run") == true)
     }
 
+    // MARK: Repeated reason (#834)
+
+    static func denied(result content: String?, denial: AgentNotice = denial) -> ToolRow {
+        let result = content.map { ToolResult(toolUseID: "t1", content: $0, isError: true, truncated: false) }
+        return ToolRow(id: "t1", name: "Bash", input: .object(["command": .string("ls")]), result: result, children: [],
+                       denial: denial)
+    }
+
+    @Test func aResultRepeatingTheDenialsDetailIsARepeat() {
+        #expect(Self.denied(result: "Try again").resultRepeatsDenial)
+        #expect(Self.denied(result: "  Try again\n").resultRepeatsDenial)
+        #expect(Self.denied(result: "again").resultRepeatsDenial)
+        let long = AgentNotice(level: .warning, text: "Bash not run: auto mode couldn't evaluate it\nNo verdict.\nRetry later.",
+                               toolUseID: "t1")
+        #expect(Self.denied(result: "No verdict.\nRetry later.", denial: long).resultRepeatsDenial)
+    }
+
+    @Test func aDifferentResultOrAHeadingOnlyDenialIsNoRepeat() {
+        #expect(!Self.denied(result: "Permission denied").resultRepeatsDenial)
+        #expect(!Self.denied(result: "Try again, then more").resultRepeatsDenial)
+        #expect(!Self.denied(result: nil).resultRepeatsDenial)
+        let headingOnly = AgentNotice(level: .warning, text: "Bash not run: permission denied", toolUseID: "t1")
+        #expect(!Self.denied(result: "Bash not run: permission denied", denial: headingOnly).resultRepeatsDenial)
+        let plain = ToolRow(id: "t1", name: "Bash", input: .object([:]),
+                            result: ToolResult(toolUseID: "t1", content: "Try again", isError: true, truncated: false),
+                            children: [])
+        #expect(!plain.resultRepeatsDenial)
+    }
+
+    @Test func theDrawnBodyShowsARepeatedReasonOnce() throws {
+        let repeated = try #require(ToolRowLayoutTests.layout(Self.denied(result: "Try again")))
+        let texts = ToolRowLayoutTests.texts(repeated)
+        #expect(texts.contains(Self.denial.text))
+        #expect(!texts.contains("Try again"))
+        #expect(!repeated.regions.contains { $0.text == "Try again" })
+        let different = try #require(ToolRowLayoutTests.layout(Self.denied(result: "Permission denied")))
+        #expect(ToolRowLayoutTests.texts(different).contains(Self.denial.text))
+        #expect(ToolRowLayoutTests.texts(different).contains("Permission denied"))
+        #expect(repeated.height(["t1": true]) < different.height(["t1": true]))
+    }
+
     @Test func aDeniedCallWithoutAResultShowsTheDenialOverItsInput() throws {
         let denied = ToolRow(id: "t1", name: "Bash", input: .object(["command": .string("ls")]), result: nil, children: [],
                              denial: Self.denial)
@@ -195,6 +236,13 @@ import Testing
         let with = NSHostingView(rootView: ToolBody(tool: denied).frame(width: 500))
         let without = NSHostingView(rootView: ToolBody(tool: plain).frame(width: 500))
         #expect(with.fittingSize.height > without.fittingSize.height + 10, "\(with.fittingSize) vs \(without.fittingSize)")
+    }
+
+    @Test func theSwiftUIToolBodyShowsARepeatedReasonOnce() {
+        let repeated = NSHostingView(rootView: ToolBody(tool: Self.denied(result: "Try again")).frame(width: 500))
+        let different = NSHostingView(rootView: ToolBody(tool: Self.denied(result: "Permission denied")).frame(width: 500))
+        #expect(repeated.fittingSize.height + 10 < different.fittingSize.height,
+                "\(repeated.fittingSize) vs \(different.fittingSize)")
     }
 
     /// A denied subagent's header stops spinning: the failure triangle takes the spinner's place.

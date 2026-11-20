@@ -351,7 +351,8 @@ enum ToolLayout {
     // MARK: Body
 
     /// What a call shows expanded (`ToolBody`): why it wasn't run (#812), then its Edit/Write diff, else its result
-    /// (pictures, output, "Output truncated"), else its raw input; `Spacing.s` apart.
+    /// (pictures, output, "Output truncated"; output only when it doesn't repeat the denial, #834), else its raw input;
+    /// `Spacing.s` apart.
     struct Body {
         let tool: ToolRow
         let context: TranscriptLayoutContext
@@ -397,22 +398,10 @@ enum ToolLayout {
                         : AccessibleRegion(id: nil, rect: rect, text: String(localized: "Screenshot", bundle: .module)))
                     y += slot.rect.height
                 }
-                next()
-                let font = TranscriptFonts.monospaced(size: TranscriptType.size(.callout, bodySize: context.bodySize))
-                let text = TextLayout(TranscriptText.plain(result.content, font: font), x: 0, width: context.width,
-                                      lineSpacing: 0)
-                y = clamp(text, x: 0, top: y, cap: ToolBodyMetrics.maxContentHeight, into: &build)
-                if result.truncated {
+                // A result repeating the denial's detail (#834) shows only above, in the denial.
+                if !tool.resultRepeatsDenial {
                     next()
-                    let caption = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
-                    let string = String(localized: "Output truncated", bundle: .module)
-                    let note = TextLayout(TranscriptText.plain(string, font: caption, role: .secondary), x: 0,
-                                          width: context.width, lineSpacing: 0)
-                    build.add(PieceLayout(texts: [.init(layout: note, origin: .zero, role: .body)], quoteBar: nil,
-                                          height: note.height), at: CGPoint(x: 0, y: y))
-                    build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: y, width: context.width,
-                                                                               height: note.height), text: string))
-                    y += note.height
+                    y = output(result, top: y, into: &build)
                 }
             } else if tool.input != .null {
                 next()
@@ -429,6 +418,24 @@ enum ToolLayout {
             }
             // An empty body (no diff, result or input): the header toggles nothing but its chevron.
             build.y = first ? top - Double(Spacing.s) : y
+        }
+
+        /// The result's text (clamped) and its "Output truncated" note from `top`; returns the bottom.
+        private func output(_ result: ToolResult, top: Double, into build: inout Build) -> Double {
+            let font = TranscriptFonts.monospaced(size: TranscriptType.size(.callout, bodySize: context.bodySize))
+            let text = TextLayout(TranscriptText.plain(result.content, font: font), x: 0, width: context.width, lineSpacing: 0)
+            var y = clamp(text, x: 0, top: top, cap: ToolBodyMetrics.maxContentHeight, into: &build)
+            guard result.truncated else { return y }
+            y += Double(Spacing.s)
+            let caption = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
+            let string = String(localized: "Output truncated", bundle: .module)
+            let note = TextLayout(TranscriptText.plain(string, font: caption, role: .secondary), x: 0, width: context.width,
+                                  lineSpacing: 0)
+            build.add(PieceLayout(texts: [.init(layout: note, origin: .zero, role: .body)], quoteBar: nil, height: note.height),
+                      at: CGPoint(x: 0, y: y))
+            build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: y, width: context.width, height: note.height),
+                                                  text: string))
+            return y + note.height
         }
 
         private func clamp(_ text: TextLayout, x: Double, top: Double, cap: Double, into build: inout Build) -> Double {

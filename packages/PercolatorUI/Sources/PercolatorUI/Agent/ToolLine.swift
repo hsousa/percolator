@@ -102,12 +102,14 @@ struct ToolBody: View {
             ForEach(pictures.indices, id: \.self) { index in
                 picture(pictures[index].image, data: pictures[index].data, index: index)
             }
-            ScrollView(.vertical) {
-                Text(verbatim: result.content).font(.callout.monospaced()).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if !tool.resultRepeatsDenial {
+                ScrollView(.vertical) {
+                    Text(verbatim: result.content).font(.callout.monospaced()).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: ToolBodyMetrics.maxContentHeight)
+                if result.truncated { Text("Output truncated", bundle: .module).font(.caption).foregroundStyle(.secondary) }
             }
-            .frame(maxHeight: ToolBodyMetrics.maxContentHeight)
-            if result.truncated { Text("Output truncated", bundle: .module).font(.caption).foregroundStyle(.secondary) }
         } else if tool.input != .null {
             // Unknown tools: raw JSON.
             RawJSONTile(value: tool.input)

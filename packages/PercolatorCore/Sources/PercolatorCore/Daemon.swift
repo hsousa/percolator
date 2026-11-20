@@ -642,7 +642,8 @@ public final class Daemon: Sendable {
         return HostSettingsService(
             configFile: paths.configFile, loader: loader, setPoolBudget: { try await slots.setBudget(pool: $0, budget: $1) },
             knownPools: { await slots.poolNames() }, probes: probes, providers: { await store.providers },
-            watching: FSEventsWatching(), publish: { await store.setHostSettings($0) }
+            // No young-stream rescans (#659): each would relaunch the CLI to re-probe, and the next resolve re-reads anyway.
+            watching: FSEventsWatching(youthRescans: nil), publish: { await store.setHostSettings($0) }
         )
     }
 

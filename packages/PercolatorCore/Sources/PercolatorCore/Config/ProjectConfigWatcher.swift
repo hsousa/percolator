@@ -50,7 +50,8 @@ actor ProjectConfigWatcher {
             return
         }
         watches[id] = (handle, debouncer)
-        // The stream starts off this actor (#563): a refresh after this returns misses no edit.
+        // The stream starts off this actor (#563): a refresh after this returns sees what came before; an edit fseventsd
+        // drops from the young stream is caught by its rescans (#659).
         await handle.started()
     }
 

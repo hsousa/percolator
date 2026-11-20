@@ -1,15 +1,16 @@
 import CoreServices
 import Foundation
 import os
+import Synchronization
 
 /// Stops a running watch. Safe to call more than once.
 protocol FileWatchHandle: Sendable {
     func stop()
     /// False when the watch never started (FSEvents refused the folder): the caller polls instead.
     var isWatching: Bool { get }
-    /// Returns once the watch reports changes (the stream's start, which `watch` doesn't wait for, has run). Callers await
-    /// it before reading the state it guards, so no change falls between the read and the stream; it never blocks a
-    /// thread.
+    /// Returns once the stream's start (which `watch` doesn't wait for) has run. Callers await it before reading the state
+    /// it guards; a change fseventsd still drops from the young stream is caught by its rescans (`StreamYouth`, #659). It
+    /// never blocks a thread.
     func started() async
 }
 
@@ -49,17 +50,23 @@ extension FileWatching {
 
 struct FSEventsWatching: FileWatching {
     var latency: TimeInterval
+    /// A young stream's rescans (`FSEventsWatcher.youthRescans`); nil turns them off, first-callback rescan included, for
+    /// a watch whose `onChange` is costly and whose reader re-reads on its own anyway (CLI settings files, #659).
+    var youthRescans: [Duration]?
 
-    init(latency: TimeInterval = 0.1) {
+    init(latency: TimeInterval = 0.1, youthRescans: [Duration]? = FSEventsWatcher.youthRescans) {
         self.latency = latency
+        self.youthRescans = youthRescans
     }
 
     func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle {
-        FSEventsWatcher(root: root, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs, latency: latency, onChange: onChange)
+        FSEventsWatcher(
+            root: root, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs, latency: latency, youthRescans: youthRescans, onChange: onChange
+        )
     }
 
     func watch(_ root: URL, isRelevant: @escaping @Sendable (String) -> Bool, onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
-        FSEventsWatcher(root: root, latency: latency, isRelevant: isRelevant, onChange: { _ in onChange() })
+        FSEventsWatcher(root: root, latency: latency, isRelevant: isRelevant, youthRescans: youthRescans, onChange: { _ in onChange() })
     }
 }
 
@@ -80,6 +87,68 @@ final class FileWatchGate: @unchecked Sendable {
     }
 }
 
+/// A young stream's rescans (#659): `begin` (once its start has run) schedules `fire` at each of `rescans` (offsets from
+/// then) until the first callback (`observe`) or `stop`. A rescan racing that callback may still fire once: harmless.
+final class StreamYouth: Sendable {
+    private struct State {
+        var seen = false
+        var stopped = false
+        var timer: Task<Void, Never>?
+        /// Dropped at `stop`: it holds the watcher's `onChange`, which must not outlive the stream (#617).
+        var fire: (@Sendable () -> Void)?
+    }
+
+    private let state: Mutex<State>
+    private let clock: any Clock<Duration>
+    private let rescans: [Duration]
+
+    init(clock: any Clock<Duration>, rescans: [Duration], fire: @escaping @Sendable () -> Void) {
+        self.clock = clock
+        self.rescans = rescans
+        state = Mutex(State(fire: fire))
+    }
+
+    /// Starts the schedule, once, unless the stream already called back or was stopped.
+    func begin() {
+        let clock = clock, rescans = rescans
+        state.withLock { state in
+            guard !state.seen, !state.stopped, state.timer == nil else { return }
+            // Created under the lock so `observe`/`stop` can't miss it (creating a task doesn't block).
+            state.timer = Task { [weak self] in
+                var elapsed = Duration.zero
+                for offset in rescans {
+                    do { try await clock.sleep(for: offset - elapsed) } catch { return }
+                    elapsed = offset
+                    guard let fire = self?.state.withLock({ $0.fire }) else { return }
+                    fire()
+                }
+            }
+        }
+    }
+
+    /// True for the stream's first callback only; it ends the schedule.
+    func observe() -> Bool {
+        let (first, timer) = state.withLock { state -> (Bool, Task<Void, Never>?) in
+            guard !state.seen else { return (false, nil) }
+            state.seen = true
+            defer { state.timer = nil }
+            return (true, state.timer)
+        }
+        timer?.cancel()
+        return first
+    }
+
+    func stop() {
+        let timer = state.withLock { state -> Task<Void, Never>? in
+            state.stopped = true
+            state.fire = nil
+            defer { state.timer = nil }
+            return state.timer
+        }
+        timer?.cancel()
+    }
+}
+
 /// An FSEvents stream over a folder, delivering on its own serial queue.
 final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
     private final class Box {
@@ -88,11 +157,13 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
         let sharedGitDirs: [String]
         let isRelevant: (@Sendable (String) -> Bool)?
         let gate: FileWatchGate
+        let youth: StreamYouth?
         init(
             gitDirs: [String], sharedGitDirs: [String], isRelevant: (@Sendable (String) -> Bool)?, gate: FileWatchGate,
-            _ onChange: @escaping @Sendable (FileEvents) -> Void
+            youth: StreamYouth?, _ onChange: @escaping @Sendable (FileEvents) -> Void
         ) {
             self.gate = gate
+            self.youth = youth
             self.gitDirs = gitDirs
             self.sharedGitDirs = sharedGitDirs
             self.isRelevant = isRelevant
@@ -103,18 +174,32 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
     private let lock = NSLock()
     private var stream: FSEventStreamRef?
     private let queue = DispatchQueue(label: "percolator.file-watcher")
-    private let gate = FileWatchGate()
+    private let gate: FileWatchGate
+    private let youth: StreamYouth?
+
+    /// When a young stream (no callback yet) rescans, counted from the end of its start (#659): under load fseventsd
+    /// reported a fresh stream's first change up to 25.7 s late and dropped the ones made meanwhile, with no drop flag.
+    static let youthRescans: [Duration] = [.seconds(3), .seconds(10), .seconds(30)]
 
     /// `isRelevant`, when given, replaces the default filter (`isRelevant(_:gitDirs:sharedGitDirs:)`). `start` is a test
-    /// seam standing in for `FSEventStreamStart`.
+    /// seam standing in for `FSEventStreamStart`; `clock` times the young stream's `youthRescans` (nil: none, and the first
+    /// callback isn't a rescan either).
     init(
         root: URL, gitDirs: [URL] = [], sharedGitDirs: [URL] = [], latency: TimeInterval,
-        isRelevant: (@Sendable (String) -> Bool)? = nil, start: @escaping @Sendable (FSEventStreamRef) -> Bool = { FSEventStreamStart($0) },
+        isRelevant: (@Sendable (String) -> Bool)? = nil, clock: any Clock<Duration> = ContinuousClock(),
+        youthRescans: [Duration]? = FSEventsWatcher.youthRescans,
+        start: @escaping @Sendable (FSEventStreamRef) -> Bool = { FSEventStreamStart($0) },
         onChange: @escaping @Sendable (FileEvents) -> Void
     ) {
         let gitPaths = gitDirs.map { $0.canonicalized.path }
         let sharedPaths = sharedGitDirs.map { $0.canonicalized.path }
-        let box = Box(gitDirs: gitPaths, sharedGitDirs: sharedPaths, isRelevant: isRelevant, gate: gate, onChange)
+        let gate = FileWatchGate()
+        self.gate = gate
+        let youth = youthRescans.map { rescans in
+            StreamYouth(clock: clock, rescans: rescans) { gate.deliver { onChange(FileEvents(paths: [], rescan: true)) } }
+        }
+        self.youth = youth
+        let box = Box(gitDirs: gitPaths, sharedGitDirs: sharedPaths, isRelevant: isRelevant, gate: gate, youth: youth, onChange)
         var context = FSEventStreamContext(
             version: 0, info: Unmanaged.passRetained(box).toOpaque(), retain: nil,
             release: { info in
@@ -130,7 +215,7 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
                 Array(changed.prefix(count)), flags: Array(UnsafeBufferPointer(start: flags, count: count)),
                 gitDirs: box.gitDirs, sharedGitDirs: box.sharedGitDirs, isRelevant: box.isRelevant
             )
-            if let events { box.gate.deliver { box.onChange(events) } }
+            if let events = FSEventsWatcher.batch(events, first: box.youth?.observe() ?? false) { box.gate.deliver { box.onChange(events) } }
         }
         let flags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer
@@ -141,6 +226,7 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
             nil, callback, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, flags
         ) else {
             Unmanaged.passUnretained(box).release() // balances passRetained: no stream owns the context
+            youth?.stop() // nothing to rescan (the caller polls) and `onChange` let go, as the box's
             // A caller with its own filter (config watches) logs the refusal itself.
             if isRelevant == nil {
                 Logger(subsystem: "dev.percolator.daemon", category: "diff").error("Couldn't watch \(root.path, privacy: .public)")
@@ -153,7 +239,10 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
         // reports changes from its registration on (`SinceNow`): callers `await started()` before reading what it
         // guards. `stop()`'s teardown is queued after this on the same queue.
         nonisolated(unsafe) let starting = created
-        queue.async { _ = start(starting) }
+        queue.async {
+            _ = start(starting)
+            youth?.begin()
+        }
         stream = created
     }
 
@@ -206,6 +295,7 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
             return stream
         }
         guard let stopping else { return }
+        youth?.stop()
         // No `onChange` once this returns: the gate waits only for a delivery already running, never for `queue`, where a
         // start may be stuck in fseventsd (#617). Callers are actors, `defer`s and `deinit`s on the cooperative pool.
         gate.close()
@@ -249,6 +339,15 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
             if flag & droppedFlags != 0 || (relevant && flag & mustScanFlag != 0) { result.rescan = true }
         }
         return result.paths.isEmpty && !result.rescan ? nil : result
+    }
+
+    /// A callback's batch, `first` when it is the stream's first callback: that one is a rescan whatever it holds (it
+    /// proves the stream live; the changes made before it may have been dropped, #659).
+    static func batch(_ events: FileEvents?, first: Bool) -> FileEvents? {
+        guard first else { return events }
+        var batch = events ?? FileEvents(paths: [])
+        batch.rescan = true
+        return batch
     }
 
     static func isRelevant(_ path: String, gitDirs: [String] = [], sharedGitDirs: [String] = []) -> Bool {

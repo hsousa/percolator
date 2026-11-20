@@ -85,9 +85,10 @@ import PercolatorClient
             }
         }
         defer { writer.cancel() }
+        // A young stream's first batches are rescans (`overflow`, #659): wait for one naming the folder.
         var change: FilesChanged?
         while change == nil, let next = try await envelopes.next() {
-            if case .filesChanged(let pushed) = next { change = pushed }
+            if case .filesChanged(let pushed) = next, pushed.overflow != true { change = pushed }
         }
         #expect(change?.sessionID == session.id)
         #expect(change?.dirs.contains("") == true)

@@ -8,9 +8,10 @@ public struct SidebarModel: Equatable, Sendable {
     public enum Badge: Equatable, Sendable { case none, running, waiting, limited, stopped, missing, unread }
     public enum Kind: Equatable, Sendable { case root, worktree }
 
-    /// The state glyph a row shows: the badge refined by session status (creating) and the kind of pending request.
+    /// The state glyph a row shows: the badge refined by session status (creating), the kind of pending request and, for
+    /// an idle session with nothing to read, its running tasks (`background`, #747).
     public enum GlyphState: Equatable, Sendable, CaseIterable {
-        case idle, working, waitingApproval, waitingQuestion, unread, limited, stopped, missing, creating
+        case idle, working, waitingApproval, waitingQuestion, unread, limited, stopped, missing, creating, background
     }
 
     public struct Row: Identifiable, Equatable, Sendable {
@@ -216,7 +217,9 @@ public struct SidebarModel: Equatable, Sendable {
         }
     }
 
-    static func glyph(status: SessionStatus, badge: Badge, pending: PendingRequestSummary?) -> GlyphState {
+    /// `runningTasks` only shows on an idle row without news: the turn that started them is over and its `unread` is held
+    /// (#747), so the work going on is what the row says.
+    static func glyph(status: SessionStatus, badge: Badge, pending: PendingRequestSummary?, runningTasks: Int = 0) -> GlyphState {
         if status == .creating { return .creating }
         switch badge {
         case .waiting: return pending?.kind == .approval ? .waitingApproval : .waitingQuestion
@@ -225,7 +228,7 @@ public struct SidebarModel: Equatable, Sendable {
         case .stopped: return .stopped
         case .missing: return .missing
         case .unread: return .unread
-        case .none: return .idle
+        case .none: return status == .idle && runningTasks > 0 ? .background : .idle
         }
     }
 
@@ -366,7 +369,7 @@ extension SidebarModel.Row {
         pendingAgentID = first?.agent
         git = session.git
         turnStartedAt = session.agents.compactMap(\.turnStartedAt).min()
-        glyph = SidebarModel.glyph(status: session.status, badge: badge, pending: pending)
+        glyph = SidebarModel.glyph(status: session.status, badge: badge, pending: pending, runningTasks: runningTasks)
         switch session.workspace {
         case .root: kind = .root
         case .worktree: kind = .worktree

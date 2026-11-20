@@ -99,6 +99,36 @@ import PercolatorProtocol
         await f.runner.stop()
     }
 
+    /// #747: a sub-agent the Agent tool runs in the background is a background task (as a background command or a Monitor is),
+    /// so the turn that starts it ends with it running. Its end wakes the agent twice: the hand-back (origin "peer") is the
+    /// news, the task notification after it is quiet.
+    @Test(.timeLimit(.minutes(1)))
+    func aRecordedBackgroundSubagentOutlivesItsTurnAndItsHandBackIsTheNews() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        var recorded = try ClaudeFixtures.lines("background-subagent").map { String(decoding: $0, as: UTF8.self) }
+        let firstResult = try #require(recorded.firstIndex { $0.contains(#""type":"result""#) })
+        recorded.insert("#waitfile go", at: firstResult + 1)
+        try f.fake.enqueue(["#await"] + recorded)
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start()
+        var turns: [AgentRunnerUpdate] = []
+        while turns.last != .turnEnded(succeeded: true), let update = await updates.next() {
+            if Self.isTurnState(update) { turns.append(update) }
+        }
+        #expect(f.book.runningBackgroundKeys.count == 1)
+        #expect(f.book.tasks.map(\.kind) == [.subagent])
+        try f.fake.touch("go")
+        while turns.count < 6, let update = await updates.next() {
+            if Self.isTurnState(update) { turns.append(update) }
+        }
+        #expect(turns == [
+            .turnStarted, .turnEnded(succeeded: true), .turnStarted, .turnEnded(succeeded: true), .quietTurnStarted, .quietTurnEnded,
+        ])
+        #expect(f.book.runningBackgroundKeys.isEmpty)
+        await f.runner.stop()
+    }
+
     /// #757: a resumed process reports a background command the last one left running as a task notification and runs it
     /// as a turn of its own (`init`, a `result` with task-notification origin) before the prompt it was sent. That result
     /// isn't the prompt's: the turn goes on until the prompt's own (here `/compact`'s, after its boundary).

@@ -47,6 +47,10 @@ struct StatusGlyphStyle: Equatable, Sendable {
             (shape, tone, label) = (
                 .symbol("exclamationmark.triangle.fill"), .gray, LocalizedStringResource("Workspace missing", bundle: #bundle)
             )
+        case .background:
+            (shape, tone, label) = (
+                .symbol(RunningTasksPresentation.symbol), .gray, LocalizedStringResource("Background work running", bundle: #bundle)
+            )
         }
     }
 
@@ -67,7 +71,8 @@ struct StatusGlyphStyle: Equatable, Sendable {
 }
 
 /// A row's state (a session's in its leading gutter, a project header's at its trailing edge, #589): spinner (working
-/// green, creating gray), waiting `!`/`?`, unread dot, limit, stopped square, missing warning; when idle, the session's
+/// green, creating gray), waiting `!`/`?`, unread dot, limit, stopped square, missing warning, background work (gray
+/// tasks icon); when idle, the session's
 /// root/worktree icon (`kind`), else nothing. Fixed size, so it never truncates; `reservesSpace` keeps its square even
 /// when it draws nothing (the gutter, so the text never shifts). Decorative: the row's label says the state; the tooltip
 /// is the row's (the session row puts it on the glyph too, outside its leaf).

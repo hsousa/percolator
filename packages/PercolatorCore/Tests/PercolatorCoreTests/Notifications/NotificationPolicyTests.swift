@@ -110,18 +110,21 @@ import PercolatorProtocol
         #expect(notify([Self.session(status: .idle, unread: true)], [Self.session(status: .idle, unread: false)]).isEmpty)
     }
 
-    /// A turn that ends with a background task still running (a build the agent waits on) is not the end of the work: the
-    /// turn that task's end wakes posts `finished`.
-    @Test func aTurnThatEndsWithATaskStillRunningPostsNoFinished() {
-        var waiting = Self.session(status: .idle, unread: true, limits: [nil, nil])
-        waiting.agents[1].runningTasks = 1
-        #expect(notify([Self.session(status: .running, limits: [nil, nil])], [waiting]).isEmpty)
-        // The task ends (count gone, nothing else changed): still nothing, the woken turn is about to start.
-        #expect(notify([waiting], [Self.session(status: .idle, unread: true, limits: [nil, nil])]).isEmpty)
-        // The woken turn: started (unread cleared), then ended with nothing left running.
-        let woken = Self.session(status: .running, limits: [nil, nil])
-        #expect(notify([waiting], [woken]).isEmpty)
-        #expect(notify([woken], [Self.session(status: .idle, unread: true, limits: [nil, nil])]).map(\.kind) == [.finished])
+    /// The daemon holds `unread` back while a turn's background task runs (#747); when it does set it with a task still
+    /// running (the hold's time limit passed), that is news.
+    @Test func unreadSetWhileATaskStillRunsPostsFinished() {
+        var held = Self.session(status: .idle, limits: [nil, nil])
+        held.agents[1].runningTasks = 1
+        #expect(notify([Self.session(status: .running, limits: [nil, nil])], [held]).isEmpty)
+        var released = held
+        released.unread = true
+        #expect(notify([held], [released]).map(\.kind) == [.finished])
+    }
+
+    /// A held unread let go as the process crashes: the stop is the news.
+    @Test func unreadSetWithAStopPostsStopped() {
+        let exit = AgentExit(reason: .crashed, message: "Claude exited with status 2", at: Date(timeIntervalSince1970: 0))
+        #expect(notify([Self.session(status: .idle)], [Self.session(status: .stopped, unread: true, exit: exit)]).map(\.kind) == [.stopped])
     }
 
     @Test func aStopWithATaskStillRunningStillNotifies() {

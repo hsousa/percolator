@@ -35,6 +35,8 @@ import Testing
         #expect(style(.limited).tone == .purple)
         #expect(style(.stopped).tone == .red)
         #expect(style(.missing).tone == .gray)
+        // #747: idle with background work running = the tasks icon, gray.
+        #expect(style(.background).shape == .symbol(RunningTasksPresentation.symbol) && style(.background).tone == .gray)
     }
 
     /// An idle session shows where it runs in the gutter; any other state replaces it, and no kind draws nothing.

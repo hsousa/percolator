@@ -13,6 +13,7 @@ import Testing
     @Test(arguments: [
         (SidebarModel.GlyphState.waitingApproval, true), (.waitingQuestion, true), (.unread, true),
         (.idle, false), (.working, false), (.limited, false), (.stopped, false), (.missing, false), (.creating, false),
+        (.background, false),
     ])
     func onlyWaitingAndUnreadNeedAttention(glyph: SidebarModel.GlyphState, expected: Bool) {
         #expect(SidebarRowStyle.needsAttention(glyph) == expected)
@@ -41,7 +42,7 @@ import Testing
 
     @Test func anUnreadRowsTitleIsBold() {
         #expect(SidebarRowStyle(content: SidebarRowContent(name: "a", glyph: .unread)).titleWeight == .bold)
-        for glyph in [SidebarModel.GlyphState.idle, .working, .waitingApproval, .stopped] {
+        for glyph in [SidebarModel.GlyphState.idle, .working, .waitingApproval, .stopped, .background] {
             #expect(SidebarRowStyle(content: SidebarRowContent(name: "a", glyph: glyph)).titleWeight == .regular, "\(glyph)")
         }
     }
@@ -170,5 +171,12 @@ import Testing
         #expect(SidebarRowStyle.trailingItems(busy, header: true, newSession: true, showsDetails: false) == [.newSession], "minimal header")
         // A header without a new-session action (iOS) reserves no room for `+`.
         #expect(SidebarRowStyle.trailingItems(busy, header: true, newSession: false, showsDetails: true) == [.slot, .tasks, .glyph])
+    }
+
+    /// #747: the background-work glyph is the tasks icon already, so the row doesn't draw it twice.
+    @Test func theBackgroundGlyphReplacesTheTasksIcon() throws {
+        let background = SidebarRowContent(name: "a", glyph: .background, runningTasks: 1, slot: try Self.runningSlot())
+        #expect(SidebarRowStyle.trailingItems(background, header: false, showsDetails: true) == [.slot])
+        #expect(SidebarRowStyle.trailingItems(background, header: true, newSession: true, showsDetails: true) == [.newSession, .slot, .glyph])
     }
 }

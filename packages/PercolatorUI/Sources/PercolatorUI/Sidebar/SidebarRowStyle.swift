@@ -15,7 +15,7 @@ public struct SidebarRowStyle: Equatable {
     public static func needsAttention(_ glyph: SidebarModel.GlyphState) -> Bool {
         switch glyph {
         case .waitingApproval, .waitingQuestion, .unread: true
-        case .idle, .working, .limited, .stopped, .missing, .creating: false
+        case .idle, .working, .limited, .stopped, .missing, .creating, .background: false
         }
     }
 
@@ -34,7 +34,8 @@ public struct SidebarRowStyle: Equatable {
         var items: [TrailingItem] = header && newSession ? [.newSession] : []
         guard showsDetails else { return items }
         if content.slot != nil { items.append(.slot) }
-        if content.runningTasks > 0 { items.append(.tasks) }
+        // The background glyph is the tasks icon (#747): never twice.
+        if content.runningTasks > 0, content.glyph != .background { items.append(.tasks) }
         if header { items.append(.glyph) }
         return items
     }

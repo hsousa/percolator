@@ -21,8 +21,11 @@ import PercolatorProtocol
         var unread = false
         var limited = false
         var kind: PendingRequestSummary.Kind?
+        var tasks = 0
         var expected: SidebarModel.GlyphState
-        var testDescription: String { "\(status) unread=\(unread) limited=\(limited) kind=\(String(describing: kind)) -> \(expected)" }
+        var testDescription: String {
+            "\(status) unread=\(unread) limited=\(limited) kind=\(String(describing: kind)) tasks=\(tasks) -> \(expected)"
+        }
     }
 
     static let cases: [Case] = [
@@ -37,6 +40,13 @@ import PercolatorProtocol
         Case(status: .waiting, expected: .waitingQuestion),
         Case(status: .stopped, expected: .stopped),
         Case(status: .missing, expected: .missing),
+        // #747: idle with background work running, ranked below unread, waiting and limit.
+        Case(status: .idle, tasks: 1, expected: .background),
+        Case(status: .idle, unread: true, tasks: 2, expected: .unread),
+        Case(status: .idle, limited: true, tasks: 1, expected: .limited),
+        Case(status: .running, tasks: 1, expected: .working),
+        Case(status: .waiting, kind: .approval, tasks: 1, expected: .waitingApproval),
+        Case(status: .stopped, tasks: 1, expected: .stopped),
     ]
 
     @Test(arguments: cases)
@@ -45,6 +55,7 @@ import PercolatorProtocol
         session.unread = c.unread
         if c.limited { session.agents[0].limit = AgentLimit(kind: .session, resetsAt: Self.now.addingTimeInterval(60)) }
         if let kind = c.kind { session.agents[0].pendingRequest = Self.pending(kind) }
+        if c.tasks > 0 { session.agents[0].runningTasks = c.tasks }
         #expect(Self.row(session).glyph == c.expected)
     }
 

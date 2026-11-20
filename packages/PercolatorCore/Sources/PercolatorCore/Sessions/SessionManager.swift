@@ -461,6 +461,8 @@ public actor SessionManager {
             throw ProtocolError(code: .notFound, message: "No such session \(target.sessionID)")
         }
         if current.status == .archived { return current }
+        // A turn's unread still held for its background work (#747) is seen too.
+        await agents.dropHeldUnread(session: target.sessionID)
         do {
             // Checked again inside the store: an archive may have committed since the read above.
             return try await store.updateSession(target.sessionID) { if $0.status != .archived { $0.unread = false } }

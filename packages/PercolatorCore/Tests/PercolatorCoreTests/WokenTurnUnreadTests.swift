@@ -68,11 +68,12 @@ import PercolatorProtocol
         await f.agents.stop([agent])
     }
 
-    /// An earlier finish nobody looked at yet stays unread through a progress turn (it's still news), and a prompt sent
-    /// once the progress turn is over runs as usual.
+    /// The person's turn that started the task holds its unread (#747); a progress turn keeps holding it (the limit still
+    /// lets it go), and a prompt sent once the progress turn is over runs as usual.
     @Test(.timeLimit(.minutes(1)))
-    func progressKeepsAnUnseenFinishUnread() async throws {
-        let f = try await ManagerFixture.make()
+    func progressKeepsTheHeldUnread() async throws {
+        let clock = ManualClock()
+        let f = try await ManagerFixture.make(agentClock: clock)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
@@ -80,18 +81,25 @@ import PercolatorProtocol
         var events = f.hub.subscribe().makeAsyncIterator()
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "watch it"))
         _ = await events.statuses(of: session.id, from: .idle, until: .idle)
-        #expect(try #require(await f.store.session(session.id)).unread)
+        await clock.waitForSleepers(1)
+        #expect(try #require(await f.store.session(session.id)).unread == false)
 
         var after = f.hub.subscribe().makeAsyncIterator()
         try f.fake.touch("go")
         #expect(await Self.replied("tick", agent: agent, in: f))
-        #expect(await TerminalProbe.eventually { await !f.agents.isInTurn(agent) })
-        #expect(try #require(await f.store.session(session.id)).unread)
+        #expect(await waitFor { await !f.agents.isInTurn(agent) })
+        #expect(await f.agents.heldUnreadCount == 1)
+        let held = try #require(await f.store.session(session.id))
+        clock.advance(by: AgentSupervisor.heldUnreadLimit)
+        let released = await Self.upserts(of: session.id, from: &after) { $0.unread }
+        // The progress turn showed nothing; the limit let the held unread go: one `finished`.
+        #expect(released.allSatisfy { $0.status == .idle })
+        #expect(Self.notifications(from: held, through: released) == [.finished])
 
+        var next = f.hub.subscribe().makeAsyncIterator()
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "next"))
-        let upserts = await Self.upserts(of: session.id, from: &after) { $0.status == .idle && $0.unread }
-        // The first change since the progress turn is the person's turn starting.
-        #expect(upserts.first?.status == .running)
+        // Its end holds again: the task still runs.
+        #expect(await next.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
         #expect(await Self.replied("next", agent: agent, in: f))
         await f.agents.stop([agent])
     }

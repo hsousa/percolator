@@ -14,7 +14,7 @@ actor AgentSupervisor {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
 
     nonisolated let hub: ConversationHub
-    private let store: StateStore
+    let store: StateStore
     private let accounts: AccountStore
     private let configs: ProjectConfigs
     private let environment: EnvironmentProvider
@@ -33,7 +33,7 @@ actor AgentSupervisor {
     private var providerRefreshApplied = 0
     let now: @Sendable () -> Date
     /// What usage limit timers sleep on (`now` says when a limit resets, this how long that is).
-    private let clock: any Clock<Duration>
+    let clock: any Clock<Duration>
     private let registry: ProcessGroupRegistry
     /// The agent CLIs this host can run, by id (`provider(for:)` picks an agent's).
     private let providers: AgentProviders
@@ -44,7 +44,7 @@ actor AgentSupervisor {
     private let accountsProvider: any AgentProvider
     /// Where per-project turn logs live; nil records no turn results.
     private let paths: PercolatorPaths?
-    private var books: [AgentID: TaskBook] = [:]
+    private(set) var books: [AgentID: TaskBook] = [:]
     /// Per agent: the absolute paths its conversation touched (ADR 0004, `touchedPaths(in:)`); dropped with the conversation.
     private var touchedIndexes: [AgentID: TouchedPathIndex] = [:]
     /// What `~/` in a touched path expands to: the daemon user's home.
@@ -79,7 +79,9 @@ actor AgentSupervisor {
     /// The latest `startMirroring` call per agent; `stopMirroring`, `forget` or a newer call clears or replaces it, so a
     /// call that suspended meanwhile installs nothing.
     private var mirrorRequests: [AgentID: UUID] = [:]
-    private var shuttingDown = false
+    private(set) var shuttingDown = false
+    /// Per agent: the `unread` its last turn held back while background work runs (#747, `+HeldUnread`).
+    var heldUnreads: [AgentID: HeldUnread] = [:]
     /// Per agent: the timer that clears its stored usage limit once the limit resets, with the token that identifies it.
     private var limitTimers: [AgentID: (token: UUID, task: Task<Void, Never>)] = [:]
     /// Test seam: runs before a runner's update is recorded (a runner's `startTurn` waits for `.turnStarted` to be).
@@ -495,6 +497,7 @@ actor AgentSupervisor {
     /// next start's reconcile marks them interrupted, exactly as after a crash.
     func shutdown() async {
         shuttingDown = true
+        await releaseAllHeldUnreads()
         environmentCapture?.cancel()
         environmentCapture = nil
         providerRechecks?.cancel()
@@ -613,6 +616,7 @@ actor AgentSupervisor {
     func forget(_ agentIDs: [AgentID]) async {
         for id in agentIDs {
             limitTimers.removeValue(forKey: id)?.task.cancel()
+            dropHeldUnread(agent: id)
             await idleCompactor.cancel(id)
             cacheTTLs[id] = nil
             mirrorRequests[id] = nil
@@ -729,6 +733,9 @@ actor AgentSupervisor {
         let timestamp = now()
         // A quiet turn (#484) sets no `Agent.turn` but is one: what it waits on belongs to it.
         let holdsTurn = agentsInTurn.contains(agentID)
+        // #747: a turn that leaves background work running isn't news yet (`+HeldUnread`).
+        let holdsUnread: Bool
+        if case .turnEnded = update { holdsUnread = hasRunningBackgroundTasks(agentID) } else { holdsUnread = false }
         do {
             let stored = try await store.updateSession(sessionID) { session in
                 guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
@@ -756,7 +763,7 @@ actor AgentSupervisor {
                     // A task's progress turn (#484): only what it showed (a wait on the person) goes; unread stays as it was.
                     guard update != .quietTurnEnded else { return }
                     session.lastActivityAt = timestamp
-                    session.unread = true
+                    if !holdsUnread { session.unread = true }
                 case .sessionIdentified(let id):
                     let current = session.agents[index].conversationID
                     guard current != id else { return }
@@ -787,6 +794,15 @@ actor AgentSupervisor {
             }
             // A new turn means the limit is gone (Claude would report it again), and so is its timer.
             if update == .turnStarted { limitTimers.removeValue(forKey: agentID)?.task.cancel() }
+            if case .turnEnded = update {
+                if holdsUnread, stored.status != .archived {
+                    holdUnread(agent: agentID, session: sessionID, for: Self.heldUnreadLimit)
+                } else {
+                    dropHeldUnread(agent: agentID)
+                }
+            } else {
+                await adjustHeldUnread(after: update, agent: agentID)
+            }
             await armIdleCompaction(after: update, agent: agentID, at: timestamp, stored: stored)
         } catch {
             Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")

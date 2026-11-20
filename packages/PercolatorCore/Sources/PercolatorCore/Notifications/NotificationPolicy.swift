@@ -31,10 +31,10 @@ enum NotificationPolicy {
         if session.status == .waiting, before.status != .waiting || newApproval { return .waiting }
         // Before `finished`: a turn that ends on a limit also sets `unread`, and the limit is the news.
         if session.activeLimit(at: now) != nil, before.activeLimit(at: now) == nil { return .limitReached }
-        // Not while a task still runs (a background build the agent waits on): its end wakes a turn, and that one's end is the news.
-        let tasksRunning = session.agents.contains { $0.runningTasks != nil }
-        if session.unread, !before.unread, session.activeLimit(at: now) == nil, !tasksRunning { return .finished }
+        // Before `finished`: a held unread (#747) let go as the process crashed comes with the stop, which is the news.
         if session.status == .stopped, before.status != .stopped { return .stopped }
+        // The daemon holds `unread` back while a turn's background work runs (#747): once set, it is news.
+        if session.unread, !before.unread, session.activeLimit(at: now) == nil { return .finished }
         if clearedLimit(from: before, to: session, activeAt: previousAt) != nil { return .limitReset }
         return nil
     }

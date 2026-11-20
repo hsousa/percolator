@@ -1,6 +1,6 @@
 # Sessions (SessionManager)
 
-- `Session.unread` daemon-owned: set when a turn ends; cleared when the next starts or by `session.markSeen`. A task's progress turn (`.quietTurnStarted`/`.quietTurnEnded`, `../Agents/AGENTS.md` Woken turns) touches neither way.
+- `Session.unread` daemon-owned: set when a turn ends; cleared when the next starts or by `session.markSeen`. A task's progress turn (`.quietTurnStarted`/`.quietTurnEnded`, `../Agents/AGENTS.md` Woken turns) touches neither way. A turn ending with a background task running holds it (#747, `AgentSupervisor+HeldUnread`, memory only): `markSeen` drops the hold (`dropHeldUnread`).
 - Upserts coalesce per session (#630): a field is quiet (`StateStore.edge(of:)`) only if nothing (notifications, services, clicks) waits on it. Every non-upsert hub publish goes through `StateStore.publish(_:)`; an event about a session lists it in `sessions(concernedBy:)`. Context usage: `updateAgentContext` -> `agent.context`, never an upsert. Session changes are write-behind (#646): only creation, deletion, `.creating`/`.archived`/`.missing` status changes and `updateSession(durable: true)` write on the actor. A caller that must be on disk before an outside effect (spawn, git change) or undoes one when the save fails passes `durable: true`. Tests that read `sessions.json` or reload `flush()` first. Read `docs/internals/session-upserts.md` before changing the window, the quiet set, flushing, which changes write at once, `SessionsFileWriter`, `SharedEvent` or hub overflow (`HubSubscriber`).
 
 ## Create (#667)

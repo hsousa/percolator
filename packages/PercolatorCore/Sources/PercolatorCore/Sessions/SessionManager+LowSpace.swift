@@ -4,7 +4,8 @@ import PercolatorProtocol
 
 /// The low-space monitor (#803, ADR 0017): per volume holding a worktrees root, below `disk.lowSpace` -> the
 /// `disk.disposable` and ownerless sweeps, then free pool slots trashed oldest-released first across projects until above;
-/// one `disk.lowSpace` event per episode. Checks every 10 min and after each committed archive (none at start, ADR 0017).
+/// one `disk.lowSpace` event per episode. Checks every 10 min and after each committed archive (none at start, ADR 0017);
+/// at start only a read-only probe fills the live list (`lowSpaceVolumes`, #806).
 extension SessionManager {
     static let lowSpaceCheckInterval: Duration = .seconds(10 * 60)
 
@@ -12,6 +13,7 @@ extension SessionManager {
 
     /// A check every `lowSpaceCheckInterval` until cancelled (the Daemon owns the task).
     func runLowSpaceMonitor(clock: any Clock<Duration>) async {
+        await probeLowSpace()
         // A cancelled sleep throws: the loop ends.
         while (try? await clock.sleep(for: Self.lowSpaceCheckInterval)) != nil {
             requestLowSpaceCheck()
@@ -40,6 +42,24 @@ extension SessionManager {
         }
     }
 
+    /// The live list without a reclaim (#806): the volumes below the threshold now, read at the monitor's start so a
+    /// restarted daemon's clients see a low disk before the first check. Deletes nothing, reports nothing, leaves episodes.
+    func probeLowSpace() async {
+        guard !shuttingDown else { return }
+        let loader = configs.loader
+        let configuredGB = await BlockingIO.runToCompletion { loader.load(repositoryRoot: nil).config.lowSpaceGB }
+        let volumes = configuredGB == 0 ? [] : await watchedVolumes(configuredGB: configuredGB)
+        await publishLowSpace(volumes.filter { $0.space.free < $0.threshold }.map {
+            DiskLowVolume(volumePath: $0.space.mountPath, freeBytes: $0.space.free, thresholdBytes: $0.threshold)
+        })
+    }
+
+    /// Sets the live list, sorted by mount point; a stopping daemon publishes nothing more (its clients are leaving).
+    private func publishLowSpace(_ volumes: [DiskLowVolume]) async {
+        guard !shuttingDown else { return }
+        await store.setLowSpaceVolumes(volumes.sorted { $0.volumePath < $1.volumePath })
+    }
+
     /// The check itself (a queued one or a test's direct call; anything else requests one).
     func checkLowSpace() async {
         guard !shuttingDown else { return }
@@ -48,6 +68,7 @@ extension SessionManager {
         let configuredGB = await BlockingIO.runToCompletion { loader.load(repositoryRoot: nil).config.lowSpaceGB }
         guard configuredGB != 0 else {
             lowSpaceEpisodes = []
+            await publishLowSpace([])
             return
         }
         var low: [WatchedVolume] = []
@@ -61,14 +82,22 @@ extension SessionManager {
                 lowSpaceEpisodes.remove(volume.space.mountPath)
             }
         }
-        guard !low.isEmpty else { return }
+        guard !low.isEmpty else {
+            await publishLowSpace([])
+            return
+        }
         // What the daemon frees without costing a warm slot goes first; queued, never run beside another sweep.
         let projects = await store.projects.filter { $0.isGitRepository && !removingProjects.contains($0.id) }
         for project in projects { scheduleDisposableSweep(project.id) }
         scheduleOwnerlessSweep()
         for project in projects { await waitForDisposableSweeps(project.id) }
         await waitForOwnerlessSweeps()
-        for volume in low { await reclaim(volume) }
+        var stillLow: [DiskLowVolume] = []
+        for volume in low {
+            guard let left = await reclaim(volume) else { continue }
+            stillLow.append(left)
+        }
+        await publishLowSpace(stillLow)
     }
 
     struct WatchedVolume: Sendable {
@@ -97,19 +126,23 @@ extension SessionManager {
     }
 
     /// Trashes the volume's free slots, oldest released first across projects, until it is above the threshold, then
-    /// reports once per episode: slots trashed, or still low with nothing left to free.
-    private func reclaim(_ volume: WatchedVolume) async {
+    /// reports once per episode: slots trashed, or still low with nothing left to free. Returns the volume when it is
+    /// still below the threshold (or nil: above again, or the daemon is stopping); unreadable now = the check's figure.
+    private func reclaim(_ volume: WatchedVolume) async -> DiskLowVolume? {
         let mountPath = volume.space.mountPath
         let reader = volumeSpace
         let probe = volume.probe
         let readFree = { await BlockingIO.runToCompletion { reader.space(of: probe)?.free } }
-        guard let before = await readFree() else { return }
+        // Low at the check: a failed re-read keeps it listed (no reclaim, no report) rather than calling it fine.
+        guard let before = await readFree() else {
+            return DiskLowVolume(volumePath: mountPath, freeBytes: volume.space.free, thresholdBytes: volume.threshold)
+        }
         var free = before
         var trashed = 0
         if free < volume.threshold {
             for (slot, project) in await freeSlotsOldestFirst(onVolume: mountPath) {
                 // A stopping daemon trashes nothing more (its store may close and another daemon own the home).
-                guard !shuttingDown else { return }
+                guard !shuttingDown else { return nil }
                 guard !removingProjects.contains(project.id) else { continue }
                 // Re-checked free right before the move (a create may have reserved it); a git-locked slot stays.
                 guard await trashSlot(slot, project: project, reason: "Low disk space: trashed", onlyIfFree: true) else { continue }
@@ -132,6 +165,7 @@ extension SessionManager {
         }
         // Above again: the episode is over, the next drop reports again.
         if !stillLow { lowSpaceEpisodes.remove(mountPath) }
+        return stillLow ? DiskLowVolume(volumePath: mountPath, freeBytes: free, thresholdBytes: volume.threshold) : nil
     }
 
     /// Every git project's free slots nobody live works in that lie on the volume, oldest `releasedAt` first (tie: path).

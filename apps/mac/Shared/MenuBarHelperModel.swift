@@ -19,6 +19,10 @@ final class MenuBarHelperModel {
         var terminate: @MainActor (Int32) -> Void
         var parentPID: @MainActor () -> pid_t
         var sleep: @Sendable (Duration) async throws -> Void
+        /// Posts the notification for a `disk.lowSpace` report (#806); a later one for the volume replaces it.
+        var notify: @MainActor (LowSpacePresentation.Notice) -> Void = { _ in }
+        /// Removes delivered low-space notifications by identifier (their volume is no longer low).
+        var retract: @MainActor ([String]) -> Void = { _ in }
     }
 
     static let startupTimeout: Duration = .seconds(10)
@@ -40,6 +44,8 @@ final class MenuBarHelperModel {
     /// Test seams (internal): the startup check's task, and every connection state the watcher has handled so far.
     @ObservationIgnored private(set) var startupCheck: Task<Void, Never>?
     @ObservationIgnored private(set) var handledConnections: [DaemonStore.Connection] = []
+    /// The low-space list the retract watcher last handled (test seam too).
+    @ObservationIgnored private(set) var lowSpaceHandled: [DiskLowVolume] = []
     /// The mismatch text, shown in place of the rows until the helper quits.
     private(set) var mismatchText: String?
 
@@ -65,6 +71,11 @@ final class MenuBarHelperModel {
             connection: store.connection, welcome: welcome, mismatch: store.mismatch, mismatchText: mismatchText)
     }
 
+    /// `Low disk space · 12 GB free` while a watched volume is below `disk.lowSpace` (#806); nil otherwise or while
+    /// not connected (the list would be stale).
+    var lowSpaceLine: String? { isConnected ? LowSpacePresentation.menuLine(for: store.lowSpaceVolumes) : nil }
+    var lowSpaceLabel: String { LowSpacePresentation.accessibilityLabel(for: store.lowSpaceVolumes) }
+
     /// `2 running · 3 waiting`; nil while nothing is queued (or the queue isn't live).
     var queueLine: String? { Self.queueLine(for: slots.snapshot) }
 
@@ -84,6 +95,8 @@ final class MenuBarHelperModel {
     func start() {
         guard !hasStarted else { return }
         hasStarted = true
+        // Before the store connects: a report is one-shot, never replayed.
+        let reports = store.lowSpaceReports()
         store.start()
         slots.start()
         let store = self.store
@@ -104,6 +117,17 @@ final class MenuBarHelperModel {
                 }
             },
             startupCheck,
+            Task { [notify = effects.notify] in
+                for await report in reports { notify(LowSpacePresentation.notice(for: report)) }
+            },
+            Task { [weak self, retract = effects.retract] in
+                for await volumes in Observations({ store.lowSpaceVolumes }) {
+                    guard let self else { return }
+                    let gone = LowSpacePresentation.retracted(from: lowSpaceHandled, to: volumes)
+                    if !gone.isEmpty { retract(gone) }
+                    lowSpaceHandled = volumes
+                }
+            },
             Task { [weak self] in
                 while !Task.isCancelled {
                     do { try await sleep(Self.orphanCheckInterval) } catch { return }

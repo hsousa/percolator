@@ -184,3 +184,14 @@ public struct ModelInfo: Codable, Hashable, Sendable {
         self.effortLevels = effortLevels
     }
 }
+
+/// `agent.setSettings`: the agent's own overrides; an all-nil value clears them. Answers the updated `Agent`.
+public struct SetAgentSettingsParams: Codable, Hashable, Sendable {
+    public var agentID: AgentID
+    public var settings: AgentSettings
+
+    public init(agentID: AgentID, settings: AgentSettings) {
+        self.agentID = agentID
+        self.settings = settings
+    }
+}

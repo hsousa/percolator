@@ -38,6 +38,7 @@ Dirs: `Sources`, `MenuBar` (target `PercolatorMenuBar`), `Shared` (in both app a
 
 ## Feature invariants
 - Menu bar helper (#110): separate process, own `DaemonStore`; confirmations via modal `NSAlert` (default = when idle, #494); quit/restart only via `daemon.shutdown`, never `launchctl`. No UI test: verify by hand.
+- Low space (#806): the helper (not the app) posts `disk.lowSpace` notifications (`LowSpaceNotifications`, id `disk-low|<mount>`, off under `PERCOLATOR_HOME`) and shows `menu-bar-low-space` from `lowSpaceVolumes`; a volume leaving that list retracts its notice (`LowSpacePresentation.retracted`); wording pure in PercolatorUI `LowSpacePresentation`.
 - Person ticket (#489): `PersonTicketFetcher` (Shared) only after the socket's nonce (#515; a MachService message launches a stopped daemon); app iff `LaunchOptions.fetchesPersonTicket`, helper unless `PERCOLATOR_HOME`.
 - Drain (#494): `ConnectionBanner` = mismatch drain (`replace-daemon-now-button`), `restart-when-idle-button`, connected `DaemonDrainBanner` (`daemon-drain-*`).
 - Start daemon: `launchctl kickstart` without `-k`, retried 1 s x15; registration problem/mismatch beat generic messages.

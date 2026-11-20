@@ -87,6 +87,9 @@ public final class DaemonStore {
     /// How often each slash command ran on this host, per provider (#824); a provider with none is absent. Each
     /// `slashCommandUsage` event replaces its provider's map (empty removes the entry); a Welcome replaces all.
     public internal(set) var slashCommandUsageByProvider: [ProviderID: [String: SlashCommandUse]] = [:]
+    /// The host's watched volumes below `disk.lowSpace` at its latest check (#806); a Welcome and each
+    /// `disk.lowSpaceState` replace it. Empty when none, before the daemon's first check, or from an older daemon.
+    public internal(set) var lowSpaceVolumes: [DiskLowVolume] = []
     /// The models this host's Claude offers (empty until known).
     public var modelCatalog: [ModelInfo] { modelCatalog(for: .claude) }
 
@@ -210,7 +213,9 @@ public final class DaemonStore {
     /// `browser.viewer` streams per tab (#323, `DaemonStore+Browser.swift`; internal for that extension). Not observed.
     @ObservationIgnored var browserViewerStreams: [BrowserTabID: [UUID: BrowserViewerStream]] = [:]
     /// `layout.revealed` streams (#67, `DaemonStore+LayoutReveal.swift`). Not observed, not state.
-    @ObservationIgnored var layoutRevealStreams: [UUID: AsyncStream<LayoutRevealParams>.Continuation] = [:]
+    @ObservationIgnored let layoutRevealFanOut = EventFanOut<LayoutRevealParams>(buffer: 16)
+    /// Backs `lowSpaceReports()` (`DaemonStore+LowSpace.swift`, #806).
+    @ObservationIgnored let lowSpaceReportFanOut = EventFanOut<DiskLowSpace>(buffer: 8)
     /// Each session's topic requests in flight, chained so they reach the daemon in order.
     @ObservationIgnored var topicTails: [SessionID: Task<Void, Never>] = [:]
     /// False for a daemon that gates no stream on a topic (This Mac's): holds are counted, nothing is sent.
@@ -584,6 +589,7 @@ public final class DaemonStore {
         drain = welcome.snapshot.drain
         modelCatalogs = welcome.snapshot.modelCatalogs
         adoptSlashCommands(welcome.snapshot)
+        lowSpaceVolumes = welcome.snapshot.lowSpaceVolumes
         accountLogins = [:]
         pendingBrowserApprovals = []
         pendingPersonApprovals = []
@@ -659,10 +665,11 @@ public final class DaemonStore {
         case .daemonDrain(let event): drain = event.drain
         case .browserTabState(let state): applyBrowserTabState(state)
         case .browserViewer(let event): deliverBrowserViewer(event)
-        case .layoutRevealed(let reveal): deliverLayoutReveal(reveal)
+        case .layoutRevealed(let reveal): layoutRevealFanOut.yield(reveal)
         case .browserApprovalRequested, .browserApprovalResolved: break  // applied above, before the seq guard
         case .personApprovalRequested, .personApprovalResolved: break  // applied above, before the seq guard
-        case .diskLowSpace: break  // one-shot report, no state; the menu bar helper notifies from it (#806)
+        case .diskLowSpace(let report): lowSpaceReportFanOut.yield(report)  // one-shot; the menu bar helper notifies from it
+        case .diskLowSpaceState(let state): lowSpaceVolumes = state.volumes
         case .diskUsageProgress: break  // a scan's progress; the Disk section reads it from the hub when it shows one (#804)
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
@@ -768,18 +775,6 @@ public final class DaemonStore {
         guard case .session(let session) = try await send(.sessionRename(SessionRenameParams(sessionID: id, name: name, branch: branch))) else { throw ClientError.unexpectedResponse }
         if sessionStore[session.id] != nil { setSession(session) }
         return session
-    }
-
-    /// The project's local branches and the base a new worktree starts from.
-    public func projectBranches(_ projectID: ProjectID) async throws -> ProjectBranches {
-        guard case .branches(let branches) = try await send(.projectBranches(ProjectBranchesParams(projectID: projectID))) else { throw ClientError.unexpectedResponse }
-        return branches
-    }
-
-    /// Preview of a link (`link.preview`); plain request. Throws `ProtocolError` (`previewUnavailable` when no provider has one).
-    public func linkPreview(_ url: URL) async throws -> LinkPreview {
-        guard case .linkPreview(let preview) = try await send(.linkPreview(LinkPreviewParams(url: url.absoluteString))) else { throw ClientError.unexpectedResponse }
-        return preview
     }
 
     /// Archives a session (`session.archive`). Never asks for the worktree's removal (#749): a pool slot is released, a

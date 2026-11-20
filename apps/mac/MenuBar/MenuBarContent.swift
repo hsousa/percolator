@@ -4,7 +4,8 @@ import PercolatorUI
 import SwiftUI
 
 /// The helper's popover (#210): the status line (daemon version and protocol; reconnecting; mismatch), what is waiting
-/// and what is running (each row opens the session in the app), the build/test queue line (omitted while idle; opens
+/// and what is running (each row opens the session in the app), low disk space (#806: only while a watched volume is
+/// below `disk.lowSpace`; opens the app), the build/test queue line (omitted while idle; opens
 /// its list, read-only but for Run next: an extra's window can't host a confirmation; a clicked job opens its window in
 /// the app), then Open Percolator and the
 /// daemon's Restart and Quit (each asks first). While This Mac's daemon isn't connected the rows are hidden (they would
@@ -43,6 +44,7 @@ struct MenuBarContent: View {
                     }
                 }
                 .transition(.opacity)
+                lowSpace
                 queue
             }
             Divider().padding(.vertical, Spacing.s)
@@ -63,6 +65,7 @@ struct MenuBarContent: View {
         .animation(animation, value: (waiting + running).map(\.id))
         .animation(animation, value: showsQueue)
         .animation(animation, value: model.queueLine == nil)
+        .animation(animation, value: model.lowSpaceLine == nil)
         .frame(width: 300, alignment: .leading)
     }
 
@@ -76,6 +79,22 @@ struct MenuBarContent: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("menu-bar-empty")
         .transition(.opacity)
+    }
+
+    /// While a watched volume is below `disk.lowSpace` (#806): its free space; opens Percolator, where the project's
+    /// Disk section reclaims (#805).
+    @ViewBuilder
+    private var lowSpace: some View {
+        if let line = model.lowSpaceLine {
+            Divider().padding(.vertical, Spacing.s).transition(.opacity)
+            Button { opener.openApp() } label: {
+                LowSpaceRowContent(line: line)
+            }
+            .buttonStyle(MenuRowButtonStyle())
+            .accessibilityLabel(model.lowSpaceLabel)
+            .accessibilityIdentifier("menu-bar-low-space")
+            .transition(.opacity)
+        }
     }
 
     @ViewBuilder
@@ -161,6 +180,23 @@ private struct QueueRowContent: View {
                 .imageScale(.small)
                 .foregroundStyle(secondary)
                 .rotationEffect(.degrees(expanded ? 90 : 0))
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// The low-space row's content: the warning glyph keeps its colour unless the row is highlighted.
+private struct LowSpaceRowContent: View {
+    let line: String
+    @Environment(\.menuRowHighlighted) private var highlighted
+
+    var body: some View {
+        HStack(spacing: Spacing.s) {
+            Image(systemName: "externaldrive.badge.exclamationmark")
+                .symbolRenderingMode(highlighted ? .monochrome : .multicolor)
+                .foregroundStyle(highlighted ? Color.white : Color.orange)
+            Text(verbatim: line).monospacedDigit()
+            Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
     }

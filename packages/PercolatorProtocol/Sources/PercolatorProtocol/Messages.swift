@@ -95,6 +95,10 @@ public struct Snapshot: Codable, Hashable, Sendable {
     /// How often each slash command ran on this host, per provider and name (`SlashCommandUse`); empty from a daemon that
     /// predates it, omitted when empty, a bad entry drops itself only. Added in 112 (#824).
     public var slashCommandUsage: [ProviderID: [String: SlashCommandUse]]
+    /// The watched volumes below `disk.lowSpace` at the monitor's latest check (`disk.lowSpaceState`); empty when none,
+    /// before the first check, or from a daemon that predates it; omitted when empty, a bad entry drops itself only.
+    /// Live state, never persisted. Added in 113 (#806).
+    public var lowSpaceVolumes: [DiskLowVolume]
     /// Whether the daemon has Full Disk Access (`HostAccess.fullDiskAccess`); nil from a daemon that predates it. Added in 44 (#243).
     public var fullDiskAccess: Bool?
     /// The host's settings (`host.setSetting`); nil from a daemon that predates it, and when the field doesn't decode
@@ -110,7 +114,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         defaultAccountID: AccountID? = nil, defaultAccountIDs: [ProviderID: AccountID] = [:],
         slashCommands: [ProviderID: [String]] = [:], fullDiskAccess: Bool? = nil,
         slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:], hostSettings: HostSettings? = nil, drain: DaemonDrain? = nil,
-        slashCommandUsage: [ProviderID: [String: SlashCommandUse]] = [:]
+        slashCommandUsage: [ProviderID: [String: SlashCommandUse]] = [:], lowSpaceVolumes: [DiskLowVolume] = []
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -124,6 +128,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.slashCommands = slashCommands
         self.slashCommandDetails = slashCommandDetails
         self.slashCommandUsage = slashCommandUsage
+        self.lowSpaceVolumes = lowSpaceVolumes
         self.fullDiskAccess = fullDiskAccess
         self.hostSettings = hostSettings
         self.drain = drain
@@ -131,7 +136,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case projects, sessions, accounts, usage, providers, modelCatalogs, sidebar, defaultAccountID, defaultAccountIDs, slashCommands, slashCommandDetails, fullDiskAccess,
-            hostSettings, drain, slashCommandUsage
+            hostSettings, drain, slashCommandUsage, lowSpaceVolumes
     }
 
     /// Tolerant: a daemon that predates accounts sends none.
@@ -149,6 +154,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         slashCommands = try container.decodeIfPresent([ProviderID: [String]].self, forKey: .slashCommands) ?? [:]
         slashCommandDetails = try container.decodeIfPresent([ProviderID: [SlashCommandDetail]].self, forKey: .slashCommandDetails) ?? [:]
         slashCommandUsage = SlashCommandUsageCoding.snapshot(container, forKey: .slashCommandUsage)
+        lowSpaceVolumes = container.decodeLossyList(DiskLowVolume.self, forKey: .lowSpaceVolumes) ?? []
         fullDiskAccess = try container.decodeIfPresent(Bool.self, forKey: .fullDiskAccess)
         hostSettings = (try? container.decodeIfPresent(HostSettings.self, forKey: .hostSettings)) ?? nil
         drain = (try? container.decodeIfPresent(DaemonDrain.self, forKey: .drain)) ?? nil
@@ -168,6 +174,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         try container.encode(slashCommands, forKey: .slashCommands)
         if !slashCommandDetails.isEmpty { try container.encode(slashCommandDetails, forKey: .slashCommandDetails) }
         if !slashCommandUsage.isEmpty { try container.encode(slashCommandUsage, forKey: .slashCommandUsage) }
+        if !lowSpaceVolumes.isEmpty { try container.encode(lowSpaceVolumes, forKey: .lowSpaceVolumes) }
         try container.encodeIfPresent(fullDiskAccess, forKey: .fullDiskAccess)
         try container.encodeIfPresent(hostSettings, forKey: .hostSettings)
         try container.encodeIfPresent(drain, forKey: .drain)
@@ -981,16 +988,5 @@ public struct DefaultAccount: Codable, Hashable, Sendable {
     public init(accountID: AccountID?, provider: ProviderID? = nil) {
         self.accountID = accountID
         self.provider = provider
-    }
-}
-
-/// `agent.setSettings`: the agent's own overrides; an all-nil value clears them. Answers the updated `Agent`.
-public struct SetAgentSettingsParams: Codable, Hashable, Sendable {
-    public var agentID: AgentID
-    public var settings: AgentSettings
-
-    public init(agentID: AgentID, settings: AgentSettings) {
-        self.agentID = agentID
-        self.settings = settings
     }
 }

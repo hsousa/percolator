@@ -252,12 +252,12 @@ final class FakeVolumes: VolumeSpaceReading {
         let slot = try await freeSlots(r, [(r.snout, "a", 60)])[0]
         let clock = ManualClock()
         let manager = r.manager
-        let asked = r.volumes.asked.count
+        r.volumes.setFree(10)
         let task = Task { await manager.runLowSpaceMonitor(clock: clock) }
         await clock.waitForSleepers(1)
-        #expect(r.volumes.asked.count == asked, "no check at start: only every 10 min and after archives (ADR 0017)")
+        #expect(exists(slot), "no check at start: only every 10 min and after archives (ADR 0017)")
+        #expect(await r.f.store.lowSpaceVolumes.map(\.volumePath) == ["/vol"], "the start's read-only probe lists it (#806)")
 
-        r.volumes.setFree(10)
         clock.advance(by: SessionManager.lowSpaceCheckInterval)
         await clock.waitForSleepers(1)
         await r.manager.waitForLowSpaceChecks()

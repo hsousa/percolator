@@ -125,6 +125,8 @@
 /// 112: `slashCommands.used` (`SlashCommandUsedParams`) -> `.accepted`, event `slashCommandUsage`
 ///     (`ProviderSlashCommandUsage`), `Snapshot.slashCommandUsage` (`SlashCommandUse`, optional): slash command usage
 ///     per host (#824)
+/// 113: event `disk.lowSpaceState` (`DiskLowSpaceState`), `Snapshot.lowSpaceVolumes` (`DiskLowVolume`, optional): the
+///     volumes below `disk.lowSpace` now (#806)
 public enum ProtocolVersion {
-    public static let current = 112
+    public static let current = 113
 }

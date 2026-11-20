@@ -26,6 +26,36 @@ public struct DiskLowSpace: Codable, Hashable, Sendable {
     }
 }
 
+/// A watched volume below `disk.lowSpace` at the monitor's latest check (113, #806).
+public struct DiskLowVolume: Codable, Hashable, Sendable {
+    /// The volume's mount point.
+    public var volumePath: String
+    public var freeBytes: Int64
+    public var thresholdBytes: Int64
+
+    public init(volumePath: String, freeBytes: Int64, thresholdBytes: Int64) {
+        self.volumePath = volumePath
+        self.freeBytes = freeBytes
+        self.thresholdBytes = thresholdBytes
+    }
+}
+
+/// `disk.lowSpaceState` event (113, #806): the volumes below `disk.lowSpace` now (`Snapshot.lowSpaceVolumes`), sent when
+/// the list or a volume's free space changes at a check. Carries state: a client replaces its list. Lossy: a bad entry
+/// drops itself, a list that isn't one reads as none low.
+public struct DiskLowSpaceState: Codable, Hashable, Sendable {
+    public var volumes: [DiskLowVolume]
+
+    public init(volumes: [DiskLowVolume]) {
+        self.volumes = volumes
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        volumes = container.decodeLossyList(DiskLowVolume.self, forKey: .volumes) ?? []
+    }
+}
+
 /// `disk.usage` (109, #804, ADR 0017): the project's disk use. Answered from the cache unless `refresh` or nothing is
 /// cached; a request during a scan joins it. A tool connection may ask only with its own `sessionID` (111, ADR 0018).
 public struct DiskUsageParams: Codable, Hashable, Sendable {

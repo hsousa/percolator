@@ -277,6 +277,7 @@ import Testing
         case .personApprovalRequested: "person.approval"
         case .personApprovalResolved: "person.approval.resolved"
         case .diskLowSpace: "disk.lowSpace"
+        case .diskLowSpaceState: "disk.lowSpaceState"
         case .diskUsageProgress: "disk.usageProgress"
         }
     }
@@ -441,6 +442,7 @@ import Testing
         110: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         111: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         112: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        113: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -511,6 +513,7 @@ import Testing
         110: ["mac", "ios", "cli", "test", "tool"],
         111: ["mac", "ios", "cli", "test", "tool"],
         112: ["mac", "ios", "cli", "test", "tool"],
+        113: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -578,6 +581,7 @@ import Testing
         110: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         111: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         112: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        113: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -834,7 +838,7 @@ import Testing
             .layoutRevealed(LayoutRevealParams(sessionID: session.id, surface: .diff)),
             .personApprovalRequested(PersonApprovalRequest(id: "r", summary: "s", origin: "o", provenance: "p", expiresAt: Date(timeIntervalSince1970: 0))),
             .personApprovalResolved("r"),
-            .diskLowSpace(DiskLowSpaceWireTests.report),
+            .diskLowSpace(DiskLowSpaceWireTests.report), .diskLowSpaceState(DiskLowSpaceStateWireTests.state),
             .diskUsageProgress(DiskUsageProgress(projectID: project.id, done: 1, total: 2)),
         ]
     }
@@ -1017,6 +1021,7 @@ import Testing
         110: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         111: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         112: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        113: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1155,5 +1160,6 @@ extension WireSurfaceTests {
         110: [64, 96, 96],
         111: [64, 96, 96],
         112: [64, 96, 96],
+        113: [64, 96, 96],
     ]
 }

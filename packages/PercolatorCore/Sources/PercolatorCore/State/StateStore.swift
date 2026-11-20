@@ -77,6 +77,9 @@ public actor StateStore {
     public private(set) var slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:]
     /// Each provider's slash command usage (#824; `HostCacheStore` owns and persists it). A provider with none has no entry.
     public private(set) var slashCommandUsage: [ProviderID: [String: SlashCommandUse]] = [:]
+    /// The watched volumes below `disk.lowSpace` at the low-space monitor's latest check (#806; `setLowSpaceVolumes`).
+    /// Live state, never persisted: empty until the first check.
+    public private(set) var lowSpaceVolumes: [DiskLowVolume] = []
     /// The agent providers this host knows and whether each can run (`setProviders`; computed by the daemon, never persisted).
     public private(set) var providers: [ProviderInfo] = []
     /// Whether the daemon has Full Disk Access (`FullDiskAccessProbe`); nil when this daemon doesn't probe (tests).
@@ -365,8 +368,15 @@ public actor StateStore {
             usage: usage, providers: providers, modelCatalogs: modelCatalogs, sidebar: sidebar,
             defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands,
             fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails, hostSettings: hostSettings, drain: drain,
-            slashCommandUsage: slashCommandUsage
+            slashCommandUsage: slashCommandUsage, lowSpaceVolumes: lowSpaceVolumes
         )
+    }
+
+    /// Replaces the low-space list and publishes it (`disk.lowSpaceState`) when it changed; an unchanged list sends nothing.
+    func setLowSpaceVolumes(_ volumes: [DiskLowVolume]) {
+        guard volumes != lowSpaceVolumes else { return }
+        lowSpaceVolumes = volumes
+        publish(.diskLowSpaceState(DiskLowSpaceState(volumes: volumes)))
     }
 
     private func save(_ project: Project) throws {

@@ -23,6 +23,8 @@ struct PercolatorMenuBarApp: App {
 /// before the menu is first opened, and the helper must connect, and watch for its daemon, from the start.
 @MainActor
 final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
+    private static let notifications = LowSpaceNotifications(opener: AppOpener())
+
     let model = MenuBarHelperModel(
         // A local daemon gates no stream on a session topic (#226).
         store: DaemonStore(connector: MenuBarHelperDelegate.connector(), joinsTopics: false),
@@ -32,7 +34,9 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
             // `NSApp.terminate` always exits 0: another status ends the process directly (the store is already stopped).
             terminate: { status in if status == 0 { NSApp.terminate(nil) } else { exit(status) } },
             parentPID: { getppid() },
-            sleep: { try await Task.sleep(for: $0) }
+            sleep: { try await Task.sleep(for: $0) },
+            notify: { MenuBarHelperDelegate.notifications.post($0) },
+            retract: { MenuBarHelperDelegate.notifications.retract($0) }
         )
     )
 
@@ -52,6 +56,7 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.notifications.activate()
         model.start()
     }
 }

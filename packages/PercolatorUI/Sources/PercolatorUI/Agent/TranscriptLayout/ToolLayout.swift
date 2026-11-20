@@ -416,10 +416,10 @@ enum ToolLayout {
                 }
             } else if tool.input != .null {
                 next()
-                // `RawJSONTile` without a caption: the JSON (caption mono, secondary) `RawJSONTileMetrics.padding` in.
+                // `RawJSONTile` without a caption: the JSON (caption mono, primary) `RawJSONTileMetrics.padding` in.
                 let padding = Double(RawJSONTileMetrics.padding)
                 let font = TranscriptFonts.monospaced(size: TranscriptType.size(.caption, bodySize: context.bodySize))
-                let text = TextLayout(TranscriptText.plain(tool.input.prettyPrinted, font: font, role: .secondary), x: 0,
+                let text = TextLayout(TranscriptText.plain(tool.input.prettyPrinted, font: font, role: .primary), x: 0,
                                       width: max(context.width - 2 * padding, 1), lineSpacing: 0)
                 let tileTop = y
                 let bottom = clamp(text, x: padding, top: y + padding, cap: RawJSONTileMetrics.maxBodyHeight, into: &build)

@@ -22,16 +22,17 @@ enum RawJSONTileMetrics {
     static let maxBodyHeight = 160.0
 }
 
-/// A compact solid tile with the raw JSON of something this build doesn't render.
+/// A compact solid tile with the raw JSON of something this build doesn't render. Text is primary: secondary misses
+/// 4.5:1 on the light tile (#813).
 struct RawJSONTile: View {
     let value: JSONValue
     var caption: LocalizedStringKey?
 
     var body: some View {
         VStack(alignment: .leading, spacing: RawJSONTileMetrics.spacing) {
-            if let caption { Text(caption, bundle: .module).font(.caption).foregroundStyle(.secondary) }
+            if let caption { Text(caption, bundle: .module).font(.caption) }
             ScrollView(.vertical) {
-                Text(verbatim: value.prettyPrinted).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(verbatim: value.prettyPrinted).font(.caption.monospaced())
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: RawJSONTileMetrics.maxBodyHeight)

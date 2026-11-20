@@ -26,11 +26,14 @@ import Testing
 
     // MARK: Unrecognized output
 
-    /// A tile on the half-quaternary fill: the caption, then the JSON (caption mono, secondary) `padding` in.
+    /// A tile on the half-quaternary fill: the caption, then the JSON (caption mono), both primary (#813: secondary
+    /// misses 4.5:1 on light), `padding` in.
     @Test func unrecognizedOutputIsACaptionedJSONTile() throws {
         let value = JSONValue.object(["kind": .string("mystery")])
         let row = try Self.layout(.notice(id: "n", value))
         #expect(Self.texts(row) == ["Unrecognized output", value.prettyPrinted])
+        let roles = Set(row.pieces.flatMap { $0.layout.texts.flatMap { $0.layout.lines.flatMap { $0.runs.map(\.role) } } })
+        #expect(roles == [.primary])
         let backdrop = try #require(row.backdrops.first)
         #expect(backdrop.kind == .fill(.quaternaryHalf) && backdrop.radius == ToolLayout.cornerRadius)
         #expect(backdrop.rect == CGRect(x: 0, y: Self.inset, width: 600, height: row.height - 2 * Self.inset))

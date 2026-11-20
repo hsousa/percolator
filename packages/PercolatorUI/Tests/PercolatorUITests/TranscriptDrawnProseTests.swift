@@ -292,8 +292,8 @@ import Testing
 
     // MARK: Colours
 
-    /// Colours as the SwiftUI cells draw them: chips at the primary colour's chip opacity, quote bars secondary at half,
-    /// links in the accent colour, rules the separator.
+    /// Colours as the SwiftUI cells draw them: links in the accent colour, rules the separator (chips and quote bars,
+    /// SwiftUI opacities: `TranscriptDrawnColourTests`).
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
     func decorationColoursMatchTheSwiftUICells(_ appearance: NSAppearance.Name) throws {
         let appearance = try #require(NSAppearance(named: appearance))
@@ -302,8 +302,6 @@ import Testing
             appearance.performAsCurrentDrawingAppearance { equal = lhs.cgColor == rhs.cgColor }
             return equal
         }
-        #expect(same(TranscriptDrawnCell.chipColor, NSColor.labelColor.withAlphaComponent(ChipRects.opacity)))
-        #expect(same(TranscriptDrawnCell.quoteBarColor, NSColor.secondaryLabelColor.withAlphaComponent(0.5)))
         #expect(same(TranscriptDrawnCell.color(.link), .controlAccentColor))
         #expect(same(TranscriptDrawnCell.ruleColor, .separatorColor))
         #expect(same(TranscriptDrawnCell.thoughtBarColor, .quaternaryLabelColor))

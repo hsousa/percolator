@@ -209,6 +209,8 @@ import UniformTypeIdentifiers
         #expect(tile.kind == .fill(.quaternaryHalf) && tile.radius == ToolLayout.cornerRadius)
         let text = try #require(row.pieces.first { $0.layout.texts.first?.layout.string.string == object.prettyPrinted })
         #expect(Double(text.origin.x) == Double(RawJSONTileMetrics.padding))
+        // Primary, as `RawJSONTile` (#813: secondary misses 4.5:1 on the light tile).
+        #expect(Set(text.layout.texts.flatMap { $0.layout.lines.flatMap { $0.runs.map(\.role) } }) == [.primary])
         #expect(output.start == text.origin.y + RawJSONTileMetrics.maxBodyHeight)
         let clamped = FoldGeometry(folds: row.folds, expansion: ["u": true, "u#output": false])
         #expect(abs(Double(clamped.rect(tile.rect).height) - (Double(tile.rect.height) - output.height)) < 0.001)

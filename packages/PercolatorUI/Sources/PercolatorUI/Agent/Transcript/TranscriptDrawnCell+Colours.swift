@@ -8,15 +8,15 @@ extension TranscriptDrawnCell {
     /// `InlineFileImage`'s rounding.
     static let imageCornerRadius = 8.0
     /// Inline code chips: `ProseRenderer`'s primary at `ChipRects.opacity`.
-    static var chipColor: NSColor { NSColor.labelColor.withAlphaComponent(ChipRects.opacity) }
+    static let chipColor = opacity(.labelColor, ChipRects.opacity)
     /// `ProseRowView`'s quote bar: secondary at half.
-    static var quoteBarColor: NSColor { NSColor.secondaryLabelColor.withAlphaComponent(0.5) }
+    static let quoteBarColor = opacity(.secondaryLabelColor, 0.5)
     /// `Divider`.
     static var ruleColor: NSColor { .separatorColor }
     /// `PromptBlock`'s `.fill.secondary`.
     static var bubbleColor: NSColor { .secondarySystemFill }
     /// `PromptTokenRuns.chipBackground`.
-    static var tokenColor: NSColor { NSColor.labelColor.withAlphaComponent(PromptTokenRuns.chipBackgroundOpacity) }
+    static let tokenColor = opacity(.labelColor, PromptTokenRuns.chipBackgroundOpacity)
 
     static func color(_ tint: SymbolSlot.Tint) -> NSColor {
         switch tint {
@@ -53,17 +53,31 @@ extension TranscriptDrawnCell {
         switch style {
         // SwiftUI's `.quaternary` shape style.
         case .quaternary: .quaternaryLabelColor
-        case .quaternaryHalf: NSColor.quaternaryLabelColor.withAlphaComponent(0.5)
-        case .diffAdded: diffAdded.withAlphaComponent(DiffLayout.washOpacity)
-        case .diffRemoved: diffRemoved.withAlphaComponent(DiffLayout.washOpacity)
+        case .quaternaryHalf: quaternaryHalf
+        case .diffAdded: diffAddedWash
+        case .diffRemoved: diffRemovedWash
         // `SyntaxPalette.fill`.
         case .code: codeFill
         }
     }
 
-    /// `Color.diffAdded` / `.diffRemoved` (the asset catalog's).
-    private static let diffAdded = NSColor(Color.diffAdded)
-    private static let diffRemoved = NSColor(Color.diffRemoved)
+    private static let quaternaryHalf = opacity(.quaternaryLabelColor, 0.5)
+    /// `Color.diffAdded` / `.diffRemoved` (the asset catalog's) at `DiffLayout.washOpacity`.
+    private static let diffAddedWash = opacity(NSColor(Color.diffAdded), DiffLayout.washOpacity)
+    private static let diffRemovedWash = opacity(NSColor(Color.diffRemoved), DiffLayout.washOpacity)
+
+    /// SwiftUI's `color.opacity(factor)`: the colour's own alpha times `factor`, per appearance (#813). Never
+    /// `withAlphaComponent`: it replaces the alpha, and the label colours are translucent (quaternary 0.1 at "half" drew
+    /// at 0.5, a mid-grey block).
+    static func opacity(_ color: NSColor, _ factor: Double) -> NSColor {
+        NSColor(name: nil) { appearance in
+            var resolved = color
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = NSColor(cgColor: color.cgColor) ?? color
+            }
+            return resolved.withAlphaComponent(resolved.alphaComponent * factor)
+        }
+    }
 
     private static let codeFill = dynamic(SyntaxPalette.fill)
 

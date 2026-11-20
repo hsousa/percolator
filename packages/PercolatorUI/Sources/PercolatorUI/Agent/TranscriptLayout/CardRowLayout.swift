@@ -21,7 +21,7 @@ enum CardRowLayout {
         return cut + "\n…"
     }
 
-    /// "Unrecognized output" (caption, secondary) over the pretty-printed JSON (caption mono, secondary) on a
+    /// "Unrecognized output" (caption) over the pretty-printed JSON (caption mono), both primary (#813), on a
     /// half-quaternary tile, `RawJSONTileMetrics.padding` in; JSON past `maxBodyHeight` folds under Show more
     /// (`<id>#output`), the tile following the fold. At most `maxNoticeCharacters` of it lays out.
     static func notice(id: String, value: JSONValue, version: Int, context: TranscriptLayoutContext) -> RowLayout {
@@ -31,14 +31,14 @@ enum CardRowLayout {
         let captionSize = TranscriptType.size(.caption, bodySize: context.bodySize)
         let captionString = String(localized: "Unrecognized output", bundle: .module)
         let caption = TextLayout(TranscriptText.plain(captionString, font: TranscriptFonts.system(size: captionSize),
-                                                      role: .secondary), x: 0, width: width, lineSpacing: 0)
+                                                      role: .primary), x: 0, width: width, lineSpacing: 0)
         var build = ToolLayout.Build(top: inset)
         build.add(PieceLayout(texts: [.init(layout: caption, origin: .zero, role: .chrome)], quoteBar: nil,
                               height: caption.height), at: CGPoint(x: padding, y: inset + padding))
         build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: padding, y: inset + padding, width: width,
                                                                    height: caption.height), text: captionString))
         let json = TextLayout(TranscriptText.plain(noticeText(value), font: TranscriptFonts.monospaced(size: captionSize),
-                                                   role: .secondary), x: 0, width: width, lineSpacing: 0)
+                                                   role: .primary), x: 0, width: width, lineSpacing: 0)
         let top = inset + padding + caption.height + Double(RawJSONTileMetrics.spacing)
         let bottom = ToolLayout.clamp(json, x: padding, top: top, cap: RawJSONTileMetrics.maxBodyHeight,
                                       key: id + ToolLayout.outputSuffix, toggleID: "notice-output-\(id)", context: context,

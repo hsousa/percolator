@@ -227,3 +227,37 @@ import Testing
         #expect(TranscriptScroller.resuming(.reading(id: "b", offsetFromTop: 0), requested: true, has: { _ in true }) == nil)
     }
 }
+
+/// #856: a pinned view stops following at the newest reply's first line when the reply is taller than the viewport.
+@Suite(.timeLimit(.minutes(1))) struct TranscriptFollowStopTests {
+    @Test func aReplyTallerThanTheViewportStopsAtItsFirstLine() {
+        // Reply starts at 1000, content ends at 3000, viewport 600: following to 2400 would hide its first line.
+        let target = TranscriptScroller.followTarget(bottom: 2400, replyTop: 1000, visibleTop: 700)
+        #expect(target == .stop(at: 976))
+    }
+
+    @Test func aReplyThatFitsFollowsTheBottom() {
+        // Reply top 2500, viewport top 2400 at the bottom: its first line stays below viewport top + 24.
+        #expect(TranscriptScroller.followTarget(bottom: 2400, replyTop: 2500, visibleTop: 1800) == .bottom)
+        // Exactly at the clearance still follows.
+        #expect(TranscriptScroller.followTarget(bottom: 976, replyTop: 1000, visibleTop: 900) == .bottom)
+    }
+
+    @Test func streamedGrowthAtTheStopStaysThereAndAViewPastItFollows() {
+        #expect(TranscriptScroller.followTarget(bottom: 5000, replyTop: 1000, visibleTop: 976) == .stop(at: 976))
+        // Already reading the reply's tail (jumped to latest): follow as before.
+        #expect(TranscriptScroller.followTarget(bottom: 5000, replyTop: 1000, visibleTop: 1200) == .bottom)
+    }
+
+    @Test func noReplyFollowsTheBottom() {
+        #expect(TranscriptScroller.followTarget(bottom: 2400, replyTop: nil, visibleTop: 0) == .bottom)
+    }
+
+    @Test func stoppingUnpinsAndSendingOrJumpingRepins() {
+        var scroller = TranscriptScroller()
+        scroller.stopFollowing()
+        #expect(!scroller.pin.isPinned)
+        scroller.follow()
+        #expect(scroller.pin.isPinned)
+    }
+}

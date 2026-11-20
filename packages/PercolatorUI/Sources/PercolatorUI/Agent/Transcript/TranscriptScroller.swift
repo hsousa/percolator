@@ -94,4 +94,25 @@ struct TranscriptScroller {
 
     /// Stop following (the person asked for older items above).
     mutating func release() { pin.release() }
+
+    /// Where a pinned view goes when following (#856).
+    enum FollowTarget: Equatable {
+        /// Follow the bottom.
+        case bottom
+        /// The newest reply's first line would scroll out: stay at this offset and stop following.
+        case stop(at: Double)
+    }
+
+    /// How far below the viewport top a stopped reply's first line sits (clear of the toolbar's soft edge).
+    static let replyClearance = 24.0
+
+    /// Following to `bottom` unless it carries the newest reply's first line (`replyTop`, nil: none) above the
+    /// viewport top + `replyClearance`: then stop at that line, or stay at `visibleTop` just short of it. A view already past the line (it reads the reply's tail) follows.
+    static func followTarget(bottom: Double, replyTop: Double?, visibleTop: Double) -> FollowTarget {
+        guard let replyTop, bottom > replyTop - replyClearance, visibleTop <= replyTop - replyClearance + 0.5 else { return .bottom }
+        return .stop(at: max(visibleTop, replyTop - replyClearance))
+    }
+
+    /// The view stopped following on its own (a tall reply): unpinned as if the person had scrolled up.
+    mutating func stopFollowing() { pin.release() }
 }

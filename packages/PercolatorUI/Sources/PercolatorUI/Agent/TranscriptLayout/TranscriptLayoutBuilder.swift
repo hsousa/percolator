@@ -220,6 +220,7 @@ enum TranscriptLayoutBuilder {
         var row = RowLayout(id: id, version: version, context: context, pieces: placed,
                             height: y + inset + context.actionStrip, pieceKeys: keys, regions: regions)
         if isStreaming { row.streams = [id] }
+        row.sweepsIn = true
         return row
     }
 

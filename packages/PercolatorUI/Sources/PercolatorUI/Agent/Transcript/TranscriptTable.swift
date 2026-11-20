@@ -154,6 +154,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var scrollAnimation: Timer?
     /// The update under way may slide a pinned view to rows it adds (#233): not a first update.
     private var commitSlides = false
+    /// Ids of rows inserted live into a following table, until their cell takes them (#856: a reply sweeps in, a sent
+    /// prompt springs in). Loaded history, a retarget's rows and rows added to a reading position never enter.
+    var enteringLive: Set<String> = []
     /// The pinned view sliding to a new bottom (#233, `TranscriptTable+Follow`), its frames, and its clock (tests).
     var bottomFollow = ScrollFollow()
     var followLink: CADisplayLink?
@@ -441,6 +444,10 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let oldCount = items.count
         let previous = change()
         let anchor = loadEarlierAnchorIfPrepending(diff) ?? resuming ?? current
+        enteringLive.formIntersection(indexByID.keys)
+        if commitSlides, !diff.isFullReplace, animatesText, scroller.pin.isPinned {
+            for index in diff.inserted where items.indices.contains(index) { enteringLive.insert(items[index].id) }
+        }
         if diff.isFullReplace || !diff.removed.isEmpty {
             let ids = Set(indexByID.keys)
             pruneLayouts(keeping: ids)
@@ -622,7 +629,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         guard tableView != nil, !isAnimatingScroll else { return }
         isAdjusting = true
         fitDocument()
-        if scroller.pin.isPinned, !followIsLive() { scroll(to: bottomOffset) }
+        if scroller.pin.isPinned, !followIsLive(), !holdAtReply() { scroll(to: bottomOffset) }
         isAdjusting = false
         observeGeometry()
     }
@@ -723,6 +730,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         guard let tableView, let scrollView else { return }
         // Jump to latest is on its way to the bottom and tracks it each step: jumping there now would jitter.
         if isAnimatingScroll && anchor == nil { return }
+        if anchor == nil, holdAtReply() { return }
         if anchor == nil, scroller.pin.isPinned, slides || followIsLive(), slideToBottom() { return }
         stopFollow()
         var tops: [(id: String, top: Double)] = []
@@ -738,6 +746,29 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             viewportHeight: Double(scrollView.contentView.bounds.height)
         )
         scroll(to: offset)
+    }
+
+    /// #856: a pinned view whose follow would carry the newest reply's first line out of view stops there instead and
+    /// stops following (unpinned, the jump pill appears). True when it did. Off with the text motions.
+    func holdAtReply() -> Bool {
+        guard scroller.pin.isPinned, animatesText, let tableView else { return false }
+        var replyTop: Double?
+        for index in items.indices.reversed() {
+            guard case .row(let row) = items[index] else { continue }
+            if case .prompt = row { break }
+            if case .text = row {
+                replyTop = Double(tableView.rect(ofRow: index + 1).minY)
+                break
+            }
+        }
+        guard case .stop(let offset) = TranscriptScroller.followTarget(bottom: bottomOffset, replyTop: replyTop, visibleTop: visibleTop) else {
+            return false
+        }
+        stopFollow()
+        scroll(to: offset)
+        scroller.stopFollowing()
+        publishPin()
+        return true
     }
 
     func scroll(to offset: Double) {
@@ -854,7 +885,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         // An animated scroll (Jump to latest) is already on its way down; following would cut it short. A slide never
         // asks (the pin sees its target).
         guard !isAnimatingScroll else { return }
-        if follow { scrollToBottom(animated: false) }
+        if follow, !holdAtReply() { scrollToBottom(animated: false) }
     }
 
     @objc private func frameDidChange(_ notification: Notification) {

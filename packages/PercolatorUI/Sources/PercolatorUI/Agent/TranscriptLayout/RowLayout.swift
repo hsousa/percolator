@@ -202,6 +202,10 @@ struct RowLayout: Sendable {
     /// The streaming replies (row ids: this one, a subagent's nested ones) whose parsers this layout uses: the store
     /// keeps them while the row is kept (#738).
     var streams: [String] = []
+    /// A reply (#856): landing whole, live and large, it sweeps in (`StreamingReveal.Sweep`).
+    var sweepsIn = false
+    /// A sent prompt (#856): entering live, it springs in (`PromptSpring`); a queued one fades in instead.
+    var springsIn = false
 
     var expansionID: String { expansionKey ?? id }
 

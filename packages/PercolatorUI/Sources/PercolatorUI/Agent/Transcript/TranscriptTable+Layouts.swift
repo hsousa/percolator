@@ -191,7 +191,9 @@ extension TranscriptTableCoordinator {
             if case .row(let row) = items[index] { MessageTarget(row: row)?.sentAt } else { nil }
         }
         cell.stripReport = chrome.reports[id]
+        cell.entersLive = enteringLive.remove(id) != nil
         cell.show(layout, expansion: expansion(of: layout))
+        cell.entersLive = false
         cell.selection = textSelection.selection(in: id)
     }
 

@@ -54,6 +54,7 @@ enum PromptLayout {
             collapsedHeight: block.isClamped ? collapsedHeight + inset + strip : nil,
             toggle: block.toggle, collapsedToggle: block.collapsedToggle, regions: regions)
         row.fadesIn = queued != nil
+        row.springsIn = queued == nil
         row.expansionKey = message.id == id ? nil : message.id
         return row
     }

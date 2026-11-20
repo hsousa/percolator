@@ -214,5 +214,53 @@ import Testing
         #expect(coordinator.counters.followSlides == 0)
         #expect(abs(coordinator.visibleTop - top) < 0.5)
     }
+
+    // MARK: #856 a tall reply stops at its first line
+
+    static func replyTop(_ probe: Probe) -> Double {
+        guard let table = probe.table else { return .nan }
+        return Double(table.rect(ofRow: table.numberOfRows - 2).minY)
+    }
+
+    @Test func aReplyTallerThanTheViewportStopsAtItsFirstLineAndUnpins() async throws {
+        let (probe, _) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe, paragraphs: 40)
+        let top = Self.replyTop(probe)
+        try #require(coordinator.bottomOffset > top)
+        #expect(abs(coordinator.visibleTop - (top - TranscriptScroller.replyClearance)) < 0.5, "stopped at \(coordinator.visibleTop), reply top \(top)")
+        #expect(!coordinator.scroller.pin.isPinned)
+        #expect(!coordinator.bottomFollow.isSliding)
+        // Later chunks land below without moving the view.
+        let stopped = coordinator.visibleTop
+        await Self.land(probe, paragraphs: 60)
+        #expect(abs(coordinator.visibleTop - stopped) < 0.5)
+        #expect(coordinator.counters.followSlides == 0)
+    }
+
+    @Test func aReplyThatFitsNeverStopsAnything() async throws {
+        let (probe, _) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe, paragraphs: 2)
+        #expect(coordinator.scroller.pin.isPinned)
+    }
+
+    @Test func jumpingToLatestRepinsAfterAStop() async throws {
+        let (probe, _) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe, paragraphs: 40)
+        try #require(!coordinator.scroller.pin.isPinned)
+        coordinator.jumpToLatest()
+        #expect(coordinator.scroller.pin.isPinned)
+    }
+
+    @Test(arguments: [(true, false), (false, true)])
+    func withoutTextMotionOrUnderReduceMotionATallReplyStillFollows(_ textMotionOff: Bool, _ reduceMotion: Bool) async throws {
+        let (probe, _) = try await Self.pinnedProbe(textMotion: !textMotionOff, reduceMotion: reduceMotion)
+        let coordinator = try #require(probe.coordinator)
+        await Self.land(probe, paragraphs: 40)
+        #expect(coordinator.scroller.pin.isPinned)
+        #expect(Self.distanceToBottom(probe) < 0.5)
+    }
 }
 #endif

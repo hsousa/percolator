@@ -1,7 +1,7 @@
 #if os(macOS)
 import AppKit
 
-/// A streamed chunk's new text fading in (#233, `StreamingReveal`): each newer version of a streaming row lands at its
+/// A streamed chunk's new text fading in (#233, `StreamingReveal`; a large one, or a reply landing whole, sweeping in, #856): each newer version of a streaming row lands at its
 /// full height at once; what follows the last shown layout's frontier fades in over `Motion.toggleDuration`. Off
 /// under Reduce Motion, with `revealsStreaming` off (`-UITesting`), for a row shown anew or at another width: those
 /// draw as laid out.
@@ -9,21 +9,25 @@ extension TranscriptDrawnCell {
     /// What a show of `layout` lands for the reveal, read before the cell takes it: the frontier of what it showed.
     struct RevealLanding: Equatable {
         let old: StreamingReveal.Frontier?
+        /// The text drawn before the landing (`RowLayout.drawnTextLength`), so the chunk's length is the difference.
+        var oldLength = 0
+        /// A reply landing whole (#856): only a sweep animates it, never a fade.
+        var whole = false
     }
 
     /// nil: the show isn't a streamed chunk of the shown row (another row, width, a non-streaming row, the reveal
     /// off, an expansion change: the bands' lines moved): every band goes opaque. A landing whose `old` is nil changes
     /// nothing (the same version and state again).
     func revealLanding(of layout: RowLayout, expansion: Expansion, newRow: Bool) -> RevealLanding? {
-        guard revealsStreaming, !reduceMotion, !newRow, let shown = rowLayout, shown.context == layout.context,
-              expansion == self.expansion else {
-            return nil
-        }
+        guard revealsStreaming, !reduceMotion else { return nil }
+        // A reply entering live lands whole (#856); loaded history and every other row draw as laid out.
+        if newRow { return entersLive && layout.sweepsIn ? RevealLanding(old: .start, whole: true) : nil }
+        guard let shown = rowLayout, shown.context == layout.context, expansion == self.expansion else { return nil }
         guard shown.version != layout.version else { return RevealLanding(old: nil) }
         // Only a row that was streaming grows by chunks; its last chunk may land with the finish.
         guard !shown.streams.isEmpty else { return nil }
         let geometry = self.geometry
-        return RevealLanding(old: shown.revealFrontier(shown: isShown, y: geometry.y))
+        return RevealLanding(old: shown.revealFrontier(shown: isShown, y: geometry.y), oldLength: shown.drawnTextLength)
     }
 
     /// After the cell took the new layout: the band after `landing.old` starts fading in.
@@ -34,7 +38,10 @@ extension TranscriptDrawnCell {
         }
         guard let old = landing.old, let rowLayout else { return }
         let geometry = self.geometry
-        reveal.land(old: old, new: rowLayout.revealFrontier(shown: isShown, y: geometry.y), at: revealNow())
+        reveal.land(old: old, new: rowLayout.revealFrontier(shown: isShown, y: geometry.y), at: revealNow(),
+                    chars: max(0, rowLayout.drawnTextLength - landing.oldLength), allowsSweep: !rowLayout.hasClipViews)
+        // A reply landing whole animates only as a sweep.
+        if landing.whole, reveal.bands.last?.sweep == nil { reveal.reset() }
         updateRevealLink()
     }
 

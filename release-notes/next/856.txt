@@ -1,0 +1,1 @@
+NEW mac: Large replies sweep in, a tall reply stops at its first line, and sent prompts spring in. (#856)

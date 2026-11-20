@@ -74,6 +74,9 @@ final class TranscriptDrawnCell: NSView {
         didSet { revealNow = MotionTime.elapsed(on: revealClock) }
     }
     lazy var revealNow: () -> Duration = MotionTime.elapsed(on: revealClock)
+    /// The next row shown entered live (inserted into a pinned, following table, not loaded history): a large reply
+    /// sweeps in, a sent prompt springs in (#856). Spent by that show.
+    var entersLive = false
     /// Redraws the fading band each frame while one fades.
     var revealLink: CADisplayLink?
     /// Now, for the activity row's ticking time (tests set it).
@@ -114,6 +117,9 @@ final class TranscriptDrawnCell: NSView {
     private(set) var fadingIn = false
     /// The shown row fades in once the cell is in a window.
     private var pendingFade = false
+    /// The shown row springs in (#856, `PromptSpring`) once the cell is in a window; `isSpringing` once it did.
+    private var pendingSpring = false
+    private(set) var isSpringing = false
     /// The rows the region elements were made for: layout passes update them in place (VoiceOver keeps its focus).
     var regionsFor: (id: String, version: Int)?
     var regionElements: [NSAccessibilityElement] = []
@@ -184,6 +190,8 @@ final class TranscriptDrawnCell: NSView {
             selectionDrag = nil
         }
         let landing = revealLanding(of: layout, expansion: expansion, newRow: newRow)
+        let springs = newRow && entersLive && layout.springsIn
+        entersLive = false
         let turned = newRow ? [] : Set(expansion.keys.filter { expansion[$0] != self.expansion[$0] })
         if !newRow, !turned.isEmpty, layout.height(expansion) < layout.height(self.expansion) - 0.5 {
             collapsingFrom = collapsingFrom ?? self.expansion
@@ -200,6 +208,7 @@ final class TranscriptDrawnCell: NSView {
         updateElapsedTimer()
         loadThumbnails(layout)
         if newRow { fadeInIfEntering(layout) }
+        if newRow { springInIfEntering(springs) }
         landReveal(landing)
         needsDisplay = true
     }
@@ -222,6 +231,24 @@ final class TranscriptDrawnCell: NSView {
         fadingIn = false
         pendingFade = layout.fadesIn
         startPendingFade()
+    }
+
+    /// A sent prompt entering live (`PromptSpring`); a row shown anew otherwise ends any spring of the last one.
+    private func springInIfEntering(_ springs: Bool) {
+        layer?.removeAnimation(forKey: PromptSpring.animationKey)
+        isSpringing = false
+        pendingSpring = springs
+        startPendingSpring()
+    }
+
+    private func startPendingSpring() {
+        guard pendingSpring, window != nil else { return }
+        wantsLayer = true
+        guard let layer else { return }
+        pendingSpring = false
+        guard revealsStreaming, !reduceMotion else { return }
+        isSpringing = true
+        layer.add(PromptSpring.animation(bounds: layer.bounds, flipped: layer.isGeometryFlipped), forKey: PromptSpring.animationKey)
     }
 
     /// The fade waits for a window: a cell made for the table isn't in one yet (an animation there would end at once,
@@ -464,6 +491,7 @@ final class TranscriptDrawnCell: NSView {
         super.viewDidMoveToWindow()
         updateElapsedTimer()
         startPendingFade()
+        startPendingSpring()
         if window == nil { stopReveal() } else { updateRevealLink() }
     }
 
@@ -635,16 +663,30 @@ final class TranscriptDrawnCell: NSView {
             context.saveGState()
             if let after = pass.after { context.clip(to: after.after.map { $0.offsetBy(dx: x, dy: 0) }) }
             if let through = pass.through { context.clip(to: through.through.map { $0.offsetBy(dx: x, dy: 0) }) }
-            let faded = pass.alpha < 1
+            let faded = pass.alpha < 1 || pass.sweep != nil
             if faded {
                 context.setAlpha(pass.alpha)
                 context.beginTransparencyLayer(auxiliaryInfo: nil)
             }
             drawRow(rowLayout, at: x, dirtyRect: dirtyRect, in: context, pass: pass)
+            if let sweep = pass.sweep { applySweepMask(sweep, in: context) }
             if faded { context.endTransparencyLayer() }
             context.restoreGState()
         }
         drawElapsed(at: x, in: context)
+    }
+
+    /// A large chunk's sweep (#856): the pass's drawing kept opaque above `front - edge`, cleared below `front`, linear
+    /// between (a soft vertical mask over the transparency layer).
+    private func applySweepMask(_ sweep: StreamingReveal.Sweep.Mask, in context: CGContext) {
+        let colours = [CGColor(gray: 1, alpha: 1), CGColor(gray: 1, alpha: 0)] as CFArray
+        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(), colors: colours, locations: [0, 1]) else { return }
+        context.saveGState()
+        context.setBlendMode(.destinationIn)
+        context.drawLinearGradient(
+            gradient, start: CGPoint(x: 0, y: sweep.front - sweep.edge), end: CGPoint(x: 0, y: sweep.front),
+            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        context.restoreGState()
     }
 
     /// The row's backdrops and shown pieces (the whole of `draw` but the elapsed time), in the current clip: only

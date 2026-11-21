@@ -19,6 +19,8 @@
 #   --relaunch PROMPT    after the first result, SIGTERM claude (as an idle retirement does, so a background command still
 #                        running is orphaned), resume the conversation in a new process and send PROMPT; the fixture is
 #                        only the new process's output (its startup notification turn for the orphan, then PROMPT's)
+#   --skill NAME         give the recording project a skill NAME (`.claude/skills/NAME/SKILL.md`, answer "Skill loaded." and
+#                        stop), so a Skill call or `/NAME` loads a known skill, never one of the user's own
 #
 # AskUserQuestion requests are answered with each question's first option.
 # Output: packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/NAME.jsonl, scrubbed of
@@ -29,7 +31,7 @@ set -euo pipefail
 root=${0:A:h:h}
 name=$1 prompt=$2
 shift 2
-mode="" deny=0 interrupt=0 stoptask=0 stopped=0 followup="" model=haiku notes="" transcript=0 idle=0 relaunch="" extra=()
+mode="" deny=0 interrupt=0 stoptask=0 stopped=0 followup="" model=haiku notes="" transcript=0 idle=0 relaunch="" skill="" extra=()
 while (( $# )); do
   case $1 in
     --mode) mode=$2; shift 2 ;;
@@ -42,6 +44,7 @@ while (( $# )); do
     --notes) notes=$2; shift 2 ;;
     --transcript) transcript=1; shift ;;
     --relaunch) relaunch=$2; shift 2 ;;
+    --skill) skill=$2; shift 2 ;;
     --) shift; extra=("$@"); break ;;
     *) print -u2 "unknown option $1"; exit 2 ;;
   esac
@@ -52,6 +55,17 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/project"
 cd "$work/project"
 git init -q
+if [[ -n $skill ]]; then
+  mkdir -p ".claude/skills/$skill"
+  print -r -- "---
+name: $skill
+description: Fixture skill. Use only when asked to run $skill.
+---
+
+# Fixture skill
+
+Answer with exactly \"Skill loaded.\" and nothing else. Use no tools." > ".claude/skills/$skill/SKILL.md"
+fi
 cwd=${PWD:A}
 raw="$work/raw.jsonl"
 : > "$raw"

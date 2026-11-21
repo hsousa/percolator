@@ -66,10 +66,6 @@ struct ClaudeAdapter {
     /// The model of the last top-level assistant message (stream mode), which picks the result's `modelUsage` entry.
     private var lastAssistantModel: String?
 
-    /// A main-thread `compact_boundary` was the last thing seen and no top-level user line has come since (stream mode):
-    /// the next one, when `isSynthetic`, is the summary Claude Code continues from, not a prompt.
-    private var awaitingCompactSummary = false
-
     /// The turn being decoded is the daemon's idle compaction (#449, `ClaudeConnection.beginTurn`): its compaction notice
     /// says "Compacted while idle".
     var idleCompaction = false
@@ -195,10 +191,6 @@ struct ClaudeAdapter {
             }
             return outputs
         case "user":
-            if mode == .stream, parent == nil, awaitingCompactSummary {
-                awaitingCompactSummary = false
-                if json["isSynthetic"]?.boolValue == true { return [] }
-            }
             return (mode == .stream ? Self.backgroundOutput(json) : []) + user(json, parent: parent, sentAt: sentAt()).map { .event($0) }
         case "result":
             let result = TurnResult(
@@ -351,6 +343,9 @@ struct ClaudeAdapter {
     private func user(_ json: JSONValue, parent: String?, sentAt: Date?) -> [AgentEvent] {
         let id = json["uuid"]?.stringValue ?? UUID().uuidString.lowercased()
         let taskNotification = json["origin"]?["kind"]?.stringValue == Self.taskNotificationOrigin
+        // Live, Claude Code marks what it sends itself (a compact summary, a skill's instructions) `isSynthetic` (or `isMeta`):
+        // its text is never a prompt; a tool result it carries still counts. Transcript mode drops `isMeta` lines earlier.
+        let injectedLine = mode == .stream && (json["isSynthetic"]?.boolValue == true || json["isMeta"]?.boolValue == true)
         var noticeCount = 0
         // Claude Code's own injection in a rebuilt transcript: a notice (the first takes the line's id), never a prompt.
         func injected(_ text: String) -> AgentEvent? {
@@ -361,6 +356,7 @@ struct ClaudeAdapter {
         }
         switch json["message"]?["content"] {
         case .string(let text):
+            if injectedLine { return [] }
             if let notice = injected(text) { return [notice] }
             guard let text = userText(text) else { return [] }
             return [.userMessage(UserMessage(id: id, text: text, parentToolUseID: parent, sentAt: sentAt))]
@@ -376,7 +372,9 @@ struct ClaudeAdapter {
             for block in blocks {
                 switch block["type"]?.stringValue {
                 case "text":
-                    if let notice = injected(block["text"]?.stringValue ?? "") {
+                    if injectedLine {
+                        continue
+                    } else if let notice = injected(block["text"]?.stringValue ?? "") {
                         events.append(notice)
                     } else if let text = userText(block["text"]?.stringValue ?? "") {
                         texts.append(text)
@@ -654,7 +652,6 @@ struct ClaudeAdapter {
             text += " · \(TokenCountText.compact(before)) → \(TokenCountText.compact(after)) tokens"
             if mode == .stream { outputs.append(.contextUsage(usedTokens: after)) } else { seen.contextUsage = after }
         }
-        if mode == .stream { awaitingCompactSummary = true }
         return [.event(.notice(AgentNotice(id: json["uuid"]?.stringValue, level: .info, text: text, sentAt: sentAt)))] + outputs
     }
 

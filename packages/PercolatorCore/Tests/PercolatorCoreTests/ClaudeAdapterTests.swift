@@ -973,16 +973,68 @@ import PercolatorProtocol
         #expect(outputs.isEmpty)
     }
 
-    @Test func onlyTheSyntheticLineRightAfterABoundaryIsDropped() {
+    // MARK: Injected lines (#598)
+
+    @Test func aSyntheticOrMetaStreamLineIsNeverAPrompt() {
         var adapter = ClaudeAdapter()
         let synthetic = Data(#"{"type":"user","uuid":"s1","isSynthetic":true,"message":{"role":"user","content":"summary"}}"#.utf8)
-        #expect(texts(adapter.decode(synthetic)) == ["summary"], "no boundary before it: left as it was")
+        #expect(adapter.decode(synthetic).isEmpty, "no boundary before it")
         _ = adapter.decode(boundary(#"{"trigger":"manual"}"#))
-        #expect(texts(adapter.decode(synthetic)).isEmpty)
-        #expect(texts(adapter.decode(synthetic)) == ["summary"], "only the first one after the boundary")
-        _ = adapter.decode(boundary(#"{"trigger":"manual"}"#))
-        #expect(texts(adapter.decode(userLine(#""typed""#))) == ["typed"], "a real prompt after a boundary stays")
-        #expect(texts(adapter.decode(synthetic)) == ["summary"], "the real prompt ended the wait")
+        #expect(adapter.decode(synthetic).isEmpty, "right after a boundary")
+        #expect(texts(adapter.decode(userLine(#""typed""#))) == ["typed"], "a line without the flags stays a prompt")
+        let meta = Data(#"{"type":"user","uuid":"m1","isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"skill"}]}}"#.utf8)
+        #expect(adapter.decode(meta).isEmpty)
+        let subagent = Data(#"{"type":"user","uuid":"s2","isSynthetic":true,"parent_tool_use_id":"toolu_p","message":{"role":"user","content":[{"type":"text","text":"skill"}]}}"#.utf8)
+        #expect(adapter.decode(subagent).isEmpty, "a subagent's injection too")
+        let unflagged = Data(#"{"type":"user","uuid":"s3","isSynthetic":false,"isMeta":false,"message":{"role":"user","content":"typed"}}"#.utf8)
+        #expect(texts(adapter.decode(unflagged)) == ["typed"], "false flags are no injection")
+    }
+
+    @Test func anInjectedLineKeepsItsToolResults() {
+        var adapter = ClaudeAdapter()
+        let line = Data(#"{"type":"user","uuid":"s1","isSynthetic":true,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"},{"type":"text","text":"skill"}]}}"#.utf8)
+        let outputs = events(adapter.decode(line))
+        #expect(outputs.count == 1)
+        guard case let .toolResult(result) = outputs.first else { Issue.record("no tool result: \(outputs)"); return }
+        #expect(result.toolUseID == "toolu_1")
+        #expect(result.content == "ok")
+    }
+
+    private func skillToolUses(_ outputs: [ProviderOutput]) -> [String] {
+        events(outputs).flatMap { event -> [String] in
+            guard case let .assistantBlocks(blocks) = event else { return [] }
+            return blocks.blocks.compactMap { if case let .toolUse(use) = $0, use.name == "Skill" { use.id } else { nil } }
+        }
+    }
+
+    private func resultTexts(_ outputs: [ProviderOutput]) -> [String] {
+        events(outputs).compactMap { if case let .toolResult(result) = $0 { result.content } else { nil } }
+    }
+
+    @Test func aRecordedSkillCallShowsNoInjectedPromptLive() throws {
+        var adapter = ClaudeAdapter(mode: .stream)
+        let outputs = try ClaudeFixtures.lines("skill-tool").flatMap { adapter.decode($0) }
+        #expect(texts(outputs).isEmpty, "the skill's instructions aren't a prompt")
+        #expect(skillToolUses(outputs).count == 1)
+        #expect(resultTexts(outputs) == ["Launching skill: fixture-skill"])
+        #expect(!events(outputs).contains { if case .unrecognized = $0 { true } else { false } })
+    }
+
+    @Test func aRebuiltSkillCallShowsOnlyThePersonsPrompt() throws {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        let outputs = try ClaudeFixtures.lines("transcript-skill-tool").flatMap { adapter.decode($0) }
+        #expect(texts(outputs) == ["Use the Skill tool to run the fixture-skill skill."])
+        #expect(skillToolUses(outputs).count == 1)
+        #expect(resultTexts(outputs) == ["Launching skill: fixture-skill"])
+    }
+
+    @Test func aRecordedSkillSlashCommandShowsNoInjectedPrompt() throws {
+        var live = ClaudeAdapter(mode: .stream)
+        let liveOutputs = try ClaudeFixtures.lines("skill-slash").flatMap { live.decode($0) }
+        #expect(texts(liveOutputs).isEmpty, "live, the daemon already echoed what was typed")
+        #expect(!events(liveOutputs).contains { if case .unrecognized = $0 { true } else { false } })
+        var rebuilt = ClaudeAdapter(mode: .transcript)
+        #expect(texts(try ClaudeFixtures.lines("transcript-skill-slash").flatMap { rebuilt.decode($0) }) == ["/fixture-skill"])
     }
 
     @Test func aTranscriptCompactIsANoticeAndItsSummaryIsNoPrompt() throws {

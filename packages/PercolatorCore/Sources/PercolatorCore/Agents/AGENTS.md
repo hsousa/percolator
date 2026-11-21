@@ -25,7 +25,8 @@ Read `docs/internals/agents.md` before changing environment capture/retries, wok
 ## Notices (#246, #361)
 - Claude `system`/`informational` -> notice; blank -> stream `.unrecognized`, transcript `[]`. Transcript user text that is a task notification (`origin.kind == "task-notification"`) or exactly one whole `<task-notification>`/`<system-reminder>` element -> info notice; local-command output checked first (dropped).
 - Tool activity (#586): Claude `tool_progress` (key `parent_tool_use_id`, else a non-`-heartbeat-` `tool_use_id`; needs `elapsed_time_seconds`) and `system`/`permission_check_status` (`checking`/`done`, key `tool_use_id`) -> `.toolActivity`, live only; anything unusable -> `[]`, never `.unrecognized`. Folded into `Conversation.toolActivity` (no item). `permission_denied` (#812) -> warning notice with `toolUseID`, live only.
-- Compaction (#232): main-thread `system`/`compact_boundary` -> info notice (`TokenCountText` counts when pre+post present; post = context usage); subagent's -> nothing. Summary prompt dropped: transcript `isCompactSummary` (fork `isRealPrompt` agrees), stream `isSynthetic` user line right after the boundary.
+- Compaction (#232): main-thread `system`/`compact_boundary` -> info notice (`TokenCountText` counts when pre+post present; post = context usage); subagent's -> nothing. Summary prompt: transcript `isCompactSummary` (fork agrees).
+- Injected user text (#598, skill text, compact summary) never a prompt: transcript `isMeta` (fork agrees), stream `isSynthetic`/`isMeta` (tool results kept).
 
 ## Idle compaction (#449)
 - `IdleCompactor` compacts an idle conversation before its prompt cache expires (`IdleCompactionRules` decide skips); trigger and timing in `docs/internals/agents.md`.

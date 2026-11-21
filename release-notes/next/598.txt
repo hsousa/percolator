@@ -1,0 +1,1 @@
+FIXED: A skill Claude loads no longer shows its whole instruction text as a message you sent; live and reopened conversations now match. (#598)

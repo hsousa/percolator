@@ -458,6 +458,16 @@ import PercolatorProtocol
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"api_retry","attempt":6,"error":"unknown","error_status":null,"max_retries":10,"retry_delay_ms":19545,"session_id":"s"}"#.utf8)).isEmpty)
     }
 
+    /// #854: Claude Code titling its own session. Percolator names sessions itself (`SessionNamer`), so the title is dropped,
+    /// live and on history replay.
+    @Test func sessionTitleChangedIsDropped() {
+        let line = Data(#"{"type":"system","subtype":"session_title_changed","title":"Review Agent View Visuals (#718)","session_id":"s","uuid":"u"}"#.utf8)
+        var stream = ClaudeAdapter()
+        #expect(stream.decode(line).isEmpty)
+        var transcript = ClaudeAdapter(mode: .transcript)
+        #expect(transcript.decode(line).isEmpty)
+    }
+
     func signals(_ outputs: [ProviderOutput]) -> [TaskSignal] {
         outputs.compactMap { if case let .task(signal) = $0 { signal } else { nil } }
     }

@@ -23,6 +23,9 @@ struct ClaudeAdapter {
         "api_retry",
         // A slash command's output, which Claude Code shows locally; it isn't part of the conversation.
         "local_command",
+        // Claude Code titling its own session (#854); Percolator names sessions itself (`SessionNamer`), and a second
+        // title source would fight it.
+        "session_title_changed",
     ]
 
     /// Top-level types that carry nothing a conversation renders (`rate_limit_event` has its own branch in `decode`).

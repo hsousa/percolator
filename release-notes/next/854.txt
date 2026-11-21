@@ -1,0 +1,1 @@
+FIXED: Claude Code naming its own session no longer leaves an "Unrecognized output" card in the transcript. (#854)

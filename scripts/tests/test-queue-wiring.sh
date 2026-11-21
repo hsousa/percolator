@@ -69,6 +69,7 @@ if [[ "$1" == build-for-testing ]]; then
 fi
 [[ -n "${TEST_RUNNER_PERCOLATOR_UI_HARNESS:-}" ]] && echo "xcodebuild-harness $TEST_RUNNER_PERCOLATOR_UI_HARNESS token=${TEST_RUNNER_PERCOLATOR_UI_HARNESS_TOKEN:-}" >> "$STUB_LOG"
 [[ -n "${STUB_XCODEBUILD_FAIL_SCHEME:-}" && " $* " == *" -scheme $STUB_XCODEBUILD_FAIL_SCHEME "* ]] && exit 65
+[[ -n "${STUB_XCODEBUILD_SAY:-}" ]] && echo "$STUB_XCODEBUILD_SAY"
 exit "${STUB_XCODEBUILD_RC:-0}"
 STUB
 # Stands in for scripts/browser-host/test.sh (PERCOLATOR_BROWSER_HOST_TEST); exits STUB_HOST_RC.
@@ -336,6 +337,17 @@ logged '^xcslot run --weight auto:1 --label test --mac (scoped) -- xcodebuild te
 
 run env STUB_XCODEBUILD_RC=7 "$test_sh" --mac
 check "--mac: the exit status passes through" $((status == 7 ? 0 : 1))
+# #882: xcodebuild relaunches a crashed test host and reports only the last launch, so a "passing" run with a relaunch
+# fails the lane; a failing one keeps its own status.
+restart='Restarting after unexpected exit, crash, or test timeout in NewSessionHintsTests/a(); summary will include totals from previous launches.'
+run env STUB_XCODEBUILD_SAY="$restart" "$test_sh" --mac
+check "--mac: a relaunched test host fails the lane (exit 1)" $((status == 1 ? 0 : 1))
+grep -q '^error: test.sh: test --mac: the test host crashed and was relaunched' "$work/out" && grep -qF "$restart" "$work/out"
+check "--mac: a relaunch says so; xcodebuild's output still shows" $?
+run env STUB_XCODEBUILD_SAY="$restart" STUB_XCODEBUILD_RC=65 "$test_sh" --mac
+check "--mac: a failed run with a relaunch keeps its status" $((status == 65 ? 0 : 1))
+run env STUB_XCODEBUILD_SAY="Test Suite 'All tests' passed" "$test_sh" --mac
+check "--mac: other output passes" $((status == 0 ? 0 : 1))
 
 # #684 (scripts/test-args.sh splits the caller's args): the UI and iOS lanes build under an xcode ticket, then run the
 # tests without one (local --ui: pool screen = one local UI run at a time; iOS: pool tests).
@@ -358,6 +370,8 @@ check "local --ui: a failed build exits with its status" $((status == 65 ? 0 : 1
 ! logged 'label test --ui'; check "local --ui: a failed build runs no tests" $?
 run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 STUB_XCODEBUILD_RC=3 "$test_sh" --ui
 check "local --ui: the test step's status passes through" $((status == 3 ? 0 : 1))
+run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 STUB_XCODEBUILD_SAY="$restart" "$test_sh" --ui
+check "local --ui: a relaunched test host fails the lane (exit 1)" $((status == 1 ? 0 : 1))
 
 # Run cap per lane: PERCOLATOR_TEST_MAX_RUN_<LANE> > PERCOLATOR_TEST_MAX_RUN > lane default > unset (xcslot's own).
 run env "$test_sh"
@@ -501,6 +515,8 @@ check "--ios: Release refused (exit 2)" $((status == 2 ? 0 : 1))
 ! logged '^xcslot' && grep -q -- '--ios runs only in Debug' "$work/out"; check "--ios: refused Release queues nothing" $?
 run env PERCOLATOR_IOS_SIMULATOR=SIM-1 STUB_XCODEBUILD_RC=65 "$test_sh" --ios
 check "--ios: the exit status passes through" $((status == 65 ? 0 : 1))
+run env PERCOLATOR_IOS_SIMULATOR=SIM-1 STUB_XCODEBUILD_SAY="$restart" "$test_sh" --ios
+check "--ios: a relaunched test host fails the lane (exit 1)" $((status == 1 ? 0 : 1))
 run env PERCOLATOR_IOS_SIMULATOR=SIM-1 "$test_sh" --ios
 logged '^limit test --ios unset$'; check "--ios: no cap by default" $?
 run env PERCOLATOR_IOS_SIMULATOR=SIM-1 PERCOLATOR_TEST_MAX_RUN=1h PERCOLATOR_TEST_MAX_RUN_IOS=20m "$test_sh" --ios
@@ -562,6 +578,9 @@ in_order 'label test --ui-ios' 'harness stopped'; check "--ui-ios: the harness i
 run env "${ui_ios[@]}" STUB_XCODEBUILD_RC=65 "$test_sh" --ui-ios
 check "--ui-ios: the exit status passes through" $((status == 65 ? 0 : 1))
 logged '^harness stopped$'; check "--ui-ios: a failed run still stops the harness" $?
+run env "${ui_ios[@]}" STUB_XCODEBUILD_SAY="$restart" "$test_sh" --ui-ios
+check "--ui-ios: a relaunched test host fails the lane (exit 1)" $((status == 1 ? 0 : 1))
+logged '^harness stopped$'; check "--ui-ios: a relaunch still stops the harness" $?
 run env "${ui_ios[@]}" STUB_HARNESS_DIES=1 "$test_sh" --ui-ios
 check "--ui-ios: a harness that dies exits 1" $((status == 1 ? 0 : 1))
 grep -q 'percolator-ui-harness exited before listening' "$work/out" && ! logged 'label test --ui-ios'

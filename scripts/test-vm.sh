@@ -283,4 +283,9 @@ if ((status == 0)) && ! grep -Eq 'Executed [1-9][0-9]* tests?,' "$out/ui.log"; t
   log "the run reported success but executed no tests"
   status=3
 fi
+# #882: xcodebuild relaunches a crashed app host and exits 0 when the relaunch passes (as test.sh's run_tests).
+if ((status == 0)) && grep -q 'Restarting after unexpected exit' "$out/ui.log"; then
+  echo "error: test-vm.sh: the test host crashed and was relaunched (\"Restarting after unexpected exit\" above); xcodebuild did not count it as a failure" >&2
+  status=1
+fi
 exit "$status"

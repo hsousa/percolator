@@ -336,6 +336,7 @@ import SwiftTerm
 
     private func host(wantsFocus: Bool) -> (NSWindow, SwiftTermRenderer, Counter) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         let counter = Counter()
         let renderer = SwiftTermRenderer(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
         renderer.wantsFocus = wantsFocus

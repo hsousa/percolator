@@ -58,6 +58,7 @@ import Testing
     private func makeView(enabled: Bool = true) -> (SimulatorInputView, NSWindow, Touches) {
         let touches = Touches()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 200), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
         let view = SimulatorInputView(frame: NSRect(x: 0, y: 0, width: 100, height: 200))
         window.contentView = view
         view.pixelSize = CGSize(width: 100, height: 200)
@@ -466,6 +467,7 @@ import Testing
         let visible = map.visibleScreenRect
         let touches = Touches()
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: visible.size), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
         let view = SimulatorInputView(frame: NSRect(origin: .zero, size: visible.size))
         window.contentView = view
         view.isEnabled = true

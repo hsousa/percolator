@@ -26,6 +26,7 @@ import Testing
         let hosting = NSHostingView(rootView: GroupHost(box: box, counter: probe))
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: Self.area), styleMask: .borderless, backing: .buffered,
                               defer: false)
+        window.isReleasedWhenClosed = false
         window.contentView = hosting
         hosting.frame = CGRect(origin: .zero, size: Self.area)
         var first: CGRect?

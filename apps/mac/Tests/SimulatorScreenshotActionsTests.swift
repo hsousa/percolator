@@ -52,6 +52,7 @@ import UniformTypeIdentifiers
         defer { try? FileManager.default.removeItem(at: folder) }
         let target = folder.appending(path: "picked.png")
         let window = NSWindow()
+        window.isReleasedWhenClosed = false
         var seen: [(name: String, types: [UTType], window: NSWindow?)] = []
         var actions = SimulatorScreenshotActions()
         actions.choose = { panel, on in

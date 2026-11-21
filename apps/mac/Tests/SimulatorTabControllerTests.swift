@@ -337,6 +337,7 @@ private actor Gate {
         let board = pasteboard()
         defer { board.releaseGlobally() }
         let window = NSWindow()
+        window.isReleasedWhenClosed = false
         var on: [NSWindow?] = []
         var screenshots = SimulatorScreenshotActions(pasteboard: board)
         screenshots.choose = { _, window in

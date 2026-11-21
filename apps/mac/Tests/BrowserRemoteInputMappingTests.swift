@@ -747,6 +747,7 @@ private func key(_ input: BrowserRemoteInput?) -> BrowserRemoteInput.Key? {
         surface.keyDown(with: keyEvent(0, "a", in: window))
         recorder.sent = []
         let other = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+        other.isReleasedWhenClosed = false
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: other)
         #expect(recorder.sent.isEmpty)
     }

@@ -62,7 +62,9 @@ stop_harness() {
   wait "$harness_pid" 2> /dev/null || true
   harness_pid=""
 }
-trap 'stop_harness; if [[ -n "$test_root" ]]; then "$root/scripts/reap-test-root.sh" "$test_root"; fi' EXIT
+# run_tests' copy of an xcodebuild test step's output.
+tests_log=""
+trap 'stop_harness; [[ -z "$tests_log" ]] || rm -f "$tests_log"; if [[ -n "$test_root" ]]; then "$root/scripts/reap-test-root.sh" "$test_root"; fi' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 # Hang reports stamped before this run (`<pool>-<seq>-<pid>-<yyyyMMdd-HHmmss>.txt`, local time) are not ours.
@@ -86,6 +88,26 @@ limit_for() {
   limits=()
   [[ -n "$value" ]] && limits=("XCSLOT_MAX_RUN=$value")
   return 0
+}
+
+# run_tests <label> <command...>: an xcodebuild test step (output merged 2>&1 through tee); sets `rc`. xcodebuild
+# relaunches a crashed test host ("Restarting after unexpected exit, crash, or test timeout") and, when the relaunch
+# passes, never counts the crash as a failure and exits 0, so such a step exits 1 here (#882). The notice is an `error:`
+# line: xcsift keeps it.
+run_tests() {
+  local label=$1
+  shift
+  tests_log=$(mktemp -t percolator-tests)
+  set +e
+  "$@" 2>&1 | tee "$tests_log"
+  rc=${PIPESTATUS[0]}
+  set -e
+  if [[ $rc -eq 0 ]] && grep -q 'Restarting after unexpected exit' "$tests_log"; then
+    echo "error: test.sh: $label: the test host crashed and was relaunched (\"Restarting after unexpected exit\" above: the test it names was running, not necessarily the cause); xcodebuild did not count it as a failure" >&2
+    rc=1
+  fi
+  rm -f "$tests_log"
+  tests_log=""
 }
 
 # report_hang <label> [more labels]: after xcslot exit 124, names this run's newest hang report for any of those ticket
@@ -225,8 +247,8 @@ if [[ $# -gt 0 && ( "$1" == "--ios" || "$1" == "--ui-ios" ) ]]; then
   fi
   scope=("-only-testing:$only")
   has_test_scope "$@" && scope=()
-  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --pool tests --label "test $lane_flag" -- \
-    xcodebuild test-without-building "${ios[@]}" ${scope[@]+"${scope[@]}"} "$@" || rc=$?
+  run_tests "test $lane_flag" env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --pool tests --label "test $lane_flag" -- \
+    xcodebuild test-without-building "${ios[@]}" ${scope[@]+"${scope[@]}"} "$@"
   [[ $rc -eq 124 ]] && report_hang "test $lane_flag"
   stop_harness
   shutdown_simulator
@@ -271,9 +293,8 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
     mac_label="test --mac"
     has_test_scope "$@" && scope=() && mac_label="test --mac (scoped)"
     limit_for MAC
-    rc=0
-    env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight auto:1 --label "$mac_label" -- xcodebuild test "${mac[@]}" \
-      ${scope[@]+"${scope[@]}"} "$@" || rc=$?
+    run_tests "$mac_label" env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --weight auto:1 --label "$mac_label" -- \
+      xcodebuild test "${mac[@]}" ${scope[@]+"${scope[@]}"} "$@"
     [[ $rc -eq 124 ]] && report_hang "$mac_label"
     exit $rc
   fi
@@ -293,8 +314,8 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
   fi
   scope=(-only-testing:PercolatorMacUITests)
   has_test_scope "$@" && scope=()
-  env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --pool screen --label "test --ui" -- \
-    xcodebuild test-without-building "${mac[@]}" ${scope[@]+"${scope[@]}"} "$@" || rc=$?
+  run_tests "test --ui" env ${limits[@]+"${limits[@]}"} "$root/scripts/xcslot" run --pool screen --label "test --ui" -- \
+    xcodebuild test-without-building "${mac[@]}" ${scope[@]+"${scope[@]}"} "$@"
   [[ $rc -eq 124 ]] && report_hang "test --ui"
   exit $rc
 fi

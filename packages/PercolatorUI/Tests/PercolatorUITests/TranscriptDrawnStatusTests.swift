@@ -48,6 +48,7 @@ import Testing
         let (cell, layout) = try Self.cell(Prompts.prompt(Self.longPrompt))
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: Self.width, height: cell.frame.height + 50),
                               styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
         window.contentView?.addSubview(cell)
         cell.frame.origin = CGPoint(x: 0, y: 20)
         let toggle = try #require(Self.element(cell, "prompt-show-more-p"))
@@ -79,6 +80,7 @@ import Testing
         // A hit test over a tile answers the tile.
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: cell.frame.height),
                               styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
         window.contentView?.addSubview(cell)
         let centre = window.convertToScreen(tile.convert(CGRect(x: tile.bounds.midX, y: tile.bounds.midY, width: 0, height: 0),
                                                          to: nil)).origin
@@ -130,6 +132,7 @@ import Testing
         #expect(!cell.fadingIn && asked == 0, "not in a window: nothing marked, nothing faded")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 200), styleMask: [.borderless],
                               backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
         window.contentView?.addSubview(cell)
         #expect(cell.fadingIn && asked == 1)
         cell.removeFromSuperview()
@@ -327,6 +330,7 @@ import Testing
         let state = TranscriptRowState()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 400), styleMask: [.borderless],
                               backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
         func shown(reduceMotion: Bool = false, onEnter: @escaping (String) -> Bool) -> TranscriptDrawnCell {
             let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: Self.width, height: layout.height))
             cell.reduceMotion = reduceMotion
@@ -419,6 +423,7 @@ import Testing
         #expect(!cell.isTicking)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 100), styleMask: [.borderless],
                               backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
         window.contentView?.addSubview(cell)
         #expect(cell.isTicking)
         cell.tickElapsed()
@@ -543,6 +548,7 @@ import Testing
                                        previewFile: { _ in url })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless],
                               backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
         window.contentView?.addSubview(tile)
         #expect(!tile.acceptsPreviewPanelControl(nil))
         tile.open()

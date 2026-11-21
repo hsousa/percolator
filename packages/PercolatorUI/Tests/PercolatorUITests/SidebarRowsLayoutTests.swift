@@ -196,6 +196,7 @@ import Testing
         let host = NSHostingView(rootView: root)
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: 400), styleMask: [.borderless],
                               backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         window.displayIfNeeded()

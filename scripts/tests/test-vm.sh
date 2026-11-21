@@ -34,6 +34,7 @@ case "$1" in
         # STUB_STATUS (the xcslot shim): the queue as the guest tests see it, into $STUB_LOG.status.
         [[ -n "${STUB_STATUS:-}" ]] && "$STUB_STATUS" status --json > "$STUB_LOG.status" 2> /dev/null
         echo "start $$" >> "$STUB_ORDER"; sleep "${STUB_HOLD:-0}"; if [[ -n "${STUB_GATE:-}" ]]; then for _ in $(seq 1 600); do [[ -e "$STUB_GATE" ]] && break; sleep 0.1; done; fi; echo "end $$" >> "$STUB_ORDER"
+        [[ -n "${STUB_SAY:-}" ]] && echo "$STUB_SAY"
         echo "Test Suite All tests passed. Executed ${STUB_PASSED:-3} tests, with 0 failures"; exit "${STUB_EXIT:-0}" ;;
     esac ;;
 esac
@@ -97,6 +98,11 @@ grep -q '^delete percolator-run-vm1' "$work/log"; check "a failing run still del
 
 reset; run env STUB_PASSED=0
 check "a green run with zero tests exits 3" $((status == 3 ? 0 : 1))
+
+# #882: xcodebuild relaunches a crashed app host and still exits 0 when the relaunch passes.
+reset; run env STUB_SAY="Restarting after unexpected exit, crash, or test timeout in A/b(); summary will include totals from previous launches."
+check "a green run with a relaunched test host exits 1" $((status == 1 ? 0 : 1))
+grep -q 'error: test-vm.sh: the test host crashed and was relaunched' "$work/out"; check "a relaunch says so" $?
 
 reset; run env STUB_NO_IMAGE=1
 check "a missing golden image exits 6 without cloning" $((status == 6 ? 0 : 1))

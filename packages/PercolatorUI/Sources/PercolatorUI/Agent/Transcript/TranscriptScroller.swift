@@ -153,6 +153,15 @@ struct TranscriptScroller {
         return nil
     }
 
+    /// Whether `items` show any of the conversation: a row other than the live activity line.
+    static func hasContent(_ items: [TranscriptItem]) -> Bool {
+        items.contains { item in
+            guard case .row(let row) = item else { return false }
+            if case .activity = row { return false }
+            return true
+        }
+    }
+
     /// The view stopped following on its own (a tall reply): unpinned as if the person had scrolled up.
     mutating func stopFollowing() { pin.release() }
 }

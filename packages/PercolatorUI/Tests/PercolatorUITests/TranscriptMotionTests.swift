@@ -160,6 +160,41 @@ import Testing
         #expect(!history.isSpringing)
     }
 
+    /// A new session shows its activity line before anything else; its first prompt arriving under it starts the
+    /// session, it was never sent from this composer: no spring. The next prompt is a send.
+    @Test func aNewSessionsFirstPromptDoesNotSpring() async throws {
+        let activity = TranscriptRow.activity(TurnActivity(status: .working, startedAt: nil))
+        let model = TranscriptRenderTests.Model([activity], hasMore: false)
+        model.textMotion = true
+        let probe = await TranscriptRenderTests.Probe(model)
+        let coordinator = try #require(probe.coordinator)
+        coordinator.reduceMotionOverride = false
+        let first = TranscriptRow.prompt(UserMessage(id: "first", text: "Start", parentToolUseID: nil))
+        probe.model.replace([first, activity], hasMore: false)
+        await probe.settle()
+        #expect(coordinator.enteringLive.isEmpty)
+        #expect(Self.cell(probe, row: "first")?.isSpringing == false)
+        probe.model.replace([first, TranscriptFollowTests.streaming(1), Self.sent, activity], hasMore: false)
+        await probe.settle()
+        #expect(Self.cell(probe, row: "sent")?.isSpringing == true)
+    }
+
+    /// An empty session's first prompt sent from its own composer (a follow request first) is a send: it springs.
+    @Test func aFirstPromptSentFromThisComposerSprings() async throws {
+        let activity = TranscriptRow.activity(TurnActivity(status: .working, startedAt: nil))
+        let model = TranscriptRenderTests.Model([], hasMore: false)
+        model.textMotion = true
+        let probe = await TranscriptRenderTests.Probe(model)
+        let coordinator = try #require(probe.coordinator)
+        coordinator.reduceMotionOverride = false
+        model.surface.follow()
+        probe.model.replace([activity], hasMore: false)
+        await probe.settle()
+        probe.model.replace([Self.sent, activity], hasMore: false)
+        await probe.settle()
+        #expect(Self.cell(probe, row: "sent")?.isSpringing == true)
+    }
+
     /// Sending re-pins (the table follows its own prompt); other rows landing under a reading position never enter.
     @Test func aRowAddedUnderAReadingPositionNeverEntersLive() async throws {
         let (probe, _) = try await TranscriptFollowTests.pinnedProbe()

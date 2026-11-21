@@ -306,6 +306,12 @@ import PercolatorProtocol
         #expect(TranscriptScroller.newestReplyIndex(in: [Self.prompt, .bottom]) == nil)
     }
 
+    @Test func onlyTheActivityLineIsNoContent() {
+        let activity = TranscriptItem.row(.activity(TurnActivity(status: .working, startedAt: nil)))
+        #expect(!TranscriptScroller.hasContent([activity, .bottom]))
+        #expect(TranscriptScroller.hasContent([Self.prompt, activity, .bottom]))
+    }
+
     @Test func stoppingUnpinsAndSendingOrJumpingRepins() {
         var scroller = TranscriptScroller()
         scroller.stopFollowing()

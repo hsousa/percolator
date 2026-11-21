@@ -137,6 +137,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     let wheelRouter = TranscriptWheelRouter()
 
     private var hasUpdated = false
+    /// Content rows shown (not only the activity line; a new session's first prompt under it isn't a send), or a send
+    /// from this surface (a follow request) before them: until then nothing enters live.
+    private var hasFilled = false, sentBeforeFill = false
     /// The requests of the last update (readable: tests check a request reached the table).
     private(set) var lastFollowRequest = 0
     private(set) var lastJumpRequest = 0
@@ -274,7 +277,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         // The first update for this agent (a new table, or retargeted): where it was left, before its rows are applied.
         var resumed: TranscriptScroller.Anchor?
         // Not in a first update (a made or retargeted table opens at the bottom at once).
-        commitSlides = hasUpdated
+        if hasUpdated, !hasFilled, input.followRequest != lastFollowRequest { sentBeforeFill = true }
+        commitSlides = hasUpdated && (hasFilled || sentBeforeFill)
         defer { commitSlides = false }
         if !hasUpdated {
             resumed = resume(input)
@@ -328,6 +332,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
         let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
         let diff = applyRows(input.rows, leading: leading, replacing: retargets, resuming: resumed)
+        if !hasFilled { hasFilled = TranscriptScroller.hasContent(items) }
         if loadEarlierFinished {
             // The page has landed (this update or the one that prepended it): the anchor waits for nothing else.
             loadEarlierFinished = false
@@ -364,6 +369,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         scroller = TranscriptScroller()
         scroller.pin.userScrolling = userScrolling
         hasUpdated = false
+        hasFilled = false
+        sentBeforeFill = false
         loadEarlierAnchor = nil
         loadEarlierFinished = false
         needsFullHeightNote = false

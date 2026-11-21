@@ -23,3 +23,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0017](0017-daemon-disk-reclaim.md) The daemon reclaims disk for the checkouts it manages (#799)
 - [0018](0018-agents-see-and-prune-their-session-disk.md) Agents see and prune their own session's disk (#810)
 - [0019](0019-conversation-store.md) Percolator owns a conversation store; history and search read it (#862)
+- [0020](0020-projects-have-no-home-session.md) Projects have no home session; project UI is a client-side project page (#703)

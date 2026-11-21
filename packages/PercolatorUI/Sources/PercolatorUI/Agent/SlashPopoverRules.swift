@@ -20,11 +20,11 @@ struct SlashRow: Equatable, Identifiable {
     var argumentHint: String? { detail?.argumentHint }
 }
 
-/// How a row matched the query, best first. `all` = empty query (every row).
-enum SlashMatchTier: Int, Comparable {
-    case exact, prefix, boundary, substring, subsequence, all
-    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
-    /// Return only completes such a row: the person may not mean it (`/` alone, a typo matching as a subsequence).
+/// How a row matched the query: the shared matcher's tiers (`PaletteMatcher`).
+typealias SlashMatchTier = PaletteMatchTier
+
+extension PaletteMatchTier {
+    /// Return only completes such a slash row: the person may not mean it (`/` alone, a typo matching as a subsequence).
     var isWeak: Bool { self == .substring || self == .subsequence || self == .all }
 }
 
@@ -135,9 +135,10 @@ enum SlashPopoverPlacement {
 /// Pure rules for the slash-command popover: ranking, emphasis, selection movement, pick action.
 enum SlashPopoverRules {
     /// A longer query matches nothing (keeps matching cheap however much is typed).
-    static let maxQueryLength = 128
+    static let maxQueryLength = PaletteMatcher.maxQueryLength
 
-    private static let boundaries: Set<String> = [":", "-", "_"]
+    /// What a word boundary follows in a command name (narrower than the palette's: no spaces in names).
+    static let boundaries: Set<String> = [":", "-", "_"]
 
     /// Rows for `query` (the word after the slash). Tiers: exact name, prefix, boundary (starts right after `:`, `-` or `_`), substring,
     /// subsequence; case-insensitive; within a tier the most used first (`usage`: the host's decayed run counts by name,
@@ -148,21 +149,17 @@ enum SlashPopoverRules {
         for query: String, provider: String, commands: [String], native: [String], details: [String: SlashCommandDetail],
         usage: [String: Double] = [:]
     ) -> [SlashRow] {
-        guard query.count <= maxQueryLength else { return [] }
-        let needle = query.map { $0.lowercased() }
         var seen = Set<String>()
         var ranked: [SlashRow] = []
         let candidates = native.map { ($0, true) } + commands.map { ($0, false) }
         for (name, isNative) in candidates where !name.isEmpty && seen.insert(name).inserted {
-            guard let (tier, offsets) = match(needle, in: name) else { continue }
+            guard let found = PaletteMatcher.match(query, in: name, boundaries: boundaries) else { continue }
             let detail = isNative ? SlashNativeDetails.detail(for: name) : details[name]
             ranked.append(SlashRow(
-                name: name, isNative: isNative, provider: provider, detail: detail, matchedOffsets: offsets, matchTier: tier))
+                name: name, isNative: isNative, provider: provider, detail: detail, matchedOffsets: found.offsets,
+                matchTier: found.tier))
         }
-        let score = { (name: String) -> Double in
-            guard let value = usage[name], value.isFinite, value > 0 else { return 0 }
-            return value
-        }
+        let score = { (name: String) in PaletteMatcher.score(usage[name]) }
         return ranked.sorted { lhs, rhs in
             if lhs.matchTier != rhs.matchTier { return lhs.matchTier < rhs.matchTier }
             let leftUse = score(lhs.name), rightUse = score(rhs.name)
@@ -256,31 +253,6 @@ struct SlashDismissal: Equatable {
         self.text = text
         let start = text.utf8.distance(from: text.startIndex, to: range.lowerBound)
         self.range = start..<(start + text.utf8.distance(from: range.lowerBound, to: range.upperBound))
-    }
-}
-
-extension SlashPopoverRules {
-
-    /// Works on per-Character lowercased strings, so a multi-scalar lowercase can't shift offsets.
-    private static func match(_ needle: [String], in name: String) -> (SlashMatchTier, [Int])? {
-        guard !needle.isEmpty else { return (.all, []) }
-        let hay = name.map { $0.lowercased() }
-        guard needle.count <= hay.count else { return nil }
-        if hay == needle { return (.exact, Array(hay.indices)) }
-        let run = { (start: Int) in Array(start..<(start + needle.count)) }
-        let starts = (0...(hay.count - needle.count)).filter { start in
-            hay[start] == needle[0] && hay[start..<(start + needle.count)].elementsEqual(needle)
-        }
-        if starts.first == 0 { return (.prefix, run(0)) }
-        if let start = starts.first(where: { boundaries.contains(hay[$0 - 1]) }) { return (.boundary, run(start)) }
-        if let start = starts.first { return (.substring, run(start)) }
-        var offsets: [Int] = []
-        var next = 0
-        for (offset, char) in hay.enumerated() where next < needle.count && char == needle[next] {
-            offsets.append(offset)
-            next += 1
-        }
-        return next == needle.count ? (.subsequence, offsets) : nil
     }
 }
 

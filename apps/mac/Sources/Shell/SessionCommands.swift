@@ -48,6 +48,14 @@ struct SessionCommands: Commands {
             .keyboardShortcut("h", modifiers: [.command, .shift])
         }
         CommandMenu("Session") {
+            // While a palette is key no scene is focused: the palette's own panel takes ⌘K (its action list).
+            Button("Command Palette…") {
+                if let scene { PaletteLauncher.toggle(app: app, scene: scene, window: NSApp.keyWindow) }
+            }
+            .keyboardShortcut("k")
+            .disabled(scene == nil)
+            .accessibilityIdentifier("menu-command-palette")
+            Divider()
             Button("New Terminal") { actions?.newTerminal() }
                 .keyboardShortcut(browserFocused ? nil : KeyboardShortcut("t"))
                 .disabled(actions?.hasSession != true)

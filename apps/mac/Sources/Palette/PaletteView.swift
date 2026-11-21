@@ -1,0 +1,259 @@
+import PercolatorClient
+import PercolatorUI
+import SwiftUI
+
+/// The Mac renderer of a `PaletteModel` (#863): field with breadcrumb and host chips, the sections or a pushed page or
+/// the ⌘K action list, and the footer. Keys are the panel's (`PalettePanel`); clicks select and run rows.
+struct PaletteView: View {
+    @Bindable var model: PaletteModel
+    @FocusState private var fieldFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            Divider()
+            footer
+        }
+        // The panel's `NSGlassEffectView` is the background (Liquid Glass over whatever is behind the window).
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("palette")
+        .onAppear { Task { @MainActor in fieldFocused = true } }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: Spacing.m) {
+            ForEach(Array(model.breadcrumb.enumerated()), id: \.offset) { _, title in
+                Text(title)
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, Spacing.s)
+                    .padding(.vertical, Spacing.xxs)
+                    .background(.quaternary, in: Capsule())
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("palette-breadcrumb")
+            if model.form == nil {
+                TextField(placeholder, text: $model.fieldText)
+                    .textFieldStyle(.plain)
+                    .font(.title3)
+                    .focused($fieldFocused)
+                    .accessibilityIdentifier("palette-field")
+            } else {
+                Spacer()
+            }
+            if model.isSearching {
+                ProgressView().controlSize(.small)
+            }
+            if model.context.hosts.count > 1, model.page == nil {
+                Text(model.hostScopeTitle ?? String(localized: "All hosts"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .help("⌥⇥ switches the host")
+                    .accessibilityIdentifier("palette-host-scope")
+            }
+        }
+        .padding(.horizontal, Spacing.xl)
+        .padding(.vertical, Spacing.l)
+    }
+
+    private var placeholder: String {
+        if model.actionList != nil { return String(localized: "Search actions") }
+        if let scope = model.scope, model.page == nil { return String(localized: "Search \(scope.title)") }
+        return String(localized: "Search for anything")
+    }
+
+    // MARK: Content
+
+    @ViewBuilder private var content: some View {
+        if let form = model.form {
+            PaletteFormView(model: model, form: form)
+        } else if let list = model.actionList {
+            actionList(list)
+        } else if model.rows.isEmpty {
+            Text(model.fieldText.isEmpty ? String(localized: "Type to search") : String(localized: "No results"))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("palette-empty")
+        } else {
+            rowList
+        }
+    }
+
+    private var rowList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(model.sections) { section in
+                        if !section.section.title.isEmpty {
+                            Text(section.section.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, Spacing.l)
+                                .padding(.top, Spacing.m)
+                                .padding(.bottom, Spacing.xs)
+                                .accessibilityIdentifier("palette-section-\(section.id)")
+                        }
+                        ForEach(section.rows) { row in
+                            PaletteRowView(row: row, selected: row.id == model.selectedID, showsHost: model.hostScope == .all,
+                                           hostName: hostName(row.item.host))
+                                .id(row.id)
+                                .onTapGesture {
+                                    model.selectedID = row.id
+                                    model.handle(.enter)
+                                }
+                        }
+                    }
+                }
+                .padding(Spacing.xs)
+            }
+            .onChange(of: model.selectedID) { _, id in
+                if let id { proxy.scrollTo(id) }
+            }
+        }
+    }
+
+    private func actionList(_ list: PaletteActionList) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(list.actions.enumerated()), id: \.element.id) { index, action in
+                    HStack(spacing: Spacing.m) {
+                        if let symbol = action.symbol { Image(systemName: symbol).frame(width: 18) }
+                        Text(action.title)
+                        Spacer()
+                        if index == 0 { Text("↵").foregroundStyle(.secondary) }
+                        if index == 1 { Text("⌘↵").foregroundStyle(.secondary) }
+                    }
+                    .padding(.horizontal, Spacing.l)
+                    .padding(.vertical, Spacing.s)
+                    .background(index == list.selected ? Color.accentColor.opacity(0.2) : .clear,
+                                in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.performAction(at: index) }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("palette-action-\(action.id)")
+                    .accessibilityAddTraits(index == list.selected ? .isSelected : [])
+                }
+            }
+            .padding(Spacing.xs)
+        }
+    }
+
+    private func hostName(_ ref: HostRef?) -> String? {
+        ref.flatMap { ref in model.context.hosts.first { $0.ref == ref }?.name }
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        HStack(spacing: Spacing.l) {
+            Spacer()
+            if model.actionList == nil, model.form == nil {
+                if let primary = model.footer.primary {
+                    hint(primary.title, "↵").accessibilityIdentifier("palette-footer-primary")
+                }
+                if let secondary = model.footer.secondary {
+                    hint(secondary.title, "⌘↵").accessibilityIdentifier("palette-footer-secondary")
+                }
+                if model.footer.primary != nil {
+                    hint(String(localized: "Actions"), "⌘K").accessibilityIdentifier("palette-footer-actions")
+                }
+            }
+        }
+        .font(.caption)
+        .padding(.horizontal, Spacing.xl)
+        .padding(.vertical, Spacing.m)
+        .frame(minHeight: 32)
+    }
+
+    private func hint(_ title: String, _ keys: String) -> some View {
+        HStack(spacing: Spacing.xs) {
+            Text(title)
+            Text(keys).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One row: symbol, title with the matched characters emphasised, subtitle, and its host when the palette spans hosts.
+private struct PaletteRowView: View {
+    let row: PaletteRow
+    let selected: Bool
+    let showsHost: Bool
+    let hostName: String?
+
+    var body: some View {
+        HStack(spacing: Spacing.m) {
+            if let symbol = row.item.symbol {
+                Image(systemName: symbol).frame(width: 18)
+            }
+            Text(Self.emphasised(row.item.title, offsets: row.match.offsets))
+                .lineLimit(1)
+            if let subtitle = row.item.subtitle {
+                Text(subtitle).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            if showsHost, let hostName {
+                Text(hostName).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.s)
+        .background(selected ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("palette-row-\(row.id)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    static func emphasised(_ title: String, offsets: [Int]) -> AttributedString {
+        let marked = Set(offsets)
+        var result = AttributedString()
+        for (offset, character) in title.enumerated() {
+            var piece = AttributedString(String(character))
+            if marked.contains(offset) { piece.font = .body.bold() }
+            result += piece
+        }
+        return result
+    }
+}
+
+/// A pushed form: its fields, the error the last submit returned, and the submit button (↵ submits too).
+private struct PaletteFormView: View {
+    @Bindable var model: PaletteModel
+    let form: PaletteForm
+    @FocusState private var focused: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.l) {
+            ForEach(form.fields) { field in
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text(field.label).font(.callout).foregroundStyle(.secondary)
+                    TextField(field.placeholder, text: binding(field.id))
+                        .textFieldStyle(.roundedBorder)
+                        .focused($focused, equals: field.id)
+                        .accessibilityIdentifier("palette-form-field-\(field.id)")
+                }
+            }
+            if let error = model.formError {
+                Text(error).foregroundStyle(.red).accessibilityIdentifier("palette-form-error")
+            }
+            HStack {
+                Spacer()
+                Button(form.submitTitle) { model.handle(.enter) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.isSubmitting)
+                    .accessibilityIdentifier("palette-form-submit")
+            }
+        }
+        .padding(Spacing.xl)
+        .onAppear { Task { @MainActor in focused = form.fields.first?.id } }
+    }
+
+    private func binding(_ id: String) -> Binding<String> {
+        Binding(get: { model.formValues[id] ?? "" }, set: { model.formValues[id] = $0 })
+    }
+}

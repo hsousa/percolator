@@ -1,0 +1,385 @@
+import Foundation
+import Observation
+import PercolatorClient
+
+/// A shown row: the item and how the query matched it (offsets of its title to emphasise).
+public struct PaletteRow: Identifiable, Sendable {
+    public let item: PaletteItem
+    public let match: PaletteMatch
+    public var id: String { item.id }
+}
+
+/// A shown section and its rows (never empty).
+public struct PaletteResultSection: Identifiable, Sendable {
+    public let section: PaletteSection
+    public let rows: [PaletteRow]
+    public var id: String { section.id }
+}
+
+/// One plugin asked on one host.
+private struct PaletteSearchJob: Sendable {
+    let plugin: any PalettePlugin
+    let host: HostRef
+}
+
+/// The keys the palette handles; the renderer sends ⌫ only when the field is empty (`backspaceOnEmpty`).
+public enum PaletteKey: Sendable {
+    case up, down, enter, commandEnter, tab, optionTab, backspaceOnEmpty, escape, commandK
+}
+
+/// The ⌘K list of the selected row's actions, filtered by the field.
+public struct PaletteActionList: Sendable {
+    public let itemID: String
+    public internal(set) var query: String
+    public internal(set) var actions: [PaletteAction]
+    public internal(set) var selected: Int
+}
+
+/// The footer's hints: the selected row's ↵ and ⌘↵ actions.
+public struct PaletteFooter: Sendable {
+    public let primary: PaletteAction?
+    public let secondary: PaletteAction?
+}
+
+/// The palette's state and keyboard behaviour, platform-free: the root's fixed sections (instant ones first, async
+/// ones filling in below, debounced and cancelled per keystroke, never moving the selection), ⇥ scopes, the host
+/// scope, pushed pages, the ⌘K action list. A renderer draws it and sends `PaletteKey`s.
+@MainActor @Observable public final class PaletteModel {
+    public private(set) var context: PaletteContext
+    /// The text of the root, scope or pushed list (not the action list's: `fieldText`).
+    public var query = "" { didSet { if query != oldValue { refresh(resettingSelection: true) } } }
+    public private(set) var scope: PaletteScope?
+    public private(set) var pages: [PalettePage] = []
+    public private(set) var sections: [PaletteResultSection] = []
+    public var selectedID: String?
+    public private(set) var actionList: PaletteActionList?
+    /// The shown form's values by field id.
+    public var formValues: [String: String] = [:]
+    public private(set) var formError: String?
+    public private(set) var isSubmitting = false
+    /// Async sections are being asked (debounce included).
+    public private(set) var isSearching = false
+
+    /// Closes the panel; called once per close.
+    @ObservationIgnored public var onClose: (() -> Void)?
+    /// A row's action ran (its id): the host counts usage.
+    @ObservationIgnored public var onUsed: ((String) -> Void)?
+
+    @ObservationIgnored private let plugins: [any PalettePlugin]
+    @ObservationIgnored private let usage: [String: Double]
+    @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let debounce: Duration
+    @ObservationIgnored private var search: Task<Void, Never>?
+    @ObservationIgnored private var generation = 0
+    /// Async rows in arrival order (each batch in its plugin's order): later batches never go above shown rows.
+    @ObservationIgnored private var asyncRows: [PaletteRow] = []
+    /// The query each pushed page replaced, restored on pop.
+    @ObservationIgnored private var savedQueries: [String] = []
+
+    public init(
+        plugins: [any PalettePlugin], context: PaletteContext, usage: [String: Double] = [:],
+        clock: any Clock<Duration> = ContinuousClock(), debounce: Duration = .milliseconds(150)
+    ) {
+        self.plugins = plugins
+        self.context = context
+        self.usage = usage
+        self.clock = clock
+        self.debounce = debounce
+        refresh(resettingSelection: true)
+    }
+
+    // MARK: Derived
+
+    public var rows: [PaletteRow] { sections.flatMap(\.rows) }
+    public var page: PalettePage? { pages.last }
+    public var hostScope: PaletteHostScope { context.hostScope }
+
+    public var selectedRow: PaletteRow? { selectedID.flatMap { id in rows.first { $0.id == id } } }
+
+    /// What the field edits: the action list's filter while it shows, else `query`.
+    public var fieldText: String {
+        get { actionList?.query ?? query }
+        set {
+            guard var list = actionList else { query = newValue; return }
+            list.query = newValue
+            list.actions = Self.filtered(actionsOf: list.itemID, in: rows, query: newValue)
+            list.selected = 0
+            actionList = list
+        }
+    }
+
+    /// The scope chip and pushed pages' titles, outermost first.
+    public var breadcrumb: [String] { (scope.map { [$0.title] } ?? []) + pages.map(\.title) }
+
+    public var footer: PaletteFooter {
+        let actions = selectedRow?.item.actions ?? []
+        return PaletteFooter(primary: actions.first, secondary: actions.dropFirst().first)
+    }
+
+    /// The host scope's name: a host's, or nil for All hosts.
+    public var hostScopeTitle: String? {
+        guard case .host(let ref) = context.hostScope else { return nil }
+        return context.hosts.first { $0.ref == ref }?.name
+    }
+
+    public var form: PaletteForm? {
+        guard case .form(let form)? = page?.content else { return nil }
+        return form
+    }
+
+    // MARK: Keys
+
+    /// Handles `key`; false = it did nothing (the renderer may let the field have it).
+    @discardableResult public func handle(_ key: PaletteKey) -> Bool {
+        if actionList != nil { return handleInActionList(key) }
+        switch key {
+        case .up, .down:
+            let ids = rows.map(\.id)
+            guard !ids.isEmpty else { return false }
+            let current = selectedID.flatMap { ids.firstIndex(of: $0) } ?? 0
+            selectedID = ids[SlashPopoverRules.moved(current, by: key == .up ? -1 : 1, count: ids.count)]
+            return true
+        case .enter:
+            if let form { return submit(form) }
+            guard let row = selectedRow, let action = row.item.actions.first else { return false }
+            perform(action, of: row.item)
+            return true
+        case .commandEnter:
+            guard let row = selectedRow, row.item.actions.count > 1 else { return false }
+            perform(row.item.actions[1], of: row.item)
+            return true
+        case .tab:
+            guard page == nil, scope == nil, let row = selectedRow,
+                  let target = allScopes.first(where: { $0.sections.contains(row.item.section) }) else { return false }
+            enter(target)
+            return true
+        case .optionTab:
+            return cycleHostScope()
+        case .backspaceOnEmpty:
+            return back()
+        case .escape:
+            if !back() { close() }
+            return true
+        case .commandK:
+            guard let row = selectedRow, !row.item.actions.isEmpty else { return false }
+            actionList = PaletteActionList(itemID: row.id, query: "", actions: row.item.actions, selected: 0)
+            return true
+        }
+    }
+
+    private func handleInActionList(_ key: PaletteKey) -> Bool {
+        guard var list = actionList else { return false }
+        switch key {
+        case .up, .down:
+            guard !list.actions.isEmpty else { return true }
+            list.selected = SlashPopoverRules.moved(list.selected, by: key == .up ? -1 : 1, count: list.actions.count)
+            actionList = list
+        case .enter:
+            performAction(at: list.selected)
+        case .escape, .commandK, .backspaceOnEmpty:
+            actionList = nil
+        case .commandEnter, .tab, .optionTab:
+            break
+        }
+        return true
+    }
+
+    /// Runs the action list's action at `index` (↵ or a click); false when no list shows or it has no such action.
+    @discardableResult public func performAction(at index: Int) -> Bool {
+        guard let list = actionList, list.actions.indices.contains(index),
+              let item = rows.first(where: { $0.id == list.itemID })?.item else { return false }
+        actionList = nil
+        perform(list.actions[index], of: item)
+        return true
+    }
+
+    /// Back one level: the action list, a pushed page, then the scope. False at the root.
+    private func back() -> Bool {
+        if !pages.isEmpty {
+            pages.removeLast()
+            formError = nil
+            isSubmitting = false
+            loadForm()
+            let restored = savedQueries.popLast() ?? ""
+            if restored == query { refresh(resettingSelection: true) } else { query = restored }
+            return true
+        }
+        if scope != nil {
+            scope = nil
+            refresh(resettingSelection: true)
+            return true
+        }
+        return false
+    }
+
+    /// Closes the palette: cancels the pending search, then the host's `onClose`.
+    public func close() {
+        cancelSearch()
+        onClose?()
+    }
+
+    // MARK: Actions
+
+    public func perform(_ action: PaletteAction, of item: PaletteItem) {
+        switch action.effect {
+        case .run(let run):
+            onUsed?(item.id)
+            run()
+            close()
+        case .push(let page):
+            onUsed?(item.id)
+            push(page)
+        case .enterScope(let id):
+            guard let target = allScopes.first(where: { $0.id == id }) else { return }
+            onUsed?(item.id)
+            enter(target, clearingQuery: true)
+        }
+    }
+
+    private func push(_ page: PalettePage) {
+        cancelSearch()
+        savedQueries.append(query)
+        pages.append(page)
+        loadForm()
+        if query.isEmpty { refresh(resettingSelection: true) } else { query = "" }
+    }
+
+    private func loadForm() {
+        formValues = Dictionary(uniqueKeysWithValues: (form?.fields ?? []).map { ($0.id, $0.initial) })
+    }
+
+    private func submit(_ form: PaletteForm) -> Bool {
+        guard !isSubmitting else { return false }
+        isSubmitting = true
+        formError = nil
+        let values = formValues, pageID = page?.id
+        Task { [weak self] in
+            let error = await form.submit(values)
+            guard let self, self.page?.id == pageID, self.isSubmitting else { return }
+            self.isSubmitting = false
+            if let error { self.formError = error } else { self.close() }
+        }
+        return true
+    }
+
+    private var allScopes: [PaletteScope] { plugins.flatMap(\.scopes) }
+
+    private func enter(_ target: PaletteScope, clearingQuery: Bool = false) {
+        scope = target
+        if clearingQuery, !query.isEmpty { query = "" } else { refresh(resettingSelection: true) }
+    }
+
+    private func cycleHostScope() -> Bool {
+        guard page == nil, context.hosts.count > 1 else { return false }
+        let others = context.hosts.map(\.ref).filter { $0 != context.windowHost }
+        let cycle = [PaletteHostScope.host(context.windowHost)] + others.map(PaletteHostScope.host) + [.all]
+        let index = cycle.firstIndex(of: context.hostScope) ?? 0
+        context.hostScope = cycle[(index + 1) % cycle.count]
+        refresh(resettingSelection: true)
+        return true
+    }
+
+    // MARK: Results
+
+    private func refresh(resettingSelection: Bool) {
+        cancelSearch()
+        asyncRows = []
+        rebuild()
+        if resettingSelection || selectedRow == nil { selectedID = rows.first?.id }
+        startSearch()
+    }
+
+    /// Recomputes `sections` from the instant items and the async rows so far; the selection stays unless it went.
+    private func rebuild() {
+        if let page {
+            guard case .list(let items) = page.content else { sections = []; return }
+            let ranked = PaletteMatcher.ranked(items, query: query, usage: usage, keywords: \.keywords, key: \.id, title: \.title)
+            let section = PaletteSection(id: page.id, title: "", order: 0)
+            sections = ranked.isEmpty ? [] : [PaletteResultSection(section: section, rows: dedup(ranked.map { PaletteRow(item: $0.element, match: $0.match) }))]
+            return
+        }
+        let known = orderedSections
+        var seen = Set<String>()
+        let candidates = (query.isEmpty && scope == nil ? plugins.flatMap { $0.emptyStateItems(in: context) }
+                                                         : plugins.flatMap { $0.items(in: context) })
+            .filter { item in known.contains { $0.id == item.section && !$0.isAsync } && seen.insert(item.id).inserted }
+        var result: [PaletteResultSection] = []
+        for section in known {
+            let rows: [PaletteRow]
+            if section.isAsync {
+                rows = asyncRows.filter { $0.item.section == section.id && !seen.contains($0.id) }
+            } else if query.isEmpty && scope == nil {
+                rows = candidates.filter { $0.section == section.id }.map { PaletteRow(item: $0, match: .init(tier: .all, offsets: [])) }
+            } else {
+                rows = PaletteMatcher.ranked(
+                    candidates.filter { $0.section == section.id }, query: query, usage: usage, keywords: \.keywords, key: \.id,
+                    title: \.title
+                ).map { PaletteRow(item: $0.element, match: $0.match) }
+            }
+            if !rows.isEmpty { result.append(PaletteResultSection(section: section, rows: dedup(rows))) }
+        }
+        sections = result
+    }
+
+    private func dedup(_ rows: [PaletteRow]) -> [PaletteRow] {
+        var seen = Set<String>()
+        return rows.filter { seen.insert($0.id).inserted }
+    }
+
+    /// Every plugin's sections (first declaration of an id wins), in scope only the scope's: instant by order, then async.
+    private var orderedSections: [PaletteSection] {
+        var seen = Set<String>()
+        let all = plugins.flatMap(\.sections).filter { seen.insert($0.id).inserted }
+            .filter { scope?.sections.contains($0.id) ?? true }
+        return all.enumerated().sorted { lhs, rhs in
+            if lhs.element.isAsync != rhs.element.isAsync { return !lhs.element.isAsync }
+            if lhs.element.order != rhs.element.order { return lhs.element.order < rhs.element.order }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
+    private func cancelSearch() {
+        generation += 1
+        search?.cancel()
+        search = nil
+        isSearching = false
+    }
+
+    /// Asks every plugin on every target host, after the debounce; merges each answer as it arrives, dropping any that
+    /// arrives after the next keystroke.
+    private func startSearch() {
+        guard page == nil, !query.isEmpty, orderedSections.contains(where: \.isAsync) else { return }
+        let generation = generation, query = query, context = context, clock = clock, debounce = debounce
+        let jobs = context.targetHosts.flatMap { host in plugins.map { PaletteSearchJob(plugin: $0, host: host) } }
+        isSearching = true
+        search = Task { [weak self] in
+            do { try await clock.sleep(for: debounce) } catch { return }
+            await withTaskGroup(of: [PaletteItem].self) { group in
+                for job in jobs {
+                    group.addTask { await job.plugin.asyncItems(matching: query, on: job.host, in: context) }
+                }
+                for await items in group {
+                    guard let self, self.generation == generation else { return }
+                    self.merge(items)
+                }
+            }
+            guard let self, self.generation == generation else { return }
+            self.isSearching = false
+        }
+    }
+
+    private func merge(_ items: [PaletteItem]) {
+        let shown = Set(asyncRows.map(\.id))
+        asyncRows += items.filter { !shown.contains($0.id) }.map { item in
+            PaletteRow(item: item, match: PaletteMatcher.match(query, title: item.title, keywords: item.keywords)
+                ?? PaletteMatch(tier: .all, offsets: []))
+        }
+        rebuild()
+        if selectedRow == nil { selectedID = rows.first?.id }
+    }
+
+    private static func filtered(actionsOf itemID: String, in rows: [PaletteRow], query: String) -> [PaletteAction] {
+        let actions = rows.first { $0.id == itemID }?.item.actions ?? []
+        return PaletteMatcher.ranked(actions, query: query, title: \.title).map(\.element)
+    }
+}

@@ -30,6 +30,8 @@ public enum ContentWidth {
     public static let simulatorPicker: CGFloat = 300
     /// A queue row's job popover (`SlotJobPopover`, #746): the job window's layout at a little over its minimum width.
     public static let slotJobPopover: CGFloat = 600
+    /// The command palette panel (⌘K), at most; narrower over a narrow window.
+    public static let palette: CGFloat = 640
     /// A job window's events column (`SlotJobDetailView`).
     public static let slotJobEvents: CGFloat = 240
 }

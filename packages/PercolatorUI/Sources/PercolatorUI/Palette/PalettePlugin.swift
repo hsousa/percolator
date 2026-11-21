@@ -1,0 +1,198 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+
+/// A fixed section of the palette's root. Instant sections come first by `order`, then async ones (daemon results,
+/// `isAsync`) by `order`: whatever matches best, sections never reorder.
+public struct PaletteSection: Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let order: Int
+    public let isAsync: Bool
+
+    public init(id: String, title: String, order: Int, isAsync: Bool = false) {
+        self.id = id
+        self.title = title
+        self.order = order
+        self.isAsync = isAsync
+    }
+}
+
+/// What ⇥ narrows the palette to: only `sections` show (all their items for an empty query), with a chip in the field.
+public struct PaletteScope: Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let sections: [String]
+
+    public init(id: String, title: String, sections: [String]) {
+        self.id = id
+        self.title = title
+        self.sections = sections
+    }
+}
+
+/// Which daemons the palette asks: one host (the window's by default) or every connected one (fan-out).
+public enum PaletteHostScope: Hashable, Sendable {
+    case host(HostRef)
+    case all
+}
+
+/// A host the palette can scope to.
+public struct PaletteHost: Hashable, Sendable {
+    public let ref: HostRef
+    public let name: String
+
+    public init(ref: HostRef, name: String) {
+        self.ref = ref
+        self.name = name
+    }
+}
+
+/// What the palette was opened over: the window's host, session and agent, the hosts it can scope to, and the scope.
+public struct PaletteContext: Sendable {
+    public let windowHost: HostRef
+    /// The connected hosts, the window's among them; their order is the host scope's cycle order.
+    public let hosts: [PaletteHost]
+    public let session: SessionID?
+    public let agent: AgentID?
+    public internal(set) var hostScope: PaletteHostScope
+
+    public init(windowHost: HostRef, hosts: [PaletteHost], session: SessionID? = nil, agent: AgentID? = nil) {
+        self.windowHost = windowHost
+        self.hosts = hosts
+        self.session = session
+        self.agent = agent
+        self.hostScope = .host(windowHost)
+    }
+
+    /// The hosts async sections ask: the scoped one, or every host for All hosts.
+    public var targetHosts: [HostRef] {
+        switch hostScope {
+        case .host(let ref): [ref]
+        case .all: hosts.map(\.ref)
+        }
+    }
+}
+
+/// One row: a title matched by the palette (plus `keywords`), in a section, with its actions (the first = ↵, the
+/// second = ⌘↵, all of them in the ⌘K list). Ids are unique across plugins and hosts (a duplicate shows once).
+public struct PaletteItem: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let subtitle: String?
+    public let symbol: String?
+    public let section: String
+    public let keywords: [String]
+    /// The host a fanned-out row came from (labelled when the palette spans hosts).
+    public let host: HostRef?
+    public let actions: [PaletteAction]
+
+    public init(
+        id: String, title: String, subtitle: String? = nil, symbol: String? = nil, section: String, keywords: [String] = [],
+        host: HostRef? = nil, actions: [PaletteAction]
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.symbol = symbol
+        self.section = section
+        self.keywords = keywords
+        self.host = host
+        self.actions = actions
+    }
+}
+
+/// What an action does: run (then the palette closes), push a view, or narrow to a scope.
+public enum PaletteEffect: Sendable {
+    case run(@MainActor @Sendable () -> Void)
+    case push(PalettePage)
+    case enterScope(String)
+}
+
+public struct PaletteAction: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let symbol: String?
+    public let effect: PaletteEffect
+
+    public init(id: String, title: String, symbol: String? = nil, effect: PaletteEffect) {
+        self.id = id
+        self.title = title
+        self.symbol = symbol
+        self.effect = effect
+    }
+
+    /// An action that runs `perform`, then closes the palette.
+    public init(id: String, title: String, symbol: String? = nil, perform: @escaping @MainActor @Sendable () -> Void) {
+        self.init(id: id, title: title, symbol: symbol, effect: .run(perform))
+    }
+}
+
+/// A pushed view, described as data (each platform renders it): its breadcrumb title and content.
+public struct PalettePage: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let content: PaletteContent
+
+    public init(id: String, title: String, content: PaletteContent) {
+        self.id = id
+        self.title = title
+        self.content = content
+    }
+}
+
+public enum PaletteContent: Sendable {
+    /// Rows the field filters, like the root's.
+    case list([PaletteItem])
+    case form(PaletteForm)
+}
+
+/// A form page: its fields, and `submit` (the values by field id) returning an error to show, or nil to close.
+public struct PaletteForm: Sendable {
+    public let fields: [PaletteFormField]
+    public let submitTitle: String
+    public let submit: @MainActor @Sendable ([String: String]) async -> String?
+
+    public init(
+        fields: [PaletteFormField], submitTitle: String, submit: @escaping @MainActor @Sendable ([String: String]) async -> String?
+    ) {
+        self.fields = fields
+        self.submitTitle = submitTitle
+        self.submit = submit
+    }
+}
+
+public struct PaletteFormField: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let label: String
+    public let placeholder: String
+    public let initial: String
+
+    public init(id: String, label: String, placeholder: String = "", initial: String = "") {
+        self.id = id
+        self.label = label
+        self.placeholder = placeholder
+        self.initial = initial
+    }
+}
+
+/// A built-in feature's contribution to the palette. Instant items are matched by the palette; async items are what a
+/// daemon found for the query (asked per host in the host scope, debounced, cancelled per keystroke), shown as given.
+@MainActor public protocol PalettePlugin: AnyObject, Sendable {
+    var id: String { get }
+    var sections: [PaletteSection] { get }
+    var scopes: [PaletteScope] { get }
+    /// The candidates the palette matches against the query.
+    func items(in context: PaletteContext) -> [PaletteItem]
+    /// What shows before anything is typed at the root.
+    func emptyStateItems(in context: PaletteContext) -> [PaletteItem]
+    /// `query`'s results on `host`, for the plugin's async sections.
+    func asyncItems(matching query: String, on host: HostRef, in context: PaletteContext) async -> [PaletteItem]
+}
+
+public extension PalettePlugin {
+    var scopes: [PaletteScope] { [] }
+    func items(in context: PaletteContext) -> [PaletteItem] { [] }
+    func emptyStateItems(in context: PaletteContext) -> [PaletteItem] { [] }
+    func asyncItems(matching query: String, on host: HostRef, in context: PaletteContext) async -> [PaletteItem] { [] }
+}

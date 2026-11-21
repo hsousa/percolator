@@ -77,6 +77,23 @@ typealias UnitRGB = (red: Double, green: Double, blue: Double)
         nil
         #endif
     }
+
+    /// Whether the key window (where a key event lands) is in macOS full screen; never on iOS.
+    static var keyWindowIsFullScreen: Bool {
+        #if os(macOS)
+        NSApp?.keyWindow?.styleMask.contains(.fullScreen) ?? false
+        #else
+        false
+        #endif
+    }
+
+    /// Takes the key window out of full screen (no-op when it isn't, and on iOS).
+    static func exitKeyWindowFullScreen() {
+        #if os(macOS)
+        guard let window = NSApp?.keyWindow, window.styleMask.contains(.fullScreen) else { return }
+        window.toggleFullScreen(nil)
+        #endif
+    }
 }
 
 /// Styles one platform lacks, mapped to the nearest the other has, so a shared view builds for both.

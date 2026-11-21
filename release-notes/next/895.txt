@@ -1,0 +1,1 @@
+FIXED mac: In full screen, Esc leaves full screen first instead of interrupting the running agent; the next Esc interrupts. (#895)

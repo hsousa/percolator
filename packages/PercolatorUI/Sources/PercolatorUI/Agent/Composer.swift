@@ -10,6 +10,15 @@ public enum ComposerDisabledReason: Equatable, Sendable {
     case providerUnavailable
 }
 
+/// What a bare Esc on the agent surface does (`ComposerState.escapeAction`).
+enum ComposerEscape: Equatable {
+    /// Not the surface's: the field's own Esc / the responder chain.
+    case none
+    case interrupt
+    /// The window is full screen: leave it first, the turn keeps running (#895).
+    case exitFullScreen
+}
+
 enum ComposerState {
     static func canSend(text: String, isSending: Bool, isDisabled: Bool = false) -> Bool {
         canSend(text: text, attachments: ComposerAttachments(), isSending: isSending, isDisabled: isDisabled)
@@ -34,9 +43,13 @@ enum ComposerState {
     }
 
     /// Esc interrupts wherever Interrupt shows, as the CLI's does: in the field, a bare Esc the slash popover leaves
-    /// (`handleSlashKey` first: an open popover only closes).
-    static func escapeInterrupts(_ key: ComposerKey, isTurnActive: Bool, disabled: ComposerDisabledReason?) -> Bool {
-        key == .escape && showsInterrupt(isTurnActive: isTurnActive, disabled: disabled)
+    /// (`handleSlashKey` first: an open popover only closes). In a full-screen window that Esc leaves full screen
+    /// instead (#895); the next one interrupts. Where Esc wouldn't interrupt, full screen changes nothing.
+    static func escapeAction(
+        _ key: ComposerKey, isTurnActive: Bool, disabled: ComposerDisabledReason?, windowFullScreen: Bool
+    ) -> ComposerEscape {
+        guard key == .escape, showsInterrupt(isTurnActive: isTurnActive, disabled: disabled) else { return .none }
+        return windowFullScreen ? .exitFullScreen : .interrupt
     }
 
     /// Esc outside the field (transcript, empty space) is a window shortcut, bound only on the window's focused surface
@@ -360,10 +373,22 @@ struct Composer: View {
 
     private func interrupt() { Task { await session.interrupt() } }
 
-    /// An Esc the field's slash popover left: interrupts a running turn (true), else the field's own (false).
-    func interruptOnEscape(_ key: ComposerKey) -> Bool {
-        guard ComposerState.escapeInterrupts(key, isTurnActive: isTurnActive, disabled: disabled) else { return false }
-        interrupt()
+    /// An Esc the field's slash popover left: interrupts a running turn or leaves full screen (true), else the field's
+    /// own (false).
+    func handleEscape(_ key: ComposerKey) -> Bool {
+        perform(ComposerState.escapeAction(
+            key, isTurnActive: isTurnActive, disabled: disabled, windowFullScreen: PlatformServices.keyWindowIsFullScreen))
+    }
+
+    /// Esc outside the field: bound only where it interrupts, so it always does something.
+    private func escapeOutsideField() { _ = handleEscape(.escape) }
+
+    private func perform(_ action: ComposerEscape) -> Bool {
+        switch action {
+        case .none: return false
+        case .interrupt: interrupt()
+        case .exitFullScreen: PlatformServices.exitKeyWindowFullScreen()
+        }
         return true
     }
 
@@ -372,7 +397,7 @@ struct Composer: View {
     private var escapeShortcut: some View {
         let binds = ComposerState.bindsEscapeShortcut(
             isTurnActive: isTurnActive, disabled: disabled, fieldFocused: focus.wrappedValue, surfaceHasFocus: surfaceHasFocus)
-        return Button(action: interrupt) { EmptyView() }
+        return Button(action: escapeOutsideField) { EmptyView() }
             .buttonStyle(.plain)
             .keyboardShortcut(binds ? KeyboardShortcut(.escape, modifiers: []) : nil)
             .frame(width: 0, height: 0)

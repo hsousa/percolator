@@ -45,13 +45,29 @@ import Testing
 
     /// Esc in the field interrupts wherever Interrupt shows; other keys and an idle or terminal-mode agent leave it alone.
     @Test func escapeInTheFieldInterruptsOnlyWhereInterruptShows() {
-        #expect(ComposerState.escapeInterrupts(.escape, isTurnActive: true, disabled: nil))
-        #expect(ComposerState.escapeInterrupts(.escape, isTurnActive: true, disabled: .providerUnavailable))
-        #expect(!ComposerState.escapeInterrupts(.escape, isTurnActive: true, disabled: .terminal))
-        #expect(!ComposerState.escapeInterrupts(.escape, isTurnActive: false, disabled: nil))
-        for key in [ComposerKey.up, .down, .tab, .returnKey] {
-            #expect(!ComposerState.escapeInterrupts(key, isTurnActive: true, disabled: nil))
+        func action(_ key: ComposerKey, _ active: Bool, _ disabled: ComposerDisabledReason?) -> ComposerEscape {
+            ComposerState.escapeAction(key, isTurnActive: active, disabled: disabled, windowFullScreen: false)
         }
+        #expect(action(.escape, true, nil) == .interrupt)
+        #expect(action(.escape, true, .providerUnavailable) == .interrupt)
+        #expect(action(.escape, true, .terminal) == .none)
+        #expect(action(.escape, false, nil) == .none)
+        for key in [ComposerKey.up, .down, .tab, .returnKey] {
+            #expect(action(key, true, nil) == .none)
+        }
+    }
+
+    /// #895: in a full-screen window the Esc that would interrupt leaves full screen instead; the next one interrupts.
+    /// Where Esc wouldn't interrupt (idle, terminal hand-off, another key) full screen changes nothing.
+    @Test func escapeInAFullScreenWindowLeavesFullScreenBeforeItInterrupts() {
+        func action(_ key: ComposerKey, _ active: Bool, _ disabled: ComposerDisabledReason?) -> ComposerEscape {
+            ComposerState.escapeAction(key, isTurnActive: active, disabled: disabled, windowFullScreen: true)
+        }
+        #expect(action(.escape, true, nil) == .exitFullScreen)
+        #expect(action(.escape, true, .providerUnavailable) == .exitFullScreen)
+        #expect(action(.escape, true, .terminal) == .none)
+        #expect(action(.escape, false, nil) == .none)
+        #expect(action(.returnKey, true, nil) == .none)
     }
 
     /// Outside the field Esc binds only on the focused surface, never while the field (whose Esc meets the popover first)

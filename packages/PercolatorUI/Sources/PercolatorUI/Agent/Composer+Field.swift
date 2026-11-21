@@ -4,9 +4,10 @@ import SwiftUI
 
 /// The composer's text field (#270): `ComposerTextView`, attachment tokens drawn as chips, bound to `text` (model string)
 /// and `selection` (model offsets). Keys: ↑ ↓ Tab Esc Return reach `handleSlashKey` first; an Esc it leaves interrupts a
-/// running turn (`ComposerState.escapeInterrupts`), else goes up the responder chain; a Return it leaves sends only
-/// while no popover shows (Return with the popover up and a pick refused, a command in flight, sends nothing; after a pick
-/// runs the popover stays dismissed on its text, so a later Return sends and `canSend` refuses while it runs).
+/// running turn (`ComposerState.escapeAction`; in full screen it leaves full screen, #895), else goes up the responder
+/// chain; a Return it leaves sends only while no popover shows (Return with the popover up and a pick refused, a command
+/// in flight, sends nothing; after a pick runs the popover stays dismissed on its text, so a later Return sends and
+/// `canSend` refuses while it runs).
 extension Composer {
     /// Disabled (terminal mode or an unavailable provider) dims the field, as the plain `TextField` dimmed its text.
     static func fieldOpacity(isDisabled: Bool) -> Double { isDisabled ? 0.5 : 1 }
@@ -30,7 +31,7 @@ extension Composer {
             chipStyles: ComposerChipStyles.styles(attachments: attachments, text: text, thumbnails: chipThumbnails.mapValues(\.image)),
             focus: focus,
             onSubmit: { if SlashPopoverRules.submitsOnReturn(popoverShowing: slashRows != nil) { send() } },
-            onKey: { handleSlashKey($0) || interruptOnEscape($0) },
+            onKey: { handleSlashKey($0) || handleEscape($0) },
             anchorOffset: slashAnchor,
             onAnchor: { slashAnchorReport = $0 },
             typeAhead: typeAhead, surfaceHasFocus: surfaceHasFocus)

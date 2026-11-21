@@ -1,0 +1,1 @@
+FIXED mac: Agent replies have as much space above them as below, so they no longer crowd what comes before them. (#898)

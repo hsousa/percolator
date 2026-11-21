@@ -5,8 +5,9 @@ import Foundation
 enum TranscriptRowInsets {
     /// Messages, notices, the turn footer and cards (an answered question).
     static let standard = Double(Spacing.l) / 2
-    /// Above an agent reply: more than `standard` so prose breathes under a tool line (its bottom has the action strip).
-    static let replyTop = Double(Spacing.l)
+    /// Above an agent reply: close to the space under it (`standard` + the macOS action strip, 30), so prose sits
+    /// evenly between what precedes and follows it.
+    static let replyTop = Double(Spacing.xxl)
     /// Tool lines (a subagent's included) and thoughts.
     static let compact = 3.0
 

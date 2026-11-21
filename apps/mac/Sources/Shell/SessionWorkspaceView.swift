@@ -73,6 +73,12 @@ struct SessionWorkspaceView: View {
             .background { if scene.draggedTab != nil { tabDropDestination } }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: layout.sideCollapsed)
         }
+        // The view is reused across sessions: showing another session's layout (panels shown or collapsed, sizes) is
+        // instant; only toggling them within a session animates.
+        .transaction(value: facts.sessionID) { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
         .safeAreaInset(edge: .top, spacing: 0) {
             TrustBanner(projectID: facts.projectID, scene: scene, host: host)
         }

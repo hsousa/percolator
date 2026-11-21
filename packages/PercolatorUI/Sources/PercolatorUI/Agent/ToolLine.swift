@@ -43,27 +43,8 @@ public struct ToolLine: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("tool-line-\(tool.id)")
             }
-            if expandable && expanded { ToolBody(tool: tool) } else if expandable, let diff = EditDiff.lines(for: tool), !diff.isEmpty {
-                preview(diff)
-            }
+            if expandable && expanded { ToolBody(tool: tool) }
         }
-    }
-
-    /// A closed edit's first `previewLineCount` diff lines under the title (#858), a click expands the row.
-    private func preview(_ diff: [DiffLine]) -> some View {
-        let shown = Array(diff.prefix(ToolBodyMetrics.previewLineCount))
-        let more = ToolBodyMetrics.previewMore(total: diff.count, shown: shown.count)
-        return Button { toggle() } label: {
-            VStack(alignment: .leading, spacing: Spacing.s) {
-                InlineDiffView(lines: shown, language: Languages.canonical(ToolFile.fileExtension(of: tool)))
-                if let more { Text(verbatim: more).font(.caption).foregroundStyle(.secondary) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .padding(.leading, ToolBodyMetrics.previewInset)
-        .accessibilityIdentifier("tool-preview-\(tool.id)")
     }
 
     private func header(_ summary: ToolSummary, chevron: Bool) -> some View {
@@ -105,7 +86,14 @@ public struct ToolLine: View {
             Label(summary.trailing ?? String(localized: "failed", bundle: #bundle), systemImage: "exclamationmark.triangle.fill")
                 .font(TranscriptType.metadata).foregroundStyle(.statusError)
         case .success:
-            if let text = summary.trailing {
+            if let changes = summary.changes {
+                HStack(spacing: Spacing.xs) {
+                    Text(verbatim: changes.addedText).foregroundStyle(Color.diffAdded)
+                    Text(verbatim: changes.removedText).foregroundStyle(Color.diffRemoved)
+                }
+                .font(TranscriptType.metadata).monospacedDigit()
+                .accessibilityElement(children: .combine)
+            } else if let text = summary.trailing {
                 Text(verbatim: text).font(TranscriptType.metadata).monospacedDigit().foregroundStyle(.secondary)
             }
         }
@@ -116,17 +104,6 @@ public struct ToolLine: View {
 enum ToolBodyMetrics {
     /// Tallest a result picture or the result text may draw, points.
     static let maxContentHeight = 240.0
-    /// Lines of an edit's diff a closed row previews under its title (#858).
-    static let previewLineCount = 8
-    /// How far a preview sits in from the row's leading edge: the title's (tile + gap).
-    static let previewInset = ToolLine.tileSize + Double(Spacing.m)
-
-    /// "N more lines" under a preview of `shown` of `total` diff lines; nil when it shows them all.
-    static func previewMore(total: Int, shown: Int) -> String? {
-        let more = total - shown
-        if more <= 0 { return nil }
-        return more == 1 ? String(localized: "1 more line", bundle: #bundle) : String(localized: "\(more) more lines", bundle: #bundle)
-    }
 }
 
 /// What a tool shows when expanded.

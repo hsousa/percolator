@@ -1,0 +1,1 @@
+IMPROVED: Edit and Write rows in the transcript stay collapsed until you click them, and their added and removed line counts show in green and red. (#896)

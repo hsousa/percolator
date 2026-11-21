@@ -36,31 +36,6 @@ public enum EditDiff {
         return result
     }
 
-    /// At most `cap`, and never more than `lines(for:)`'s count: a diff holds every line of each edit's longer side.
-    /// Counts no further than `cap`, so a large edit is told apart without diffing it. 0 for other tools or malformed input.
-    static func minimumLineCount(for tool: ToolRow, cap: Int) -> Int {
-        func count(_ value: JSONValue?, _ cap: Int) -> Int {
-            guard let text = value?.stringValue, !text.isEmpty, cap > 0 else { return 0 }
-            var lines = 1
-            for byte in text.utf8 where byte == UInt8(ascii: "\n") {
-                lines += 1
-                if lines >= cap { break }
-            }
-            return min(lines, cap)
-        }
-        switch tool.name {
-        case "Edit": return max(count(tool.input["old_string"], cap), count(tool.input["new_string"], cap))
-        case "MultiEdit":
-            var total = 0
-            for edit in tool.input["edits"]?.arrayValue ?? [] where total < cap {
-                total += max(count(edit["old_string"], cap - total), count(edit["new_string"], cap - total))
-            }
-            return min(total, cap)
-        case "Write": return count(tool.input["content"], cap)
-        default: return 0
-        }
-    }
-
     /// Whether a tool of this name makes a diff (`lines(for:)`).
     static func isEdit(_ name: String) -> Bool { name == "Edit" || name == "MultiEdit" || name == "Write" }
 

@@ -47,6 +47,8 @@ extension TranscriptDrawnCell {
         case .function: syntaxColors.function
         case .type: syntaxColors.type
         case .property: syntaxColors.property
+        case .added: diffAddedText
+        case .removed: diffRemovedText
         }
     }
 
@@ -66,6 +68,8 @@ extension TranscriptDrawnCell {
     /// `Color.diffAdded` / `.diffRemoved` (the asset catalog's) at `DiffLayout.washOpacity`.
     private static let diffAddedWash = opacity(NSColor(Color.diffAdded), DiffLayout.washOpacity)
     private static let diffRemovedWash = opacity(NSColor(Color.diffRemoved), DiffLayout.washOpacity)
+    private static let diffAddedText = NSColor(Color.diffAdded)
+    private static let diffRemovedText = NSColor(Color.diffRemoved)
 
     /// SwiftUI's `color.opacity(factor)`: the colour's own alpha times `factor`, per appearance (#813). Never
     /// `withAlphaComponent`: it replaces the alpha, and the label colours are translucent (quaternary 0.1 at "half" drew

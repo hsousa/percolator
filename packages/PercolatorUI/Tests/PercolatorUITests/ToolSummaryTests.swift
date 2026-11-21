@@ -27,14 +27,17 @@ import Testing
         #expect(summary.trailing == "4 lines")
     }
 
-    @Test func editCountsAddedAndRemovedLinesAndExpandsWhenSmall() {
+    /// An edit counts its lines ("+N −M", the halves drawn green/red) and opens collapsed however small it is.
+    @Test func editCountsAddedAndRemovedLinesAndOpensCollapsed() {
         let edit = ToolSummary(Self.tool("Edit", ["file_path": .string("/a/b.swift"), "old_string": .string("a\nb"), "new_string": .string("a\nc\nd")], result: "ok"))
         #expect(edit.title == "Edit b.swift")
         #expect(edit.trailing == "+2 −1")
-        #expect(edit.expandsByDefault)
-        let big = String(repeating: "x\n", count: 30)
-        let large = ToolSummary(Self.tool("Edit", ["file_path": .string("/a"), "old_string": .string(""), "new_string": .string(big)], result: "ok"))
-        #expect(!large.expandsByDefault)
+        #expect(edit.changes == ToolSummary.ChangeCounts(added: 2, removed: 1))
+        #expect(edit.changes?.addedText == "+2" && edit.changes?.removedText == "−1")
+        #expect(!edit.expandsByDefault)
+        let failed = ToolSummary(Self.tool("Edit", ["file_path": .string("/a"), "old_string": .string("a"), "new_string": .string("b")], result: "no", error: true))
+        #expect(failed.trailing == "failed" && failed.changes == nil)
+        #expect(ToolSummary(Self.tool("Read", ["file_path": .string("/a")], result: "x")).changes == nil)
     }
 
     /// The drawn and SwiftUI tool lines ask only whether a row opens expanded (#456): same answer as the full summary,

@@ -150,17 +150,20 @@ import UniformTypeIdentifiers
         #expect(try Self.fold(row, "u").end == note.origin.y + note.layout.height)
     }
 
-    /// A small edit opens expanded (`ToolSummary.opensExpanded`); its diff is one row per line: gutter mark centred in
-    /// its column, wrapped text after it, a wash under added/removed lines, a rounded border as the row's backdrop.
-    @Test func aSmallEditShowsItsDiffExpanded() throws {
+    /// An edit, however small, opens collapsed: no preview, nothing under the header. Its diff (laid out for the open
+    /// state) is one row per line: gutter mark centred in its column, wrapped text after it, a wash under added/removed
+    /// lines, a rounded border as the row's backdrop.
+    @Test func anEditOpensCollapsedOverItsDiff() throws {
         let edit = Self.tool("Edit", input: .object(["file_path": .string("/a.swift"), "old_string": .string("let a = 1"),
                                                      "new_string": .string("let a = 2\nlet b = 3")]),
                              result: Self.result("ok"))
         let row = try #require(Self.layout(edit))
-        #expect(try Self.fold(row, "u").expandsByDefault)
-        #expect(row.expansionKeys.first?.default == true)
+        #expect(try !Self.fold(row, "u").expandsByDefault)
+        #expect(row.expansionKeys.first?.default == false)
+        #expect(row.folds.filter { $0.key == "u" }.count == 1, "no preview band")
+        let header = try #require(row.pieces.first)
+        #expect(row.height([:]) == header.origin.y * 2 + header.layout.height, "closed = the header alone")
         let lines = try #require(EditDiff.lines(for: edit))
-        // The full diff (at the leading edge), not the closed row's preview (#858, inset).
         let diff = try #require(row.pieces.first { $0.origin.x == 0 && $0.layout.texts.count == 2 * lines.count })
         #expect(diff.layout.texts.count == 2 * lines.count)
         let gutters = stride(from: 0, to: diff.layout.texts.count, by: 2).map { diff.layout.texts[$0] }
@@ -173,6 +176,20 @@ import UniformTypeIdentifiers
         #expect(washes == lines.compactMap { $0.kind == .added ? .diffAdded : $0.kind == .removed ? .diffRemoved : nil })
         #expect(row.backdrops.filter { $0.rect.minX == 0 } == [.init(rect: CGRect(x: 0, y: diff.origin.y, width: Self.width, height: diff.layout.height),
                                         radius: ToolLayout.cornerRadius, kind: .border(.quaternary))])
+    }
+
+    /// A finished edit's header ends in "+N" in `.added` (green) then "−M" in `.removed` (red), and still says "+N −M".
+    @Test func anEditsLineCountsDrawGreenAndRed() throws {
+        let edit = Self.tool("Edit", input: .object(["file_path": .string("/a.swift"), "old_string": .string("a\nb"),
+                                                     "new_string": .string("c")]),
+                             result: Self.result("ok"))
+        let row = try #require(Self.layout(edit))
+        let header = try #require(row.pieces.first)
+        let counts = header.layout.texts.filter { text in text.layout.lines.flatMap(\.runs).contains { $0.role == .added || $0.role == .removed } }
+            .sorted { $0.origin.x < $1.origin.x }
+        #expect(counts.map(\.layout.string.string) == ["+1", "−2"])
+        #expect(counts.map { $0.layout.lines.flatMap(\.runs).map(\.role) } == [[.added], [.removed]])
+        #expect(row.regions.first { $0.id == "tool-line-u" }?.text.hasSuffix("+1 −2") == true)
     }
 
     /// A diff line wraps under its own text column, never back under the gutter.

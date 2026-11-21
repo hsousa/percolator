@@ -12,11 +12,19 @@ public struct ToolSummary: Equatable, Sendable {
     /// the title is all arguments (a command) or a sentence.
     public let lead: String?
     public let trailing: String?
+    /// An edit's line counts when `trailing` is its "+N −M" (drawn green/red); nil otherwise.
+    public let changes: ChangeCounts?
     public let status: Status
-    /// Small edits show their diff without a click.
+    /// The row opens without a click: a denial or a screenshot. Never an edit: its diff opens on demand.
     public let expandsByDefault: Bool
 
-    public static let smallEditLineLimit = 15
+    public struct ChangeCounts: Equatable, Sendable {
+        public let added: Int
+        public let removed: Int
+        /// "+N", "−M": `trailing`'s two halves.
+        public var addedText: String { "+\(added)" }
+        public var removedText: String { "−\(removed)" }
+    }
 
     /// A tool call that runs a subagent: its row is a `SubagentBlock`, and the live row waits on it (#579).
     static func isSubagent(_ name: String) -> Bool { name == "Task" || name == "Agent" }
@@ -30,10 +38,11 @@ public struct ToolSummary: Equatable, Sendable {
         var symbol = "wrench.and.screwdriver"
         var title = tool.name
         var trailing: String?
-        var expands = false
+        var changeCounts: ChangeCounts?
         if let percolator = Self.percolatorSummary(tool) {
             (self.symbol, self.title, expandsByDefault) = (percolator.0, percolator.1, notRun != nil || percolator.2)
             self.lead = nil
+            self.changes = nil
             self.trailing = notRun ?? (result?.isError == true ? String(localized: "failed", bundle: #bundle) : nil)
             return
         }
@@ -50,12 +59,8 @@ public struct ToolSummary: Equatable, Sendable {
             symbol = tool.name == "Write" ? "square.and.pencil" : "pencil"
             title = "\(tool.name == "MultiEdit" ? "Edit" : tool.name) \(Self.fileName(input["file_path"]))"
             if let diff = EditDiff.lines(for: tool) {
-                let added = diff.filter { $0.kind == .added }.count
-                let removed = diff.filter { $0.kind == .removed }.count
-                trailing = result?.isError == true
-                    ? String(localized: "failed", bundle: #bundle)
-                    : String(localized: "+\(added) −\(removed)", bundle: #bundle)
-                expands = diff.count <= Self.smallEditLineLimit
+                (trailing, changeCounts) = Self.counted(added: diff.filter { $0.kind == .added }.count,
+                                                        removed: diff.filter { $0.kind == .removed }.count, failed: result?.isError == true)
             }
         case "Grep":
             symbol = "magnifyingglass"
@@ -118,14 +123,9 @@ public struct ToolSummary: Equatable, Sendable {
                 title = "Edit \(changes.count) files"
             }
             let counts = changes.map(Self.changeCounts)
-            let added = counts.map(\.added).reduce(0, +)
-            let removed = counts.map(\.removed).reduce(0, +)
-            trailing = if result?.isError == true {
-                String(localized: "failed", bundle: #bundle)
-            } else if changes.isEmpty {
-                nil
-            } else {
-                String(localized: "+\(added) −\(removed)", bundle: #bundle)
+            if !changes.isEmpty || result?.isError == true {
+                (trailing, changeCounts) = Self.counted(added: counts.map(\.added).reduce(0, +),
+                                                        removed: counts.map(\.removed).reduce(0, +), failed: result?.isError == true)
             }
         case "mcpToolCall":
             symbol = "puzzlepiece.extension"
@@ -144,7 +144,14 @@ public struct ToolSummary: Equatable, Sendable {
         self.symbol = symbol
         self.title = title
         self.lead = Self.lead(of: tool.name, title: title)
-        (self.trailing, expandsByDefault) = (notRun ?? trailing, notRun != nil || expands)
+        (self.trailing, expandsByDefault) = (notRun ?? trailing, notRun != nil)
+        self.changes = notRun == nil ? changeCounts : nil
+    }
+
+    /// An edit's trailing: "failed", else "+N −M" with its counts (drawn green/red).
+    private static func counted(added: Int, removed: Int, failed: Bool) -> (String, ChangeCounts?) {
+        if failed { return (String(localized: "failed", bundle: #bundle), nil) }
+        return (String(localized: "+\(added) −\(removed)", bundle: #bundle), ChangeCounts(added: added, removed: removed))
     }
 
     /// The verb a tool's title starts with, if its title has one.
@@ -172,22 +179,12 @@ public struct ToolSummary: Equatable, Sendable {
         return !result.content.isEmpty
     }
 
-    /// `expandsByDefault` alone, without the rest of the summary: a tool row's fold default (`ToolLayout`), so a large
-    /// edit is ruled out by counting lines, never by diffing it (#456).
+    /// `expandsByDefault` alone, without the rest of the summary (never diffs an edit, #456): a tool row's fold default
+    /// (`ToolLayout`).
     static func opensExpanded(_ tool: ToolRow) -> Bool {
         if tool.denial != nil { return true }
-        if let name = percolatorTool(tool) {
-            if browserTools.contains(name) { return name == "browser_screenshot" && tool.result?.images?.isEmpty == false }
-            if workspaceTools.contains(name) { return false }
-        }
-        switch tool.name {
-        case "Edit", "MultiEdit", "Write":
-            guard EditDiff.minimumLineCount(for: tool, cap: smallEditLineLimit + 1) <= smallEditLineLimit,
-                  let diff = EditDiff.lines(for: tool) else { return false }
-            return diff.count <= smallEditLineLimit
-        default:
-            return false
-        }
+        guard let name = percolatorTool(tool), browserTools.contains(name) else { return false }
+        return name == "browser_screenshot" && tool.result?.images?.isEmpty == false
     }
 
     /// The percolator MCP server's browser tools (#258, #318): Claude names them `mcp__percolator__<tool>`, Codex reports

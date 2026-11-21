@@ -349,9 +349,8 @@ extension PercolatorUITestCase {
         try writeConfig(binary: script)
     }
 
-    /// A fake `claude` whose first turn writes a 20-line file (a `Write`, id `toolu_edit`, closed by default: over
-    /// `ToolSummary.smallEditLineLimit`, so its row is `tool-line-toolu_edit` with the preview `tool-preview-toolu_edit`)
-    /// and ends in `THE-END-MARKER`.
+    /// A fake `claude` whose first turn writes a 20-line file (a `Write`, id `toolu_edit`, row `tool-line-toolu_edit`,
+    /// closed by default like every edit) and ends in `THE-END-MARKER`.
     func installEditFakeClaude() throws {
         let content = (1...20).map { "let value\($0) = \($0)" }.joined(separator: "\\n")
         let turn = daemon.home.appending(path: "edit-turn.jsonl")

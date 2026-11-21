@@ -132,7 +132,7 @@ public enum TranscriptBuilder {
 
     /// A row a run of tool calls can take in: a call drawn as a tool line. A subagent keeps its own block, an
     /// answered question its card (by name, so a question's answer landing never moves it in or out of a run) and an
-    /// edit its row, which previews its diff (#858).
+    /// edit its own row (its diff on demand).
     static func joinsRun(_ row: TranscriptRow) -> Bool {
         guard case .tool(let tool) = row else { return false }
         return !ToolSummary.isSubagent(tool.name) && tool.name != AnsweredQuestions.toolName && !EditDiff.isEdit(tool.name)

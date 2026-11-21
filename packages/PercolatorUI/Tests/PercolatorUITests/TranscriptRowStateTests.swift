@@ -94,7 +94,7 @@ import AppKit
     static func editTool(id: String) -> ToolRow {
         ToolRow(
             id: id, name: "Edit",
-            // 15 diff lines: still opens expanded, and taller than its 8-line closed preview (#858).
+            // 15 diff lines; opens collapsed like every edit.
             input: .object(["file_path": .string("/tmp/a.swift"), "old_string": .string("a"),
                             "new_string": .string((1...14).map { "line \($0)" }.joined(separator: "\n"))]),
             result: ToolResult(toolUseID: "t", content: "ok", isError: false, truncated: false), children: [])
@@ -171,25 +171,26 @@ import AppKit
         #expect(abs(rebuilt - first) < 0.5)
     }
 
-    @Test func storedCollapseOverridesExpandsByDefault() async {
+    /// An edit opens collapsed (its diff on demand); a stored expansion opens it.
+    @Test func anEditOpensCollapsedUntilExpanded() async {
         let edit = Self.editTool(id: "e1")
-        #expect(ToolSummary(edit).expandsByDefault)
+        #expect(!ToolSummary(edit).expandsByDefault)
         let state = TranscriptRowState()
-        state.setExpanded("e1", false)
-        let collapsed = await Self.height(of: ToolLine(tool: edit), state: state)
+        state.setExpanded("e1", true)
+        let expanded = await Self.height(of: ToolLine(tool: edit), state: state)
         let byDefault = await Self.height(of: ToolLine(tool: edit), state: TranscriptRowState())
-        #expect(byDefault > collapsed + 10)
+        #expect(expanded > byDefault + 100)
     }
 
     @Test func withoutAStoreToolLineStillHonoursExpandsByDefault() async {
         let edit = Self.editTool(id: "e2")
-        let collapsed = await Self.height(of: ToolLine(tool: edit), state: {
+        let expanded = await Self.height(of: ToolLine(tool: edit), state: {
             let state = TranscriptRowState()
-            state.setExpanded("e2", false)
+            state.setExpanded("e2", true)
             return state
         }())
         let noStore = await Self.height(of: ToolLine(tool: edit), state: nil)
-        #expect(noStore > collapsed + 10)
+        #expect(expanded > noStore + 100)
         let freshStore = await Self.height(of: ToolLine(tool: edit), state: TranscriptRowState())
         #expect(abs(noStore - freshStore) < 0.5)
     }

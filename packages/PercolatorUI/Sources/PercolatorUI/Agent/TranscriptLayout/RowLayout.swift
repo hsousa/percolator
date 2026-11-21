@@ -375,7 +375,7 @@ struct Fold: Equatable, Sendable {
     let toggle: CGRect
     /// Its disclosure chevron, pointing down while expanded; nil: none (Show more / Show less).
     var chevron: CGRect?
-    /// Collapsed while its key is expanded (a closed edit's diff preview, #858): the band is the state's opposite.
+    /// Collapsed while its key is expanded (a closed group's live entry line): the band is the state's opposite.
     var inverted = false
 
     var height: Double { end - start }

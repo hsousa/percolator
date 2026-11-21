@@ -9,6 +9,8 @@ enum TextRole: Int, Sendable {
     case error
     /// Highlighted code (a tool's diff, #736): `SyntaxPalette` per kind.
     case keyword, string, comment, number, function, type, property
+    /// An edit's "+N" / "−M" (`Color.diffAdded` / `.diffRemoved`).
+    case added, removed
 
     /// A highlight span's role: its `SyntaxPalette` kind, else the text colour.
     static func syntax(_ kind: HighlightKind) -> TextRole {

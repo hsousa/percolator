@@ -44,7 +44,7 @@ import Testing
     // MARK: Table
 
     /// A tool row is drawn (no hosting root) at its collapsed height; expanding it through the row state moves the
-    /// height to the expanded one without a layout, animated; a small edit shows expanded by default.
+    /// height to the expanded one without a layout, animated; an edit opens collapsed.
     @Test func aToolRowIsDrawnAndTogglesWithoutALayout() async throws {
         let rows = Rows.proseRows(2) + [Self.bash, Self.edit]
         let (probe, store) = await Prose.probe(rows)
@@ -54,8 +54,8 @@ import Testing
         let bash = try #require(store.layout(for: Self.bash, in: coordinator.layoutContext))
         let edit = try #require(store.layout(for: Self.edit, in: coordinator.layoutContext))
         #expect(abs(try Prose.rowHeight(probe, "u") - bash.height(["u": false])) < 0.5)
-        #expect(abs(try Prose.rowHeight(probe, "e") - edit.height(["e": true])) < 0.5, "a small edit opens expanded")
-        #expect(Rows.drawnCells(probe)["e"]?.isExpanded == true)
+        #expect(abs(try Prose.rowHeight(probe, "e") - edit.height(["e": false])) < 0.5, "an edit opens collapsed")
+        #expect(Rows.drawnCells(probe)["e"]?.isExpanded == false)
 
         let requests = coordinator.counters.layoutRequests, animations = coordinator.counters.heightAnimations
         coordinator.rowState.toggle("u", default: false)
@@ -71,9 +71,9 @@ import Testing
         #expect(abs(try Prose.rowHeight(probe, "u") - bash.height(["u": true, "u#output": true])) < 0.5)
         #expect(bash.height(["u": true, "u#output": true]) > bash.height(["u": true]))
 
-        coordinator.rowState.toggle("e", default: true)
+        coordinator.rowState.toggle("e", default: false)
         await probe.settle()
-        #expect(abs(try Prose.rowHeight(probe, "e") - edit.height(["e": false])) < 0.5, "toggled from its default")
+        #expect(abs(try Prose.rowHeight(probe, "e") - edit.height(["e": true])) < 0.5, "toggled from its default")
     }
 
     /// The expansion lives in the row state: a reload (cell reuse) shows the call expanded, its clamp open.
@@ -92,14 +92,14 @@ import Testing
     }
 
     /// A click on the header toggles the call with its default; one on Show more its clamp; the cell's table hands
-    /// the default to the row state (a small edit's first click collapses it).
+    /// the default to the row state (an edit's first click expands it).
     @Test func clicksToggleTheHeaderAndTheClamp() async throws {
         let (probe, store) = await Prose.probe([Self.edit, Self.bash])
         let coordinator = try #require(probe.coordinator)
         let edit = try #require(store.layout(for: Self.edit, in: coordinator.layoutContext))
         let editCell = try #require(Rows.drawnCells(probe)["e"])
         #expect(editCell.click(at: Self.point(try Layouts.fold(edit, "e").toggle, in: editCell)))
-        #expect(!coordinator.rowState.isExpanded("e", default: true))
+        #expect(coordinator.rowState.isExpanded("e", default: false))
 
         let layout = try Self.layout(Self.bash)
         let cell = Self.cell(layout, expansion: ["u": true])
@@ -201,31 +201,6 @@ import Testing
             .map { $0.layout.texts.first?.layout.string.string } == ["Show less"])
         #expect(cell.accessibilityRegions.first { $0.accessibilityIdentifier() == "tool-output-u" }?.accessibilityLabel()
                 == "Show less")
-    }
-
-    /// #858: a closed edit draws its diff preview and a click on it (or its accessibility element) toggles the call; open,
-    /// the preview and its element are gone.
-    @Test func aClickOnAClosedEditsPreviewExpandsIt() throws {
-        let content = (0..<20).map { "line \($0)" }.joined(separator: "\n")
-        let row = TranscriptRow.tool(Layouts.tool("Write", id: "e", input: .object(["file_path": .string("/a.txt"),
-                                                                                    "content": .string(content)]),
-                                                  result: Layouts.result("ok", id: "e")))
-        let layout = try Self.layout(row)
-        let cell = Self.cell(layout, expansion: ["e": false])
-        let preview = try #require(layout.pieces.first { $0.origin.x == ToolBodyMetrics.previewInset && $0.layout.texts.count == 16 })
-        #expect(cell.isShown(preview))
-        #expect(cell.accessibilityRegions.map { $0.accessibilityIdentifier() } == ["tool-line-e", "tool-preview-e"])
-        let point = Self.point(CGRect(x: preview.origin.x + 4, y: preview.origin.y + 4, width: 1, height: 1), in: cell)
-        #expect(cell.press(at: point) == .toggle(key: "e", default: false))
-        var toggled: [String] = []
-        cell.onToggle = { key, _ in toggled.append(key) }
-        #expect(cell.accessibilityRegions.last?.accessibilityPerformPress() == true)
-        #expect(toggled == ["e"])
-
-        cell.show(layout, expansion: ["e": true])
-        #expect(!cell.isShown(preview))
-        // The full diff's own (id-less) text region is there instead.
-        #expect(cell.accessibilityRegions.map { $0.accessibilityIdentifier() }.compactMap { $0 }.filter { !$0.isEmpty } == ["tool-line-e"])
     }
 
     /// A collapse keeps drawing the expanded call until the row has shrunk to its collapsed height (a wipe).

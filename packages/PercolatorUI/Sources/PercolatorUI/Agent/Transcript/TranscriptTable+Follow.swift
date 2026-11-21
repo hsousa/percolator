@@ -74,7 +74,8 @@ extension TranscriptTableCoordinator {
         guard scroller.pin.isPinned, animatesText, !isCatchingUp, let tableView else { return false }
         var replyTop: Double?
         if let index = TranscriptScroller.newestReplyIndex(in: items) {
-            replyTop = Double(tableView.rect(ofRow: index + 1).minY)
+            // Under a top bar (#886) the first line stops below it, not under it.
+            replyTop = Double(tableView.rect(ofRow: index + 1).minY) - obscuredTop
         }
         guard case .stop(let offset) = TranscriptScroller.followTarget(bottom: bottomOffset, replyTop: replyTop, visibleTop: visibleTop) else {
             return false

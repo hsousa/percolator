@@ -13,9 +13,8 @@ struct SidePanel: View {
     let frames: TabDropFrames
 
     var body: some View {
-        VStack(spacing: 0) {
-            EditorTabStrip(facts: facts, region: .side, selected: selected, scene: scene, host: host, frames: frames)
-            Divider()
+        // The strip is a bar over the body (#886): scroll views run under it (and the toolbar) and show through its frost.
+        Group {
             if facts.layout.side.isEmpty {
                 ContentUnavailableView {
                     Label("Nothing Here Yet", systemImage: "sidebar.trailing")
@@ -32,6 +31,10 @@ struct SidePanel: View {
             } else {
                 SurfaceBody(surface: selected, sessionID: facts.sessionID, scene: scene, host: host)
             }
+        }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            EditorTabStrip(facts: facts, region: .side, selected: selected, scene: scene, host: host, frames: frames)
+                .tabStripBar()
         }
         .background(.background)
         .accessibilityElement(children: .contain)

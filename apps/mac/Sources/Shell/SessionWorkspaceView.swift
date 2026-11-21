@@ -15,6 +15,8 @@ struct SessionWorkspaceView: View {
     @State private var sideDragFraction: Double?
     /// Live region frames for the tab drag (#265); only drag callbacks and `TabDropOverlay` read them.
     @State private var frames = TabDropFrames()
+    /// How far the toolbar's frost fades out over the strips' top edge: inside their padding above the tabs.
+    private static let toolbarFrostFade = 4.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.bodyProbe) private var bodyProbe
 
@@ -35,9 +37,15 @@ struct SessionWorkspaceView: View {
             HStack(spacing: 0) {
                 GeometryReader { proxy in
                     VStack(spacing: 0) {
-                        EditorTabStrip(facts: facts, region: .main, selected: selection.main, scene: scene, host: host, frames: frames)
-                        Divider()
+                        // The strip is a bar over the body (#886): scroll views run under it (and the toolbar) and show
+                        // through its frost; everything else lays out below it.
                         SurfaceBody(surface: selection.main, sessionID: facts.sessionID, scene: scene, host: host)
+                            .safeAreaBar(edge: .top, spacing: 0) {
+                                EditorTabStrip(
+                                    facts: facts, region: .main, selected: selection.main, scene: scene, host: host, frames: frames
+                                )
+                                .tabStripBar()
+                            }
                         if !layout.bottomCollapsed {
                             divider(height: proxy.size.height)
                             BottomPanel(facts: facts, selected: selection.bottom, scene: scene, host: host, frames: frames)
@@ -82,6 +90,25 @@ struct SessionWorkspaceView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             TrustBanner(projectID: facts.projectID, scene: scene, host: host)
         }
+        // One frosted layer behind the whole toolbar (#886), over every region's content: one layer blurs across the
+        // regions' edges, where a layer per region stopped hard at the divider (a seam when the regions' content
+        // differs). Its bottom fades out over the strips' top edge, whose own frost starts there: two frosts meeting
+        // hard drew a line.
+        .overlay(alignment: .top) {
+            // Fade-high at the content's top, grown into the top safe area: the toolbar plus the fade.
+            FrostedBar()
+                .mask {
+                    VStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: Self.toolbarFrostFade)
+                    }
+                }
+                .ignoresSafeArea(.container, edges: .top)
+                .frame(height: Self.toolbarFrostFade, alignment: .top)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .onChange(of: facts.sessionID) { // the view is reused across sessions: a drag is per session
             dragFraction = nil
             sideDragFraction = nil
@@ -97,6 +124,9 @@ struct SessionWorkspaceView: View {
         .accessibilityIdentifier("workspace")
         .modifier(TypingWindowTitle(facts: facts, titles: host.titleReveals))
         .navigationSubtitle(facts.subtitle)
+        // The workspace's frost covers the toolbar (#886): the toolbar's own background would draw its separator above
+        // the main strip whenever no scroll view runs under it (an agent's empty state).
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

@@ -19,6 +19,8 @@ struct TranscriptTable: NSViewRepresentable {
     let jumpRequest: Int
     /// Where the agent's transcript was left (#795): kept when the table leaves the agent, restored when it shows it.
     let memory: TranscriptMemory?
+    /// How far the scroll view runs under a top bar (#886): added to the top spacer, the scroller starts below it.
+    var obscuredTop = 0.0
     /// Mirrors "not pinned" for the pill; written on the next run-loop turn, never during an update.
     @Binding var showsJumpToLatest: Bool
 
@@ -34,6 +36,7 @@ struct TranscriptTable: NSViewRepresentable {
         coordinator.showsJumpToLatest = $showsJumpToLatest
         coordinator.environmentReducesMotion = context.environment.accessibilityReduceMotion
         coordinator.textMotion = context.environment.textMotion
+        coordinator.setObscuredTop(obscuredTop)
         coordinator.update(TranscriptTableCoordinator.Input(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
@@ -570,7 +573,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     func numberOfRows(in tableView: NSTableView) -> Int { items.count + 1 }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard row > 0, row <= items.count else { return Self.edgeInset }
+        if row == 0 { return Self.edgeInset + obscuredTop }
+        guard row <= items.count else { return Self.edgeInset }
         return height(ofItem: row - 1)
     }
 
@@ -640,6 +644,19 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     // MARK: Scrolling
+
+    /// How far the scroll view runs under a top bar (#886): the top spacer grows by it and the scroller starts below
+    /// it, so the first row opens clear of the bar and scrolls under it.
+    private(set) var obscuredTop = 0.0
+
+    func setObscuredTop(_ inset: Double) {
+        let inset = max(0, inset.rounded())
+        guard inset != obscuredTop else { return }
+        obscuredTop = inset
+        scrollView?.scrollerInsets.top = inset
+        // Before the first update the table has no rows laid out yet: its first pass reads the new height.
+        if hasUpdated { changeHeights(IndexSet(integer: 0)) }
+    }
 
     var visibleTop: Double { Double(scrollView?.contentView.bounds.minY ?? 0) }
 

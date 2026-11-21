@@ -18,7 +18,10 @@ public struct TranscriptView: View {
     /// Mirrors the table (same for every agent: the table sets it on its first update).
     @State private var showsJumpToLatest = false
     @Environment(\.messageActionContext) private var messageActionContext
-    #if !os(macOS)
+    #if os(macOS)
+    /// How far the table runs under a top bar (#886: the tab strip, the toolbar): its first row starts below it.
+    @State private var obscuredTop = 0.0
+    #else
     @Environment(\.transcriptFiles) private var files
     #endif
 
@@ -71,10 +74,14 @@ public struct TranscriptView: View {
         TranscriptTable(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: hasMore, isLoadingOlder: isLoadingOlder,
             loadOlder: loadOlder, followRequest: requests.followRequest, jumpRequest: requests.jumpRequest,
-            memory: requests.transcript, showsJumpToLatest: $showsJumpToLatest
+            memory: requests.transcript, obscuredTop: obscuredTop, showsJumpToLatest: $showsJumpToLatest
         )
         // On the table's scroll view only: the pill above is a sibling, so a query for `transcript` never matches it.
         .accessibilityIdentifier("transcript")
+        // Scrolls under a top bar (#886): the bar's frost shows the transcript through it. Extends only when the table
+        // meets the top edge (no banner above it); the inset it runs under becomes the table's top spacer.
+        .ignoresSafeArea(.container, edges: .top)
+        .onGeometryChange(for: Double.self) { Double($0.safeAreaInsets.top) } action: { obscuredTop = $0 }
         #else
         // A platform host (`UICollectionView`) comes with the iOS app; until then a plain stack, which drops Load
         // earlier, follow and jump requests (it only starts at the bottom) and the Jump to latest pill.

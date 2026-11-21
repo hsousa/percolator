@@ -83,7 +83,8 @@ public struct AgentSurfaceView: View {
     /// fill the slash popover's footer and decide whether a pick runs or only completes. `commandUsage` (the host's run
     /// counts, #824) ranks the popover; `onSlashCommandUsed` reports a run (nil: none counted).
     /// `startError` (why the session's first prompt couldn't start) shows above the composer; `onSent` runs on every
-    /// prompt sent from the composer (the host clears the error then). `provider` is what gates the tasks chip, the turn
+    /// prompt sent from the composer without a draft (the host clears the error then); a draft's sends run the host's
+    /// `ComposerDraft.Hooks.didSend` instead, shown or not (#800). `provider` is what gates the tasks chip, the turn
     /// cost and the usage link (`ProviderInfo.effective`: nil is Claude's capabilities). `linkPreviewer` gives transcript links
     /// a preview card on click (nil: links only open). `onFork` opens the fork sheet for a reply; nil hides Fork (the
     /// provider can't fork). `attachments` gives the composer its + menu, paste, drop and strip and the transcript its

@@ -7,8 +7,8 @@ import PercolatorProtocol
 @MainActor @Observable
 public final class AgentSurfaceState {
     /// Bumped on every send from the surface (composer, Retry, a queued message's Send now): the transcript re-pins
-    /// to the bottom.
-    private(set) var followRequest = 0
+    /// to the bottom; a draft's send (`ComposerDraft.Hooks.didSend`, #800) too, shown or not.
+    public private(set) var followRequest = 0
     /// Bumped by the Jump to latest pill.
     private(set) var jumpRequest = 0
     /// The composer's text, selection, notice, sends and draft write (#792).

@@ -161,7 +161,7 @@ final class ComposerModel {
         onSend: () -> Void = {}
     ) {
         isSending = true
-        if target.draft == nil { onSend() } // a draft's sends run `onSend` through `sendCount`
+        if target.draft == nil { onSend() } // a draft's sends run the host's `ComposerDraft.Hooks.didSend` instead (#800)
         Task {
             let sent = if let draft = target.draft {
                 await draft.send(prompt, attachments: outgoing)

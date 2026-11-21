@@ -58,6 +58,23 @@ import Testing
         #expect(scene.state.draft(for: Self.agent) == "Fix it")
     }
 
+    /// #800: a draft's send runs the after-send step from the draft's hooks, whether or not a composer shows the agent (a
+    /// kept press resolving after a switch): only its agent's start error goes and only its transcript is asked to re-pin.
+    @Test func aDraftSendClearsItsAgentsStartErrorAndRepinsItsTranscript() {
+        let scene = SceneModel()
+        let other = AgentID(host: HostID(rawValue: "h"), local: "b")
+        scene.startErrors[Self.agent] = "Couldn't start"
+        scene.startErrors[other] = "kept"
+        let sessions = AgentSessionRegistry { AgentSession(agent: $0, source: { nil }) }
+        let hooks = ComposerDraftHost.hooks(agent: Self.agent, scene: scene, sessions: sessions)
+        hooks.didSend()
+        #expect(scene.startErrors == [other: "kept"])
+        #expect(scene.surfaceState(for: Self.agent).followRequest == 1)
+        #expect(scene.surfaceState(for: other).followRequest == 0)
+        hooks.didSend()  // a later send is harmless
+        #expect(scene.surfaceState(for: Self.agent).followRequest == 2)
+    }
+
     @Test func aPendingAttachmentGoesWithItsAgent() {
         let scene = SceneModel()
         scene.attachToComposer(StoredAttachment(info: Self.info), agent: Self.agent)

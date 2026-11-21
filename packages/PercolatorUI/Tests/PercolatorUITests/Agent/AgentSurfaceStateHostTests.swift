@@ -139,14 +139,14 @@ import Testing
     }
 
     /// Switching a kept surface flushes the first agent's pending draft write to that agent in the same pass (not 150 ms
-    /// later, never to the shown one), and the other draft's own send count is no send.
+    /// later, never to the shown one), and showing a draft that sent before is no send.
     @Test func aSwitchFlushesThePendingWriteToItsAgentAndSendsNothing() async throws {
         let (one, other) = (AgentSurfaceState(), AgentSurfaceState())
         let (recordOne, recordOther) = (Record(), Record())
         let draftHost = DraftHost()
         let draftOne = ComposerModelTests.draft(hooks: draftHost.hooks)
         let draftOther = ComposerModelTests.draft(hooks: draftHost.hooks)
-        await draftOther.send("earlier", attachments: []) // another count than the first draft's
+        await draftOther.send("earlier", attachments: []) // a draft that sent before it is shown
         let (sessionOne, sessionOther) = (await session("a"), await session("b"))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -169,6 +169,27 @@ import Testing
         window.close()
         await sessionOne.stop()
         await sessionOther.stop()
+    }
+
+    /// #800: a draft's send runs the after-send step from the draft (`Hooks.didSend`), never also the shown composer's
+    /// `onSent`: once per send, whether the agent shows or not.
+    @Test func aShownDraftsSendRunsTheAfterSendStepOnce() async throws {
+        let state = AgentSurfaceState()
+        let record = Record()
+        let draftHost = DraftHost()
+        let draft = ComposerModelTests.draft(hooks: draftHost.hooks)
+        let session = await session("a")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let hosting = NSHostingView(rootView: surface(session, state: state, draft: draft, record: record))
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        #expect(await waitUntil { composer(in: window) != nil })
+        await draft.send("go", attachments: [])
+        #expect(draftHost.afterSends == [0])
+        #expect(await staysFalse(for: .milliseconds(200)) { record.sent != 0 || draftHost.afterSends.count != 1 })
+        window.close()
+        await session.stop()
     }
 
     /// A surface whose host owns no state object keeps one itself: it still shows its transcript and composer

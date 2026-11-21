@@ -270,10 +270,7 @@ struct Composer: View {
                     onHover: { [model] in model.slashHighlightID = $0 }, onPick: { pickSlash($0, forceComplete: false) })
             })
             .padding(Spacing.l)
-            // A send of this agent's draft (also a kept press's); another agent's draft showing is not a send.
-            .onChange(of: draft.map { ComposerDraftState(draft: $0, value: $0.sendCount) }) { old, new in
-                if let old, let new, old.draft === new.draft, old.value != new.value { onSend() }
-            }
+            // A draft's sends run their after-send step from the draft (`ComposerDraft.Hooks.didSend`, #800), shown or not.
             // The draft changed its own text (a stored attach, a kept press's send): a text change for the notice and popover.
             .onChange(of: draft.map { ComposerDraftState(draft: $0, value: $0.text) }) { old, new in
                 if let old, let new, old.draft === new.draft, old.value != new.value { model.draftTextChanged(to: new.value) }

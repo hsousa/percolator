@@ -32,6 +32,8 @@ final class GatedAttachmentTransport: AttachmentTransport {
     var texts: [String] = []
     var persisted: [ComposerAttachments] = []
     var outcome: ComposerDraft.SendOutcome = .sent
+    /// How often the draft ran its after-send step (`Hooks.didSend`), each with the sends started by then.
+    var afterSends: [Int] = []
     private let signal = AsyncStream<String>.makeStream()
 
     var hooks: ComposerDraft.Hooks {
@@ -42,7 +44,8 @@ final class GatedAttachmentTransport: AttachmentTransport {
                 return outcome
             },
             persistText: { [self] in texts.append($0) },
-            persistAttachments: { [self] in persisted.append($0) })
+            persistAttachments: { [self] in persisted.append($0) },
+            didSend: { [self] in afterSends.append(sent.count) })
     }
 
     /// The next send's text; nil (and a recorded issue) when none comes within `timeout`.
@@ -136,6 +139,31 @@ final class Once<T: Sendable>: Sendable {
         #expect(draft.attachments.isEmpty)
         #expect(host.persisted.last?.isEmpty == true)
         #expect(draft.uploads.states.isEmpty)
+    }
+
+    /// #800: a kept press resolving while no composer shows the agent still runs the after-send step (re-pin, start error
+    /// cleared), once, before the send goes out.
+    @Test func aKeptPressRunsTheAfterSendStepOnceWithNoComposer() async {
+        let host = DraftHost(), transport = GatedAttachmentTransport()
+        let draft = Self.make(host, transport: transport)
+        let text = Self.attached(draft)
+        #expect(draft.press(text) == .wait)
+        #expect(host.afterSends.isEmpty, "a kept press isn't sent yet")
+        transport.finish(with: Self.info)
+        #expect(await host.nextSend() == text)
+        await expectEventually("the send's answer") { !draft.isBusy }
+        await settle()
+        #expect(host.afterSends == [0])
+    }
+
+    /// Every send started runs it, a refused one too (the person pressed Send; the error banner then is the refusal's).
+    @Test func aRefusedSendRunsTheAfterSendStepToo() async {
+        let host = DraftHost(), transport = GatedAttachmentTransport()
+        host.outcome = .refused(nil)
+        let draft = Self.make(host, transport: transport)
+        #expect(await draft.send("go", attachments: []) == false)
+        #expect(await draft.send("again", attachments: []) == false)
+        #expect(host.afterSends == [0, 1])
     }
 
     @Test func anEditCancelsTheKeptPress() async {

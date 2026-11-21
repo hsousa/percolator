@@ -27,19 +27,25 @@ public final class ComposerDraft {
         public var imageSize: @MainActor () -> ImageSizePreset
         /// `attachment.derive` for the agent (#271): a stored full image at another size; nil: stored items can't be resized.
         public var derive: (@MainActor (AttachmentID, ImageSizePreset) async throws -> AttachmentInfo)?
+        /// A send of the draft starts (a press or a kept press resolving, refused or not; #800): the host's after-send step
+        /// (re-pin the agent's transcript, clear its start error), run here so it runs with no composer showing the agent.
+        /// The composer never runs its own `onSend` for a draft.
+        public var didSend: @MainActor () -> Void
 
         public init(
             send: @escaping @MainActor (String, [PromptAttachment]) async -> SendOutcome,
             persistText: @escaping @MainActor (String) -> Void,
             persistAttachments: @escaping @MainActor (ComposerAttachments) -> Void,
             imageSize: @escaping @MainActor () -> ImageSizePreset = { .original },
-            derive: (@MainActor (AttachmentID, ImageSizePreset) async throws -> AttachmentInfo)? = nil
+            derive: (@MainActor (AttachmentID, ImageSizePreset) async throws -> AttachmentInfo)? = nil,
+            didSend: @escaping @MainActor () -> Void = {}
         ) {
             self.send = send
             self.persistText = persistText
             self.persistAttachments = persistAttachments
             self.imageSize = imageSize
             self.derive = derive
+            self.didSend = didSend
         }
     }
 
@@ -72,8 +78,6 @@ public final class ComposerDraft {
     public private(set) var pendingSend: String?
     /// A send of this draft is in flight.
     public private(set) var isSending = false
-    /// Counts the sends this draft started (the composer follows it to re-pin the transcript).
-    public private(set) var sendCount = 0
 
     @ObservationIgnored private let hooks: Hooks
     @ObservationIgnored private var persisted: Persisted
@@ -245,7 +249,7 @@ public final class ComposerDraft {
     @discardableResult
     func send(_ prompt: String, attachments outgoing: [PromptAttachment]) async -> Bool {
         isSending = true
-        sendCount += 1
+        hooks.didSend()
         let numbers = Set(attachments.items.map(\.number))
         let outcome = await hooks.send(prompt, outgoing)
         isSending = false

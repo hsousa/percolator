@@ -351,6 +351,7 @@ private struct AgentSurfaceHost: View, Equatable {
                 Task { try? await store.recordSlashCommandUse(name, provider: provider) }
             },
             startError: inputs.startError,
+            // A draft's sends clear it from the draft (`ComposerDraftHost.hooks` `didSend`, #800); this covers the rest.
             onSent: { scene.clearStartError(agentID) },
             provider: inputs.providerInfo,
             // One per tab, kept while it is shown: the transcript compares it by identity.

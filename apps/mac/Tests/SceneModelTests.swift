@@ -1254,7 +1254,8 @@ import Testing
         #expect(model.startErrors.isEmpty)
     }
 
-    /// The agent surface's start error and its send hook (`AgentSurfaceHost` `onSent` = `clearStartError`).
+    /// The agent surface's start error and its send hook (`AgentSurfaceHost` `onSent` and the draft's `didSend` =
+    /// `clearStartError`).
     @Test func theAgentTabShowsTheStartErrorAndItsSendClearsIt() {
         let model = SceneModel()
         let error = ProtocolError(code: .accountUnavailable, message: "")

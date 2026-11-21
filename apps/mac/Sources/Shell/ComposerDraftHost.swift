@@ -40,6 +40,11 @@ import PercolatorUI
             },
             persistText: { [weak scene] in scene?.setDraft($0, for: agent) },
             persistAttachments: { [weak scene] in scene?.setDraftAttachments($0, for: agent) },
-            imageSize: imageSize, derive: derive)
+            imageSize: imageSize, derive: derive,
+            // #800: the agent's after-send step from the draft, so a kept press sending after a switch still runs it.
+            didSend: { [weak scene] in
+                scene?.surfaceState(for: agent).follow()
+                scene?.clearStartError(agent)
+            })
     }
 }

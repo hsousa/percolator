@@ -123,8 +123,8 @@ actor ProjectSettingsService {
         var issues: [ConfigIssue] = []
         fallback.icon = ConfigLoader.validatedIcon(fallback.icon, repositoryRoot: root, file: ConfigLoader.userSettingsSource, issues: &issues)
         var entries: [ProjectSettingKey: ProjectSettingEntry] = [:]
-        // The worktree pool's keys exist only in git projects (#750).
-        for key in ProjectSettingKey.allCases where project.isGitRepository || !key.isWorktreePoolKey {
+        // The worktree pool's keys (#750) and the default workspace (#874) exist only in git projects.
+        for key in ProjectSettingKey.allCases where project.isGitRepository || !key.isGitOnly {
             // The local file wins over the fallback (`userSettings`); outside git only the latter exists.
             let local = project.isGitRepository ? read.layers.local?.settingValue(key) : nil
             var user = Self.normalized(local ?? fallback[key], key)
@@ -142,7 +142,7 @@ actor ProjectSettingsService {
             }
             var inherited = Self.normalized(read.layers.global?.settingValue(key), key)
             if key == .tint, inherited == nil { inherited = .string(TintHex.builtInDefault) }
-            if inherited == nil { inherited = Self.builtInPoolDefault(key) }
+            if inherited == nil { inherited = Self.builtInDefault(key) }
             let entry = ProjectSettingEntry(
                 user: user, userApplied: userApplied, shared: shared, sharedApplied: applied, inherited: inherited)
             if entry != ProjectSettingEntry() { entries[key] = entry }
@@ -183,9 +183,11 @@ actor ProjectSettingsService {
         issueLog.report(configs.loader.readLayers(repositoryRoot: nil).globalIssues, source: ConfigIssueLog.globalSource)
     }
 
-    /// The pool's built-in values (`ResolvedWorktreeReuse`), shown as inherited like the built-in tint (#750).
-    private static func builtInPoolDefault(_ key: ProjectSettingKey) -> ProjectSettingValue? {
+    /// The pool's built-in values (`ResolvedWorktreeReuse`, #750) and the built-in default workspace
+    /// (`ResolvedConfig.defaultWorkspace`, #874), shown as inherited like the built-in tint.
+    private static func builtInDefault(_ key: ProjectSettingKey) -> ProjectSettingValue? {
         switch key {
+        case .defaultWorkspace: .string(ResolvedConfig.builtInDefaultWorkspace.rawValue)
         case .reuseWorktrees: .bool(true)
         case .poolMaxFree: .int(ResolvedWorktreeReuse.defaultMaxFree)
         case .poolIdleDays: .int(ResolvedWorktreeReuse.defaultIdleDays)
@@ -223,6 +225,7 @@ extension PercolatorConfig {
         case .poolMaxFree: worktrees?.reuse?.maxFree.map { .int($0) }
         case .poolIdleDays: worktrees?.reuse?.idleDays.map { .int($0) }
         case .poolWipe: worktrees?.reuse?.wipe.map { .strings($0) }
+        case .defaultWorkspace: sessions?.defaultWorkspace.map { .string($0.rawValue) }
         }
     }
 }

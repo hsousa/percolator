@@ -78,7 +78,9 @@ public struct ResolvedWorktreeReuse: Sendable, Equatable {
 
 /// Config with every default applied. Produced by `ConfigLoader`.
 public struct ResolvedConfig: Sendable, Equatable {
-    public var defaultWorkspace: WorkspaceKind
+    public var defaultWorkspace: DefaultWorkspace
+    /// `sessions.defaultWorkspace` when no layer sets it; Settings shows it as inherited (#874).
+    public static let builtInDefaultWorkspace = DefaultWorkspace.worktree
     public var worktreeDirectoryTemplate: String?
     public var baseRef: String
     public var branchPrefix: String
@@ -131,7 +133,7 @@ public struct ResolvedConfig: Sendable, Equatable {
             retitleTurns: min(max(auto?.retitleTurns ?? ResolvedAutoName.defaultRetitleTurns, 0), ResolvedAutoName.maxRetitleTurns),
             referencesSet: auto?.references != nil
         )
-        defaultWorkspace = config.sessions?.defaultWorkspace ?? .worktree
+        defaultWorkspace = config.sessions?.defaultWorkspace ?? Self.builtInDefaultWorkspace
         worktreeDirectoryTemplate = config.worktrees?.directory
         baseRef = config.worktrees?.baseRef ?? "HEAD"
         branchPrefix = config.worktrees?.branchPrefix ?? ""

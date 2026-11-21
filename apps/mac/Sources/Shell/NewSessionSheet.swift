@@ -220,7 +220,9 @@ struct NewSessionSheet: View {
     // MARK: State
 
     private var query: NewSessionHints.Query {
-        .init(name: name, prompt: prompt, choice: choice, branch: branch, base: base, existing: existing)
+        .init(
+            name: name, prompt: prompt, choice: choice, branch: branch, base: base, existing: existing,
+            defaultWorkspace: project.settings?.defaultWorkspace)
     }
 
     private var availableProviders: [ProviderInfo] { host.store.providers.filter(\.available) }

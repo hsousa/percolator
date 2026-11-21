@@ -58,7 +58,7 @@ final class SidebarUITests: PercolatorUITestCase {
         let hint = element("new-session-workspace-hint")
         XCTAssertTrue(hint.waitForExistence(timeout: 10))
         let says = expectation(
-            for: NSPredicate(format: "label == 'Creates a new worktree' OR value == 'Creates a new worktree'"), evaluatedWith: hint)
+            for: NSPredicate(format: "label BEGINSWITH 'Creates a new worktree' OR value BEGINSWITH 'Creates a new worktree'"), evaluatedWith: hint)
         await fulfillment(of: [says], timeout: 10)
 
         element("new-session-workspace-picker").click()

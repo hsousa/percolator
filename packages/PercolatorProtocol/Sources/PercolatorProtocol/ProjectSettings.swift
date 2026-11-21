@@ -16,14 +16,26 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     case poolMaxFree = "worktrees.reuse.maxFree"
     case poolIdleDays = "worktrees.reuse.idleDays"
     case poolWipe = "worktrees.reuse.wipe"
+    /// A `DefaultWorkspace` raw value: what New Session's "Project default" makes. Git projects only (outside git a
+    /// session always uses the folder), never in `ProjectUserSettings`. Added in 116 (#874).
+    case defaultWorkspace = "sessions.defaultWorkspace"
 
-    /// The worktree pool's keys (#750): git projects only.
+    /// The worktree pool's keys (#750).
     public var isWorktreePoolKey: Bool {
         switch self {
         case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe: true
         default: false
         }
     }
+
+    /// Keys that exist only in git projects: the pool's and `defaultWorkspace`. Never in `ProjectUserSettings`.
+    public var isGitOnly: Bool { isWorktreePoolKey || self == .defaultWorkspace }
+}
+
+/// `sessions.defaultWorkspace`'s values (#874): a new worktree (built-in) or the project folder. Also the daemon's
+/// config type, so what `project.updateSetting` accepts is exactly what the config file decodes.
+public enum DefaultWorkspace: String, Codable, Sendable, CaseIterable, Hashable {
+    case worktree, root
 }
 
 extension ProjectSettingKey: CodingKeyRepresentable {
@@ -365,6 +377,11 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
     /// The project's image size override (#271); nil when unset or not a preset name.
     public var imageSize: ImageSizePreset? { ImageSizePreset(setting: self[.imageSize].effective?.stringValue) }
 
+    /// What New Session's "Project default" makes (#874); nil when unset (an older daemon, a non-git project) or unknown.
+    public var defaultWorkspace: DefaultWorkspace? {
+        self[.defaultWorkspace].effective?.stringValue.flatMap(DefaultWorkspace.init(rawValue:))
+    }
+
     private enum CodingKeys: String, CodingKey { case entries, sharedAvailable, localFileTracked, resolvedIcon }
 
     private struct EntryKey: CodingKey {
@@ -435,11 +452,11 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .effort: effort.map { .string($0) }
             case .permissionMode: permissionMode.map { .string($0) }
             case .imageSize: imageSize.map { .string($0) }
-            case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe: nil
+            case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace: nil
             }
         }
         set {
-            if key.isWorktreePoolKey { return }
+            if key.isGitOnly { return }
             if key == .icon {
                 if newValue == nil { icon = nil } else if let value = newValue?.iconValue { icon = value }
                 return
@@ -452,7 +469,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .effort: effort = string
             case .permissionMode: permissionMode = string
             case .imageSize: imageSize = string
-            case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe: break
+            case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace: break
             }
         }
     }

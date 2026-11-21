@@ -25,7 +25,7 @@ import Testing
         let q = query()
         hints.begin(q)
         hints.record(worktree, for: q)
-        #expect(hints.workspaceHint == "Creates a new worktree")
+        #expect(hints.workspaceHint == "Creates a new worktree · Set in Project Settings")
         #expect(hints.branchPlaceholder == "claude/fix-login")
     }
 
@@ -34,7 +34,7 @@ import Testing
         let q = query()
         hints.begin(q)
         hints.record(WorkspacePreview(kind: .root), for: q)
-        #expect(hints.workspaceHint == "Uses the project folder")
+        #expect(hints.workspaceHint == "Uses the project folder · Set in Project Settings")
         #expect(hints.branchPlaceholder == "Branch (optional)")
     }
 
@@ -48,13 +48,37 @@ import Testing
         #expect(hints.branchPlaceholder == "Branch (optional)")
     }
 
+    /// #874: without a preview (pending, failed) the caption follows the project's `sessions.defaultWorkspace`; a change
+    /// of that setting is a new query, so an open sheet previews again.
+    @Test func withoutAPreviewTheCaptionFollowsTheProjectSetting() {
+        var hints = Hints(isGitRepository: true)
+        var q = query()
+        q.defaultWorkspace = .root
+        hints.begin(q)
+        #expect(hints.workspaceHint == "Uses the project folder · Set in Project Settings")
+        hints.record(nil, for: q)
+        #expect(hints.workspaceHint == "Uses the project folder · Set in Project Settings")
+        var changed = q
+        changed.defaultWorkspace = .worktree
+        #expect(changed != q)
+        hints.begin(changed)
+        #expect(hints.workspaceHint == "Creates a new worktree · Set in Project Settings")
+        // A preview that disagrees (a layer the client hasn't seen yet) wins: it is what create makes.
+        hints.record(WorkspacePreview(kind: .root), for: changed)
+        #expect(hints.workspaceHint == "Uses the project folder · Set in Project Settings")
+        // A changed setting drops the old preview at once instead of showing it until the new one lands.
+        hints.record(worktree, for: changed)
+        hints.begin(q)
+        #expect(hints.workspaceHint == "Uses the project folder · Set in Project Settings")
+    }
+
     @Test func anEmptyNameAndPromptKeepTheHintButFallBackOnThePlaceholder() {
         var hints = Hints(isGitRepository: true)
         let q = query()
         hints.begin(q)
         hints.record(worktree, for: q)
         hints.begin(query("  ", prompt: " \n "))
-        #expect(hints.workspaceHint == "Creates a new worktree")
+        #expect(hints.workspaceHint == "Creates a new worktree · Set in Project Settings")
         #expect(hints.branchPlaceholder == "Branch (optional)")
     }
 
@@ -72,7 +96,7 @@ import Testing
         let q = query("")
         hints.begin(q)
         hints.record(worktree, for: q)
-        #expect(hints.workspaceHint == "Creates a new worktree")
+        #expect(hints.workspaceHint == "Creates a new worktree · Set in Project Settings")
         #expect(hints.branchPlaceholder == "Branch (optional)")
     }
 

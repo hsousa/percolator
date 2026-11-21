@@ -262,7 +262,7 @@ import Testing
         user[.permissionMode] = .string("p")
         user[.imageSize] = .string("small")
         #expect(user == ProjectUserSettings(tint: "#112233", icon: .symbol("s"), model: "m", effort: "e", permissionMode: "p", imageSize: "small"))
-        for key in ProjectSettingKey.allCases where !key.isWorktreePoolKey { #expect(user[key] != nil) }
+        for key in ProjectSettingKey.allCases where !key.isGitOnly { #expect(user[key] != nil) }
         user[.tint] = .icon(.symbol("x"))
         user[.icon] = .string("x")
         #expect(user.tint == "#112233" && user.icon == .symbol("s"))

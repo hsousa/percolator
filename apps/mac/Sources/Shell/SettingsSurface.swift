@@ -166,6 +166,7 @@ private struct ProjectSettingsSection: View {
         }
         AgentDefaultsSection(project: project, scene: scene, host: host)
         if project.isGitRepository {
+            DefaultWorkspaceSection(project: project, scene: scene, host: host)
             WorktreePoolSection(project: project, scene: scene, host: host)
             DiskSection(project: project, scene: scene, host: host)
         }

@@ -1,9 +1,6 @@
 import Foundation
 import PercolatorProtocol
 
-public enum WorkspaceKind: String, Codable, Sendable, Equatable {
-    case root, worktree
-}
 
 /// A pattern in the prompt that names an outside thing (a ticket, a PR). `pattern` needs an `(?<id>…)` group. `resolve`
 /// is an argv run by the daemon to fetch the thing's text; from a repo layer it is trust-gated like a terminal command.
@@ -60,7 +57,8 @@ public struct AutoNameConfig: Codable, Sendable, Equatable {
 }
 
 public struct SessionsConfig: Codable, Sendable, Equatable {
-    public var defaultWorkspace: WorkspaceKind?
+    /// Protocol's type, so `project.updateSetting` validates exactly what this decodes (#874).
+    public var defaultWorkspace: DefaultWorkspace?
     public var autoName: AutoNameConfig?
 
     enum CodingKeys: String, CodingKey, CaseIterable { case defaultWorkspace, autoName }

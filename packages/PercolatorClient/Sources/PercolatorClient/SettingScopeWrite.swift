@@ -43,6 +43,18 @@ public struct SettingWrite: Equatable, Sendable {
         guard let value, !(entry.sharedApplied && entry.shared == value) else { return SettingWrite(key: key, user: .remove) }
         return SettingWrite(key: key, user: .set(value))
     }
+
+    /// A row with no "Default" entry (a toggle, a stepper, a picker of values only): the inherited value with nothing
+    /// in Shared, or Shared's applied value, removes the User value; anything else sets it. Nil when nothing would change.
+    public static func edit(_ value: ProjectSettingValue, key: ProjectSettingKey, in settings: ProjectSettings?) -> SettingWrite? {
+        let entry = (settings ?? ProjectSettings())[key]
+        let current = entry.userApplied ? entry.user : nil
+        let backToInherited = entry.shared == nil && value == entry.inherited
+        let write = backToInherited ? SettingWrite(key: key, user: .remove) : pick(value, key: key, in: settings)
+        if write.user == .remove, current == nil { return nil }
+        if write.user == .set(value), current == value { return nil }
+        return write
+    }
 }
 
 extension SettingScope {

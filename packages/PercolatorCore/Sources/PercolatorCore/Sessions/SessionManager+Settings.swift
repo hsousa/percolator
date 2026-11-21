@@ -23,8 +23,8 @@ extension SessionManager {
         if params.shared != nil, !before.isGitRepository {
             throw ProtocolError(code: .invalidRequest, message: "\(before.name) isn't a git repository, so it has no shared settings")
         }
-        if params.key.isWorktreePoolKey, !before.isGitRepository {
-            throw ProtocolError(code: .invalidRequest, message: "\(before.name) isn't a git repository, so it has no worktree pool")
+        if let reason = Self.gitOnlyRefusal(params.key, project: before.name), !before.isGitRepository {
+            throw ProtocolError(code: .invalidRequest, message: reason)
         }
         let user = try await validated(params.user, key: params.key, project: before)
         let shared = try await validated(params.shared, key: params.key, project: before)
@@ -154,6 +154,18 @@ extension SessionManager {
 
     // MARK: Validation
 
+    /// Why a non-git project refuses `key`; nil for a key every project has (`ProjectSettingKey.isGitOnly` false).
+    static func gitOnlyRefusal(_ key: ProjectSettingKey, project name: String) -> String? {
+        switch key {
+        case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe:
+            "\(name) isn't a git repository, so it has no worktree pool"
+        case .defaultWorkspace:
+            "\(name) isn't a git repository, so its new sessions always use the project folder"
+        case .tint, .icon, .model, .effort, .permissionMode, .imageSize:
+            nil
+        }
+    }
+
     /// The change with its value normalized (tint uppercased), or the refusal.
     private func validated(_ change: SettingChange?, key: ProjectSettingKey, project: Project) async throws -> SettingChange? {
         guard case .set(let value) = change else { return change }
@@ -190,6 +202,13 @@ extension SessionManager {
             return change
         case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe:
             return .set(try WorktreePoolLimits.validated(value, key: key))
+        case .defaultWorkspace:
+            guard let raw = value.stringValue else { throw wrongKind() }
+            guard DefaultWorkspace(rawValue: raw) != nil else {
+                let names = DefaultWorkspace.allCases.map(\.rawValue).joined(separator: ", ")
+                throw ProtocolError(code: .invalidRequest, message: "A default workspace is one of \(names), not \(raw)")
+            }
+            return change
         }
     }
 

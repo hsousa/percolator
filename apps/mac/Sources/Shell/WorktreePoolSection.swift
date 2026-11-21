@@ -20,13 +20,13 @@ struct WorktreePoolSection: View {
     var body: some View {
         let pool = WorktreePoolSettings(project: project)
         Section {
-            scoped("Reuse Worktrees", key: .reuseWorktrees) {
+            ScopedSettingRow(title: "Reuse Worktrees", key: .reuseWorktrees, project: project, scene: scene, host: host) {
                 Toggle("Reuse Worktrees", isOn: Binding(
                     get: { pool.enabled }, set: { send(pool.write(.bool($0), key: .reuseWorktrees)) }))
                     .toggleStyle(.switch)
                     .accessibilityIdentifier("settings-worktree-reuse")
             }
-            scoped("Free Worktrees Kept", key: .poolMaxFree) {
+            ScopedSettingRow(title: "Free Worktrees Kept", key: .poolMaxFree, project: project, scene: scene, host: host) {
                 Stepper(value: Binding(get: { pool.maxFree }, set: { send(pool.write(.int($0), key: .poolMaxFree)) }),
                         in: WorktreePoolSettings.maxFreeRange) {
                     Text(verbatim: pool.maxFree.formatted())
@@ -34,7 +34,7 @@ struct WorktreePoolSection: View {
                 .accessibilityIdentifier("settings-worktree-max-free")
                 .accessibilityValue(Text(verbatim: pool.maxFree.formatted()))
             }
-            scoped("Prune After Days Unused", key: .poolIdleDays) {
+            ScopedSettingRow(title: "Prune After Days Unused", key: .poolIdleDays, project: project, scene: scene, host: host) {
                 Stepper(value: Binding(get: { pool.idleDays }, set: { send(pool.write(.int($0), key: .poolIdleDays)) }),
                         in: WorktreePoolSettings.idleDaysRange) {
                     Text(verbatim: pool.idleDays.formatted())
@@ -42,7 +42,7 @@ struct WorktreePoolSection: View {
                 .accessibilityIdentifier("settings-worktree-idle-days")
                 .accessibilityValue(Text(verbatim: pool.idleDays.formatted()))
             }
-            scoped("Wipe on Reuse", key: .poolWipe, fixedSize: false) {
+            ScopedSettingRow(title: "Wipe on Reuse", key: .poolWipe, project: project, scene: scene, host: host, fixedSize: false) {
                 TextField("Wipe on Reuse", text: $wipe, prompt: Text(verbatim: "*.profraw, build/*.log"))
                     .focused($wipeFocused)
                     .onSubmit { commitWipe(pool) }
@@ -82,22 +82,6 @@ struct WorktreePoolSection: View {
         }
     }
 
-    /// A row with its scope column and, for an override, the "Overrides Shared" line under it.
-    @ViewBuilder
-    private func scoped(
-        _ title: LocalizedStringKey, key: ProjectSettingKey, fixedSize: Bool = true, @ViewBuilder control: () -> some View
-    ) -> some View {
-        let scope = SettingScope(settings: project.settings, key: key)
-        let action = scopeAction(scope, project: project.id, scene: scene, store: host.store)
-        LabeledContent(title) {
-            HStack(spacing: Spacing.m) {
-                if fixedSize { control().labelsHidden().fixedSize() } else { control().labelsHidden() }
-                ScopeAccessory(scope: scope, perform: action)
-            }
-        }
-        OverrideLine(scope: scope, perform: action)
-    }
-
     private func commitWipe(_ pool: WorktreePoolSettings) {
         guard let write = pool.wipeWrite(wipe, baseline: wipeBaseline) else {
             // Untouched, or the same list: show what applies now.
@@ -112,7 +96,6 @@ struct WorktreePoolSection: View {
 
     /// Sends a row's edit; a refusal shows in the window's alert.
     private func send(_ write: SettingWrite?) {
-        guard let write else { return }
-        perform(scene) { [store = host.store, id = project.id] in try await store.updateProjectSetting(id, write) }
+        sendSetting(write, project: project.id, scene: scene, store: host.store)
     }
 }

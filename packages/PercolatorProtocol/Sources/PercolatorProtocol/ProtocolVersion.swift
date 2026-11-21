@@ -130,6 +130,7 @@
 /// 114: `SessionArchiveParams.ifIdle|stopWork` (optional), error `workRunning`: archive unasked unless work runs (#836)
 /// 115: `project.trustFile` (`TrustFileParams`) -> `trustFile` (`TrustFile`, `TrustFileVersion`): a Claude project file a
 ///     trust review lists, now and as approved (#744)
+/// 116: `ProjectSettingKey` `sessions.defaultWorkspace` (`DefaultWorkspace` worktree|root, git only) (#874)
 public enum ProtocolVersion {
-    public static let current = 115
+    public static let current = 116
 }

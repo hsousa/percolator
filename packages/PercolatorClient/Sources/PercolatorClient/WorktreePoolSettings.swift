@@ -51,16 +51,9 @@ public struct WorktreePoolSettings: Equatable, Sendable {
             .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
-    /// A row's edit (User scope): the inherited value with nothing in Shared, or Shared's applied value, removes the User
-    /// value; anything else sets it. Nil when nothing would change.
+    /// A row's edit (User scope, `SettingWrite.edit`). Nil when nothing would change.
     public func write(_ value: ProjectSettingValue, key: ProjectSettingKey) -> SettingWrite? {
-        let entry = (settings ?? ProjectSettings())[key]
-        let current = entry.userApplied ? entry.user : nil
-        let backToInherited = entry.shared == nil && value == entry.inherited
-        let write = backToInherited ? SettingWrite(key: key, user: .remove) : SettingWrite.pick(value, key: key, in: settings)
-        if write.user == .remove, current == nil { return nil }
-        if write.user == .set(value), current == value { return nil }
-        return write
+        SettingWrite.edit(value, key: key, in: settings)
     }
 
     /// The wipe field's commit. `baseline` = the text the field was last seeded or committed with: text still equal to

@@ -18,11 +18,15 @@ struct NewSessionHints: Equatable {
         var branch: String
         var base: String?
         var existing: String?
+        /// The project's `sessions.defaultWorkspace` (#874; nil from an older daemon): the caption until a preview
+        /// lands, and part of the query so a change re-previews an open sheet.
+        var defaultWorkspace: DefaultWorkspace?
 
         init(
             name: String, prompt: String = "", choice: WorkspaceChoice, branch: String = "", base: String? = nil,
-            existing: String? = nil
+            existing: String? = nil, defaultWorkspace: DefaultWorkspace? = nil
         ) {
+            self.defaultWorkspace = defaultWorkspace
             self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             self.prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
             self.choice = choice
@@ -112,6 +116,8 @@ struct NewSessionHints: Equatable {
     static let nameFallback = "Name"
     static let newWorktreeHint = "Creates a new worktree"
     static let projectFolderHint = "Uses the project folder"
+    /// After a git project's Project default hint: where `sessions.defaultWorkspace` is changed (#874).
+    static let settingSuffix = " · Set in Project Settings"
     static let autoNameHint = "Named from your prompt in a few seconds. Type a name to keep your own."
     static let autoBranchCaption = "Renamed from your prompt."
     static let existingBranchCaption = "Checked out in a new worktree. The branch keeps its name."
@@ -203,11 +209,14 @@ struct NewSessionHints: Equatable {
     }
 
     /// The query changed. The last result stays until the next one lands (no flicker), except when nothing can be
-    /// previewed or the branch changed (the old result echoes a branch that is no longer typed).
+    /// previewed, the branch changed (the old result echoes a branch that is no longer typed) or the project's default
+    /// workspace changed (the old result is the other workspace).
     mutating func begin(_ query: Query) {
         let previous = self.query
         self.query = query
-        if !query.isPreviewable || previous?.branch != query.branch { preview = nil }
+        if !query.isPreviewable || previous?.branch != query.branch || previous?.defaultWorkspace != query.defaultWorkspace {
+            preview = nil
+        }
     }
 
     /// A result (nil: the request failed). One for a query that is no longer current is dropped.
@@ -217,13 +226,20 @@ struct NewSessionHints: Equatable {
     }
 
     /// The caption under the Workspace picker: for Project default only. A project that isn't a git repository is
-    /// always the folder, preview or not.
+    /// always the folder, preview or not; a git project's names the setting that decides it.
     var workspaceHint: String? {
         guard (query?.choice ?? .projectDefault) == .projectDefault else { return nil }
+        guard isGitRepository else { return Self.projectFolderHint }
+        // The preview is what create makes; until one lands, the project's setting.
+        let worktree: Bool
         if let preview {
-            return preview.kind == .worktree ? Self.newWorktreeHint : Self.projectFolderHint
+            worktree = preview.kind == .worktree
+        } else if let setting = query?.defaultWorkspace {
+            worktree = setting == .worktree
+        } else {
+            return nil
         }
-        return isGitRepository ? nil : Self.projectFolderHint
+        return (worktree ? Self.newWorktreeHint : Self.projectFolderHint) + Self.settingSuffix
     }
 
     /// The branch field's placeholder: the branch the daemon would use, else the generic one (also while there is

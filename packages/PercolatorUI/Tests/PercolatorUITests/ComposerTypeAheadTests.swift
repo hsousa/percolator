@@ -136,6 +136,59 @@ import Testing
         #expect(!takes(stand.transcriptText, stand))
     }
 
+    // MARK: Clicks (#889)
+
+    private func claims(_ clicked: NSView?, _ responder: NSResponder?, _ stand: TypeAheadStand) -> Bool {
+        ComposerTypeAhead.claimsFocus(onClickOn: clicked, firstResponder: responder, field: stand.field, transcript: stand.transcript)
+    }
+
+    @Test func aClickInTheTranscriptTakesFocusFromAnotherSurfaceOrNothing() {
+        let stand = TypeAheadStand()
+        defer { stand.close() }
+        // Another surface's view holding focus: a terminal or a browser (a plain view), a list (a control), an editable field.
+        let terminal = NSView(frame: NSRect(x: 0, y: 0, width: 50, height: 20))
+        let list = NSTableView(frame: NSRect(x: 0, y: 0, width: 50, height: 20))
+        let editable = NSTextView(frame: NSRect(x: 0, y: 0, width: 50, height: 20))
+        for view in [terminal, list, editable] { stand.container.addSubview(view) }
+        for responder in [terminal, list, editable, stand.window, nil] as [NSResponder?] {
+            #expect(claims(stand.transcriptText, responder, stand), "\(String(describing: responder))")
+            #expect(claims(stand.cell, responder, stand), "empty space in a row")
+        }
+    }
+
+    @Test func aClickKeepsFocusInTheTranscriptAndTheFieldAndIgnoresOtherViews() {
+        let stand = TypeAheadStand()
+        defer { stand.close() }
+        #expect(!claims(stand.transcriptText, stand.transcriptText, stand), "a selection in the transcript keeps focus")
+        #expect(!claims(stand.transcriptText, stand.field, stand), "the field has it already")
+        #expect(!claims(stand.container, nil, stand), "a click outside the transcript")
+        let other = TypeAheadStand.transcript(frame: NSRect(x: 0, y: 80, width: 400, height: 100))
+        stand.container.addSubview(other.scroll)
+        #expect(!claims(other.text, nil, stand), "another agent's transcript")
+        #expect(!ComposerTypeAhead.claimsFocus(onClickOn: stand.transcriptText, firstResponder: nil, field: stand.field, transcript: nil))
+        stand.field.isEditable = false
+        #expect(!claims(stand.transcriptText, nil, stand), "disabled field")
+    }
+
+    @Test func aClickOnTheTranscriptMovesFocusToTheFieldBeforeItIsDelivered() throws {
+        let stand = TypeAheadStand(draft: "")
+        defer { stand.close() }
+        let terminal = NSTextView(frame: NSRect(x: 0, y: 0, width: 50, height: 10))
+        stand.container.addSubview(terminal)
+        stand.window.makeFirstResponder(terminal)
+        let monitor = stand.monitor(active: true, surfaceHasFocus: false)
+        let point = stand.transcriptText.convert(NSPoint(x: 20, y: 10), to: nil)
+        let click = try stand.mouseDown(at: point)
+        #expect(monitor.focusField(forClick: click))
+        #expect(stand.window.firstResponder === stand.field)
+
+        stand.window.makeFirstResponder(terminal)
+        #expect(!monitor.focusField(forClick: try stand.mouseDown(at: NSPoint(x: 10, y: 5))), "a click outside the transcript")
+        #expect(stand.window.firstResponder === terminal)
+        monitor.isActive = false
+        #expect(!monitor.focusField(forClick: click), "inactive")
+    }
+
     // MARK: Delivery
 
     @Test func aKeystrokeOnTranscriptTextFocusesTheFieldAndTypesAtItsCaret() throws {
@@ -280,6 +333,12 @@ import Testing
         try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
             characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 4))
+    }
+
+    func mouseDown(at point: NSPoint) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1))
     }
 
     func close() {

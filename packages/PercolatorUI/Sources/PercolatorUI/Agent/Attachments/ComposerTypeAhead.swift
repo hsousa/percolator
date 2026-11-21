@@ -42,6 +42,18 @@ import SwiftUI
         guard let transcript else { return false }
         return view.isDescendant(of: transcript)
     }
+
+    /// Whether a click on `clicked` moves keyboard focus to `field` (#889): it lands in this surface's transcript, which never
+    /// takes focus itself, while focus is outside it (another surface's terminal, browser or list, or nothing). Without this
+    /// the other surface kept focus and the typing after the click went there, unseen. A selection in the transcript (a
+    /// drawn cell holds focus for ⌘C) and the field itself keep theirs.
+    static func claimsFocus(onClickOn clicked: NSView?, firstResponder responder: NSResponder?, field: NSTextView, transcript: NSView?) -> Bool {
+        guard let window = field.window, window.attachedSheet == nil, field.isEditable, field.acceptsFirstResponder,
+              responder !== field, let transcript, let clicked, clicked.window === window, clicked.isDescendant(of: transcript)
+        else { return false }
+        guard let view = responder as? NSView else { return true }
+        return !view.isDescendant(of: transcript)
+    }
 }
 
 /// This surface's transcript, for its composer's type-ahead (`ComposerTypeAhead.takesKeys`): the agent surface owns one and
@@ -74,8 +86,8 @@ private extension Unicode.GeneralCategory {
 #endif
 
 #if os(macOS)
-/// The field's type-ahead monitor (`ComposerTypeAhead`): a local key-down monitor while `isActive` (type-ahead on, the field
-/// enabled), owned by the field's `ComposerTextView` coordinator.
+/// The field's type-ahead monitor (`ComposerTypeAhead`): a local key-down and mouse-down monitor while `isActive` (type-ahead
+/// on, the field enabled), owned by the field's `ComposerTextView` coordinator.
 @MainActor final class ComposerTypeAheadMonitor {
     weak var field: ComposerNSTextView?
     var link: ComposerTypeAheadLink?
@@ -104,10 +116,24 @@ private extension Unicode.GeneralCategory {
         return window.makeFirstResponder(field)
     }
 
+    /// Whether the field was focused for a mouse-down `event` (`ComposerTypeAhead.claimsFocus`), before the click is
+    /// delivered: the transcript then handles it as before (a drag still selects, its cell taking focus).
+    @discardableResult func focusField(forClick event: NSEvent) -> Bool {
+        guard isActive, event.type == .leftMouseDown, let field, let window = field.window, event.window === window,
+              let content = window.contentView else { return false }
+        let point = content.superview.map { $0.convert(event.locationInWindow, from: nil) } ?? event.locationInWindow
+        guard ComposerTypeAhead.claimsFocus(
+            onClickOn: content.hitTest(point), firstResponder: window.firstResponder, field: field, transcript: link?.transcript)
+        else { return false }
+        return window.makeFirstResponder(field)
+    }
+
     private func start() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            MainActor.assumeIsolated { _ = self?.handle(event) }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                if event.type == .leftMouseDown { _ = self?.focusField(forClick: event) } else { _ = self?.handle(event) }
+            }
             return event
         }
     }

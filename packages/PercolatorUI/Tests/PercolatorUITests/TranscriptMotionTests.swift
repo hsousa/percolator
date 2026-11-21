@@ -195,6 +195,26 @@ import Testing
         #expect(Self.cell(probe, row: "sent")?.isSpringing == true)
     }
 
+    /// Switching back to a warm agent publishes what it held back while no view showed it (#637): its new rows and the
+    /// chunks of its streaming reply are history, shown at once; the next live chunk fades again.
+    @Test func aWarmAgentsCatchUpNeitherEntersLiveNorFadesNorSlides() async throws {
+        let (probe, _) = try await TranscriptFollowTests.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        probe.model.catchesUp = true
+        probe.model.replace(TranscriptFollowTests.base + [TranscriptFollowTests.streaming(12), Self.sent], hasMore: false)
+        await probe.settle()
+        #expect(coordinator.enteringLive.isEmpty)
+        #expect(Self.cell(probe, row: "sent")?.isSpringing != true)
+        #expect(Self.cell(probe, row: "stream")?.isRevealing == false, "no band fades in")
+        #expect(coordinator.counters.followSlides == 0)
+        #expect(TranscriptFollowTests.distanceToBottom(probe) < 0.5, "distance \(TranscriptFollowTests.distanceToBottom(probe)) pinned \(coordinator.scroller.pin.isPinned)")
+        #expect(coordinator.quietRows.isEmpty, "spent once shown")
+        probe.model.catchesUp = false
+        probe.model.replace(TranscriptFollowTests.base + [TranscriptFollowTests.streaming(14), Self.sent], hasMore: false)
+        await probe.settle()
+        #expect(coordinator.counters.followSlides > 0, "live again")
+    }
+
     /// Sending re-pins (the table follows its own prompt); other rows landing under a reading position never enter.
     @Test func aRowAddedUnderAReadingPositionNeverEntersLive() async throws {
         let (probe, _) = try await TranscriptFollowTests.pinnedProbe()

@@ -294,6 +294,8 @@ import Testing
         var showsTranscript = true
         /// Text arriving animates (#233): off unless a test turns it on (as under `-UITesting`).
         var textMotion = false
+        /// The rows are a warm agent's catch-up (#637).
+        var catchesUp = false
         var typeAheadLink: ComposerTypeAheadLink?
         /// The agent's layout store (ADR 0014); nil: the table keeps its own.
         var layouts: TranscriptLayoutSource?
@@ -335,6 +337,7 @@ import Testing
                 .environment(\.composerTypeAheadLink, model.typeAheadLink)
                 .environment(\.transcriptLayouts, model.layouts)
                 .environment(\.textMotion, model.textMotion)
+                .environment(\.transcriptCatchesUp, model.catchesUp)
                 .environment(\.transcriptFiles, model.files)
                 .environment(\.openTask, model.openTask)
                 .environment(\.taskKeysByToolUse, model.taskKeys)

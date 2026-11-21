@@ -121,6 +121,11 @@ import Testing
         guard case .assistant(let message) = session.conversation.items[0] else { Issue.record("not assistant"); return }
         #expect(message.blocks == [.text("hello")])
         #expect(session.conversationChanges(since: seen) == ConversationChanges(items: IndexSet(0 ..< 2)))
+        // What was held back is a catch-up, not live output, until the next live publish.
+        #expect(session.isCatchingUp)
+        feed.yield(Fixtures.event(7, Fixtures.user("v", "more")))
+        await waitUntil { session.conversation.items.count == 3 }
+        #expect(!session.isCatchingUp)
         await session.stop()
     }
 
@@ -138,6 +143,7 @@ import Testing
         session.setShown(true)
         #expect(changes.value == 0)
         #expect(session.conversationRevision == revision)
+        #expect(!session.isCatchingUp)
         await session.stop()
     }
 

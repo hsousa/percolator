@@ -128,14 +128,17 @@ extension TranscriptTableCoordinator {
         for id in ids {
             // A row gone, or a landing for a column left behind since: nothing to show.
             guard let index = indexByID[id], case .drawn(let layout) = kind(ofItem: index) else { continue }
-            if let shown = layouts.drawn[id], shown.context == layout.context, shown.version != layout.version { grows = true }
+            // A catch-up's row lands as loaded ones do, even after the update that ended the catch-up.
+            if let shown = layouts.drawn[id], shown.context == layout.context, shown.version != layout.version,
+               !quietRows.contains(id) { grows = true }
             layouts.drawn[id] = layout
             rows.insert(index + 1)
         }
         guard !rows.isEmpty else { return }
         counters.landings += rows.count
         refreshDrawnCells(rows)
-        changeHeights(rows, slides: grows)
+        // A catch-up's rows land as loaded ones do: snapped.
+        changeHeights(rows, slides: grows && !isCatchingUp)
     }
 
     /// Shown cells take their rows' current kind: a drawn cell its layout; a cell of the wrong kind is replaced.
@@ -149,8 +152,9 @@ extension TranscriptTableCoordinator {
             switch kind(ofItem: row - 1) {
             case .drawn(let layout), .waiting(.some(let layout)):
                 if let cell = view as? TranscriptDrawnCell {
-                    configure(cell)
+                    configure(cell, quiet: isQuiet(items[row - 1].id))
                     cell.show(layout, expansion: expansion(of: layout), animated: turning)
+                    spendQuiet(row - 1, shown: layout)
                     cell.selection = textSelection.selection(in: layout.id)
                 } else {
                     replace.insert(row)
@@ -183,7 +187,7 @@ extension TranscriptTableCoordinator {
             cell.agentEpoch = agentEpoch
             cell.forgetRow()
         }
-        configure(cell)
+        configure(cell, quiet: isQuiet(id))
         cell.onToggle = { [weak self] key, defaultValue in self?.rowState.toggle(key, default: defaultValue) }
         cell.onEnter = { [weak self] id in self?.rowState.markEntered(id) ?? false }
         cell.messageActions = messageActions(forID: id)
@@ -193,19 +197,21 @@ extension TranscriptTableCoordinator {
         cell.stripReport = chrome.reports[id]
         cell.entersLive = enteringLive.remove(id) != nil
         cell.show(layout, expansion: expansion(of: layout))
+        if let index = indexByID[id] { spendQuiet(index, shown: layout) }
         cell.entersLive = false
         cell.selection = textSelection.selection(in: id)
     }
 
     /// What a drawn cell takes from the surface: files, attachments, Retry, Open in Tasks, Reduce Motion, Copy's pasteboard,
     /// link clicks (#739).
-    private func configure(_ cell: TranscriptDrawnCell) {
+    /// `quiet`: the row shows a catch-up's content (`quietRows`): drawn as laid out, no reveal.
+    private func configure(_ cell: TranscriptDrawnCell, quiet: Bool = false) {
         counters.cellConfigures += 1
         cell.openLink = { [weak self] url, commandDown in self?.openLink(url, commandDown: commandDown) }
         cell.files = transcriptFiles
         cell.attachments = transcriptAttachments
         cell.reduceMotion = reduceMotion
-        cell.revealsStreaming = textMotion
+        cell.revealsStreaming = textMotion && !quiet
         // Through the coordinator: the surface's current closures, whichever it hands over later.
         cell.retry = retry == nil ? nil : { [weak self] in self?.retry?() }
         cell.openTask = openTask == nil ? nil : { [weak self] key in self?.openTask?(key) }
@@ -239,6 +245,14 @@ extension TranscriptTableCoordinator {
     /// per `ToolSummary.opensExpanded`).
     func expansion(of layout: RowLayout) -> Expansion {
         layout.expansion { rowState.isExpanded($0, default: $1) }
+    }
+
+    /// Whether row `id` draws without a reveal: a catch-up's row whose current version hasn't shown yet.
+    private func isQuiet(_ id: String) -> Bool { quietRows.contains(id) }
+
+    /// Item `index` showed `layout`: at its current version, its catch-up is spent (later chunks are live again).
+    private func spendQuiet(_ index: Int, shown layout: RowLayout) {
+        if layout.version == versions[index] { quietRows.remove(items[index].id) }
     }
 
     /// Forgets layouts and kinds of rows that are gone, here and in the agent's store (unless another window shows them).

@@ -84,6 +84,13 @@ public final class AgentSession {
         return journal.revision
     }
 
+    /// The revision a view showing a warm session again published (`setShown(true)`, #637): everything that arrived
+    /// while no view showed it, caught up at once. Not live output: a transcript shows it as it would a loaded one.
+    @ObservationIgnored public private(set) var catchUpRevision: Int?
+
+    /// `conversation` is the catch-up publish (`catchUpRevision`): nothing has been published live since it.
+    public var isCatchingUp: Bool { catchUpRevision != nil && conversationRevision == catchUpRevision }
+
     /// What changed in `conversation`'s items since revision `since`; nil when that isn't known (too old, or a snapshot,
     /// a clear or an older page came in between): rebuild from the whole conversation.
     public func conversationChanges(since revision: Int) -> ConversationChanges? { journal.changes(since: revision) }
@@ -395,7 +402,9 @@ public final class AgentSession {
         guard shown != isShown else { return }
         isShown = shown
         if shown {
+            let before = journal.revision
             publish()
+            if journal.revision != before { catchUpRevision = journal.revision }
         } else {
             flushTask?.cancel()
             flushTask = nil

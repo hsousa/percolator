@@ -42,7 +42,8 @@ struct TranscriptTable: NSViewRepresentable {
             linkPreviewer: context.environment.linkPreviewer,
             transcriptAttachments: context.environment.transcriptAttachments,
             transcriptFiles: context.environment.transcriptFiles,
-            transcriptLayouts: context.environment.transcriptLayouts
+            transcriptLayouts: context.environment.transcriptLayouts,
+            catchesUp: context.environment.transcriptCatchesUp
         ))
     }
 
@@ -81,6 +82,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var transcriptAttachments: TranscriptAttachments?
         var transcriptFiles: TranscriptFiles?
         var transcriptLayouts: TranscriptLayoutSource?
+        /// The rows catch up on what a warm agent got while no view showed it (#637): shown as a first fill would.
+        var catchesUp = false
     }
 
     /// The top spacer's height and the bottom item's: with a message row's own `TranscriptRowInsets.standard` above and
@@ -160,6 +163,11 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// Ids of rows inserted live into a following table, until their cell takes them (#856: a reply sweeps in, a sent
     /// prompt springs in). Loaded history, a retarget's rows and rows added to a reading position never enter.
     var enteringLive: Set<String> = []
+    /// Ids of rows a catch-up (`Input.catchesUp`) added or changed, until their current layout shows: drawn as laid
+    /// out, never fading in from what the cell showed before.
+    var quietRows: Set<String> = []
+    /// The last update was a catch-up (`Input.catchesUp`): until the next one, landings snap and a follow never stops at a tall reply.
+    private(set) var isCatchingUp = false
     /// The pinned view sliding to a new bottom (#233, `TranscriptTable+Follow`), its frames, and its clock (tests).
     var bottomFollow = ScrollFollow()
     var followLink: CADisplayLink?
@@ -276,9 +284,10 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if retargets { retarget() }
         // The first update for this agent (a new table, or retargeted): where it was left, before its rows are applied.
         var resumed: TranscriptScroller.Anchor?
-        // Not in a first update (a made or retargeted table opens at the bottom at once).
+        // Not in a first update (a made or retargeted table opens at the bottom at once) nor a warm agent's catch-up.
         if hasUpdated, !hasFilled, input.followRequest != lastFollowRequest { sentBeforeFill = true }
-        commitSlides = hasUpdated && (hasFilled || sentBeforeFill)
+        commitSlides = hasUpdated && (hasFilled || sentBeforeFill) && !input.catchesUp
+        isCatchingUp = input.catchesUp
         defer { commitSlides = false }
         if !hasUpdated {
             resumed = resume(input)
@@ -371,6 +380,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         hasUpdated = false
         hasFilled = false
         sentBeforeFill = false
+        quietRows.removeAll()
         loadEarlierAnchor = nil
         loadEarlierFinished = false
         needsFullHeightNote = false
@@ -452,8 +462,11 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let previous = change()
         let anchor = loadEarlierAnchorIfPrepending(diff) ?? resuming ?? current
         enteringLive.formIntersection(indexByID.keys)
+        quietRows.formIntersection(indexByID.keys)
         if commitSlides, !diff.isFullReplace, animatesText, scroller.pin.isPinned {
             for index in diff.inserted where items.indices.contains(index) { enteringLive.insert(items[index].id) }
+        } else if isCatchingUp, !diff.isFullReplace {
+            for index in diff.inserted.union(diff.reloaded) where items.indices.contains(index) { quietRows.insert(items[index].id) }
         }
         if diff.isFullReplace || !diff.removed.isEmpty {
             let ids = Set(indexByID.keys)

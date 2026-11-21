@@ -44,6 +44,7 @@ struct AgentTranscriptSection: View {
             context.fork = fork
         }
         .overlay { LinkHoverBubbleLayer(hover: linkPreviewer?.hover) }
+        .environment(\.transcriptCatchesUp, session.isCatchingUp)
         .environment(\.taskKeysByToolUse, Dictionary(
             session.tasks.compactMap { task in task.toolUseID.map { ($0, task.key) } }, uniquingKeysWith: { _, newer in newer }
         ))

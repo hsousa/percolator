@@ -35,3 +35,9 @@ extension EnvironmentValues {
         set { self[TranscriptLayoutSourceKey.self] = newValue }
     }
 }
+
+extension EnvironmentValues {
+    /// The rows are a warm session's catch-up (`AgentSession.isCatchingUp`, #637): what arrived while no view showed it.
+    /// The transcript shows them at once, as loaded history: no fade, sweep, spring or slide.
+    @Entry public var transcriptCatchesUp = false
+}

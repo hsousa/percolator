@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import PercolatorProtocol
 import Testing
@@ -10,7 +11,7 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
 
 @Suite(.timeLimit(.minutes(1))) struct PromptRowLayoutTests {
     typealias Metrics = PromptBubbleMetrics
-    static let context = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: false, actionStrip: 30)
+    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false, actionStrip: 30)
 
     static func layout(_ row: TranscriptRow, context: TranscriptLayoutContext = context) throws -> RowLayout {
         return TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache())
@@ -65,7 +66,7 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
         let text = try #require(row.pieces.first?.layout.texts.first)
         #expect(text.layout.lines.count > 1)
         #expect(bubble.width <= 700 * Metrics.widthFraction + 0.5)
-        #expect(text.layout.lines.allSatisfy { $0.width <= 700 * Metrics.widthFraction - 2 * Metrics.horizontalPadding + 0.5 })
+        #expect(text.layout.lines.allSatisfy { $0.width - CTLineGetTrailingWhitespaceWidth($0.line) <= 700 * Metrics.widthFraction - 2 * Metrics.horizontalPadding + 0.5 })
     }
 
     /// The bubble is one element named `prompt-bubble-<id>` reading the raw prompt (tokens as typed).

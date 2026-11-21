@@ -7,10 +7,10 @@ import Testing
 /// #732: one agent's layouts (ADR 0014): built off main, newest rows first, cached by (row, context) at a version, stale
 /// results dropped.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct TranscriptLayoutStoreTests {
-    static let context = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: false)
+    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false)
 
     static func context(width: Double) -> TranscriptLayoutContext {
-        TranscriptLayoutContext(width: width, bodySize: 14, linkingFiles: false)
+        TranscriptLayoutContext(width: width, bodySize: TranscriptType.designBodySize, linkingFiles: false)
     }
 
     static func rows(_ count: Int) -> [TranscriptRow] {

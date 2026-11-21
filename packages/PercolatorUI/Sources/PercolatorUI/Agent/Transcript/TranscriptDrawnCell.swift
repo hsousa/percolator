@@ -616,7 +616,7 @@ final class TranscriptDrawnCell: NSView {
             }
             let (key, rect) = placements[index]
             view.isHidden = false
-            view.image = Self.symbol("chevron.right", size: rect.height, color: .tertiaryLabelColor)
+            view.image = Self.symbol("chevron.right", size: rect.height, color: .secondaryLabelColor, weight: .semibold)
             view.frameCenterRotation = 0
             view.frame = rect
             // Clockwise on screen in this flipped view, as SwiftUI's `rotationEffect(.degrees(90))`.

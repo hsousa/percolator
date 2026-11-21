@@ -4,7 +4,7 @@ import SwiftUI
 /// A tool call as a one-liner (icon tile, monospaced summary, trailing result) that expands to its body.
 public struct ToolLine: View {
     /// The symbol tile: the line's height.
-    nonisolated static let tileSize = 18.0
+    nonisolated static let tileSize = 20.0
     let tool: ToolRow
     /// Used where no `TranscriptRowState` is in the environment.
     @State private var localExpanded: Bool
@@ -75,7 +75,7 @@ public struct ToolLine: View {
             Spacer(minLength: Spacing.m)
             trailing(summary)
             if chevron {
-                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).rotationEffect(.degrees(expanded ? 90 : 0))
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 90 : 0))
             }
         }
         .contentShape(.rect)

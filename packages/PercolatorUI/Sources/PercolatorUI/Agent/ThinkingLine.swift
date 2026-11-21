@@ -40,7 +40,7 @@ public struct ThinkingLine: View {
                 Button { toggle() } label: {
                     HStack(spacing: Spacing.s) {
                         label
-                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                             .rotationEffect(.degrees(expanded ? 90 : 0))
                     }
                     .contentShape(.rect)

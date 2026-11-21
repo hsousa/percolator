@@ -1,22 +1,22 @@
 import SwiftUI
 
-/// The transcript's type scale (#660): agent prose and prompts at 14 pt on macOS (`.body`, with Dynamic Type, on iOS);
+/// The transcript's type scale (#660): agent prose and prompts at 15 pt on macOS (`.body`, with Dynamic Type, on iOS);
 /// everything else on system text styles. Prose spacing is a ratio of the body size, so it holds at every Dynamic Type
 /// size, and stops growing past `maxSpacingBodySize` (the accessibility sizes open their lines up on their own).
 enum TranscriptType {
     /// The body size prose spacing is designed at (macOS prose).
-    static let designBodySize = 14.0
+    static let designBodySize = 15.0
     #if os(macOS)
     /// The prose body size before Dynamic Type: the base of every `@ScaledMetric(relativeTo: .body)` prose metric.
-    static let defaultBodySize = 14.0
+    static let defaultBodySize = 15.0
     /// Agent prose and prompt bubbles. macOS has no Dynamic Type: the one custom size the design system allows.
-    static let prose = Font.system(size: 14)
+    static let prose = Font.system(size: 15)
     /// Tool results, activity labels, the turn footer.
-    static let metadata = Font.subheadline
+    static let metadata = Font.system(size: 12)
     /// An expanded thought.
     static let thinking = Font.body
     /// Code blocks, tool output and diffs (`codeSize`).
-    static let code = Font.system(size: 13, design: .monospaced)
+    static let code = Font.system(size: 14, design: .monospaced)
     #else
     static let defaultBodySize = 17.0
     static let prose = Font.body
@@ -27,10 +27,10 @@ enum TranscriptType {
     /// Between an expanded thought's lines (13/19 on macOS).
     static let thinkingLineSpacing = 3.0
 
-    // A thought's text styles as point sizes for the drawn rows (ADR 0014), scaled with the body size: macOS `.body` 13,
-    // `.callout` 12, `.caption2` 10 beside 14 pt prose; iOS `.callout` 16, `.caption2` 11 beside `.body` 17.
+    // A thought's text styles as point sizes for the drawn rows (ADR 0014), scaled with the body size: macOS `.body` 14,
+    // `.callout` 13, `.caption2` 11 beside 15 pt prose; iOS `.callout` 16, `.caption2` 11 beside `.body` 17.
     #if os(macOS)
-    private static let thinkingRatios = (thought: 13.0, label: 12.0, chevron: 10.0)
+    private static let thinkingRatios = (thought: 14.0, label: 13.0, chevron: 11.0)
     #else
     private static let thinkingRatios = (thought: 16.0, label: 16.0, chevron: 11.0)
     #endif
@@ -49,13 +49,13 @@ enum TranscriptType {
     }
 
     #if os(macOS)
-    // macOS: body 13, callout 12, caption 10, caption2 10, subheadline 11 beside 14 pt prose.
+    // macOS: body 14, callout 13, caption 11, caption2 11, metadata 12 beside 15 pt prose.
     private static func designSize(_ style: Style) -> Double {
         switch style {
-        case .body: 13
-        case .callout: 12
-        case .caption, .caption2: 10
-        case .metadata: 11
+        case .body: 14
+        case .callout: 13
+        case .caption, .caption2: 11
+        case .metadata: 12
         }
     }
     #else
@@ -74,7 +74,7 @@ enum TranscriptType {
 
     /// Body sizes past this add no more line spacing or gap (iOS's largest non-accessibility body).
     static let maxSpacingBodySize = 23.0
-    /// Extra space between prose lines at the design size: 14 pt text on 22 pt lines.
+    /// Extra space between prose lines at the design size: 15 pt text on 23 pt lines.
     static let designLineSpacing = 5.0
 
     static func spacingScale(bodySize: Double) -> Double { min(bodySize, maxSpacingBodySize) / designBodySize }
@@ -95,19 +95,19 @@ enum TranscriptType {
     /// The font size of that blank line (a system font line is about 1.2 times its size).
     static func gapFontSize(_ gap: ProseGap, bodySize: Double) -> Double { gapLineHeight(gap, bodySize: bodySize) / 1.2 }
 
-    /// Heading sizes: 22 / 17 / 14 at the design size, semibold.
+    /// Heading sizes: 23 / 18 / 15 at the design size, semibold.
     static func headingSize(level: Int, bodySize: Double) -> Double {
-        bodySize * (level <= 1 ? 22.0 : level == 2 ? 17.0 : 14.0) / designBodySize
+        bodySize * (level <= 1 ? 23.0 : level == 2 ? 18.0 : 15.0) / designBodySize
     }
 
     /// Inline code a point under the prose around it: SF Mono reads larger than SF Pro at one size.
-    static func inlineCodeSize(bodySize: Double) -> Double { bodySize * 13 / designBodySize }
+    static func inlineCodeSize(bodySize: Double) -> Double { bodySize * 14 / designBodySize }
 
-    /// Code blocks, tool output and diffs (#857): prose − 1, so 13 pt beside 14 pt prose on macOS, scaled with the body
+    /// Code blocks, tool output and diffs (#857): prose − 1, so 14 pt beside 15 pt prose on macOS, scaled with the body
     /// size. iOS keeps its callout (16 beside 17).
     static func codeSize(bodySize: Double) -> Double { bodySize * designCodeSize / defaultBodySize }
     #if os(macOS)
-    private static let designCodeSize = 13.0
+    private static let designCodeSize = 14.0
     #else
     private static let designCodeSize = 16.0
     #endif

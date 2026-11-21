@@ -153,7 +153,7 @@ enum TranscriptLayoutBuilder {
                 ?? markdown.parse(text, linkingFiles: context.linkingFiles)
         }
         let inset = TranscriptRowInsets.standard
-        var y = inset
+        var y = TranscriptRowInsets.replyTop
         var placed: [RowLayout.PlacedPiece] = []
         var keys: [TranscriptPieceCache.Key] = []
         // A reply reads as regions in block order (#741): one per prose row (paragraph run, list item, quote, as

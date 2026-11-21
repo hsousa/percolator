@@ -6,7 +6,7 @@ import Testing
 
 /// #732: rows -> layouts (ADR 0014). Only what is custom drawn so far lays out; every other row is nil (its SwiftUI cell).
 @Suite(.timeLimit(.minutes(1))) struct TranscriptLayoutBuilderTests {
-    static let context = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: false)
+    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false)
 
     static func layout(_ text: String, context: TranscriptLayoutContext = context) -> RowLayout? {
         TranscriptLayoutBuilder.layout(.text(id: "r", text: text, isStreaming: false), version: 1, context: context,
@@ -17,8 +17,8 @@ import Testing
         let row = try #require(Self.layout("Hello there"))
         let piece = try #require(row.pieces.first)
         #expect(row.pieces.count == 1)
-        #expect(Double(piece.origin.y) == TranscriptRowInsets.standard)
-        #expect(row.height == TranscriptRowInsets.standard * 2 + piece.layout.height, "height == what is drawn")
+        #expect(Double(piece.origin.y) == TranscriptRowInsets.replyTop)
+        #expect(row.height == TranscriptRowInsets.replyTop + TranscriptRowInsets.standard + piece.layout.height, "height == what is drawn")
         #expect(row.id == "r" && row.version == 1 && row.context == Self.context)
     }
 
@@ -29,7 +29,7 @@ import Testing
         let text = try #require(item.texts.first { $0.role == .body })
         let marker = try #require(item.texts.first { $0.role == .marker })
         let rows = Self.rows("- \(long)\n- short")
-        let scale = ProseRows.scale(bodySize: 14)
+        let scale = ProseRows.scale(bodySize: TranscriptType.designBodySize)
         try #require(text.layout.lines.count > 1)
         #expect(Double(text.origin.x + text.layout.lines[1].origin.x) == rows[0].textX * scale, "hanging indent, exact")
         #expect(Double(text.origin.x + text.layout.lines[0].origin.x) == rows[0].textX * scale)
@@ -44,23 +44,23 @@ import Testing
         let row = try #require(Self.layout("- one\n- two"))
         try #require(row.pieces.count == 2, "one piece per prose row")
         let first = row.pieces[0], second = row.pieces[1]
-        let space = TranscriptType.space(.item, bodySize: 14)
+        let space = TranscriptType.space(.item, bodySize: TranscriptType.designBodySize)
         #expect(abs(Double(second.origin.y) - (Double(first.origin.y) + first.layout.height + space)) < 0.001)
     }
 
     @Test func aQuoteDrawsItsBarBesideTheRow() throws {
         let row = try #require(Self.layout("> quoted words"))
         let bar = try #require(row.pieces.first?.layout.quoteBar)
-        #expect(Double(bar.minX) == Self.rows("> quoted words")[0].quoteBar! * ProseRows.scale(bodySize: 14))
+        #expect(Double(bar.minX) == Self.rows("> quoted words")[0].quoteBar! * ProseRows.scale(bodySize: TranscriptType.designBodySize))
         #expect(Double(bar.width) == AgentMarkdown.quoteBarWidth)
         #expect(Double(bar.height) == row.pieces[0].layout.height)
     }
 
     @Test func proseStopsAtItsReadableWidth() throws {
-        let wide = TranscriptLayoutContext(width: 2000, bodySize: 14, linkingFiles: false)
+        let wide = TranscriptLayoutContext(width: 2000, bodySize: TranscriptType.designBodySize, linkingFiles: false)
         let row = try #require(Self.layout(String(repeating: "word ", count: 400), context: wide))
         let text = try #require(row.pieces.first?.layout.texts.first)
-        #expect(text.layout.lines.allSatisfy { $0.width <= TranscriptType.proseWidth(bodySize: 14) + 0.5 })
+        #expect(text.layout.lines.allSatisfy { $0.width <= TranscriptType.proseWidth(bodySize: TranscriptType.designBodySize) + 0.5 })
     }
 
     /// #739: a queued prompt is drawn (its Edit, Cancel and Send now are the table overlay's strip).
@@ -83,7 +83,7 @@ import Testing
         _ = TranscriptLayoutBuilder.layout(.text(id: "r", text: "- a\n- b\n- c", isStreaming: true), version: 2,
                                            context: context, pieces: pieces)
         #expect(pieces.builds == 3, "a and b reused, only c laid out")
-        let wider = TranscriptLayoutContext(width: 600, bodySize: 14, linkingFiles: false)
+        let wider = TranscriptLayoutContext(width: 600, bodySize: TranscriptType.designBodySize, linkingFiles: false)
         _ = TranscriptLayoutBuilder.layout(.text(id: "r", text: "- a\n- b\n- c", isStreaming: false), version: 3,
                                            context: wider, pieces: pieces)
         #expect(pieces.builds == 6, "another width lays every piece out again")
@@ -123,7 +123,7 @@ import Testing
 
     /// Ordered markers use monospaced digits (as `ProseRowView`'s `.monospacedDigit()`), so `1.` and `8.` are one width.
     @Test func orderedMarkersHaveMonospacedDigits() throws {
-        let fonts = TranscriptFonts.make(bodySize: 14)
+        let fonts = TranscriptFonts.make(bodySize: TranscriptType.designBodySize)
         func width(_ marker: String, _ font: CTFont) -> Double {
             TextLayout(TranscriptText.plain(marker, font: font), x: 0, width: 999, lineSpacing: 0).lines[0].width
         }

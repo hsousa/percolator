@@ -9,8 +9,8 @@ import AppKit
 
 /// #734: the rest of an agent reply's blocks (rules, file images) and thinking rows on the layout core (ADR 0014).
 @Suite(.timeLimit(.minutes(1))) struct ProseBlockLayoutTests {
-    static let context = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: false)
-    static let linking = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: true)
+    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false)
+    static let linking = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: true)
 
     static func layout(_ row: TranscriptRow, context: TranscriptLayoutContext = context) -> RowLayout? {
         TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache(), markdown: MarkdownBlockCache(countLimit: 50))
@@ -118,13 +118,15 @@ import AppKit
 
     /// A thought's text wraps at the row width less its indent (no prose width cap, as `ThinkingLine`).
     @Test func aLongThoughtWrapsAtTheRowWidth() throws {
-        let row = try #require(Self.thinking(String(repeating: "considering options ", count: 60)))
+        let wide = TranscriptLayoutContext(width: 1000, bodySize: TranscriptType.designBodySize, linkingFiles: false)
+        let row = try #require(Self.layout(.thinking(id: "t", text: String(repeating: "considering options ", count: 60),
+                                                     isStreaming: false), context: wide))
         let thought = try #require(row.pieces.last?.layout.texts.first?.layout)
         try #require(thought.lines.count > 1)
         // Inked width: a wrapped line's trailing space hangs past the edge, as it does in any text view.
         let widest = thought.lines.map { $0.width - CTLineGetTrailingWhitespaceWidth($0.line) }.max() ?? 0
-        #expect(widest <= 700 - Double(Spacing.l) + 0.5)
-        #expect(widest > TranscriptType.proseWidth(bodySize: 14) - Double(Spacing.l), "not capped at the prose width")
+        #expect(widest <= 1000 - Double(Spacing.l) + 0.5)
+        #expect(widest > TranscriptType.proseWidth(bodySize: TranscriptType.designBodySize) - Double(Spacing.l), "not capped at the prose width")
     }
 
     /// A streaming thought reads Thinking…; a thought with no text (signature only) is the label alone: no chevron,
@@ -160,8 +162,8 @@ import AppKit
         }
         let label = try #require(row.pieces.first?.layout.texts.first?.layout)
         let thought = try #require(row.pieces.last?.layout.texts.first?.layout)
-        #expect(size(label) == Double(NSFont.preferredFont(forTextStyle: .callout).pointSize))
-        #expect(size(thought) == Double(NSFont.preferredFont(forTextStyle: .body).pointSize))
+        #expect(size(label) == TranscriptType.thinkingLabelSize(bodySize: Self.context.bodySize))
+        #expect(size(thought) == TranscriptType.thinkingSize(bodySize: Self.context.bodySize))
         #expect(thought.lines.count == 1)
         let roles = Set(row.pieces.flatMap(\.layout.texts).flatMap(\.layout.lines).flatMap(\.runs).map(\.role))
         #expect(roles == [.secondary])

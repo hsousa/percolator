@@ -7,7 +7,7 @@ import Testing
 /// #737: a reply's code blocks and tables on the layout core (ADR 0014): highlighted unwrapped code, tables sized from
 /// their cells' layouts, content wider than the column in a horizontal clip slot.
 @Suite(.timeLimit(.minutes(1))) struct CodeTableLayoutTests {
-    static let context = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: false)
+    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false)
 
     static func reply(_ text: String, context: TranscriptLayoutContext = context, isStreaming: Bool = false,
                       pieces: TranscriptPieceCache = TranscriptPieceCache()) -> RowLayout? {
@@ -178,7 +178,7 @@ import Testing
         let marks = piece.decorations.compactMap { if case .languageMark(_, let mark) = $0 { mark } else { nil } }
         #expect(marks == [.asset("language-swift")])
         #expect(piece.texts.first?.layout.string.string == "Swift")
-        #expect(row.height([:]) == TranscriptRowInsets.standard + piece.height + TranscriptRowInsets.standard)
+        #expect(row.height([:]) == TranscriptRowInsets.replyTop + piece.height + TranscriptRowInsets.standard)
     }
 
     /// Without a fence tag: no label, no mark; an unknown tag: as written, with the generic symbol.
@@ -221,7 +221,7 @@ import Testing
 
     /// Past the highlight limit (or without a language) code is plain: nothing parsed.
     @Test func codePastTheLimitIsPlain() {
-        let fonts = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: false)
+        let fonts = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false)
         let over = CodeBlockLayout.make(code: "let a = 1", language: "swift", context: fonts, highlightLimit: 5)
         let roles = over.texts.flatMap { $0.layout.lines.flatMap(\.runs).map(\.role) }
         #expect(Set(roles) == [.primary, .secondary])
@@ -233,7 +233,7 @@ import Testing
     @Test func spansAreParsedOncePerCodeWhateverTheWidth() {
         let spans = CodeSpanCache()
         for width in [700.0, 500.0] {
-            let context = TranscriptLayoutContext(width: width, bodySize: 14, linkingFiles: false)
+            let context = TranscriptLayoutContext(width: width, bodySize: TranscriptType.designBodySize, linkingFiles: false)
             _ = CodeBlockLayout.make(code: "let a = 1", language: "swift", context: context, spans: spans)
         }
         #expect(spans.builds == 1)
@@ -313,7 +313,7 @@ import Testing
         let long = String(repeating: "abcdefghij", count: 20)
         let wide = try #require(Self.reply(Self.fence(long)))
         #expect(RowLayout.text(of: wide.pieces).contains(long))
-        let linking = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: true)
+        let linking = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: true)
         let row = try #require(Self.reply(Self.fence("x") + "\n\n![shot](/tmp/a.png)", context: linking))
         #expect(row.regions.last?.text == "shot")
         #expect(row.regions.last.map { Double($0.rect.height) } == InlineImageMetrics.thumbnailHeight)

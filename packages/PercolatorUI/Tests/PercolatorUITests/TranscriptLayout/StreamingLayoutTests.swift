@@ -5,7 +5,7 @@ import Testing
 /// #738: a streaming reply re-lays out only its open tail block per flush, parsing only its tail; finished blocks keep
 /// their pieces, and the finished reply's layout is the one a cold, non-streamed build makes.
 @Suite(.timeLimit(.minutes(1))) struct StreamingLayoutTests {
-    static let context = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: false)
+    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false)
 
     /// Prose, a table, a fenced code block, then prose: every kind a later block finishes.
     static let reply = """
@@ -176,7 +176,7 @@ import Testing
     /// File links are rewritten only once a reply finishes (`TranscriptFileLinks`, never streaming): the finish lays
     /// out again just the blocks that link a file; the rest keep their streamed pieces.
     @Test func finishingRelaysOutOnlyBlocksThatLinkFiles() throws {
-        let context = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: true)
+        let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: true)
         let text = "Intro paragraph.\n\n| a |\n|---|\n| 1 |\n\nSee `Sources/Main.swift` for it."
         let pieces = TranscriptPieceCache()
         func layout(_ text: String, streaming: Bool, version: Int) -> RowLayout? {

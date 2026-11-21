@@ -10,8 +10,8 @@ import UniformTypeIdentifiers
 /// its clamped output or a subagent's rows lays nothing out.
 @Suite(.timeLimit(.minutes(1))) struct ToolRowLayoutTests {
     static let width = 700.0
-    static let context = TranscriptLayoutContext(width: width, bodySize: 14, linkingFiles: false)
-    static let linking = TranscriptLayoutContext(width: width, bodySize: 14, linkingFiles: true)
+    static let context = TranscriptLayoutContext(width: width, bodySize: TranscriptType.designBodySize, linkingFiles: false)
+    static let linking = TranscriptLayoutContext(width: width, bodySize: TranscriptType.designBodySize, linkingFiles: true)
 
     static func layout(_ tool: ToolRow, context: TranscriptLayoutContext = context) -> RowLayout? {
         TranscriptLayoutBuilder.layout(.tool(tool), version: 1, context: context, pieces: TranscriptPieceCache(),

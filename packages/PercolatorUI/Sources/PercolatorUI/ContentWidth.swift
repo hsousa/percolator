@@ -15,7 +15,7 @@ public enum ContentWidth {
     }()
     /// Agent prose inside a transcript row, leading-aligned (code, tables, tool lines and diffs keep the full row), at
     /// the design body size: `TranscriptType.proseWidth` scales it.
-    public static let prose: CGFloat = 680
+    public static let prose: CGFloat = 730
     /// A centered state panel (an icon, a title, a line or two and a button).
     public static let statePanel: CGFloat = 420
     /// A clicked transcript link's preview card (`LinkPreviewCard`).

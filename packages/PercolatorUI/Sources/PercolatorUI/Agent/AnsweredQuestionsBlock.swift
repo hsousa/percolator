@@ -107,7 +107,7 @@ struct AnsweredQuestionsBlock: View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             Button { toggle(index) } label: {
                 HStack(spacing: Spacing.xs) {
-                    Image(systemName: "chevron.right").font(.caption2).rotationEffect(.degrees(expanded(index) ? 90 : 0))
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).rotationEffect(.degrees(expanded(index) ? 90 : 0))
                     Text("Preview", bundle: .module).font(TranscriptType.metadata)
                 }
                 .foregroundStyle(.secondary)

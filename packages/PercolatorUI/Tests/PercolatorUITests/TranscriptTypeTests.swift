@@ -2,14 +2,14 @@ import Foundation
 import Testing
 @testable import PercolatorUI
 
-/// The transcript's type scale (#660): prose 14/22 at the design size, spacing a ratio of the body size that stops
+/// The transcript's type scale (#660): prose 15/23 at the design size, spacing a ratio of the body size that stops
 /// growing at accessibility sizes, the prose width growing with the body so the line length holds.
 @Suite(.timeLimit(.minutes(1))) struct TranscriptTypeTests {
-    @Test func proseIsDesignedAt14PointsOn22PointLines() {
-        #expect(TranscriptType.designBodySize == 14)
-        #expect(TranscriptType.lineSpacing(bodySize: 14) == 5)
+    @Test func proseIsDesignedAt15PointsOn23PointLines() {
+        #expect(TranscriptType.designBodySize == 15)
+        #expect(TranscriptType.lineSpacing(bodySize: 15) == 5)
         #if os(macOS)
-        #expect(TranscriptType.defaultBodySize == 14)
+        #expect(TranscriptType.defaultBodySize == 15)
         #else
         #expect(TranscriptType.defaultBodySize == 17)
         #endif
@@ -30,25 +30,25 @@ import Testing
     }
 
     @Test func spacingScalesWithTheBodySizeUpToTheCap() {
-        #expect(TranscriptType.lineSpacing(bodySize: 21) == 7.5)
-        #expect(TranscriptType.space(.paragraph, bodySize: 21) == 25.5)
+        #expect(TranscriptType.lineSpacing(bodySize: 21) == 7)
+        #expect(abs(TranscriptType.space(.paragraph, bodySize: 21) - 23.8) < 1e-9)
         let cap = TranscriptType.maxSpacingBodySize
         #expect(TranscriptType.lineSpacing(bodySize: 53) == TranscriptType.lineSpacing(bodySize: cap))
         #expect(TranscriptType.space(.beforeHeading, bodySize: 53) == TranscriptType.space(.beforeHeading, bodySize: cap))
-        #expect(abs(TranscriptType.gapFontSize(.paragraph, bodySize: 14) * 1.2 - TranscriptType.gapLineHeight(.paragraph, bodySize: 14)) < 1e-9)
+        #expect(abs(TranscriptType.gapFontSize(.paragraph, bodySize: 15) * 1.2 - TranscriptType.gapLineHeight(.paragraph, bodySize: 15)) < 1e-9)
     }
 
     @Test func headingsAndInlineCodeAreSizedFromTheBody() {
-        #expect([1, 2, 3, 6].map { TranscriptType.headingSize(level: $0, bodySize: 14) } == [22, 17, 14, 14])
-        #expect(TranscriptType.headingSize(level: 1, bodySize: 28) == 44)
-        #expect(TranscriptType.inlineCodeSize(bodySize: 14) == 13)
+        #expect([1, 2, 3, 6].map { TranscriptType.headingSize(level: $0, bodySize: 15) } == [23, 18, 15, 15])
+        #expect(TranscriptType.headingSize(level: 1, bodySize: 30) == 46)
+        #expect(TranscriptType.inlineCodeSize(bodySize: 15) == 14)
     }
 
     @Test func theProseWidthKeepsItsLineLengthAtLargerSizes() {
         let cap = Double(ContentWidth.prose)
-        #expect(TranscriptType.proseWidth(bodySize: 14) == cap)
+        #expect(TranscriptType.proseWidth(bodySize: 15) == cap)
         #expect(TranscriptType.proseWidth(bodySize: 12) == cap, "never narrower")
-        #expect(TranscriptType.proseWidth(bodySize: 28) == 2 * cap, "not capped with the spacing")
+        #expect(TranscriptType.proseWidth(bodySize: 30) == 2 * cap, "not capped with the spacing")
     }
 }
 

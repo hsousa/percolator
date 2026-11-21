@@ -1,0 +1,1 @@
+FIXED: Made the transcript easier to read: larger text, clearer chevrons, steadier spacing and alignment, and a complete failed marker. (#891)

@@ -9,7 +9,7 @@ import Testing
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1))) struct TranscriptDrawnRevealTests {
     static let width = 760.0
-    static let context = TranscriptLayoutContext(width: 600, bodySize: 14, linkingFiles: false)
+    static let context = TranscriptLayoutContext(width: 600, bodySize: TranscriptType.designBodySize, linkingFiles: false)
     static let first = "Hello there."
     static let second = "Hello there.\n\nA second paragraph arrives."
 

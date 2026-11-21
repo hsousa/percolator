@@ -217,7 +217,7 @@ import Testing
         let short = TranscriptRow.activity(TurnActivity(status: .working, startedAt: nil))
         let long = TranscriptRow.activity(TurnActivity(status: .tool(String(repeating: "x", count: 500)), startedAt: Self.started))
         func height(_ row: TranscriptRow, width: Double) -> Double {
-            TranscriptLayoutBuilder.layout(row, version: 1, context: TranscriptLayoutContext(width: width, bodySize: 14, linkingFiles: false),
+            TranscriptLayoutBuilder.layout(row, version: 1, context: TranscriptLayoutContext(width: width, bodySize: TranscriptType.designBodySize, linkingFiles: false),
                                            pieces: TranscriptPieceCache()).height
         }
         let shortHeight = height(short, width: 300)

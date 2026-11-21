@@ -41,7 +41,8 @@ struct SubagentBlock: View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             Button { toggle() } label: {
                 HStack(spacing: Spacing.m) {
-                    Image(systemName: "diamond").font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "diamond").font(.caption).frame(width: ToolLine.tileSize, height: ToolLine.tileSize)
+                        .background(.quaternary, in: .rect(cornerRadius: 5))
                     Text("Subagent", bundle: .module).font(.callout).fontWeight(.medium)
                     Text(verbatim: SubagentSummary.text(for: tool)).font(.callout).monospacedDigit().foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -53,10 +54,10 @@ struct SubagentBlock: View {
                         }
                         ProgressView().controlSize(.small)
                     } else if tool.isFailed {
-                        Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.statusError)
+                        Image(systemName: "exclamationmark.triangle.fill").font(TranscriptType.metadata).foregroundStyle(.statusError)
                             .accessibilityLabel(Text("failed", bundle: .module))
                     }
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).rotationEffect(.degrees(expanded ? 90 : 0))
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .contentShape(.rect)
             }

@@ -243,7 +243,6 @@ enum ToolLayout {
         /// (result, failed, or the running activity and a spinner), chevron; `Spacing.m` apart.
         static func tool(_ summary: ToolSummary, tool: ToolRow, context: TranscriptLayoutContext) -> Header {
             let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
-            let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
             let gap = Double(Spacing.m)
             let tile = ToolLine.tileSize
             var spoken = summary.title
@@ -365,22 +364,23 @@ enum ToolLayout {
                     spoken += ", " + label
                 }
             } else if tool.isFailed {
-                trailing.symbol("exclamationmark.triangle.fill", size: caption, tint: .error, spacing: 0)
+                trailing.symbol("exclamationmark.triangle.fill", size: meta, tint: .error, spacing: 0)
                 spoken += ", " + String(localized: "failed", bundle: .module)
             }
-            let diamondWidth = caption * StatusRowLayout.symbolWidthRatio
+            let tile = ToolLine.tileSize
             let nameText = TextLayout(TranscriptText.plain(name, font: TranscriptFonts.weighted(size: callout, weight: 0.23)),
                                       x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
-            let nameX = diamondWidth + gap
+            let nameX = tile + gap
             let summaryX = nameX + (nameText.lines.first?.width ?? 0) + gap
             let summaryText = TextLayout(
                 TranscriptText.plain(summary, font: TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: callout)),
                                      role: .secondary),
                 x: 0, width: max(trailing.left - gap - summaryX, 1), lineSpacing: 0, maxLines: 1)
-            let height = max(nameText.height, summaryText.height, trailing.height)
+            let height = max(tile, nameText.height, summaryText.height, trailing.height)
             var decorations: [PieceLayout.Decoration] = [
-                .symbol(SymbolSlot(name: "diamond", rect: CGRect(x: 0, y: 0, width: diamondWidth, height: height), tint: .secondary,
-                                   pointSize: caption)),
+                .fill(CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile), radius: ToolLayout.tileRadius, .quaternary),
+                .symbol(SymbolSlot(name: "diamond", rect: CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile),
+                                   tint: .primary, pointSize: caption)),
             ]
             var texts: [PieceLayout.PlacedText] = [
                 .init(layout: nameText, origin: CGPoint(x: nameX, y: (height - nameText.height) / 2), role: .body),

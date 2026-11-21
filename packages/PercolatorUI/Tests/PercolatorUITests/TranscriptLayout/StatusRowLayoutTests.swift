@@ -7,7 +7,7 @@ import Testing
 
 /// #735: turn footers, exits, notices and the activity line on the layout core (ADR 0014).
 @Suite(.timeLimit(.minutes(1))) struct StatusRowLayoutTests {
-    static let context = TranscriptLayoutContext(width: 700, bodySize: 14, linkingFiles: false, actionStrip: 30)
+    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false, actionStrip: 30)
     static let inset = TranscriptRowInsets.standard
 
     static func layout(_ row: TranscriptRow, context: TranscriptLayoutContext = context) throws -> RowLayout {

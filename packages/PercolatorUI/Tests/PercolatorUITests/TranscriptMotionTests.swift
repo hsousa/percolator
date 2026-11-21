@@ -57,7 +57,7 @@ import Testing
 
     // MARK: The sent prompt's spring
 
-    static let context = TranscriptLayoutContext(width: 600, bodySize: 14, linkingFiles: false)
+    static let context = TranscriptLayoutContext(width: 600, bodySize: TranscriptType.designBodySize, linkingFiles: false)
 
     static func promptLayout(id: String = "p") -> RowLayout {
         let row = TranscriptRow.prompt(UserMessage(id: id, text: "hello", parentToolUseID: nil))

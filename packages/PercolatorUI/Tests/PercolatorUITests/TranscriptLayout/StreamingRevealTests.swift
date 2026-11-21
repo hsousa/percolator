@@ -131,7 +131,7 @@ import Testing
 
     // MARK: Frontier of a real layout
 
-    static let context = TranscriptLayoutContext(width: 300, bodySize: 14, linkingFiles: false)
+    static let context = TranscriptLayoutContext(width: 300, bodySize: TranscriptType.designBodySize, linkingFiles: false)
 
     static func layout(_ text: String, streaming: Bool = true) throws -> RowLayout {
         TranscriptLayoutBuilder.layout(

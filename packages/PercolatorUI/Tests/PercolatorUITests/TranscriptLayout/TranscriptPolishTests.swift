@@ -24,29 +24,29 @@ import Testing
 
     @Test func codeIsOnePointUnderTheProseAndScalesWithTheBody() {
         #expect(TranscriptType.codeSize(bodySize: TranscriptType.defaultBodySize) == TranscriptType.defaultBodySize - 1)
-        #expect(TranscriptType.codeSize(bodySize: 28) == 2 * TranscriptType.codeSize(bodySize: 14))
+        #expect(TranscriptType.codeSize(bodySize: 30) == 2 * TranscriptType.codeSize(bodySize: TranscriptType.designBodySize))
     }
 
     @Test func aCodeBlockDrawsAtTheCodeSize() throws {
         let row = try #require(CodeTableLayoutTests.reply(CodeTableLayoutTests.fence("let x = 1")))
         let piece = try #require(row.pieces.first)
         let (text, _) = try #require(CodeTableLayoutTests.codeText(piece.layout))
-        #expect(Self.fontSize(text.layout.string) == TranscriptType.codeSize(bodySize: 14))
+        #expect(Self.fontSize(text.layout.string) == TranscriptType.codeSize(bodySize: TranscriptType.designBodySize))
         #expect(CodeBlockMetrics.lineSpacing == 3)
     }
 
     @Test func toolOutputDrawsAtTheCodeSizeAndItsTitleStaysAtCallout() throws {
         let row = try #require(ToolRowLayoutTests.layout(ToolRowLayoutTests.tool(result: ToolRowLayoutTests.result("hello"))))
         let output = try #require(row.pieces.compactMap { $0.layout.texts.first?.layout.string }.first { $0.string == "hello" })
-        #expect(Self.fontSize(output) == TranscriptType.codeSize(bodySize: 14))
+        #expect(Self.fontSize(output) == TranscriptType.codeSize(bodySize: TranscriptType.designBodySize))
         let title = try #require(row.pieces.first?.layout.texts.first?.layout.string)
-        #expect(Self.fontSize(title) == TranscriptType.size(.callout, bodySize: 14))
+        #expect(Self.fontSize(title) == TranscriptType.size(.callout, bodySize: TranscriptType.designBodySize))
     }
 
     @Test func anInlineDiffDrawsAtTheCodeSize() throws {
-        let result = DiffLayout.make([DiffLine(kind: .added, text: "x")], language: nil, width: 600, bodySize: 14)
+        let result = DiffLayout.make([DiffLine(kind: .added, text: "x")], language: nil, width: 600, bodySize: TranscriptType.designBodySize)
         let text = try #require(result.piece.texts.last?.layout.string)
-        #expect(Self.fontSize(text) == TranscriptType.codeSize(bodySize: 14))
+        #expect(Self.fontSize(text) == TranscriptType.codeSize(bodySize: TranscriptType.designBodySize))
     }
 
     // MARK: Wrapped output

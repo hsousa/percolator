@@ -128,13 +128,20 @@ extension TranscriptDrawnCell {
     /// Configured symbols, made once per name, size and colour (palette colours resolve when drawn, per appearance).
     static var symbols: [String: NSImage] = [:]
 
-    static func symbol(_ name: String, size: Double, color: NSColor) -> NSImage? {
+    static func symbol(_ name: String, size: Double, color: NSColor, weight: NSFont.Weight = .regular) -> NSImage? {
         // The colour too: one symbol shows in several tints (a failed footer's red, a warning notice's orange).
-        let key = "\(name)|\(size)|\(color)"
+        let key = "\(name)|\(size)|\(color)|\(weight.rawValue)"
         if let hit = symbols[key] { return hit }
-        let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+        let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: weight)
+        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+        else { return nil }
+        // Tinted monochrome, not palette: a palette colours every layer alike, so a filled warning triangle lost its "!".
+        let image = NSImage(size: base.size, flipped: false) { rect in
+            base.draw(in: rect)
+            color.setFill()
+            rect.fill(using: .sourceIn)
+            return true
+        }
         symbols[key] = image
         return image
     }

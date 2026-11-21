@@ -7,7 +7,7 @@ import Testing
 /// #740: selection within one drawn reply: hit-testing to a caret, ranges across blocks, copied text, highlight rects.
 @Suite(.timeLimit(.minutes(1))) struct TranscriptSelectionTests {
     static func reply(_ text: String, id: String = "r", width: Double = 700) throws -> RowLayout {
-        let context = TranscriptLayoutContext(width: width, bodySize: 14, linkingFiles: false)
+        let context = TranscriptLayoutContext(width: width, bodySize: TranscriptType.designBodySize, linkingFiles: false)
         return try #require(ProseBlockLayoutTests.layout(.text(id: id, text: text, isStreaming: false), context: context))
     }
 
@@ -238,7 +238,7 @@ import Testing
 
     /// A wide table's cells all draw in its one clip: one entry holding every selected cell's rects.
     @Test func aWideTablesCellsShareTheirClipsHighlight() throws {
-        let words = (0..<10).map { "column-\($0)-unbreakable" }
+        let words = (0..<10).map { "column\($0)unbreakable" }
         let header = "| " + words.joined(separator: " | ") + " |"
         let row = try Self.reply(header + "\n|" + String(repeating: "---|", count: words.count) + "\n" + header, width: 300)
         let map = Self.map(row)

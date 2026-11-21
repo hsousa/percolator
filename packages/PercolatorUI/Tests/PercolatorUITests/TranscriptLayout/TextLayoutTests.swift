@@ -5,7 +5,7 @@ import Testing
 
 /// #732: the CoreText engine's geometry (ADR 0014), pure: no views.
 @Suite(.timeLimit(.minutes(1))) struct TextLayoutTests {
-    static let fonts = TranscriptFonts.make(bodySize: 14)
+    static let fonts = TranscriptFonts.make(bodySize: TranscriptType.designBodySize)
 
     static func plain(_ text: String) -> NSAttributedString {
         TranscriptText.attributed(AttributedString(text), fonts: fonts)
@@ -62,7 +62,7 @@ import Testing
         var chipWrapped = false
         // From just wider than the padded chip (narrower must split it), 1 pt steps: CoreText's hanging-whitespace
         // break after the opening pad happens only in a ~4 pt band.
-        for width in stride(from: 50.0, through: 220.0, by: 1) {
+        for width in stride(from: 60.0, through: 230.0, by: 1) {
             for line in TextLayout(string, x: 0, width: width, lineSpacing: 0).lines.dropFirst() {
                 let before = chars.character(at: line.range.location - 1), after = chars.character(at: line.range.location)
                 #expect(before != pad || after == space, "width \(width): a line ends on a chip's opening pad")
@@ -105,7 +105,7 @@ import Testing
         let string = TranscriptText.attributed(rows[0].text, fonts: Self.fonts)
         let code = (string.string as NSString).range(of: "make")
         let font = string.attribute(TranscriptText.fontKey, at: code.location, effectiveRange: nil) as! CTFont  // swiftlint:disable:this force_cast
-        #expect(Double(CTFontGetSize(font)) == TranscriptType.headingSize(level: 1, bodySize: 14))
+        #expect(Double(CTFontGetSize(font)) == TranscriptType.headingSize(level: 1, bodySize: TranscriptType.designBodySize))
         #expect(CTFontGetSymbolicTraits(font).contains(.traitMonoSpace))
         #expect(string.attribute(.transcriptChip, at: code.location, effectiveRange: nil) as? Bool == true)
     }
@@ -137,7 +137,7 @@ import Testing
         guard case .prose(let rows)? = blocks.first else { Issue.record("expected prose"); return }
         let string = TranscriptText.attributed(rows[0].text, fonts: Self.fonts)
         let titleFont = try #require(string.attribute(.init(kCTFontAttributeName as String), at: 0, effectiveRange: nil))
-        #expect(Double(CTFontGetSize(titleFont as! CTFont)) == TranscriptType.headingSize(level: 1, bodySize: 14))  // swiftlint:disable:this force_cast
+        #expect(Double(CTFontGetSize(titleFont as! CTFont)) == TranscriptType.headingSize(level: 1, bodySize: TranscriptType.designBodySize))  // swiftlint:disable:this force_cast
         let bold = (string.string as NSString).range(of: "bold")
         let boldFont = string.attribute(.init(kCTFontAttributeName as String), at: bold.location, effectiveRange: nil) as! CTFont  // swiftlint:disable:this force_cast
         #expect(CTFontGetSymbolicTraits(boldFont).contains(.traitBold))
@@ -161,7 +161,7 @@ import Testing
         let heading = try Self.prose("# Title *v2*")
         let italic = Self.font(heading, at: "v2")
         #expect(CTFontGetSymbolicTraits(italic).contains(.traitItalic))
-        #expect(Double(CTFontGetSize(italic)) == TranscriptType.headingSize(level: 1, bodySize: 14))
+        #expect(Double(CTFontGetSize(italic)) == TranscriptType.headingSize(level: 1, bodySize: TranscriptType.designBodySize))
         let code = try Self.prose("run **`make`** now")
         let boldCode = Self.font(code, at: "make")
         #expect(CTFontGetSymbolicTraits(boldCode).contains(.traitBold))

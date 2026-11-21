@@ -8,7 +8,7 @@ import Testing
 /// #742: the last hosted row kinds on the layout core: unrecognized output (`RawJSONTile`) and an answered question card
 /// (`AnsweredQuestionsBlock`), so no transcript row keeps a SwiftUI cell.
 @Suite(.timeLimit(.minutes(1))) struct CardRowLayoutTests {
-    static let context = TranscriptLayoutContext(width: 600, bodySize: 14, linkingFiles: false)
+    static let context = TranscriptLayoutContext(width: 600, bodySize: TranscriptType.designBodySize, linkingFiles: false)
     static let inset = TranscriptRowInsets.standard
 
     static func layout(_ row: TranscriptRow) throws -> RowLayout {

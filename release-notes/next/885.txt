@@ -1,0 +1,1 @@
+FIXED mac: Expanding or collapsing a row while scrolled to the bottom glides smoothly instead of jumping. (#885)

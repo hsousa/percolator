@@ -105,7 +105,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     var items: [TranscriptItem] { store.items }
     var versions: [Int] { store.versions }
     var indexByID: [String: Int] { store.indexByID }
-    private var rows = TranscriptRows()
+    private(set) var rows = TranscriptRows()
     /// The generation of the rows applied last and whether Load earlier led them: the next rows' change hint applies
     /// only on top of exactly those (#628).
     private var appliedGeneration = 0, appliedLeading = 0
@@ -155,7 +155,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// The load returned true: the next update is the last that may use `loadEarlierAnchor`.
     private var loadEarlierFinished = false
     /// Our own scrolling and height changes: bounds changes they cause are not the person's.
-    private var isAdjusting = false
+    var isAdjusting = false
     private(set) var isAnimatingScroll = false
     private var scrollAnimation: Timer?
     /// The update under way may slide a pinned view to rows it adds (#233): not a first update.
@@ -175,13 +175,18 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         didSet { followNow = MotionTime.elapsed(on: followClock) }
     }
     var followNow: () -> Duration = MotionTime.elapsed(on: ContinuousClock())
+    /// A pinned view gliding with an animated height change (#885, `TranscriptTable+Glide`), its frames, and the height
+    /// the bottom spacer adds meanwhile (a collapse keeps the glide's start reachable).
+    var heightGlide = HeightGlide()
+    var glideLink: CADisplayLink?
+    var glideExtra = 0.0
     private(set) var publishedPinned = true
     private var lastWidth = 0.0
     private var lastViewportHeight = 0.0
-    private var pendingHeightChanges = Set<String>()
+    var pendingHeightChanges = Set<String>()
     /// Rows whose expansion changed, and when: the height pass that moves their height animates it.
-    private var expansions: [String: Date] = [:]
-    private var heightPassScheduled = false
+    var expansions: [String: Date] = [:]
+    var heightPassScheduled = false
     private var widthPassScheduled = false
     /// A live resize noted only the rows around the viewport.
     private var needsFullHeightNote = false
@@ -193,7 +198,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private(set) var agentEpoch = 0
     /// Animated height changes not yet ended, whichever agent started them: the table settles their rows' geometry at
     /// the end, so a retarget meanwhile reloads (#816).
-    private var heightAnimationsRunning = 0
+    var heightAnimationsRunning = 0
 
     init(switchProbe: SessionSwitchProbe = .shared, layoutStore: TranscriptLayoutStore? = nil) {
         givenLayoutStore = layoutStore
@@ -597,9 +602,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     // MARK: Heights
 
-    private func height(ofItem index: Int) -> Double {
+    func height(ofItem index: Int) -> Double {
         switch items[index] {
-        case .bottom: return Self.edgeInset
+        case .bottom: return Self.edgeInset + glideExtra
         case .loadEarlier: return TranscriptLoadEarlierCell.height
         case .row: break
         }
@@ -608,101 +613,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         case .waiting(.none): return TranscriptColumn.placeholderHeight
         }
     }
-
-    /// Tells the table that rows changed height and keeps the anchor (or the bottom) in place, in one pass. With a
-    /// `duration` (an expansion, not under Reduce Motion) the row views slide to their new frames; the table's row
-    /// geometry, which the anchor and the bottom are kept against, is the new one at once.
-    /// `collapses` (id → height lost) are rows an expansion toggle shrank: one holding the anchor keeps its bottom.
-    /// `slides` (landed content): a pinned view slides to the new bottom (`slideToBottom`) instead of snapping.
-    func changeHeights(_ tableRows: IndexSet, duration: Double = 0, collapses: [String: Double] = [:], slides: Bool = false) {
-        guard let tableView, !tableRows.isEmpty else { return }
-        counters.heightChanges += 1
-        let anchor = scroller.anchor(currentAnchor(), keepingBottomOf: collapses)
-        isAdjusting = true
-        if duration > 0 {
-            counters.heightAnimations += 1
-            counters.lastHeightAnimationDuration = duration
-            heightAnimationsRunning += 1
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = duration
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                tableView.noteHeightOfRows(withIndexesChanged: tableRows)
-            } completionHandler: { [weak self, epoch = agentEpoch] in
-                MainActor.assumeIsolated { self?.heightAnimationEnded(startedIn: epoch) }
-            }
-        } else {
-            withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: tableRows) }
-        }
-        fitDocument()
-        restore(anchor, eligible: nil, slides: slides && duration == 0)
-        isAdjusting = false
-        observeGeometry()
-        chromeHeightsChanged(animating: duration > 0)
-    }
-
-    /// An animated height change finished: the document and, while pinned, the bottom are checked against the final
-    /// frames (the clip view may have clamped while the table resized).
-    /// One started for an agent the table has left since (`epoch`) is not counted among this agent's (the strips).
-    private func heightAnimationEnded(startedIn epoch: Int) {
-        heightAnimationsRunning -= 1
-        if epoch == agentEpoch { chromeHeightAnimationEnded() }
-        guard tableView != nil, !isAnimatingScroll else { return }
-        isAdjusting = true
-        fitDocument()
-        if scroller.pin.isPinned, !followIsLive(), !holdAtReply() { scroll(to: bottomOffset) }
-        isAdjusting = false
-        observeGeometry()
-    }
-
-    /// An expansion changed (`id` may be a nested row's or a derived key): the top-level row holding it takes its other
-    /// height (both states are laid out).
-    private func rowStateChanged(_ id: String) {
-        let key = TranscriptRowState.owner(ofKey: id)
-        let owner = rows.first { TranscriptRowState.ids(in: [$0]).contains(key) }
-        guard let owner, let index = indexByID[owner.id] else { return }
-        refreshDrawnCells(IndexSet(integer: index + 1), turning: !reduceMotion)  // drawn: other state now, height in the pass
-        expansions[owner.id] = Date()
-        scheduleHeightPass(for: owner.id)
-    }
-
-    /// Height changes land on the next run-loop turn, together.
-    func scheduleHeightPass(for id: String) {
-        pendingHeightChanges.insert(id)
-        guard !heightPassScheduled else { return }
-        heightPassScheduled = true
-        onNextTurn { $0.runHeightPass() }
-    }
-
-    private func runHeightPass() {
-        heightPassScheduled = false
-        counters.heightPasses += 1
-        // Kept while Jump to latest animates: the animation's end runs the pass.
-        guard !isAnimatingScroll else { return }
-        let ids = pendingHeightChanges
-        pendingHeightChanges.removeAll()
-        let now = Date()
-        expansions = expansions.filter { now.timeIntervalSince($0.value) < Self.expansionWindow }
-        var changed = IndexSet()
-        var animates = false
-        var collapses: [String: Double] = [:]
-        for id in ids {
-            guard let index = indexByID[id] else { continue }
-            // The pass that moves an expanded row's height animates.
-            if expansions[id] != nil, let tableView {
-                let shrink = Double(tableView.rect(ofRow: index + 1).height) - height(ofItem: index)
-                if abs(shrink) >= 0.5 {
-                    animates = true
-                    expansions[id] = nil
-                    if shrink > 0 { collapses[id] = shrink }
-                }
-            }
-            changed.insert(index + 1)
-        }
-        changeHeights(changed, duration: animates ? Motion.toggleDuration(reduceMotion: reduceMotion) : 0, collapses: collapses)
-    }
-
-    /// How long an expansion waits for its row's height to change before that change no longer animates.
-    static let expansionWindow = 1.0
 
     // MARK: Cells
 
@@ -736,7 +646,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private func top(ofItem index: Int) -> Double { Double(tableView?.rect(ofRow: index + 1).minY ?? 0) }
 
     /// The first visible item now, unless pinned (then nil: keep the bottom).
-    private func currentAnchor() -> TranscriptScroller.Anchor? {
+    func currentAnchor() -> TranscriptScroller.Anchor? {
         guard !scroller.pin.isPinned, let tableView, !items.isEmpty else { return nil }
         let row = tableView.row(at: NSPoint(x: 0, y: visibleTop))
         let index = row < 1 ? (row == 0 ? 0 : items.count - 1) : min(row - 1, items.count - 1)
@@ -746,10 +656,12 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// Scrolls so the anchor keeps its place (or to the bottom without one). `eligible` limits which rows may stand in
     /// for an anchor row that is gone. `slides`: landed content, so a pinned view slides to the bottom (#233);
     /// anything else that keeps the bottom snaps there (and ends a slide).
-    private func restore(_ anchor: TranscriptScroller.Anchor?, eligible: ((String) -> Bool)?, slides: Bool = false) {
+    func restore(_ anchor: TranscriptScroller.Anchor?, eligible: ((String) -> Bool)?, slides: Bool = false) {
         guard let tableView, let scrollView else { return }
         // Jump to latest is on its way to the bottom and tracks it each step: jumping there now would jitter.
         if isAnimatingScroll && anchor == nil { return }
+        // A glide (#885) follows the bottom itself, each frame.
+        if anchor == nil, scroller.pin.isPinned, glideIsLive() { return }
         if anchor == nil, holdAtReply() { return }
         if anchor == nil, scroller.pin.isPinned, slides || followIsLive(), slideToBottom() { return }
         stopFollow()
@@ -850,9 +762,10 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     private func geometry() -> TranscriptPin.Geometry {
-        // A slide trailing the bottom (#233) is following: the pin sees its target, not the lag.
-        TranscriptPin.Geometry(
-            offset: bottomFollow.pinOffset(visibleTop), contentHeight: Double(tableView?.frame.height ?? 0),
+        // A slide trailing the bottom (#233) or a glide on its way there (#885) is following: the pin sees its target.
+        let offset = heightGlide.isGliding ? heightGlide.pinOffset(visibleTop, bottom: bottomOffset) : bottomFollow.pinOffset(visibleTop)
+        return TranscriptPin.Geometry(
+            offset: offset, contentHeight: Double(tableView?.frame.height ?? 0),
             containerHeight: Double(scrollView?.contentView.bounds.height ?? 0)
         )
     }
@@ -908,7 +821,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let height = Double(scrollView.contentView.bounds.height)
         guard abs(height - lastViewportHeight) >= 0.5 else { return }
         lastViewportHeight = height
-        guard !isAnimatingScroll else { return }
+        guard !isAnimatingScroll, !glideIsLive() else { return }
         if scroller.pin.isPinned {
             scroll(to: bottomOffset)
             observeGeometry()

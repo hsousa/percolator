@@ -55,7 +55,14 @@ extension TranscriptTableCoordinator {
         return bottomFollow.isSliding
     }
 
+    /// Also ends a glide (#885): whatever snaps or stops a slide stops it too.
     func stopFollow() {
+        stopSlide()
+        if heightGlide.isGliding { stopGlide() }
+    }
+
+    /// Ends the slide only (a glide starting takes over from it).
+    func stopSlide() {
         bottomFollow.stop()
         followLink?.invalidate()
         followLink = nil

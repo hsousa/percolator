@@ -1,0 +1,101 @@
+import Foundation
+
+extension AppCommandRegistry {
+    /// The app's commands, in menu order (File's new-item group, then the Session menu).
+    public static let builtIn: AppCommandRegistry = {
+        do { return try AppCommandRegistry(fileCommands + sessionCommands) } catch {
+            fatalError("built-in commands conflict: \(error)")
+        }
+    }()
+
+    private static func text(_ key: String.LocalizationValue) -> String { String(localized: key, bundle: #bundle) }
+
+    private static let window: @Sendable (CommandContext) -> Bool = { $0.hasWindow }
+    private static let session: @Sendable (CommandContext) -> Bool = { $0.hasSession }
+    private static let browser: @Sendable (CommandContext) -> Bool = { $0.browserFocused }
+
+    private static var fileCommands: [AppCommand] {
+        [
+            AppCommand(
+                id: "new-session", title: text("New Session…"), symbol: "plus.bubble", shortcut: CommandShortcut("n"),
+                menu: MenuPlacement(.file, group: 0), isEnabled: window) { $0.newSession() },
+            AppCommand(
+                id: "new-window", title: text("New Window"), symbol: "macwindow.badge.plus",
+                shortcut: CommandShortcut("n", [.command, .shift]), menu: MenuPlacement(.file, group: 0)) { $0.newWindow() },
+            AppCommand(
+                id: "add-host", title: text("Add Host…"), keywords: ["pair", "remote", "mac"], symbol: "server.rack",
+                shortcut: CommandShortcut("h", [.command, .shift]), menu: MenuPlacement(.file, group: 1)) { $0.addHost() },
+        ]
+    }
+
+    private static var sessionCommands: [AppCommand] {
+        let menu = { (group: Int) in MenuPlacement(.session, group: group) }
+        return [
+            AppCommand(
+                id: "command-palette", title: text("Command Palette…"), shortcut: CommandShortcut("k"), menu: menu(0),
+                inPalette: false, accessibilityID: "menu-command-palette", isEnabled: window) { $0.toggleCommandPalette() },
+            AppCommand(
+                id: "new-terminal", title: text("New Terminal"), keywords: ["shell"], symbol: "terminal",
+                shortcut: CommandShortcut("t"), shortcutScope: .notBrowserFocused, menu: menu(1), isEnabled: session
+            ) { $0.newTerminal() },
+            AppCommand(
+                id: "new-browser-tab", title: text("New Browser Tab"), keywords: ["web"], symbol: "globe",
+                shortcut: CommandShortcut("t"), shortcutScope: .browserFocused, menu: menu(1), isEnabled: session
+            ) { $0.newBrowserTab() },
+            AppCommand(
+                id: "new-simulator-tab", title: text("New Simulator Tab"), keywords: ["ios", "iphone"], symbol: "iphone",
+                menu: menu(1), accessibilityID: "menu-new-simulator-tab", isEnabled: session) { $0.newSimulatorTab() },
+            AppCommand(
+                id: "open-agent-in-terminal", title: text("Open Agent in Terminal"), keywords: ["hand off", "cli"],
+                symbol: "apple.terminal", shortcut: CommandShortcut("t", [.command, .shift]), menu: menu(1),
+                isEnabled: { $0.canOpenAgentInTerminal }, run: { $0.openAgentInTerminal() }),
+            AppCommand(
+                id: "show-diff", title: text("Show Diff"), keywords: ["changes", "git"], symbol: "plusminus",
+                shortcut: CommandShortcut("d"), menu: menu(1), isEnabled: session) { $0.openDiff() },
+            AppCommand(
+                id: "show-files", title: text("Show Files"), keywords: ["tree", "browse"], symbol: "folder",
+                shortcut: CommandShortcut("e", [.command, .shift]), menu: menu(1), isEnabled: session) { $0.openFiles() },
+            AppCommand(
+                id: "open-location", title: text("Open Location"), keywords: ["url", "address"], symbol: "link",
+                shortcut: CommandShortcut("l"), menu: menu(2), isEnabled: browser) { $0.openLocation() },
+            AppCommand(
+                id: "reload-page", title: text("Reload Page"), symbol: "arrow.clockwise", shortcut: CommandShortcut("r"),
+                menu: menu(2), isEnabled: browser) { $0.reloadPage() },
+            AppCommand(
+                id: "copy-page-url", title: text("Copy Page URL"), symbol: "doc.on.doc",
+                shortcut: CommandShortcut("c", [.command, .shift]), menu: menu(2), isEnabled: browser) { $0.copyPageURL() },
+            AppCommand(
+                id: "open-page-in-default-browser", title: text("Open Page in Default Browser"), keywords: ["safari", "external"],
+                symbol: "safari", shortcut: CommandShortcut("o", [.command, .option]), menu: menu(2),
+                isEnabled: { $0.canOpenPageExternally }, run: { $0.openPageInDefaultBrowser() }),
+            AppCommand(
+                id: "toggle-web-inspector", title: { $0.webInspectorTitle ?? text("Show Web Inspector") },
+                keywords: ["devtools", "web inspector"], symbol: "hammer", shortcut: CommandShortcut("i", [.command, .option]),
+                menu: menu(2), accessibilityID: "menu-web-inspector", isEnabled: { $0.canToggleWebInspector },
+                run: { $0.toggleWebInspector() }),
+            AppCommand(
+                id: "toggle-bottom-panel", title: text("Toggle Bottom Panel"), symbol: "rectangle.bottomhalf.inset.filled",
+                shortcut: CommandShortcut("j"), menu: menu(3), isEnabled: session) { $0.toggleBottom() },
+            AppCommand(
+                id: "toggle-inspector", title: text("Toggle Inspector"), keywords: ["side panel"],
+                symbol: "sidebar.right", shortcut: CommandShortcut("s", [.command, .option]), menu: menu(3), isEnabled: session
+            ) { $0.toggleInspector() },
+            AppCommand(
+                id: "next-tab", title: text("Next Tab"), symbol: "chevron.right", shortcut: CommandShortcut("]", [.command, .shift]),
+                menu: menu(4), isEnabled: session) { $0.cycleTab(1) },
+            AppCommand(
+                id: "previous-tab", title: text("Previous Tab"), symbol: "chevron.left",
+                shortcut: CommandShortcut("[", [.command, .shift]), menu: menu(4), isEnabled: session) { $0.cycleTab(-1) },
+        ] + (1 ... 9).map(quickSwitch)
+    }
+
+    /// ⌘1–9: the nth session the sidebar shows, named after it. Not palette rows: the Sessions section lists sessions.
+    private static func quickSwitch(_ number: Int) -> AppCommand {
+        let index = number - 1
+        return AppCommand(
+            id: "switch-session-\(number)",
+            title: { $0.quickSwitchNames.indices.contains(index) ? $0.quickSwitchNames[index] : text("Session \(number)") },
+            shortcut: CommandShortcut(Character("\(number)")), menu: MenuPlacement(.session, group: 5), inPalette: false,
+            isEnabled: { $0.quickSwitchNames.indices.contains(index) }, run: { $0.switchToSession(at: index) })
+    }
+}

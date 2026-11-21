@@ -437,6 +437,18 @@ import Testing
         #expect(model.selectedSessionID == Self.session.id)
     }
 
+    /// The registry's commands read the window through this (#864).
+    @Test func theCommandContextReflectsTheWindow() {
+        let model = SceneModel()
+        model.setQuickSwitch([.init(id: Self.session.id, name: "main")])
+        let actions = SceneActions(scene: model, store: DaemonStore(connector: HostScopeFixtures.NeverConnects()))
+        #expect(actions.commandContext == CommandContext(
+            hasWindow: true, webInspectorTitle: actions.webInspectorTitle, quickSwitchNames: ["main"]))
+        model.selectedSessionID = Self.session.id
+        #expect(actions.commandContext.hasSession)
+        #expect(!actions.commandContext.browserFocused, "no browser tab has focus")
+    }
+
     @Test func openingTheAgentInATerminalNeedsARenderedAgent() {
         var session = Self.session
         #expect(!session.canOpenAgentInTerminal(providers: []))

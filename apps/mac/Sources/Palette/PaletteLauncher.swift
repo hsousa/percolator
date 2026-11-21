@@ -3,12 +3,13 @@ import PercolatorClient
 import PercolatorUI
 
 /// Opens a window's palette (#863) with its context: the window's host and session, the connected hosts, the built-in
-/// plugins (none yet: commands #864, sessions and the rest #865; under `-UITesting` a stub).
+/// plugins (the registry's commands #864; sessions and the rest #865; under `-UITesting` a stub before them).
 @MainActor enum PaletteLauncher {
     /// This run's counts of rows used (by item id): ranks a match tier. In memory only.
     private static var usage: [String: Double] = [:]
 
-    static func toggle(app: AppModel, scene: SceneModel, window: NSWindow?) {
+    /// `target` = the window's commands (its context is read as the palette opens).
+    static func toggle(app: AppModel, scene: SceneModel, window: NSWindow?, target: MacCommandTarget) {
         guard let window = window ?? NSApp.keyWindow else { return }
         PalettePresenter.shared.toggle(over: window) {
             let connected = app.scopes.filter { scope in
@@ -21,14 +22,15 @@ import PercolatorUI
                 windowHost: windowHost,
                 hosts: hosts.contains { $0.ref == windowHost } ? hosts : [PaletteHost(ref: windowHost, name: "")] + hosts,
                 session: scene.selectedSessionID)
-            let model = PaletteModel(plugins: plugins(app: app, scene: scene), context: context, usage: usage)
+            let model = PaletteModel(plugins: plugins(app: app, scene: scene, target: target), context: context, usage: usage)
             model.onUsed = { usage[$0, default: 0] += 1 }
             return model
         }
     }
 
-    private static func plugins(app: AppModel, scene: SceneModel) -> [any PalettePlugin] {
-        app.options.isUITesting ? [UITestPalettePlugin(scene: scene)] : []
+    private static func plugins(app: AppModel, scene: SceneModel, target: MacCommandTarget) -> [any PalettePlugin] {
+        let commands = CommandsPalettePlugin(registry: .builtIn, context: target.context, target: target)
+        return (app.options.isUITesting ? [UITestPalettePlugin(scene: scene)] : []) + [commands]
     }
 }
 
@@ -37,7 +39,7 @@ import PercolatorUI
 @MainActor final class UITestPalettePlugin: PalettePlugin {
     let id = "ui-test"
     let sections = [
-        PaletteSection(id: "ui-test-commands", title: "Commands", order: 0),
+        PaletteSection(id: "ui-test-commands", title: "Test Commands", order: 0),
         PaletteSection(id: "ui-test-colors", title: "Colors", order: 1),
     ]
     let scopes = [PaletteScope(id: "ui-test-colors", title: "Colors", sections: ["ui-test-colors"])]

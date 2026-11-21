@@ -142,6 +142,61 @@ struct SceneActions {
         let items = scene.quickSwitch
         if items.indices.contains(index) { scene.selectedSessionID = items[index].id }
     }
+
+    /// What the registry's commands read in this window (enablement, titles, live shortcuts).
+    var commandContext: CommandContext {
+        CommandContext(
+            hasWindow: true, hasSession: hasSession, browserFocused: focusedBrowser != nil,
+            canOpenAgentInTerminal: canOpenAgentInTerminal, canOpenPageExternally: canOpenPageExternally,
+            canToggleWebInspector: canToggleWebInspector, webInspectorTitle: webInspectorTitle,
+            quickSwitchNames: scene.quickSwitch.map(\.name))
+    }
+}
+
+/// The registry's commands acting on the app and the focused window (`actions` nil: no window is focused).
+@MainActor final class MacCommandTarget: AppCommandTarget {
+    let app: AppModel
+    let actions: SceneActions?
+    private let openWindow: OpenWindowAction
+
+    init(app: AppModel, actions: SceneActions?, openWindow: OpenWindowAction) {
+        self.app = app
+        self.actions = actions
+        self.openWindow = openWindow
+    }
+
+    var context: CommandContext { actions?.commandContext ?? CommandContext() }
+
+    func newSession() { actions?.newSession() }
+    func newWindow() { openWindow(id: "main") }
+
+    func addHost() {
+        app.addHostRequest = true
+        // No window left to take it: open one (it takes the request once it is active).
+        if actions == nil { app.bringWindowToFront { [openWindow] in openWindow(id: "main") } }
+    }
+
+    /// While a palette is key no scene is focused: the palette's own panel takes ⌘K (its action list).
+    func toggleCommandPalette() {
+        guard let actions else { return }
+        PaletteLauncher.toggle(app: app, scene: actions.scene, window: NSApp.keyWindow, target: self)
+    }
+
+    func newTerminal() { actions?.newTerminal() }
+    func newBrowserTab() { actions?.newBrowserTab() }
+    func newSimulatorTab() { actions?.newSimulatorTab() }
+    func openAgentInTerminal() { actions?.openAgentInTerminal() }
+    func openDiff() { actions?.openDiff() }
+    func openFiles() { actions?.openFiles() }
+    func openLocation() { actions?.openLocation() }
+    func reloadPage() { actions?.reloadPage() }
+    func copyPageURL() { actions?.copyPageURL() }
+    func openPageInDefaultBrowser() { actions?.openPageInDefaultBrowser() }
+    func toggleWebInspector() { actions?.toggleWebInspector() }
+    func toggleBottom() { actions?.toggleBottom() }
+    func toggleInspector() { actions?.toggleInspector() }
+    func cycleTab(_ step: Int) { actions?.cycleTab(step) }
+    func switchToSession(at index: Int) { actions?.switchToSession(at: index) }
 }
 
 extension FocusedValues {

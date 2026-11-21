@@ -1,7 +1,8 @@
 import XCTest
 
 /// The ⌘K palette shell (#863) with the `-UITesting` stub plugin (`UITestPalettePlugin`): opens and closes, keyboard-only
-/// navigation, ↵ / ⌘↵, a pushed list with its breadcrumb, ⇥ scopes, the ⌘K action list, a click outside.
+/// navigation, ↵ / ⌘↵, a pushed list with its breadcrumb, ⇥ scopes, the ⌘K action list, a click outside; and the
+/// real Commands section after it.
 final class CommandPaletteUITests: PercolatorUITestCase {
     private func launchAndOpen() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
@@ -83,6 +84,19 @@ final class CommandPaletteUITests: PercolatorUITestCase {
         XCTAssertFalse(element("palette-row-ui-test-hello").exists, "other sections are out of the scope")
         app.typeKey(.delete, modifierFlags: [])
         waitUntilGone("palette-breadcrumb")
+    }
+
+    /// The registry's commands (#864): a row shows the shortcut its menu item has, and ↵ runs it.
+    func testACommandRowShowsItsShortcutAndRuns() async throws {
+        try await launchAndOpen()
+        app.typeText("add host")
+        let row = element("palette-row-command:add-host")
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "no Add Host command")
+        XCTAssertEqual(row.label, "Add Host…")
+        XCTAssertEqual(row.value as? String, "⇧⌘H", "the row shows its menu shortcut")
+        app.typeKey(.return, modifierFlags: [])
+        waitUntilGone("palette-field")
+        XCTAssertTrue(element("add-host-mode").waitForExistence(timeout: 10), "Add Host didn't run")
     }
 
     func testAClickOutsideCloses() async throws {

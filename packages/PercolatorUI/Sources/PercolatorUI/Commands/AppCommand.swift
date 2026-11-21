@@ -1,0 +1,216 @@
+import SwiftUI
+
+/// A key chord: a key and its modifiers, platform-free. The one shortcut form menus, the palette and (later) user
+/// overrides (#369) read.
+public struct CommandShortcut: Hashable, Sendable {
+    public struct Modifiers: OptionSet, Hashable, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+
+        public static let command = Modifiers(rawValue: 1 << 0)
+        public static let shift = Modifiers(rawValue: 1 << 1)
+        public static let option = Modifiers(rawValue: 1 << 2)
+        public static let control = Modifiers(rawValue: 1 << 3)
+    }
+
+    /// Lowercase for letters (shift is a modifier, never an uppercase key).
+    public let key: Character
+    public let modifiers: Modifiers
+
+    public init(_ key: Character, _ modifiers: Modifiers = .command) {
+        self.key = key
+        self.modifiers = modifiers
+    }
+
+    /// Menu order: ⌃⌥⇧⌘ then the key, uppercased.
+    public var displayText: String {
+        let marks: [(Modifiers, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        return marks.filter { modifiers.contains($0.0) }.map(\.1).joined() + String(key).uppercased()
+    }
+
+    public var keyboardShortcut: KeyboardShortcut {
+        var flags: EventModifiers = []
+        if modifiers.contains(.command) { flags.insert(.command) }
+        if modifiers.contains(.shift) { flags.insert(.shift) }
+        if modifiers.contains(.option) { flags.insert(.option) }
+        if modifiers.contains(.control) { flags.insert(.control) }
+        return KeyboardShortcut(KeyEquivalent(key), modifiers: flags)
+    }
+}
+
+/// When a command's shortcut is live: ⌘T is New Terminal, or New Browser Tab while a browser tab has focus.
+public enum ShortcutScope: Hashable, Sendable {
+    case always, browserFocused, notBrowserFocused
+
+    public func applies(in context: CommandContext) -> Bool {
+        switch self {
+        case .always: true
+        case .browserFocused: context.browserFocused
+        case .notBrowserFocused: !context.browserFocused
+        }
+    }
+
+    /// Some context has both live.
+    func overlaps(_ other: ShortcutScope) -> Bool {
+        self == .always || other == .always || self == other
+    }
+}
+
+/// What the focused window offers right now (no window: all false). Commands decide enablement and titles from it.
+public struct CommandContext: Hashable, Sendable {
+    public var hasWindow: Bool
+    public var hasSession: Bool
+    public var browserFocused: Bool
+    public var canOpenAgentInTerminal: Bool
+    public var canOpenPageExternally: Bool
+    public var canToggleWebInspector: Bool
+    /// "Show/Hide Web Inspector" for the focused tab; nil = the default title.
+    public var webInspectorTitle: String?
+    /// ⌘1–9's sessions, as the sidebar shows them.
+    public var quickSwitchNames: [String]
+
+    public init(
+        hasWindow: Bool = false, hasSession: Bool = false, browserFocused: Bool = false, canOpenAgentInTerminal: Bool = false,
+        canOpenPageExternally: Bool = false, canToggleWebInspector: Bool = false, webInspectorTitle: String? = nil,
+        quickSwitchNames: [String] = []
+    ) {
+        self.hasWindow = hasWindow
+        self.hasSession = hasSession
+        self.browserFocused = browserFocused
+        self.canOpenAgentInTerminal = canOpenAgentInTerminal
+        self.canOpenPageExternally = canOpenPageExternally
+        self.canToggleWebInspector = canToggleWebInspector
+        self.webInspectorTitle = webInspectorTitle
+        self.quickSwitchNames = quickSwitchNames
+    }
+}
+
+/// What commands act on: the app and its focused window. Each app conforms once (Mac: `MacCommandTarget`).
+@MainActor public protocol AppCommandTarget: AnyObject {
+    func newSession()
+    func newWindow()
+    func addHost()
+    func toggleCommandPalette()
+    func newTerminal()
+    func newBrowserTab()
+    func newSimulatorTab()
+    func openAgentInTerminal()
+    func openDiff()
+    func openFiles()
+    func openLocation()
+    func reloadPage()
+    func copyPageURL()
+    func openPageInDefaultBrowser()
+    func toggleWebInspector()
+    func toggleBottom()
+    func toggleInspector()
+    func cycleTab(_ step: Int)
+    func switchToSession(at index: Int)
+}
+
+/// The app menus commands render in.
+public enum AppMenu: Hashable, Sendable {
+    /// File's new-item group.
+    case file
+    case session
+}
+
+/// A menu and the divider-separated group within it (groups in ascending order, commands in registration order).
+public struct MenuPlacement: Hashable, Sendable {
+    public let menu: AppMenu
+    public let group: Int
+
+    public init(_ menu: AppMenu, group: Int) {
+        self.menu = menu
+        self.group = group
+    }
+}
+
+/// One app command: the menus and the palette's Commands section both render it.
+public struct AppCommand: Identifiable, Sendable {
+    public let id: String
+    public let title: @Sendable (CommandContext) -> String
+    public let keywords: [String]
+    public let symbol: String?
+    public let shortcut: CommandShortcut?
+    public let shortcutScope: ShortcutScope
+    public let menu: MenuPlacement?
+    /// Listed in the palette's Commands section.
+    public let inPalette: Bool
+    /// The menu item's id (UI tests).
+    public let accessibilityID: String?
+    public let isEnabled: @Sendable (CommandContext) -> Bool
+    public let run: @MainActor @Sendable (any AppCommandTarget) -> Void
+
+    public init(
+        id: String, title: @escaping @Sendable (CommandContext) -> String, keywords: [String] = [], symbol: String? = nil,
+        shortcut: CommandShortcut? = nil, shortcutScope: ShortcutScope = .always, menu: MenuPlacement? = nil,
+        inPalette: Bool = true, accessibilityID: String? = nil,
+        isEnabled: @escaping @Sendable (CommandContext) -> Bool = { _ in true },
+        run: @escaping @MainActor @Sendable (any AppCommandTarget) -> Void
+    ) {
+        self.id = id
+        self.title = title
+        self.keywords = keywords
+        self.symbol = symbol
+        self.shortcut = shortcut
+        self.shortcutScope = shortcutScope
+        self.menu = menu
+        self.inPalette = inPalette
+        self.accessibilityID = accessibilityID
+        self.isEnabled = isEnabled
+        self.run = run
+    }
+
+    /// A command with a fixed title.
+    public init(
+        id: String, title: String, keywords: [String] = [], symbol: String? = nil, shortcut: CommandShortcut? = nil,
+        shortcutScope: ShortcutScope = .always, menu: MenuPlacement? = nil, inPalette: Bool = true,
+        accessibilityID: String? = nil, isEnabled: @escaping @Sendable (CommandContext) -> Bool = { _ in true },
+        run: @escaping @MainActor @Sendable (any AppCommandTarget) -> Void
+    ) {
+        self.init(
+            id: id, title: { _ in title }, keywords: keywords, symbol: symbol, shortcut: shortcut, shortcutScope: shortcutScope,
+            menu: menu, inPalette: inPalette, accessibilityID: accessibilityID, isEnabled: isEnabled, run: run)
+    }
+}
+
+/// Every app command, one source for menus and the palette (#864). Registering refuses a taken id and a shortcut some
+/// focus scope would already give another command.
+public struct AppCommandRegistry: Sendable {
+    public enum Conflict: Error, Equatable {
+        case duplicateID(String)
+        /// The shortcut, the refused command's id, the holder's.
+        case shortcut(CommandShortcut, String, String)
+    }
+
+    public private(set) var commands: [AppCommand] = []
+
+    public init(_ commands: [AppCommand] = []) throws {
+        for command in commands { try register(command) }
+    }
+
+    public mutating func register(_ command: AppCommand) throws(Conflict) {
+        if self.command(command.id) != nil { throw .duplicateID(command.id) }
+        if let shortcut = command.shortcut, let holder = commands.first(where: {
+            $0.shortcut == shortcut && $0.shortcutScope.overlaps(command.shortcutScope)
+        }) {
+            throw .shortcut(shortcut, command.id, holder.id)
+        }
+        commands.append(command)
+    }
+
+    public func command(_ id: String) -> AppCommand? { commands.first { $0.id == id } }
+
+    /// `menu`'s commands in divider-separated groups.
+    public func menu(_ menu: AppMenu) -> [[AppCommand]] {
+        let placed = commands.filter { $0.menu?.menu == menu }
+        let groups = Set(placed.compactMap(\.menu?.group)).sorted()
+        return groups.map { group in placed.filter { $0.menu?.group == group } }
+    }
+
+    /// The shortcut `command` answers to in `context` (nil when its scope isn't live).
+    public func activeShortcut(for command: AppCommand, in context: CommandContext) -> CommandShortcut? {
+        command.shortcutScope.applies(in: context) ? command.shortcut : nil
+    }
+}

@@ -1,0 +1,206 @@
+import SwiftUI
+import Testing
+@testable import PercolatorUI
+
+/// What a test's commands did, in order.
+@MainActor final class CommandLog: AppCommandTarget {
+    var entries: [String] = []
+
+    func newSession() { entries.append("newSession") }
+    func newWindow() { entries.append("newWindow") }
+    func addHost() { entries.append("addHost") }
+    func toggleCommandPalette() { entries.append("toggleCommandPalette") }
+    func newTerminal() { entries.append("newTerminal") }
+    func newBrowserTab() { entries.append("newBrowserTab") }
+    func newSimulatorTab() { entries.append("newSimulatorTab") }
+    func openAgentInTerminal() { entries.append("openAgentInTerminal") }
+    func openDiff() { entries.append("openDiff") }
+    func openFiles() { entries.append("openFiles") }
+    func openLocation() { entries.append("openLocation") }
+    func reloadPage() { entries.append("reloadPage") }
+    func copyPageURL() { entries.append("copyPageURL") }
+    func openPageInDefaultBrowser() { entries.append("openPageInDefaultBrowser") }
+    func toggleWebInspector() { entries.append("toggleWebInspector") }
+    func toggleBottom() { entries.append("toggleBottom") }
+    func toggleInspector() { entries.append("toggleInspector") }
+    func cycleTab(_ step: Int) { entries.append("cycleTab \(step)") }
+    func switchToSession(at index: Int) { entries.append("switchToSession \(index)") }
+}
+
+extension CommandContext {
+    static let window = CommandContext(hasWindow: true)
+    static let session = CommandContext(hasWindow: true, hasSession: true)
+    static let browser = CommandContext(hasWindow: true, hasSession: true, browserFocused: true)
+}
+
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AppCommandRegistryTests {
+    let registry = AppCommandRegistry.builtIn
+
+    func command(_ id: String) throws -> AppCommand { try #require(registry.command(id)) }
+
+    func enabled(in context: CommandContext) -> Set<String> {
+        Set(registry.commands.filter { $0.isEnabled(context) }.map(\.id))
+    }
+
+    static let sessionCommands: Set<String> = [
+        "new-terminal", "new-browser-tab", "new-simulator-tab", "show-diff", "show-files", "toggle-bottom-panel",
+        "toggle-inspector", "next-tab", "previous-tab",
+    ]
+
+    // MARK: Menus
+
+    @Test func theFileMenuKeepsItsItemsShortcutsAndDividers() {
+        let groups = registry.menu(.file).map { $0.map { "\($0.title(.window)) \($0.shortcut?.displayText ?? "-")" } }
+        #expect(groups == [["New Session… ⌘N", "New Window ⇧⌘N"], ["Add Host… ⇧⌘H"]])
+    }
+
+    @Test func theSessionMenuKeepsItsItemsShortcutsAndDividers() {
+        let groups = registry.menu(.session).map { $0.map { "\($0.title(.session)) \($0.shortcut?.displayText ?? "-")" } }
+        #expect(groups == [
+            ["Command Palette… ⌘K"],
+            ["New Terminal ⌘T", "New Browser Tab ⌘T", "New Simulator Tab -", "Open Agent in Terminal ⇧⌘T", "Show Diff ⌘D",
+             "Show Files ⇧⌘E"],
+            ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
+             "Show Web Inspector ⌥⌘I"],
+            ["Toggle Bottom Panel ⌘J", "Toggle Inspector ⌥⌘S"],
+            ["Next Tab ⇧⌘]", "Previous Tab ⇧⌘["],
+            (1 ... 9).map { "Session \($0) ⌘\($0)" },
+        ])
+    }
+
+    @Test func menuItemsKeepTheirAccessibilityIDs() throws {
+        #expect(try command("command-palette").accessibilityID == "menu-command-palette")
+        #expect(try command("new-simulator-tab").accessibilityID == "menu-new-simulator-tab")
+        #expect(try command("toggle-web-inspector").accessibilityID == "menu-web-inspector")
+    }
+
+    // MARK: Enablement
+
+    @Test func withNoWindowOnlyAppWideCommandsAreEnabled() {
+        #expect(enabled(in: CommandContext()) == ["new-window", "add-host"])
+    }
+
+    @Test func aWindowWithoutASessionEnablesNewSessionAndThePalette() {
+        #expect(enabled(in: .window) == ["new-window", "add-host", "new-session", "command-palette"])
+    }
+
+    @Test func aSessionEnablesItsCommandsButNotTheBrowsersOrAgentHandOff() {
+        let window: Set = ["new-window", "add-host", "new-session", "command-palette"]
+        #expect(enabled(in: .session) == window.union(Self.sessionCommands))
+    }
+
+    @Test func aFocusedBrowserEnablesThePageCommands() {
+        let page: Set = ["open-location", "reload-page", "copy-page-url"]
+        #expect(enabled(in: .browser) == enabled(in: .session).union(page))
+    }
+
+    @Test func flagsGateTheirOwnCommands() throws {
+        var context = CommandContext.browser
+        context.canOpenAgentInTerminal = true
+        context.canOpenPageExternally = true
+        context.canToggleWebInspector = true
+        #expect(enabled(in: context).subtracting(enabled(in: .browser))
+            == ["open-agent-in-terminal", "open-page-in-default-browser", "toggle-web-inspector"])
+    }
+
+    @Test func theWebInspectorTitleFollowsTheFocusedTab() throws {
+        var context = CommandContext.browser
+        #expect(try command("toggle-web-inspector").title(context) == "Show Web Inspector")
+        context.webInspectorTitle = "Hide Web Inspector"
+        #expect(try command("toggle-web-inspector").title(context) == "Hide Web Inspector")
+    }
+
+    @Test func quickSwitchNamesTheSidebarsSessionsAndDisablesTheRest() throws {
+        var context = CommandContext.window
+        context.quickSwitchNames = ["Fix login", "Docs"]
+        #expect(try command("switch-session-1").title(context) == "Fix login")
+        #expect(try command("switch-session-2").isEnabled(context))
+        #expect(try command("switch-session-3").title(context) == "Session 3")
+        #expect(try !command("switch-session-3").isEnabled(context))
+    }
+
+    // MARK: Shortcuts
+
+    @Test func commandTOpensATerminalUnlessABrowserHasFocus() throws {
+        let terminal = try command("new-terminal"), browser = try command("new-browser-tab")
+        #expect(registry.activeShortcut(for: terminal, in: .session)?.displayText == "⌘T")
+        #expect(registry.activeShortcut(for: browser, in: .session) == nil)
+        #expect(registry.activeShortcut(for: terminal, in: .browser) == nil)
+        #expect(registry.activeShortcut(for: browser, in: .browser)?.displayText == "⌘T")
+    }
+
+    @Test(arguments: [CommandContext(), .window, .session, .browser])
+    func noTwoCommandsShareAShortcutInAFocusScope(context: CommandContext) {
+        let active = registry.commands.compactMap { registry.activeShortcut(for: $0, in: context) }
+        #expect(active.count == Set(active).count)
+        #expect(!active.isEmpty)
+    }
+
+    @Test func registeringAClashingShortcutIsRefused() throws {
+        var registry = registry
+        let clash = AppCommand(id: "plugin-thing", title: "Thing", shortcut: CommandShortcut("d")) { _ in }
+        #expect(throws: AppCommandRegistry.Conflict.shortcut(CommandShortcut("d"), "plugin-thing", "show-diff")) {
+            try registry.register(clash)
+        }
+        #expect(registry.command("plugin-thing") == nil)
+    }
+
+    @Test func aShortcutInADisjointFocusScopeIsNoClash() throws {
+        var registry = registry
+        let page = AppCommand(id: "page-thing", title: "Thing", shortcut: CommandShortcut("j"), shortcutScope: .browserFocused) { _ in }
+        #expect(throws: AppCommandRegistry.Conflict.self) { try registry.register(page) }  // ⌘J is always Toggle Bottom Panel
+        let free = AppCommand(id: "page-free", title: "Free", shortcut: CommandShortcut("t", [.command, .option]),
+                              shortcutScope: .browserFocused) { _ in }
+        try registry.register(free)
+        let other = AppCommand(id: "other-free", title: "Other", shortcut: CommandShortcut("t", [.command, .option]),
+                               shortcutScope: .notBrowserFocused) { _ in }
+        try registry.register(other)
+        #expect(registry.command("other-free") != nil)
+    }
+
+    @Test func registeringADuplicateIDIsRefused() {
+        var registry = registry
+        #expect(throws: AppCommandRegistry.Conflict.duplicateID("show-diff")) {
+            try registry.register(AppCommand(id: "show-diff", title: "Again") { _ in })
+        }
+    }
+
+    @Test func aRegisteredCommandJoinsItsMenuGroup() throws {
+        var registry = registry
+        try registry.register(AppCommand(id: "late", title: "Late", menu: MenuPlacement(.file, group: 1)) { _ in })
+        #expect(registry.menu(.file).last?.map(\.id) == ["add-host", "late"])
+    }
+
+    @Test func theKeyboardShortcutCarriesKeyAndEveryModifier() {
+        let shortcut = CommandShortcut("x", [.control, .option, .shift, .command]).keyboardShortcut
+        #expect(shortcut.key == KeyEquivalent("x"))
+        #expect(shortcut.modifiers == [.control, .option, .shift, .command])
+        #expect(CommandShortcut("]", [.command, .shift]).keyboardShortcut.modifiers == [.command, .shift])
+    }
+
+    @Test func aCommandWithoutAnEnablementRuleIsAlwaysEnabled() {
+        #expect(AppCommand(id: "x", title: "X", run: { _ in }).isEnabled(CommandContext()))
+    }
+
+    @Test func theDisplayTextOrdersModifiersLikeMenus() {
+        #expect(CommandShortcut("x", [.control, .option, .shift, .command]).displayText == "⌃⌥⇧⌘X")
+    }
+
+    // MARK: Running
+
+    @Test func eachCommandRunsItsAction() throws {
+        let log = CommandLog()
+        for id in ["new-session", "new-window", "add-host", "command-palette", "next-tab", "previous-tab", "switch-session-4"] {
+            try command(id).run(log)
+        }
+        #expect(log.entries == ["newSession", "newWindow", "addHost", "toggleCommandPalette", "cycleTab 1", "cycleTab -1",
+                                "switchToSession 3"])
+    }
+
+    @Test func everyCommandRunsSomething() {
+        let log = CommandLog()
+        for command in registry.commands { command.run(log) }
+        #expect(log.entries.count == registry.commands.count)
+        #expect(Set(log.entries).count == log.entries.count)
+    }
+}

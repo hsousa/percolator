@@ -85,11 +85,13 @@ public struct PaletteItem: Identifiable, Sendable {
     public let keywords: [String]
     /// The host a fanned-out row came from (labelled when the palette spans hosts).
     public let host: HostRef?
+    /// The key chord that runs the row's command outside the palette (`CommandShortcut.displayText`), at the row's end.
+    public let shortcut: String?
     public let actions: [PaletteAction]
 
     public init(
         id: String, title: String, subtitle: String? = nil, symbol: String? = nil, section: String, keywords: [String] = [],
-        host: HostRef? = nil, actions: [PaletteAction]
+        host: HostRef? = nil, shortcut: String? = nil, actions: [PaletteAction]
     ) {
         self.id = id
         self.title = title
@@ -98,6 +100,7 @@ public struct PaletteItem: Identifiable, Sendable {
         self.section = section
         self.keywords = keywords
         self.host = host
+        self.shortcut = shortcut
         self.actions = actions
     }
 }

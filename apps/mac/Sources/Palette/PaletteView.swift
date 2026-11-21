@@ -178,7 +178,8 @@ struct PaletteView: View {
     }
 }
 
-/// One row: symbol, title with the matched characters emphasised, subtitle, and its host when the palette spans hosts.
+/// One row: symbol, title with the matched characters emphasised, subtitle, its host when the palette spans hosts, and
+/// its command's shortcut.
 private struct PaletteRowView: View {
     let row: PaletteRow
     let selected: Bool
@@ -199,12 +200,17 @@ private struct PaletteRowView: View {
             if showsHost, let hostName {
                 Text(hostName).font(.caption).foregroundStyle(.secondary)
             }
+            if let shortcut = row.item.shortcut {
+                Text(shortcut).font(.callout.monospaced()).foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal, Spacing.l)
         .padding(.vertical, Spacing.s)
         .background(selected ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityLabel([row.item.title, row.item.subtitle, showsHost ? hostName : nil].compactMap(\.self).joined(separator: ", "))
+        .accessibilityValue(row.item.shortcut ?? "")
         .accessibilityIdentifier("palette-row-\(row.id)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

@@ -1,0 +1,60 @@
+import PercolatorClient
+import Testing
+@testable import PercolatorUI
+
+@MainActor @Suite(.timeLimit(.minutes(1))) struct CommandsPalettePluginTests {
+    static let palette = PaletteContext(windowHost: .local, hosts: [PaletteHost(ref: .local, name: "This Mac")])
+    let log = CommandLog()
+
+    func plugin(_ context: CommandContext, registry: AppCommandRegistry = .builtIn) -> CommandsPalettePlugin {
+        CommandsPalettePlugin(registry: registry, context: context, target: log)
+    }
+
+    func item(_ id: String, in plugin: CommandsPalettePlugin) -> PaletteItem? {
+        plugin.items(in: Self.palette).first { $0.id == "command:\(id)" }
+    }
+
+    @Test func listsEnabledCommandsWithTheirShortcuts() throws {
+        let plugin = plugin(.session)
+        let diff = try #require(item("show-diff", in: plugin))
+        #expect(diff.title == "Show Diff")
+        #expect(diff.shortcut == "⌘D")
+        #expect(diff.section == CommandsPalettePlugin.section.id)
+        #expect(item("new-simulator-tab", in: plugin)?.shortcut == nil)
+        #expect(item("reload-page", in: plugin) == nil, "disabled: no browser has focus")
+    }
+
+    @Test func theShortcutShownIsTheOneActiveInTheContext() {
+        #expect(item("new-browser-tab", in: plugin(.session))?.shortcut == nil)
+        #expect(item("new-browser-tab", in: plugin(.browser))?.shortcut == "⌘T")
+        #expect(item("new-terminal", in: plugin(.browser))?.shortcut == nil)
+    }
+
+    @Test func thePaletteItselfIsNotARow() {
+        #expect(item("command-palette", in: plugin(.session)) == nil)
+    }
+
+    @Test func theEmptyStateListsTheCommandsToo() {
+        let plugin = plugin(.session)
+        #expect(plugin.emptyStateItems(in: Self.palette).map(\.id) == plugin.items(in: Self.palette).map(\.id))
+        #expect(!plugin.items(in: Self.palette).isEmpty)
+    }
+
+    @Test func returnRunsTheCommandOnTheTarget() throws {
+        let model = PaletteModel(plugins: [plugin(.session)], context: Self.palette)
+        var closed = false
+        model.onClose = { closed = true }
+        model.query = "show diff"
+        #expect(model.selectedRow?.id == "command:show-diff")
+        model.handle(.enter)
+        #expect(log.entries == ["openDiff"])
+        #expect(closed)
+    }
+
+    @Test func aRegisteredPluginCommandIsListed() throws {
+        var registry = AppCommandRegistry.builtIn
+        try registry.register(AppCommand(id: "plugin-x", title: "Do X", keywords: ["ex"], isEnabled: { $0.hasSession }, run: { _ in }))
+        #expect(item("plugin-x", in: plugin(.session, registry: registry))?.keywords == ["ex"])
+        #expect(item("plugin-x", in: plugin(.window, registry: registry)) == nil)
+    }
+}

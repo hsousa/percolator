@@ -138,6 +138,21 @@ struct TranscriptScroller {
         return .stop(at: max(visibleTop, replyTop - replyClearance))
     }
 
+    /// The index of the reply a follow may stop at: the last content row, only when it is a `.text` row. Rows that
+    /// trail every turn (activity line, footer, queued prompts, exits) are skipped; anything else after the reply (a
+    /// tool call, answered questions, a thought) means what grows is not that reply, so the view follows the bottom.
+    static func newestReplyIndex(in items: [TranscriptItem]) -> Int? {
+        for index in items.indices.reversed() {
+            guard case .row(let row) = items[index] else { continue }
+            switch row {
+            case .activity, .queued, .turn, .exit, .agentExit: continue
+            case .text: return index
+            default: return nil
+            }
+        }
+        return nil
+    }
+
     /// The view stopped following on its own (a tall reply): unpinned as if the person had scrolled up.
     mutating func stopFollowing() { pin.release() }
 }

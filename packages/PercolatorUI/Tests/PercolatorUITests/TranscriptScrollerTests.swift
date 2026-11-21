@@ -1,4 +1,5 @@
 import Testing
+import PercolatorProtocol
 @testable import PercolatorUI
 
 @Suite(.timeLimit(.minutes(1))) struct TranscriptScrollerTests {
@@ -285,6 +286,24 @@ import Testing
 
     @Test func noReplyFollowsTheBottom() {
         #expect(TranscriptScroller.followTarget(bottom: 2400, replyTop: nil, visibleTop: 0) == .bottom)
+    }
+
+    // MARK: the reply a follow may stop at
+
+    static let prompt = TranscriptItem.row(.prompt(UserMessage(id: "p", text: "go", parentToolUseID: nil)))
+    static func reply(_ id: String) -> TranscriptItem { .row(.text(id: id, text: "hi", isStreaming: false)) }
+    static let tool = TranscriptItem.row(.tool(ToolRow(id: "t", name: "Bash", input: .object([:]), result: nil, children: [])))
+
+    @Test func theNewestReplyIsTheLastContentRowPastTrailingRows() {
+        let activity = TranscriptItem.row(.activity(TurnActivity(status: .working, startedAt: nil)))
+        let items: [TranscriptItem] = [Self.prompt, Self.reply("r"), activity, .bottom]
+        #expect(TranscriptScroller.newestReplyIndex(in: items) == 1)
+    }
+
+    @Test func rowsAfterTheReplyMeanNoStop() {
+        // A reply asking questions, then the answers and more tool calls: what grows is not that reply.
+        #expect(TranscriptScroller.newestReplyIndex(in: [Self.prompt, Self.reply("r"), Self.tool, .bottom]) == nil)
+        #expect(TranscriptScroller.newestReplyIndex(in: [Self.prompt, .bottom]) == nil)
     }
 
     @Test func stoppingUnpinsAndSendingOrJumpingRepins() {

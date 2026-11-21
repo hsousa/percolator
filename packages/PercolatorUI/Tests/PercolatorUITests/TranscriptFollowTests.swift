@@ -238,6 +238,16 @@ import Testing
         #expect(coordinator.counters.followSlides == 0)
     }
 
+    @Test func rowsLandingAfterTheReplyFollowTheBottom() async throws {
+        // A reply asks questions; the answers and later tool calls land under it: the view follows them, pinned.
+        let (probe, _) = try await Self.pinnedProbe()
+        let coordinator = try #require(probe.coordinator)
+        let tools = (0 ..< 40).map { TranscriptRow.tool(ToolRow(id: "after-\($0)", name: "Bash", input: .object(["command": .string("ls")]), result: nil, children: [])) }
+        probe.model.replace(Self.base + [Self.streaming(1)] + tools, hasMore: false)
+        await probe.settle()
+        #expect(coordinator.scroller.pin.isPinned)
+    }
+
     @Test func aReplyThatFitsNeverStopsAnything() async throws {
         let (probe, _) = try await Self.pinnedProbe()
         let coordinator = try #require(probe.coordinator)

@@ -750,29 +750,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         scroll(to: offset)
     }
 
-    /// #856: a pinned view whose follow would carry the newest reply's first line out of view stops there instead and
-    /// stops following (unpinned, the jump pill appears). True when it did. Off with the text motions.
-    func holdAtReply() -> Bool {
-        guard scroller.pin.isPinned, animatesText, let tableView else { return false }
-        var replyTop: Double?
-        for index in items.indices.reversed() {
-            guard case .row(let row) = items[index] else { continue }
-            if case .prompt = row { break }
-            if case .text = row {
-                replyTop = Double(tableView.rect(ofRow: index + 1).minY)
-                break
-            }
-        }
-        guard case .stop(let offset) = TranscriptScroller.followTarget(bottom: bottomOffset, replyTop: replyTop, visibleTop: visibleTop) else {
-            return false
-        }
-        stopFollow()
-        scroll(to: offset)
-        scroller.stopFollowing()
-        publishPin()
-        return true
-    }
-
     func scroll(to offset: Double) {
         guard let scrollView else { return }
         let clip = scrollView.contentView
@@ -865,6 +842,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         _ = scroller.observe(geometry())
         publishPin()
     }
+
+    /// Unpinned by the table itself (a tall reply, #856), the pill told.
+    func stopFollowing() { scroller.stopFollowing(); publishPin() }
 
     private func publishPin() {
         let pinned = scroller.pin.isPinned

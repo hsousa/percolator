@@ -60,5 +60,22 @@ extension TranscriptTableCoordinator {
         followLink?.invalidate()
         followLink = nil
     }
+
+    /// #856: a pinned view whose follow would carry the newest reply's first line out of view stops there instead and
+    /// stops following (unpinned, the jump pill appears). True when it did. Off with the text motions.
+    func holdAtReply() -> Bool {
+        guard scroller.pin.isPinned, animatesText, let tableView else { return false }
+        var replyTop: Double?
+        if let index = TranscriptScroller.newestReplyIndex(in: items) {
+            replyTop = Double(tableView.rect(ofRow: index + 1).minY)
+        }
+        guard case .stop(let offset) = TranscriptScroller.followTarget(bottom: bottomOffset, replyTop: replyTop, visibleTop: visibleTop) else {
+            return false
+        }
+        stopFollow()
+        scroll(to: offset)
+        stopFollowing()
+        return true
+    }
 }
 #endif

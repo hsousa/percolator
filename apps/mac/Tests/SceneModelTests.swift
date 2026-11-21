@@ -210,9 +210,9 @@ import Testing
         var session = Self.session
         session.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
         let model = SceneModel()
-        // The store never connects, so the layout request fails: the error shows that it was sent (`TasksOpening` pins
-        // that it is an `openTab(.tasks, in: .main)`; the store cannot record requests).
-        #expect(TasksOpening.ops(for: .tasks(agent), in: session.effectiveLayout) == [.openTab(.tasks(agent), in: .main, at: nil)])
+        // The store never connects, so the layout request fails: the error shows that it was sent (`TabOpening` pins
+        // that it is an `openTab(.tasks, in: .side)`; the store cannot record requests).
+        #expect(TabOpening.ops(for: .tasks(agent), in: session.effectiveLayout) == [.openTab(.tasks(agent), in: .side, at: nil), .setCollapsed(.side, false)])
         let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
         await actions.openTasks(agent: agent, selecting: "t1#r", in: session)
         #expect(model.errorMessage != nil)
@@ -257,7 +257,7 @@ import Testing
 
     @Test func openingSettingsThatAreNotOpenAsksTheDaemonToOpenOneTab() async {
         let session = Self.session
-        #expect(TasksOpening.ops(for: .settings, in: session.effectiveLayout) == [.openTab(.settings, in: .main, at: nil)])
+        #expect(TabOpening.ops(for: .settings, in: session.effectiveLayout) == [.openTab(.settings, in: .main, at: nil)])
         let model = SceneModel()
         // The store never connects, so the request fails: the error shows that it was sent, and nothing is selected.
         let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
@@ -280,7 +280,7 @@ import Testing
 
     @Test func openingAClosedHomeAsksTheDaemonToOpenItFirst() async {
         let session = Self.session
-        #expect(TasksOpening.ops(for: .home, in: session.effectiveLayout) == [.openTab(.home, in: .main, at: 0)])
+        #expect(TabOpening.ops(for: .home, in: session.effectiveLayout) == [.openTab(.home, in: .main, at: 0)])
         let model = SceneModel()
         let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
         await actions.openHome(in: session)

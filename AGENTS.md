@@ -67,6 +67,7 @@ scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release
 - Persisted/wire models: new fields optional (or `decodeIfPresent` + default). Bump `StateStore.schemaVersion` only for changes older daemons can't read.
 - `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` on ANY wire addition (request method, result kind, event name, envelope type, agent event type, error code, data-frame layout, field on existing message); `WireSurfaceTests` pins each version's surface.
 - Layout: daemon owns each session's layout, changed only via `layout.apply` (no whole-layout writes). Tab selection, window frames, sidebar state per client (`ClientSceneState`).
+- Tab placement (#666): `SessionLayout.openingRegion` is THE rule (daemon, apps, tools; never a per-caller default): open tab stays; else named region; else beside its browser/simulator/preview siblings; else `Surface.defaultRegion` (agent/home/settings main, terminal bottom, rest side). Agent tools drop a named region while siblings are open (`region(forAgentOpening:)`).
 - Remote session streams need `sub session:<id>` (`Remote/AGENTS.md`); client models hold it via `SessionTopic`, never `sub` by hand.
 - Commits: `type: description (#issue)` (feat, fix, chore, refactor, test, docs, build). Push to `main` on hsousa/percolator as work lands.
 - Issues: GitHub `hsousa/percolator`, create with `/ptr:create-issue`; milestone `v1`, `epic` holds sub-issues. Labels, board ids, cancelling by hand: `docs/internals/github.md`.

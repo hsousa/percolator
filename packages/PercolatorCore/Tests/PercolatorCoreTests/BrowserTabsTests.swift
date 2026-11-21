@@ -53,6 +53,26 @@ import PercolatorProtocol
         #expect(session.layout?.main == [.agent(Self.agent), .browser(Self.first)])
     }
 
+    /// #666: the person moved the session's browser tab to side; a new address without a region (agent tools drop theirs
+    /// while browser tabs are open) puts the new tab beside it, never back in main. A named region (the person's) wins.
+    @Test func aNewTabJoinsTheRegionHoldingTheSessionsOtherBrowserTabs() throws {
+        let tab = BrowserTab(id: Self.first, url: "http://127.0.0.1:8765/")
+        let layout = SessionLayout(main: [.agent(Self.agent)], side: [.browser(Self.first)], sideCollapsed: false)
+        let before = Self.session(tabs: [tab], layout: layout)
+        let (joined, id) = try BrowserTabs.open(url: "http://127.0.0.1:8765/?v=2", region: nil, in: before, newID: Self.fresh, isHome: false)
+        #expect(id == Self.fresh)
+        #expect(joined.layout?.side == [.browser(Self.first), .browser(Self.fresh)])
+        #expect(joined.layout?.main == [.agent(Self.agent)])
+        let (named, _) = try BrowserTabs.open(url: "http://127.0.0.1:8765/?v=2", region: .main, in: before, newID: Self.fresh, isHome: false)
+        #expect(named.layout?.main == [.agent(Self.agent), .browser(Self.fresh)])
+    }
+
+    @Test func withoutARegionTheFirstTabGoesToSide() throws {
+        let (session, _) = try BrowserTabs.open(url: "", region: nil, in: Self.session(), newID: Self.fresh, isHome: false)
+        #expect(session.layout?.side == [.browser(Self.fresh)])
+        #expect(session.layout?.sideCollapsed == false)
+    }
+
     @Test func aNewTabIsNeverReused() throws {
         let (once, _) = try BrowserTabs.open(url: "", region: .side, in: Self.session(), newID: Self.first, isHome: false)
         let (twice, id) = try BrowserTabs.open(url: "", region: .side, in: once, newID: Self.fresh, isHome: false)

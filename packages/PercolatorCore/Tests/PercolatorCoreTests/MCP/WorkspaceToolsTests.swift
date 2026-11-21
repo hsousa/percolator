@@ -148,6 +148,13 @@ import PercolatorProtocol
         #expect(await context.workspaceCalls.isEmpty)
     }
 
+    /// #666: tasks accompany the transcript: side unless a region is named.
+    @Test func tasksDefaultToTheSide() async {
+        let context = FakeToolContext()
+        #expect(await run(context, "workspace_open", #"{"kind": "tasks", "reveal": false}"#).text == "Opened tasks:a1 in side.")
+        #expect(await context.workspaceCalls == [.apply([.openTab(.tasks(Self.agent), in: .side, at: nil)])])
+    }
+
     @Test func tasksOpensTheCallersTasks() async {
         let context = FakeToolContext()
         #expect(await run(context, "workspace_open", #"{"kind": "tasks", "region": "side", "reveal": false}"#).text == "Opened tasks:a1 in side.")
@@ -228,10 +235,24 @@ import PercolatorProtocol
         let moved = await run(context, "workspace_open", #"{"kind": "file", "path": "a.md", "region": "bottom"}"#)
         #expect(moved.text == #"Opened preview:p1 (file "a.md") in bottom."#)
         #expect(await context.workspaceCalls.suffix(3) == [
-            .openPreview("a.md", .bottom), .apply([.moveTab(Self.preview, to: .bottom, at: 0), .setCollapsed(.bottom, false), .setCollapsed(.side, true)]),
+            // The file's own open tab reads as a sibling, so no region is named; the move below places it.
+            .openPreview("a.md", nil), .apply([.moveTab(Self.preview, to: .bottom, at: 0), .setCollapsed(.bottom, false), .setCollapsed(.side, true)]),
             .reveal(Self.preview),
         ])
         #expect(try await context.session().previewTabs?.count == 1)
+    }
+
+    /// #666: a new file's tab joins the session's other preview tabs where the person put them (the daemon places it); the
+    /// tool never moves a tab it just opened to the named region.
+    @Test func aNewPreviewJoinsItsSiblingsAndIsNotMovedToTheNamedRegion() async throws {
+        let context = FakeToolContext()
+        _ = await run(context, "workspace_open", #"{"kind": "file", "path": "a.md", "region": "bottom", "reveal": false}"#)
+        let result = await run(context, "workspace_open", #"{"kind": "file", "path": "b.md", "region": "main", "reveal": false}"#)
+        #expect(result.text == #"Opened preview:p2 (file "b.md") in bottom."#)
+        // The named region is dropped while previews are open: the daemon puts it beside them.
+        #expect(await context.workspaceCalls.last == .openPreview("b.md", nil))
+        let layout = try await context.session().effectiveLayout
+        #expect(layout.bottom == [Self.preview, .preview(PreviewTabID(host: Self.host, local: "p2"))])
     }
 
     @Test func aFailedMoveOfAnOpenPreviewSaysWhereItIs() async {

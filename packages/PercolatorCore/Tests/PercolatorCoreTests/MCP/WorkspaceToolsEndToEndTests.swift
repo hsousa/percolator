@@ -139,9 +139,11 @@ import PercolatorProtocol
         #expect(away.isError == false, "\(away.text ?? "")")
         session = try #require(await rig.f.store.session(rig.mine.id))
         let report = try #require(session.previewTabs?.first { $0.path == file.path })
-        #expect(session.effectiveLayout.region(of: .preview(report.id)) == .main)
+        // #666: a new preview joins the session's other preview tab (side) over the named region.
+        #expect(away.text == #"Opened preview:\#(report.id.local) (file "\#(file.path)") in side."#, "\(away.text ?? "")")
+        #expect(session.effectiveLayout.side == [.preview(spec.id), .preview(report.id)])
         let again = await harness.callTool(id: 3, "workspace_open", arguments: #"{"kind": "file", "path": "\#(file.path)", "reveal": false}"#)
-        #expect(again.text == #"preview:\#(report.id.local) (file "\#(file.path)") was already open in main."#, "\(again.text ?? "")")
+        #expect(again.text == #"preview:\#(report.id.local) (file "\#(file.path)") was already open in side."#, "\(again.text ?? "")")
 
         let listed = await harness.callTool(id: 4, "workspace_layout")
         #expect(listed.text?.contains(#"preview:\#(report.id.local) - file preview of "\#(file.path)""#) == true, "\(listed.text ?? "")")

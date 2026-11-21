@@ -238,6 +238,28 @@ import PercolatorProtocol
         await harness.finish()
     }
 
+    /// #666: an agent refreshing a page it changed reloads the tab where the person put it, never a new tab.
+    @Test func reloadReloadsTheTabAndWaits() async throws {
+        let tab = BrowserTab(id: T.tab, url: "http://127.0.0.1:8765/")
+        let context = await Self.context(states: [Self.state(fresh: true, ready: "complete", url: tab.url, title: "Mocks")], tab: tab)
+        let harness = Self.harness(context, clock: ManualClock())
+        let reload = await harness.callTool(id: 1, "browser_reload", arguments: "{\(T.tabArgument)}")
+        #expect(reload.isError == false)
+        #expect(reload.text?.hasPrefix("Reloaded the page.\n") == true, "\(reload.text ?? "")")
+        #expect(await context.pageCalls == [.reload(T.tab)])
+        #expect(await context.opened.isEmpty)
+        await harness.finish()
+    }
+
+    @Test func reloadOfATabNotInThisSessionIsAToolError() async throws {
+        let context = FakeToolContext(tabs: [])
+        let harness = Self.harness(context, clock: ManualClock())
+        let result = await harness.callTool(id: 1, "browser_reload", arguments: "{\(T.tabArgument)}")
+        #expect(result.text == "No browser tab mac:b1 in this session: browser_list lists them.")
+        #expect(await context.pageCalls.isEmpty)
+        await harness.finish()
+    }
+
     /// The tab cache says no history (it can be stale right after a navigation): the step is still sent, never refused.
     @Test func aStaleNoHistoryCacheDoesNotRefuseBackOrForward() async throws {
         let tab = BrowserTab(id: T.tab, url: "https://a.test/", canGoBack: false, canGoForward: false)

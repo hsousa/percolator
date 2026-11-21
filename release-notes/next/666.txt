@@ -1,0 +1,1 @@
+NEW: Tasks, Diff, Files and new browser tabs open beside the conversation, and agents reload pages in place. (#666)

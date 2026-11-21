@@ -77,9 +77,9 @@ public struct SimulatorOpened: Sendable, Equatable {
 /// How a gesture waits between its batches (tests pass a recorder).
 public typealias SimulatorSleeper = @Sendable (Duration) async throws -> Void
 
-/// `browser_back` / `browser_forward` (#318).
+/// `browser_back` / `browser_forward` (#318), `browser_reload` (#666).
 public enum BrowserHistoryStep: String, Sendable {
-    case back, forward
+    case back, forward, reload
 }
 
 /// A failure meant for the agent: its `message` becomes the tool result's text (`isError`).

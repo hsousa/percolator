@@ -7,10 +7,10 @@ import PercolatorProtocol
 enum PreviewTabs {
     static let maxTabs = 32
 
-    /// The tab already on `path` (placed at the end of `region` if the layout lacks it, else left where it is), else a new
+    /// The tab already on `path` (placed at the end of the `openingRegion` for `named` if the layout lacks it, else left where it is), else a new
     /// tab `newID` (≤ `maxTabs`). The tab's region is un-collapsed.
     static func open(
-        path: String, region: LayoutRegion, in session: Session, newID: PreviewTabID, isHome: Bool
+        path: String, region named: LayoutRegion?, in session: Session, newID: PreviewTabID, isHome: Bool
     ) throws -> (session: Session, tab: PreviewTab) {
         var result = session
         var tabs = session.previewTabs ?? []
@@ -31,8 +31,9 @@ enum PreviewTabs {
         if let placed = layout.region(of: surface) {
             target = placed
         } else {
-            target = region
-            layout = try LayoutEngine.apply(.openTab(surface, in: region, at: nil), to: layout, in: result, isHome: isHome)
+            // #666: siblings, else `named`, else side (`SessionLayout.openingRegion`).
+            target = layout.openingRegion(for: surface, named: named)
+            layout = try LayoutEngine.apply(.openTab(surface, in: target, at: nil), to: layout, in: result, isHome: isHome)
         }
         if layout.isCollapsed(target) {
             layout = try LayoutEngine.apply(.setCollapsed(target, false), to: layout, in: result, isHome: isHome)

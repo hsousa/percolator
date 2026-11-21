@@ -17,8 +17,10 @@ public enum BrowserTools {
         name: "browser_open",
         description: """
             Open a web page in a browser tab of this Percolator session, where the person can see it next to the \
-            conversation. Reuses the session's tab already showing that address. Only http and https addresses. Shows the \
-            tab to the person (reveal) unless reveal is false; close it with workspace_close.
+            conversation. Reuses the session's tab already showing that address; a new tab joins the session's other \
+            browser tabs where the person put them. To show a change to a page you opened, browser_reload its tab instead \
+            of opening a new address and closing the old tab. Only http and https addresses. Shows the tab to the person \
+            (reveal) unless reveal is false; close it with workspace_close.
             """,
         inputSchema: .object([
             "type": .string("object"),
@@ -27,7 +29,11 @@ public enum BrowserTools {
                 "region": .object([
                     "type": .string("string"),
                     "enum": .array(LayoutRegion.allCases.map { .string($0.rawValue) }),
-                    "description": .string("Where the tab goes: main (next to the conversation), bottom, or side (the default)."),
+                    "description": .string("""
+                        Leave it out unless the person asked for a place: side (beside the conversation, the default), main \
+                        (replaces the conversation in view) or bottom. Only for the first browser tab: a new one joins the open \
+                        ones (workspace_move moves it after). An open tab on this address stays where it is.
+                        """),
                 ]),
                 "reveal": WorkspaceTools.revealProperty,
             ]),
@@ -48,6 +54,11 @@ public enum BrowserTools {
         if let value = arguments["reveal"], value != .null {
             guard let parsed = value.boolValue else { throw ToolError("reveal must be true or false") }
             reveal = parsed
+        }
+        // #666: while the session shows browser tabs, a new one joins them where the person put them, whatever is named.
+        // Best effort: without the session (archived, another session's token) the daemon's refusal is the answer.
+        if let session = try? await context.session() {
+            region = session.effectiveLayout.region(forAgentOpening: .browser(BrowserTabID(host: session.id.host, local: "")), named: region)
         }
         let tab = try await context.openBrowser(url: url, region: region)
         let note = reveal ? await WorkspaceTools.revealNote(.browser(tab.id), context: context) : ""

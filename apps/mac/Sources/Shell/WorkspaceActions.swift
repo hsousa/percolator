@@ -46,10 +46,11 @@ struct WorkspaceActions {
         }
     }
 
-    /// Opens (or focuses) the Diff tab; `path` preselects that changed file in this window (Files' Open in Diff).
+    /// Opens the Diff tab (side, #666) or focuses it where it is; `path` preselects that changed file in this window
+    /// (Files' Open in Diff).
     func openDiff(in session: Session, selecting path: String? = nil) async {
         if let path { scene.diffSelections[session.id] = path }
-        await apply(.openTab(.diff, in: .main, at: nil), to: session, selecting: .diff)
+        await openSingleton(.diff, in: session)
     }
 
     /// Opens the session's Files tab, or focuses it when it is open already.
@@ -57,8 +58,9 @@ struct WorkspaceActions {
         await openSingleton(.files, in: session)
     }
 
-    /// Opens a browser tab (`browser.open`; empty `url`: a new tab), or the session's tab already on `url`, in `region`
-    /// (nil: the daemon's default, side), and selects and focuses it. A refusal shows in the window's alert.
+    /// Opens a browser tab (`browser.open`; empty `url`: a new tab), or the session's tab already on `url`, where the daemon
+    /// puts it (`SessionLayout.openingRegion`: `region`, else beside the session's browser tabs, else side), and selects and
+    /// focuses it. A refusal shows in the window's alert.
     @discardableResult
     func openBrowser(url: String = "", region: LayoutRegion? = nil, in session: Session) async -> BrowserTabID? {
         await openSideTab(Surface.browser, region: region, in: session) {
@@ -66,8 +68,8 @@ struct WorkspaceActions {
         }
     }
 
-    /// Opens a simulator tab (`simulator.openTab`; nil `udid`: no device chosen yet) in `region` (nil: the daemon's
-    /// default), and selects and focuses it. A refusal shows in the window's alert.
+    /// Opens a simulator tab (`simulator.openTab`; nil `udid`: no device chosen yet) in `region` (nil: beside the
+    /// session's simulator tabs, else side; `SessionLayout.openingRegion`), and selects and focuses it. A refusal shows in the window's alert.
     @discardableResult
     func openSimulator(udid: String? = nil, region: LayoutRegion? = nil, in session: Session) async -> SimulatorTabID? {
         await openSideTab(Surface.simulator, region: region, in: session) {
@@ -75,8 +77,8 @@ struct WorkspaceActions {
         }
     }
 
-    /// Opens a file preview tab (`preview.open`, #476), or the session's tab already on that file, in `region` (nil: the
-    /// daemon's default, side), and selects and focuses it. `path` as `files.read` takes it. A refusal shows in the window's
+    /// Opens a file preview tab (`preview.open`, #476), or the session's tab already on that file, in `region` (nil: beside
+    /// the session's preview tabs, else side; `SessionLayout.openingRegion`), and selects and focuses it. `path` as `files.read` takes it. A refusal shows in the window's
     /// alert.
     @discardableResult
     func openPreview(path: String, region: LayoutRegion? = nil, in session: Session) async -> PreviewTabID? {
@@ -86,13 +88,15 @@ struct WorkspaceActions {
     }
 
     /// A daemon-opened tab (browser, simulator, preview): asks with `open`, then selects and focuses it where it lands (the
-    /// session event may not be here yet: `region`, else the daemon's default side). A refusal shows in the window's alert.
+    /// session event may not be here yet: `SessionLayout.openingRegion`, the daemon's rule). A refusal shows in the window's alert.
     private func openSideTab<ID>(
         _ surface: (ID) -> Surface, region: LayoutRegion?, in session: Session, open: () async throws -> ID
     ) async -> ID? {
         do {
             let id = try await open()
-            let placed = store.session(session.id)?.effectiveLayout.region(of: surface(id)) ?? region ?? .side
+            // The daemon's answer may beat its session event: the same rule on the layout this window has.
+            let layout = store.session(session.id)?.effectiveLayout ?? session.effectiveLayout
+            let placed = layout.openingRegion(for: surface(id), named: region)
             scene.willOpen(surface(id), in: placed, session: session.id)
             return id
         } catch {
@@ -163,7 +167,7 @@ struct WorkspaceActions {
         guard TasksGating.isEnabled(provider: store.providerInfo(for: provider)) else { return }
         let surface = Surface.tasks(agent)
         var target = session
-        let ops = TasksOpening.ops(for: surface, in: session.effectiveLayout)
+        let ops = TabOpening.ops(for: surface, in: session.effectiveLayout)
         if !ops.isEmpty {
             do {
                 target = try await store.applyLayout(ops, to: session.id)
@@ -206,7 +210,7 @@ struct WorkspaceActions {
     /// A tab a session holds at most one of (Home, Settings, Files): opened through the daemon unless open and visible.
     private func openSingleton(_ surface: Surface, in session: Session) async {
         var target = session
-        let ops = TasksOpening.ops(for: surface, in: session.effectiveLayout)
+        let ops = TabOpening.ops(for: surface, in: session.effectiveLayout)
         if !ops.isEmpty {
             do {
                 target = try await store.applyLayout(ops, to: session.id)
@@ -353,7 +357,8 @@ struct WorkspaceActions {
 
 /// Where a new browser tab opens. Pure, so it is tested.
 enum BrowserOpening {
-    /// Beside the focused browser tab (its region), else nil: the daemon's default (side).
+    /// Beside the focused browser tab (its region), else nil: the daemon's rule (`SessionLayout.openingRegion`: beside the
+    /// session's browser tabs, else side).
     static func region(beside focused: Surface?, in layout: SessionLayout) -> LayoutRegion? {
         guard let focused, case .browser = focused else { return nil }
         return layout.region(of: focused)

@@ -23,6 +23,7 @@ enum BrowserNavigationTools {
             navigate(clock: clock, timeout: timeout, interval: interval, deadline: deadline),
             history(.back, clock: clock, timeout: timeout, interval: interval, deadline: deadline),
             history(.forward, clock: clock, timeout: timeout, interval: interval, deadline: deadline),
+            history(.reload, clock: clock, timeout: timeout, interval: interval, deadline: deadline),
             screenshot,
         ]
     }
@@ -55,10 +56,10 @@ enum BrowserNavigationTools {
     static func history(
         _ step: BrowserHistoryStep, clock: any Clock<Duration>, timeout: Duration, interval: Duration, deadline: Duration = toolDeadline
     ) -> ToolDefinition {
-        let back = step == .back
+        let wording = HistoryWording(step)
         return ToolDefinition(
-            name: back ? "browser_back" : "browser_forward",
-            description: "Go \(back ? "back" : "forward") one page in a browser tab's history and wait until it has loaded. Not repeated if the connection drops.",
+            name: wording.name,
+            description: wording.description,
             inputSchema: SimulatorTools.schema(["tab": BrowserTools.tabProperty], required: ["tab"])
         ) { arguments, context in
             let args = try Arguments(arguments, allowed: ["tab"])
@@ -67,13 +68,40 @@ enum BrowserNavigationTools {
                 throw ToolError("No browser tab \(tab) in this session: browser_list lists them.")
             }
             // `canGoBack`/`canGoForward` are an event-fed cache that can be stale right after a navigation: never a reason to refuse.
-            let direction = back ? "back" : "forward"
             let navigation = Step(
-                verb: back ? "Went back." : "Went forward.",
-                unchangedNote: "No new document loaded: the tab may have no page to go \(direction) to (or the step stayed on the same page).",
+                verb: wording.verb,
+                unchangedNote: wording.unchangedNote,
                 oldURL: { try await context.browserTabs().first { $0.id == tab }?.url },
                 send: { try await context.browserHistory(tab: tab, step: step) })
             return try await run(context, tab: tab, step: navigation, clock: clock, timeout: timeout, interval: interval, deadline: deadline)
+        }
+    }
+
+    /// A history tool's name and wording.
+    struct HistoryWording {
+        let name: String, description: String, verb: String, unchangedNote: String
+
+        init(_ step: BrowserHistoryStep) {
+            switch step {
+            case .back, .forward:
+                let direction = step == .back ? "back" : "forward"
+                name = "browser_\(direction)"
+                description = "Go \(direction) one page in a browser tab's history and wait until it has loaded. Not repeated if the connection drops."
+                verb = step == .back ? "Went back." : "Went forward."
+                unchangedNote = "No new document loaded: the tab may have no page to go \(direction) to (or the step stayed on the same page)."
+            case .reload:
+                // #666: an agent that changed a page it shows reloads that tab; opening a new address and closing the old tab
+                // moves the page out of the region the person put it in.
+                name = "browser_reload"
+                description = """
+                    Reload a browser tab's page (after you changed what it shows, e.g. a mock you are editing) and wait until \
+                    it has loaded. Use it instead of opening a new address and closing the old tab: the tab stays where the \
+                    person put it. Not repeated if the connection drops. A loopback or local-network page reloads only on a \
+                    dev-server port this session has reported; for a static file, workspace_open kind file shows it instead.
+                    """
+                verb = "Reloaded the page."
+                unchangedNote = "No new document loaded: the reload may not have happened."
+            }
         }
     }
 

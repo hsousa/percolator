@@ -78,9 +78,17 @@ import Testing
         /// `session` after the daemon opened each `openTab` surface it lacks (last in main).
         static func opening(_ ops: [LayoutOp], in session: Session) -> Session {
             var updated = session
-            var main = session.effectiveLayout.main
-            for case .openTab(let surface, _, _) in ops where !main.contains(surface) { main.append(surface) }
-            updated.layout = SessionLayout(main: main)
+            var layout = session.effectiveLayout
+            for op in ops {
+                switch op {
+                case .openTab(let surface, let region, _) where layout.region(of: surface) == nil:
+                    layout.setSurfaces(layout.surfaces(in: region) + [surface], in: region)
+                case .setCollapsed(.side, let collapsed): layout.sideCollapsed = collapsed
+                case .setCollapsed(.bottom, let collapsed): layout.bottomCollapsed = collapsed
+                default: break
+                }
+            }
+            updated.layout = layout
             return updated
         }
 
@@ -111,12 +119,13 @@ import Testing
         let link = LayoutLink(session: Self.tabbed, project: Self.project)
         let store = await Self.connectedStore(link)
         let model = SceneModel()
-        let opened = LayoutLink.opening([.openTab(.files, in: .main, at: nil)], in: Self.tabbed)
+        let opened = LayoutLink.opening([.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)], in: Self.tabbed)
         #expect(model.state.selection(in: opened).main == .home)
         await WorkspaceActions(store: store, scene: model).openFiles(in: Self.tabbed)
-        #expect(link.applied == [[.openTab(.files, in: .main, at: nil)]])
+        // #666: beside the transcript, showing the collapsed side region.
+        #expect(link.applied == [[.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)]])
         #expect(model.errorMessage == nil)
-        #expect(model.state.selection(in: opened).main == .files)
+        #expect(model.state.selection(in: opened).side == .files)
         await store.stop()
     }
 
@@ -125,11 +134,13 @@ import Testing
         let store = await Self.connectedStore(link)
         #expect(store.session(Self.session.id) != nil)
         let model = SceneModel()
-        let opened = LayoutLink.opening([.openTab(.diff, in: .main, at: nil)], in: Self.tabbed)
+        let opened = LayoutLink.opening([.openTab(.diff, in: .side, at: nil), .setCollapsed(.side, false)], in: Self.tabbed)
         let actions = FilesTab.actions(store: store, scene: model, session: Self.session.id, onThisMac: true)
         actions.openInDiff("README.md")
-        #expect(await HostScopeFixtures.eventually { model.state.selection(in: opened).main == .diff })
-        #expect(link.applied == [[.openTab(.diff, in: .main, at: nil)]])
+        // Diff is side's only tab in `opened`, so its selection reads diff at once: wait for the request instead.
+        #expect(await HostScopeFixtures.eventually { !link.applied.isEmpty && model.state.selection(in: opened).side == .diff })
+        // #666: beside the transcript, showing the collapsed side region.
+        #expect(link.applied == [[.openTab(.diff, in: .side, at: nil), .setCollapsed(.side, false)]])
         #expect(model.diffSelections[Self.session.id] == "README.md")
         await store.stop()
     }

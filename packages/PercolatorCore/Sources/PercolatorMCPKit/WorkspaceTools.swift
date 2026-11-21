@@ -23,7 +23,7 @@ public enum WorkspaceTools {
     static let regionProperty: JSONValue = .object([
         "type": .string("string"),
         "enum": .array(LayoutRegion.allCases.map { .string($0.rawValue) }),
-        "description": .string("main (next to the conversation), bottom, or side."),
+        "description": .string("main (replaces the conversation in view), bottom, or side (beside it). Only when the person asked for a place."),
     ])
 
     /// What `workspace_open` opens.
@@ -57,9 +57,9 @@ public enum WorkspaceTools {
             Open a tab in this Percolator session: diff (the session's changes), files (its workspace files), tasks (your \
             background tasks), terminal (a new shell, or a configured preset by name) or file (a preview of one file: \
             path, workspace-relative or absolute, e.g. a document, PDF or picture you wrote, even outside the workspace). \
-            An open tab is reused (moved when region names another region; without region it stays). Default regions: \
-            diff, files and file side, terminal bottom, tasks main. Shows the tab to the \
-            person unless reveal is false. Answers the tab's reference.
+            An open tab is reused (moved when region names another region; without region it stays). Leave region out \
+            unless the person asked for a place: diff, files, tasks and file open side (a new file beside the session's \
+            other file tabs, whatever region names), terminal bottom. Shows the tab to the person unless reveal is false. Answers the tab's reference.
             """,
         inputSchema: SimulatorTools.schema([
             "kind": .object([
@@ -105,8 +105,8 @@ public enum WorkspaceTools {
         }
         let layout = session.effectiveLayout
         let existing = layout.region(of: surface)
-        // Diff and files open beside the conversation, not over it; tasks next to it.
-        let target = region ?? existing ?? (kind == .tasks ? .main : .side)
+        // A named region moves an open tab; else the one rule (#666): where it is, else the default (side).
+        let target = region ?? layout.openingRegion(for: surface)
         var text: String
         if existing == target {
             text = "\(WorkspaceTab.reference(surface)) was already open in \(target.rawValue)"
@@ -281,18 +281,23 @@ public enum WorkspaceTools {
     }
 
     /// `preview.open` (#478): the daemon checks the read scope (this call touches `path`) and answers the file's one tab,
-    /// new in `region` (side) or the existing one where it is; an existing tab elsewhere than a named `region` is then
-    /// moved like `workspace_move` (a failed move is a note). The archived check is `session()`'s.
+    /// new where `SessionLayout.openingRegion` puts it (#666: beside its siblings, else `region`, else side) or the existing
+    /// one where it is; only an existing tab elsewhere than a named `region` is then moved like `workspace_move` (a failed
+    /// move is a note). The archived check is `session()`'s.
     private static func openFile(_ path: String, region: LayoutRegion?, reveal: Bool, context: any ToolContext) async throws -> ToolResult {
-        let before = try await context.session().effectiveLayout
-        let tab = try await context.openPreview(path: path, region: region)
+        let current = try await context.session()
+        let before = current.effectiveLayout
+        // #666: a new tab joins the session's open previews over a named region (an open one is moved below).
+        let probe = Surface.preview(PreviewTabID(host: current.id.host, local: ""))
+        let tab = try await context.openPreview(path: path, region: before.region(forAgentOpening: probe, named: region))
         let surface = Surface.preview(tab.id)
         let name = "\(WorkspaceTab.reference(surface)) (file \"\(SimulatorFormat.sanitized(tab.path, max: 200))\")"
         // The context waited for the tab to reach its cached session (`DaemonSession.openPreview`).
         let layout = try await context.session().effectiveLayout
-        let placed = layout.region(of: surface) ?? region ?? .side
+        let placed = layout.region(of: surface) ?? before.openingRegion(for: surface, named: before.region(forAgentOpening: surface, named: region))
         var text: String
-        if let region, region != placed {
+        let wasOpen = before.region(of: surface) != nil
+        if wasOpen, let region, region != placed {
             do {
                 let ops = TabMove.ops(moving: surface, to: region, before: nil, in: layout, pinned: nil)
                 _ = try await context.applyLayout(ops.isEmpty ? [.moveTab(surface, to: region, at: nil)] : ops)
@@ -300,7 +305,7 @@ public enum WorkspaceTools {
                 return ToolResult(text: "\(name) is open in \(placed.rawValue); moving it to \(region.rawValue) failed: \(ToolResult.failure(error).text)")
             }
             text = "Opened \(name) in \(region.rawValue)"
-        } else if before.region(of: surface) != nil {
+        } else if wasOpen {
             text = "\(name) was already open in \(placed.rawValue)"
         } else {
             text = "Opened \(name) in \(placed.rawValue)"

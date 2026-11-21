@@ -44,6 +44,16 @@ import PercolatorProtocol
         #expect(session.layout?.main.contains(.preview(Self.first)) == false)
     }
 
+    /// #666: a new preview tab joins the region where the session's preview tabs are.
+    @Test func aNewTabJoinsItsSiblingsAndDefaultsToSide() throws {
+        let layout = SessionLayout(main: [.agent(Self.agent), .preview(Self.first)])
+        let before = Self.session(tabs: [PreviewTab(id: Self.first, path: "a.md")], layout: layout)
+        let (joined, _) = try PreviewTabs.open(path: "b.md", region: nil, in: before, newID: Self.fresh, isHome: false)
+        #expect(joined.layout?.main == [.agent(Self.agent), .preview(Self.first), .preview(Self.fresh)])
+        let (alone, _) = try PreviewTabs.open(path: "b.md", region: nil, in: Self.session(), newID: Self.fresh, isHome: false)
+        #expect(alone.layout?.side == [.preview(Self.fresh)])
+    }
+
     @Test func anOpenTabTheLayoutLostIsPlacedAgain() throws {
         let tabs = [PreviewTab(id: Self.first, path: "/tmp/a.pdf")]
         let (session, tab) = try PreviewTabs.open(path: "/tmp/a.pdf", region: .main, in: Self.session(tabs: tabs), newID: Self.fresh, isHome: false)

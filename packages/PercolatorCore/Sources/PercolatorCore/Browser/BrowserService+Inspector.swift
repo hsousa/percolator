@@ -232,10 +232,10 @@ extension BrowserService {
             await store.publishNotice(.browserViewer(BrowserViewerEvent(sessionID: session, tabID: id, kind: kind, surface: .inspector)))
         case BrowserHostEventName.popup:
             // A link the person clicked in DevTools (source, request URL): a new tab of theirs. The host's page policy
-            // already refused (`blocked`) what it must; http(s) only (`BrowserTabs.validate`).
+            // already refused (`blocked`) what it must; http(s) only (`BrowserTabs.validate`). Placed beside the session's browser tabs (#666).
             guard event.data["blocked"] == nil, event.data["gesture"] == "true", let url = event.data["url"],
                   (try? BrowserTabs.validate(url: url, allowEmpty: false)) != nil else { return }
-            _ = try? await store.openBrowserTab(url: url, region: .side, in: session, newID: BrowserTabID(host: session.host))
+            _ = try? await store.openBrowserTab(url: url, region: nil, in: session, newID: BrowserTabID(host: session.host))
         default:
             break
         }

@@ -751,7 +751,7 @@ public actor StateStore {
 
     /// `browser.open` (#255): adds the tab (or reuses the session's tab already on `url`), places and shows it, then
     /// persists and publishes the session once. Unknown session `notFound`; archived `invalidRequest`.
-    public func openBrowserTab(url: String, region: LayoutRegion, in id: SessionID, newID: BrowserTabID) throws -> BrowserTabID {
+    public func openBrowserTab(url: String, region: LayoutRegion?, in id: SessionID, newID: BrowserTabID) throws -> BrowserTabID {
         guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
         let isHome = projectsByID[current.projectID]?.homeSessionID == id
@@ -836,7 +836,7 @@ public actor StateStore {
 
     /// `simulator.openTab` (#290): adds the tab (or reuses the session's tab already on `udid`), places and shows it, then
     /// persists and publishes the session once. Unknown session `notFound`; archived `invalidRequest`.
-    public func openSimulatorTab(udid: String?, region: LayoutRegion, in id: SessionID, newID: SimulatorTabID) throws -> SimulatorTabID {
+    public func openSimulatorTab(udid: String?, region: LayoutRegion?, in id: SessionID, newID: SimulatorTabID) throws -> SimulatorTabID {
         guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
         let isHome = projectsByID[current.projectID]?.homeSessionID == id
@@ -851,7 +851,7 @@ public actor StateStore {
     /// `preview.open` (#475): adds the tab (or reuses the session's tab already on `path`, the stored form the read scope
     /// answered), places and shows it, then persists and publishes the session once. Unknown session `notFound`; archived
     /// `invalidRequest`.
-    public func openPreviewTab(path: String, region: LayoutRegion, in id: SessionID, newID: PreviewTabID) throws -> PreviewTab {
+    public func openPreviewTab(path: String, region: LayoutRegion?, in id: SessionID, newID: PreviewTabID) throws -> PreviewTab {
         guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
         let isHome = projectsByID[current.projectID]?.homeSessionID == id

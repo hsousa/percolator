@@ -21,19 +21,37 @@ import Testing
         Session.tasksAgent(of: session.agents.map(\.id), selection: selection)
     }
 
-    @Test func aTabThatIsNotOpenIsOpenedInMain() {
+    /// #666: View tasks opens beside the transcript, showing a collapsed side region.
+    @Test func aTabThatIsNotOpenIsOpenedInSide() {
         let surface = Surface.tasks(Self.first)
-        #expect(TasksOpening.ops(for: surface, in: SessionLayout(main: [.agent(Self.first)])) == [.openTab(surface, in: .main, at: nil)])
+        let shown = [LayoutOp.openTab(surface, in: .side, at: nil), .setCollapsed(.side, false)]
+        #expect(TabOpening.ops(for: surface, in: SessionLayout(main: [.agent(Self.first)])) == shown)
         // Another agent's Tasks tab does not count.
-        #expect(TasksOpening.ops(for: surface, in: SessionLayout(main: [.tasks(Self.second)])) == [.openTab(surface, in: .main, at: nil)])
+        #expect(TabOpening.ops(for: surface, in: SessionLayout(main: [.tasks(Self.second)])) == shown)
+        #expect(TabOpening.ops(for: surface, in: SessionLayout(main: [.agent(Self.first)], sideCollapsed: false)) == [.openTab(surface, in: .side, at: nil)])
+    }
+
+    /// #666: Diff and Files open in side; Settings and Home stay in main (Home first).
+    @Test func eachKindOpensInItsDefaultRegion() {
+        let layout = SessionLayout(main: [.agent(Self.first)])
+        #expect(TabOpening.ops(for: .diff, in: layout) == [.openTab(.diff, in: .side, at: nil), .setCollapsed(.side, false)])
+        #expect(TabOpening.ops(for: .files, in: layout) == [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
+        #expect(TabOpening.ops(for: .settings, in: layout) == [.openTab(.settings, in: .main, at: nil)])
+        #expect(TabOpening.ops(for: .home, in: layout) == [.openTab(.home, in: .main, at: 0)])
+    }
+
+    /// #666: a Diff the person moved to main stays there (was: `openTab(.diff, in: .main)` pulled it back from anywhere).
+    @Test func anOpenDiffStaysWhereThePersonPutIt() {
+        #expect(TabOpening.ops(for: .diff, in: SessionLayout(main: [.agent(Self.first), .diff])).isEmpty)
+        #expect(TabOpening.ops(for: .diff, in: SessionLayout(main: [.agent(Self.first)], side: [.diff], sideCollapsed: true)) == [.setCollapsed(.side, false)])
     }
 
     @Test func anOpenTabNeedsNothingUnlessItsRegionIsCollapsed() {
         let surface = Surface.tasks(Self.first)
-        #expect(TasksOpening.ops(for: surface, in: SessionLayout(main: [surface])).isEmpty)
-        #expect(TasksOpening.ops(for: surface, in: SessionLayout(bottom: [surface], bottomCollapsed: false)).isEmpty)
-        #expect(TasksOpening.ops(for: surface, in: SessionLayout(bottom: [surface], bottomCollapsed: true)) == [.setCollapsed(.bottom, false)])
-        #expect(TasksOpening.ops(for: surface, in: SessionLayout(side: [surface], sideCollapsed: true)) == [.setCollapsed(.side, false)])
+        #expect(TabOpening.ops(for: surface, in: SessionLayout(main: [surface])).isEmpty)
+        #expect(TabOpening.ops(for: surface, in: SessionLayout(bottom: [surface], bottomCollapsed: false)).isEmpty)
+        #expect(TabOpening.ops(for: surface, in: SessionLayout(bottom: [surface], bottomCollapsed: true)) == [.setCollapsed(.bottom, false)])
+        #expect(TabOpening.ops(for: surface, in: SessionLayout(side: [surface], sideCollapsed: true)) == [.setCollapsed(.side, false)])
     }
 
     @Test func theMenuTitleSaysHowManyRun() {

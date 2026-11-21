@@ -176,7 +176,7 @@ actor FakeToolContext: ToolContext {
         }
         if let failure { throw failure }
         let newID = PreviewTabID(host: Self.host, local: "p\((current.previewTabs ?? []).count + 1)")
-        let (session, tab) = try PreviewTabs.open(path: path, region: region ?? .side, in: current, newID: newID, isHome: false)
+        let (session, tab) = try PreviewTabs.open(path: path, region: region, in: current, newID: newID, isHome: false)
         current = session
         return tab
     }
@@ -202,7 +202,7 @@ actor FakeToolContext: ToolContext {
     }
 
     enum PageCall: Equatable, Sendable {
-        case navigate(BrowserTabID, String), back(BrowserTabID), forward(BrowserTabID)
+        case navigate(BrowserTabID, String), back(BrowserTabID), forward(BrowserTabID), reload(BrowserTabID)
     }
 
     var cdpCalls: [CdpCall] = []
@@ -238,7 +238,12 @@ actor FakeToolContext: ToolContext {
     }
 
     func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws {
-        pageCalls.append(step == .back ? .back(tab) : .forward(tab))
+        let call: PageCall = switch step {
+        case .back: .back(tab)
+        case .forward: .forward(tab)
+        case .reload: .reload(tab)
+        }
+        pageCalls.append(call)
         if let failure { throw failure }
     }
 

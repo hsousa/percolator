@@ -381,8 +381,12 @@ public actor DaemonSession: ToolContext {
 
     public func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws {
         let target = BrowserTabTarget(tabID: tab)
-        let request: Request = step == .back ? .browserBack(target) : .browserForward(target)
-        _ = try await send(request, resend: false, what: step == .back ? "going back" : "going forward", page: true)
+        let (request, what): (Request, String) = switch step {
+        case .back: (.browserBack(target), "going back")
+        case .forward: (.browserForward(target), "going forward")
+        case .reload: (.browserReload(target), "the reload")
+        }
+        _ = try await send(request, resend: false, what: what, page: true)
     }
 
     /// How a lost-input error names a CDP call.

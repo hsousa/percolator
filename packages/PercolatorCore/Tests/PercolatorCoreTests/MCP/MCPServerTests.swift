@@ -109,7 +109,8 @@ import PercolatorMCPKit
 
     static let browserToolNames = [
         "browser_open", "browser_list", "browser_snapshot", "browser_click", "browser_type", "browser_press_key",
-        "browser_scroll", "browser_wait_for", "browser_navigate", "browser_back", "browser_forward", "browser_screenshot",
+        "browser_scroll", "browser_wait_for", "browser_navigate", "browser_back", "browser_forward", "browser_reload",
+        "browser_screenshot",
     ]
 
     /// Each browser tool's properties and their JSON schema types: string unless noted.
@@ -125,6 +126,7 @@ import PercolatorMCPKit
         "browser_navigate": ["tab": "string", "url": "string"],
         "browser_back": ["tab": "string"],
         "browser_forward": ["tab": "string"],
+        "browser_reload": ["tab": "string"],
         "browser_screenshot": ["tab": "string"],
     ]
 
@@ -168,6 +170,20 @@ import PercolatorMCPKit
         let opened = await context.opened
         #expect(opened.map(\.url) == ["https://example.com/", "http://localhost:3000/"])
         #expect(opened.map(\.region) == [nil, .main])
+        await harness.finish()
+    }
+
+    /// #666 (seen in a session): the person moved the agent's browser tab to side; the agent opened each new mock version
+    /// with region main. While the session shows browser tabs, the named region is dropped so the daemon puts the new tab
+    /// beside them.
+    @Test(.timeLimit(.minutes(1)))
+    func browserOpenDropsTheNamedRegionWhileBrowserTabsAreOpen() async throws {
+        let context = FakeToolContext()
+        let harness = MCPHarness(context: context)
+        try await context.place([.browser(BrowserTabID(host: FakeToolContext.host, local: "moved"))], in: .side)
+        let result = await harness.callTool(id: 1, "browser_open", arguments: #"{"url": "http://127.0.0.1:8765/?v=2", "region": "main"}"#)
+        #expect(result.isError == false)
+        #expect(await context.opened.map(\.region) == [nil])
         await harness.finish()
     }
 

@@ -37,6 +37,16 @@ import PercolatorProtocol
         #expect(session.layout?.main.last == .simulator(Self.first))
     }
 
+    /// #666: a new simulator tab joins the region where the session's simulator tabs are.
+    @Test func aNewTabJoinsItsSiblingsAndDefaultsToSide() throws {
+        let layout = SessionLayout(main: [.agent(Self.agent)], bottom: [.simulator(Self.first)])
+        let before = Self.session(tabs: [SimulatorTab(id: Self.first, udid: Self.phone)], layout: layout)
+        let (joined, _) = try SimulatorTabs.open(udid: Self.pad, region: nil, in: before, newID: Self.fresh, isHome: false)
+        #expect(joined.layout?.bottom == [.simulator(Self.first), .simulator(Self.fresh)])
+        let (alone, _) = try SimulatorTabs.open(udid: nil, region: nil, in: Self.session(), newID: Self.fresh, isHome: false)
+        #expect(alone.layout?.side == [.simulator(Self.fresh)])
+    }
+
     @Test func tabsWithoutADeviceAreSeparateTabsAndTheCapHolds() throws {
         var session = Self.session()
         for n in 0..<SimulatorTabs.maxTabs {

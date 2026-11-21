@@ -25,7 +25,9 @@ struct McpServerLaunch: Sendable, Hashable {
         asking them to open it; `browser_list` lists the open tabs (`workspace_close` closes one). To read and drive a \
         tab: `browser_snapshot` lists its elements with refs, `browser_click`, `browser_type`, `browser_press_key` and \
         `browser_scroll` act on them, `browser_navigate`, `browser_back` and `browser_forward` move between pages, \
-        `browser_wait_for` waits for text, an element or the load, and `browser_screenshot` captures what it shows. \
+        `browser_reload` reloads a page you changed (never open a new tab and close the old one: the person may have \
+        moved it), `browser_wait_for` waits for text, an element or the load, and `browser_screenshot` captures what \
+        it shows. Leave `region` out unless the person asked for a place. \
         Navigating a tab to a loopback or local-network address works only for the dev-server ports this session \
         has reported; other such addresses are refused. If a call says the tab was taken over, the person is using \
         it: snapshot again before acting.

@@ -45,8 +45,9 @@ final class FilesTabUITests: PercolatorUITestCase {
 
         // The daemon's layout holds the tab before the second open, so that open sees it.
         let home = seed.home.id
+        // #666: Files opens beside the transcript.
         _ = try await daemon.poll("the home's layout has a Files tab", timeout: .seconds(10)) {
-            try await daemon.sessions().first { $0.id == home }?.effectiveLayout.main.contains(.files) == true ? true : nil
+            try await daemon.sessions().first { $0.id == home }?.effectiveLayout.side.contains(.files) == true ? true : nil
         }
         // A second open focuses the same tab instead of adding another: no second tab shows up while the layout settles.
         app.typeKey("e", modifierFlags: [.command, .shift])
@@ -56,7 +57,7 @@ final class FilesTabUITests: PercolatorUITestCase {
         second.isInverted = true
         XCTAssertEqual(XCTWaiter().wait(for: [second], timeout: 3), .completed, "a second Files tab opened")
         let layout = try await daemon.sessions().first { $0.id == home }?.effectiveLayout
-        XCTAssertEqual(layout.map { $0.main.filter { $0 == .files }.count }, 1)
+        XCTAssertEqual(layout.map { ($0.main + $0.side + $0.bottom).filter { $0 == .files }.count }, 1)
     }
 
     func testTheTreeExpandsPreviewsTextAndMarksIgnoredAndChangedFiles() async throws {

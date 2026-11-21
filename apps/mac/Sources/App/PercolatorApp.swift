@@ -39,6 +39,9 @@ struct PercolatorApp: App {
                 .task { model.launch(delegate: appDelegate) }
         }
         .defaultSize(width: 1100, height: 720)
+        // A hosted unit-test run opens no window, new or restored (#883).
+        .defaultLaunchBehavior(model.options.opensWindows ? .automatic : .suppressed)
+        .restorationBehavior(model.options.opensWindows ? .automatic : .disabled)
         // An opened link is the delegate's (`AppDelegate`); without this SwiftUI opens another main window for it.
         .handlesExternalEvents(matching: [])
         .commands {
@@ -61,5 +64,6 @@ struct PercolatorApp: App {
         }
         // Resizable from the content's minimum up; the window itself is set up by `SettingsWindowSizing`.
         .windowResizability(.contentMinSize)
+        .restorationBehavior(model.options.opensWindows ? .automatic : .disabled)
     }
 }

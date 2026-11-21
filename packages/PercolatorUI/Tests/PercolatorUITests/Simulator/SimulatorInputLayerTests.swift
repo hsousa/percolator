@@ -114,18 +114,18 @@ import Testing
 
     // MARK: Keyboard focus and keys (#348)
 
-    /// A window whose key state a test sets (a borderless window never becomes key).
-    final class KeyWindow: NSWindow {
+    /// A window whose key state a test sets; never ordered in. A `TestWindow`: the unhandled keys these tests send end
+    /// there, not in `NSBeep` (#883).
+    final class KeyWindow: TestWindow {
         var keyState = false
         override var isKeyWindow: Bool { keyState }
-        override var canBecomeKey: Bool { true }
     }
 
     final class Typed { var calls: [[SimulatorKeyAction]] = []; var focus: [Bool] = [] }
 
     private func makeKeyed(enabled: Bool = true, key: Bool = true) -> (SimulatorInputView, KeyWindow, Typed) {
         let typed = Typed()
-        let window = KeyWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 200), styleMask: .titled, backing: .buffered, defer: true)
+        let window = KeyWindow(width: 100, height: 200)
         window.keyState = key
         let view = SimulatorInputView(frame: NSRect(x: 0, y: 0, width: 100, height: 200))
         view.pixelSize = CGSize(width: 100, height: 200)

@@ -24,6 +24,8 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     var openExternally: (URL) -> Void = { NSWorkspace.shared.open($0) }
     private var sizeFilter = TerminalSizeFilter()
     private var bellLimiter = TerminalBell()
+    /// Rings a program's BEL (a test seam).
+    var ring: () -> Void = SystemBeep.play
     /// True while replayed scrollback is being parsed: SwiftTerm's answers to the queries in it are dropped. Read from
     /// SwiftTerm's nonisolated `send(source: Terminal, …)`, which the parse calls synchronously (on the feed worker).
     let replaying = ReplayFlag()
@@ -266,7 +268,7 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     }
 
     func bell(source: TerminalView) {
-        if bellLimiter.shouldRing() { NSSound.beep() }
+        if bellLimiter.shouldRing() { ring() }
     }
 
     /// OSC 52 from a program in the terminal: denied, so output can't overwrite the clipboard. A deliberate deviation from

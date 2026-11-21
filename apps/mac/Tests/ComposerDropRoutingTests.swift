@@ -121,10 +121,9 @@ import UniformTypeIdentifiers
         let frame = NSRect(x: 0, y: 0, width: 900, height: 700)
         let hosting = NSHostingView(rootView: SessionWorkspaceView(facts: facts, scene: scene, host: model.local).environment(model))
         hosting.frame = frame
-        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(size: frame.size)
         window.contentView = hosting
-        window.orderFront(nil)
+        window.show()
         var composer: NSView?
         _ = try await eventually {
             composer = views(in: hosting).first { isComposerDropView($0) && $0.bounds.width > 0 }

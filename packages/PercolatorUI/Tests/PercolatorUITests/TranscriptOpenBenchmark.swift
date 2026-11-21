@@ -53,14 +53,11 @@ struct TranscriptOpenBenchmark {
         let itemsMS = Self.ms { items = TranscriptItem.items(rows: rows, showsLoadEarlier: true) }
         let versionMS = Self.ms { _ = items.map(\.contentVersion) }
         let host = NSHostingView(rootView: TranscriptView(rows: rows, isTurnActive: false, retry: {}, state: AgentSurfaceState()).frame(width: 764, height: 700))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 764, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.alphaValue = 0
-        window.ignoresMouseEvents = true
+        let window = TestWindow(width: 764, height: 700)
         defer { window.close() }
         let firstMS = Self.ms {
             window.contentView = host
-            window.orderFrontRegardless()
+            window.show()
             host.layoutSubtreeIfNeeded()
             host.displayIfNeeded()
         }
@@ -80,10 +77,9 @@ struct TranscriptOpenBenchmark {
         let start = ContinuousClock.now
         let host = NSHostingView(rootView: TranscriptView(rows: rows, isTurnActive: false, retry: {}, hasMore: hasMore, loadOlder: { false }, state: AgentSurfaceState())
             .frame(width: 764, height: 502))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 764, height: 502), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(width: 764, height: 502)
         window.contentView = host
-        window.orderFrontRegardless()
+        window.show()
         defer { window.close() }
         let stablePasses = 3
         var last: [CGFloat] = []
@@ -126,15 +122,12 @@ struct TranscriptOpenBenchmark {
         let model = TranscriptRenderTests.Model(rows, hasMore: true)
         model.layouts = TranscriptLayoutSource(stores: stores, agent: AgentID(host: HostID(rawValue: "h"), local: "bench"))
         let host = NSHostingView(rootView: TranscriptRenderTests.Harness(model: model))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 764, height: 502), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.alphaValue = 0
-        window.ignoresMouseEvents = true
+        let window = TestWindow(width: 764, height: 502)
         defer { window.close() }
         let start = ContinuousClock.now
         let first = Self.ms {
             window.contentView = host
-            window.orderFrontRegardless()
+            window.show()
             host.layoutSubtreeIfNeeded()
             host.displayIfNeeded()
             CATransaction.flush()

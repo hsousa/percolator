@@ -7,7 +7,7 @@ import Testing
 
 /// A field (with its key/submit/focus callbacks recorded) in its scroll view; in a window unless `inWindow` is false.
 @MainActor final class ComposerBehaviourStand: NSObject, NSTextViewDelegate {
-    let window: NSWindow
+    let window: TestWindow
     let scroll: NSScrollView
     let field: ComposerNSTextView
     let undo = UndoManager()
@@ -18,8 +18,7 @@ import Testing
 
     init(_ model: String = "", width: CGFloat = 320, inWindow: Bool = true) {
         (scroll, field) = ComposerNSTextView.makeScrollable()
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        window = TestWindow(width: width, height: 400)
         undo.groupsByEvent = false
         super.init()
         scroll.frame = NSRect(x: 0, y: 0, width: width, height: 200)
@@ -43,7 +42,7 @@ import Testing
         let container = NSView(frame: NSRect(x: 0, y: 0, width: window.frame.width, height: 400))
         container.addSubview(scroll)
         window.contentView = container
-        if orderFront { window.makeKeyAndOrderFront(nil) }
+        if orderFront { window.showKey() }
     }
 
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
@@ -545,10 +544,9 @@ import Testing
 
     static func host(_ model: Model) throws -> Hosted {
         let host = NSHostingView(rootView: Stand(model: model))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(width: 400, height: 400)
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.showKey()
         host.layoutSubtreeIfNeeded()
         let field = try #require(ComposerTextViewBindingTests.find(in: host))
         return Hosted(window: window, field: field)

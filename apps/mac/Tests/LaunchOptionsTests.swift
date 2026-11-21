@@ -52,6 +52,15 @@ import Testing
         #endif
     }
 
+    /// A hosted unit-test run opens no window, restored or new (#883); a normal and a UI-test launch do.
+    @Test func onlyAHostedUnitTestRunOpensNoWindow() {
+        #expect(LaunchOptions(arguments: ["Percolator"], environment: [:]).opensWindows)
+        #if DEBUG
+        #expect(!LaunchOptions(arguments: ["Percolator"], environment: ["XCTestConfigurationFilePath": "/tmp/x"]).opensWindows)
+        #expect(LaunchOptions(arguments: ["Percolator", "-UITesting"], environment: ["XCTestConfigurationFilePath": "/tmp/x"]).opensWindows)
+        #endif
+    }
+
     @Test func aUITestLaunchStillConnectsToItsHarnessDaemon() {
         #if DEBUG
         let options = LaunchOptions(

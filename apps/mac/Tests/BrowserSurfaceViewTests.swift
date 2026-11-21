@@ -33,7 +33,7 @@ private final class SurfaceSource: BrowserTabSource {
 }
 
 /// Key state, visibility and occlusion set by the test, not by the screen (the hosted run may have none in front).
-private final class TestWindow: NSWindow {
+private final class StatedWindow: TestWindow {
     var key = false
     var shown = true
     var occlusion: NSWindow.OcclusionState = .visible
@@ -87,9 +87,8 @@ func otherMouseEvent(_ type: CGEventType, button: UInt32) throws -> NSEvent {
     /// next autorelease drain, which a loaded run makes likely, and its surface would leave every window (#690).
     private let windows = WindowKeeper()
 
-    private func window(_ view: NSView, shown: Bool = true) -> TestWindow {
-        let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+    private func window(_ view: NSView, shown: Bool = true) -> StatedWindow {
+        let window = StatedWindow(size: NSSize(width: 300, height: 200))
         window.shown = shown
         window.contentView = view
         windows.held.append(window)
@@ -106,7 +105,7 @@ func otherMouseEvent(_ type: CGEventType, button: UInt32) throws -> NSEvent {
     }
 
     /// A started model's surface in a window, first responder, showing context 2.
-    private func focusedSurface() async throws -> (SurfaceSource, BrowserTabModel, BrowserSurfaceView, TestWindow) {
+    private func focusedSurface() async throws -> (SurfaceSource, BrowserTabModel, BrowserSurfaceView, StatedWindow) {
         let (source, model) = model(context: 2)
         model.start()
         let view = BrowserSurfaceView(model: model)
@@ -533,7 +532,7 @@ func otherMouseEvent(_ type: CGEventType, button: UInt32) throws -> NSEvent {
     private func phaseCodeMods(_ keys: [[String: String]]) -> [[String?]] { keys.map { [$0["phase"], $0["code"], $0["mods"]] } }
 
     /// `focusedSurface` in a key window, the page focused (where AppKit delivers `flagsChanged`).
-    private func keyFocusedSurface() async throws -> (SurfaceSource, BrowserTabModel, BrowserSurfaceView, TestWindow) {
+    private func keyFocusedSurface() async throws -> (SurfaceSource, BrowserTabModel, BrowserSurfaceView, StatedWindow) {
         let (source, model, view, window) = try await focusedSurface()
         window.key = true
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)

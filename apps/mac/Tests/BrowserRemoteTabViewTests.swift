@@ -25,14 +25,13 @@ import Testing
         let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
         let hosting = NSHostingView(rootView: BrowserRemoteTabView(tabID: tab, session: session, scene: scene, host: host).environment(model))
         hosting.frame = frame
-        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(size: frame.size)
         defer { window.close() }
         let away = NSView(frame: frame)
         defer { window.contentView = away }
 
         window.contentView = hosting
-        window.orderFront(nil)
+        window.show()
         #expect(try await eventually { host.browserMedia.existing(key) != nil }, "the lease is taken once the view has a size")
         let first = host.browserMedia.existing(key)
         let decoder = host.browserMediaDecoders.decoder(for: key)
@@ -68,14 +67,13 @@ import Testing
         let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
         let hosting = NSHostingView(rootView: BrowserRemoteTabView(tabID: tab, session: session, scene: scene, host: host).environment(model))
         hosting.frame = frame
-        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(size: frame.size)
         defer { window.close() }
         let away = NSView(frame: frame)
         defer { window.contentView = away }
 
         window.contentView = hosting
-        window.orderFront(nil)
+        window.show()
         #expect(try await eventually { host.browserMedia.existing(page) != nil && host.browserMedia.existing(inspector) != nil })
         #expect(host.browserMediaDecoders.decoder(for: inspector) != nil)
         #expect(host.browserMediaDecoders.decoder(for: inspector) !== host.browserMediaDecoders.decoder(for: page))

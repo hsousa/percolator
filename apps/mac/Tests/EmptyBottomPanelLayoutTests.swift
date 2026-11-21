@@ -38,10 +38,9 @@ import Testing
                 .environment(app)
         )
         hosting.frame = Self.panel
-        let window = NSWindow(contentRect: Self.panel, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(size: Self.panel.size)
         window.contentView = hosting
-        window.orderFront(nil)
+        window.show()
         #expect(await F.eventually { (frames.strips[.bottom]?.bar.height ?? 0) > 0 })
         let bar = frames.strips[.bottom]?.bar
         window.orderOut(nil)

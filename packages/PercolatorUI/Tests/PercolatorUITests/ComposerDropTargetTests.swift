@@ -320,10 +320,9 @@ final class RecordingDestination: NSView {
     @Test(.enabled(if: ComposerDropTargetTests.hasLookup, "AppKit has no _hitTest:dragTypes:"))
     func fileDragsOverTheTextGoToTheComposerAndTextDragsToTheField() async throws {
         let host = NSHostingView(rootView: Stand().frame(width: 400, height: 100))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(width: 400, height: 100)
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.showKey()
         defer { window.close() }
         _ = await waitUntil { window.firstResponder is ComposerNSTextView }
         let editor = try #require(window.firstResponder as? ComposerNSTextView)

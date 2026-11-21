@@ -7,7 +7,7 @@ import Testing
 
 /// A field in a window, with its own undo manager (explicit groups) and a private pasteboard.
 @MainActor final class ComposerFieldStand: NSObject, NSTextViewDelegate {
-    let window: NSWindow
+    let window: TestWindow
     let field: ComposerNSTextView
     let undo = UndoManager()
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("composer-field-test-\(UUID().uuidString)"))
@@ -15,8 +15,7 @@ import Testing
     init(_ model: String = "", styles: [Int: ComposerChipStyle] = [:]) {
         let (scroll, field) = ComposerNSTextView.makeScrollable()
         self.field = field
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        window = TestWindow(width: 320, height: 120)
         undo.groupsByEvent = false
         super.init()
         scroll.frame = NSRect(x: 0, y: 0, width: 320, height: 120)
@@ -25,7 +24,7 @@ import Testing
         field.pasteboard = pasteboard
         field.chipStyles = styles
         field.loadModelText(model)
-        window.makeKeyAndOrderFront(nil)
+        window.showKey()
         window.makeFirstResponder(field)
     }
 
@@ -521,10 +520,9 @@ import Testing
 
     static func host(_ model: Model, link: ComposerTypeAheadLink? = nil) throws -> Hosted {
         let host = NSHostingView(rootView: Stand(model: model, link: link))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(width: 300, height: 120)
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.showKey()
         host.layoutSubtreeIfNeeded()
         let field = try #require(find(in: host))
         return Hosted(window: window, field: field)

@@ -18,6 +18,9 @@ struct LaunchOptions: Equatable, Sendable {
     var registersDaemon: Bool { !skipDaemonRegistration && !isUnitTesting }
     /// Whether the app connects its store to the daemon at launch.
     var connectsToDaemon: Bool { !isUnitTesting }
+    /// Whether the main window opens at launch and windows are restored: never in a hosted unit-test run (#883), which
+    /// would show a window on every run (the host shares the Debug app's saved windows).
+    var opensWindows: Bool { !isUnitTesting }
     /// `PERCOLATOR_HOME` is set: the socket may belong to a daemon other than this build's LaunchAgent.
     var overridesHome = false
     /// Whether each connect asks the LaunchAgent's rendezvous for a person ticket (ADR 0005): only when the socket is that

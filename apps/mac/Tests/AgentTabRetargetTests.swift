@@ -50,10 +50,9 @@ import Testing
             rootView: DetailView(scene: scene, host: app.local).environment(app).environment(\.bodyProbe, probe)
         )
         hosting.frame = frame
-        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(size: frame.size)
         window.contentView = hosting
-        window.orderFront(nil)
+        window.show()
         let hosted = Hosted(app: app, scene: scene, probe: probe, window: window)
         #expect(await F.eventually { table(in: window) != nil && field(in: window) != nil })
         return hosted

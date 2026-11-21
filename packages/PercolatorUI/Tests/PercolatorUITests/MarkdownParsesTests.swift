@@ -104,12 +104,9 @@ import Testing
     }
 
     static func window(_ host: NSViewController) -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.alphaValue = 0
-        window.ignoresMouseEvents = true
+        let window = TestWindow(width: 500, height: 400)
         window.contentViewController = host
-        window.orderFrontRegardless()
+        window.show()
         return window
     }
 
@@ -146,12 +143,9 @@ import Testing
         let view = MarkdownBlock(text: text, isStreaming: false).environment(\.markdownParses, parses)
         let host = NSHostingController(rootView: view)
         // In a window: the view asks for its parse when it appears.
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.alphaValue = 0
-        window.ignoresMouseEvents = true
+        let window = TestWindow(width: 500, height: 400)
         window.contentViewController = host
-        window.orderFrontRegardless()
+        window.show()
         defer { window.close() }
         func height() -> Double { Double(host.sizeThatFits(in: CGSize(width: 500, height: 0)).height) }
         #expect(await HostFixtures.eventually { parses.inFlight == 1 })

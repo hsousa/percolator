@@ -1,0 +1,1 @@
+INTERNAL: Unit-test runs no longer open windows on the desktop or play beeps. (#883)

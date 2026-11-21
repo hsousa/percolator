@@ -299,7 +299,7 @@ struct BrowserHostToolbar: View {
 
     private func submitAddress() {
         guard let url = BrowserURL.normalize(address) else {
-            NSSound.beep()
+            SystemBeep.play()
             return
         }
         address = url.absoluteString

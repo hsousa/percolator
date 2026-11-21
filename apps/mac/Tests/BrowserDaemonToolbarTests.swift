@@ -187,14 +187,13 @@ import Testing
         let frame = NSRect(x: 0, y: 0, width: 600, height: 400)
         let hosting = NSHostingView(rootView: BrowserEmptyStateLeased(session: session.id, host: host) { _ in })
         hosting.frame = frame
-        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(size: frame.size)
         defer { window.close() }
         let away = NSView(frame: frame)
         defer { window.contentView = away }
 
         window.contentView = hosting
-        window.orderFront(nil)
+        window.show()
         #expect(try await eventually { host.portsSessions.existing(session.id) != nil }, "the lease is taken on appear")
 
         window.contentView = away
@@ -210,10 +209,9 @@ import Testing
         let hosting = NSHostingView(
             rootView: BrowserDaemonEmptyState(tabID: Self.tabID, session: blank, scene: SceneModel(), host: host))
         hosting.frame = frame
-        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(size: frame.size)
         window.contentView = hosting
-        window.orderFront(nil)
+        window.show()
         #expect(try await eventually { host.portsSessions.existing(blank.id) != nil })
         window.contentView = NSView(frame: frame)
         #expect(try await eventually { host.portsSessions.existing(blank.id) == nil })

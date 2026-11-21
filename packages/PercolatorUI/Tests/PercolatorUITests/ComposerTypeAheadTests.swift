@@ -129,8 +129,7 @@ import Testing
     @Test func aSheetKeepsItsKeys() {
         let stand = TypeAheadStand()
         defer { stand.close() }
-        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
-        sheet.isReleasedWhenClosed = false
+        let sheet = TestWindow(width: 200, height: 100)
         stand.window.beginSheet(sheet, completionHandler: nil)
         defer { stand.window.endSheet(sheet) }
         #expect(stand.window.attachedSheet === sheet)
@@ -206,8 +205,7 @@ import Testing
         #expect(stand.window.firstResponder !== stand.field, "inactive")
 
         monitor.isActive = true
-        let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-        other.isReleasedWhenClosed = false
+        let other = TestWindow(width: 200, height: 200)
         defer { other.close() }
         let foreign = try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: other.windowNumber, context: nil,
@@ -221,7 +219,7 @@ import Testing
 /// A window holding a transcript (a `TranscriptTableView` in its scroll view, a cell with read-only selectable text, linked
 /// to the field) above a composer field, like the agent surface.
 @MainActor final class TypeAheadStand {
-    let window: NSWindow
+    let window: TestWindow
     let container: NSView
     let field: ComposerNSTextView
     let cell: NSView
@@ -234,8 +232,7 @@ import Testing
     private var monitors: [ComposerTypeAheadMonitor] = []
 
     init(draft: String = "") {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        window = TestWindow(width: 400, height: 400)
         container = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
         let (scroll, field) = ComposerNSTextView.makeScrollable()
         self.field = field
@@ -251,7 +248,7 @@ import Testing
         cell.addSubview(transcriptCellView)
         container.addSubview(transcript.scroll)
         window.contentView = container
-        window.makeKeyAndOrderFront(nil)
+        window.showKey()
         window.makeFirstResponder(nil)
     }
 

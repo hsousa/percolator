@@ -43,10 +43,9 @@ import Testing
 
     private func host(_ model: Model) -> Hosted {
         let host = NSHostingView(rootView: Stand(model: model))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(width: 800, height: 800)
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        window.showKey()
         host.layoutSubtreeIfNeeded()
         return Hosted(window: window)
     }

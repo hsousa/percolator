@@ -25,10 +25,9 @@ import Testing
     }
 
     @Test func aHostedListLosesItsNativeSelectionHighlight() async throws {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = TestWindow(size: NSSize(width: 600, height: 400))
         window.contentView = NSHostingView(rootView: Harness())
-        window.orderFront(nil)
+        window.show()
         defer { window.close() }
         var found: [NSTableView] = []
         _ = await waitFor {

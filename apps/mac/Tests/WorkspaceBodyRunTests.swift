@@ -91,10 +91,9 @@ import Testing
             rootView: DetailView(scene: scene, host: app.local).environment(app).environment(\.bodyProbe, probe)
         )
         hosting.frame = frame
-        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(size: frame.size)
         window.contentView = hosting
-        window.orderFront(nil)
+        window.show()
         #expect(await F.eventually { probe.count(.workspace) > 0 && probe.count(.tabStrip(.main)) > 0 && probe.count(.agentSurface) > 0 })
         await settle(probe)
         return Hosted(app: app, link: link, probe: probe, window: window, session: session)

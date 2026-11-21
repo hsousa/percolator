@@ -57,6 +57,16 @@ import SwiftUI
         #expect(!screen(renderer).contains("world"))
     }
 
+    /// A program's BEL rings the app beep (`SystemBeep`, silent under tests: #883); the interval rule is `TerminalBell`'s.
+    @Test func aBellRingsTheAppBeep() async {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        var rings = 0
+        renderer.ring = { rings += 1 }
+        renderer.feed(Data("a\u{7}".utf8))
+        await renderer.drained()
+        #expect(await waitFor { rings > 0 })
+    }
+
     /// The session's loop waits on the renderer's room (#642): a small backlog never holds it.
     @Test func aSmallBacklogLeavesRoom() async {
         let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))

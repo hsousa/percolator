@@ -28,9 +28,8 @@ import Testing
         window.contentView.flatMap { TranscriptRenderTests.Probe.find(ComposerNSTextView.self, in: $0) }
     }
 
-    private func window(_ hosting: NSHostingView<AgentSurfaceView>) -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+    private func window(_ hosting: NSHostingView<AgentSurfaceView>) -> TestWindow {
+        let window = TestWindow(width: 600, height: 400)
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
         return window
@@ -112,7 +111,7 @@ import Testing
         }
         let hosting = NSHostingView(rootView: view(sessionOne, one))
         let window = window(hosting)
-        window.makeKeyAndOrderFront(nil)
+        window.showKey()
         #expect(await waitUntil { composer(in: window) != nil })
         let field = try #require(composer(in: window))
         window.makeFirstResponder(nil)
@@ -162,7 +161,7 @@ import Testing
         let (sessionOne, sessionOther) = (await session("a"), await session("b"))
         let hosting = NSHostingView(rootView: AgentSurfaceView(session: sessionOne, activity: AgentActivity(), wantsFocus: false, state: one))
         let window = window(hosting)
-        window.makeKeyAndOrderFront(nil)
+        window.showKey()
         #expect(await waitUntil { composer(in: window) != nil })
         let field = try #require(composer(in: window))
         // The window's own initial first responder is not the restore under test.

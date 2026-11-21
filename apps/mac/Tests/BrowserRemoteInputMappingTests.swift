@@ -442,7 +442,8 @@ private func key(_ input: BrowserRemoteInput?) -> BrowserRemoteInput.Key? {
                 return recorder.selection
             }),
             pasteboard: pasteboard)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 1000), styleMask: [.titled], backing: .buffered, defer: false)
+        // A `TestWindow`: the keys these tests send that the surface passes on end there, not in a menu's `NSBeep` (#883).
+        let window = TestWindow(size: NSSize(width: 1000, height: 1000))
         window.contentView = surface
         surface.frame = NSRect(x: 0, y: 0, width: 1000, height: 1000)
         return (surface, window)

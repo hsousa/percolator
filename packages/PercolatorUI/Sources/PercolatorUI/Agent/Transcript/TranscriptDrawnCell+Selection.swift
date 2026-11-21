@@ -90,7 +90,7 @@ extension TranscriptDrawnCell: NSUserInterfaceValidations {
     }
 
     @objc func copy(_ sender: Any?) {
-        guard let text = selectedText else { return NSSound.beep() }
+        guard let text = selectedText else { return SystemBeep.play() }
         pasteboard.setString(text)
     }
 

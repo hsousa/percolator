@@ -64,9 +64,9 @@ private let perfEnabled = ProcessInfo.processInfo.environment["PERCOLATOR_PERF"]
             layer.frame = host.bounds
             layer.contentsGravity = .resizeAspect
             host.layer?.addSublayer(layer)
-            let made = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            let made = TestWindow(size: host.frame.size)
             made.contentView = host
-            made.orderFrontRegardless()
+            made.showOnScreen()
             window = made
         }
         let renderer = RingRenderer(ringName: ring.name, layer: layer)

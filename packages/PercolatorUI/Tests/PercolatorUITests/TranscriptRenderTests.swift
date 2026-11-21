@@ -355,14 +355,11 @@ import Testing
         init(_ model: Model) async {
             self.model = model
             host = NSHostingView(rootView: Harness(model: model))
-            window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 764, height: 502), styleMask: [.titled], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
+            let window = TestWindow(width: 764, height: 502)
             window.contentView = host
-            // Ordered front so it lays out and draws like a visible window, but transparent and click-through so a
-            // package test run never shows (or catches the mouse of) a window on the person's screen.
-            window.alphaValue = 0
-            window.ignoresMouseEvents = true
-            window.orderFrontRegardless()
+            // Ordered in (off-screen) so it lays out and draws like a visible window.
+            window.show()
+            self.window = window
             await settle()
         }
 

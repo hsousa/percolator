@@ -22,7 +22,20 @@ import PercolatorProtocol
     public static func itemID(_ project: ProjectID, on host: HostRef) -> String { "project:\(host.rawValue):\(project)" }
 
     public func items(in context: PaletteContext) -> [PaletteItem] {
-        context.targetHosts.flatMap { host in source.projects(on: host).map { item($0, host: host) } }
+        [addProjectItem(in: context)] + context.targetHosts.flatMap { host in source.projects(on: host).map { item($0, host: host) } }
+    }
+
+    /// One row, never per project: the scoped host (the window's for All hosts) browses its folders (#916).
+    private func addProjectItem(in context: PaletteContext) -> PaletteItem {
+        let host: HostRef
+        if case .host(let ref) = context.hostScope { host = ref } else { host = context.windowHost }
+        let actions = actions
+        return PaletteItem(
+            id: "projects:add", title: paletteText("Add Project…"), symbol: "folder.badge.plus", section: Self.section.id,
+            keywords: ["new", "folder", "repository", "open"],
+            actions: [PaletteAction(id: "add-project", title: paletteText("Add Project…"), symbol: "folder.badge.plus", effect: .pushPage {
+                actions.addProject(on: host)
+            })])
     }
 
     private func item(_ project: Project, host: HostRef) -> PaletteItem {

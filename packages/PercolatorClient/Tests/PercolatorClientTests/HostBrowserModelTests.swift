@@ -76,6 +76,68 @@ import PercolatorProtocol
         #expect(!model.canGoBack)
     }
 
+    private func selectingModel(_ host: FakeHost = FakeHost()) -> HostBrowserModel {
+        HostBrowserModel(selectsEntry: true) { path in try await host.browse(path) }
+    }
+
+    @Test func aSelectingBrowserFocusesTheFirstEntryOfEveryFolderItLoads() async {
+        let model = selectingModel()
+        await model.start()
+        #expect(model.selection == "arbor")
+        await model.open("/h/Code/dotfiles")
+        #expect(model.selection == "zsh")
+    }
+
+    @Test func aSelectingBrowserLeavesAnEmptyFolderWithoutSelection() async {
+        let model = selectingModel()
+        await model.open("/h/Code/arbor")
+        #expect(model.selection == nil)
+        #expect(model.target == .existing(Self.projectID, name: "arbor"))
+    }
+
+    @Test func goingUpOrBackFocusesTheFolderJustLeft() async {
+        let model = selectingModel()
+        await model.start()
+        model.selection = "dotfiles"
+        await model.open(entry: HostEntry(name: "dotfiles", isRepo: true), in: "/h/Code")
+        #expect(model.selection == "zsh")
+        await model.open("/h/Code")  // up
+        #expect(model.selection == "dotfiles")
+        await model.goBack()
+        #expect(model.directory?.path == "/h/Code/dotfiles")
+        await model.goBack()
+        #expect(model.selection == "dotfiles", "back lands on the folder that was open")
+    }
+
+    @Test func aPlainBrowserStillLoadsWithNoSelection() async {
+        let model = model()
+        await model.start()
+        #expect(model.selection == nil)
+    }
+
+    @Test func arrowSelectionStartsAtTheEdgeAndClamps() async {
+        let model = model()
+        await model.start()  // entries: arbor, dotfiles, locked
+        model.moveSelection(by: 1)
+        #expect(model.selection == "arbor")
+        model.moveSelection(by: 1)
+        model.moveSelection(by: 1)
+        model.moveSelection(by: 1)
+        #expect(model.selection == "locked")
+        model.moveSelection(by: -1)
+        #expect(model.selection == "dotfiles")
+        model.selection = nil
+        model.moveSelection(by: -1)
+        #expect(model.selection == "locked")
+    }
+
+    @Test func arrowSelectionInAnEmptyFolderDoesNothing() async {
+        let model = model()
+        await model.open("/h/Code/arbor")
+        model.moveSelection(by: 1)
+        #expect(model.selection == nil)
+    }
+
     @Test func selectionPicksTheTargetAndExistingProjectsAreNotAddable() async {
         let model = model()
         await model.start()

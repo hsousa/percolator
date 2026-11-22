@@ -25,6 +25,8 @@ private struct PaletteSearchJob: Sendable {
 /// The keys the palette handles; the renderer sends ⌫ only when the field is empty (`backspaceOnEmpty`).
 public enum PaletteKey: Sendable {
     case up, down, enter, commandEnter, tab, shiftTab, optionTab, backspaceOnEmpty, escape, commandK
+    /// Add Project's browser (#916): ⌘↑ enclosing folder, ⌘↓ open the selected one, ⌘[ / ⌘] history. Nothing elsewhere.
+    case commandUp, commandDown, historyBack, historyForward
 }
 
 /// The ⌘K list of the selected row's actions (New Session: its options, #866), filtered by the field.
@@ -188,6 +190,12 @@ public struct PaletteFooter: Sendable {
         return draft
     }
 
+    /// The shown Add Project page's draft (#916).
+    public var addProject: AddProjectDraft? {
+        guard case .addProject(let draft)? = page?.content else { return nil }
+        return draft
+    }
+
     // MARK: Keys
 
     /// Handles `key`; false = it did nothing (the renderer may let the field have it).
@@ -195,6 +203,10 @@ public struct PaletteFooter: Sendable {
         if actionList != nil { return handleInActionList(key) }
         switch key {
         case .up, .down:
+            if let draft = addProject {
+                draft.moveSelection(by: key == .up ? -1 : 1)
+                return true
+            }
             let ids = rows.map(\.id)
             guard !ids.isEmpty else { return false }
             let current = selectedID.flatMap { ids.firstIndex(of: $0) } ?? 0
@@ -203,6 +215,10 @@ public struct PaletteFooter: Sendable {
         case .enter:
             if let form { return submit(form) }
             if newSession != nil { return false }
+            if let draft = addProject {
+                Task { await draft.commit() }
+                return true
+            }
             guard let row = selectedRow, let action = row.item.actions.first else { return false }
             perform(action, of: row.item)
             return true
@@ -221,7 +237,9 @@ public struct PaletteFooter: Sendable {
         case .optionTab:
             return cycleHostScope()
         case .backspaceOnEmpty:
-            return back()
+            return addProject == nil && back()
+        case .commandUp, .commandDown, .historyBack, .historyForward:
+            return handleBrowserKey(key)
         case .escape:
             if !back() { close() }
             return true
@@ -237,6 +255,20 @@ public struct PaletteFooter: Sendable {
         }
     }
 
+    /// Add Project's folder keys; false on any other page.
+    private func handleBrowserKey(_ key: PaletteKey) -> Bool {
+        guard let draft = addProject else { return false }
+        Task {
+            switch key {
+            case .commandUp: await draft.openEnclosing()
+            case .commandDown: await draft.openSelected()
+            case .historyBack: await draft.goBack()
+            default: await draft.goForward()
+            }
+        }
+        return true
+    }
+
     private func handleInActionList(_ key: PaletteKey) -> Bool {
         guard var list = actionList else { return false }
         switch key {
@@ -250,7 +282,7 @@ public struct PaletteFooter: Sendable {
             actionList = list.steppedBack
         case .commandK:
             actionList = nil
-        case .commandEnter, .tab, .shiftTab, .optionTab:
+        case .commandEnter, .tab, .shiftTab, .optionTab, .commandUp, .commandDown, .historyBack, .historyForward:
             break
         }
         return true

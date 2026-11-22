@@ -329,7 +329,12 @@ enum PaletteKeys {
         case (48, [.option]): return .optionTab
         case (51, []): return fieldEmpty && !showsForm ? .backspaceOnEmpty : nil
         case (53, []): return .escape
+        // Add Project's folders (#916); the model ignores them on any other page.
+        case (126, [.command]): return .commandUp
+        case (125, [.command]): return .commandDown
         default:
+            if flags == [.command], characters == "[" { return .historyBack }
+            if flags == [.command], characters == "]" { return .historyForward }
             return flags == [.command] && characters?.lowercased() == "k" ? .commandK : nil
         }
     }

@@ -4,6 +4,7 @@ import Observation
 import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
+import SwiftUI
 
 /// One window's state: its selection, tab selections and collapsed groups (restored on relaunch), plus transient UI state.
 @MainActor @Observable
@@ -151,6 +152,38 @@ final class SceneModel {
     func takeRenameRequest() -> SessionID? {
         defer { renameRequest = nil }
         return renameRequest
+    }
+
+    /// "Add Project…" was picked (the sidebar's `+`, a group header's menu): the window opens its palette on the Add
+    /// Project step (`RootView`), then clears it (#916). `group`: the group the added project joins.
+    private(set) var addProjectRequest: AddProjectRequest?
+
+    func requestAddProject(group: GroupID? = nil) { addProjectRequest = AddProjectRequest(group: group) }
+
+    func takeAddProjectRequest() -> AddProjectRequest? {
+        defer { addProjectRequest = nil }
+        return addProjectRequest
+    }
+
+    /// A project the Add Project step added (or showed): selected, and joined to `group` (opened, at its end) when the
+    /// step came from a group's menu. The mirror may not list the new project yet, so the op is built directly (the
+    /// daemon clamps the index). A group removed meanwhile just shows the project.
+    func projectAdded(_ project: Project, into group: GroupID?, store: DaemonStore) {
+        show(project: project, layout: store.sidebar, projects: store.projects)
+        guard let group else { return }
+        let members = store.sidebar.entries.lazy.compactMap { entry -> SidebarGroup? in
+            if case .group(let found) = entry, found.id == group { found } else { nil }
+        }.first?.projectIDs
+        guard let members, !members.contains(project.id) else { return }
+        // Open now: `show(project:)` ran before the move lands, so it can't expand a group the project isn't in yet.
+        withAnimation(Motion.toggle(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
+            state.setGroup(group, collapsed: false)
+        }
+        Task {
+            do { _ = try await store.applySidebar([.moveProject(project.id, group: group, index: members.count)]) } catch {
+                errorMessage = ErrorMessage.text(for: error)
+            }
+        }
     }
 
     /// This window's draft on `host` for the request, made on `source` when there is none (or its store was replaced):
@@ -593,6 +626,7 @@ final class SceneModel {
         personApprovalID = nil
         newSessionRequest = nil
         renameRequest = nil
+        addProjectRequest = nil
         forkingSession = nil
         tintProject = nil
         handoffConfirmation = nil
@@ -907,6 +941,11 @@ final class SceneModel {
     func requestAddressFocus(_ tab: BrowserTabID) { browserAddressFocusRequests[tab, default: 0] += 1 }
 
     func requestMediaRestart(_ tab: BrowserTabID) { browserMediaRestartRequests[tab, default: 0] += 1 }
+}
+
+/// One way into Add Project (#916): the group the added project joins (nil: none).
+struct AddProjectRequest: Equatable {
+    var group: GroupID?
 }
 
 /// One way into New Session (#866): the project it names (nil: the draft's or the window's) and a prompt to seed.

@@ -181,9 +181,6 @@ private struct SidebarPresentationTargets: Equatable {
 struct SidebarView: View {
     @Bindable var scene: SceneModel
     let host: HostScope
-    @State private var showsAddProject = false
-    /// The group Add Project was asked from (its header menu): the added project is moved into it.
-    @State private var addProjectGroup: GroupID?
     @State private var renamingProject: Project?
     @State private var groupName: GroupNameRequest?
     @State private var sidebarHeight: CGFloat = 0
@@ -345,10 +342,7 @@ struct SidebarView: View {
         .toolbar {
             ToolbarItem {
                 Menu {
-                    Button("Project…") {
-                        addProjectGroup = nil
-                        showsAddProject = true
-                    }
+                    Button("Project…") { scene.requestAddProject() }
                     .accessibilityIdentifier("sidebar-add-project")
                     Button("Group") { groupName = GroupNameRequest(mode: .create(project: nil)) }
                         .accessibilityIdentifier("sidebar-add-group")
@@ -362,12 +356,6 @@ struct SidebarView: View {
                 SidebarSortMenu(scene: scene, host: host)
             }
         }
-        .sheet(isPresented: $showsAddProject) {
-            AddProjectSheet(host: host) { project in
-                if let group = addProjectGroup { moveAdded(project.id, into: group) }
-                scene.show(project: project, layout: host.store.sidebar, projects: host.store.projects)
-            }
-        }
         .sheet(item: $renamingProject) { project in
             RenameProjectSheet(project: project, host: host)
         }
@@ -375,7 +363,6 @@ struct SidebarView: View {
             GroupNameSheet(request: request, host: host)
         }
         // The archive confirmations are the window's (`SceneModel.confirmingArchive`), presented by `RootView`.
-        .reportsPresentation("sidebar-add-project", isPresented: showsAddProject)
         // A project or group removed here or by another client closes the sheet naming it.
         .onChange(of: SidebarPresentationTargets(store: store)) { _, targets in dropStalePresentations(targets) }
         .onChange(of: host.ref) { endDrag() }
@@ -480,10 +467,7 @@ struct SidebarView: View {
     /// The group header's "＋" menu and context menu (same items).
     @ViewBuilder
     private func groupMenu(_ header: SidebarModel.GroupHeader) -> some View {
-        Button("Add Project…") {
-            addProjectGroup = header.id
-            showsAddProject = true
-        }
+        Button("Add Project…") { scene.requestAddProject(group: header.id) }
         .accessibilityIdentifier("group-menu-add-project")
         Button("New Group…") { groupName = GroupNameRequest(mode: .create(project: nil)) }
             .accessibilityIdentifier("group-menu-new-group")
@@ -562,19 +546,6 @@ struct SidebarView: View {
                 scene.errorMessage = ErrorMessage.text(for: error)
             }
         }
-    }
-
-    /// A project Add Project added (or Show It on an existing one) from a group's menu joins that group, at its end, and the group opens. The mirror may not list the new
-    /// project yet, so the op is built directly (the daemon clamps the index).
-    private func moveAdded(_ project: ProjectID, into group: GroupID) {
-        addProjectGroup = nil
-        // Open now: `scene.show(project:)` runs before the move lands, so it can't expand a group the project isn't in yet.
-        setGroup(group, collapsed: false)
-        let members = host.store.sidebar.entries.lazy.compactMap { entry -> SidebarGroup? in
-            if case .group(let found) = entry, found.id == group { found } else { nil }
-        }.first?.projectIDs ?? []
-        guard !members.contains(project) else { return }
-        apply([.moveProject(project, group: group, index: members.count)])
     }
 
     // MARK: Pieces

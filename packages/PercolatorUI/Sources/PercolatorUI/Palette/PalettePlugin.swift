@@ -159,6 +159,8 @@ public enum PaletteContent: Sendable {
     case form(PaletteForm)
     /// New Session (#866): the composer, its header steps and status bar, drawn by each platform from the draft.
     case newSession(NewSessionDraft)
+    /// Add Project (#916): the host's folder browser, drawn by each platform from the draft.
+    case addProject(AddProjectDraft)
 }
 
 /// What a form's values say right now: the inline problem under each field (by field id) and whether they can be submitted.

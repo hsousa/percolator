@@ -243,17 +243,17 @@ final class InvitationUITests: PercolatorUITestCase {
         launchShowingThisMac()
         element("sidebar-add-menu").click()
         element("sidebar-add-project").click()
-        XCTAssertTrue(element("add-project-list").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("palette-add-project-list").waitForExistence(timeout: 10))
         try await openLink(try XCTUnwrap(URL(string: invitation.link)))
 
         let waited = await stays(for: 3) {
-            element("add-project-list").exists && !element("add-host-link").exists
+            element("palette-add-project-list").exists && !element("add-host-link").exists
         }
         XCTAssertTrue(waited, "the link replaced Add Project instead of waiting")
         assertOneWindow()
 
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(element("add-project-list").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(element("palette-add-project-list").waitForNonExistence(timeout: 10))
         let field = element("add-host-link")
         XCTAssertTrue(field.waitForExistence(timeout: 15), "the link didn't show Add Host once Add Project closed")
         let prefilled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", invitation.link), object: field)

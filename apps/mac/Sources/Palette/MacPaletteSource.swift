@@ -75,6 +75,12 @@ import SwiftUI
             NewSessionRequest(project: project, prompt: ""), app: app, scene: scene, window: nil, openSettings: openSettingsWindow)
     }
 
+    /// Pushed in this palette (#916), never a second palette.
+    func addProject(on host: HostRef) -> PalettePage? {
+        guard let (scene, _) = workspace(on: host), let scope = app.scope(for: host) else { return nil }
+        return PaletteLauncher.addProjectPage(group: nil, host: scope, scene: scene, window: nil)
+    }
+
     func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage? {
         guard workspace(on: host) != nil, let store = app.scope(for: host)?.store, let target = store.session(session) else { return nil }
         return Self.renamePage(for: target, store: store)

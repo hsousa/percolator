@@ -46,8 +46,8 @@ struct PaletteView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("palette-breadcrumb")
-            // New Session's composer is its field.
-            if model.form == nil, model.newSession == nil {
+            // New Session's composer is its field; Add Project's browser has none.
+            if model.form == nil, model.newSession == nil, model.addProject == nil {
                 TextField(placeholder, text: $model.query)
                     .textFieldStyle(.plain)
                     .font(.title3)
@@ -71,6 +71,11 @@ struct PaletteView: View {
         .padding(.vertical, Spacing.l)
     }
 
+    /// The privacy pane can only be opened on the Mac showing the palette.
+    @MainActor private static let openPrivacySettings: @MainActor @Sendable () -> Void = {
+        NSWorkspace.shared.open(FullDiskAccessNotice.settingsURL)
+    }
+
     private var placeholder: String {
         if let scope = model.scope, model.page == nil { return String(localized: "Search \(scope.title)") }
         return String(localized: "Search for anything")
@@ -83,6 +88,8 @@ struct PaletteView: View {
             PaletteFormView(model: model, form: form)
         } else if let draft = model.newSession {
             NewSessionView(model: model, draft: draft)
+        } else if let draft = model.addProject {
+            AddProjectView(draft: draft, openPrivacySettings: draft.isLocal ? Self.openPrivacySettings : nil)
         } else if model.rows.isEmpty {
             Text(model.query.isEmpty ? String(localized: "Type to search") : String(localized: "No results"))
                 .foregroundStyle(.secondary)
@@ -139,6 +146,10 @@ struct PaletteView: View {
                 hint(String(localized: "Create"), "↵").accessibilityIdentifier("palette-footer-primary").opacity(draft.isCreating ? 0.5 : 1)
                 hint(String(localized: "New line"), "⇧↵")
                 hint(String(localized: "Options"), "⌘K").accessibilityIdentifier("palette-footer-actions")
+            } else if model.addProject != nil {
+                hint(String(localized: "Add"), "↵").accessibilityIdentifier("palette-footer-primary")
+                hint(String(localized: "Open folder"), "⌘↓")
+                hint(String(localized: "Enclosing folder"), "⌘↑")
             } else if model.form == nil {
                 if let primary = model.footer.primary {
                     hint(primary.title, "↵").accessibilityIdentifier("palette-footer-primary")

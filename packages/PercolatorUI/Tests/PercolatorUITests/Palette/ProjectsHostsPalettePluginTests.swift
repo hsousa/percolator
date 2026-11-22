@@ -16,14 +16,32 @@ import Testing
 
     var plugin: ProjectsPalettePlugin { ProjectsPalettePlugin(source: source, actions: actions) }
 
+    /// The rows that are projects (not the Add Project command).
+    func projectItems(in context: PaletteContext) -> [PaletteItem] { plugin.items(in: context).filter { $0.id.hasPrefix("project:") } }
+
     func item(_ title: String, in context: PaletteContext = F.context()) throws -> PaletteItem {
         try #require(plugin.items(in: context).first { $0.title == title })
     }
 
     @Test func listsTheScopedHostsProjects() {
-        #expect(plugin.items(in: F.context()).map(\.title) == ["App", "Notes"])
-        #expect(plugin.items(in: F.context(scope: .host(F.studio))).map(\.title) == ["Server"])
-        #expect(plugin.items(in: F.context(scope: .all)).count == 3)
+        #expect(projectItems(in: F.context()).map(\.title) == ["App", "Notes"])
+        #expect(projectItems(in: F.context(scope: .host(F.studio))).map(\.title) == ["Server"])
+        #expect(projectItems(in: F.context(scope: .all)).count == 3)
+    }
+
+    /// #916: one Add Project row for the host in scope (never per project), pushing the browser step; with All hosts it
+    /// is the window's host.
+    @Test func offersAddProjectOnTheWindowsHost() throws {
+        let add = try item("Add Project…")
+        #expect(add.id == "projects:add" && add.section == "projects")
+        #expect(add.actions.map(\.id) == ["add-project"])
+        add.run("add-project")
+        #expect(actions.log == ["add-project local"])
+        #expect(plugin.items(in: F.context(scope: .host(F.studio))).filter { $0.title == "Add Project…" }.count == 1)
+        #expect(plugin.items(in: F.context(scope: .all)).filter { $0.title == "Add Project…" }.count == 1)
+        actions.log = []
+        try item("Add Project…", in: F.context(scope: .host(F.studio))).run("add-project")
+        #expect(actions.log == ["add-project remote:h-1"])
     }
 
     /// #893: no Open Home; every project offers New Session, its settings (the project page, #892) and Finder.

@@ -61,6 +61,31 @@ import SwiftUI
         open(page, app: app, scene: scene, window: window)
     }
 
+    /// Opens `window`'s palette on Add Project (#916) for the shown host; nothing opens without a connected host.
+    static func openAddProject(group: GroupID?, app: AppModel, scene: SceneModel, window: NSWindow?) {
+        guard let window = paletteParent(window), let page = addProjectPage(group: group, host: app.shownScope(for: scene.selectedHost), scene: scene, window: window)
+        else { return }
+        open(page, app: app, scene: scene, window: window)
+    }
+
+    /// Add Project's step on `host` (#916), opened on its own or pushed in a palette already up: what it adds (or shows)
+    /// is selected in `scene`, joins `group` when the step came from one, and closes the palette over `window`. Nil
+    /// while the host isn't connected (nothing to browse).
+    static func addProjectPage(group: GroupID?, host: HostScope, scene: SceneModel, window: NSWindow?) -> PalettePage? {
+        let store = host.store
+        guard case .connected = store.connection else { return nil }
+        let draft = AddProjectDraft(
+            hostName: host.connection.name, isLocal: host.ref == .local,
+            browse: { path in try await store.browseHost(path: path) },
+            add: { path in try await store.addProject(path: path) },
+            existing: { id in store.projects.first { $0.id == id } })
+        draft.onAdded = { [weak scene, weak window] project in
+            scene?.projectAdded(project, into: group, store: store)
+            if let window, let model = PalettePresenter.shared.model(over: window) { model.close() }
+        }
+        return AddProjectPage.make(draft)
+    }
+
     /// A palette over `window` that starts on `page` (one already up closes first).
     private static func open(_ page: PalettePage, app: AppModel, scene: SceneModel, window: NSWindow) {
         let host = app.shownScope(for: scene.selectedHost)

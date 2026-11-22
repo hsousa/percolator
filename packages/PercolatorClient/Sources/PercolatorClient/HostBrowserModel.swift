@@ -39,7 +39,12 @@ public final class HostBrowserModel {
     private var requestedStep = HistoryStep.none
     private var loadID = 0
 
-    public init(browse: @escaping Browse) {
+    /// `selectsEntry`: every loaded folder focuses a row, like a list that always has a current row (Add Project's
+    /// palette step, #916): the folder just left when going up, else the first entry. Off: nothing is selected.
+    private let selectsEntry: Bool
+
+    public init(selectsEntry: Bool = false, browse: @escaping Browse) {
+        self.selectsEntry = selectsEntry
         self.browse = browse
     }
 
@@ -70,6 +75,17 @@ public final class HostBrowserModel {
     public func open(entry: HostEntry, in folder: String) async {
         guard !entry.unreadable, directory?.path == folder else { return }
         await open(Self.join(folder, entry.name))
+    }
+
+    /// ↑/↓: the entry `delta` rows from the selected one, clamped to the listing (none selected: the first for ↓, the last
+    /// for ↑). An empty folder keeps no selection.
+    public func moveSelection(by delta: Int) {
+        guard let entries = directory?.entries, !entries.isEmpty else { return }
+        guard let current = selection.flatMap({ name in entries.firstIndex { $0.name == name } }) else {
+            selection = (delta < 0 ? entries.last : entries.first)?.name
+            return
+        }
+        selection = entries[min(max(current + delta, 0), entries.count - 1)].name
     }
 
     public func goBack() async {
@@ -167,6 +183,14 @@ public final class HostBrowserModel {
         folder == "/" ? "/" + name : folder + "/" + name
     }
 
+    private static func entryToSelect(in directory: HostDirectory, leaving left: String?) -> String? {
+        if let left, left != directory.path, (left as NSString).deletingLastPathComponent == directory.path {
+            let name = name(of: left)
+            if directory.entries.contains(where: { $0.name == name }) { return name }
+        }
+        return directory.entries.first?.name
+    }
+
     /// What a successful load does to the history. Applied only when the load succeeds and is still current,
     /// against the folder shown at that moment, so failed or superseded loads never touch it.
     private enum HistoryStep {
@@ -197,7 +221,7 @@ public final class HostBrowserModel {
                 if let shown { back.append(shown) }
             }
             directory = next
-            selection = nil
+            selection = selectsEntry ? Self.entryToSelect(in: next, leaving: shown) : nil
         } catch {
             guard id == loadID else { return }
             if !(error is CancellationError) { self.error = error }

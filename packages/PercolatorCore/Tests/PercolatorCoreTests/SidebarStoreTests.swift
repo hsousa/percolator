@@ -233,9 +233,6 @@ import PercolatorProtocol
         let items = try await seed(store)
         try await store.insert(session("s1", in: items[0]))
         try await store.insert(session("s2", in: items[1]))
-        let home = session("home", in: items[0])
-        try await store.insert(home)
-        try await store.updateProject(pid("a")) { $0.homeSessionID = home.id }
         _ = try await apply(store, .createGroup(gid("g"), name: "Work", index: 0, projectIDs: []))
         _ = try await apply(store, .createGroup(gid("g2"), name: "Play", index: 0, projectIDs: []))
         #expect(await code { try await apply(store, .createGroup(gid("x"), name: " \n ", index: 0, projectIDs: [])) } == .invalidRequest)
@@ -243,9 +240,8 @@ import PercolatorProtocol
         #expect(await code { try await apply(store, .createGroup(gid("g"), name: "Other", index: 0, projectIDs: [])) } == .invalidRequest)
         #expect(await code { try await apply(store, .renameGroup(gid("g2"), name: "WORK")) } == .invalidRequest)
         #expect(await code { try await apply(store, .renameGroup(gid("g2"), name: "")) } == .invalidRequest)
-        // s2 belongs to b; the home has no place in the order; an unknown session is invalid, not not-found.
+        // s2 belongs to b; an unknown session is invalid, not not-found.
         #expect(await code { try await apply(store, .moveSession(pid("a"), sid("s2"), index: 0)) } == .invalidRequest)
-        #expect(await code { try await apply(store, .moveSession(pid("a"), home.id, index: 0)) } == .invalidRequest)
         #expect(await code { try await apply(store, .moveSession(pid("a"), sid("ghost"), index: 0)) } == .invalidRequest)
     }
 

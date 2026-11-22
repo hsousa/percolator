@@ -22,19 +22,17 @@ import Testing
             status: .idle, agents: agents, terminals: [], createdAt: created, lastActivityAt: created)
     }
 
-    private func offer(_ agent: Agent, home: Bool = false, providers: [ProviderInfo] = [claude, codex, other], session: Session? = nil) -> ProviderSwitchOffer {
-        ProviderSwitchOffer.offer(for: agent, in: session ?? Self.session([agent]), isHome: home, providers: providers)
+    private func offer(_ agent: Agent, providers: [ProviderInfo] = [claude, codex, other], session: Session? = nil) -> ProviderSwitchOffer {
+        ProviderSwitchOffer.offer(for: agent, in: session ?? Self.session([agent]), providers: providers)
     }
 
     @Test func anUnstartedAgentSwitchesInPlaceToTheAvailableOthers() {
         #expect(offer(Self.agent()) == .inPlace([Self.codex]))
-        #expect(offer(Self.agent(), home: true) == .inPlace([Self.codex]))
         #expect(offer(Self.agent()).targets == [Self.codex])
     }
 
-    @Test func aStartedHomeClearsAndAStartedSessionIsLocked() {
-        #expect(offer(Self.agent(conversation: "c"), home: true) == .clearing([Self.codex]))
-        #expect(offer(Self.agent(previous: ["old"]), home: true) == .clearing([Self.codex]))
+    /// #893: any started conversation is locked (no home clears to switch).
+    @Test func aStartedSessionIsLocked() {
         #expect(offer(Self.agent(conversation: "c")) == .locked)
         #expect(offer(Self.agent(previous: ["old"])) == .locked)
         #expect(ProviderSwitchOffer.locked.targets.isEmpty)
@@ -42,7 +40,6 @@ import Testing
 
     @Test func nothingToSwitchToOrNoWayToSwitchIsNone() {
         #expect(offer(Self.agent(), providers: [Self.claude, Self.other]) == .none)
-        #expect(offer(Self.agent(conversation: "c"), home: true, providers: [Self.claude]) == .none)
         #expect(offer(Self.agent(mode: .terminal)) == .none)
         let two = Self.session([Self.agent(), Self.agent(local: "b")])
         #expect(offer(Self.agent(), session: two) == .none)

@@ -438,7 +438,7 @@ public struct RequestHandler: RequestHandling {
     /// holds (terminals open through `terminal.open`). Move: any of those plus plain terminals, settings and home. Close:
     /// like open, minus tasks (terminals close through `terminal.close`, which ends the shell). Region size and collapse:
     /// always. Agent, tasks and hand-off terminal (`TerminalInfo.agentID`: an agent's TUI) tabs are never closed or
-    /// moved, and settings, home and surface kinds this daemon doesn't know are never opened or closed (a new `Surface`
+    /// moved, and settings and surface kinds this daemon doesn't know are never opened or closed (a new `Surface`
     /// kind decides here).
     static func toolMayApply(_ op: LayoutOp, in session: Session, layout: SessionLayout, agent: AgentID) -> Bool {
         func holds(_ surface: Surface) -> Bool {
@@ -448,7 +448,7 @@ public struct RequestHandler: RequestHandling {
             case .browser(let id): (session.browserTabs ?? []).contains { $0.id == id }
             case .simulator(let id): (session.simulatorTabs ?? []).contains { $0.id == id }
             case .preview(let id): (session.previewTabs ?? []).contains { $0.id == id }
-            case .agent, .terminal, .settings, .home, .unknown: false
+            case .agent, .terminal, .settings, .unknown: false
             }
         }
         switch op {
@@ -459,7 +459,7 @@ public struct RequestHandler: RequestHandling {
             switch surface {
             case .agent, .tasks, .unknown: return false
             case .terminal(let id): return session.terminals.contains { $0.id == id && $0.agentID == nil }
-            case .settings, .home: return true
+            case .settings: return true
             default: return holds(surface)
             }
         case .closeTab(let surface):
@@ -804,8 +804,7 @@ public struct RequestHandler: RequestHandling {
     /// `host.browse` within its deadline; a privacy denial or timeout on a protected location says macOS needs permission.
     private func browseHost(_ params: HostBrowseParams) async throws -> HostDirectory {
         let snapshot = await store.snapshot
-        let created = Dictionary(snapshot.sessions.map { ($0.id, $0.createdAt) }, uniquingKeysWith: { first, _ in first })
-        let recent = HostBrowser.recentProjectPath(projects: snapshot.projects) { created[$0] }
+        let recent = HostBrowser.recentProjectPath(projects: snapshot.projects, sessions: snapshot.sessions)
         let browser = HostBrowser(home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
         let projects = snapshot.projects
         do {

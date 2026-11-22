@@ -51,11 +51,10 @@ enum SidebarStore {
             guard let at = groupIndex(id, in: layout), case .group(let group) = layout.entries[at] else { throw notFound("group \(id)") }
             layout.entries.replaceSubrange(at...at, with: group.projectIDs.map { SidebarEntry.project($0) })
         case .moveSession(let projectID, let sessionID, let index):
-            guard let project = projects[projectID] else { throw notFound("project \(projectID)") }
+            guard projects[projectID] != nil else { throw notFound("project \(projectID)") }
             guard let session = sessions[sessionID], session.projectID == projectID else {
                 throw invalid("Session \(sessionID) is not in project \(projectID)")
             }
-            guard sessionID != project.homeSessionID else { throw invalid("The home session has no place in the order") }
             var order = layout.sessionOrder[projectID] ?? []
             order.removeAll { $0 == sessionID }
             order.insert(sessionID, at: clamp(index, order.count))

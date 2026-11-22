@@ -70,9 +70,8 @@ struct RealLaunchAgentTests {
             let (client, _) = try await Self.connect(agent)
             defer { Task { await client.close() } }
             let repo = try await GitFixture.makeRepository(in: agent.root, name: "repo")
-            guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))),
-                  let session = project.homeSessionID else {
-                Issue.record("project.add gave no project with a home session"); return
+            guard let session = try await client.addProjectWithRootSession(path: repo.path)?.session else {
+                Issue.record("project.add gave no project with a root session"); return
             }
             guard case let .browserTab(tab) = try await client.request(.browserOpen(BrowserOpenParams(sessionID: session, url: ""))) else {
                 Issue.record("browser.open gave no tab"); return
@@ -172,10 +171,9 @@ struct RealLaunchAgentTests {
         try await Self.withAgent(daemon: daemon, app: nil, keepAlive: true) { agent in
             let (client, welcome) = try await Self.connect(agent)
             let repo = try await GitFixture.makeRepository(in: agent.root, name: "repo")
-            guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))),
-                  let session = project.homeSessionID else {
+            guard case let (project, session)? = try await client.addProjectWithRootSession(path: repo.path) else {
                 await client.close()
-                Issue.record("project.add gave no project with a home session"); return
+                Issue.record("project.add gave no project with a root session"); return
             }
             await client.close()
             let killed = try #require(await agent.fixture.job()?.pid, "job not running after connect")
@@ -191,7 +189,7 @@ struct RealLaunchAgentTests {
             #expect(welcome2.hostID == welcome.hostID)
             #expect(welcome2.epoch != nil && welcome2.epoch != welcome.epoch, "a new daemon run must announce a new epoch")
             #expect(welcome2.snapshot.projects.contains { $0.id == project.id }, "project lost across the respawn")
-            #expect(welcome2.snapshot.sessions.contains { $0.id == session }, "home session lost across the respawn")
+            #expect(welcome2.snapshot.sessions.contains { $0.id == session }, "root session lost across the respawn")
 
             let running = try #require(await agent.fixture.job()?.pid)
             kill(running, SIGTERM)

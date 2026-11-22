@@ -95,9 +95,6 @@ import Testing
         let before = try await create(f, project, "old")
         _ = try await set(f, project, Self.codex)
         #expect(await f.store.session(before.id)?.agents.first?.resolvedProvider == .claude)
-        let homeID = await f.store.project(project.id)?.homeSessionID
-        let home = if let homeID { await f.store.session(homeID) } else { nil as Session? }
-        #expect(home?.agents.first?.resolvedProvider == .claude)
     }
 
     /// A provider switch removes the User layer's agent keys (the old provider's model id would pass `keepingValid`) from

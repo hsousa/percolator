@@ -59,15 +59,14 @@ import PercolatorProtocol
         #expect(Self.model().items(matching: "zzz", branch: Self.branch).isEmpty)
     }
 
-    @Test func aMatchingHomeKeepsItsProjectWithoutOtherRows() {
-        var alpha = M.alpha
-        let home = Fixtures.session("main", in: alpha)
-        alpha.homeSessionID = home.id
-        let model = SidebarModel(projects: [alpha], sessions: [home, Self.docs])
+    /// #893: a session named like the project (a former home) is an ordinary row: it matches by its own name.
+    @Test func aMatchingRootSessionKeepsItsProjectWithoutOtherRows() {
+        let alpha = M.alpha
+        let root = Fixtures.session("main", in: alpha)
+        let other = Fixtures.session("other", in: alpha)
+        let model = SidebarModel(projects: [alpha], sessions: [root, other, Self.docs])
         let items = model.items(matching: "mai", branch: Self.branch)
-        #expect(Self.names(items) == ["alpha"])
-        guard case .project(let section) = items.first else { Issue.record("no project"); return }
-        #expect(section.home?.id == home.id)
+        #expect(Self.names(items) == ["alpha", "  main"])
     }
 
     /// Groups: a header stays while a member project matches (or its own name does, keeping every member); empty and

@@ -28,7 +28,7 @@ extension DaemonStore {
     /// The sessions for building a `SidebarModel`: the same list as `sessions`, but a reader is woken only by a change
     /// that alters that model (a row shown, its order or a displayed field), not by every session update. The sidebar
     /// lists live sessions only, so an archived session's edits (rename, activity) don't wake it: anything showing
-    /// archived sessions (`HomeModel`) reads `sessions` instead.
+    /// archived sessions (`ProjectPageModel`) reads `sessions` instead.
     public var sidebarSessions: [Session] {
         access(keyPath: \.sidebarSessions)
         return sessionOrder.sessions
@@ -88,4 +88,14 @@ extension DaemonStore {
         access(keyPath: \.sessionNames)
         return projections.names.values
     }
+
+    /// `project`'s root sessions (any status, #893: the Disk section names the project folder by them); wakes only when
+    /// a root session comes or goes.
+    public func rootSessionIDs(in project: ProjectID) -> Set<SessionID> {
+        access(keyPath: \.rootSessions)
+        return Set(projections.roots.values.filter { $0.value == project }.map(\.key))
+    }
+
+    /// The observation key `rootSessionIDs(in:)` reads.
+    var rootSessions: [SessionID: ProjectID] { projections.roots.values }
 }

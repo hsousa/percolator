@@ -45,8 +45,7 @@ import Testing
         }
         try await daemon.start()
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
-        guard case .project(let project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))),
-              let home = project.homeSessionID,
+        guard let home = try await client.addProjectWithRootSession(path: repo.path)?.session,
               let agent = await daemon.manager.store.session(home)?.agents.first?.id else {
             throw SetupFailed()
         }
@@ -339,8 +338,7 @@ import Testing
         let simctl = FakeSimctl(script: [.success(Self.png)])
         try await Self.run(simctl) { rig in
             let other = try await GitFixture.makeRepository(in: rig.temp.url, name: "other")
-            guard case .project(let project) = try await rig.client.request(.projectAdd(ProjectAddParams(path: other.path))),
-                  let otherHome = project.homeSessionID,
+            guard let otherHome = try await rig.client.addProjectWithRootSession(path: other.path)?.session,
                   let otherAgent = await rig.daemon.manager.store.session(otherHome)?.agents.first?.id,
                   let tool = try await Self.openTool(rig, scope: ToolScope(sessionID: rig.session, agentID: rig.agent)) else {
                 Issue.record("setup"); return

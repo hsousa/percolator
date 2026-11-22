@@ -17,10 +17,9 @@ import PercolatorClient
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await client.close() } }
 
-        guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
+        guard case let (project, home)? = try await client.addProjectWithRootSession(path: repo.path) else {
             Issue.record("expected project"); return
         }
-        let home = try #require(project.homeSessionID)
         let (_, diffs) = try await daemon.diffs.subscribe(home)
         #expect(await TerminalProbe.eventually { await daemon.gitStatus.watchCount() == 1 })
 

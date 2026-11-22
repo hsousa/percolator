@@ -18,9 +18,7 @@ struct WorkspaceFacts: Equatable {
     let sessionID: SessionID
     let projectID: ProjectID
     let layout: SessionLayout
-    /// The session is its project's home.
-    let isHome: Bool
-    /// The window's title and subtitle: the home reads `<project> – Home`, another session `<session> – <project>`.
+    /// The window's title and subtitle: `<session> – <project>`.
     let title: String
     let subtitle: String
     /// The session's agents, in order (the Add menu's Tasks target).
@@ -29,12 +27,10 @@ struct WorkspaceFacts: Equatable {
 
     init(session: Session, projects: [Project]) {
         let project = projects.first { $0.id == session.projectID }
-        let isHome = SettingsModel.isHome(session, in: projects)
         let layout = session.effectiveLayout
         sessionID = session.id
         projectID = session.projectID
         self.layout = layout
-        self.isHome = isHome
         if let project {
             let model = SettingsModel(session: session, project: project)
             (title, subtitle) = (model.title, model.subtitle)
@@ -46,8 +42,8 @@ struct WorkspaceFacts: Equatable {
             (region, layout.surfaces(in: region).map { surface in
                 Tab(
                     surface: surface, presentation: TabPresentation(surface: surface, session: session),
-                    isCloseable: session.canClose(surface, isHome: isHome),
-                    moveTargets: TabMoveMenu.items(surface: surface, in: layout, isHomeSession: isHome)
+                    isCloseable: session.canClose(surface),
+                    moveTargets: TabMoveMenu.items(surface: surface, in: layout)
                 )
             })
         })

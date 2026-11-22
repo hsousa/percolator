@@ -41,11 +41,11 @@ import Testing
     )
 
     static func presentation(
-        _ layout: SessionLayout = full, isHome: Bool = false, selection: SurfaceSelection = SurfaceSelection(),
+        _ layout: SessionLayout = full, selection: SurfaceSelection = SurfaceSelection(),
         focus: Surface? = nil, lastSecondary: LayoutRegion? = nil, unseen: Set<Surface> = [], isCompact: Bool = true
     ) -> WorkspacePresentation {
         WorkspacePresentation(
-            session: session(layout: layout), isHome: isHome, selection: selection, focus: focus,
+            session: session(layout: layout), selection: selection, focus: focus,
             lastSecondary: lastSecondary, unseen: unseen, isCompact: isCompact
         )
     }
@@ -84,7 +84,7 @@ import Testing
         #expect(p.row(for: .terminal(Self.done))?.isExited == true)
         #expect(p.row(for: .terminal(Self.zsh))?.isExited == false)
         let clean = WorkspacePresentation(
-            session: Self.session(layout: Self.full, git: GitSummary(branch: "b")), isHome: false,
+            session: Self.session(layout: Self.full, git: GitSummary(branch: "b")),
             selection: SurfaceSelection(), focus: nil, lastSecondary: nil, unseen: [], isCompact: true
         )
         #expect(clean.row(for: .diff)?.added == nil)
@@ -215,11 +215,9 @@ import Testing
     // MARK: Row actions
 
     @Test func closeFollowsTheSessionsRule() {
-        let p = Self.presentation(isHome: false)
+        let p = Self.presentation()
         #expect(p.row(for: .agent(Self.core))?.canClose == false)
         #expect(p.row(for: .diff)?.canClose == true)
-        let home = Self.presentation(SessionLayout(main: [.home, .agent(Self.core)]), isHome: true)
-        #expect(home.row(for: .home)?.canClose == false)
     }
 
     @Test func moveUpAndDownStayInTheRegionAndStopAtItsEdges() {
@@ -231,11 +229,11 @@ import Testing
         #expect(zsh?.canMoveDown == true)
         #expect(done?.canMoveDown == false)
         #expect(p.moveUpOps(.terminal(Self.dev)) == TabMove.ops(
-            moving: .terminal(Self.dev), to: .bottom, before: .terminal(Self.zsh), in: Self.full, pinned: nil))
+            moving: .terminal(Self.dev), to: .bottom, before: .terminal(Self.zsh), in: Self.full))
         #expect(p.moveDownOps(.terminal(Self.zsh)) == TabMove.ops(
-            moving: .terminal(Self.zsh), to: .bottom, before: .terminal(Self.done), in: Self.full, pinned: nil))
+            moving: .terminal(Self.zsh), to: .bottom, before: .terminal(Self.done), in: Self.full))
         #expect(p.moveDownOps(.terminal(Self.dev)) == TabMove.ops(
-            moving: .terminal(Self.dev), to: .bottom, before: nil, in: Self.full, pinned: nil))
+            moving: .terminal(Self.dev), to: .bottom, before: nil, in: Self.full))
         #expect(!(p.moveDownOps(.terminal(Self.dev)).isEmpty))
         #expect(dev?.canMoveUp == true)
         #expect(p.moveUpOps(.terminal(Self.zsh)).isEmpty)
@@ -245,17 +243,18 @@ import Testing
         let p = Self.presentation()
         #expect(p.row(for: .diff)?.moveTargets == [.main, .bottom])
         #expect(p.row(for: .files)?.moveTargets == [.side, .bottom])
-        #expect(p.moveOps(.diff, to: .main) == TabMove.ops(moving: .diff, to: .main, before: nil, in: Self.full, pinned: nil))
+        #expect(p.moveOps(.diff, to: .main) == TabMove.ops(moving: .diff, to: .main, before: nil, in: Self.full))
     }
 
-    @Test func aHomesPinnedHomeTabNeverMovesAndNothingMovesAboveIt() {
-        let layout = SessionLayout(main: [.home, .agent(Self.core)])
-        let p = Self.presentation(layout, isHome: true)
-        let home = p.row(for: .home)
-        #expect(home?.canMoveUp == false)
-        #expect(home?.canMoveDown == false)
-        #expect(home?.moveTargets.isEmpty == true)
-        #expect(p.row(for: .agent(Self.core))?.canMoveUp == false)
+    /// #893: a retired Home tab from an older layout moves and closes like any other; nothing is pinned above it.
+    @Test func aRetiredHomeTabIsOrdinary() {
+        let home = Surface.unknown(kind: "home", id: nil)
+        let p = Self.presentation(SessionLayout(main: [home, .agent(Self.core)]))
+        #expect(p.row(for: home)?.canMoveUp == false)
+        #expect(p.row(for: home)?.canMoveDown == true)
+        #expect(p.row(for: home)?.canClose == true)
+        #expect(p.row(for: home)?.moveTargets == [.side, .bottom])
+        #expect(p.row(for: .agent(Self.core))?.canMoveUp == true)
     }
 
     @Test func closeOpsCollapseAnEmptiedRegion() {

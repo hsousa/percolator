@@ -8,7 +8,7 @@ final class WorktreePoolSettingsUITests: PercolatorUITestCase {
     private func expectText(_ id: String, contains text: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
         let shown = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)
         let wait = XCTNSPredicateExpectation(predicate: shown, object: element(id))
-        XCTAssertEqual(XCTWaiter().wait(for: [wait], timeout: timeout), .completed, "\(id) never showed \(text)", file: file, line: line)
+        XCTAssertEqual(XCTWaiter().wait(for: [wait], timeout: timeout), .completed, "\(id) never showed \(text); it shows \"\(element(id).label)\" / \"\(element(id).value as? String ?? "")\"", file: file, line: line)
     }
 
     func testTheSectionShowsTheCountsWritesARowAndEmptiesThePool() async throws {

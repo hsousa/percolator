@@ -9,34 +9,14 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func trimsAndRenamesTheProjectAndItsHome() async throws {
+    func trimsAndRenamesTheProjectAndLeavesItsSessionsNames() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
-        let renamed = try await rename(f, project.id, "  Snout Two \n")
+        let session = try await f.rootSession(named: "snout")
+        let renamed = try await rename(f, session.projectID, "  Snout Two \n")
         #expect(renamed.name == "Snout Two")
-        #expect(await f.store.project(project.id)?.name == "Snout Two")
-        let homeID = try #require(project.homeSessionID)
-        #expect(await f.store.session(homeID)?.name == "Snout Two")
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func sessionRenameRefusesTheHomeButRenamesOtherSessions() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
-        let homeID = try #require(project.homeSessionID)
-        let error = await #expect(throws: ProtocolError.self) {
-            try await f.manager.renameSession(SessionRenameParams(sessionID: homeID, name: "Other"))
-        }
-        #expect(error?.code == .invalidRequest)
-        #expect(await f.store.session(homeID)?.name == project.name)
-
-        let other = try await f.manager.createSession(
-            SessionCreateParams(projectID: project.id, name: "extra", workspace: .root)
-        ).session
-        let renamed = try await f.manager.renameSession(SessionRenameParams(sessionID: other.id, name: "Extra Two"))
-        #expect(renamed.name == "Extra Two")
+        #expect(await f.store.project(session.projectID)?.name == "Snout Two")
+        #expect(await f.store.session(session.id)?.name == "snout")
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -62,30 +42,16 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aProjectWithoutAHomeStillRenames() async throws {
+    func aProjectWithoutSessionsRenames() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let path = f.repo.path
         let project = try await f.store.addProject(at: path) {
             Project(id: ProjectID(host: ManagerFixture.host), name: "old", path: path, isGitRepository: true)
         }
-        #expect(project.homeSessionID == nil)
         let renamed = try await rename(f, project.id, "new")
         #expect(renamed.name == "new")
         #expect(await f.store.sessions(in: project.id).isEmpty)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aStaleHomeSessionIDIsSkipped() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
-        let missing = SessionID(host: ManagerFixture.host)
-        _ = try await f.store.updateProject(project.id) { $0.homeSessionID = missing }
-        let renamed = try await rename(f, project.id, "fresh")
-        #expect(renamed.name == "fresh")
-        #expect(await f.store.project(project.id)?.name == "fresh")
-        #expect(await f.store.session(missing) == nil)
     }
 
     @Test(.timeLimit(.minutes(1)))

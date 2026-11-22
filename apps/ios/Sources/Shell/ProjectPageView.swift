@@ -13,7 +13,7 @@ struct ProjectPageView: View {
 
     /// Restores in flight (buttons disabled until the daemon answers) and refused ones, each shown on its session's row
     /// until that session's next restore or it leaves the history.
-    @State private var restoreErrors = HomeRestoreErrors()
+    @State private var restoreErrors = ArchivedRestoreErrors()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {

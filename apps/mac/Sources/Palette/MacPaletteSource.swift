@@ -75,21 +75,10 @@ import SwiftUI
             NewSessionRequest(project: project, prompt: ""), app: app, scene: scene, window: nil, openSettings: openSettingsWindow)
     }
 
-    func openHome(of project: ProjectID, on host: HostRef) {
-        guard let (_, actions) = workspace(on: host), let home = homeSession(of: project, on: host) else { return }
-        Task { await actions.openHome(in: home) }
-    }
-
     /// The project page's Settings (#892).
     func openProjectSettings(of project: ProjectID, on host: HostRef) {
         guard let (scene, _) = workspace(on: host) else { return }
         scene.showProjectPage(project, tab: .settings)
-    }
-
-    private func homeSession(of project: ProjectID, on host: HostRef) -> Session? {
-        guard let store = app.scope(for: host)?.store,
-              let id = store.projects.first(where: { $0.id == project })?.homeSessionID else { return nil }
-        return store.session(id)
     }
 
     func archive(session: SessionID, on host: HostRef) {

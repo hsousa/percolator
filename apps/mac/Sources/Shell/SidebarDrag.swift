@@ -43,28 +43,20 @@ enum SidebarRow: Identifiable, Equatable {
     case group(SidebarModel.GroupHeader)
     case project(SidebarModel.ProjectSection)
     case session(SidebarModel.Row, project: ProjectID, group: GroupID?)
-    /// The project's live home (#892): a session row pinned first under the header (the header opens the project page).
-    /// Neither a drag source nor a drop slot: the daemon keeps the home out of the session order (until #893).
-    case home(SidebarModel.Row, project: ProjectID, group: GroupID?)
 
     var id: SidebarRowID {
         switch self {
         case .group(let header): .group(header.id)
         case .project(let section): .project(section.id)
-        case .session(let row, _, _), .home(let row, _, _): .session(row.id)
+        case .session(let row, _, _): .session(row.id)
         }
-    }
-
-    /// Whether a drag can land on (or move) this row: every row but the home.
-    var isDropSlot: Bool {
-        if case .home = self { false } else { true }
     }
 
     var slot: SidebarDrop.Slot {
         switch self {
         case .group(let header): SidebarDrop.Slot(id: .group(header.id), project: nil, group: header.id)
         case .project(let section): SidebarDrop.Slot(id: .project(section.id), project: section.id, group: section.group?.id)
-        case .session(let row, let project, let group), .home(let row, let project, let group):
+        case .session(let row, let project, let group):
             SidebarDrop.Slot(id: .session(row.id), project: project, group: group)
         }
     }
@@ -74,9 +66,7 @@ enum SidebarRow: Identifiable, Equatable {
             switch item {
             case .group(let header): return [.group(header)]
             case .project(let section):
-                let home = section.home.map { SidebarRow.home($0, project: section.id, group: section.group?.id) }
-                return [.project(section)] + [home].compactMap(\.self)
-                    + section.rows.map { .session($0, project: section.id, group: section.group?.id) }
+                return [.project(section)] + section.rows.map { .session($0, project: section.id, group: section.group?.id) }
             }
         }
     }
@@ -337,18 +327,6 @@ enum SidebarDrop {
             let below = rows[(index + 1)...].first { frames[$0.id] != nil }.flatMap { frames[$0.id] }
             return below.map { (frame.maxY + $0.minY) / 2 } ?? frame.maxY + lineOutset
         }
-    }
-
-    /// Where `indicator` draws among every shown row (`rows`, pinned ones included, #892): a line below a row that a
-    /// pinned row follows (a header and its home) moves below the pinned rows, so it never cuts through them.
-    static func shown(_ indicator: Indicator, rows: [Slot], pinned: Set<SidebarRowID>) -> Indicator {
-        guard indicator.edge == .bottom, let index = rows.firstIndex(where: { $0.id == indicator.row }) else { return indicator }
-        var last = indicator.row
-        for slot in rows[(index + 1)...] {
-            guard pinned.contains(slot.id) else { break }
-            last = slot.id
-        }
-        return Indicator(row: last, edge: .bottom, fullWidth: indicator.fullWidth)
     }
 
     /// The extent of group `group` among the framed rows: the union of its header's and its framed members' and

@@ -22,13 +22,13 @@ final class LayoutRevealUITests: PercolatorUITestCase {
         try installRecordedFakeClaude()
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHomeAgent()
+        selectRootAgent()
         let (client, _) = try await daemon.connect()
-        try await client.prompt("hello", to: seed.home.agents[0].id)
+        try await client.prompt("hello", to: seed.root.agents[0].id)
         await client.close()
         let tool = try await ToolConnectionHelper.connect(home: daemon.home)
         addTeardownBlock { await tool.close() }
-        return (seed.home, tool)
+        return (seed.root, tool)
     }
 
     private var terminalTabs: XCUIElementQuery {

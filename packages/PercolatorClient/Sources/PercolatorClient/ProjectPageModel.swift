@@ -70,11 +70,10 @@ public struct ProjectPageModel: Equatable, Sendable {
         history = Self.history(of: project.id, in: mine)
     }
 
-    /// `project`'s archived sessions in `sessions`, most recent activity first (then id). `excluding`: a session left
-    /// out (the Home tab leaves out the home).
-    public static func history(of project: ProjectID, in sessions: [Session], excluding: SessionID? = nil) -> [HistoryRow] {
+    /// `project`'s archived sessions in `sessions`, most recent activity first (then id).
+    static func history(of project: ProjectID, in sessions: [Session]) -> [HistoryRow] {
         sessions
-            .filter { $0.projectID == project && $0.status == .archived && $0.id != excluding }
+            .filter { $0.projectID == project && $0.status == .archived }
             .sorted { lhs, rhs in
                 lhs.lastActivityAt != rhs.lastActivityAt ? lhs.lastActivityAt > rhs.lastActivityAt : lhs.id.description < rhs.id.description
             }

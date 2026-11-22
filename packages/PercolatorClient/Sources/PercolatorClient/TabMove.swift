@@ -6,18 +6,17 @@ public enum TabMove {
     /// Ops moving `surface` (open in any region of `layout`) to `region`, before `before` (nil = end).
     /// Same region → `TabReorder.ops`. Appends `.setCollapsed(region, false)` when the target is bottom/side and collapsed,
     /// then `.setCollapsed(source, true)` when the move empties a bottom/side source (`TabClose.emptiedRegion`; main never).
-    /// [] when: surface not open in layout, surface == pinned, `before == surface`, or same-region no-op.
+    /// [] when: surface not open in layout, `before == surface`, or same-region no-op.
     public static func ops(
-        moving surface: Surface, to region: LayoutRegion, before: Surface?, in layout: SessionLayout, pinned: Surface?
+        moving surface: Surface, to region: LayoutRegion, before: Surface?, in layout: SessionLayout
     ) -> [LayoutOp] {
-        guard let source = layout.region(of: surface), surface != pinned, before != surface else { return [] }
+        guard let source = layout.region(of: surface), before != surface else { return [] }
         let target = layout.surfaces(in: region)
         if source == region {
-            let ops = TabReorder.ops(moving: [surface.id], before: before?.id, in: region, surfaces: target, pinned: pinned)
+            let ops = TabReorder.ops(moving: [surface.id], before: before?.id, in: region, surfaces: target)
             return isNoOp(ops, on: target) ? [] : ops
         }
-        var index = before.flatMap { target.firstIndex(of: $0) } ?? target.count
-        if let pinned, target.first == pinned { index = max(index, 1) }
+        let index = before.flatMap { target.firstIndex(of: $0) } ?? target.count
         var ops: [LayoutOp] = [.moveTab(surface, to: region, at: index)]
         if region != .main, layout.isCollapsed(region) { ops.append(.setCollapsed(region, false)) }
         if let emptied = TabClose.emptiedRegion(removing: surface, from: layout) { ops.append(.setCollapsed(emptied, true)) }

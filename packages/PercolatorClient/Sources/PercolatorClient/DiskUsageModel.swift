@@ -98,9 +98,9 @@ public struct DiskUsagePresentation: Equatable, Sendable {
     /// Each checkout's title by path (the Reclaim sheet names slots with them).
     public let titles: [String: String]
 
-    /// `homeSessionID` (the project's home, a root session) names the root when the daemon's canonical path differs from
+    /// `rootSessionIDs` (the project's root sessions) name the root when the daemon's canonical path differs from
     /// `projectPath` (a symlink, `/var` -> `/private/var`).
-    public init(usage: DiskUsage, projectPath: String, homeSessionID: SessionID? = nil, sessionName: (SessionID) -> String?) {
+    public init(usage: DiskUsage, projectPath: String, rootSessionIDs: Set<SessionID> = [], sessionName: (SessionID) -> String?) {
         volumes = usage.volumes.map { volume in
             let name = (volume.path as NSString).lastPathComponent
             return Volume(
@@ -111,7 +111,7 @@ public struct DiskUsagePresentation: Equatable, Sendable {
         let root = (projectPath as NSString).standardizingPath
         let rows = usage.checkouts.map { checkout in
             let isRoot = checkout.slot == nil
-                && ((checkout.path as NSString).standardizingPath == root || homeSessionID.map(checkout.sessionIDs.contains) == true)
+                && ((checkout.path as NSString).standardizingPath == root || checkout.sessionIDs.contains(where: rootSessionIDs.contains))
             return Self.checkout(checkout, isRoot: isRoot, sessionName: sessionName)
         }
         checkouts = rows.sorted { $0.totalBytes != $1.totalBytes ? $0.totalBytes > $1.totalBytes : $0.id < $1.id }

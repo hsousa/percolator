@@ -1,43 +1,20 @@
 import Foundation
 import PercolatorProtocol
 
-/// A session's facts as the window title, Home and the (project-only) Settings tab show them, plus the Settings tab's
+/// A session's facts as the window title and the (project-only) Settings tab show them, plus the Settings tab's
 /// pure helpers: from the store's values.
 public struct SettingsModel: Equatable, Sendable {
-    /// The session is its project's home (`Project.homeSessionID`): the only session whose Settings tab shows the
-    /// project's settings. Any other session's (a `.settings` tab stored before Settings became project-only) shows
-    /// an empty state pointing at the project's Home.
-    public let isHome: Bool
-    /// The project's path for a root session, the worktree's path otherwise.
-    public let workspacePath: String
     /// The worktree's branch; nil for a root session or a detached HEAD.
     public let branch: String?
-    /// The window title: the project's name for the home, else the session's.
+    /// The window title: the session's name.
     public let title: String
-    /// The window subtitle: "Home" for the home, else "project · branch" (just the project without a branch).
+    /// The window subtitle: "project · branch" (just the project without a branch).
     public let subtitle: String
 
     public init(session: Session, project: Project) {
-        let isHome = project.homeSessionID == session.id
-        self.isHome = isHome
-        switch session.workspace {
-        case .root: workspacePath = project.path
-        case .worktree(let path, _, _, _): workspacePath = path
-        }
         branch = Self.branch(of: session)
-        title = isHome ? project.name : session.name
-        if isHome {
-            subtitle = String(localized: "Home")
-        } else if let branch {
-            subtitle = "\(project.name) · \(branch)"
-        } else {
-            subtitle = project.name
-        }
-    }
-
-    /// The `isHome` rule over a host's projects: `session` is its project's home (false when the project isn't listed).
-    public static func isHome(_ session: Session, in projects: [Project]) -> Bool {
-        projects.first { $0.id == session.projectID }?.homeSessionID == session.id
+        title = session.name
+        subtitle = branch.map { "\(project.name) · \($0)" } ?? project.name
     }
 
     /// A session's branch: the worktree's; nil for a root session or a detached HEAD.

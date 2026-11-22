@@ -95,8 +95,8 @@ public enum Request: Sendable, Equatable {
     case agentReturnToRendered(AgentTarget)
     /// `agent.clear`: the agent starts a fresh Claude session in the same tab; answered with `.agent`. Added in 30.
     case agentClear(AgentTarget)
-    /// `agent.setProvider`: move an agent that has no conversation (or, with `clearConversation`, a project home's agent)
-    /// to another provider; answered with `.agent`. Added in 85 (#457).
+    /// `agent.setProvider`: move an agent that has no conversation to another provider; answered with `.agent`. Added in 85
+    /// (#457).
     case agentSetProvider(AgentSetProviderParams)
     /// `agent.queueSendNow`: send a queued prompt now, interrupting the running turn. Added in 33.
     case agentQueueSendNow(QueuedPromptTarget)

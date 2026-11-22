@@ -25,7 +25,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
         public let canClose: Bool
         public let canMoveUp: Bool
         public let canMoveDown: Bool
-        /// The other regions it can move to (none for a pinned tab).
+        /// The other regions it can move to.
         public let moveTargets: [LayoutRegion]
 
         public var id: String { surface.id }
@@ -52,16 +52,14 @@ public struct WorkspacePresentation: Equatable, Sendable {
     public let canToggleSecondary: Bool
     /// The unseen marks still standing: shown or closed tabs dropped. Store this back.
     public let prunedUnseen: Set<Surface>
-    private let pinned: Surface?
 
     public init(
-        session: Session, isHome: Bool, selection: SurfaceSelection, focus: Surface?, lastSecondary: LayoutRegion?,
+        session: Session, selection: SurfaceSelection, focus: Surface?, lastSecondary: LayoutRegion?,
         unseen: Set<Surface>, isCompact: Bool
     ) {
         let layout = session.effectiveLayout
         self.layout = layout
         self.isCompact = isCompact
-        pinned = isHome ? .home : nil
         let resolved = selection.resolved(in: layout)
         let liveFocus = focus.flatMap { layout.region(of: $0) != nil ? $0 : nil }
         compactShown = liveFocus ?? resolved.main ?? Self.regions.lazy.compactMap { layout.surfaces(in: $0).first }.first
@@ -78,22 +76,20 @@ public struct WorkspacePresentation: Equatable, Sendable {
         let pruned = unseen.filter { layout.region(of: $0) != nil && !shown.contains($0) }
         prunedUnseen = pruned
         let stat = Self.diffStat(session.git)
-        let pinned = pinned
         sections = Self.regions.compactMap { region in
             let surfaces = layout.surfaces(in: region)
             guard !surfaces.isEmpty else { return nil }
             let rows = surfaces.enumerated().map { index, surface in
                 let tab = TabPresentation(surface: surface, session: session)
-                let movable = surface != pinned
                 let isDiff = surface == .diff
                 return Row(
                     surface: surface, region: region, title: tab.title, symbol: tab.symbol, isExited: tab.isExited,
                     added: isDiff ? stat?.added : nil, removed: isDiff ? stat?.removed : nil,
                     isShown: shown.contains(surface), isUnseen: pruned.contains(surface),
-                    canClose: session.canClose(surface, isHome: isHome),
-                    canMoveUp: movable && index > 0 && surfaces[index - 1] != pinned,
-                    canMoveDown: movable && index < surfaces.count - 1,
-                    moveTargets: movable ? Self.regions.filter { $0 != region } : []
+                    canClose: session.canClose(surface),
+                    canMoveUp: index > 0,
+                    canMoveDown: index < surfaces.count - 1,
+                    moveTargets: Self.regions.filter { $0 != region }
                 )
             }
             return Section(region: region, rows: rows)
@@ -131,7 +127,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
     public func moveUpOps(_ surface: Surface) -> [LayoutOp] {
         guard let row = row(for: surface), row.canMoveUp,
               let index = layout.surfaces(in: row.region).firstIndex(of: surface) else { return [] }
-        return TabMove.ops(moving: surface, to: row.region, before: layout.surfaces(in: row.region)[index - 1], in: layout, pinned: pinned)
+        return TabMove.ops(moving: surface, to: row.region, before: layout.surfaces(in: row.region)[index - 1], in: layout)
     }
 
     public func moveDownOps(_ surface: Surface) -> [LayoutOp] {
@@ -139,12 +135,12 @@ public struct WorkspacePresentation: Equatable, Sendable {
               let index = layout.surfaces(in: row.region).firstIndex(of: surface) else { return [] }
         let list = layout.surfaces(in: row.region)
         let before = index + 2 < list.count ? list[index + 2] : nil
-        return TabMove.ops(moving: surface, to: row.region, before: before, in: layout, pinned: pinned)
+        return TabMove.ops(moving: surface, to: row.region, before: before, in: layout)
     }
 
     public func moveOps(_ surface: Surface, to region: LayoutRegion) -> [LayoutOp] {
         guard row(for: surface)?.moveTargets.contains(region) == true else { return [] }
-        return TabMove.ops(moving: surface, to: region, before: nil, in: layout, pinned: pinned)
+        return TabMove.ops(moving: surface, to: region, before: nil, in: layout)
     }
 
     /// A tab other than a terminal (terminals close through `terminal.close`, then `TabClose.emptiedRegion`).

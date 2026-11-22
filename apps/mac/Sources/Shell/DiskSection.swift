@@ -59,7 +59,9 @@ struct DiskSection: View {
             }
         }
         if let usage = model.usage {
-            let shown = DiskUsagePresentation(usage: usage, projectPath: project.path, homeSessionID: project.homeSessionID) {
+            let shown = DiskUsagePresentation(
+                usage: usage, projectPath: project.path, rootSessionIDs: host.store.rootSessionIDs(in: project.id)
+            ) {
                 host.store.session($0)?.name
             }
             ForEach(shown.volumes) { volume in

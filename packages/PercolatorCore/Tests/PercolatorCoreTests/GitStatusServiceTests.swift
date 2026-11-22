@@ -419,7 +419,7 @@ private struct Rig {
         let plain = rig.f.temp.url.appending(path: "plain", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
         let project = try await rig.f.manager.addProject(path: plain.path)
-        let home = try #require(await rig.f.store.project(project.id)?.homeSessionID)
+        let home = try await rig.f.rootSession(in: project.id).id
         await rig.service.start()
         await rig.service.refresh(home)
         #expect(await rig.git(home) == nil)
@@ -472,9 +472,9 @@ private struct Rig {
         let rig = try await Rig.make()
         defer { rig.f.temp.remove() }
         let session = try await rig.f.rootSession()
-        let home = try #require(await rig.f.store.project(session.projectID)?.homeSessionID)
+        let home = try await rig.f.rootSession(in: session.projectID, named: "second").id
         await rig.service.start()
-        // The home and the root session are both live; a summary means its watch has its handle.
+        // Both root sessions are live; a summary means its watch has its handle.
         #expect(await eventually {
             let rootGit = await rig.git(session.id), homeGit = await rig.git(home)
             return rootGit != nil && homeGit != nil
@@ -487,11 +487,11 @@ private struct Rig {
         #expect(rig.watching.stopped == stoppedBefore + 2)
         #expect(await rig.service.watchCount() == 0)
         // An upsert of a gone session arriving late finds no project: no new watch. A project added after it is a barrier
-        // (events are handled in order): once its home is watched, the late upsert has been handled.
+        // (events are handled in order): once its session is watched, the late upsert has been handled.
         rig.f.hub.publish(.sessionUpserted(session))
         let other = try await GitFixture.makeRepository(in: rig.f.temp.url, name: "other")
         let added = try await rig.f.manager.addProject(path: other.path)
-        let addedHome = try #require(added.homeSessionID)
+        let addedHome = try await rig.f.rootSession(in: added.id).id
         #expect(await eventually { await rig.git(addedHome) != nil })
         #expect(await rig.service.watchCount() == 1)
         await rig.service.stop()
@@ -583,7 +583,7 @@ private struct Rig {
         defer { rig.f.temp.remove() }
         for index in 0..<5 { _ = try await rig.f.rootSession(named: "s\(index)") }
         let ids = await rig.f.store.snapshot.sessions.map(\.id)
-        #expect(ids.count == 6)
+        #expect(ids.count == 5)
         await rig.service.start()
         #expect(await eventually {
             var all = true
@@ -748,12 +748,13 @@ private struct Rig {
         let visibility = SessionVisibility()
         let rig = try await Rig.make(clock: clock, unviewedInterval: Self.slow, visibility: visibility)
         defer { rig.f.temp.remove() }
+        _ = try await rig.f.rootSession(named: "root")
         let (session, path) = try await settled(rig)
         visibility.set([session.id], for: UUID())
         #expect(await waitFor { await rig.service.isViewed(session.id) })
         let homeRuns = runs(rig, in: rig.f.repo, "status")
 
-        rig.watching.fire(in: rig.f.repo) // the project's home: nobody shows it
+        rig.watching.fire(in: rig.f.repo) // the root session: nobody shows it
         await clock.waitForSleepers(1)
         try GitFixture.write("hello\nmore\n", to: "README.md", in: path)
         rig.watching.fire(in: path)

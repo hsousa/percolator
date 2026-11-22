@@ -108,10 +108,10 @@ import Testing
         return store
     }
 
-    /// The session with a Home tab first: an unselected main region shows Home, so selecting a new tab is visible.
+    /// The session with a Settings tab first: an unselected main region shows it, so selecting a new tab is visible.
     static var tabbed: Session {
         var session = Self.session
-        session.layout = SessionLayout(main: [.home])
+        session.layout = SessionLayout(main: [.settings])
         return session
     }
 
@@ -120,7 +120,7 @@ import Testing
         let store = await Self.connectedStore(link)
         let model = SceneModel()
         let opened = LayoutLink.opening([.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)], in: Self.tabbed)
-        #expect(model.state.selection(in: opened).main == .home)
+        #expect(model.state.selection(in: opened).main == .settings)
         await WorkspaceActions(store: store, scene: model).openFiles(in: Self.tabbed)
         // #666: beside the transcript, showing the collapsed side region.
         #expect(link.applied == [[.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)]])

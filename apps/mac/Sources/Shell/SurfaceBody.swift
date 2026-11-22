@@ -44,8 +44,6 @@ struct SurfaceBody: View {
             DiffTab(session: session, scene: scene, host: host).id(session.id)
         case .terminal(let id)?:
             terminal(id, in: session)
-        case .home?:
-            HomeSurface(session: session, scene: scene, host: host).id(session.id)
         case .settings?:
             SettingsSurface(session: session, scene: scene).id(session.id)
         case .tasks(let id)?:
@@ -204,8 +202,6 @@ struct AgentSurfaceInputs: Equatable, Sendable {
     let providerBlock: ProviderBlock?
     /// `/terminal` and Open in Terminal launch the provider's binary: none while it can't run (#235).
     let offersTerminal: Bool
-    /// The project's home is never archived from its own tab (as in the sidebar).
-    let isHome: Bool
     /// The provider banner's Switch offer (#457); nil while the agent isn't in the session (no recovery at all).
     let switchOffer: ProviderSwitchOffer?
 
@@ -219,7 +215,6 @@ struct AgentSurfaceInputs: Equatable, Sendable {
         let providerInfo = ProviderInfo.effective(store.providerInfo(for: provider))
         let providerBlock = ProviderAvailability.composerBlock(provider: provider, providers: store.providers)
         let project = store.projects.first { $0.id == session.projectID }
-        let isHome = SettingsModel.isHome(session, in: store.projects)
         self.activity = activity
         self.wantsFocus = wantsFocus
         self.hasSurfaceFocus = hasSurfaceFocus
@@ -249,9 +244,8 @@ struct AgentSurfaceInputs: Equatable, Sendable {
         self.providerInfo = providerInfo
         self.providerBlock = providerBlock
         offersTerminal = providerInfo.terminalHandoff && providerBlock == nil
-        self.isHome = isHome
         switchOffer = agent.map {
-            ProviderSwitchOffer.offer(for: $0, in: session, isHome: isHome, providers: store.providers)
+            ProviderSwitchOffer.offer(for: $0, in: session, providers: store.providers)
         }
     }
 }
@@ -372,8 +366,8 @@ private struct AgentSurfaceHost: View, Equatable {
             onNewSessionInstead: { [projectID = actions.projectID] prompt in
                 scene.requestNewSession(in: projectID, prompt: prompt)
             },
-            // Archive asks only when something still runs, as the sidebar's does (#836); never for the project's home.
-            onArchiveInstead: inputs.isHome ? nil : {
+            // Archive asks only when something still runs, as the sidebar's does (#836).
+            onArchiveInstead: {
                 guard let current = store.session(sessionID) else { return }
                 let actions = WorkspaceActions(store: store, scene: scene)
                 Task { await actions.requestArchive(current) }
@@ -425,8 +419,8 @@ private struct AgentSurfaceHost: View, Equatable {
                 app.openAgentsSettings(host: hostRef, provider: provider, open: openSettings)
             },
             offer: offer,
-            onSwitch: { target, clearing in
-                do { try await store.setAgentProvider(agentID, to: target, clearConversation: clearing); return nil } catch {
+            onSwitch: { target in
+                do { try await store.setAgentProvider(agentID, to: target); return nil } catch {
                     return ErrorMessage.text(for: error)
                 }
             }

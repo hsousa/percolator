@@ -209,14 +209,16 @@ import Testing
         ])
         let shown = DiskUsagePresentation(usage: usage, projectPath: Disk.root) { _ in nil }
         #expect(shown.checkouts.map(\.title) == ["Worktree in use", "adopted"])
-        // The daemon's canonical root path differs from the project's (a symlink, /var): the home session names it.
+        // The daemon's canonical root path differs from the project's (a symlink, /var): a root session names it.
         let home = SessionID(host: Fixtures.host, local: "home")
         let aliased = DiskUsage(projectID: Disk.project.id, scannedAt: Disk.scanned, volumes: [], checkouts: [
             DiskCheckoutUsage(path: "/private/tmp/demo", sessionIDs: [home], slot: nil, worktreeBytes: 1, derivedDataBytes: 0,
                               simulatorBytes: 0, disposableBytes: 0),
         ])
-        #expect(DiskUsagePresentation(usage: aliased, projectPath: Disk.root, homeSessionID: home) { _ in "demo" }
+        #expect(DiskUsagePresentation(usage: aliased, projectPath: Disk.root, rootSessionIDs: [home]) { _ in "demo" }
             .checkouts.map(\.title) == ["Project folder"])
+        // Without a root session naming it, it is just a folder.
+        #expect(DiskUsagePresentation(usage: aliased, projectPath: Disk.root) { _ in "demo" }.checkouts.map(\.title) != ["Project folder"])
         let slashed = DiskUsagePresentation(usage: Disk.usage(), projectPath: Disk.root + "/") { _ in nil }
         #expect(slashed.checkouts.last?.title == "Project folder")
         try #require(shown.volumes.count == 1)

@@ -302,14 +302,9 @@ final class SidebarGroupsUITests: PercolatorUITestCase {
 
         XCTAssertTrue(element("project-header-Alpha App").waitForExistence(timeout: 10), "header not renamed")
         waitUntilGone("project-header-alpha")
-        // `project.rename` renames the home too.
-        _ = try await daemon.poll("home renamed", timeout: .seconds(10)) { () async throws -> Bool? in
-            let projects = try await self.daemon.projects()
-            let sessions = try await self.daemon.sessions()
-            guard let project = projects.first(where: { $0.name == "Alpha App" }),
-                  let home = sessions.first(where: { $0.id == project.homeSessionID }) else { return nil }
-            return home.name == "Alpha App" ? true : nil
-        }
+        // #893: `project.rename` leaves the project's sessions' names alone.
+        let sessions = try await daemon.sessions()
+        XCTAssertFalse(sessions.contains { $0.name == "Alpha App" }, "a session was renamed with the project")
         // Still in the same place.
         waitForOrder(["zeta", "Alpha App", "mid"])
     }
@@ -341,7 +336,7 @@ final class SidebarGroupsUITests: PercolatorUITestCase {
         // Two onto the top half of one: before it.
         drag(two, to: one.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
         let ids = seed.sessions.dropFirst().map(\.id)
-        try await waitForLayout("two before one") { $0.sessionOrder[seed.project.id] == [ids[1], ids[0]] }
+        try await waitForLayout("two before one") { ($0.sessionOrder[seed.project.id] ?? []).filter(ids.contains) == [ids[1], ids[0]] }
         let reordered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in two.frame.minY < one.frame.minY }, object: nil)
         XCTAssertEqual(XCTWaiter().wait(for: [reordered], timeout: 10), .completed, "the rows did not swap")
     }

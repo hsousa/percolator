@@ -16,10 +16,8 @@ enum PaletteFixtures {
         return context
     }
 
-    static func project(_ local: String, name: String, host: HostID = localID, path: String = "/Users/me/Code/app", home: String? = nil) -> Project {
-        Project(
-            id: ProjectID(host: host, local: local), name: name, path: path, isGitRepository: true,
-            homeSessionID: home.map { SessionID(host: host, local: $0) })
+    static func project(_ local: String, name: String, host: HostID = localID, path: String = "/Users/me/Code/app") -> Project {
+        Project(id: ProjectID(host: host, local: local), name: name, path: path, isGitRepository: true)
     }
 
     static func session(
@@ -59,7 +57,6 @@ enum PaletteFixtures {
         log.append("new-session \(project) \(host.rawValue)")
         return nil
     }
-    func openHome(of project: ProjectID, on host: HostRef) { log.append("home \(project)") }
     func openProjectSettings(of project: ProjectID, on host: HostRef) { log.append("project-settings \(project)") }
     func archive(session: SessionID, on host: HostRef) { log.append("archive \(session)") }
     func copy(_ text: String) { log.append("copy \(text)") }

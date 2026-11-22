@@ -91,6 +91,7 @@ struct SessionProjections {
         let notifications: [SessionProjection<SessionNotificationFacts>.Update]
         let archived: [SessionProjection<Session>.Update]
         let names: [SessionProjection<SessionNameFacts>.Update]
+        let roots: [SessionProjection<ProjectID>.Update]
     }
 
     /// Each session's agents and the provider each runs on.
@@ -103,12 +104,14 @@ struct SessionProjections {
     /// Archived sessions only.
     private(set) var archived = SessionProjection<Session> { $0.status == .archived ? $0 : nil }
     private(set) var names = SessionProjection<SessionNameFacts> { SessionNameFacts($0) }
+    /// Root sessions only, by their project (any status).
+    private(set) var roots = SessionProjection<ProjectID> { $0.workspace == .root ? $0.projectID : nil }
 
     func updates(_ changed: [(old: Session?, new: Session?)]) -> Pending {
         Pending(
             agents: agents.updates(changed), badges: badges.updates(changed),
             notifications: notifications.updates(changed), archived: archived.updates(changed),
-            names: names.updates(changed))
+            names: names.updates(changed), roots: roots.updates(changed))
     }
 
     mutating func apply(_ pending: Pending) {
@@ -117,5 +120,6 @@ struct SessionProjections {
         notifications.apply(pending.notifications)
         archived.apply(pending.archived)
         names.apply(pending.names)
+        roots.apply(pending.roots)
     }
 }

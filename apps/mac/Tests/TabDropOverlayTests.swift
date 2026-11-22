@@ -43,14 +43,14 @@ import Testing
         let surfaces = Array(frames.tabs.keys).sorted { (frames.tabs[$0]?.minX ?? 0) < (frames.tabs[$1]?.minX ?? 0) }
         for x: CGFloat in [705, 741, 742, 790, 900] {
             let drag = TabDragState(surface: .diff, sourceRegion: .main, target: .strip(.side), pointer: CGPoint(x: x, y: 16))
-            let line = try #require(frames.lineSlot(for: drag, region: .side, surfaces: surfaces, pinned: nil))
-            let release = frames.insertionSlot(pointerX: x, surfaces: surfaces, source: .diff, pinned: nil)
+            let line = try #require(frames.lineSlot(for: drag, region: .side, surfaces: surfaces))
+            let release = frames.insertionSlot(pointerX: x, surfaces: surfaces, source: .diff)
             #expect(line == release)
             let tabs = surfaces.compactMap { surface in frames.tabs[surface].map { (surface, $0) } }
             #expect(release == TabDropPresentation.insertionSlot(
-                pointerX: x, tabs: tabs, source: .diff, pinned: nil, gap: Spacing.xs, emptyX: 700 + Spacing.m))
+                pointerX: x, tabs: tabs, source: .diff, gap: Spacing.xs, emptyX: 700 + Spacing.m))
         }
-        #expect(frames.insertionSlot(pointerX: 742, surfaces: surfaces, source: .diff, pinned: nil).before == surfaces[1])
+        #expect(frames.insertionSlot(pointerX: 742, surfaces: surfaces, source: .diff).before == surfaces[1])
     }
 
     /// B1: on the drag's own strip SwiftUI's reorder gap is the cue, so no line; nor without a strip target or pointer.
@@ -58,12 +58,12 @@ import Testing
         let frames = Self.stripFrames()
         let surfaces = Array(frames.tabs.keys)
         let own = TabDragState(surface: .files, sourceRegion: .side, target: .strip(.side), pointer: CGPoint(x: 720, y: 16))
-        #expect(frames.lineSlot(for: own, region: .side, surfaces: surfaces, pinned: nil) == nil)
+        #expect(frames.lineSlot(for: own, region: .side, surfaces: surfaces) == nil)
         let body = TabDragState(surface: .diff, sourceRegion: .main, target: .body(.side), pointer: CGPoint(x: 720, y: 100))
-        #expect(frames.lineSlot(for: body, region: .side, surfaces: surfaces, pinned: nil) == nil)
+        #expect(frames.lineSlot(for: body, region: .side, surfaces: surfaces) == nil)
         let noPointer = TabDragState(surface: .diff, sourceRegion: .main, target: .strip(.side))
-        #expect(frames.lineSlot(for: noPointer, region: .side, surfaces: surfaces, pinned: nil) == nil)
-        #expect(frames.lineSlot(for: nil, region: .side, surfaces: surfaces, pinned: nil) == nil)
+        #expect(frames.lineSlot(for: noPointer, region: .side, surfaces: surfaces) == nil)
+        #expect(frames.lineSlot(for: nil, region: .side, surfaces: surfaces) == nil)
     }
 
     @Test func stripFramesKeepOnlyTheStripsCurrentTabs() {
@@ -72,13 +72,6 @@ import Testing
         #expect(Array(frames.tabs.keys) == [.files])
         frames.keep([])
         #expect(frames.tabs.isEmpty)
-    }
-
-    @Test func onlyTheHomesMainStripPinsHome() {
-        #expect(TabStripFrames.pinned(isHome: true, region: .main, surfaces: [.home, .diff]) == .home)
-        #expect(TabStripFrames.pinned(isHome: false, region: .main, surfaces: [.home, .diff]) == nil)
-        #expect(TabStripFrames.pinned(isHome: true, region: .side, surfaces: [.home]) == nil)
-        #expect(TabStripFrames.pinned(isHome: true, region: .main, surfaces: [.diff, .home]) == nil)
     }
 
     @Test func draggedTabChangesOnlyAtBeginAndEnd() {

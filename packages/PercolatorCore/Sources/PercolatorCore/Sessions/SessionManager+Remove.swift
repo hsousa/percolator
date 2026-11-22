@@ -30,16 +30,10 @@ extension SessionManager {
         for waiter in projectCreateWaiters.removeValue(forKey: project) ?? [] { waiter.resume() }
     }
 
-    /// Waits until no create and no home resolution runs in the project (new ones are refused while it is marked).
+    /// Waits until no create runs in the project (new ones are refused while it is marked).
     private func waitForProjectWork(_ project: ProjectID) async {
-        while true {
-            if projectCreates[project] != nil {
-                await withCheckedContinuation { projectCreateWaiters[project, default: []].append($0) }
-            } else if let home = homeTasks[project] {
-                _ = try? await home.value
-            } else {
-                return
-            }
+        while projectCreates[project] != nil {
+            await withCheckedContinuation { projectCreateWaiters[project, default: []].append($0) }
         }
     }
 

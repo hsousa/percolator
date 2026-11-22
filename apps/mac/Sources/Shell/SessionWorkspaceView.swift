@@ -362,7 +362,7 @@ private struct TypingWindowTitle: ViewModifier {
     @Environment(\.textMotion) private var textMotion
 
     func body(content: Content) -> some View {
-        let animated = !facts.isHome && Motion.animatesText(reduceMotion: reduceMotion, textMotion: textMotion)
+        let animated = Motion.animatesText(reduceMotion: reduceMotion, textMotion: textMotion)
         content.navigationTitle(titles.title(for: facts.sessionID, name: facts.title, animated: animated))
     }
 }

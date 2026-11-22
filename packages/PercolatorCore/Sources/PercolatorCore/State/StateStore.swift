@@ -223,7 +223,10 @@ public actor StateStore {
                     continue
                 }
                 // #475: a preview tab the layout doesn't place, or a preview surface without its tab, is dropped.
-                sessionsByID[session.id] = PreviewTabs.loaded(session)
+                // #893 (ADR 0020): a retired Home tab (an older daemon's project home) is dropped.
+                var loaded = PreviewTabs.loaded(session)
+                loaded.layout = loaded.layout?.droppingRetiredHome()
+                sessionsByID[session.id] = loaded
             }
         }
         logIssues(issues)
@@ -712,8 +715,7 @@ public actor StateStore {
         guard let current = sessionsByID[id] else { throw StateError.unknownSession(id) }
         var updated = current
         var layout = current.effectiveLayout
-        let isHome = projectsByID[current.projectID]?.homeSessionID == id
-        for op in ops { layout = try LayoutEngine.apply(op, to: layout, in: current, isHome: isHome) }
+        for op in ops { layout = try LayoutEngine.apply(op, to: layout, in: current) }
         updated.layout = layout
         // Closing a browser tab's surface removes the tab itself, in this same write (#255).
         updated.browserTabs = BrowserTabs.removingClosed(by: ops, from: current, layout: layout)
@@ -754,8 +756,7 @@ public actor StateStore {
     public func openBrowserTab(url: String, region: LayoutRegion?, in id: SessionID, newID: BrowserTabID) throws -> BrowserTabID {
         guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
-        let isHome = projectsByID[current.projectID]?.homeSessionID == id
-        let (updated, tab) = try BrowserTabs.open(url: url, region: region, in: current, newID: newID, isHome: isHome)
+        let (updated, tab) = try BrowserTabs.open(url: url, region: region, in: current, newID: newID)
         if updated != current {
             try persist(updated, from: current)
             publishUpsert(updated, cause: "openBrowserTab")
@@ -839,8 +840,7 @@ public actor StateStore {
     public func openSimulatorTab(udid: String?, region: LayoutRegion?, in id: SessionID, newID: SimulatorTabID) throws -> SimulatorTabID {
         guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
-        let isHome = projectsByID[current.projectID]?.homeSessionID == id
-        let (updated, tab) = try SimulatorTabs.open(udid: udid, region: region, in: current, newID: newID, isHome: isHome)
+        let (updated, tab) = try SimulatorTabs.open(udid: udid, region: region, in: current, newID: newID)
         if updated != current {
             try persist(updated, from: current)
             publishUpsert(updated, cause: "openSimulatorTab")
@@ -854,8 +854,7 @@ public actor StateStore {
     public func openPreviewTab(path: String, region: LayoutRegion?, in id: SessionID, newID: PreviewTabID) throws -> PreviewTab {
         guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
-        let isHome = projectsByID[current.projectID]?.homeSessionID == id
-        let (updated, tab) = try PreviewTabs.open(path: path, region: region, in: current, newID: newID, isHome: isHome)
+        let (updated, tab) = try PreviewTabs.open(path: path, region: region, in: current, newID: newID)
         if updated != current {
             try persist(updated, from: current)
             publishUpsert(updated, cause: "openPreviewTab")

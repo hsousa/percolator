@@ -32,7 +32,7 @@ public struct SidebarModel: Equatable, Sendable {
         public let pendingAgentID: AgentID?
         public let git: GitSummary?
         /// The session has an agent that has been used (`SidebarModel.hasUsedAgent`). Every session gets an agent when
-        /// it is made, so a project's home that was never prompted has one too: that one doesn't count.
+        /// it is made, so one never prompted has one too: that one doesn't count.
         public let hasAgent: Bool
         /// The session's activity time while the layout sorts sessions by `recentActivity`, else nil.
         fileprivate let orderingActivity: Date?
@@ -66,31 +66,25 @@ public struct SidebarModel: Equatable, Sendable {
     public struct ProjectSection: Identifiable, Equatable, Sendable {
         public let id: ProjectID
         public let name: String
-        /// The project's home session (`Project.homeSessionID`) when it names a live session of the project; it is not in `rows`.
-        public let home: Row?
-        /// The project's live sessions but the home; archived ones are listed by the project page (`ProjectPageModel`).
+        /// The project's live sessions; archived ones are listed by the project page (`ProjectPageModel`).
         public let rows: [Row]
         /// The section's group, nil for a top-level project.
         public let group: GroupRef?
 
-        /// The session rows the apps list under the header (#892): the live home first, then `rows`. The home is no
-        /// drag source or drop slot (the daemon keeps it out of the session order until #893).
-        public var sessionRows: [Row] { [home].compactMap(\.self) + rows }
-
-        /// The home (first) and the rows whose badge is `badge`: what an attention list (the menu bar) shows.
+        /// The rows whose badge is `badge`: what an attention list (the menu bar) shows.
         public func rows(with badge: Badge) -> [Row] {
-            sessionRows.filter { $0.badge == badge }
+            rows.filter { $0.badge == badge }
         }
 
-        /// "<project> · <session>" for an attention list; the home (named after the project) reads "<project> · Home".
+        /// "<project> · <session>" for an attention list.
         public func attentionLabel(for row: Row) -> String {
             let parts = attentionParts(for: row)
             return "\(parts.project) · \(parts.session)"
         }
 
-        /// The two halves of `attentionLabel`: the project and the session part ("Home" for the home).
+        /// The two halves of `attentionLabel`: the project and the session.
         public func attentionParts(for row: Row) -> (project: String, session: String) {
-            (name, row.id == home?.id ? String(localized: "Home") : row.name)
+            (name, row.name)
         }
     }
 
@@ -110,7 +104,7 @@ public struct SidebarModel: Equatable, Sendable {
         public let name: String
         public let projectCount: Int
         public let isCollapsed: Bool
-        /// Live sessions (homes included) of the group's projects holding a pending approval or question (`Row.pending`).
+        /// Live sessions of the group's projects holding a pending approval or question (`Row.pending`).
         /// Always computed; the UI shows it only while the group is collapsed.
         public let attentionCount: Int
     }
@@ -139,7 +133,7 @@ public struct SidebarModel: Equatable, Sendable {
     public let sections: [ProjectSection]
     public let runningCount: Int
     public let waitingCount: Int
-    /// Up to nine live sessions in the order the sidebar shows them (section order, home first, then row order; collapsed
+    /// Up to nine live sessions in the order the sidebar shows them (section order, then row order; collapsed
     /// groups are skipped), for ⌘1–9.
     public let quickSwitch: [QuickSwitchItem]
     public var quickSwitchOrder: [SessionID] { quickSwitch.map(\.id) }
@@ -164,9 +158,8 @@ public struct SidebarModel: Equatable, Sendable {
             func row(_ session: Session) -> Row {
                 Row(session: session, shared: perFolder[Self.workspaceKey(session), default: 0] > 1, byActivity: byActivity, now: now)
             }
-            let home = project.homeSessionID.flatMap { liveByID[$0] }.map(row)
             let rows = (effective.sessionOrder[id] ?? []).compactMap { liveByID[$0] }.map(row)
-            return ProjectSection(id: id, name: project.name, home: home, rows: rows, group: group)
+            return ProjectSection(id: id, name: project.name, rows: rows, group: group)
         }
 
         var items: [Item] = []
@@ -183,7 +176,7 @@ public struct SidebarModel: Equatable, Sendable {
                     ))
                 }
                 let attention = members.reduce(0) { total, section in
-                    total + section.sessionRows.count { $0.pending != nil }
+                    total + section.rows.count { $0.pending != nil }
                 }
                 items.append(.group(GroupHeader(
                     id: group.id, name: group.name, projectCount: members.count, isCollapsed: collapsed, attentionCount: attention
@@ -197,7 +190,7 @@ public struct SidebarModel: Equatable, Sendable {
         runningCount = counts.running
         waitingCount = counts.waiting
         quickSwitch = sections
-            .flatMap(\.sessionRows)
+            .flatMap(\.rows)
             .prefix(9)
             .map { QuickSwitchItem(id: $0.id, name: $0.name) }
     }
@@ -297,7 +290,7 @@ extension SidebarModel {
 extension SidebarModel {
     /// `items` narrowed to `query` (the iOS sessions list's search, #434), case- and diacritic-insensitive; a blank query
     /// keeps everything. A project whose name matches keeps all its rows; otherwise it keeps the rows whose name or
-    /// `branch` matches, and stays (with its home) while one does or its home does. A group stays while a member does, or
+    /// `branch` matches, and stays while one does. A group stays while a member does, or
     /// with every member when its own name matches. Build the model without collapsed groups to search their projects.
     public func items(matching query: String, branch: (Row) -> String?) -> [Item] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -309,8 +302,8 @@ extension SidebarModel {
         func narrowed(_ section: ProjectSection) -> ProjectSection? {
             if matches(section.name) { return section }
             let rows = section.rows.filter(rowMatches)
-            guard !rows.isEmpty || section.home.map(rowMatches) == true else { return nil }
-            return ProjectSection(id: section.id, name: section.name, home: section.home, rows: rows, group: section.group)
+            guard !rows.isEmpty else { return nil }
+            return ProjectSection(id: section.id, name: section.name, rows: rows, group: section.group)
         }
 
         var result: [Item] = []
@@ -341,7 +334,7 @@ extension SidebarModel {
 extension SidebarModel {
     /// An agent of the session has been used: it has a conversation (now, or before a `/clear`), a turn in flight or a
     /// last exit, or runs in terminal mode, or the session is running, waiting or stopped. The agent `session.create`
-    /// makes is unused until its first prompt, so a fresh home's header stays minimal.
+    /// makes is unused until its first prompt.
     static func hasUsedAgent(_ session: Session) -> Bool {
         guard !session.agents.isEmpty else { return false }
         if [.running, .waiting, .stopped].contains(session.status) { return true }

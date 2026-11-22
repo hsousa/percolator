@@ -112,27 +112,22 @@ final class TabStripFrames {
         tabs = tabs.filter { surfaces.contains($0.key) }
     }
 
-    /// The strip's pinned Home tab: the home session's main strip leads with it.
-    nonisolated static func pinned(isHome: Bool, region: LayoutRegion, surfaces: [Surface]) -> Surface? {
-        isHome && region == .main && surfaces.first == .home ? .home : nil
-    }
-
     /// The one slot rule: where a tab dropped at `pointerX` (workspace) lands among `surfaces` (midpoints over the live
     /// tab frames, `TabDropPresentation.insertionSlot`).
-    func insertionSlot(pointerX: CGFloat, surfaces: [Surface], source: Surface, pinned: Surface?) -> TabInsertionSlot {
+    func insertionSlot(pointerX: CGFloat, surfaces: [Surface], source: Surface) -> TabInsertionSlot {
         let tabs = surfaces.compactMap { surface in self.tabs[surface].map { (surface, $0) } }
         return TabDropPresentation.insertionSlot(
-            pointerX: pointerX, tabs: tabs, source: source, pinned: pinned, gap: Spacing.xs, emptyX: bar.minX + Spacing.m
+            pointerX: pointerX, tabs: tabs, source: source, gap: Spacing.xs, emptyX: bar.minX + Spacing.m
         )
     }
 
     /// The insertion line's slot: only while `drag` targets this strip from another region. On its own strip SwiftUI's
     /// reorder opens a gap at its slot, so a line there would be a second, competing cue.
-    func lineSlot(for drag: TabDragState?, region: LayoutRegion, surfaces: [Surface], pinned: Surface?) -> TabInsertionSlot? {
+    func lineSlot(for drag: TabDragState?, region: LayoutRegion, surfaces: [Surface]) -> TabInsertionSlot? {
         guard let drag, drag.target == .strip(region), drag.sourceRegion != region, let pointer = drag.pointer else {
             return nil
         }
-        return insertionSlot(pointerX: pointer.x, surfaces: surfaces, source: drag.surface, pinned: pinned)
+        return insertionSlot(pointerX: pointer.x, surfaces: surfaces, source: drag.surface)
     }
 }
 
@@ -142,7 +137,6 @@ struct TabInsertionLine: View {
     let scene: SceneModel
     let region: LayoutRegion
     let surfaces: [Surface]
-    let pinned: Surface?
     let frames: TabStripFrames
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown: CGFloat?
@@ -172,7 +166,7 @@ struct TabInsertionLine: View {
 
     /// The line's x in the bar, nil unless a drag from another region targets this strip.
     private var slotX: CGFloat? {
-        guard let slot = frames.lineSlot(for: scene.tabDrag, region: region, surfaces: surfaces, pinned: pinned) else {
+        guard let slot = frames.lineSlot(for: scene.tabDrag, region: region, surfaces: surfaces) else {
             return nil
         }
         let bar = frames.bar

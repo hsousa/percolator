@@ -7,7 +7,7 @@ import SwiftUI
 /// A region's tab strip: reorderable tabs with a close button, the same in every region (main, bottom, side). A drop
 /// only sends layout ops; the order changes when the daemon's `session.upserted` arrives.
 ///
-/// Tab drag (#265): every tab but the pinned Home drags (`dragContainer`, a `TabDragPayload`: session + surface); the
+/// Tab drag (#265): every tab drags (`dragContainer`, a `TabDragPayload`: session + surface); the
 /// drag session's phases begin and end `SceneModel.tabDrag`. A drop (own tab or another region's, through the reorder
 /// container or `dropDestination`, whichever SwiftUI picks) moves it here before the slot it landed on, once
 /// (`TabDropRouting` + `SceneModel.claimTabDrop`); another session's tab is ignored.
@@ -33,16 +33,13 @@ struct EditorTabStrip: View {
         let tabs = facts.tabs(in: region)
         let surfaces = tabs.map(\.surface)
         let bySurface = Dictionary(tabs.map { ($0.surface, $0) }, uniquingKeysWith: { first, _ in first })
-        // The home's Home tab leads main and stays there: outside the reorderable tabs, with no close affordance.
-        let pinned = TabStripFrames.pinned(isHome: facts.isHome, region: region, surfaces: surfaces)
         // Tabs are keyed by `TabDragID` (session + surface id) in the reorder, drag and drop containers alike, so a
         // drop from another session's strip never names this session's same-kind tab.
         let payloads = surfaces.map { TabDragPayload(session: facts.sessionID, surface: $0) }
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Spacing.xs) {
-                if let pinned { tabIfOpen(bySurface[pinned]) }
                 // Over the payloads themselves: the reorder container matches its items by `TabDragPayload` identity.
-                ForEach(payloads.filter { $0.surface != pinned }) { payload in
+                ForEach(payloads) { payload in
                     // The ZStack is load-bearing (#860): on macOS 27.0 a drag lift traps in SwiftUI ("Unexpected
                     // identifier type. Expected TabDragID, got TabDragID") when a reorderable item's subtree holds a
                     // conditional (`tabIfOpen`'s `if let`, `TabItem`'s favicon and close button). 27.2 is fixed.
@@ -74,7 +71,7 @@ struct EditorTabStrip: View {
                 }
             }
             .dragContainer(for: TabDragPayload.self) { (ids: [TabDragID]) -> [TabDragPayload] in
-                let dragged = payloads.filter { ids.contains($0.id) && $0.surface != pinned }
+                let dragged = payloads.filter { ids.contains($0.id) }
                 if let first = dragged.first { scene.beginTabDrag(first.surface, from: region) }
                 return dragged
             }
@@ -82,7 +79,7 @@ struct EditorTabStrip: View {
                 switch drag.phase {
                 case .initial, .active:
                     let ids = drag.draggedItemIDs(for: TabDragID.self)
-                    if let payload = payloads.first(where: { ids.contains($0.id) && $0.surface != pinned }) {
+                    if let payload = payloads.first(where: { ids.contains($0.id) }) {
                         scene.beginTabDrag(payload.surface, from: region)
                     }
                 case .ended, .dataTransferCompleted:
@@ -97,7 +94,7 @@ struct EditorTabStrip: View {
                 }
                 // Lands where the insertion line says, from the drop's own location: the drag has usually ended by now
                 // (no live pointer), and SwiftUI reports no slot for a tab from another strip.
-                let before = dropSlot(x: stripOrigin.x + drop.location.x, items: items, surfaces: surfaces, pinned: pinned) ?? reported
+                let before = dropSlot(x: stripOrigin.x + drop.location.x, items: items, surfaces: surfaces) ?? reported
                 self.drop(items.map(\.id), before: before)
             }
             .onDropSessionUpdated { drop in
@@ -123,7 +120,7 @@ struct EditorTabStrip: View {
         .onChange(of: surfaces, initial: true) { _, surfaces in stripFrames.keep(surfaces) }
         .onDisappear { if frames.strips[region] === stripFrames { frames.strips[region] = nil } }
         // The insertion line reads the drag itself: pointer updates never re-run this body.
-        .overlay { TabInsertionLine(scene: scene, region: region, surfaces: surfaces, pinned: pinned, frames: stripFrames) }
+        .overlay { TabInsertionLine(scene: scene, region: region, surfaces: surfaces, frames: stripFrames) }
     }
 
     /// The bar's and tabs' frames, for the insertion line only.
@@ -139,16 +136,15 @@ struct EditorTabStrip: View {
         guard case .strip(let other) = target, let drag = scene.tabDrag, let pointer = drag.pointer,
               let strip = frames.strips[other] else { return nil }
         let surfaces = (current?.effectiveLayout ?? facts.layout).surfaces(in: other)
-        let pinned = TabStripFrames.pinned(isHome: facts.isHome, region: other, surfaces: surfaces)
-        let slot = strip.insertionSlot(pointerX: pointer.x, surfaces: surfaces, source: drag.surface, pinned: pinned)
+        let slot = strip.insertionSlot(pointerX: pointer.x, surfaces: surfaces, source: drag.surface)
         return slot.before.map { TabDragID(session: facts.sessionID, surface: $0.id) }
     }
 
     /// The slot a drop of `items` at `x` (workspace) lands in on this strip, by `TabStripFrames.insertionSlot`: `.some(nil)`
     /// is the end; nil when no dropped tab is this session's open surface.
-    private func dropSlot(x: CGFloat, items: [TabDragPayload], surfaces: [Surface], pinned: Surface?) -> TabDragID?? {
+    private func dropSlot(x: CGFloat, items: [TabDragPayload], surfaces: [Surface]) -> TabDragID?? {
         guard let source = items.first(where: { $0.session == facts.sessionID })?.surface else { return nil }
-        let slot = stripFrames.insertionSlot(pointerX: x, surfaces: surfaces, source: source, pinned: pinned)
+        let slot = stripFrames.insertionSlot(pointerX: x, surfaces: surfaces, source: source)
         return .some(slot.before.map { TabDragID(session: facts.sessionID, surface: $0.id) })
     }
 

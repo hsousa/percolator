@@ -7,15 +7,15 @@ final class SidebarUITests: PercolatorUITestCase {
 
         XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         XCTAssertTrue(element("session-row-feature").exists)
-        // The home is a row of its own under the header (#892).
-        XCTAssertTrue(homeRow().exists, "the home has no row")
+        // The root session is a row of its own under the header (#892).
+        XCTAssertTrue(rootRow().exists, "the root session has no row")
 
         element("session-row-feature").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         waitForWindowTitle("feature")
 
-        selectHome()
-        waitForHomeTitle()
+        selectRoot()
+        waitForRootTitle()
     }
 
     /// The header's `+` opens New Session in the palette on that project (#866); the prompt names the session (#209).
@@ -43,8 +43,8 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertFalse(app.searchFields.firstMatch.exists, "the sidebar still has a filter field")
     }
 
-    /// The sidebar lists live sessions only (#216): an archived one is in the project's Home history instead.
-    func testAnArchivedSessionIsListedInHomeHistoryNotTheSidebar() async throws {
+    /// The sidebar lists live sessions only (#216): an archived one is in the project page's history instead.
+    func testAnArchivedSessionIsListedInTheProjectHistoryNotTheSidebar() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature", "other"])
         try await daemon.archive(seed.sessions[1])
         launchApp()
@@ -52,16 +52,15 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-other").waitForExistence(timeout: 20))
         XCTAssertFalse(element("session-row-feature").exists, "an archived session is listed in the sidebar")
 
-        selectHome()
-        XCTAssertTrue(element("home-history").waitForExistence(timeout: 10))
-        XCTAssertTrue(element("home-history-row-\(seed.sessions[1].id.description)").waitForExistence(timeout: 10))
-        XCTAssertFalse(element("home-history-row-\(seed.sessions[2].id.description)").exists, "a live session is in the history")
+        openProjectPage()
+        XCTAssertTrue(element("project-history-row-\(seed.sessions[1].id.description)").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("project-history-row-\(seed.sessions[2].id.description)").exists, "a live session is in the history")
         XCTAssertFalse(element("session-row-feature").exists)
     }
 
-    /// The header is always tile and name (#892): its label is the project's name alone. The home is its own row, which
-    /// gains the state once a prompt runs there ("Working": the fake turn never ends).
-    func testTheHeaderStaysMinimalAndTheHomeRowShowsItsState() async throws {
+    /// The header is always tile and name (#892): its label is the project's name alone. A session named after the
+    /// project is its own row, which gains the state once a prompt runs there ("Working": the fake turn never ends).
+    func testTheHeaderStaysMinimalAndTheRootRowShowsItsState() async throws {
         try installWorkingFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
@@ -70,12 +69,12 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertTrue(header.waitForExistence(timeout: 20))
         XCTAssertEqual(header.label, "demo", "the header isn't minimal")
 
-        selectHomeAgent()
+        selectRootAgent()
         sendPrompt("hello")
-        let row = homeRow()
+        let row = rootRow()
         let working = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'demo, Working'"), object: row)
-        XCTAssertEqual(XCTWaiter().wait(for: [working], timeout: 20), .completed, "the home row's label is \"\(row.label)\"")
-        XCTAssertEqual(header.label, "demo", "the header took the home's state (#892: the home is its own row)")
+        XCTAssertEqual(XCTWaiter().wait(for: [working], timeout: 20), .completed, "the root row's label is \"\(row.label)\"")
+        XCTAssertEqual(header.label, "demo", "the header took the row's state")
     }
 
     /// The sidebar footer: the host row, the providers card and the build queue card (only once the daemon reports

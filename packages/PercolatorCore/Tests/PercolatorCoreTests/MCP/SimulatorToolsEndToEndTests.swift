@@ -118,8 +118,7 @@ import Testing
         do {
             let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
             defer { Task { await client.close() } }
-            guard case .project(let project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))),
-                  let home = project.homeSessionID,
+            guard let home = try await client.addProjectWithRootSession(path: repo.path)?.session,
                   let agent = await daemon.manager.store.session(home)?.agents.first?.id else { throw SetupFailed() }
             rig = Rig(temp: temp, daemon: daemon, session: home, agent: agent, socket: paths.socket, worker: worker, simctl: simctl)
         } catch {

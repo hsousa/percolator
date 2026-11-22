@@ -146,8 +146,8 @@ actor FixtureDaemon {
         return UInt16(entry[entry.index(after: colon)...])
     }
 
-    /// The spec's group projects (homes only, grouped first), then a committed git repo registered as a project, plus one
-    /// worktree session per name after the first, then an invitation.
+    /// The spec's group projects (one root session each, grouped first), then a committed git repo registered as a project
+    /// with a root session named after it, plus one worktree session per name after the first, then an invitation.
     func seed(_ spec: FixtureSpec, remotePort: UInt16) async throws -> FixtureInfo {
         var groupRepos: [URL] = []
         for name in spec.group?.projects ?? [] { groupRepos.append(try await makeRepo(name)) }
@@ -176,6 +176,7 @@ actor FixtureDaemon {
             guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
                 throw FixtureError.unexpectedResponse("project.add \(repo.lastPathComponent)")
             }
+            _ = try await addRootSession(client, to: project)
             projectIDs.append(project.id)
         }
         guard let host = projectIDs.first?.host else { return }
@@ -183,6 +184,15 @@ actor FixtureDaemon {
         guard case .sidebarLayout = try await client.request(.sidebarApply(SidebarApplyParams(ops: [op]))) else {
             throw FixtureError.unexpectedResponse("sidebar.apply")
         }
+    }
+
+    /// A root session of `project` named after it.
+    private func addRootSession(_ client: DaemonClient, to project: Project) async throws -> Session {
+        let params = SessionCreateParams(projectID: project.id, name: project.name, workspace: .root)
+        guard case let .sessionCreated(created) = try await client.request(.sessionCreate(params)) else {
+            throw FixtureError.unexpectedResponse("session.create \(project.name)")
+        }
+        return created.session
     }
 
     /// Runs `body` on a fresh local connection, closed however `body` ends.
@@ -202,10 +212,10 @@ actor FixtureDaemon {
         guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
             throw FixtureError.unexpectedResponse("project.add")
         }
-        var sessions: [FixtureInfo.SessionInfo] = []
-        if let homeID = project.homeSessionID {
-            sessions.append(.init(id: homeID.description, name: spec.project))
-        }
+        // `project.add` makes no session (#893): the first one is a root session named after the project, as the
+        // daemon's project home used to be, so a test's fixture looks the same.
+        let root = try await addRootSession(client, to: project)
+        var sessions: [FixtureInfo.SessionInfo] = [.init(id: root.id.description, name: root.name)]
         for name in spec.sessions.dropFirst() {
             let params = SessionCreateParams(projectID: project.id, name: name, workspace: .newWorktree(branch: nil, baseRef: nil))
             guard case let .sessionCreated(created) = try await client.request(.sessionCreate(params)) else {

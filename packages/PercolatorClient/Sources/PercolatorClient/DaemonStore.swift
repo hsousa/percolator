@@ -363,6 +363,7 @@ public final class DaemonStore {
             mark(\.notificationFacts, !pending.notifications.isEmpty)
             mark(\.archivedSessions, !pending.archived.isEmpty)
             mark(\.sessionNames, !pending.names.isEmpty)
+            mark(\.rootSessions, !pending.roots.isEmpty)
         }
         announce(true)
         var resort = replacingAll
@@ -1033,7 +1034,7 @@ public final class DaemonStore {
         return project
     }
 
-    /// Renames the project (and its home session); the answer is upserted.
+    /// Renames the project; the answer is upserted.
     @discardableResult
     public func renameProject(_ id: ProjectID, name: String) async throws -> Project {
         guard case .project(let project) = try await send(.projectRename(ProjectRenameParams(projectID: id, name: name))) else { throw ClientError.unexpectedResponse }

@@ -77,7 +77,7 @@ final class TranscriptFileLinksUITests: PercolatorUITestCase {
         try picture.write(to: seed.repo.appending(path: "shot.png"))
 
         launchApp()
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()

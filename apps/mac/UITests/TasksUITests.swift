@@ -2,7 +2,7 @@ import XCTest
 
 final class TasksUITests: PercolatorUITestCase {
     /// Opens a seeded session and sends a first prompt, so the fake `claude` starts its tasks: the project's home, or
-    /// with `worktree` a worktree session named "work" (a sidebar row of its own; the home is the project header).
+    /// with `worktree` a worktree session named "work" (a sidebar row of its own).
     private func startTasks(worktree: Bool = false) async throws -> String {
         try installTasksFakeClaude()
         let seed = try await daemon.seed(projectName: "demo", sessions: worktree ? ["main", "work"] : ["main"])
@@ -11,7 +11,7 @@ final class TasksUITests: PercolatorUITestCase {
             XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))
             element("session-row-work").click()
         } else {
-            selectHomeAgent(timeout: 20)
+            selectRootAgent(timeout: 20)
         }
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         let field = element("composer-field")
@@ -107,7 +107,7 @@ final class TasksUITests: PercolatorUITestCase {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let tab = "tab-tasks:\(seed.sessions[0].agents[0].id)"
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
         element("toolbar-add").click()
         XCTAssertTrue(element("add-tasks").waitForExistence(timeout: 5))
@@ -118,7 +118,7 @@ final class TasksUITests: PercolatorUITestCase {
         // The daemon keeps the layout: a fresh app window finds the tab again.
         app.terminate()
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element(tab).waitForExistence(timeout: 10))
     }
 }

@@ -19,10 +19,6 @@ public struct TabPresentation: Equatable, Sendable {
 
     public init(surface: Surface, session: Session) {
         switch surface {
-        case .home:
-            title = String(localized: "Home", bundle: #bundle)
-            symbol = "house"
-            isExited = false
         case .agent:
             title = String(localized: "Agent", bundle: #bundle)
             symbol = "sparkles"

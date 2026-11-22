@@ -18,12 +18,12 @@ extension Session {
 enum TabOpening {
     /// Nothing when the tab is open and visible; reveal its region when that is collapsed (an open tab stays where the
     /// person put it); open it otherwise in `SessionLayout.openingRegion` (#666: Tasks, Diff, Files side, shown; Settings
-    /// and Home main, Home first where the daemon's default layout puts it; anything else last).
+    /// main; anything else last).
     static func ops(for surface: Surface, in layout: SessionLayout) -> [LayoutOp] {
         let region = layout.openingRegion(for: surface)
         let reveal: [LayoutOp] = layout.isCollapsed(region) ? [.setCollapsed(region, false)] : []
         guard layout.region(of: surface) != nil else {
-            return [.openTab(surface, in: region, at: surface == .home ? 0 : nil)] + reveal
+            return [.openTab(surface, in: region, at: nil)] + reveal
         }
         return reveal
     }

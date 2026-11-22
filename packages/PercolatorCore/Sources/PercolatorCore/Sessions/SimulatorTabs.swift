@@ -20,7 +20,7 @@ enum SimulatorTabs {
     /// `udid` set and a tab already on it → that tab (placed at the end of the `openingRegion` for `named` if the layout lacks it); else a new
     /// tab `newID` (≤ `maxTabs`). The tab's region is un-collapsed.
     static func open(
-        udid: String?, region named: LayoutRegion?, in session: Session, newID: SimulatorTabID, isHome: Bool
+        udid: String?, region named: LayoutRegion?, in session: Session, newID: SimulatorTabID
     ) throws -> (session: Session, tab: SimulatorTabID) {
         let udid = try udid.map(canonical)
         var result = session
@@ -44,10 +44,10 @@ enum SimulatorTabs {
         } else {
             // #666: siblings, else `named`, else side (`SessionLayout.openingRegion`).
             target = layout.openingRegion(for: surface, named: named)
-            layout = try LayoutEngine.apply(.openTab(surface, in: target, at: nil), to: layout, in: result, isHome: isHome)
+            layout = try LayoutEngine.apply(.openTab(surface, in: target, at: nil), to: layout, in: result)
         }
         if layout.isCollapsed(target) {
-            layout = try LayoutEngine.apply(.setCollapsed(target, false), to: layout, in: result, isHome: isHome)
+            layout = try LayoutEngine.apply(.setCollapsed(target, false), to: layout, in: result)
         }
         if layout != session.effectiveLayout { result.layout = layout }
         return (result, id)

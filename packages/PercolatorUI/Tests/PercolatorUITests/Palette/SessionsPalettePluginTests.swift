@@ -10,9 +10,8 @@ import Testing
     let actions = FakePaletteActions()
 
     init() {
-        source.projects[.local] = [F.project("p", name: "App", home: "home")]
+        source.projects[.local] = [F.project("p", name: "App")]
         source.sessions[.local] = [
-            F.session("home", name: "App", project: "p"),
             F.session("s1", name: "Fix login", project: "p", workspace: .worktree(path: "/wt/s1", branch: "fix-login", baseRef: "main", owned: true),
                       activity: 30, provider: .codex),
             F.session("s2", name: "Docs", project: "p", git: GitSummary(branch: "main"), activity: 20),
@@ -28,8 +27,14 @@ import Testing
         try #require(plugin.items(in: context).first { $0.title == title })
     }
 
-    @Test func listsTheHostsLiveSessionsWithoutHomesOrArchived() {
+    @Test func listsTheHostsLiveSessionsWithoutArchived() {
         #expect(plugin.items(in: F.context()).map(\.title) == ["Fix login", "Docs"])
+    }
+
+    /// #893: a session named after its project (a former home) is listed like any other.
+    @Test func aSessionNamedAfterItsProjectIsListed() {
+        source.sessions[.local] = [F.session("root", name: "App", project: "p")]
+        #expect(plugin.items(in: F.context()).map(\.title) == ["App"])
     }
 
     @Test func theRowNamesItsProjectBranchAndProviders() throws {

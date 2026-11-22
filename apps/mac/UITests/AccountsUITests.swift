@@ -143,7 +143,7 @@ final class AccountsUITests: PercolatorUITestCase {
 
     func testTheAccountMenuAsksBeforeSwitchingAStartedSession() async throws {
         try installRecordedFakeClaude()
-        // A worktree session: the account menu is a row's, and the home is the project header, not a row.
+        // A worktree session: the account menu is a row's (every session is a row of its own).
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "billing"])
         let account = try await createAccount("Work")
         let (client, _) = try await daemon.connect()

@@ -153,8 +153,8 @@ private struct ProjectRows: View {
     let endsBeforeAnotherProject: Bool
 
     var body: some View {
-        // The live home is the first session row (#892); the header opens the project page.
-        let rows = section.sessionRows
+        // The header opens the project page (#892); the project's sessions follow it.
+        let rows = section.rows
         ProjectHeaderRow(section: section, store: store)
             .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && rows.isEmpty))
         ForEach(rows) { row in

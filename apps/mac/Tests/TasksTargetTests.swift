@@ -31,13 +31,12 @@ import Testing
         #expect(TabOpening.ops(for: surface, in: SessionLayout(main: [.agent(Self.first)], sideCollapsed: false)) == [.openTab(surface, in: .side, at: nil)])
     }
 
-    /// #666: Diff and Files open in side; Settings and Home stay in main (Home first).
+    /// #666: Diff and Files open in side; Settings stays in main.
     @Test func eachKindOpensInItsDefaultRegion() {
         let layout = SessionLayout(main: [.agent(Self.first)])
         #expect(TabOpening.ops(for: .diff, in: layout) == [.openTab(.diff, in: .side, at: nil), .setCollapsed(.side, false)])
         #expect(TabOpening.ops(for: .files, in: layout) == [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
         #expect(TabOpening.ops(for: .settings, in: layout) == [.openTab(.settings, in: .main, at: nil)])
-        #expect(TabOpening.ops(for: .home, in: layout) == [.openTab(.home, in: .main, at: 0)])
     }
 
     /// #666: a Diff the person moved to main stays there (was: `openTab(.diff, in: .main)` pulled it back from anywhere).

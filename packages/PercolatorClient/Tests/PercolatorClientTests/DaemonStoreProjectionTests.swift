@@ -61,6 +61,45 @@ import PercolatorProtocol
         #expect(Set(store.archivedSessions.map(\.id)) == Set(all.values.filter { $0.status == .archived }.map(\.id)), sourceLocation: sourceLocation)
         #expect(store.archivedSessions.allSatisfy { all[$0.id] == $0 }, sourceLocation: sourceLocation)
         #expect(store.sessionNames == all.mapValues(SessionNameFacts.init), sourceLocation: sourceLocation)
+        for project in Set(all.values.map(\.projectID)) {
+            let roots = Set(all.values.filter { $0.projectID == project && $0.workspace == .root }.map(\.id))
+            #expect(store.rootSessionIDs(in: project) == roots, sourceLocation: sourceLocation)
+        }
+    }
+
+    /// #893: the Disk section's root sessions wake only on a root session coming or going, never on another change.
+    @Test(.timeLimit(.minutes(1)))
+    func rootSessionIDsWakeOnlyWhenARootSessionComesOrGoes() async {
+        let root = Fixtures.session("root", in: Self.project)
+        let worktree = Fixtures.session(
+            "wt", in: Self.project, workspace: .worktree(path: "/w/wt", branch: "b", baseRef: nil, owned: true)
+        )
+        var h = await connected(sessions: [root, worktree])
+        let store = h.store
+        #expect(store.rootSessionIDs(in: Self.project.id) == [root.id])
+
+        var roots = track { _ = store.rootSessionIDs(in: Self.project.id) }
+        var busy = root
+        busy.status = .running
+        busy.unread = true
+        await h.emit(.sessionUpserted(busy))
+        var renamed = worktree
+        renamed.name = "renamed"
+        await h.emit(.sessionUpserted(renamed))
+        #expect(roots.value == 0, "a status, unread mark or another session's rename leaves the root sessions alone")
+
+        roots = track { _ = store.rootSessionIDs(in: Self.project.id) }
+        let second = Fixtures.session("second", in: Self.project)
+        await h.emit(.sessionUpserted(second))
+        #expect(roots.value == 1)
+        #expect(store.rootSessionIDs(in: Self.project.id) == [root.id, second.id])
+
+        roots = track { _ = store.rootSessionIDs(in: Self.project.id) }
+        await h.emit(.sessionRemoved(SessionRemoved(sessionID: second.id, projectID: Self.project.id)))
+        #expect(roots.value == 1)
+        #expect(store.rootSessionIDs(in: Self.project.id) == [root.id])
+        expectMatchesFullRecomputation(store)
+        await store.stop()
     }
 
     /// #233: names and pending names wake `sessionNames` readers; nothing else does.

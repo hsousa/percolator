@@ -148,8 +148,8 @@ import Testing
         let r = try await rig()
         defer { r.f.temp.remove() }
         let work = try await r.service.create(label: "Work", provider: .codex)
-        let project = try await r.f.manager.addProject(path: r.f.repo.path)
-        try await r.f.store.updateSession(try #require(project.homeSessionID)) { $0.accountID = work.id }
+        let root = try await r.f.rootSession()
+        try await r.f.store.updateSession(root.id) { $0.accountID = work.id }
         try r.codex.enqueue(try Self.heldRead(Self.signedOutAnswer, gate: "old"))
         try r.codex.enqueue(try Self.accountRead(Self.signedInAnswer))
         let service = r.service

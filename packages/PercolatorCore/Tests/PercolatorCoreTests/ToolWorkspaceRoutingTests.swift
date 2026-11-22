@@ -79,8 +79,6 @@ import PercolatorProtocol
             ("open terminal", [.openTab(.terminal(terminal.id), in: .main, at: nil)]),
             ("open settings", [.openTab(.settings, in: .main, at: nil)]),
             ("close settings", [.closeTab(.settings)]),
-            ("open home", [.openTab(.home, in: .main, at: nil)]),
-            ("close home", [.closeTab(.home)]),
             ("open unknown", [.openTab(unknown, in: .main, at: nil)]),
             ("move unknown", [.moveTab(unknown, to: .main, at: nil)]),
             ("close unknown", [.closeTab(unknown)]),

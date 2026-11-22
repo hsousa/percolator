@@ -181,15 +181,8 @@ struct WorkspaceActions {
         scene.select(surface, in: target)
     }
 
-    /// Selects the project's home session and opens its Home tab, or focuses it when it is open already. Only for the
-    /// home session: the daemon would accept `.home` on any session, so callers offer it on the home alone.
-    func openHome(in home: Session) async {
-        scene.selectedSessionID = home.id
-        await openSingleton(.home, in: home)
-    }
-
-    /// Restores an archived session, expands its collapsed sidebar group and selects it. The refusal's text (nil on success) is for the caller to show inline (Home's
-    /// history), never the window's alert; `worktreeMissing` leaves the session archived.
+    /// Restores an archived session, expands its collapsed sidebar group and selects it. The refusal's text (nil on success) is for the caller to show inline (the
+    /// project page's history), never the window's alert; `worktreeMissing` leaves the session archived.
     func restore(_ id: SessionID) async -> String? {
         do {
             let restored = try await store.unarchiveSession(id)
@@ -295,13 +288,12 @@ struct WorkspaceActions {
     }
 
     /// Moves a tab to `region` before `before` (nil: at the end) as one `layout.apply` batch (`TabMove.ops`: opens a
-    /// collapsed target), then selects and focuses it there. Nothing to do (Home, not open, no-op) sends nothing; a
+    /// collapsed target), then selects and focuses it there. Nothing to do (not open, no-op) sends nothing; a
     /// refusal (`notFound`: closed meanwhile) shows in the window's alert.
     /// Returns the session the daemon answered with (nil: nothing sent, or refused).
     @discardableResult
     func moveTab(_ surface: Surface, to region: LayoutRegion, before: Surface?, in session: Session) async -> Session? {
-        let pinned: Surface? = SettingsModel.isHome(session, in: store.projects) ? .home : nil
-        let ops = TabMove.ops(moving: surface, to: region, before: before, in: session.effectiveLayout, pinned: pinned)
+        let ops = TabMove.ops(moving: surface, to: region, before: before, in: session.effectiveLayout)
         guard !ops.isEmpty else { return nil }
         do {
             let updated = try await store.applyLayout(ops, to: session.id)

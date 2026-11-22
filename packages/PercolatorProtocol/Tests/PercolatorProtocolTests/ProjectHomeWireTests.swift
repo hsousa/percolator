@@ -10,21 +10,16 @@ import Testing
         try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
-    @Test func projectWithoutHomeSessionIDDecodesAsNil() throws {
-        let project = Project(id: Self.projectID, name: "n", path: "/p", isGitRepository: false)
+    /// #893 (ADR 0020): an older peer's or file's `homeSessionID` decodes and is ignored; it is never encoded.
+    @Test func anOlderHomeSessionIDIsIgnoredAndNeverEncoded() throws {
+        let project = Project(id: Self.projectID, name: "n", path: "/p", isGitRepository: true)
         var json = try object(PercolatorJSON.encoder().encode(project))
-        json.removeValue(forKey: "homeSessionID")
+        #expect(json["homeSessionID"] == nil)
+        json["homeSessionID"] = "h:s"
         let data = try JSONSerialization.data(withJSONObject: json)
         let decoded = try PercolatorJSON.decoder().decode(Project.self, from: data)
-        #expect(decoded.homeSessionID == nil)
         #expect(decoded == project)
-    }
-
-    @Test func projectHomeSessionIDRoundTrips() throws {
-        let home = SessionID(host: Self.host, local: "s")
-        let project = Project(id: Self.projectID, name: "n", path: "/p", isGitRepository: true, homeSessionID: home)
-        let data = try PercolatorJSON.encoder().encode(project)
-        #expect(try PercolatorJSON.decoder().decode(Project.self, from: data).homeSessionID == home)
+        #expect(try object(PercolatorJSON.encoder().encode(decoded))["homeSessionID"] == nil)
     }
 
     @Test func settingsSurfaceEncodesAsKindOnly() throws {
@@ -44,30 +39,14 @@ import Testing
         #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: data) == envelope)
     }
 
-    @Test func homeSurfaceEncodesAsKindOnly() throws {
-        let data = try PercolatorJSON.encoder().encode(Surface.home)
-        let json = try object(data)
-        #expect(json["kind"] as? String == "home")
-        #expect(json.count == 1)
-        #expect(try PercolatorJSON.decoder().decode(Surface.self, from: data) == .home)
-        #expect(Surface.home.id == "home")
-    }
-
-    @Test func aLayoutHoldingHomeRoundTrips() throws {
-        let layout = SessionLayout(main: [.home, .diff], side: [.settings], sideCollapsed: false)
-        let data = try PercolatorJSON.encoder().encode(layout)
-        let decoded = try PercolatorJSON.decoder().decode(SessionLayout.self, from: data)
-        #expect(decoded == layout)
-        #expect(decoded.main.first == .home)
-    }
-
-    @Test func homeSurfaceSurvivesReconcile() {
-        let session = Session(
-            id: SessionID(host: Self.host, local: "s"), projectID: Self.projectID, name: "n", workspace: .root,
-            status: .idle, agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
-        )
-        let layout = SessionLayout(main: [.home])
-        #expect(layout.reconciled(from: session, to: session).main == [.home])
+    /// `Surface.home` is retired (#893): a stored or older peer's Home tab is an unknown surface, kept as it came.
+    @Test func aHomeTabDecodesAsAnUnknownSurface() throws {
+        let data = Data(#"{"main": [{"kind": "home"}, {"kind": "diff"}]}"#.utf8)
+        let layout = try PercolatorJSON.decoder().decode(SessionLayout.self, from: data)
+        #expect(layout.main == [.unknown(kind: "home", id: nil), .diff])
+        #expect(Surface.unknown(kind: "home", id: nil).isRetiredHome)
+        #expect(!Surface.unknown(kind: "home2", id: nil).isRetiredHome)
+        #expect(!Surface.settings.isRetiredHome)
     }
 
     @Test func sessionUnarchiveRoundTripsWithItsMethod() throws {

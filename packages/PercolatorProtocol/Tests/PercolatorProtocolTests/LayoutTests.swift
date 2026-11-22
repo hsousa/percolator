@@ -113,7 +113,6 @@ import Testing
     /// #820: a new session's side panel takes half the window; a stored width (dragged or an older default) is kept.
     @Test func aNewLayoutsSidePanelTakesHalfAndAStoredWidthIsKept() throws {
         #expect(SessionLayout.default(for: Self.session()).sideFraction == 0.5)
-        #expect(SessionLayout.default(for: Self.session(), isHome: true).sideFraction == 0.5)
         #expect(SessionLayout().sideFraction == 0.5)
         let stored = try PercolatorJSON.decoder().decode(SessionLayout.self, from: Data(#"{"sideFraction":0.3}"#.utf8))
         #expect(stored.sideFraction == 0.3)
@@ -133,22 +132,21 @@ import Testing
         #expect(SessionLayout.default(for: Self.session()).bottomCollapsed)
     }
 
-    @Test func aHomesDefaultLayoutLeadsWithHome() {
-        let session = Self.session(terminals: [Self.terminalA])
-        let home = SessionLayout.default(for: session, isHome: true)
-        #expect(home.main == [.home, .agent(Self.agent)])
-        #expect(home.bottom == [.terminal(Self.terminalA)])
-        #expect(!home.bottomCollapsed)
-        // Not a home: no Home tab.
-        #expect(!SessionLayout.default(for: session).main.contains(.home))
-    }
-
-    @Test func aStoredLayoutWithoutHomeIsKeptAndReconcilingKeepsHome() {
-        let stored = SessionLayout(main: [.agent(Self.agent)])
-        #expect(Self.session(layout: stored).effectiveLayout == stored)
-        let withHome = SessionLayout(main: [.home, .agent(Self.agent)])
-        let session = Self.session()
-        #expect(withHome.reconciled(from: session, to: session).main == [.home, .agent(Self.agent)])
+    /// #893: `droppingRetiredHome` removes only `home` tabs, from every region, keeping the rest of the layout.
+    @Test func droppingRetiredHomeKeepsEverythingElse() {
+        let home = Surface.unknown(kind: "home", id: nil)
+        let other = Surface.unknown(kind: "hologram", id: "x")
+        let layout = SessionLayout(
+            main: [home, .agent(Self.agent)], bottom: [.terminal(Self.terminalA), home], side: [other, home],
+            bottomFraction: 0.4, sideFraction: 0.3, bottomCollapsed: true, sideCollapsed: true
+        )
+        let dropped = layout.droppingRetiredHome()
+        #expect(dropped.main == [.agent(Self.agent)])
+        #expect(dropped.bottom == [.terminal(Self.terminalA)])
+        #expect(dropped.side == [other])
+        #expect(dropped.bottomFraction == 0.4 && dropped.sideFraction == 0.3)
+        #expect(dropped.bottomCollapsed && dropped.sideCollapsed)
+        #expect(SessionLayout(main: [.agent(Self.agent)]).droppingRetiredHome() == SessionLayout(main: [.agent(Self.agent)]))
     }
 
     @Test func reconcilingDropsGoneSurfacesAndAppendsNewOnesToTheirDefaultRegion() {

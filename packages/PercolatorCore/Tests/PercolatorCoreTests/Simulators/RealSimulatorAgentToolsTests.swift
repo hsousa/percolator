@@ -197,8 +197,7 @@ private struct AgentToolsRig {
         try await daemon.start()
         do {
             let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
-            guard case .project(let project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))),
-                  let home = project.homeSessionID,
+            guard let home = try await client.addProjectWithRootSession(path: repo.path)?.session,
                   let agent = await daemon.manager.store.session(home)?.agents.first?.id else {
                 await client.close()
                 throw SetupFailed()

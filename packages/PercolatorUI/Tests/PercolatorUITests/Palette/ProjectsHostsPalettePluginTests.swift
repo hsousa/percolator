@@ -10,8 +10,8 @@ import Testing
     let actions = FakePaletteActions()
 
     init() {
-        source.projects[.local] = [F.project("p", name: "App", home: "home"), F.project("n", name: "Notes", path: "/tmp/notes")]
-        source.projects[F.studio] = [F.project("q", name: "Server", host: F.studioID, path: "/Users/me/server", home: "h")]
+        source.projects[.local] = [F.project("p", name: "App"), F.project("n", name: "Notes", path: "/tmp/notes")]
+        source.projects[F.studio] = [F.project("q", name: "Server", host: F.studioID, path: "/Users/me/server")]
     }
 
     var plugin: ProjectsPalettePlugin { ProjectsPalettePlugin(source: source, actions: actions) }
@@ -26,16 +26,13 @@ import Testing
         #expect(plugin.items(in: F.context(scope: .all)).count == 3)
     }
 
-    @Test func homeFirstThenNewSessionSettingsAndFinder() throws {
+    /// #893: no Open Home; every project offers New Session, its settings (the project page, #892) and Finder.
+    @Test func newSessionThenSettingsAndFinder() throws {
         let app = try item("App")
         #expect(app.subtitle == "~/Code/app")
-        #expect(app.actions.map(\.id) == ["open-home", "new-session", "settings", "reveal"])
-        for id in ["open-home", "new-session", "settings", "reveal"] { app.run(id) }
-        #expect(actions.log == ["home mac:p", "new-session mac:p local", "project-settings mac:p", "finder /Users/me/Code/app"])
-    }
-
-    /// Project settings are on the project page (#892): a project without a home has them too.
-    @Test func withoutAHomeNewSessionLeadsThenSettingsAndFinder() throws {
+        #expect(app.actions.map(\.id) == ["new-session", "settings", "reveal"])
+        for id in ["new-session", "settings", "reveal"] { app.run(id) }
+        #expect(actions.log == ["new-session mac:p local", "project-settings mac:p", "finder /Users/me/Code/app"])
         #expect(try item("Notes").actions.map(\.id) == ["new-session", "settings", "reveal"])
         #expect(try item("Notes").subtitle == "/tmp/notes")
     }

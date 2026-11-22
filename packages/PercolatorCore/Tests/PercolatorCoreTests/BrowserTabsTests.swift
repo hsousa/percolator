@@ -22,7 +22,7 @@ import PercolatorProtocol
     }
 
     @Test func openingAddsATabAtTheEndOfTheSideRegionAndShowsIt() throws {
-        let (session, id) = try BrowserTabs.open(url: "http://localhost:5173/", region: .side, in: Self.session(), newID: Self.fresh, isHome: false)
+        let (session, id) = try BrowserTabs.open(url: "http://localhost:5173/", region: .side, in: Self.session(), newID: Self.fresh)
         #expect(id == Self.fresh)
         #expect(session.browserTabs == [BrowserTab(id: Self.fresh, url: "http://localhost:5173/")])
         #expect(session.layout?.side == [.browser(Self.fresh)])
@@ -31,7 +31,7 @@ import PercolatorProtocol
     }
 
     @Test func openingIntoACollapsedBottomShowsIt() throws {
-        let (session, _) = try BrowserTabs.open(url: "", region: .bottom, in: Self.session(), newID: Self.fresh, isHome: false)
+        let (session, _) = try BrowserTabs.open(url: "", region: .bottom, in: Self.session(), newID: Self.fresh)
         #expect(session.layout?.bottom == [.browser(Self.fresh)])
         #expect(session.layout?.bottomCollapsed == false)
     }
@@ -40,14 +40,14 @@ import PercolatorProtocol
         let tab = BrowserTab(id: Self.first, url: "http://localhost:5173/", title: "Vite")
         let layout = SessionLayout(main: [.agent(Self.agent), .browser(Self.first)])
         let before = Self.session(tabs: [tab], layout: layout)
-        let (session, id) = try BrowserTabs.open(url: tab.url, region: .side, in: before, newID: Self.fresh, isHome: false)
+        let (session, id) = try BrowserTabs.open(url: tab.url, region: .side, in: before, newID: Self.fresh)
         #expect(id == Self.first)
         #expect(session == before)
     }
 
     @Test func aReusedTabThatIsNotPlacedGoesToTheRegion() throws {
         let tab = BrowserTab(id: Self.first, url: "http://localhost:5173/")
-        let (session, id) = try BrowserTabs.open(url: tab.url, region: .main, in: Self.session(tabs: [tab]), newID: Self.fresh, isHome: false)
+        let (session, id) = try BrowserTabs.open(url: tab.url, region: .main, in: Self.session(tabs: [tab]), newID: Self.fresh)
         #expect(id == Self.first)
         #expect(session.browserTabs == [tab])
         #expect(session.layout?.main == [.agent(Self.agent), .browser(Self.first)])
@@ -59,23 +59,23 @@ import PercolatorProtocol
         let tab = BrowserTab(id: Self.first, url: "http://127.0.0.1:8765/")
         let layout = SessionLayout(main: [.agent(Self.agent)], side: [.browser(Self.first)], sideCollapsed: false)
         let before = Self.session(tabs: [tab], layout: layout)
-        let (joined, id) = try BrowserTabs.open(url: "http://127.0.0.1:8765/?v=2", region: nil, in: before, newID: Self.fresh, isHome: false)
+        let (joined, id) = try BrowserTabs.open(url: "http://127.0.0.1:8765/?v=2", region: nil, in: before, newID: Self.fresh)
         #expect(id == Self.fresh)
         #expect(joined.layout?.side == [.browser(Self.first), .browser(Self.fresh)])
         #expect(joined.layout?.main == [.agent(Self.agent)])
-        let (named, _) = try BrowserTabs.open(url: "http://127.0.0.1:8765/?v=2", region: .main, in: before, newID: Self.fresh, isHome: false)
+        let (named, _) = try BrowserTabs.open(url: "http://127.0.0.1:8765/?v=2", region: .main, in: before, newID: Self.fresh)
         #expect(named.layout?.main == [.agent(Self.agent), .browser(Self.fresh)])
     }
 
     @Test func withoutARegionTheFirstTabGoesToSide() throws {
-        let (session, _) = try BrowserTabs.open(url: "", region: nil, in: Self.session(), newID: Self.fresh, isHome: false)
+        let (session, _) = try BrowserTabs.open(url: "", region: nil, in: Self.session(), newID: Self.fresh)
         #expect(session.layout?.side == [.browser(Self.fresh)])
         #expect(session.layout?.sideCollapsed == false)
     }
 
     @Test func aNewTabIsNeverReused() throws {
-        let (once, _) = try BrowserTabs.open(url: "", region: .side, in: Self.session(), newID: Self.first, isHome: false)
-        let (twice, id) = try BrowserTabs.open(url: "", region: .side, in: once, newID: Self.fresh, isHome: false)
+        let (once, _) = try BrowserTabs.open(url: "", region: .side, in: Self.session(), newID: Self.first)
+        let (twice, id) = try BrowserTabs.open(url: "", region: .side, in: once, newID: Self.fresh)
         #expect(id == Self.fresh)
         #expect(twice.browserTabs?.map(\.id) == [Self.first, Self.fresh])
         #expect(twice.layout?.side == [.browser(Self.first), .browser(Self.fresh)])
@@ -84,13 +84,13 @@ import PercolatorProtocol
     @Test func onlyWebAddressesOpen() {
         let long = "https://example.com/" + String(repeating: "a", count: BrowserTabs.maxURLBytes)
         for url in ["file:///etc/passwd", "javascript:alert(1)", "ftp://example.com", "localhost:5173", "http://", "about:blank", long] {
-            #expect(code { _ = try BrowserTabs.open(url: url, region: .side, in: Self.session(), newID: Self.fresh, isHome: false) } == .invalidRequest, "\(url)")
+            #expect(code { _ = try BrowserTabs.open(url: url, region: .side, in: Self.session(), newID: Self.fresh) } == .invalidRequest, "\(url)")
         }
     }
 
     @Test func aSessionHoldsAtMostMaxTabs() {
         let tabs = (0..<BrowserTabs.maxTabs).map { BrowserTab(id: BrowserTabID(host: Self.host, local: "t\($0)"), url: "") }
-        #expect(code { _ = try BrowserTabs.open(url: "", region: .side, in: Self.session(tabs: tabs), newID: Self.fresh, isHome: false) } == .invalidRequest)
+        #expect(code { _ = try BrowserTabs.open(url: "", region: .side, in: Self.session(tabs: tabs), newID: Self.fresh) } == .invalidRequest)
     }
 
     @Test func updateStoresTheURLAndATrimmedCappedTitle() throws {

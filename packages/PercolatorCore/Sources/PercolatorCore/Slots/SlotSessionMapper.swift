@@ -8,7 +8,7 @@ enum SlotSessionMapper {
         let components: [String]
         let caseInsensitive: Bool
         let session: Session
-        /// Tie-break among equally long roots: worktree session, then the project's home session, then oldest.
+        /// Tie-break among equally long roots: worktree session, then oldest.
         let rank: Int
     }
 
@@ -68,7 +68,7 @@ enum SlotSessionMapper {
             let path = session.workspace(in: project).canonicalized.path
             let rank: Int = switch session.workspace {
             case .worktree: 0
-            case .root: project.homeSessionID == session.id ? 1 : 2
+            case .root: 1
             }
             return Root(components: components(path), caseInsensitive: caseInsensitive(path), session: session, rank: rank)
         }

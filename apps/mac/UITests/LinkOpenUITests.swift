@@ -31,7 +31,7 @@ final class LinkOpenUITests: PercolatorUITestCase {
     private func sendHello(extraArguments: [String] = []) async throws -> (XCUIElement, XCUIElement) {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp(extraArguments: extraArguments)
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()
@@ -74,7 +74,7 @@ final class LinkOpenUITests: PercolatorUITestCase {
         XCTAssertTrue(element("browser-surface").exists, "the new tab isn't shown")
 
         let stored = try await daemon.poll("the daemon keeps the linked page", timeout: .seconds(10)) {
-            // The click lands in the project's home agent (`seed`'s first session is the home, whatever it is named).
+            // The click lands in the seeded root session's agent (`seed`'s first session, whatever `names[0]` says).
             try await self.daemon.sessions().lazy.compactMap { $0.browserTabs?.first }.first
         }
         // The tab opens on the link; once the page commits, the host reports Chromium's canonical URL (empty path as

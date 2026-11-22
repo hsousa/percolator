@@ -12,10 +12,12 @@ final class NewSessionUITests: PercolatorUITestCase {
 
     override func makeDaemon() throws -> TestDaemon { try TestDaemon(autoName: true) }
 
-    /// Seeds `demo` (+ branches), launches and opens New Session from the header's `+`.
-    private func openPalette(seedBranches: [String] = []) async throws {
+    /// Seeds `demo` (+ branches), launches and opens New Session from the header's `+`. `beforeLaunch` runs once the
+    /// project is seeded (its root session needs a provider that runs, #893).
+    private func openPalette(seedBranches: [String] = [], beforeLaunch: () throws -> Void = {}) async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         for branch in seedBranches { try daemon.seedBranch(branch, in: seed.repo) }
+        try beforeLaunch()
         launchApp()
         openNewSession { self.newSessionButton().click() }
     }
@@ -59,9 +61,9 @@ final class NewSessionUITests: PercolatorUITestCase {
         try installRecordedFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        // The window shows the project's home: ⌘N starts in that project.
-        selectHome()
-        waitForHomeTitle()
+        // The window shows the seeded root session: ⌘N starts in that project.
+        selectRoot()
+        waitForRootTitle()
         openNewSession()
         XCTAssertEqual(element("palette-new-session-project").label, "demo")
         app.typeText(Self.prompt)
@@ -78,8 +80,8 @@ final class NewSessionUITests: PercolatorUITestCase {
     func testNewSessionFromTheCommandPaletteIsAStepOfIt() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome()
-        waitForHomeTitle()
+        selectRoot()
+        waitForRootTitle()
         app.typeKey("k", modifierFlags: .command)
         let field = element("palette-field")
         XCTAssertTrue(field.waitForExistence(timeout: 5), "⌘K opened no palette")
@@ -227,8 +229,7 @@ final class NewSessionUITests: PercolatorUITestCase {
     /// A claude the daemon can't resolve (`claude.binaryPath` names no file): `session.create` is refused
     /// `providerUnavailable`, New Session stays with the error, and no session is added.
     func testAnUnavailableProviderRefusesTheSessionInline() async throws {
-        try writeConfig(binary: daemon.home.appending(path: "no-such-claude"))
-        try await openPalette()
+        try await openPalette { try self.writeConfig(binary: self.daemon.home.appending(path: "no-such-claude")) }
         submit(Self.prompt)
         expectError(containing: "isn't available on this Mac")
         XCTAssertFalse(element("session-row-\(Self.prompt)").exists, "a session was added")

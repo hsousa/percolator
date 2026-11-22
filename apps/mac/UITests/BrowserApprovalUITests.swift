@@ -10,20 +10,20 @@ final class BrowserApprovalUITests: PercolatorUITestCase {
     private static let url = "https://approval.test/start"
     private static let site = "approval.test"
 
-    /// Seeds a project, starts the app on its home, prompts the home's agent once so the fake `claude` runs (its MCP grant
+    /// Seeds a project, starts the app on its root session, prompts the root session's agent once so the fake `claude` runs (its MCP grant
     /// lives as long as that process) and connects as that agent.
     private func start() async throws -> (home: Session, tool: ToolConnectionHelper) {
         try installRecordedFakeClaude()
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome()
-        waitForHomeTitle()
+        selectRoot()
+        waitForRootTitle()
         let (client, _) = try await daemon.connect()
-        try await client.prompt("hello", to: seed.home.agents[0].id)
+        try await client.prompt("hello", to: seed.root.agents[0].id)
         await client.close()
         let tool = try await ToolConnectionHelper.connect(home: daemon.home)
         addTeardownBlock { await tool.close() }
-        return (seed.home, tool)
+        return (seed.root, tool)
     }
 
     private func waitUntilEnabled(_ identifier: String) {

@@ -51,9 +51,8 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         let seen = Seen()
         let store = f.store
-        let homes = Set(await store.projects.compactMap(\.homeSessionID))
         await f.manager.setBeforeWorktreeAddForTesting { directory in
-            let sessions = await store.snapshot.sessions.filter { !homes.contains($0.id) }
+            let sessions = await store.snapshot.sessions
             await seen.record(sessions, existed: FileManager.default.fileExists(atPath: directory.path))
         }
         let events = f.hub.subscribe()
@@ -130,7 +129,7 @@ import PercolatorProtocol
         let observed = await statuses(named: "Clash", in: events) { _, removed in removed }
         #expect(observed.statuses == [.creating])
         #expect(observed.removed)
-        #expect(await f.nonHomeSessions().isEmpty)
+        #expect(await f.allSessions().isEmpty)
         #expect(try await WorktreeService().branchExists(repository: f.repo, branch: "taken"))
         let directory = f.paths.worktreesRoot.appending(path: "snout/clash", directoryHint: .isDirectory)
         #expect(!FileManager.default.fileExists(atPath: directory.path))
@@ -161,7 +160,7 @@ import PercolatorProtocol
         await #expect(throws: (any Error).self) { try await create(f, project, name: "Unsaved") }
 
         // Gone from the store and from clients too, though the file couldn't be written.
-        #expect(await f.nonHomeSessions().isEmpty)
+        #expect(await f.allSessions().isEmpty)
         let observed = await statuses(named: "Unsaved", in: events) { _, removed in removed }
         #expect(observed.statuses == [.creating] && observed.removed)
 

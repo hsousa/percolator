@@ -29,7 +29,7 @@ final class ForkSessionUITests: PercolatorUITestCase {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         for branch in seedBranches { try daemon.seedBranch(branch, in: seed.repo) }
         launchApp()
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         send("first")
         let transcript = app.scrollViews["transcript"].firstMatch
         let first = reply("First turn.")

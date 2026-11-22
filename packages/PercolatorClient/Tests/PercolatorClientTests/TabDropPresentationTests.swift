@@ -67,16 +67,17 @@ import PercolatorProtocol
     // MARK: Insertion slot
 
     static let gap: CGFloat = 4
-    /// Home 10..60, agent 64..140, diff 144..200, files 204..280 (workspace x).
+    static let first = Surface.unknown(kind: "first", id: nil)
+    /// first 10..60, diff 64..140, files 144..200, settings 204..280 (workspace x).
     static let tabs: [(Surface, CGRect)] = [
-        (.home, CGRect(x: 10, y: 0, width: 50, height: 24)),
+        (first, CGRect(x: 10, y: 0, width: 50, height: 24)),
         (.diff, CGRect(x: 64, y: 0, width: 76, height: 24)),
         (.files, CGRect(x: 144, y: 0, width: 56, height: 24)),
         (.settings, CGRect(x: 204, y: 0, width: 76, height: 24))
     ]
 
-    static func slot(_ pointerX: CGFloat, source: Surface? = nil, pinned: Surface? = .home) -> TabInsertionSlot {
-        TabDropPresentation.insertionSlot(pointerX: pointerX, tabs: tabs, source: source, pinned: pinned, gap: gap, emptyX: 12)
+    static func slot(_ pointerX: CGFloat, source: Surface? = nil) -> TabInsertionSlot {
+        TabDropPresentation.insertionSlot(pointerX: pointerX, tabs: tabs, source: source, gap: gap, emptyX: 12)
     }
 
     @Test func slotBeforeTheFirstTabWhoseMidpointIsRightOfThePointer() {
@@ -91,11 +92,9 @@ import PercolatorProtocol
         #expect(Self.slot(101.9) == TabInsertionSlot(before: .diff, x: 62))
     }
 
-    @Test func slotNeverBeforePinnedHome() {
-        // Over Home's left half: the first slot is still after Home.
-        #expect(Self.slot(15) == TabInsertionSlot(before: .diff, x: 62))
-        // Without a pinned Home it is an ordinary tab.
-        #expect(Self.slot(15, pinned: nil) == TabInsertionSlot(before: .home, x: 8))
+    /// #893: nothing is pinned; over the first tab's left half the slot is before it.
+    @Test func slotBeforeTheFirstTab() {
+        #expect(Self.slot(15) == TabInsertionSlot(before: Self.first, x: 8))
     }
 
     @Test func slotSkipsTheSourceTab() {
@@ -106,10 +105,10 @@ import PercolatorProtocol
     }
 
     @Test func emptyStripSlotsAtItsStart() {
-        let slot = TabDropPresentation.insertionSlot(pointerX: 300, tabs: [], source: nil, pinned: nil, gap: Self.gap, emptyX: 12)
+        let slot = TabDropPresentation.insertionSlot(pointerX: 300, tabs: [], source: nil, gap: Self.gap, emptyX: 12)
         #expect(slot == TabInsertionSlot(before: nil, x: 12))
         let onlySource = TabDropPresentation.insertionSlot(
-            pointerX: 300, tabs: [(.diff, CGRect(x: 10, y: 0, width: 50, height: 24))], source: .diff, pinned: nil, gap: Self.gap,
+            pointerX: 300, tabs: [(.diff, CGRect(x: 10, y: 0, width: 50, height: 24))], source: .diff, gap: Self.gap,
             emptyX: 12)
         #expect(onlySource == TabInsertionSlot(before: nil, x: 12))
     }

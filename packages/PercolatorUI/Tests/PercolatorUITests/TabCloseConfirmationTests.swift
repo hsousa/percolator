@@ -42,7 +42,7 @@ import Testing
         let session = Self.session(status: .running, mode: .terminal)
         #expect(TabCloseConfirmation(closing: .terminal(Self.shell), in: session) == nil)
         #expect(TabCloseConfirmation(closing: .diff, in: session) == nil)
-        #expect(TabCloseConfirmation(closing: .home, in: session) == nil)
+        #expect(TabCloseConfirmation(closing: .settings, in: session) == nil)
         #expect(TabCloseConfirmation(closing: .tasks(Self.agent), in: session) == nil)
         #expect(TabCloseConfirmation(closing: .unknown(kind: "x", id: nil), in: session) == nil)
         #expect(TabCloseConfirmation(closing: .agent(AgentID(host: Self.host, local: "gone")), in: session) == nil)

@@ -254,14 +254,14 @@ extension ManagerFixture {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let before = await f.nonHomeSessions()
+        let before = await f.store.snapshot.sessions
         for settings in [AgentSettings(effort: "huge"), AgentSettings(permissionMode: "yolo"), AgentSettings(model: "")] {
             await expectAccountError(.invalidRequest) {
                 _ = try await f.manager.createSession(SessionCreateParams(
                     projectID: project.id, name: "Refused", workspace: .newWorktree(branch: "refused", baseRef: nil), settings: settings))
             }
         }
-        #expect(await f.nonHomeSessions().count == before.count)
+        #expect(await f.store.snapshot.sessions.count == before.count)
         #expect(try await WorktreeService().branchExists(repository: f.repo, branch: "refused") == false)
         #expect(try await WorktreeService().list(repository: f.repo).allSatisfy { !$0.path.hasSuffix("/refused") })
     }

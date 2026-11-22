@@ -18,121 +18,108 @@ import PercolatorProtocol
 
     @Test func crossRegionBeforeASurfaceInsertsAtItsIndex() {
         let l = Self.layout(main: [Self.t1], bottom: [Self.t2, Self.t3])
-        let ops = TabMove.ops(moving: Self.t1, to: .bottom, before: Self.t3, in: l, pinned: nil)
+        let ops = TabMove.ops(moving: Self.t1, to: .bottom, before: Self.t3, in: l)
         #expect(ops == [.moveTab(Self.t1, to: .bottom, at: 1)])
     }
 
     @Test func crossRegionToEndUsesTargetCount() {
         let l = Self.layout(main: [Self.t1], bottom: [Self.t2, Self.t3])
-        let ops = TabMove.ops(moving: Self.t1, to: .bottom, before: nil, in: l, pinned: nil)
+        let ops = TabMove.ops(moving: Self.t1, to: .bottom, before: nil, in: l)
         #expect(ops == [.moveTab(Self.t1, to: .bottom, at: 2)])
     }
 
     @Test func collapsedBottomAndSideAppendSetCollapsedAfterTheMove() {
         let l = Self.layout(main: [Self.t1], bottomCollapsed: true, sideCollapsed: true)
-        #expect(TabMove.ops(moving: Self.t1, to: .bottom, before: nil, in: l, pinned: nil)
+        #expect(TabMove.ops(moving: Self.t1, to: .bottom, before: nil, in: l)
             == [.moveTab(Self.t1, to: .bottom, at: 0), .setCollapsed(.bottom, false)])
-        #expect(TabMove.ops(moving: Self.t1, to: .side, before: nil, in: l, pinned: nil)
+        #expect(TabMove.ops(moving: Self.t1, to: .side, before: nil, in: l)
             == [.moveTab(Self.t1, to: .side, at: 0), .setCollapsed(.side, false)])
     }
 
     @Test func mainTargetNeverCollapsesAndVisibleRegionAddsNone() {
         let l = Self.layout(main: [Self.t1], bottom: [Self.t2], side: [Self.t3], bottomCollapsed: true, sideCollapsed: false)
-        #expect(TabMove.ops(moving: Self.t2, to: .main, before: nil, in: l, pinned: nil) == [.moveTab(Self.t2, to: .main, at: 1)])
-        #expect(TabMove.ops(moving: Self.t1, to: .side, before: nil, in: l, pinned: nil) == [.moveTab(Self.t1, to: .side, at: 1)])
+        #expect(TabMove.ops(moving: Self.t2, to: .main, before: nil, in: l) == [.moveTab(Self.t2, to: .main, at: 1)])
+        #expect(TabMove.ops(moving: Self.t1, to: .side, before: nil, in: l) == [.moveTab(Self.t1, to: .side, at: 1)])
     }
 
     @Test func sameRegionDelegatesToTabReorder() {
         let l = Self.layout(bottom: [Self.t1, Self.t2, Self.t3])
-        let ops = TabMove.ops(moving: Self.t3, to: .bottom, before: Self.t1, in: l, pinned: nil)
+        let ops = TabMove.ops(moving: Self.t3, to: .bottom, before: Self.t1, in: l)
         let expected = TabReorder.ops(moving: [Self.t3.id], before: Self.t1.id, in: .bottom, surfaces: l.bottom)
         #expect(ops == expected)
         #expect(!ops.isEmpty)
     }
 
-    @Test func sameRegionBeforePinnedHomeFloorsAtOne() {
-        let l = Self.layout(main: [.home, Self.t1, Self.t2])
-        let ops = TabMove.ops(moving: Self.t2, to: .main, before: .home, in: l, pinned: .home)
-        let expected = TabReorder.ops(moving: [Self.t2.id], before: Surface.home.id, in: .main, surfaces: l.main, pinned: .home)
-        #expect(ops == expected)
-        #expect(ops == [.moveTab(Self.t2, to: .main, at: 1)])
-    }
-
     @Test func collapsedTargetWithBeforeInsertsAtItsIndexThenExpands() {
         let l = Self.layout(main: [Self.t1], bottom: [Self.t2, Self.t3], bottomCollapsed: true)
-        let ops = TabMove.ops(moving: Self.t1, to: .bottom, before: Self.t3, in: l, pinned: nil)
+        let ops = TabMove.ops(moving: Self.t1, to: .bottom, before: Self.t3, in: l)
         #expect(ops == [.moveTab(Self.t1, to: .bottom, at: 1), .setCollapsed(.bottom, false)])
     }
 
     @Test func sameRegionNoOpIsEmpty() {
         let l = Self.layout(bottom: [Self.t1, Self.t2, Self.t3])
-        #expect(TabMove.ops(moving: Self.t3, to: .bottom, before: nil, in: l, pinned: nil).isEmpty)
-        #expect(TabMove.ops(moving: Self.t1, to: .bottom, before: Self.t2, in: l, pinned: nil).isEmpty)
+        #expect(TabMove.ops(moving: Self.t3, to: .bottom, before: nil, in: l).isEmpty)
+        #expect(TabMove.ops(moving: Self.t1, to: .bottom, before: Self.t2, in: l).isEmpty)
     }
 
     @Test func unknownSurfaceIsEmpty() {
         let l = Self.layout(main: [Self.t1])
-        #expect(TabMove.ops(moving: Self.t4, to: .bottom, before: nil, in: l, pinned: nil).isEmpty)
+        #expect(TabMove.ops(moving: Self.t4, to: .bottom, before: nil, in: l).isEmpty)
     }
 
-    @Test func pinnedSurfaceNeverMoves() {
-        let l = Self.layout(main: [.home, Self.t1])
-        #expect(TabMove.ops(moving: .home, to: .bottom, before: nil, in: l, pinned: .home).isEmpty)
-    }
-
-    @Test func dropBeforePinnedHomeLandsAfterIt() {
-        let l = Self.layout(main: [.home, Self.t1], bottom: [Self.t2, Self.t3])
-        let ops = TabMove.ops(moving: Self.t2, to: .main, before: .home, in: l, pinned: .home)
-        #expect(ops == [.moveTab(Self.t2, to: .main, at: 1)])
+    /// #893: nothing is pinned; a drop before the first main tab lands first.
+    @Test func dropBeforeTheFirstTabLandsFirst() {
+        let l = Self.layout(main: [Self.t1, Self.t4], bottom: [Self.t2, Self.t3])
+        #expect(TabMove.ops(moving: Self.t2, to: .main, before: Self.t1, in: l) == [.moveTab(Self.t2, to: .main, at: 0)])
     }
 
     @Test func beforeNotInTargetRegionAppends() {
         let l = Self.layout(main: [Self.t1], bottom: [Self.t2], side: [Self.t3])
-        let ops = TabMove.ops(moving: Self.t1, to: .bottom, before: Self.t3, in: l, pinned: nil)
+        let ops = TabMove.ops(moving: Self.t1, to: .bottom, before: Self.t3, in: l)
         #expect(ops == [.moveTab(Self.t1, to: .bottom, at: 1)])
     }
 
     @Test func beforeSelfIsEmpty() {
         let l = Self.layout(main: [Self.t1], bottom: [Self.t2])
-        #expect(TabMove.ops(moving: Self.t1, to: .bottom, before: Self.t1, in: l, pinned: nil).isEmpty)
+        #expect(TabMove.ops(moving: Self.t1, to: .bottom, before: Self.t1, in: l).isEmpty)
     }
 
     // MARK: Emptied source collapses
 
     @Test func theLastTabOutOfTheSideCollapsesItAfterTheMove() {
         let l = Self.layout(main: [Self.t1], side: [Self.t2])
-        #expect(TabMove.ops(moving: Self.t2, to: .main, before: nil, in: l, pinned: nil)
+        #expect(TabMove.ops(moving: Self.t2, to: .main, before: nil, in: l)
             == [.moveTab(Self.t2, to: .main, at: 1), .setCollapsed(.side, true)])
     }
 
     @Test func theLastTabOutOfTheBottomCollapsesItAfterTheMove() {
         let l = Self.layout(main: [Self.t1], bottom: [Self.t2], side: [Self.t3])
-        #expect(TabMove.ops(moving: Self.t2, to: .side, before: Self.t3, in: l, pinned: nil)
+        #expect(TabMove.ops(moving: Self.t2, to: .side, before: Self.t3, in: l)
             == [.moveTab(Self.t2, to: .side, at: 0), .setCollapsed(.bottom, true)])
     }
 
     @Test func aSourceWithOtherTabsStaysOpen() {
         let l = Self.layout(main: [Self.t1], side: [Self.t2, Self.t3])
-        #expect(TabMove.ops(moving: Self.t2, to: .main, before: nil, in: l, pinned: nil) == [.moveTab(Self.t2, to: .main, at: 1)])
+        #expect(TabMove.ops(moving: Self.t2, to: .main, before: nil, in: l) == [.moveTab(Self.t2, to: .main, at: 1)])
     }
 
     @Test func aSameRegionMoveNeverCollapses() {
         let l = Self.layout(side: [Self.t1, Self.t2])
-        let ops = TabMove.ops(moving: Self.t2, to: .side, before: Self.t1, in: l, pinned: nil)
+        let ops = TabMove.ops(moving: Self.t2, to: .side, before: Self.t1, in: l)
         #expect(!ops.isEmpty)
         #expect(!ops.contains { if case .setCollapsed = $0 { true } else { false } })
         // The only tab "moved" onto its own region is a no-op, nothing collapses.
-        #expect(TabMove.ops(moving: Self.t1, to: .side, before: nil, in: Self.layout(side: [Self.t1]), pinned: nil).isEmpty)
+        #expect(TabMove.ops(moving: Self.t1, to: .side, before: nil, in: Self.layout(side: [Self.t1])).isEmpty)
     }
 
     @Test func mainNeverCollapses() {
         let l = Self.layout(main: [Self.t1], bottom: [Self.t2])
-        #expect(TabMove.ops(moving: Self.t1, to: .bottom, before: nil, in: l, pinned: nil) == [.moveTab(Self.t1, to: .bottom, at: 1)])
+        #expect(TabMove.ops(moving: Self.t1, to: .bottom, before: nil, in: l) == [.moveTab(Self.t1, to: .bottom, at: 1)])
     }
 
     @Test func aCollapsedTargetOpensThenTheEmptiedSourceCollapses() {
         let l = Self.layout(main: [Self.t1], bottom: [Self.t2], side: [Self.t3], bottomCollapsed: true)
-        #expect(TabMove.ops(moving: Self.t3, to: .bottom, before: nil, in: l, pinned: nil)
+        #expect(TabMove.ops(moving: Self.t3, to: .bottom, before: nil, in: l)
             == [.moveTab(Self.t3, to: .bottom, at: 1), .setCollapsed(.bottom, false), .setCollapsed(.side, true)])
     }
 }

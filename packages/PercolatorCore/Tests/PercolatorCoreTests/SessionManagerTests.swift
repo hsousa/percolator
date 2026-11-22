@@ -112,7 +112,7 @@ import PercolatorProtocol
             #expect(error?.code == .invalidRequest)
         }
         #expect(!FileManager.default.fileExists(atPath: skills.path))
-        #expect(await f.nonHomeSessions().isEmpty)
+        #expect(await f.allSessions().isEmpty)
     }
 
     @Test func rejectsDuplicateWorktreeFolder() async throws {
@@ -234,7 +234,7 @@ import PercolatorProtocol
             try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "w", workspace: .newWorktree(branch: "taken", baseRef: nil))).session
         }
         #expect(try await Git().run(["branch", "--list", "taken-2"], in: f.repo).isEmpty)
-        #expect(await f.nonHomeSessions().isEmpty)
+        #expect(await f.allSessions().isEmpty)
     }
 
     @Test func adoptsExistingWorktree() async throws {
@@ -272,7 +272,7 @@ import PercolatorProtocol
         await #expect(throws: ProtocolError.self) {
             try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "inject", workspace: workspace)).session
         }
-        #expect(await f.nonHomeSessions().isEmpty)
+        #expect(await f.allSessions().isEmpty)
         let branches = try await Git().run(["branch", "--list"], in: f.repo)
         #expect(!branches.contains("ok") && !branches.contains("-f"))
         let worktrees = try await WorktreeService().list(repository: f.repo)
@@ -436,15 +436,8 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root)).session
         var iterator = events.makeAsyncIterator()
-        // The project arrives bare, then its home session, then the project again pointing at it.
-        var bare = project
-        bare.homeSessionID = nil
-        #expect(await iterator.next()?.event == .projectUpserted(bare))
-        guard case let .sessionUpserted(home)? = await iterator.nextSkippingSidebar()?.event else { Issue.record("expected the home session"); return }
-        #expect(home.id == project.homeSessionID)
-        // Created laid out (#216): its first upsert already carries the Home tab, no second write.
-        #expect(home.layout?.main.first == .home)
-        #expect(await iterator.nextSkippingSidebar()?.event == .projectUpserted(project))
+        // The project, then the session; `project.add` makes no session of its own (#893).
+        #expect(await iterator.next()?.event == .projectUpserted(project))
         #expect(await iterator.nextSkippingSidebar()?.event == .sessionUpserted(session))
     }
 
@@ -539,7 +532,7 @@ import PercolatorProtocol
         #expect(FileManager.default.fileExists(atPath: f.paths.worktreesRoot.appending(path: "snout/orphan").path) == false)
         #expect(try await Git().run(["branch", "--list", "orphan"], in: f.repo).isEmpty)
         #expect(try await Git().run(["worktree", "list", "--porcelain"], in: f.repo).contains("orphan") == false)
-        #expect(await f.nonHomeSessions().isEmpty)
+        #expect(await f.allSessions().isEmpty)
     }
 
     @Test func aFailedSaveRollsBackANumberedWorktreeWithoutTouchingTheFirst() async throws {

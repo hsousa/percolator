@@ -31,7 +31,7 @@ import Testing
     }
 
     @Test(arguments: [
-        Surface.agent(AgentID(host: host, local: "a")), .diff, .files, .settings, .home, .terminal(TerminalID(host: host, local: "t")),
+        Surface.agent(AgentID(host: host, local: "a")), .diff, .files, .settings, .terminal(TerminalID(host: host, local: "t")),
         .tasks(AgentID(host: host, local: "a")), .browser(BrowserTabID(host: host, local: "b")), .simulator(SimulatorTabID(host: host, local: "m")),
     ])
     func everySurfaceKindRoundTrips(surface: Surface) throws {

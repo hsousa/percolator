@@ -81,19 +81,18 @@ import Testing
         #expect(try await r.stored(session.id).name == "placeholder")
     }
 
+    /// A former project home (#893, ADR 0020) is an ordinary root session: armed and re-titled like any other.
     @Test(.timeLimit(.minutes(1)))
-    func theHomeIsNeverArmedOrRetitled() async throws {
+    func aFormerHomeIsArmedAndRetitledLikeAnySession() async throws {
         let r = try await Rig(localConfig: Self.referenceConfig)
         defer { r.f.temp.remove() }
-        let homeID = try #require(await r.f.store.project(r.project.id)?.homeSessionID)
-        _ = try await r.f.store.updateSession(homeID) { $0.namePending = true }
-        try await r.startThin(homeID)
-        #expect(try await r.stored(homeID).retitle == nil)
-        // Even a marker that got there somehow (a session adopted as home later) is never acted on.
-        let home = try await r.f.store.updateSession(homeID) { $0.retitle = Retitle(turnsLeft: 3, renameBranch: false, prompt: "/ptr:issue 217") }
-        try await r.turnEnds(home, reply: Self.reply)
-        #expect(await r.generator.calls.isEmpty)
-        #expect(try await r.stored(homeID).name == home.name)
+        let root = try await ProjectWithoutHomeTests.formerHome(r.f, r.project.id)
+        _ = try await r.f.store.updateSession(root.id) { $0.namePending = true }
+        try await r.startThin(root.id)
+        let armed = try await r.stored(root.id)
+        #expect(armed.retitle != nil)
+        try await r.turnEnds(armed, reply: Self.reply)
+        #expect(await r.generator.calls.count == 1)
     }
 
     // MARK: 3–6. Attempts

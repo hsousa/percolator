@@ -62,9 +62,6 @@ import Testing
         var client = try await rig.connect()
         defer { client.connection.cancel() }
         let session = try await rig.session(&client)
-        guard case let .project(project) = try await client.request(9, .projectAdd(ProjectAddParams(path: rig.projectPath))),
-              let home = project.homeSessionID else { Issue.record("expected the project's home session"); return }
-        #expect(home != session.id)
 
         guard case let .slotSnapshot(initial) = try await client.request(1, .slotsSubscribe) else { Issue.record("expected slotSnapshot"); return }
         #expect(initial.jobs.isEmpty)
@@ -72,8 +69,7 @@ import Testing
         let held = try rig.enqueue()
         defer { held.release() }
         let pushed = try await client.slotsPush()
-        // Two root sessions of one project: the home session wins.
-        #expect(pushed.jobs.map(\.sessionID) == [home])
+        #expect(pushed.jobs.map(\.sessionID) == [session.id])
         #expect(pushed.revision > initial.revision)
 
         #expect(try await client.request(2, .slotsUnsubscribe) == .accepted)

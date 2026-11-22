@@ -103,9 +103,8 @@ class PercolatorUITestCase: XCTestCase {
         element("project-header-\(project)")
     }
 
-    /// The project's home session's row, pinned first under the header (#892; `project.add` makes the home, named
-    /// after the project).
-    func homeRow(_ project: String = "demo") -> XCUIElement {
+    /// The seeded root session's row (`TestDaemon.seed` names it after the project).
+    func rootRow(_ project: String = "demo") -> XCUIElement {
         element("session-row-\(project)")
     }
 
@@ -206,10 +205,10 @@ class PercolatorUITestCase: XCTestCase {
         element("composer-send").click()
     }
 
-    /// Selects the project's home session by clicking its row, once the row exists.
-    func selectHome(_ project: String = "demo", timeout: TimeInterval = 20) {
-        let row = homeRow(project)
-        XCTAssertTrue(row.waitForExistence(timeout: timeout), "no home row for project \(project)")
+    /// Selects the seeded root session by clicking its row, once the row exists.
+    func selectRoot(_ project: String = "demo", timeout: TimeInterval = 20) {
+        let row = rootRow(project)
+        XCTAssertTrue(row.waitForExistence(timeout: timeout), "no root session row for project \(project)")
         row.click()
     }
 
@@ -223,18 +222,13 @@ class PercolatorUITestCase: XCTestCase {
         )
     }
 
-    /// Selects the project's home and then its agent's tab, for tests that talk to the home's agent. The home shows its
-    /// last selected tab (#216): a fresh home is on Home, one left on its agent tab stays there.
-    func selectHomeAgent(_ project: String = "demo", timeout: TimeInterval = 20) {
-        selectHome(project, timeout: timeout)
-        waitForHomeTitle(project)
+    /// Selects the seeded root session and then its agent's tab, for tests that talk to its agent.
+    func selectRootAgent(_ project: String = "demo", timeout: TimeInterval = 20) {
+        selectRoot(project, timeout: timeout)
+        waitForRootTitle(project)
         let tab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tab-agent:'")).firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 10), "the home has no agent tab")
-        // The title and the tab strip change together; give a fresh home's Home tab a moment to draw.
-        if element("home-surface").waitForExistence(timeout: 2) || !tab.isSelected {
-            tab.click()
-        }
-        waitUntilGone("home-surface")
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "the root session has no agent tab")
+        if !tab.isSelected { tab.click() }
     }
 
     /// Opens the project's settings the way a person does (#892): select the project header, then Settings on its page.
@@ -251,10 +245,10 @@ class PercolatorUITestCase: XCTestCase {
         XCTAssertTrue(element("settings-surface").waitForExistence(timeout: 10), "the project's settings didn't open")
     }
 
-    /// Waits until the window shows the project's home: its title is "<project> – Home".
-    func waitForHomeTitle(_ project: String = "demo", timeout: TimeInterval = 10) {
+    /// Waits until the window shows the seeded root session: its title is "<session> – <project>", both the project's name.
+    func waitForRootTitle(_ project: String = "demo", timeout: TimeInterval = 10) {
         let window = app.windows.firstMatch
-        let title = "\(project) – Home"
+        let title = "\(project) – \(project)"
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "title BEGINSWITH %@", title), object: window)
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, "window title is \"\(window.title)\", not \"\(title)\"")
     }

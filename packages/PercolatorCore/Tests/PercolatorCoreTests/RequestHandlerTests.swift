@@ -355,7 +355,7 @@ import PercolatorProtocol
     @Test func hostBrowseWithoutAPathOpensTheRecentProjectsParent() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        _ = try await f.manager.addProject(path: f.repo.path)
+        _ = try await f.rootSession()
         let response = await handler(f).handle(.hostBrowse(HostBrowseParams()))
         guard case let .hostDirectory(directory) = response else {
             Issue.record("unexpected \(response)")
@@ -367,8 +367,7 @@ import PercolatorProtocol
     @Test func filesListAndReadAreRoutedToTheFileService() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try #require(project.homeSessionID)
+        let session = try await f.rootSession().id
         let handler = RequestHandler(
             manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, files: FileService(store: f.store, clock: ManualClock()),
             hostID: ManagerFixture.host, gate: .test

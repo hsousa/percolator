@@ -23,15 +23,8 @@ import UniformTypeIdentifiers
         return session
     }
 
-    /// The same session as its project's home, with the pinned Home tab first in main.
-    static var home: Session {
-        var session = Self.session
-        session.layout?.main.insert(.home, at: 0)
-        return session
-    }
-
-    static func project(home: SessionID?) -> Project {
-        Project(id: projectID, name: "demo", path: "/tmp/demo", isGitRepository: true, homeSessionID: home)
+    static var project: Project {
+        Project(id: projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
     }
 
     /// A daemon holding `session`: records each `layout.apply` batch and answers with the layout after it (moves and
@@ -120,11 +113,11 @@ import UniformTypeIdentifiers
     }
 
     @Test func movingSendsOneBatchOfTheTabMoveOpsAndSelectsTheTabInTheTargetRegion() async {
-        let link = MoveLink(session: Self.session, project: Self.project(home: nil))
+        let link = MoveLink(session: Self.session, project: Self.project)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         await WorkspaceActions(store: store, scene: scene).moveTab(.files, to: .bottom, before: .terminal(Self.terminal), in: Self.session)
-        let expected = TabMove.ops(moving: .files, to: .bottom, before: .terminal(Self.terminal), in: Self.session.effectiveLayout, pinned: nil)
+        let expected = TabMove.ops(moving: .files, to: .bottom, before: .terminal(Self.terminal), in: Self.session.effectiveLayout)
         #expect(link.applied == [expected])
         #expect(expected == [.moveTab(.files, to: .bottom, at: 0)])
         let moved = MoveLink.applying(expected, to: Self.session)
@@ -135,7 +128,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func movingIntoACollapsedRegionOpensItInTheSameBatch() async {
-        let link = MoveLink(session: Self.session, project: Self.project(home: nil))
+        let link = MoveLink(session: Self.session, project: Self.project)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         await WorkspaceActions(store: store, scene: scene).moveTab(.diff, to: .side, before: nil, in: Self.session)
@@ -148,7 +141,7 @@ import UniformTypeIdentifiers
     /// The context menu's Move to Main (`moveTab(before: nil)`) of the bottom's only tab closes the bottom in the
     /// same batch.
     @Test func movingTheLastBottomTabOutClosesTheBottomInTheSameBatch() async {
-        let link = MoveLink(session: Self.session, project: Self.project(home: nil))
+        let link = MoveLink(session: Self.session, project: Self.project)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         await WorkspaceActions(store: store, scene: scene).moveTab(.terminal(Self.terminal), to: .main, before: nil, in: Self.session)
@@ -163,7 +156,7 @@ import UniformTypeIdentifiers
     @Test func closingTheLastSideTabCollapsesTheSideInOneBatch() async {
         var session = Self.session
         session.layout = SessionLayout(main: [.diff], bottom: [.terminal(Self.terminal)], side: [.files], sideCollapsed: false)
-        let link = MoveLink(session: session, project: Self.project(home: nil))
+        let link = MoveLink(session: session, project: Self.project)
         let store = await Self.connectedStore(link)
         let actions = WorkspaceActions(store: store, scene: SceneModel())
         await actions.close(.files, in: session)
@@ -175,7 +168,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func closingATabWithSiblingsOnlyClosesIt() async {
-        let link = MoveLink(session: Self.session, project: Self.project(home: nil))
+        let link = MoveLink(session: Self.session, project: Self.project)
         let store = await Self.connectedStore(link)
         await WorkspaceActions(store: store, scene: SceneModel()).close(.files, in: Self.session)
         #expect(link.applied == [[.closeTab(.files)]])
@@ -184,7 +177,7 @@ import UniformTypeIdentifiers
 
     /// A terminal closes through `terminal.close`; the bottom it emptied collapses right after.
     @Test func closingTheLastBottomTerminalCollapsesTheBottomAfterItCloses() async {
-        let link = MoveLink(session: Self.session, project: Self.project(home: nil))
+        let link = MoveLink(session: Self.session, project: Self.project)
         let store = await Self.connectedStore(link)
         await WorkspaceActions(store: store, scene: SceneModel()).close(.terminal(Self.terminal), in: Self.session)
         #expect(link.terminalCloses == [Self.terminal])
@@ -193,7 +186,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func aRefusedMoveShowsTheErrorAndSelectsNothing() async {
-        let link = MoveLink(session: Self.session, project: Self.project(home: nil), failure: ProtocolError(code: .notFound, message: "gone"))
+        let link = MoveLink(session: Self.session, project: Self.project, failure: ProtocolError(code: .notFound, message: "gone"))
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         scene.select(.diff, in: Self.session)
@@ -208,7 +201,7 @@ import UniformTypeIdentifiers
     /// Two moves of one drop: the second is planned against the layout after the first (side open, Files in it), not
     /// the drop's copy (side collapsed and empty), so it neither reopens the side nor lands before Files.
     @Test func aDropsSecondMoveIsPlannedAgainstTheLayoutAfterTheFirst() async {
-        let link = MoveLink(session: Self.session, project: Self.project(home: nil))
+        let link = MoveLink(session: Self.session, project: Self.project)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         let moves = [
@@ -224,14 +217,13 @@ import UniformTypeIdentifiers
         await store.stop()
     }
 
-    @Test func thePinnedHomeNeverMovesAndNothingIsSent() async {
-        let link = MoveLink(session: Self.home, project: Self.project(home: Self.home.id))
+    @Test func aNoOpMoveSendsNothing() async {
+        let link = MoveLink(session: Self.session, project: Self.project)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         let actions = WorkspaceActions(store: store, scene: scene)
-        await actions.moveTab(.home, to: .bottom, before: nil, in: Self.home)
-        // A no-op move (already last in its region) sends nothing either.
-        await actions.moveTab(.files, to: .main, before: nil, in: Self.home)
+        // Already last in its region.
+        await actions.moveTab(.files, to: .main, before: nil, in: Self.session)
         #expect(link.applied.isEmpty)
         #expect(scene.errorMessage == nil)
         await store.stop()
@@ -249,7 +241,7 @@ import UniformTypeIdentifiers
             layout: SessionLayout(main: [.agent(agent), .browser(browser)], sideCollapsed: true),
             browserTabs: [BrowserTab(id: browser, url: "")]
         )
-        let link = MoveLink(session: session, project: Self.project(home: nil))
+        let link = MoveLink(session: session, project: Self.project)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         scene.setDraft("half a thought", for: agent)
@@ -267,7 +259,7 @@ import UniformTypeIdentifiers
     // MARK: Transferable
 
     @Test(arguments: [
-        Surface.diff, .files, .home, .terminal(TerminalID(host: HostID(rawValue: "h"), local: "t1")),
+        Surface.diff, .files, .settings, .terminal(TerminalID(host: HostID(rawValue: "h"), local: "t1")),
         .agent(AgentID(host: HostID(rawValue: "h"), local: "a")),
         .unknown(kind: "simulator", id: "sim-1", extra: ["device": .string("iPhone")])
     ])
@@ -295,7 +287,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func anotherSessionsSameKindTabDropsNothingOnEveryTarget() async {
-        let link = MoveLink(session: Self.session, project: Self.project(home: nil))
+        let link = MoveLink(session: Self.session, project: Self.project)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         let actions = WorkspaceActions(store: store, scene: scene)
@@ -311,7 +303,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func oneDropReachingEveryHandlerOfItsOwnStripSendsOneBatch() async {
-        let link = MoveLink(session: Self.session, project: Self.project(home: nil))
+        let link = MoveLink(session: Self.session, project: Self.project)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         scene.mouseIsDown = { true }
@@ -333,7 +325,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func aDropOnItsOwnRegionsBodySendsNothing() async {
-        let link = MoveLink(session: Self.session, project: Self.project(home: nil))
+        let link = MoveLink(session: Self.session, project: Self.project)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         let actions = WorkspaceActions(store: store, scene: scene)
@@ -349,7 +341,7 @@ import UniformTypeIdentifiers
         // The window's layout no longer has Files: nothing is sent.
         var closed = Self.session
         closed.layout?.main.removeAll { $0 == .files }
-        let link = MoveLink(session: closed, project: Self.project(home: nil), failure: ProtocolError(code: .notFound, message: "gone"))
+        let link = MoveLink(session: closed, project: Self.project, failure: ProtocolError(code: .notFound, message: "gone"))
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         let actions = WorkspaceActions(store: store, scene: scene)
@@ -363,7 +355,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func aStripSlotFromAnotherRegionResolvesAgainstTheWholeLayout() async {
-        let link = MoveLink(session: Self.session, project: Self.project(home: nil))
+        let link = MoveLink(session: Self.session, project: Self.project)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         let actions = WorkspaceActions(store: store, scene: scene)

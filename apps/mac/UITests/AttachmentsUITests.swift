@@ -18,13 +18,13 @@ final class AttachmentsUITests: PercolatorUITestCase {
         return url
     }
 
-    /// Launches on the home's agent with Add Files… attaching `file` (the fixture PNG by default).
+    /// Launches on the root session's agent with Add Files… attaching `file` (the fixture PNG by default).
     private func start(sessions: [String] = ["main"], attaching file: URL? = nil) async throws {
         try installFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: sessions)
         let attached = try file ?? fixtureImage()
         launchApp(extraArguments: ["-PercolatorUITestAttachFile", attached.path])
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         XCTAssertTrue(element("composer-field").waitForExistence(timeout: 10))
     }
 
@@ -161,7 +161,7 @@ final class AttachmentsUITests: PercolatorUITestCase {
         filter.click()
         try putImageOnPasteboard()
         app.typeKey("v", modifierFlags: .command)
-        selectHomeAgent()
+        selectRootAgent()
         XCTAssertTrue(element("composer-field").waitForExistence(timeout: 10))
         XCTAssertFalse(element("attachment-strip").waitForExistence(timeout: 3), "the composer took the filter's paste")
         // Control: the same pasteboard attaches once the composer has focus.
@@ -334,7 +334,7 @@ final class AttachmentsUITests: PercolatorUITestCase {
         row.click()
         waitForWindowTitle("other")
         waitUntilGone("attachment-strip")
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         waitForState(1, "placed")
         XCTAssertTrue(fieldText().contains("[Image #1]"), "field: \(fieldText())")
     }

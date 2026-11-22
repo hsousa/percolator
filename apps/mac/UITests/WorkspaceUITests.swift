@@ -5,7 +5,7 @@ final class WorkspaceUITests: PercolatorUITestCase {
     private func launchAndSelectHome() async throws -> TestDaemon.Seed {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         return seed
     }

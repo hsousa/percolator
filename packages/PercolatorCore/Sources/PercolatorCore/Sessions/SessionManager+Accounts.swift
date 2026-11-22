@@ -85,12 +85,12 @@ extension SessionManager {
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the project's account: \(error.localizedDescription)")
         }
-        return await withHome(project)
+        return project
     }
 
     /// Sets the provider and account new sessions in the project start with, together: either both are stored or neither
     /// (an unregistered provider is `providerUnavailable`, an account that isn't the provider's `accountUnavailable`;
-    /// one whose binary is missing is accepted, as for a project's home). `accountID` nil inherits the provider's global
+    /// one whose binary is missing is accepted). `accountID` nil inherits the provider's global
     /// default (`validatedProjectDefault`). Existing agents keep the provider they were created with. A provider change
     /// removes the User layer's `agent.model`/`effort`/`permissionMode` (the old provider's values: a model id passes
     /// `keepingValid`, which checks only its shape): from `.percolator.local.json` (git; never `.percolator.json`, whose
@@ -118,7 +118,7 @@ extension SessionManager {
             } catch {
                 throw ProtocolError(code: .internalError, message: "Couldn't save the project's default: \(error.localizedDescription)")
             }
-            return await withHome(stored)
+            return stored
         }
         let sessions = await store.sessions(in: params.projectID)
         let read = await configs.layers(for: before)
@@ -158,7 +158,7 @@ extension SessionManager {
         guard let stored = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
-        return await withHome(stored)
+        return stored
     }
 
     /// Re-pins the session. Locked once a conversation exists unless `restart`: that conversation belongs to the account's

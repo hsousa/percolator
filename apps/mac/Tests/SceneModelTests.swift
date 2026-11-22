@@ -245,28 +245,6 @@ import Testing
         #expect(model.errorMessage != nil)
     }
 
-    @Test func openingHomeFocusesTheOpenHomeTabWithoutAskingTheDaemon() async {
-        var session = Self.session
-        session.layout = SessionLayout(main: [.home, .diff, .settings])
-        let model = SceneModel()
-        model.state.select(.diff, in: session)
-        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
-        await actions.openHome(in: session)
-        #expect(model.selectedSessionID == session.id)
-        #expect(model.state.selection(in: session).main == .home)
-        #expect(model.errorMessage == nil)
-    }
-
-    @Test func openingAClosedHomeAsksTheDaemonToOpenItFirst() async {
-        let session = Self.session
-        #expect(TabOpening.ops(for: .home, in: session.effectiveLayout) == [.openTab(.home, in: .main, at: 0)])
-        let model = SceneModel()
-        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
-        await actions.openHome(in: session)
-        #expect(model.errorMessage != nil)
-        #expect(model.state.selection(in: session).main != .home)
-    }
-
     @Test func restoringSelectsTheRestoredSession() async {
         var archived = Self.session
         archived.status = .archived
@@ -706,10 +684,8 @@ import Testing
         #expect(model.state.isCollapsed(group: Self.group))
     }
 
-    /// Add Project's project, its home `Self.session`.
-    private static let addedProject = Project(
-        id: session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true, homeSessionID: session.id
-    )
+    /// Add Project's project (`Self.session`'s).
+    private static let addedProject = Project(id: session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
 
     @Test func showingAnAddedProjectSelectsItsPage() {
         let model = SceneModel()

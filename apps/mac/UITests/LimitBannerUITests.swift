@@ -50,7 +50,7 @@ final class LimitBannerUITests: PercolatorUITestCase {
 
     func testAHitLimitShowsTheBannerAndTheRowBadgeWithNoOtherAccountToOffer() async throws {
         try installLimitFakeClaude()
-        // A worktree session: the row's badge is read below (the home is the project header, not a row).
+        // A worktree session: the row's badge is read below (every session is a row of its own).
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "limited"])
         launchApp()
         hitTheLimit()

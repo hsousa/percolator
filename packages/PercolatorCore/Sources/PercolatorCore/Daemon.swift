@@ -782,8 +782,6 @@ public final class Daemon: Sendable {
             await manager.startWorktreeTrashSweep()
             // Before serving, so no create picks a slot the pool file and git disagree on (#748); pruning: `startWorktreePoolSweep`.
             await manager.reconcileWorktreePools()
-            // Every project has a home session; this backfills older state and a lost home.
-            await manager.ensureHomes()
             // Before the refresh: an edit of a project's config file from here on reaches its settings.
             await manager.startConfigWatcher()
             // Before serving: an older daemon's `Project.tint`/`agentDefaults` move to the User layer (#248).

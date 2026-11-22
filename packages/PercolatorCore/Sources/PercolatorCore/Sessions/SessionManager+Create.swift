@@ -236,16 +236,6 @@ extension SessionManager {
     /// A session that needs a checkout is stored as `.creating` before it starts (#667), so clients show it at once; it
     /// holds the session's operation guard until it is `.idle`, so nothing else acts on a half-made workspace.
     public func createSession(_ params: SessionCreateParams) async throws -> SessionCreated {
-        try await createSession(params, requiringAvailableProvider: true)
-    }
-
-    /// `createSession`; `requiringAvailableProvider` false (a project's home, which must exist even before any agent CLI is
-    /// installed) still resolves and stores the provider but doesn't refuse one that can't run now: its prompts will, with
-    /// `providerUnavailable` for an unregistered provider and `launchFailed` (the provider's `missingBinaryMessage`) for a
-    /// registered one whose binary doesn't resolve. `asHome` stores the home's default layout (Home tab first) at insert.
-    func createSession(
-        _ params: SessionCreateParams, requiringAvailableProvider: Bool, asHome: Bool = false
-    ) async throws -> SessionCreated {
         // Counted with no suspension after the lookup: a removal marked before this refuses it, one marked after waits for it.
         guard let project = await store.project(params.projectID), beginProjectCreate(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
@@ -258,13 +248,11 @@ extension SessionManager {
         // Before any worktree exists: a refused pin leaves nothing behind.
         // Request, then project (`"default"` is an explicit Default), then the host-wide default; a dangling one fails.
         // The account must belong to the provider the session will run, so that is read first (it is only resolved below).
-        let fallbackDefault = requiringAvailableProvider ? await usableDefaultProvider(of: project) : project.defaultProvider
+        let fallbackDefault = await usableDefaultProvider(of: project)
         let providerID = params.provider ?? fallbackDefault ?? .claude
         let accountID = try await accountForNewSession(request: params.accountID, project: project, provider: providerID)
         // Also before any worktree: stored explicitly, so a later project default never changes what this agent runs.
-        let provider = requiringAvailableProvider
-            ? try await resolveProvider(request: providerID, project: project)
-            : params.provider ?? project.defaultProvider ?? .claude
+        let provider = try await resolveProvider(request: providerID, project: project)
         // The core agent's own settings (#866), checked against what its provider accepts, before any worktree too.
         let settings = params.settings.flatMap { $0.isEmpty ? nil : $0 }
         if let settings { try await validateSettings(settings, provider: provider, project: project) }
@@ -291,7 +279,6 @@ extension SessionManager {
             // Pending only when something will name it (no namer: `PERCOLATOR_AUTONAME=0`, or tests).
             namePending: naming.autoNaming && namer != nil ? true : nil
         )
-        if asHome { session.layout = .default(for: session, isHome: true) }
         // A fresh id: never busy. Held until the session is ready, so an archive, prompt or terminal is refused meanwhile.
         try await beginOperation(on: session.id)
         var holdsOperation = true
@@ -351,7 +338,7 @@ extension SessionManager {
             if case .worktree(_, _, _?, true) = workspace { generatedBranch = !typedBranch }
             await namer?.start(session: session.id, prompt: prompt, match: naming.match, renameBranch: generatedBranch)
         }
-        if requiringAvailableProvider { await agents.refreshProviders() }
+        await agents.refreshProviders()
         return SessionCreated(session: await store.session(session.id) ?? session, promptError: promptError)
     }
 

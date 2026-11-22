@@ -4,7 +4,7 @@ import XCTest
 extension PercolatorUITestCase {
     /// Rewrites `session`'s agents in the stopped daemon's `sessions.json` to run `provider`. No request makes a session
     /// of a provider the daemon doesn't register, so the state file is edited while the daemon is down. A
-    /// `conversationID` marks the agents used (as after a first prompt), so a home's header is its full row.
+    /// `conversationID` marks the agents used (as after a first prompt), so its row shows its state.
     func setProvider(_ provider: String, of session: Session, in project: Project, conversationID: String? = nil) throws {
         let url = daemon.home.appending(path: "projects").appending(path: project.id.local).appending(path: "sessions.json")
         let data = try Data(contentsOf: url)

@@ -31,7 +31,7 @@ extension PercolatorUITestCase {
         try installFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp(extraArguments: extraArguments)
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()

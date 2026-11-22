@@ -12,13 +12,12 @@ public struct ProviderRecovery {
     public var openSettings: (() -> Void)?
     /// What switching can do (`ProviderSwitchOffer.offer`).
     public var offer: ProviderSwitchOffer
-    /// Switch (`DaemonStore.setAgentProvider`): the target and whether it clears the conversation; nil on success, else the
-    /// error to show.
-    public var onSwitch: (@MainActor (ProviderID, Bool) async -> String?)?
+    /// Switch (`DaemonStore.setAgentProvider`) to the target; nil on success, else the error to show.
+    public var onSwitch: (@MainActor (ProviderID) async -> String?)?
 
     public init(
         checkAgain: (@MainActor () async -> String?)? = nil, openSettings: (() -> Void)? = nil, offer: ProviderSwitchOffer = .none,
-        onSwitch: (@MainActor (ProviderID, Bool) async -> String?)? = nil
+        onSwitch: (@MainActor (ProviderID) async -> String?)? = nil
     ) {
         self.checkAgain = checkAgain
         self.openSettings = openSettings
@@ -39,8 +38,6 @@ enum ProviderBannerText {
         switch offer {
         case .inPlace:
             String(localized: "Nothing has been sent yet, so you can switch provider.", bundle: #bundle)
-        case .clearing:
-            String(localized: "Switching starts a new conversation; this one stays in the session's history.", bundle: #bundle)
         case .locked:
             String(localized: "This conversation can't move to another provider. Its transcript stays readable.", bundle: #bundle)
         case .none:
@@ -53,9 +50,8 @@ enum ProviderBannerText {
         block.searchedPath.map { String(localized: "Searched: \($0)", bundle: #bundle) }
     }
 
-    static func switchTitle(_ target: ProviderInfo, clearing: Bool) -> String {
-        let name = ProviderDisplay.name(for: target)
-        return clearing ? String(localized: "Switch to \(name)…", bundle: #bundle) : String(localized: "Switch to \(name)", bundle: #bundle)
+    static func switchTitle(_ target: ProviderInfo) -> String {
+        String(localized: "Switch to \(ProviderDisplay.name(for: target))", bundle: #bundle)
     }
 }
 
@@ -73,7 +69,6 @@ struct ProviderUnavailableBanner: View {
     @State private var switching = false
     /// After Check Again or a switch: what happened ("Still unavailable…" or the error).
     @State private var result: String?
-    @State private var confirmingSwitch: ProviderInfo?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static func message(for block: ProviderBlock) -> String { ProviderBannerText.message(for: block) }
@@ -114,18 +109,6 @@ struct ProviderUnavailableBanner: View {
         .background(.bar)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("provider-unavailable-banner")
-        .confirmationDialog(
-            confirmingSwitch.map { ProviderBannerText.switchTitle($0, clearing: false) } ?? "",
-            isPresented: Binding(get: { confirmingSwitch != nil }, set: { if !$0 { confirmingSwitch = nil } })
-        ) {
-            if let target = confirmingSwitch {
-                Button(ProviderBannerText.switchTitle(target, clearing: false)) { runSwitch(to: target.id, clearing: true) }
-                    .accessibilityIdentifier("provider-unavailable-switch-confirm")
-            }
-            Button(String(localized: "Cancel", bundle: #bundle), role: .cancel) {}
-        } message: {
-            Text("This home's conversation is cleared and starts again on the new provider; the old one stays in its history.", bundle: #bundle)
-        }
     }
 
     @ViewBuilder private var actions: some View {
@@ -166,16 +149,15 @@ struct ProviderUnavailableBanner: View {
 
     @ViewBuilder private var switchButtons: some View {
         if recovery.onSwitch != nil {
-            let clearing = if case .clearing = recovery.offer { true } else { false }
             let targets = recovery.offer.targets
             if targets.count == 1, let target = targets.first {
-                Button(ProviderBannerText.switchTitle(target, clearing: clearing)) { pick(target, clearing: clearing) }
+                Button(ProviderBannerText.switchTitle(target)) { runSwitch(to: target.id) }
                     .disabled(switching || checking)
                     .accessibilityIdentifier("provider-unavailable-switch")
             } else if targets.count > 1 {
                 Menu {
                     ForEach(targets) { target in
-                        Button(ProviderBannerText.switchTitle(target, clearing: clearing)) { pick(target, clearing: clearing) }
+                        Button(ProviderBannerText.switchTitle(target)) { runSwitch(to: target.id) }
                     }
                 } label: {
                     Text("Switch Provider", bundle: #bundle)
@@ -187,16 +169,12 @@ struct ProviderUnavailableBanner: View {
         }
     }
 
-    private func pick(_ target: ProviderInfo, clearing: Bool) {
-        if clearing { confirmingSwitch = target } else { runSwitch(to: target.id, clearing: false) }
-    }
-
-    private func runSwitch(to provider: ProviderID, clearing: Bool) {
+    private func runSwitch(to provider: ProviderID) {
         guard let onSwitch = recovery.onSwitch else { return }
         Task { @MainActor in
             switching = true
             result = nil
-            let error = await onSwitch(provider, clearing)
+            let error = await onSwitch(provider)
             switching = false
             withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { result = error }
         }

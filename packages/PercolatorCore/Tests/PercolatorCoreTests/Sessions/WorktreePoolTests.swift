@@ -131,7 +131,7 @@ import Testing
         }
         #expect(error?.code == .gitFailed)
         #expect(await slots(r) == before)
-        #expect(await r.f.nonHomeSessions().allSatisfy { $0.status == .archived })
+        #expect(await r.f.allSessions().allSatisfy { $0.status == .archived })
     }
 
     @Test func aSlotThatCantBeRecycledIsTrashedAndANewOneMade() async throws {

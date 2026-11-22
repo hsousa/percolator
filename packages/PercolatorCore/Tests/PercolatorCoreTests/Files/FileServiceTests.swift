@@ -20,10 +20,10 @@ struct FileServiceRig {
         return FileServiceRig(f: f, service: FileService(store: f.store, clock: ManualClock(), checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout))
     }
 
-    /// The home session of a project over `path`.
+    /// A root session of a project over `path`.
     func home(of path: URL) async throws -> SessionID {
         let project = try await f.manager.addProject(path: path.path)
-        return try #require(project.homeSessionID)
+        return try await f.rootSession(in: project.id).id
     }
 
     func code(_ body: () async throws -> Void) async -> ProtocolError.Code? {
@@ -160,7 +160,8 @@ struct FileServiceRig {
         }
         try "only here\n".write(to: URL(fileURLWithPath: path).appending(path: "wt.txt"), atomically: true, encoding: .utf8)
         #expect(try await rig.service.list(created.id, path: "").entries.contains { $0.name == "wt.txt" })
-        #expect(try await rig.service.list(project.homeSessionID!, path: "").entries.contains { $0.name == "wt.txt" } == false)
+        let root = try await rig.f.rootSession(in: project.id)
+        #expect(try await rig.service.list(root.id, path: "").entries.contains { $0.name == "wt.txt" } == false)
     }
 
     @Test func sortingPutsFoldersFirstInFinderOrder() {

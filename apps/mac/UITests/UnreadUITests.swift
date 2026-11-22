@@ -13,12 +13,12 @@ final class UnreadUITests: PercolatorUITestCase {
         try installRecordedFakeClaude()
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "other"])
         launchApp()
-        // The window shows the home (the project header); the turn runs in the `other` worktree, whose row is read.
-        selectHome(timeout: 20)
+        // The window shows the root session; the turn runs in the `other` worktree, whose row is read.
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
-        waitForHomeTitle()
+        waitForRootTitle()
 
-        // A turn finishes in `other` while the window shows the home.
+        // A turn finishes in `other` while the window shows the root session.
         let (client, _) = try await daemon.connect()
         defer { Task { await client.close() } }
         let agent = seed.sessions[1].agents[0].id

@@ -20,9 +20,9 @@ final class SimulatorUITests: PercolatorUITestCase {
     /// erases). Closing the tab drops the record.
     func testASimulatorTabPicksADeviceAndChangesAppearance() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        try await daemon.setSideFraction(Self.narrowSide, of: seed.home.id)
+        try await daemon.setSideFraction(Self.narrowSide, of: seed.root.id)
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         element("toolbar-add").click()
         XCTAssertTrue(element("add-simulator").waitForExistence(timeout: 5), "the Add menu didn't open")
@@ -39,7 +39,7 @@ final class SimulatorUITests: PercolatorUITestCase {
         XCTAssertFalse(element("simulator-picker-erase").isEnabled)
         element("simulator-picker-device-\(FakeSimulator.booted)").click()
 
-        let home = seed.home.id
+        let home = seed.root.id
         let tab = try await daemon.poll("the tab record names the booted device", timeout: .seconds(10)) {
             try await self.daemon.sessions().first { $0.id == home }?.simulatorTabs?.first { $0.udid == FakeSimulator.booted }
         }
@@ -187,7 +187,7 @@ final class SimulatorUITests: PercolatorUITestCase {
         try daemon.enableFakeFramebuffer(FakeSimulator.booted)
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         element("toolbar-add").click()
         XCTAssertTrue(element("add-simulator").waitForExistence(timeout: 5))
@@ -238,7 +238,7 @@ final class SimulatorUITests: PercolatorUITestCase {
     func testAFoldableSimulatorOffersPoseAndFolds() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         element("toolbar-add").click()
         XCTAssertTrue(element("add-simulator").waitForExistence(timeout: 5))
@@ -265,7 +265,7 @@ final class SimulatorUITests: PercolatorUITestCase {
         waitUntilGone("simulator-pose-slider", timeout: 5)
 
         // Move to Main (wide bar): the slider and readout inline, no hinge button.
-        let home = seed.home.id
+        let home = seed.root.id
         let tab = try await daemon.poll("the tab record names the Duo", timeout: .seconds(10)) {
             try await self.daemon.sessions().first { $0.id == home }?.simulatorTabs?.first { $0.udid == FakeSimulator.duo }
         }
@@ -430,7 +430,7 @@ final class SimulatorUITests: PercolatorUITestCase {
     /// Add > Simulator, then pick `udid` in the picker; returns once the device attached (Home enabled).
     private func openSimulatorTab(picking udid: String) {
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         element("toolbar-add").click()
         XCTAssertTrue(element("add-simulator").waitForExistence(timeout: 5))
@@ -480,7 +480,7 @@ final class SimulatorUITests: PercolatorUITestCase {
     func testZoomKeepsTapsOnTheDrawnPointPansWithAScrollAndFits() async throws {
         try daemon.enableFakeFramebuffer(FakeSimulator.booted)
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        try await daemon.setSideFraction(Self.narrowSide, of: seed.home.id)
+        try await daemon.setSideFraction(Self.narrowSide, of: seed.root.id)
         openSimulatorTab(picking: FakeSimulator.booted)
         let frame = element("simulator-frame")
         XCTAssertTrue(frame.waitForExistence(timeout: 15), "the device frame is drawn")

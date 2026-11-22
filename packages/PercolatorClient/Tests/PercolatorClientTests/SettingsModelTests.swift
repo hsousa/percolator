@@ -4,10 +4,9 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 @Suite(.timeLimit(.minutes(1))) struct SettingsModelTests {
-    static func project(home: SessionID? = nil) -> Project {
+    static func project() -> Project {
         var project = Fixtures.project("demo")
         project.path = "/code/demo"
-        project.homeSessionID = home
         return project
     }
 
@@ -20,32 +19,19 @@ import PercolatorProtocol
 
     // MARK: Workspace
 
-    @Test func theRootHomeIsTheProjectFolderNamedAfterTheProject() {
-        let home = Fixtures.session("demo", in: Self.project())
-        let model = SettingsModel(session: home, project: Self.project(home: home.id))
-        #expect(model.isHome)
-        #expect(model.workspacePath == "/code/demo")
-        #expect(model.branch == nil)
-        #expect(model.title == "demo")
-        #expect(model.subtitle == "Home")
-    }
-
-    @Test func aRootSessionThatIsNotTheHomeKeepsItsNameAndTheProjectSubtitle() {
-        let home = Fixtures.session("demo", in: Self.project())
-        let other = Fixtures.session("scratch", in: Self.project())
-        let model = SettingsModel(session: other, project: Self.project(home: home.id))
-        #expect(!model.isHome)
-        #expect(model.workspacePath == "/code/demo")
-        #expect(model.branch == nil)
-        #expect(model.title == "scratch")
-        #expect(model.subtitle == "demo")
+    /// #893: every root session, one named after the project (a former home) included, shows its own name and the project.
+    @Test func aRootSessionKeepsItsNameAndTheProjectSubtitle() {
+        for name in ["demo", "scratch"] {
+            let model = SettingsModel(session: Fixtures.session(name, in: Self.project()), project: Self.project())
+            #expect(model.branch == nil)
+            #expect(model.title == name)
+            #expect(model.subtitle == "demo")
+        }
     }
 
     @Test func aWorktreeShowsItsPathAndBranch() {
         let session = Self.worktree("feature", branch: "feature/x")
         let model = SettingsModel(session: session, project: Self.project())
-        #expect(!model.isHome)
-        #expect(model.workspacePath == "/code/.worktrees/feature")
         #expect(model.branch == "feature/x")
         #expect(model.title == "feature")
         #expect(model.subtitle == "demo · feature/x")
@@ -54,29 +40,15 @@ import PercolatorProtocol
     @Test func aDetachedWorktreeHasNoBranch() {
         let session = Self.worktree("detached", branch: nil)
         let model = SettingsModel(session: session, project: Self.project())
-        #expect(model.workspacePath == "/code/.worktrees/detached")
         #expect(model.branch == nil)
         #expect(model.subtitle == "demo")
     }
 
-    // MARK: Project-only
-
-    @Test func onlyTheHomeShowsTheProjectsSettings() {
-        let home = Fixtures.session("demo", in: Self.project())
-        #expect(SettingsModel(session: home, project: Self.project(home: home.id)).isHome)
-        for session in [Self.worktree("feature", branch: "b"), Fixtures.session("scratch", in: Self.project())] {
-            #expect(!SettingsModel(session: session, project: Self.project(home: home.id)).isHome)
-        }
-    }
-
-    @Test func aSettingsTabStoredOnAnotherSessionStillDecodes() throws {
-        let home = Fixtures.session("demo", in: Self.project())
+    @Test func aSettingsTabStoredOnASessionStillDecodes() throws {
         var other = Fixtures.session("scratch", in: Self.project())
         other.layout = SessionLayout(main: [.agent(other.agents[0].id), .settings])
         let decoded = try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(other))
         #expect(decoded.effectiveLayout.main.last == .settings)
-        // The Settings tab shows the empty state there, never the project's settings.
-        #expect(!SettingsModel(session: decoded, project: Self.project(home: home.id)).isHome)
     }
 
     // MARK: Helpers

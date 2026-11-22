@@ -3,8 +3,8 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-/// `agent.setProvider` (#457): an agent with no conversation moves to another provider; a project home's started agent
-/// moves only with `clearConversation` (as `agent.clear`, then the switch); anything else is `conversationStarted`.
+/// `agent.setProvider` (#457): an agent with no conversation moves to another provider; a started conversation is
+/// `conversationStarted` in every session, `clearConversation` or not (#893: no home exception; #900 tracks switching).
 @Suite(.timeLimit(.minutes(1))) struct ProviderSwitchTests {
     private static let alt: ProviderID = "alt"
 
@@ -21,13 +21,6 @@ import PercolatorProtocol
 
     private static func code(_ action: () async throws -> some Any) async -> ProtocolError.Code? {
         do { _ = try await action(); return nil } catch let error as ProtocolError { return error.code } catch { return nil }
-    }
-
-    private func home(_ f: ManagerFixture) async throws -> Session {
-        _ = try await f.rootSession()
-        let project = try #require(await f.store.projects.first)
-        let homeID = try #require(project.homeSessionID)
-        return try #require(await f.store.session(homeID))
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -54,14 +47,14 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aStartedConversationIsRefusedOutsideAHome() async throws {
+    func aStartedConversationIsRefused() async throws {
         let f = try await Self.fixture()
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
         try await f.store.updateSession(session.id) { $0.agents[0].conversationID = "c1" }
         #expect(await Self.code { try await f.manager.setAgentProvider(Self.params(agent)) } == .conversationStarted)
-        // Even with clearConversation: only a home may clear to switch.
+        // Even with clearConversation.
         #expect(await Self.code { try await f.manager.setAgentProvider(Self.params(agent, clear: true)) } == .conversationStarted)
         #expect(try #require(await f.store.session(session.id)).agents[0].resolvedProvider == .claude)
     }
@@ -76,19 +69,17 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aHomeSwitchesAStartedConversationOnlyWhenAskedToClearIt() async throws {
+    func aFormerHomeIsRefusedLikeAnySession() async throws {
         let f = try await Self.fixture()
         defer { f.temp.remove() }
-        let home = try await home(f)
-        let agent = home.agents[0].id
-        try await f.store.updateSession(home.id) { $0.agents[0].conversationID = "c1" }
-
-        #expect(await Self.code { try await f.manager.setAgentProvider(Self.params(agent)) } == .conversationStarted)
-        let switched = try await f.manager.setAgentProvider(Self.params(agent, clear: true))
-        #expect(switched.provider == Self.alt)
-        #expect(switched.conversationID == nil)
-        #expect(switched.previousConversationIDs == ["c1"])
-        #expect(try #require(await f.store.session(home.id)).agents[0] == switched)
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let root = try await ProjectWithoutHomeTests.formerHome(f, project.id)
+        try await f.store.updateSession(root.id) { $0.agents[0].conversationID = "c1" }
+        let agent = root.agents[0].id
+        #expect(await Self.code { try await f.manager.setAgentProvider(Self.params(agent, clear: true)) } == .conversationStarted)
+        let stored = try #require(await f.store.session(root.id)).agents[0]
+        #expect(stored.resolvedProvider == .claude)
+        #expect(stored.conversationID == "c1")
     }
 
     @Test(.timeLimit(.minutes(1)))

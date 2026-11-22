@@ -6,7 +6,7 @@ import XCTest
 /// a switch lands in its own agent, and keyboard focus follows the agent shown. Each click showing the clicked session's
 /// transcript is `RowSwitchPerfUITests`' functional tests.
 final class AgentSwitchUITests: PercolatorUITestCase {
-    /// Launches on `names` (after the home), with the recorded turn as every agent's `claude`.
+    /// Launches on `names` (after the root session), with the recorded turn as every agent's `claude`.
     private func launch(_ names: [String]) async throws {
         try installRecordedFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"] + names)

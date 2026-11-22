@@ -5,7 +5,7 @@ final class DiffUITests: PercolatorUITestCase {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         try "# demo\nchanged\n".write(to: seed.repo.appending(path: "README.md"), atomically: true, encoding: .utf8)
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
 
         app.typeKey("d", modifierFlags: .command)
@@ -22,7 +22,7 @@ final class DiffUITests: PercolatorUITestCase {
     func testACleanWorkspaceShowsTheEmptyState() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         app.typeKey("d", modifierFlags: .command)
         XCTAssertTrue(element("diff-empty").waitForExistence(timeout: 10))
     }

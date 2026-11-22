@@ -19,7 +19,7 @@ final class FilesTabUITests: PercolatorUITestCase {
     /// Launches on the project's home and opens its Files tab with Session > Show Files (⇧⌘E).
     private func openFiles() {
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         app.typeKey("e", modifierFlags: [.command, .shift])
         XCTAssertTrue(element("files-surface").waitForExistence(timeout: 10))
@@ -34,7 +34,7 @@ final class FilesTabUITests: PercolatorUITestCase {
     func testTheToolbarsAddMenuOpensTheFilesTab() async throws {
         let seed = try await seedWorkspace()
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         element("toolbar-add").click()
         XCTAssertTrue(element("add-files").waitForExistence(timeout: 5), "the Add menu has no Files item")
@@ -44,7 +44,7 @@ final class FilesTabUITests: PercolatorUITestCase {
         XCTAssertTrue(element("files-row-README.md").waitForExistence(timeout: 10))
 
         // The daemon's layout holds the tab before the second open, so that open sees it.
-        let home = seed.home.id
+        let home = seed.root.id
         // #666: Files opens beside the transcript.
         _ = try await daemon.poll("the home's layout has a Files tab", timeout: .seconds(10)) {
             try await daemon.sessions().first { $0.id == home }?.effectiveLayout.side.contains(.files) == true ? true : nil

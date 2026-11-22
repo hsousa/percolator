@@ -12,12 +12,11 @@ extension DaemonStore {
         return infos
     }
 
-    /// `agent.setProvider`: moves an agent without a conversation (or, with `clearConversation`, a project home's agent
-    /// after the person confirmed) to `provider`. The answer is upserted like `clearAgent`'s; the session's new account pin
+    /// `agent.setProvider`: moves an agent without a conversation to `provider`. The answer is upserted like `clearAgent`'s; the session's new account pin
     /// arrives with `session.upserted`. A refusal (`conversationStarted`, `providerUnavailable`, …) throws.
     @discardableResult
-    public func setAgentProvider(_ agentID: AgentID, to provider: ProviderID, clearConversation: Bool = false) async throws -> Agent {
-        let params = AgentSetProviderParams(agentID: agentID, provider: provider, clearConversation: clearConversation)
+    public func setAgentProvider(_ agentID: AgentID, to provider: ProviderID) async throws -> Agent {
+        let params = AgentSetProviderParams(agentID: agentID, provider: provider)
         guard case .agent(let agent) = try await send(.agentSetProvider(params)) else { throw ClientError.unexpectedResponse }
         replace(agent)
         return agent

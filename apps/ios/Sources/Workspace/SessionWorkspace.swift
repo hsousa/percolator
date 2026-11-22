@@ -26,11 +26,9 @@ struct SessionWorkspace: View {
 
     private var isCompact: Bool { sizeClass != .regular }
 
-    private var isHome: Bool { SettingsModel.isHome(session, in: host.store.projects) }
-
     private var presentation: WorkspacePresentation {
         WorkspacePresentation(
-            session: session, isHome: isHome, selection: scene.selections[session.id.description] ?? SurfaceSelection(),
+            session: session, selection: scene.selections[session.id.description] ?? SurfaceSelection(),
             focus: scene.focus(in: session), lastSecondary: lastSecondary, unseen: unseen, isCompact: isCompact
         )
     }

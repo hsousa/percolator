@@ -86,15 +86,22 @@ struct HostBrowser: Sendable {
         )
     }
 
-    /// The path of the project whose home session was created last; equal instants go to the greater session id
-    /// (last in `StateStore`'s `createdFirst` order).
-    static func recentProjectPath(projects: [Project], createdAt: (SessionID) -> Date?) -> String? {
+    /// The path of the listed project used last: the newest of its add date (`Project.createdAt`; `project.add` makes no
+    /// session, #893) and its sessions' creation (any status). Equal instants go to the greater id (a session's, else the
+    /// project's). Nil when no listed project has either.
+    static func recentProjectPath(projects: [Project], sessions: [Session]) -> String? {
         var best: (path: String, at: Date, id: String)?
+        func consider(_ path: String, _ at: Date, _ id: String) {
+            if let current = best, at < current.at || (at == current.at && id < current.id) { return }
+            best = (path, at, id)
+        }
+        let paths = Dictionary(projects.map { ($0.id, $0.path) }, uniquingKeysWith: { first, _ in first })
         for project in projects {
-            guard let sessionID = project.homeSessionID, let at = createdAt(sessionID) else { continue }
-            let id = sessionID.description
-            if let current = best, at < current.at || (at == current.at && id < current.id) { continue }
-            best = (project.path, at, id)
+            if let added = project.createdAt { consider(project.path, added, project.id.description) }
+        }
+        for session in sessions {
+            guard let path = paths[session.projectID] else { continue }
+            consider(path, session.createdAt, session.id.description)
         }
         return best?.path
     }

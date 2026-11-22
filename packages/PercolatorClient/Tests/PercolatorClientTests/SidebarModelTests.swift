@@ -294,8 +294,7 @@ import PercolatorProtocol
         let archived = waiting("old", in: Self.beta, status: .archived)
         let outside = waiting("out", in: Self.alpha)
         let quiet = Fixtures.session("quiet", in: Self.beta)
-        var gamma = Self.gamma
-        gamma.homeSessionID = home.id
+        let gamma = Self.gamma
         let model = SidebarModel(
             projects: [Self.alpha, Self.beta, gamma, Self.delta], sessions: [home, other, archived, outside, quiet], layout: Self.grouped
         )
@@ -336,157 +335,41 @@ import PercolatorProtocol
     }
 }
 
-// MARK: - The project's home (#115)
+// MARK: - No project home (#893)
 
 extension SidebarModelTests {
-    static func withHome(_ project: Project, _ home: SessionID?) -> Project {
-        var copy = project
-        copy.homeSessionID = home
-        return copy
-    }
-
-    @Test func theHomeLeavesTheRowsAndBecomesTheSectionsHome() {
-        let home = Fixtures.session("alpha", in: Self.alpha, activity: 1)
-        let other = Fixtures.session("other", in: Self.alpha, activity: 9)
-        let model = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [other, home])
-        #expect(model.sections[0].home?.id == home.id)
-        #expect(model.sections[0].home?.name == "alpha")
-        #expect(model.sections[0].rows.map(\.name) == ["other"])
-    }
-
-    /// #892: the apps show a live home as the first session row under its header (the header opens the project page).
-    @Test func sessionRowsPutALiveHomeFirst() {
-        let home = Fixtures.session("alpha", in: Self.alpha)
-        let other = Fixtures.session("other", in: Self.alpha)
-        let homed = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [other, home])
-        #expect(homed.sections[0].sessionRows.map(\.id) == [home.id, other.id])
-        let plain = SidebarModel(projects: [Self.alpha], sessions: [home, other])
-        #expect(plain.sections[0].sessionRows.map(\.id) == plain.sections[0].rows.map(\.id))
-        var archived = home
-        archived.status = .archived
-        let gone = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [other, archived])
-        #expect(gone.sections[0].sessionRows.map(\.id) == [other.id])
-    }
-
-    @Test func aNilArchivedOrUnknownHomeLeavesTheRowsUnchanged() {
-        let live = Fixtures.session("live", in: Self.alpha)
-        let archived = Fixtures.session("gone", in: Self.alpha, status: .archived)
-        let plain = SidebarModel(projects: [Self.alpha], sessions: [live, archived])
-        #expect(plain.sections[0].home == nil)
-        #expect(plain.sections[0].rows.map(\.name) == ["live"])
-        let ghost = SessionID(host: live.id.host, local: "ghost")
-        for id in [archived.id, ghost] {
-            let model = SidebarModel(projects: [Self.withHome(Self.alpha, id)], sessions: [live, archived])
-            #expect(model.sections[0].home == nil)
-            #expect(model.sections[0].rows == plain.sections[0].rows)
-        }
-    }
-
-    @Test func aHomeOfAnotherProjectIsIgnored() {
-        let foreign = Fixtures.session("beta", in: Self.beta)
-        let mine = Fixtures.session("mine", in: Self.alpha)
-        let model = SidebarModel(projects: [Self.withHome(Self.alpha, foreign.id), Self.beta], sessions: [mine, foreign])
-        #expect(model.sections[0].home == nil)
-        #expect(model.sections[0].rows.map(\.name) == ["mine"])
-        #expect(model.sections[1].rows.map(\.name) == ["beta"])
-    }
-
-    @Test func quickSwitchPutsEachHomeFirst() {
-        let home = Fixtures.session("home", in: Self.alpha, created: 9)
-        let root = Fixtures.session("zroot", in: Self.alpha, created: 1)
-        let wt = Fixtures.session("wt", in: Self.alpha, created: 2, workspace: .worktree(path: "/w/wt", branch: "b", baseRef: nil, owned: true))
-        let other = Fixtures.session("other", in: Self.beta)
-        let model = SidebarModel(projects: [Self.withHome(Self.alpha, home.id), Self.beta], sessions: [other, wt, root, home])
-        #expect(model.quickSwitchOrder == [home.id, root.id, wt.id, other.id])
-        #expect(model.quickSwitch.first?.name == "home")
-    }
-
-    @Test func quickSwitchStillCapsAtNineWithTheHomesIncluded() {
-        let projects = (0..<5).map { Fixtures.project("p\($0)") }
-        let sessions = projects.flatMap { [Fixtures.session("h-\($0.name)", in: $0), Fixtures.session("r-\($0.name)", in: $0)] }
-        let withHomes = projects.map { project in Self.withHome(project, sessions.first { $0.name == "h-\(project.name)" }?.id) }
-        let model = SidebarModel(projects: withHomes, sessions: sessions)
-        #expect(model.quickSwitch.count == 9)
-        #expect(model.quickSwitch.first?.name == "h-p0")
-    }
-
-    @Test func aCollapsedGroupSkipsItsHomeInQuickSwitch() {
-        let homeA = Fixtures.session("home-a", in: Self.alpha)
-        let homeB = Fixtures.session("home-b", in: Self.beta)
-        let layout = SidebarLayout(entries: [.group(SidebarGroup(id: Self.work, name: "Work", projectIDs: [Self.alpha.id])), .project(Self.beta.id)])
-        let model = SidebarModel(
-            projects: [Self.withHome(Self.alpha, homeA.id), Self.withHome(Self.beta, homeB.id)], sessions: [homeA, homeB],
-            layout: layout, collapsedGroups: [Self.work]
+    /// A session named after its project (a former home) is an ordinary row, in the session order like any other.
+    @Test func aFormerHomeIsAnOrdinaryRow() {
+        let former = Fixtures.session("alpha", in: Self.alpha, created: 1)
+        let other = Fixtures.session("other", in: Self.alpha, created: 2)
+        let model = SidebarModel(projects: [Self.alpha], sessions: [other, former])
+        #expect(model.sections[0].rows.map(\.id) == [former.id, other.id])
+        #expect(model.quickSwitchOrder == [former.id, other.id])
+        let reordered = SidebarModel(
+            projects: [Self.alpha], sessions: [other, former], layout: SidebarLayout(sessionOrder: [Self.alpha.id: [other.id, former.id]])
         )
-        #expect(model.quickSwitch.map(\.name) == ["home-b"])
+        #expect(reordered.sections[0].rows.map(\.id) == [other.id, former.id])
     }
 
-    @Test func theHomeIsLiftedOutOfTheLayoutsSessionOrderInAGroup() {
-        let home = Fixtures.session("home", in: Self.alpha, created: 5)
-        let other = Fixtures.session("other", in: Self.alpha, created: 1)
-        let layout = SidebarLayout(
-            entries: [.group(SidebarGroup(id: Self.work, name: "Work", projectIDs: [Self.alpha.id]))],
-            sessionOrder: [Self.alpha.id: [home.id, other.id]]
-        )
-        let model = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [home, other], layout: layout)
-        #expect(model.sections[0].home?.id == home.id)
-        #expect(model.sections[0].rows.map(\.name) == ["other"])
-        #expect(model.quickSwitchOrder == [home.id, other.id])
-    }
-
-    @Test func aLiveHomeIsLiftedBesideArchivedSessionsThatAreNotListed() {
-        let home = Fixtures.session("home", in: Self.alpha)
+    /// A project with no live session is a header alone: listed, no rows, nothing in quick switch.
+    @Test func aProjectWithoutSessionsIsAHeaderAlone() {
         let archived = Fixtures.session("gone", in: Self.alpha, status: .archived)
-        let model = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [home, archived])
-        #expect(model.sections[0].home?.id == home.id)
-        #expect(model.sections[0].rows.isEmpty)
-        #expect(model.quickSwitchOrder == [home.id])
+        let model = SidebarModel(projects: [Self.alpha, Self.beta], sessions: [archived])
+        #expect(model.sections.map(\.name) == ["alpha", "beta"])
+        #expect(model.sections.allSatisfy { $0.rows.isEmpty })
+        #expect(model.quickSwitch.isEmpty)
     }
 
-    @Test func theHomeStillSharesItsWorkspaceWithOtherRootSessions() {
-        let home = Fixtures.session("home", in: Self.alpha)
-        let sibling = Fixtures.session("sibling", in: Self.alpha)
-        let model = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [home, sibling])
-        #expect(model.sections[0].home?.sharedWorkspace == true)
-        #expect(model.sections[0].rows[0].sharedWorkspace == true)
-        let alone = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [home])
-        #expect(alone.sections[0].home?.sharedWorkspace == false)
-    }
-
-    @Test func theHomeTakesPartInSectionEquality() {
-        let home = Fixtures.session("home", in: Self.alpha)
-        let with = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [home])
-        let without = SidebarModel(projects: [Self.alpha], sessions: [home])
-        #expect(with != without)
-        var unread = home
-        unread.unread = true
-        #expect(with != SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [unread]))
-    }
-
-    @Test func theAttentionRowsPutTheHomeFirstAndKeepOnlyTheBadge() {
-        let home = Fixtures.session("alpha", in: Self.alpha, status: .running, activity: 1)
+    @Test func theAttentionRowsKeepOnlyTheBadgeAndNameTheSession() {
+        let former = Fixtures.session("alpha", in: Self.alpha, status: .running, activity: 1)
         let running = Fixtures.session("busy", in: Self.alpha, status: .running, activity: 9)
         let idle = Fixtures.session("idle", in: Self.alpha, activity: 5)
-        let model = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [running, idle, home])
-        #expect(model.sections[0].rows(with: .running).map(\.name) == ["alpha", "busy"])
-        #expect(model.sections[0].rows(with: .waiting).isEmpty)
-    }
-
-    @Test func anAttentionLabelNamesTheHomeOnceAsHome() {
-        let home = Fixtures.session("alpha", in: Self.alpha, status: .running, activity: 1)
-        let running = Fixtures.session("busy", in: Self.alpha, status: .running, activity: 9)
-        let model = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [running, home])
+        let model = SidebarModel(projects: [Self.alpha], sessions: [running, idle, former])
         let section = model.sections[0]
-        #expect(section.rows(with: .running).map(section.attentionLabel(for:)) == ["alpha · Home", "alpha · busy"])
-    }
-
-    @Test func theAttentionPartsSplitTheProjectFromTheSessionOrHome() {
-        let home = Fixtures.session("alpha", in: Self.alpha, status: .running, activity: 1)
-        let running = Fixtures.session("busy", in: Self.alpha, status: .running, activity: 9)
-        let model = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [running, home])
-        let section = model.sections[0]
-        let parts = section.rows(with: .running).map(section.attentionParts(for:))
-        #expect(parts.map(\.project) == ["alpha", "alpha"])
-        #expect(parts.map(\.session) == ["Home", "busy"])
+        let rows = section.rows(with: .running)
+        #expect(Set(rows.map(\.name)) == ["alpha", "busy"])
+        #expect(section.rows(with: .waiting).isEmpty)
+        #expect(Set(rows.map(section.attentionLabel(for:))) == ["alpha · alpha", "alpha · busy"])
+        #expect(rows.map(section.attentionParts(for:)).allSatisfy { $0.project == "alpha" })
     }
 }

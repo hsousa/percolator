@@ -143,15 +143,6 @@ import PercolatorProtocol
         #expect(restored.accountID == Account.defaultID)
     }
 
-    @Test func theHomeIsNeverRestorable() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
-        let homeID = try #require(project.homeSessionID)
-        await expectError(.invalidRequest) { try await f.manager.unarchiveSession(SessionTarget(sessionID: homeID)) }
-        #expect(await f.store.session(homeID)?.status != .archived)
-    }
-
     @Test func unarchiveTakesTheSessionsOperationGuard() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
@@ -198,18 +189,6 @@ import PercolatorProtocol
         #expect(await f.store.session(session.id)?.status == .idle)
     }
 
-    @Test func aRestoredSessionThatIsntTheHomeLosesAStaleHomeTab() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "old home", workspace: .root)).session
-        _ = try await f.store.applyLayout([.openTab(.home, in: .main, at: 0)], to: session.id)
-        _ = try await archive(f, session.id)
-        let restored = try await f.manager.unarchiveSession(SessionTarget(sessionID: session.id))
-        #expect(!restored.effectiveLayout.main.contains(.home))
-        #expect(restored.effectiveLayout.main.contains(.agent(session.agents[0].id)))
-    }
-
     @Test func aSessionGoneBeforeTheCommitIsNotFound() {
         let id = SessionID(host: ManagerFixture.host, local: "gone")
         #expect(SessionManager.unarchiveSaveError(StateError.unknownSession(id), session: id).code == .notFound)
@@ -233,113 +212,5 @@ import PercolatorProtocol
             Issue.record("expected failure"); return
         }
         #expect(error.code == .invalidRequest)
-    }
-
-    // MARK: Home layout
-
-    @Test func aNewHomeLeadsWithItsHomeTab() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
-        let homeID = try #require(project.homeSessionID)
-        let home = try #require(await f.store.session(homeID))
-        #expect(home.effectiveLayout.main.first == .home)
-        #expect(home.effectiveLayout.main.contains(.agent(home.agents[0].id)))
-        // Other sessions get no Home tab.
-        let other = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "other", workspace: .root)).session
-        #expect(!other.effectiveLayout.main.contains(.home))
-    }
-
-    @Test func anAdoptedHomeWithoutAStoredLayoutGetsItsHomeTab() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let project = try await f.store.addProject(at: f.repo.path) {
-            Project(id: ProjectID(host: ManagerFixture.host), name: "snout", path: f.repo.path, isGitRepository: true)
-        }
-        let date = ManagerFixture.now
-        let root = Session(
-            id: SessionID(host: ManagerFixture.host), projectID: project.id, name: "root", workspace: .root, status: .idle,
-            agents: [Agent(id: AgentID(host: ManagerFixture.host), conversationID: nil, previousConversationIDs: [])],
-            createdAt: date, lastActivityAt: date
-        )
-        try await f.store.insert(root)
-        await f.manager.ensureHomes()
-        let home = try #require(await f.store.session(root.id))
-        #expect(home.effectiveLayout.main == [.home, .agent(root.agents[0].id)])
-    }
-
-    @Test func aStoredHomeFromBeforeHomeTabsGetsItsHomeTabOnceAtStartup() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let homeID = SessionID(host: ManagerFixture.host)
-        let project = try await f.store.addProject(at: f.repo.path) {
-            Project(id: ProjectID(host: ManagerFixture.host), name: "snout", path: f.repo.path, isGitRepository: true, homeSessionID: homeID)
-        }
-        let date = ManagerFixture.now
-        let agent = AgentID(host: ManagerFixture.host)
-        let root = Session(
-            id: homeID, projectID: project.id, name: "snout", workspace: .root, status: .idle,
-            agents: [Agent(id: agent, conversationID: nil, previousConversationIDs: [])],
-            createdAt: date, lastActivityAt: date
-        )
-        try await f.store.insert(root)
-        #expect(root.layout == nil)
-
-        await f.manager.ensureHomes()
-        let home = try #require(await f.store.session(homeID))
-        #expect(home.layout?.main == [.home, .agent(agent)])
-        #expect(home.layout == .default(for: root, isHome: true))
-        #expect(await f.store.project(project.id)?.homeSessionID == homeID)
-
-        // A second start changes nothing: no write, no event.
-        let seq = f.hub.lastSeq
-        await f.manager.ensureHomes()
-        #expect(f.hub.lastSeq == seq)
-        #expect(await f.store.session(homeID) == home)
-    }
-
-    @Test func aHomeWithAStoredLayoutWithoutHomeIsLeftAlone() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let project = try await f.store.addProject(at: f.repo.path) {
-            Project(id: ProjectID(host: ManagerFixture.host), name: "snout", path: f.repo.path, isGitRepository: true)
-        }
-        let date = ManagerFixture.now
-        let agent = AgentID(host: ManagerFixture.host)
-        let stored = SessionLayout(main: [.agent(agent), .diff])
-        let root = Session(
-            id: SessionID(host: ManagerFixture.host), projectID: project.id, name: "root", workspace: .root, status: .idle,
-            agents: [Agent(id: agent, conversationID: nil, previousConversationIDs: [])],
-            createdAt: date, lastActivityAt: date, layout: stored
-        )
-        try await f.store.insert(root)
-        await f.manager.ensureHomes()
-        #expect(await f.store.project(project.id)?.homeSessionID == root.id)
-        let home = try #require(await f.store.session(root.id))
-        #expect(home.layout == stored)
-        // The client opens Home lazily; the daemon accepts it.
-        let opened = try await f.manager.applyLayout(LayoutApplyParams(sessionID: root.id, op: .openTab(.home, in: .main, at: 0)))
-        #expect(opened.effectiveLayout.main == [.home, .agent(agent), .diff])
-    }
-
-    @Test func theHomesHomeTabIsPinnedThroughLayoutApply() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
-        let homeID = try #require(project.homeSessionID)
-        let before = try #require(await f.store.session(homeID))
-        for op: LayoutOp in [.closeTab(.home), .moveTab(.home, to: .side, at: nil), .moveTab(.home, to: .main, at: 1)] {
-            do {
-                _ = try await f.manager.applyLayout(LayoutApplyParams(sessionID: homeID, op: op))
-                Issue.record("\(op) was accepted")
-            } catch let error as ProtocolError {
-                #expect(error.code == .invalidRequest)
-            }
-        }
-        #expect(await f.store.session(homeID) == before)
-        // A tab dragged before it lands after it.
-        let moved = try await f.manager.applyLayout(LayoutApplyParams(sessionID: homeID, op: .openTab(.diff, in: .main, at: 0)))
-        #expect(moved.effectiveLayout.main.first == .home)
-        #expect(moved.effectiveLayout.main[1] == .diff)
     }
 }

@@ -186,7 +186,6 @@ private actor HookRecorder {
         try await reloaded.load()
         #expect(await reloaded.project(project.id) == nil)
         #expect(await reloaded.snapshot.sessions.isEmpty)
-        await f.manager.ensureHomes()
         #expect(await f.store.projects.isEmpty)
         #expect(await f.store.snapshot.sessions.isEmpty)
     }
@@ -201,7 +200,7 @@ private actor HookRecorder {
         let again = try await f.manager.addProject(path: f.repo.path)
         #expect(again.id != first.id)
         #expect(again.userSettings == nil && again.settings?[.tint].user == .string("#112233")) // fresh project; the repo's local file is never touched
-        #expect(again.homeSessionID != nil)
+        #expect(await f.store.sessions(in: again.id).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -239,7 +238,6 @@ private actor HookRecorder {
                 try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "late", workspace: .root))
             }
             #expect(late == .notFound)
-            #expect(await code { try await f.manager.ensureHome(project.id) } == .notFound)
         }
 
         await release.open()
@@ -281,7 +279,7 @@ private actor HookRecorder {
         #expect(again.id != project.id)
         #expect(again.userSettings == nil && again.settings?[.tint].user == .string("#112233")) // fresh project; the repo's local file is never touched
         #expect(again.trustedConfigHash == "abc") // host settings are remembered and restored (#250)
-        #expect(again.homeSessionID != nil)
+        #expect(await f.store.sessions(in: again.id).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -313,7 +311,7 @@ private actor HookRecorder {
         _ = try await remove(f, project.id)
         let calls = await recorder.calls
         #expect(calls.count == 1)
-        #expect(Set(calls.first?.ids ?? []) == Set([try #require(project.homeSessionID), extra.id, old.id]))
+        #expect(Set(calls.first?.ids ?? []) == Set([extra.id, old.id]))
         #expect(calls.first?.committed == true)
     }
 
@@ -323,37 +321,6 @@ private actor HookRecorder {
         defer { f.temp.remove() }
         let unknown = ProjectID(host: ManagerFixture.host, local: "nope")
         await #expect(throws: StateError.unknownProject(unknown)) { try await f.store.removeProject(unknown) }
-    }
-
-    /// The add passed its first check and is making the home when the removal marks the project, waits that home out and
-    /// may commit before the add resumes: the add must never hand back the removed project.
-    @Test(.timeLimit(.minutes(1)))
-    func anAddWhoseHomeIsMadeDuringTheRemovalIsBusy() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let arrived = Latch(), release = Latch()
-        let held = ProjectBox()
-        await f.manager.setBeforeHomeResolveForTesting { id in
-            await held.set(id)
-            await arrived.open()
-            await release.wait()
-        }
-        let adding = Task { try await f.manager.addProject(path: f.repo.path) }
-        await arrived.wait()
-        await f.manager.setBeforeHomeResolveForTesting(nil)
-        let id = try #require(await held.id)
-        let removing = Task { try await f.manager.removeProject(id, removeWorktrees: false, force: false) }
-        await release.openingOnCancel {
-            #expect(await TerminalProbe.eventually { await f.manager.isRemoving(id) })
-        }
-
-        await release.open()
-        #expect(await code { try await adding.value } == .sessionBusy)
-        #expect(try await removing.value.projectID == id)
-        #expect(await f.store.projects.isEmpty)
-        let again = try await f.manager.addProject(path: f.repo.path)
-        #expect(again.id != id)
-        #expect(again.homeSessionID != nil)
     }
 
     /// The commit (moving the state folder aside) fails: `internalError`, the project stays loaded and on disk, unmarked,
@@ -446,9 +413,4 @@ private actor HookRecorder {
         #expect(try await removing.value.projectID == project.id)
         #expect(await f.store.session(session.id) == nil)
     }
-}
-
-private actor ProjectBox {
-    private(set) var id: ProjectID?
-    func set(_ id: ProjectID) { self.id = id }
 }

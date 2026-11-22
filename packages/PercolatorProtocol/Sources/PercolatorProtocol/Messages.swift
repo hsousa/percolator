@@ -458,8 +458,8 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case siteDenied
         /// Added in 77 (#321): the site needs the person's approval and none could be asked (no viewing client) or it timed out.
         case approvalRequired
-        /// Added in 85 (#457): `agent.setProvider` on an agent whose conversation started (outside a project home, or a
-        /// home without `clearConversation`); a conversation can't move between providers.
+        /// Added in 85 (#457): `agent.setProvider` on an agent whose conversation started; a conversation can't move
+        /// between providers.
         case conversationStarted
         /// Added in 86 (#474): `files.readRange` of a file over `FileChunk.maxFileBytes`.
         case fileTooLarge
@@ -575,9 +575,9 @@ public struct AgentTarget: Codable, Hashable, Sendable {
     public init(agentID: AgentID) { self.agentID = agentID }
 }
 
-/// `agent.setProvider` (85, #457): the agent's new provider. `clearConversation` (a project home only, after the person
-/// confirmed) clears a started conversation first, as `agent.clear`; without it a started conversation is refused
-/// `conversationStarted`.
+/// `agent.setProvider` (85, #457): the agent's new provider; a started conversation is refused `conversationStarted`.
+/// `clearConversation` (85-116: a project home's clear-and-switch) is still on the wire but ignored since 117 (#893;
+/// #900 decides what it becomes).
 public struct AgentSetProviderParams: Codable, Hashable, Sendable {
     public var agentID: AgentID
     public var provider: ProviderID

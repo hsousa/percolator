@@ -368,16 +368,6 @@ struct AliasProvider: AgentProvider {
         #expect(Self.worktreeEntries(f).isEmpty)
     }
 
-    @Test func aProjectsHomeIsMadeEvenWithoutABinary() async throws {
-        // The home is the project's own row: adding a project never fails because no agent CLI is installed yet.
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
-        let project = try await Self.project(f)
-        let home = try #require(await f.store.project(project.id)?.homeSessionID)
-        #expect(await f.store.session(home)?.agents[0].provider == .claude)
-    }
-
     @Test func anExplicitClaudeProviderSurvivesAReload() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
@@ -397,23 +387,6 @@ struct AliasProvider: AgentProvider {
         let repoConfig = f.repo.appending(path: ".percolator.json")
         try #"{"claude": {"binaryPath": "\#(f.fake.executable.path)"}}"#.write(to: repoConfig, atomically: true, encoding: .utf8)
         let error = await #expect(throws: ProtocolError.self) { try await f.manager.resolveProvider(request: nil, project: project) }
-        #expect(error?.code == .providerUnavailable)
-    }
-
-    @Test func aHomeOfAnUnknownProjectDefaultStoresItAndItsPromptsFail() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
-        _ = try await f.store.updateProject(project.id) { $0.defaultProvider = "nope" }
-        // What `ensureHome` creates when it has to make the home (a home must exist before any CLI is installed).
-        let home = try await f.manager.createSession(
-            SessionCreateParams(projectID: project.id, name: "home", workspace: .root), requiringAvailableProvider: false
-        ).session
-        let stored = try #require(await f.store.session(home.id))
-        #expect(stored.agents[0].provider == "nope")
-        let error = await #expect(throws: ProtocolError.self) {
-            try await f.manager.prompt(AgentPromptParams(agentID: stored.agents[0].id, text: "go"))
-        }
         #expect(error?.code == .providerUnavailable)
     }
 

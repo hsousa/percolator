@@ -27,8 +27,6 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// The slash commands each provider last listed for an agent of this project (Claude's `initialize` answer or init
     /// line); nil until one ran. Added in 35; per provider since 39 (a stored array is Claude's).
     public var slashCommands: [ProviderID: [String]]?
-    /// The project's home session: a `.root` session the daemon keeps, never archived, named after the project. Added in 38.
-    public var homeSessionID: SessionID?
     /// The provider new sessions in this project start with; nil means `claude`. Added in 39.
     public var defaultProvider: ProviderID?
     /// The layered settings (tint, icon, agent defaults) as the daemon computed them; sent on every upsert, never persisted. Added in 49 (#248).
@@ -44,7 +42,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
         defaultAccountID: AccountID? = nil, agentDefaults: AgentSettings? = nil,
-        slashCommands: [ProviderID: [String]]? = nil, homeSessionID: SessionID? = nil, defaultProvider: ProviderID? = nil,
+        slashCommands: [ProviderID: [String]]? = nil, defaultProvider: ProviderID? = nil,
         settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil, createdAt: Date? = nil,
         trustedLocalHash: String? = nil, worktreePool: WorktreePoolCounts? = nil
     ) {
@@ -57,7 +55,6 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.defaultAccountID = defaultAccountID
         self.agentDefaults = agentDefaults
         self.slashCommands = slashCommands
-        self.homeSessionID = homeSessionID
         self.defaultProvider = defaultProvider
         self.settings = settings
         self.userSettings = userSettings
@@ -67,11 +64,12 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands, homeSessionID
+        case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands
         case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a `project.json` written before 39) is Claude's.
+    /// A `homeSessionID` (38-116: the project's home session, retired by ADR 0020, #893) is ignored.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(ProjectID.self, forKey: .id)
@@ -87,7 +85,6 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         } else {
             slashCommands = try container.decodeIfPresent([ProviderID: [String]].self, forKey: .slashCommands)
         }
-        homeSessionID = try container.decodeIfPresent(SessionID.self, forKey: .homeSessionID)
         defaultProvider = try container.decodeIfPresent(ProviderID.self, forKey: .defaultProvider)
         settings = try container.decodeIfPresent(ProjectSettings.self, forKey: .settings)
         userSettings = try container.decodeIfPresent(ProjectUserSettings.self, forKey: .userSettings)
@@ -112,7 +109,6 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(trustedConfigHash, forKey: .trustedConfigHash)
         try container.encodeIfPresent(defaultAccountID, forKey: .defaultAccountID)
         try container.encodeIfPresent(slashCommands, forKey: .slashCommands)
-        try container.encodeIfPresent(homeSessionID, forKey: .homeSessionID)
         try container.encodeIfPresent(defaultProvider, forKey: .defaultProvider)
         try container.encodeIfPresent(settings, forKey: .settings)
         try container.encodeIfPresent(userSettings, forKey: .userSettings)
@@ -539,13 +535,9 @@ extension Session {
     /// The agent the session was created with. Its tab is permanent: not stored, derived from creation order.
     public var coreAgentID: AgentID? { agents.first?.id }
 
-    /// False for the core agent's tab and, in the project's home (`isHome`), its pinned Home tab; every other tab can be
-    /// closed (a stray Home tab in another session included).
-    public func canClose(_ surface: Surface, isHome: Bool = false) -> Bool {
-        switch surface {
-        case .agent(let id): id != coreAgentID
-        case .home: !isHome
-        default: true
-        }
+    /// False for the core agent's tab; every other tab can be closed.
+    public func canClose(_ surface: Surface) -> Bool {
+        if case .agent(let id) = surface { return id != coreAgentID }
+        return true
     }
 }

@@ -3,12 +3,12 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-@Suite(.timeLimit(.minutes(1))) struct HomeRestoreErrorsTests {
+@Suite(.timeLimit(.minutes(1))) struct ArchivedRestoreErrorsTests {
     static let a = SessionID(host: HostID(rawValue: "h"), local: "a")
     static let b = SessionID(host: HostID(rawValue: "h"), local: "b")
 
     @Test func eachFailureIsKeptForItsOwnSession() {
-        var errors = HomeRestoreErrors()
+        var errors = ArchivedRestoreErrors()
         errors.finish(Self.a, failure: "Worktree gone")
         errors.finish(Self.b, failure: "Not found")
         #expect(errors[Self.a] == "Worktree gone")
@@ -16,7 +16,7 @@ import PercolatorProtocol
     }
 
     @Test func startingARestoreClearsOnlyThatSessionsError() {
-        var errors = HomeRestoreErrors()
+        var errors = ArchivedRestoreErrors()
         errors.finish(Self.a, failure: "x")
         errors.finish(Self.b, failure: "y")
         errors.start([Self.a])
@@ -25,7 +25,7 @@ import PercolatorProtocol
     }
 
     @Test func aSuccessfulRestoreClearsItsError() {
-        var errors = HomeRestoreErrors()
+        var errors = ArchivedRestoreErrors()
         errors.finish(Self.a, failure: "x")
         errors.finish(Self.a, failure: nil)
         #expect(errors[Self.a] == nil)
@@ -33,7 +33,7 @@ import PercolatorProtocol
     }
 
     @Test func sessionsThatLeftTheHistoryLoseTheirErrors() {
-        var errors = HomeRestoreErrors()
+        var errors = ArchivedRestoreErrors()
         errors.finish(Self.a, failure: "x")
         errors.finish(Self.b, failure: "y")
         errors.keep(only: [Self.b])
@@ -48,7 +48,7 @@ import PercolatorProtocol
     static let b = SessionID(host: HostID(rawValue: "h"), local: "b")
 
     @Test func startTakesOnlySessionsNotAlreadyRestoring() {
-        var errors = HomeRestoreErrors()
+        var errors = ArchivedRestoreErrors()
         #expect(errors.start([Self.a]) == [Self.a])
         #expect(errors.isRestoring(Self.a))
         errors.finish(Self.b, failure: "y")
@@ -58,7 +58,7 @@ import PercolatorProtocol
     }
 
     @Test func aRestoreInFlightKeepsItsErrorUntilItEnds() {
-        var errors = HomeRestoreErrors()
+        var errors = ArchivedRestoreErrors()
         _ = errors.start([Self.a])
         errors.finish(Self.a, failure: "x")
         #expect(!errors.isRestoring(Self.a))
@@ -70,7 +70,7 @@ import PercolatorProtocol
     }
 
     @Test func noneRestoringIsDisjoint() {
-        var errors = HomeRestoreErrors()
+        var errors = ArchivedRestoreErrors()
         _ = errors.start([Self.a])
         #expect(!errors.isRestoring(any: [Self.b]))
         #expect(errors.isRestoring(any: [Self.a, Self.b]))

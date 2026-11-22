@@ -102,10 +102,10 @@ private actor ForkLatch {
         defer { f.temp.remove() }
         let source = try await worktreeSource(f)
         try await GitFixture.git(["branch", "taken"], in: f.repo)
-        let before = await f.nonHomeSessions().count
+        let before = await f.allSessions().count
         #expect(await forkErrorCode { try await f.fork(source, workspace: .newWorktree(branch: "taken")) } == .branchExists)
         #expect(await forkErrorCode { try await f.fork(source, workspace: .newWorktree(branch: "bad..name")) } == .invalidBranchName)
-        #expect(await f.nonHomeSessions().count == before)
+        #expect(await f.allSessions().count == before)
     }
 
     @Test func aFailedCopyOrTranscriptForkRemovesTheNewWorktreeAndBranch() async throws {
@@ -113,7 +113,7 @@ private actor ForkLatch {
         defer { f.temp.remove() }
         let source = try await worktreeSource(f)
         let sourceURL = URL(fileURLWithPath: try path(source), isDirectory: true)
-        let before = await f.nonHomeSessions().count
+        let before = await f.allSessions().count
         let worktreesBefore = try await WorktreeService().list(repository: f.repo).count
 
         // The transcript fork fails (unknown reply) after the worktree was made.
@@ -129,7 +129,7 @@ private actor ForkLatch {
         #expect(try await WorktreeService().branchExists(repository: f.repo, branch: "gone-2") == false)
 
         #expect(try await WorktreeService().list(repository: f.repo).count == worktreesBefore)
-        #expect(await f.nonHomeSessions().count == before)
+        #expect(await f.allSessions().count == before)
     }
 
     @Test func aRootSessionForksIntoANewWorktreeAtTheProjectsHead() async throws {
@@ -155,7 +155,7 @@ private actor ForkLatch {
         let source = try await worktreeSource(f)
         let manager = f.manager, sessionID = source.id
         let worktreesBefore = try await WorktreeService().list(repository: f.repo).count
-        let before = await f.nonHomeSessions().count
+        let before = await f.allSessions().count
 
         await manager.setBeforeForkInsertForTesting {
             _ = try? await manager.archiveSession(SessionArchiveParams(sessionID: sessionID, removeWorktree: false, force: true))
@@ -174,7 +174,7 @@ private actor ForkLatch {
         await manager.setBeforeForkInsertForTesting { try? FileManager.default.removeItem(atPath: sourcePath) }
         #expect(await forkErrorCode { try await f.fork(source) } == .worktreeMissing)
         await manager.setBeforeForkInsertForTesting(nil)
-        #expect(await f.nonHomeSessions().count == before)
+        #expect(await f.allSessions().count == before)
         // The transcript it wrote is gone again; the source's stays.
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == transcriptsBefore)
         #expect(transcriptsBefore == ["\(ManagerFixture.forkSourceID).jsonl"])

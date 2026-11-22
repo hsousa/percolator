@@ -186,7 +186,7 @@ import Testing
         await expectCode(.notFound) { _ = try await prune(r, dryRun: true, session: stranger) }
         let otherRepo = try await GitFixture.makeRepository(in: r.f.temp.url, name: "other")
         let other = try await r.f.manager.addProject(path: otherRepo.path)
-        let otherHome = try #require(await r.f.store.project(other.id)?.homeSessionID)
+        let otherHome = try await r.f.rootSession(in: other.id).id
         await expectCode(.notFound) { _ = try await usage(r, otherHome) }
         await expectCode(.notFound) { _ = try await prune(r, dryRun: false, session: otherHome) }
     }
@@ -239,7 +239,7 @@ import Testing
         let r = try await DiskRig.make()
         defer { r.f.temp.remove() }
         _ = try stage(r)
-        let home = try #require(await r.f.store.project(r.project.id)?.homeSessionID)
+        let home = try await r.f.rootSession(in: r.project.id, named: "home").id
         let second = try await r.manager.createSession(SessionCreateParams(projectID: r.project.id, name: "second", workspace: .root)).session
         await r.manager.setTicketWorktrees { nil }
 
@@ -254,7 +254,7 @@ import Testing
         let r = try await DiskRig.make()
         defer { r.f.temp.remove() }
         let s = try stage(r)
-        let home = try #require(await r.f.store.project(r.project.id)?.homeSessionID)
+        let home = try await r.f.rootSession(in: r.project.id, named: "home").id
         let second = try await r.manager.createSession(SessionCreateParams(projectID: r.project.id, name: "second", workspace: .root)).session
         _ = try await r.f.store.updateSession(second.id) { $0.status = .running }
         _ = try await r.f.store.updateSession(home) { $0.status = .running }
@@ -310,7 +310,7 @@ import Testing
         let r = try await DiskRig.make()
         defer { r.f.temp.remove() }
         let s = try stage(r)
-        let home = try #require(await r.f.store.project(r.project.id)?.homeSessionID)
+        let home = try await r.f.rootSession(in: r.project.id, named: "home").id
 
         let usage = try await usage(r, home)
         #expect(usage.checkouts.map(\.path) == [r.root])

@@ -168,7 +168,7 @@ final class SearchSpyRunner: CommandRunning {
         let spy = SearchSpyRunner()
         let service = FileService(store: f.store, clock: ManualClock(), computer: DiffComputer(git: Git(runner: spy)))
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try #require(project.homeSessionID)
+        let session = try await f.rootSession(in: project.id).id
         let before = spy.calls.withLock { $0 }
         #expect(try await service.search(session, query: " \n\t ") == FileSearchResult(paths: [], truncated: false))
         #expect(spy.calls.withLock { $0 } == before)
@@ -180,7 +180,7 @@ final class SearchSpyRunner: CommandRunning {
         defer { f.temp.remove() }
         let service = FileService(store: f.store, clock: ManualClock(), computer: DiffComputer(git: Git(runner: SearchSpyRunner(mode: .timeout))))
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try #require(project.homeSessionID)
+        let session = try await f.rootSession(in: project.id).id
         let rig = FileServiceRig(f: f, service: service)
         #expect(await rig.code { _ = try await service.search(session, query: "read") } == .internalError)
     }
@@ -191,7 +191,7 @@ final class SearchSpyRunner: CommandRunning {
         defer { f.temp.remove() }
         let service = FileService(store: f.store, clock: ManualClock(), computer: DiffComputer(git: Git(runner: SearchSpyRunner(mode: .fail))))
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try #require(project.homeSessionID)
+        let session = try await f.rootSession(in: project.id).id
         let rig = FileServiceRig(f: f, service: service)
         #expect(await rig.code { _ = try await service.search(session, query: "read") } == .gitFailed)
     }
@@ -271,7 +271,8 @@ final class SearchSpyRunner: CommandRunning {
         try "x".write(to: URL(fileURLWithPath: path).appending(path: "only-in-worktree.txt"), atomically: true, encoding: .utf8)
 
         #expect(try await rig.service.search(created.session.id, query: "only-in").paths == ["only-in-worktree.txt"])
-        #expect(try await rig.service.search(try #require(project.homeSessionID), query: "only-in").paths.isEmpty)
+        let root = try await rig.f.rootSession(in: project.id)
+        #expect(try await rig.service.search(root.id, query: "only-in").paths.isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))

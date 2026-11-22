@@ -84,7 +84,6 @@ public struct SurfacePlaceholder: Equatable, Sendable {
         case .diff: String(localized: "Diff", bundle: #bundle)
         case .files: String(localized: "Files", bundle: #bundle)
         case .settings: String(localized: "Settings", bundle: #bundle)
-        case .home: String(localized: "Home", bundle: #bundle)
         case .tasks: String(localized: "Background Tasks", bundle: #bundle)
         case .browser: String(localized: "Browser", bundle: #bundle)
         case .simulator: String(localized: "Simulator", bundle: #bundle)

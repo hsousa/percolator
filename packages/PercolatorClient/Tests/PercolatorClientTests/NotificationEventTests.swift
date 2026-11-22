@@ -51,11 +51,11 @@ import PercolatorProtocol
             sessionID: session.id, kind: .finished, sessionName: "main", projectName: "demo", detail: nil))
     }
 
-    @Test func aHomeIsNamedHome() {
-        let session = Self.session()
-        var project = Self.project
-        project.homeSessionID = session.id
-        #expect(map(Self.event(.finished), [session], projects: [project])?.sessionName == "Home")
+    /// #893: no session reads "Home"; a root session named after the project keeps its name.
+    @Test func aRootSessionKeepsItsName() {
+        var session = Self.session()
+        session.name = Self.project.name
+        #expect(map(Self.event(.finished), [session], projects: [Self.project])?.sessionName == Self.project.name)
     }
 
     @Test func aMissingProjectLeavesTheProjectNameEmpty() {

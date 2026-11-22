@@ -31,7 +31,7 @@ enum BrowserTabs {
     /// A new tab `newID` (always for an empty `url`), or the session's tab already showing `url`. A tab the layout
     /// doesn't show yet is opened at the end of the `openingRegion` for `named`; the region the tab is in is un-collapsed.
     static func open(
-        url: String, region named: LayoutRegion?, in session: Session, newID: BrowserTabID, isHome: Bool
+        url: String, region named: LayoutRegion?, in session: Session, newID: BrowserTabID
     ) throws -> (session: Session, tab: BrowserTabID) {
         try validate(url: url, allowEmpty: true)
         var result = session
@@ -55,10 +55,10 @@ enum BrowserTabs {
         } else {
             // #666: siblings, else `named`, else side (`SessionLayout.openingRegion`).
             target = layout.openingRegion(for: surface, named: named)
-            layout = try LayoutEngine.apply(.openTab(surface, in: target, at: nil), to: layout, in: result, isHome: isHome)
+            layout = try LayoutEngine.apply(.openTab(surface, in: target, at: nil), to: layout, in: result)
         }
         if layout.isCollapsed(target) {
-            layout = try LayoutEngine.apply(.setCollapsed(target, false), to: layout, in: result, isHome: isHome)
+            layout = try LayoutEngine.apply(.setCollapsed(target, false), to: layout, in: result)
         }
         if layout != session.effectiveLayout { result.layout = layout }
         return (result, id)

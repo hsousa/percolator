@@ -1,8 +1,8 @@
 import Foundation
 
 /// What a test asks the harness for (`POST /daemons` body): a project of that name with these sessions. `sessions[0]`
-/// is the project's home session (`project.add` makes it, named after the project); every later name is a new worktree
-/// session. `group` (#621): more projects (each with only its home) in one sidebar group, listed before `project`, which
+/// is a root session named after the project; every later name is a new worktree session. `group` (#621): more
+/// projects (each with one root session named after it) in one sidebar group, listed before `project`, which
 /// stays top-level. `archived` (#892): later session names archived once made (a project page's history). Missing keys
 /// take the defaults.
 public struct FixtureSpec: Codable, Equatable, Sendable {

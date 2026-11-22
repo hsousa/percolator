@@ -1,0 +1,1 @@
+INTERNAL: Dropped the project home session; a project may have no sessions. (#893)

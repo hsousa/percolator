@@ -18,10 +18,8 @@ public enum Surface: Hashable, Sendable {
     case diff
     /// The session's workspace files: a tree and a read-only preview. One per session. Added in 48 (#226).
     case files
-    /// The session's settings (and, in the home session, the project's). One per session. Added in 38.
+    /// The session's settings. One per session. Added in 38.
     case settings
-    /// The project's Home page: details and archived-session history. Home session only. Added in 39 (#216).
-    case home
     case terminal(TerminalID)
     /// An agent's background tasks. Added in 24.
     case tasks(AgentID)
@@ -35,6 +33,26 @@ public enum Surface: Hashable, Sendable {
     case unknown(kind: String, id: String?, extra: [String: JSONValue] = [:])
 }
 
+extension Surface {
+    /// A Home tab (`{"kind":"home"}`, 39-116), retired with the project home session (ADR 0020, #893): it decodes as
+    /// `.unknown` like any kind this peer doesn't know; the daemon drops it from stored layouts on load.
+    public var isRetiredHome: Bool {
+        if case .unknown(let kind, _, _) = self { return kind == "home" }
+        return false
+    }
+}
+
+extension SessionLayout {
+    /// The layout without retired Home tabs (`Surface.isRetiredHome`), every other surface and setting kept.
+    public func droppingRetiredHome() -> SessionLayout {
+        var result = self
+        for region in LayoutRegion.allCases {
+            result.setSurfaces(surfaces(in: region).filter { !$0.isRetiredHome }, in: region)
+        }
+        return result
+    }
+}
+
 extension Surface: Identifiable {
     public var id: String {
         switch self {
@@ -42,7 +60,6 @@ extension Surface: Identifiable {
         case .diff: "diff"
         case .files: "files"
         case .settings: "settings"
-        case .home: "home"
         case .terminal(let id): "terminal:\(id)"
         case .tasks(let id): "tasks:\(id)"
         case .browser(let id): "browser:\(id)"
@@ -74,8 +91,6 @@ extension Surface: Codable {
         switch kind {
         case "agent":
             if let rawID, let id = AgentID(string: rawID) { self = .agent(id) } else { self = try Self.unknown(kind, rawID, container) }
-        case "home":
-            self = .home
         case "settings":
             self = .settings
         case "diff":
@@ -111,8 +126,6 @@ extension Surface: Codable {
         case .agent(let id):
             try container.encode("agent", forKey: Self.kindKey)
             try container.encode(id, forKey: Self.idKey)
-        case .home:
-            try container.encode("home", forKey: Self.kindKey)
         case .settings:
             try container.encode("settings", forKey: Self.kindKey)
         case .diff:
@@ -198,12 +211,10 @@ public struct SessionLayout: Codable, Hashable, Sendable {
     }
 
     /// What a session shows before anyone has changed its layout: agents in main, terminals in the bottom panel.
-    /// A pure function of the session, so every client derives the same arrangement. A project's home session
-    /// (`isHome`) leads with its Home tab, so it is the one selected; the daemon stores that layout when it makes the home
-    /// (`Session` alone can't tell it is one). A home whose stored layout lacks `.home` is left as is: the client opens it.
-    public static func `default`(for session: Session, isHome: Bool = false) -> SessionLayout {
+    /// A pure function of the session, so every client derives the same arrangement.
+    public static func `default`(for session: Session) -> SessionLayout {
         SessionLayout(
-            main: (isHome ? [.home] : []) + session.agents.map { .agent($0.id) },
+            main: session.agents.map { .agent($0.id) },
             bottom: session.terminals.map { .terminal($0.id) },
             bottomCollapsed: session.terminals.isEmpty
         )
@@ -264,7 +275,7 @@ public struct SessionLayout: Codable, Hashable, Sendable {
                 case .browser(let id): liveBrowsers.contains(id)
                 case .simulator(let id): liveSimulators.contains(id)
                 case .preview(let id): livePreviews.contains(id)
-                case .diff, .files, .settings, .home, .unknown: true
+                case .diff, .files, .settings, .unknown: true
                 }
             }, in: region)
         }

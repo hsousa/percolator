@@ -11,7 +11,7 @@ final class EditCollapsedUITests: PercolatorUITestCase {
         try installEditFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()

@@ -126,8 +126,8 @@ public struct SidebarLayout: Codable, Hashable, Sendable {
     /// Order of rules: the first occurrence of a project id wins (across top level and groups; unknown ids dropped), the first
     /// group with an id wins (empty groups stay), projects missing from the layout are appended top-level by `createdAt` (nil
     /// first) then id, then `projectSort == .alphabetical` fills the project slots (top level; each group's members) with
-    /// projects sorted by name then id while group entries keep their position. Each project's session order drops the home
-    /// session, ids of other projects and duplicates, appends missing sessions by `createdAt` then id, and
+    /// projects sorted by name then id while group entries keep their position. Each project's session order drops ids of other
+    /// projects and duplicates, appends missing sessions by `createdAt` then id, and
     /// `sessionSort == .recentActivity` sorts it by `lastActivityAt` descending then id.
     public func effective(projects: [Project], sessions: [Session]) -> SidebarLayout {
         let byID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -187,8 +187,7 @@ public struct SidebarLayout: Codable, Hashable, Sendable {
     }
 
     private func sessionIDs(of project: Project, sessions: [Session]) -> [SessionID] {
-        let own = sessions.filter { $0.id != project.homeSessionID }
-        let byID = Dictionary(own.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var seen = Set<SessionID>()
         var ordered = (sessionOrder[project.id] ?? []).filter { byID[$0] != nil && seen.insert($0).inserted }
         let missing = byID.values.filter { !seen.contains($0.id) }.sorted {

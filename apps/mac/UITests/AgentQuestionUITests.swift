@@ -62,7 +62,7 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         let toolUseID = try installQuestionFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         send("ask me")
 
@@ -107,7 +107,7 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         daemon.kill()
         try await daemon.start()
         launchApp()
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         assertAnsweredCard(toolUseID, timeout: 30)
     }
 
@@ -124,7 +124,7 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         try installQuestionFakeClaude(secondQuestion: true)
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "work"])
         launchApp()
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         send("ask me")
 
@@ -143,7 +143,7 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         XCTAssertTrue(work.waitForExistence(timeout: 10), "no row for work")
         work.click()
         waitUntilGone("question-card")
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
 
         XCTAssertTrue(element("question-card").waitForExistence(timeout: 10), "the question card didn't come back")
         waitForProgress("2 of 2")
@@ -167,7 +167,7 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         try installQuestionFakeClaude(question: question)
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         send("ask me")
 

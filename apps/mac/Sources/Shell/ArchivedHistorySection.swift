@@ -4,20 +4,20 @@ import PercolatorUI
 import SwiftUI
 
 /// A project's archived sessions as a `Form` section (`ProjectPageModel.history`): each restorable or openable
-/// read-only. Shown by the project page's Overview (#892) and, until the home goes (#893), the Home tab. Ids are
+/// read-only. Shown by the project page's Overview (#892). Ids are
 /// `<idPrefix>-history`, `-history-empty`, `-history-row-<id>`, `-restore-<id>`, `-restore-error-<id>`.
 struct ArchivedHistorySection: View {
     let rows: [ProjectPageModel.HistoryRow]
     let scene: SceneModel
     let host: HostScope
-    /// "home" on the Home tab, "project" on the project page.
+    /// "project" on the project page.
     let idPrefix: String
     var title: LocalizedStringKey = "History"
     @State private var sortOrder = [KeyPathComparator(\ProjectPageModel.HistoryRow.lastActivityAt, order: .reverse)]
     @State private var selection = Set<SessionID>()
     /// Restores in flight (buttons disabled until the daemon answers) and refused ones, each shown on its session's row
     /// until that session's next restore or it leaves the history.
-    @State private var restoreErrors = HomeRestoreErrors()
+    @State private var restoreErrors = ArchivedRestoreErrors()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {

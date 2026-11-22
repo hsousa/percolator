@@ -46,16 +46,6 @@ import PercolatorProtocol
         #expect(ops == [.moveTab(Self.t2, to: .bottom, at: 0), .moveTab(Self.t3, to: .bottom, at: 1)])
     }
 
-    @Test func aPinnedFirstTabNeverMovesAndNothingLandsBeforeIt() {
-        let tabs = [Surface.home] + Self.all
-        #expect(TabReorder.ops(moving: [Surface.home.id], before: nil, in: .main, surfaces: tabs, pinned: .home).isEmpty)
-        let before = TabReorder.ops(moving: [Self.t3.id], before: Surface.home.id, in: .main, surfaces: tabs, pinned: .home)
-        #expect(before == [.moveTab(Self.t3, to: .main, at: 1)])
-        #expect(Self.run(before, on: tabs) == [.home, Self.t3, Self.t1, Self.t2])
-        let mixed = TabReorder.ops(moving: [Surface.home.id, Self.t2.id], before: Self.t1.id, in: .main, surfaces: tabs, pinned: .home)
-        #expect(mixed == [.moveTab(Self.t2, to: .main, at: 1)])
-    }
-
     @Test func unknownIDsAreIgnored() {
         #expect(TabReorder.ops(moving: ["nope"], before: nil, in: .main, surfaces: Self.all).isEmpty)
     }

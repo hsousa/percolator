@@ -449,6 +449,7 @@ import Testing
         115: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         116: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         117: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        118: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -524,6 +525,7 @@ import Testing
         115: ["mac", "ios", "cli", "test", "tool"],
         116: ["mac", "ios", "cli", "test", "tool"],
         117: ["mac", "ios", "cli", "test", "tool"],
+        118: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -596,6 +598,7 @@ import Testing
         115: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         116: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         117: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        118: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -948,7 +951,6 @@ import Testing
         case .terminal: "terminal"
         case .tasks: "tasks"
         case .settings: "settings"
-        case .home: "home"
         case .files: "files"
         case .browser: "browser"
         case .simulator: "simulator"
@@ -958,7 +960,7 @@ import Testing
     }
 
     static func allSurfaces() -> [Surface] {
-        [.agent(agent), .diff, .terminal(terminal), .tasks(agent), .settings, .home, .files, .browser(browserTab), .simulator(simulatorTab), .preview(PreviewTabID(host: agent.host, local: "p"))]
+        [.agent(agent), .diff, .terminal(terminal), .tasks(agent), .settings, .files, .browser(browserTab), .simulator(simulatorTab), .preview(PreviewTabID(host: agent.host, local: "p"))]
     }
 
     /// Layout surface kinds; pinned from version 24 (a kind a peer doesn't know is kept as `.unknown`).
@@ -1042,6 +1044,8 @@ import Testing
         115: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         116: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         117: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
+        // 118: `home` retired (#893); an older peer's Home tab decodes as `.unknown`.
+        118: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1185,5 +1189,6 @@ extension WireSurfaceTests {
         115: [64, 96, 96],
         116: [64, 96, 96],
         117: [64, 96, 96],
+        118: [64, 96, 96],
     ]
 }

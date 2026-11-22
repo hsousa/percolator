@@ -4,7 +4,7 @@ import PercolatorProtocol
 
 /// The workspace tools (#67, ADR 0001): read and arrange this session's tabs and regions. The daemon allows its own
 /// session only and never closes or moves agent/tasks tabs (`RequestHandler.toolMayApply`); the checks here give a clear
-/// answer first and send nothing. Tabs are named by references (`WorkspaceTab`): `diff`, `files`, `settings`, `home`,
+/// answer first and send nothing. Tabs are named by references (`WorkspaceTab`): `diff`, `files`, `settings`,
 /// `agent:<id>`, `tasks:<id>`, `terminal:<id>`, `browser:<id>`, `simulator:<id>`, `preview:<id>`.
 public enum WorkspaceTools {
     public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename]
@@ -115,7 +115,7 @@ public enum WorkspaceTools {
             if case .tasks = surface {
                 throw ToolError("\(WorkspaceTab.reference(surface)) is open in \(existing.rawValue): tasks tabs stay where the person put them")
             }
-            _ = try await context.applyLayout(TabMove.ops(moving: surface, to: target, before: nil, in: layout, pinned: nil))
+            _ = try await context.applyLayout(TabMove.ops(moving: surface, to: target, before: nil, in: layout))
             text = "Opened \(WorkspaceTab.reference(surface)) in \(target.rawValue)"
         } else {
             _ = try await context.applyLayout([.openTab(surface, in: target, at: nil)])
@@ -140,7 +140,7 @@ public enum WorkspaceTools {
         let surface = try WorkspaceTab.parse(try args.string("tab"), in: session)
         try refuseAgentTabs(surface, "closed", in: session)
         switch surface {
-        case .settings, .home, .unknown: throw ToolError("\(WorkspaceTab.reference(surface)) is the person's: it can't be closed by a tool")
+        case .settings, .unknown: throw ToolError("\(WorkspaceTab.reference(surface)) is the person's: it can't be closed by a tool")
         default: break
         }
         let layout = session.effectiveLayout
@@ -185,7 +185,7 @@ public enum WorkspaceTools {
         // `index` is the tab's final position: counted without it (TabMove inserts before `before` once it is removed).
         let target = layout.surfaces(in: region).filter { $0 != surface }
         let before = index.flatMap { $0 < target.count ? target[$0] : nil }
-        let ops = TabMove.ops(moving: surface, to: region, before: before, in: layout, pinned: nil)
+        let ops = TabMove.ops(moving: surface, to: region, before: before, in: layout)
         guard !ops.isEmpty else { return ToolResult(text: "\(WorkspaceTab.reference(surface)) is already there.") }
         _ = try await context.applyLayout(ops)
         return ToolResult(text: "Moved \(WorkspaceTab.reference(surface)) to \(region.rawValue).")
@@ -267,7 +267,7 @@ public enum WorkspaceTools {
                 // The context waited for the new tab to reach its cached session (`DaemonSession.openTerminal`); a cache
                 // still without it sends the bare move.
                 let layout = try await context.session().effectiveLayout
-                let ops = TabMove.ops(moving: surface, to: region, before: nil, in: layout, pinned: nil)
+                let ops = TabMove.ops(moving: surface, to: region, before: nil, in: layout)
                 _ = try await context.applyLayout(ops.isEmpty ? [.moveTab(surface, to: region, at: nil)] : ops)
                 text += " in \(region.rawValue)"
             } catch {
@@ -299,7 +299,7 @@ public enum WorkspaceTools {
         let wasOpen = before.region(of: surface) != nil
         if wasOpen, let region, region != placed {
             do {
-                let ops = TabMove.ops(moving: surface, to: region, before: nil, in: layout, pinned: nil)
+                let ops = TabMove.ops(moving: surface, to: region, before: nil, in: layout)
                 _ = try await context.applyLayout(ops.isEmpty ? [.moveTab(surface, to: region, at: nil)] : ops)
             } catch {
                 return ToolResult(text: "\(name) is open in \(placed.rawValue); moving it to \(region.rawValue) failed: \(ToolResult.failure(error).text)")
@@ -347,7 +347,7 @@ public enum WorkspaceTools {
     }
 }
 
-/// Tab references (#67): `diff`, `files`, `settings`, `home`, `<kind>:<local id>` (or `<kind>:<host>:<local>`).
+/// Tab references (#67): `diff`, `files`, `settings`, `<kind>:<local id>` (or `<kind>:<host>:<local>`).
 enum WorkspaceTab {
     /// Longest reference accepted.
     static let maxLength = 220
@@ -357,7 +357,6 @@ enum WorkspaceTab {
         case .diff: "diff"
         case .files: "files"
         case .settings: "settings"
-        case .home: "home"
         case .agent(let id): "agent:\(id.local)"
         case .tasks(let id): "tasks:\(id.local)"
         case .terminal(let id): "terminal:\(id.local)"
@@ -389,7 +388,6 @@ enum WorkspaceTab {
         case "diff": return .diff
         case "files": return .files
         case "settings": return .settings
-        case "home": return .home
         default: break
         }
         guard let colon = raw.firstIndex(of: ":") else { return nil }
@@ -459,7 +457,6 @@ enum WorkspaceTab {
         case .diff: return "the session's changes"
         case .files: return "the session's files"
         case .settings: return "session settings (the person's)"
-        case .home: return "project home (the person's)"
         case .unknown: return "a tab this tool doesn't know"
         }
     }

@@ -176,7 +176,7 @@ actor FakeToolContext: ToolContext {
         }
         if let failure { throw failure }
         let newID = PreviewTabID(host: Self.host, local: "p\((current.previewTabs ?? []).count + 1)")
-        let (session, tab) = try PreviewTabs.open(path: path, region: region, in: current, newID: newID, isHome: false)
+        let (session, tab) = try PreviewTabs.open(path: path, region: region, in: current, newID: newID)
         current = session
         return tab
     }

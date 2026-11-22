@@ -81,14 +81,11 @@ import Testing
     @Test func theBannerNoteFollowsTheSwitchOffer() {
         let codex = ProviderInfo(id: .codex, displayName: "Codex", available: true)
         #expect(ProviderBannerText.note(for: Self.block, offer: .inPlace([codex])) == "Nothing has been sent yet, so you can switch provider.")
-        #expect(ProviderBannerText.note(for: Self.block, offer: .clearing([codex]))
-            == "Switching starts a new conversation; this one stays in the session's history.")
         #expect(ProviderBannerText.note(for: Self.block, offer: .locked)
             == "This conversation can't move to another provider. Its transcript stays readable.")
         #expect(ProviderBannerText.note(for: Self.block, offer: .none)
             == "This conversation can't continue here until Codex runs. Its transcript stays readable.")
-        #expect(ProviderBannerText.switchTitle(codex, clearing: false) == "Switch to Codex")
-        #expect(ProviderBannerText.switchTitle(codex, clearing: true) == "Switch to Codex…")
+        #expect(ProviderBannerText.switchTitle(codex) == "Switch to Codex")
         #expect(ProviderBannerText.help(for: Self.block) == nil)
         var notFound = Self.block
         notFound.searchedPath = "~/bin, /usr/bin"

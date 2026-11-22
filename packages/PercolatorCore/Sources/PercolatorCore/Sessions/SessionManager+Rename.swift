@@ -88,17 +88,12 @@ extension SessionManager {
         switch gate {
         case .none: break
         case .pending: guard current.namePending == true, live else { return nil }
-        // A home adopted since the marker was armed is named after its project: nil, not the refusal below.
-        case .retitle: guard current.retitle != nil, live, project.homeSessionID != current.id else { return nil }
+        case .retitle: guard current.retitle != nil, live else { return nil }
         }
         switch current.status {
         case .archived: throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
         case .missing: throw ProtocolError(code: .invalidRequest, message: "\(current.name)'s workspace is missing")
         default: break
-        }
-        // The home is named after its project: `project.rename` renames both.
-        if name != nil, project.homeSessionID == current.id {
-            throw ProtocolError(code: .invalidRequest, message: "The project's home session is named after the project; rename the project instead")
         }
 
         // nil: the workspace is left as it is; .some: the branch to store (itself nil when HEAD is detached).

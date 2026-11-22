@@ -153,7 +153,7 @@ import Testing
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let source = try await f.rootSession()
-        let before = await f.nonHomeSessions().count
+        let before = await f.allSessions().count
         // No conversation yet.
         #expect(await forkErrorCode { try await f.fork(source) } == .forkPointNotFound)
         try await f.installForkSource(source)
@@ -172,7 +172,7 @@ import Testing
         try await f.store.updateSession(source.id) { $0.agents[0].provider = Agent.unreadableProvider }
         #expect(await forkErrorCode { try await f.fork(source) } == .providerUnavailable)
         // Nothing was created by any refusal.
-        #expect(await f.nonHomeSessions().count == before)
+        #expect(await f.allSessions().count == before)
     }
 
     @Test func aProviderThatReportsForkButDoesNotImplementItIsRefused() async throws {
@@ -184,9 +184,9 @@ import Testing
         let source = try await f.rootSession()
         try await f.installForkSource(source)
         try await f.store.updateSession(source.id) { $0.agents[0].provider = providerID }
-        let before = await f.nonHomeSessions().count
+        let before = await f.allSessions().count
         #expect(await forkErrorCode { try await f.fork(source) } == .providerUnavailable)
-        #expect(await f.nonHomeSessions().count == before)
+        #expect(await f.allSessions().count == before)
     }
 
     @Test func anAgentInATerminalCantBeForked() async throws {
@@ -195,9 +195,9 @@ import Testing
         let source = try await f.rootSession()
         try await f.installForkSource(source)
         try await f.store.updateSession(source.id) { $0.agents[0].mode = .terminal }
-        let before = await f.nonHomeSessions().count
+        let before = await f.allSessions().count
         #expect(await forkErrorCode { try await f.fork(source) } == .inTerminal)
-        #expect(await f.nonHomeSessions().count == before)
+        #expect(await f.allSessions().count == before)
         try await f.store.updateSession(source.id) { $0.agents[0].mode = .rendered }
         _ = try await f.fork(source)
     }
@@ -209,13 +209,13 @@ import Testing
         try await f.installForkSource(source)
         let folder = f.transcriptURL(for: ManagerFixture.forkSourceID, workspace: f.repo).deletingLastPathComponent()
         let filesBefore = try FileManager.default.contentsOfDirectory(atPath: folder.path).count
-        let before = await f.nonHomeSessions().count
+        let before = await f.allSessions().count
         let manager = f.manager, sessionID = source.id
         await manager.setBeforeForkInsertForTesting {
             _ = try? await manager.archiveSession(SessionArchiveParams(sessionID: sessionID, removeWorktree: false, force: true))
         }
         #expect(await forkErrorCode { try await f.fork(source) } == .invalidRequest)
-        #expect(await f.nonHomeSessions().count == before)
+        #expect(await f.allSessions().count == before)
         // The transcript the fork wrote is gone again; the source's own stays.
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == filesBefore)
     }

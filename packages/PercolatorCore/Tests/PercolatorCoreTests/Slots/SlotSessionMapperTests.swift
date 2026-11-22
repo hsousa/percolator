@@ -175,16 +175,15 @@ import Testing
         #expect(sensitive.jobs.first?.sessionID == nil)
     }
 
-    @Test func twoRootSessionsOfOneProjectPreferTheHomeSession() {
-        var project = Self.project
-        let other = Self.session("other", .root, age: 0)
-        let home = Self.session("home", .root, age: 10)
-        project.homeSessionID = home.id
-        let snapshot = SlotSessionMapper.map(
-            Self.store([StoreSnapshot.Pool(name: "xcode", budget: 1, running: [], waiting: [Self.ticket(1, worktree: Self.root)])]),
-            sessions: [other, home], projects: [project], caseInsensitive: { _ in false }
-        )
-        #expect(snapshot.jobs.first?.sessionID == home.id)
+    /// #893: no home ranks first; two root sessions of one project go to the oldest, whatever the order they come in.
+    @Test func twoRootSessionsOfOneProjectPreferTheOldest() {
+        let newer = Self.session("a-newer", .root, age: 10)
+        let older = Self.session("z-older", .root, age: 0)
+        let pools = Self.store([StoreSnapshot.Pool(name: "xcode", budget: 1, running: [], waiting: [Self.ticket(1, worktree: Self.root)])])
+        for sessions in [[newer, older], [older, newer]] {
+            let snapshot = SlotSessionMapper.map(pools, sessions: sessions, projects: [Self.project], caseInsensitive: { _ in false })
+            #expect(snapshot.jobs.first?.sessionID == older.id)
+        }
     }
 
     /// Same root, rank and `createdAt`: the lower id wins whatever order the sessions come in.

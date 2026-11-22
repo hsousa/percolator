@@ -17,7 +17,7 @@ final class ComposerTypeAheadUITests: PercolatorUITestCase {
         try installFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "work"])
         launchApp()
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         let work = element("session-row-work")
         XCTAssertTrue(work.waitForExistence(timeout: 10), "no row for work")
@@ -30,12 +30,11 @@ final class ComposerTypeAheadUITests: PercolatorUITestCase {
         try installFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
-        waitForHomeTitle()
+        selectRoot(timeout: 20)
+        waitForRootTitle()
         let tab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tab-agent:'")).firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 10), "the home has no agent tab")
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "the root session has no agent tab")
         tab.click()
-        waitUntilGone("home-surface")
         assertTypingReachesTheComposer("clicking the agent tab")
     }
 
@@ -79,7 +78,7 @@ final class ComposerTypeAheadUITests: PercolatorUITestCase {
         try installFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
         finder.activate()

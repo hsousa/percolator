@@ -133,6 +133,8 @@
 /// 116: `ProjectSettingKey` `sessions.defaultWorkspace` (`DefaultWorkspace` worktree|root, git only) (#874)
 /// 117: `SessionCreateParams.settings` (`AgentSettings`, optional): New Session's model/effort/mode, set before the first
 ///     prompt (#866)
+/// 118: no project home (ADR 0020): `Project.homeSessionID` and `Surface.home` removed (an older `home` tab decodes as
+///     `.unknown`) (#893)
 public enum ProtocolVersion {
-    public static let current = 117
+    public static let current = 118
 }

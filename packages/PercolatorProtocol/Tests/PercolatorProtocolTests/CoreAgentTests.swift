@@ -24,12 +24,10 @@ import Testing
         #expect(session.canClose(.diff))
     }
 
-    @Test func theHomesHomeTabCannotCloseButAnotherSessionsCan() {
+    /// #893: a retired Home tab from an older layout closes like any other tab.
+    @Test func aRetiredHomeTabCanClose() {
         let session = Self.session(agents: [Self.core])
-        #expect(!session.canClose(.home, isHome: true))
-        #expect(session.canClose(.home))
-        #expect(session.canClose(.diff, isHome: true))
-        #expect(!session.canClose(.agent(Self.core), isHome: true))
+        #expect(session.canClose(.unknown(kind: "home", id: nil)))
     }
 
     @Test func aSessionWithoutAgentsHasNoCore() {

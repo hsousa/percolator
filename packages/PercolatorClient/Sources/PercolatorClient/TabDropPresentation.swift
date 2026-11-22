@@ -52,14 +52,14 @@ public enum TabDropPresentation {
     }
 
     /// The slot under `pointerX` in a strip whose tabs (in order, workspace frames) are `tabs`: before the first tab
-    /// whose midpoint is right of the pointer, else the end. The pinned Home is never a slot (nothing goes before it)
-    /// and the dragged `source` tab is skipped. The line sits in the middle of the `gap` between tabs; with no other
+    /// whose midpoint is right of the pointer, else the end. The dragged `source`
+    /// tab is skipped. The line sits in the middle of the `gap` between tabs; with no other
     /// tab at `emptyX`.
     public static func insertionSlot(
-        pointerX: CGFloat, tabs: [(Surface, CGRect)], source: Surface?, pinned: Surface?, gap: CGFloat, emptyX: CGFloat
+        pointerX: CGFloat, tabs: [(Surface, CGRect)], source: Surface?, gap: CGFloat, emptyX: CGFloat
     ) -> TabInsertionSlot {
         let others = tabs.filter { $0.0 != source }
-        for (surface, frame) in others where surface != pinned && pointerX < frame.midX {
+        for (surface, frame) in others where pointerX < frame.midX {
             return TabInsertionSlot(before: surface, x: frame.minX - gap / 2)
         }
         guard let last = others.last else { return TabInsertionSlot(before: nil, x: emptyX) }

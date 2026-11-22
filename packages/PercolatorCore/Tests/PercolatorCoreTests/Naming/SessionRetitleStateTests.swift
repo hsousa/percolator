@@ -96,14 +96,6 @@ import Testing
         #expect(try await r.stored(session.id).retitle == nil)
     }
 
-    @Test func theHomeIsNeverArmed() async throws {
-        let r = try await Rig()
-        defer { r.f.temp.remove() }
-        let home = try #require(await r.f.store.project(r.project.id)?.homeSessionID)
-        try await r.arm(home)
-        #expect(try await r.stored(home).retitle == nil)
-    }
-
     @Test func retitleTurnsZeroArmsNothing() async throws {
         let r = try await Rig()
         defer { r.f.temp.remove() }
@@ -335,14 +327,5 @@ import Testing
         let stored = try await r.stored(session.id)
         #expect(stored.retitle?.turnsLeft == 3)
         #expect(stored.name == "placeholder")
-    }
-
-    @Test func applyOnASessionAdoptedAsHomeIsNil() async throws {
-        let r = try await Rig()
-        defer { r.f.temp.remove() }
-        let session = try await r.armedSession()
-        _ = try await r.f.store.updateProject(r.project.id) { $0.homeSessionID = session.id }
-        #expect(try await r.f.manager.applyRetitle(SessionRenameParams(sessionID: session.id, name: "Generated")) == nil)
-        #expect(try await r.stored(session.id).name == "placeholder")
     }
 }

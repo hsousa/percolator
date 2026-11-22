@@ -2,7 +2,7 @@ import PercolatorProtocol
 import XCTest
 
 /// The project's settings (#115), on the project page since #892 (the header selects it; Home's Edit in Settings and
-/// the header's Project Settings… open its Settings); no session has settings (#216). The home is a row of its own.
+/// the header's Project Settings… open its Settings); no session has settings (#216). The root session is a row of its own.
 final class SettingsUITests: PercolatorUITestCase {
     static let config = #"{"terminals":[{"name":"build","command":"make"}]}"#
 
@@ -48,14 +48,14 @@ final class SettingsUITests: PercolatorUITestCase {
         app.typeKey(.escape, modifierFlags: [])
     }
 
-    func testTheHomesRowSelectsTheHome() async throws {
+    func testTheRootRowSelectsTheSession() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
         selectRow("feature")
-        selectHome()
+        selectRoot()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
-        waitForHomeTitle()
-        XCTAssertFalse(element("project-page").exists, "selecting the home showed the project page")
+        waitForRootTitle()
+        XCTAssertFalse(element("project-page").exists, "selecting the root row showed the project page")
     }
 
     func testRenamingTheProjectRenamesTheHeaderAndTheTitle() async throws {
@@ -71,16 +71,15 @@ final class SettingsUITests: PercolatorUITestCase {
         XCTAssertTrue(projectHeader("renamed").waitForExistence(timeout: 10))
         waitUntilGone("project-header-demo")
         waitForWindowTitle("renamed")
-        // The home is named after the project, so it follows.
-        let stored = try await daemon.poll("the project and home renamed", timeout: .seconds(10)) { () -> (String?, String?)? in
+        // #893: the project's sessions keep their names.
+        let stored = try await daemon.poll("the project renamed", timeout: .seconds(10)) { () -> (String?, String?)? in
             try await self.daemon.withConnection { _, welcome in
                 let names = (welcome.snapshot.projects.first { $0.id == seed.project.id }?.name,
-                             welcome.snapshot.sessions.first { $0.id == seed.home.id }?.name)
-                return names.1 == "renamed" ? names : nil
+                             welcome.snapshot.sessions.first { $0.id == seed.root.id }?.name)
+                return names.0 == "renamed" ? names : nil
             }
         }
-        XCTAssertEqual(stored.0, "renamed")
-        XCTAssertEqual(stored.1, "renamed")
+        XCTAssertEqual(stored.1, "demo")
     }
 
     func testAnAgentDefaultPickedInSettingsIsKeptByTheDaemon() async throws {
@@ -114,15 +113,16 @@ final class SettingsUITests: PercolatorUITestCase {
         }
     }
 
-    func testTheHomeCannotBeArchived() async throws {
+    /// #893: a root session named after its project (a former home) is an ordinary row: it renames and archives.
+    func testARootSessionNamedAfterItsProjectRenamesAndArchivesLikeAnyRow() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome()
-        waitForHomeTitle()
-        homeRow().rightClick()
-        XCTAssertTrue(element("session-menu-rename-project").waitForExistence(timeout: 5), "the home row renames its project")
-        XCTAssertFalse(element("session-menu-rename").exists, "the home row offers a session rename the daemon refuses")
-        XCTAssertFalse(app.menuItems["Archive"].exists, "the home row's menu offers Archive")
+        selectRoot()
+        waitForRootTitle()
+        rootRow().rightClick()
+        XCTAssertTrue(element("session-menu-rename").waitForExistence(timeout: 5), "the row offers no session rename")
+        XCTAssertFalse(element("session-menu-rename-project").exists, "the row renames its project")
+        XCTAssertTrue(app.menuItems["Archive"].exists, "the row's menu offers no Archive")
         app.typeKey(.escape, modifierFlags: [])
     }
 
@@ -146,7 +146,7 @@ final class SettingsUITests: PercolatorUITestCase {
     func testTheHeadersNewSessionButtonStillOpensNewSession() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        // The `+` shows while the header is hovered or selected (#892: selecting the home no longer selects it).
+        // The `+` shows while the header is hovered or selected (#892: selecting a session row no longer selects it).
         let plus = newSessionButton()
         openNewSession { plus.click() }
     }
@@ -154,8 +154,8 @@ final class SettingsUITests: PercolatorUITestCase {
     func testTheHeadersContextMenuStillOpensTheTintPopover() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome()
-        waitForHomeTitle()
+        selectRoot()
+        waitForRootTitle()
         projectHeader().rightClick()
         let tint = app.menuItems["Tint…"]
         XCTAssertTrue(tint.waitForExistence(timeout: 5))

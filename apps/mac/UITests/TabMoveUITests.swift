@@ -8,20 +8,20 @@ import XCTest
 /// Also the tab context menu's Move to Main/Bottom/Side, state surviving a move (live terminal, loaded page), and an
 /// emptied bottom/side collapsing when its last tab leaves (move) or closes.
 final class TabMoveUITests: PercolatorUITestCase {
-    /// The home with a Diff tab in main (main = Home, agent, Diff); bottom and side collapsed.
+    /// The seeded root session with a Diff tab in main (main = agent, Diff); bottom and side collapsed.
     private func launchWithDiff(extra ops: [LayoutOp] = []) async throws -> SessionID {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        let home = seed.home.id
+        let session = seed.root.id
         try await daemon.withConnection { client, _ in
-            _ = try await client.applyLayout(.openTab(.diff, in: .main, at: nil), to: home)
-            if !ops.isEmpty { _ = try await client.applyLayout(ops, to: home) }
+            _ = try await client.applyLayout(.openTab(.diff, in: .main, at: nil), to: session)
+            if !ops.isEmpty { _ = try await client.applyLayout(ops, to: session) }
         }
         launchApp()
-        selectHome(timeout: 20)
-        waitForHomeTitle()
+        selectRoot(timeout: 20)
+        waitForRootTitle()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
-        return home
+        return session
     }
 
     private func layout(of session: SessionID) async throws -> SessionLayout {
@@ -84,11 +84,11 @@ final class TabMoveUITests: PercolatorUITestCase {
 
     /// (b) A tab dropped on the leading part of another region's first tab moves there, before it, selected.
     func testATabDroppedOnTheSideStripMovesThere() async throws {
-        let home = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
+        let session = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
         XCTAssertTrue(element("inspector-panel").waitForExistence(timeout: 10))
         assertNoOverlay("while idle")
         drag(tabTitle("diff"), to: tabTitle("files").coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)))
-        let layout = try await waitForLayout("Diff moved to the side", of: home) { $0.side.contains(.diff) }
+        let layout = try await waitForLayout("Diff moved to the side", of: session) { $0.side.contains(.diff) }
         XCTAssertFalse(layout.main.contains(.diff))
         XCTAssertEqual(layout.side, [.diff, .files], "a drop on the first tab's leading part lands before it")
         assertSelectedTab("tab-diff", in: "inspector-panel")
@@ -97,80 +97,56 @@ final class TabMoveUITests: PercolatorUITestCase {
 
     /// (b) A drop on the trailing part of another region's last tab lands after it.
     func testATabDroppedAfterTheSideStripsLastTabLandsAtTheEnd() async throws {
-        let home = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
+        let session = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
         XCTAssertTrue(element("inspector-panel").waitForExistence(timeout: 10))
         drag(tabTitle("diff"), to: tabTitle("files").coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
-        let layout = try await waitForLayout("Diff moved to the side", of: home) { $0.side.contains(.diff) }
+        let layout = try await waitForLayout("Diff moved to the side", of: session) { $0.side.contains(.diff) }
         XCTAssertEqual(layout.side, [.files, .diff], "a drop on the last tab's trailing part lands after it")
     }
 
     /// (c) A drop on the collapsed side's area (the would-be side, well inside it, not just its edge) moves the tab
     /// there and opens the side.
     func testADropOnTheCollapsedSideAreaOpensTheSide() async throws {
-        let home = try await launchWithDiff()
+        let session = try await launchWithDiff()
         XCTAssertFalse(element("inspector-panel").exists)
         // The side opens at least 220 wide (`SidePanelWidth`): 160 in from the trailing edge is inside its area.
         drag(tabTitle("diff"), to: trailingEdge(inset: 160, height: 0.5))
-        let layout = try await waitForLayout("Diff moved to the opened side", of: home) { $0.side.contains(.diff) && !$0.sideCollapsed }
+        let layout = try await waitForLayout("Diff moved to the opened side", of: session) { $0.side.contains(.diff) && !$0.sideCollapsed }
         XCTAssertFalse(layout.main.contains(.diff))
         XCTAssertTrue(element("inspector-panel").waitForExistence(timeout: 10))
         assertSelectedTab("tab-diff", in: "inspector-panel")
         assertNoOverlay("after the drop")
     }
 
-    /// The home's pinned Home tab never drags: dropped on the collapsed side's area, nothing moves or opens.
-    func testTheHomeTabDroppedOnTheSideAreaMovesNothing() async throws {
-        let home = try await launchWithDiff()
-        let before = try await layout(of: home)
-        drag(tabTitle("home"), to: trailingEdge(inset: 40, height: 0.5))
-        assertNoOverlay("after a Home drag")
-        try await Task.sleep(for: .seconds(1))
-        let after = try await layout(of: home)
-        XCTAssertEqual(after, before)
-        XCTAssertFalse(element("inspector-panel").exists, "a Home drag opened the side")
-    }
-
-    /// Same onto the open side's strip.
-    func testTheHomeTabDroppedOnTheSideStripMovesNothing() async throws {
-        let home = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
-        XCTAssertTrue(element("inspector-panel").waitForExistence(timeout: 10))
-        let before = try await layout(of: home)
-        drag(tabTitle("home"), to: center(tabTitle("files")))
-        assertNoOverlay("after a Home drag")
-        try await Task.sleep(for: .seconds(1))
-        let after = try await layout(of: home)
-        XCTAssertEqual(after, before)
-    }
-
     /// (c) A drop on the collapsed bottom's area moves the tab there and opens the bottom.
     func testADropOnTheCollapsedBottomAreaOpensTheBottom() async throws {
-        let home = try await launchWithDiff()
+        let session = try await launchWithDiff()
         XCTAssertFalse(element("bottom-panel").exists)
         // The bottom opens at least 80 tall (`TabDropFrames.panelHeight`): 60 up from the foot is inside its area.
         drag(tabTitle("diff"), to: workspacePoint(0.4, 1).withOffset(CGVector(dx: 0, dy: -60)))
-        let layout = try await waitForLayout("Diff moved to the opened bottom", of: home) { $0.bottom.contains(.diff) && !$0.bottomCollapsed }
+        let layout = try await waitForLayout("Diff moved to the opened bottom", of: session) { $0.bottom.contains(.diff) && !$0.bottomCollapsed }
         XCTAssertFalse(layout.main.contains(.diff))
         XCTAssertTrue(element("bottom-panel").waitForExistence(timeout: 10))
     }
 
     /// (d) A drop on the collapsed bottom's toolbar toggle moves the tab there and opens the bottom.
     func testADropOnTheCollapsedBottomToggleOpensTheBottom() async throws {
-        let home = try await launchWithDiff()
+        let session = try await launchWithDiff()
         let toggle = app.toolbars.buttons["Toggle Bottom Panel"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 5), "no Toggle Bottom Panel in the toolbar")
         drag(tabTitle("diff"), to: center(toggle))
-        let layout = try await waitForLayout("Diff moved to the opened bottom", of: home) { $0.bottom.contains(.diff) && !$0.bottomCollapsed }
+        let layout = try await waitForLayout("Diff moved to the opened bottom", of: session) { $0.bottom.contains(.diff) && !$0.bottomCollapsed }
         XCTAssertFalse(layout.main.contains(.diff))
         XCTAssertTrue(element("bottom-panel").waitForExistence(timeout: 10))
     }
 
     /// (d) Same for the side's toggle.
     func testADropOnTheCollapsedInspectorToggleOpensTheSide() async throws {
-        let home = try await launchWithDiff()
+        let session = try await launchWithDiff()
         let toggle = app.toolbars.buttons["Toggle Inspector"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 5), "no Toggle Inspector in the toolbar")
         drag(tabTitle("diff"), to: center(toggle))
-        let layout = try await waitForLayout("Diff moved to the opened side", of: home) { $0.side.contains(.diff) && !$0.sideCollapsed }
+        let layout = try await waitForLayout("Diff moved to the opened side", of: session) { $0.side.contains(.diff) && !$0.sideCollapsed }
         XCTAssertFalse(layout.main.contains(.diff))
         XCTAssertTrue(element("inspector-panel").waitForExistence(timeout: 10))
         assertSelectedTab("tab-diff", in: "inspector-panel")
@@ -178,19 +154,19 @@ final class TabMoveUITests: PercolatorUITestCase {
 
     /// (e) Same-region reorder still works: Diff dropped on the agent tab lands before it.
     func testSameStripReorderStillWorks() async throws {
-        let home = try await launchWithDiff()
-        let before = try await layout(of: home)
+        let session = try await launchWithDiff()
+        let before = try await layout(of: session)
         let agent = try XCTUnwrap(before.main.first { if case .agent = $0 { true } else { false } })
-        XCTAssertEqual(before.main, [.home, agent, .diff])
+        XCTAssertEqual(before.main, [agent, .diff])
         // The agent tab's leading part: the slot before it.
         let agentTitle = tabTitle(agent.id)
         drag(tabTitle("diff"), to: agentTitle.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)))
-        try await waitForLayout("Diff reordered before the agent", of: home) { $0.main == [.home, .diff, agent] }
+        try await waitForLayout("Diff reordered before the agent", of: session) { $0.main == [.diff, agent] }
     }
 
     /// (g) A drop on a body hosting a live terminal (NSView) reaches the workspace's destination.
     func testADropOnATerminalBodyMovesTheTabThere() async throws {
-        let home = try await launchWithDiff()
+        let session = try await launchWithDiff()
         app.typeKey("t", modifierFlags: .command)
         let terminalTab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
         XCTAssertTrue(terminalTab.waitForExistence(timeout: 20))
@@ -198,7 +174,7 @@ final class TabMoveUITests: PercolatorUITestCase {
         XCTAssertTrue(panel.waitForExistence(timeout: 5))
         // The terminal's body, well below the panel's strip.
         drag(tabTitle("diff"), to: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
-        let layout = try await waitForLayout("Diff moved into the bottom", of: home) { $0.bottom.contains(.diff) }
+        let layout = try await waitForLayout("Diff moved into the bottom", of: session) { $0.bottom.contains(.diff) }
         XCTAssertFalse(layout.main.contains(.diff))
     }
 
@@ -209,7 +185,7 @@ final class TabMoveUITests: PercolatorUITestCase {
         let server = try FixtureHTTPServer(html: "<!doctype html><html><head><title>Drop Fixture</title></head><body><p>Fixture body</p></body></html>")
         try await server.start()
         addTeardownBlock { server.stop() }
-        let home = try await launchWithDiff()
+        let session = try await launchWithDiff()
         element("toolbar-add").click()
         XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
         element("add-browser").click()
@@ -221,7 +197,7 @@ final class TabMoveUITests: PercolatorUITestCase {
         XCTAssertTrue(browserTab.waitForExistence(timeout: 10))
         XCTAssertTrue(browserTab.staticTexts["Drop Fixture"].waitForExistence(timeout: 20), "the page didn't load")
         waitUntilGone("browser-empty")
-        let opened = try await layout(of: home)
+        let opened = try await layout(of: session)
         let browserRegion = try XCTUnwrap(LayoutRegion.allCases.first { region in
             opened.surfaces(in: region).contains { if case .browser = $0 { true } else { false } }
         })
@@ -229,18 +205,18 @@ final class TabMoveUITests: PercolatorUITestCase {
         let panel = element("inspector-panel")
         XCTAssertTrue(panel.waitForExistence(timeout: 5))
         drag(tabTitle("diff"), to: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
-        let layout = try await waitForLayout("Diff moved into the side", of: home) { $0.side.contains(.diff) }
+        let layout = try await waitForLayout("Diff moved into the side", of: session) { $0.side.contains(.diff) }
         XCTAssertFalse(layout.main.contains(.diff))
     }
 
     /// A drop outside every zone (the sidebar) is a cancel: nothing moves, no overlay stays.
     func testADropOutsideTheWorkspaceMovesNothing() async throws {
-        let home = try await launchWithDiff()
-        let before = try await layout(of: home)
+        let session = try await launchWithDiff()
+        let before = try await layout(of: session)
         drag(tabTitle("diff"), to: center(projectHeader()))
         assertNoOverlay("after a drag ended outside")
         try await Task.sleep(for: .seconds(1))
-        let after = try await layout(of: home)
+        let after = try await layout(of: session)
         XCTAssertEqual(after.main, before.main)
         XCTAssertEqual(after.side, before.side)
         XCTAssertEqual(after.bottom, before.bottom)
@@ -280,14 +256,14 @@ final class TabMoveUITests: PercolatorUITestCase {
     /// Move to Side from a main tab's menu: the collapsed side opens with the tab selected there; main no longer has it.
     /// The menu offers the other two regions only.
     func testTheContextMenuMovesATabToTheSide() async throws {
-        let home = try await launchWithDiff()
+        let session = try await launchWithDiff()
         XCTAssertFalse(element("inspector-panel").exists)
         openMenu(tabTitle("diff"))
         XCTAssertTrue(moveItem(.side).waitForExistence(timeout: 5))
         XCTAssertTrue(moveItem(.bottom).exists)
         XCTAssertFalse(moveItem(.main).exists, "a main tab's menu offers Move to Main")
         moveItem(.side).click()
-        let layout = try await waitForLayout("Diff moved to the opened side", of: home) { $0.side.contains(.diff) && !$0.sideCollapsed }
+        let layout = try await waitForLayout("Diff moved to the opened side", of: session) { $0.side.contains(.diff) && !$0.sideCollapsed }
         XCTAssertFalse(layout.main.contains(.diff))
         XCTAssertTrue(element("inspector-panel").waitForExistence(timeout: 10))
         assertSelectedTab("tab-diff", in: "inspector-panel")
@@ -295,9 +271,9 @@ final class TabMoveUITests: PercolatorUITestCase {
 
     /// Move to Bottom opens the collapsed bottom with the tab selected there.
     func testTheContextMenuMovesATabToTheBottom() async throws {
-        let home = try await launchWithDiff()
+        let session = try await launchWithDiff()
         moveByMenu(tabTitle("diff"), to: .bottom)
-        let layout = try await waitForLayout("Diff moved to the opened bottom", of: home) { $0.bottom.contains(.diff) && !$0.bottomCollapsed }
+        let layout = try await waitForLayout("Diff moved to the opened bottom", of: session) { $0.bottom.contains(.diff) && !$0.bottomCollapsed }
         XCTAssertFalse(layout.main.contains(.diff))
         XCTAssertTrue(element("bottom-panel").waitForExistence(timeout: 10))
         assertSelectedTab("tab-diff", in: "bottom-panel")
@@ -307,10 +283,10 @@ final class TabMoveUITests: PercolatorUITestCase {
 
     /// Dragging the side's only tab to main's body moves it and closes the side panel (one batch).
     func testDraggingTheLastSideTabToMainClosesTheSide() async throws {
-        let home = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
+        let session = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
         XCTAssertTrue(element("inspector-panel").waitForExistence(timeout: 10))
         drag(tabTitle("files"), to: workspacePoint(0.25, 0.5))
-        let layout = try await waitForLayout("Files moved to main, side closed", of: home) {
+        let layout = try await waitForLayout("Files moved to main, side closed", of: session) {
             $0.main.contains(.files) && $0.side.isEmpty && $0.sideCollapsed
         }
         XCTAssertFalse(layout.side.contains(.files))
@@ -320,10 +296,10 @@ final class TabMoveUITests: PercolatorUITestCase {
 
     /// Move to Main from the bottom's only tab's menu closes the bottom panel.
     func testMovingTheLastBottomTabByTheMenuClosesTheBottom() async throws {
-        let home = try await launchWithDiff(extra: [.openTab(.files, in: .bottom, at: nil), .setCollapsed(.bottom, false)])
+        let session = try await launchWithDiff(extra: [.openTab(.files, in: .bottom, at: nil), .setCollapsed(.bottom, false)])
         XCTAssertTrue(element("bottom-panel").waitForExistence(timeout: 10))
         moveByMenu(tabTitle("files"), to: .main)
-        try await waitForLayout("Files moved to main, bottom closed", of: home) {
+        try await waitForLayout("Files moved to main, bottom closed", of: session) {
             $0.main.contains(.files) && $0.bottom.isEmpty && $0.bottomCollapsed
         }
         waitUntilGone("bottom-panel", timeout: 10)
@@ -332,7 +308,7 @@ final class TabMoveUITests: PercolatorUITestCase {
 
     /// Closing the side's only tab with its close button closes the side panel.
     func testClosingTheLastSideTabClosesTheSide() async throws {
-        let home = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
+        let session = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
         XCTAssertTrue(element("inspector-panel").waitForExistence(timeout: 10))
         let close = element("tab-close-files")
         if close.waitForExistence(timeout: 5) {
@@ -344,27 +320,14 @@ final class TabMoveUITests: PercolatorUITestCase {
             XCTAssertTrue(item.waitForExistence(timeout: 5), "Files has no close button nor Close Tab")
             item.click()
         }
-        try await waitForLayout("Files closed, side closed", of: home) { $0.side.isEmpty && $0.sideCollapsed && !$0.main.contains(.files) }
+        try await waitForLayout("Files closed, side closed", of: session) { $0.side.isEmpty && $0.sideCollapsed && !$0.main.contains(.files) }
         waitUntilGone("inspector-panel", timeout: 10)
         XCTAssertFalse(element("inspector-panel").exists, "the emptied side stayed open")
     }
 
-    /// The home's pinned Home tab offers no Move items.
-    func testTheHomeTabHasNoMoveItems() async throws {
-        let home = try await launchWithDiff()
-        openMenu(tabTitle("home"))
-        for region in LayoutRegion.allCases {
-            XCTAssertFalse(element("tab-move-\(region.rawValue)").waitForExistence(timeout: 1), "Home offers tab-move-\(region.rawValue)")
-            XCTAssertFalse(app.menuItems[Self.moveTitles[region]!].exists, "Home offers \(Self.moveTitles[region]!)")
-        }
-        app.typeKey(.escape, modifierFlags: [])
-        let layout = try await layout(of: home)
-        XCTAssertEqual(layout.main.first, .home)
-    }
-
     /// A terminal moved by the menu keeps its shell: the scrollback is there and typing still reaches it.
     func testAMovedTerminalStaysLive() async throws {
-        let home = try await launchWithDiff()
+        let session = try await launchWithDiff()
         app.typeKey("t", modifierFlags: .command)
         let terminalTab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
         XCTAssertTrue(terminalTab.waitForExistence(timeout: 30))
@@ -373,13 +336,13 @@ final class TabMoveUITests: PercolatorUITestCase {
         // The harness shell prints READY, then echoes input (`exec cat`).
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'READY'"), object: surface)
         XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 20), .completed)
-        let opened = try await layout(of: home)
+        let opened = try await layout(of: session)
         let terminal = try XCTUnwrap(opened.bottom.first { if case .terminal = $0 { true } else { false } }, "⌘T opens in the bottom")
 
         let title = terminalTab.staticTexts.firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         moveByMenu(title, to: .side)
-        try await waitForLayout("the terminal moved to the side", of: home) { $0.side.contains(terminal) && !$0.bottom.contains(terminal) }
+        try await waitForLayout("the terminal moved to the side", of: session) { $0.side.contains(terminal) && !$0.bottom.contains(terminal) }
         assertSelectedTab("tab-\(terminal.id)", in: "inspector-panel")
 
         let moved = element("inspector-panel").descendants(matching: .any).matching(identifier: "terminal-surface").firstMatch
@@ -398,7 +361,7 @@ final class TabMoveUITests: PercolatorUITestCase {
         let server = try FixtureHTTPServer(html: "<!doctype html><html><head><title>Move Fixture</title></head><body><p>Fixture body</p></body></html>")
         try await server.start()
         addTeardownBlock { server.stop() }
-        let home = try await launchWithDiff()
+        let session = try await launchWithDiff()
         element("toolbar-add").click()
         XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
         element("add-browser").click()
@@ -409,11 +372,11 @@ final class TabMoveUITests: PercolatorUITestCase {
         XCTAssertTrue(browserTab.waitForExistence(timeout: 10))
         XCTAssertTrue(browserTab.staticTexts["Move Fixture"].waitForExistence(timeout: 20), "the page didn't load")
         waitUntilGone("browser-empty")
-        let opened = try await layout(of: home)
+        let opened = try await layout(of: session)
         let browser = try XCTUnwrap(opened.side.first { if case .browser = $0 { true } else { false } }, "a new browser tab opens in the side")
 
         moveByMenu(browserTab.staticTexts["Move Fixture"], to: .main)
-        try await waitForLayout("the browser tab moved to main", of: home) { $0.main.contains(browser) && !$0.side.contains(browser) }
+        try await waitForLayout("the browser tab moved to main", of: session) { $0.main.contains(browser) && !$0.side.contains(browser) }
         let movedTab = element("tab-\(browser.id)")
         XCTAssertTrue(movedTab.staticTexts["Move Fixture"].waitForExistence(timeout: 10))
         XCTAssertFalse(element("inspector-panel").descendants(matching: .any).matching(identifier: "tab-\(browser.id)").firstMatch.exists)

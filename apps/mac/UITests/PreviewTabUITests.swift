@@ -33,10 +33,10 @@ final class PreviewTabUITests: PercolatorUITestCase {
         let file = docs.appending(path: "spec.md")
         try "# Spec\n\nFirst draft\n".write(to: file, atomically: true, encoding: .utf8)
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
 
-        let tab = try await openPreview("docs/spec.md", in: seed.home.id)
+        let tab = try await openPreview("docs/spec.md", in: seed.root.id)
         let surfaceID = Surface.preview(tab.id).id
         XCTAssertTrue(element("tab-\(surfaceID)").waitForExistence(timeout: 10), "the preview tab never showed")
         let name = element("preview-name")
@@ -70,7 +70,7 @@ final class PreviewTabUITests: PercolatorUITestCase {
         // Close: the tab leaves the window and the daemon's layout.
         element("tab-close-\(surfaceID)").click()
         XCTAssertTrue(waitGone(element("tab-\(surfaceID)")), "the preview tab stayed")
-        let home = seed.home.id
+        let home = seed.root.id
         _ = try await daemon.poll("the preview tab left the layout", timeout: .seconds(10)) {
             try await daemon.sessions().first { $0.id == home }?.previewTabs?.isEmpty ?? true ? true : nil
         }
@@ -82,10 +82,10 @@ final class PreviewTabUITests: PercolatorUITestCase {
         try "# Hosts\n\n[Connect](ssh://root@example.invalid)\n".write(
             to: seed.repo.appending(path: "hosts.md"), atomically: true, encoding: .utf8)
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
 
-        _ = try await openPreview("hosts.md", in: seed.home.id)
+        _ = try await openPreview("hosts.md", in: seed.root.id)
         let markdown = element("preview-markdown")
         XCTAssertTrue(markdown.waitForExistence(timeout: 10), "the markdown wasn't rendered")
         let link = markdown.links["Connect"].firstMatch

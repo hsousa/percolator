@@ -20,9 +20,9 @@ import Testing
         )
         if let tabURL {
             session.browserTabs = [BrowserTab(id: tab, url: tabURL)]
-            session.layout = SessionLayout(main: [.home], side: placed ? [.browser(tab)] : [], sideCollapsed: true)
+            session.layout = SessionLayout(main: [.settings], side: placed ? [.browser(tab)] : [], sideCollapsed: true)
         } else {
-            session.layout = SessionLayout(main: [.home])
+            session.layout = SessionLayout(main: [.settings])
         }
         return session
     }
@@ -132,7 +132,7 @@ import Testing
                 if closesTabOnUpdate {
                     var closed = session
                     closed.browserTabs = []
-                    closed.layout = SessionLayout(main: [.home])
+                    closed.layout = SessionLayout(main: [.settings])
                     sink.yield(SequencedEvent(seq: 1, event: .sessionUpserted(closed)))
                     for await _ in released { break }
                 }

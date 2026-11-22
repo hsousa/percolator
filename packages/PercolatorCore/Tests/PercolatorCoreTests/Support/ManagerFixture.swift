@@ -136,10 +136,9 @@ struct ManagerFixture {
         return bogus.path
     }
 
-    /// Every session except the projects' home sessions, which `addProject` now always makes.
-    func nonHomeSessions() async -> [Session] {
-        let homes = Set(await store.projects.compactMap(\.homeSessionID))
-        return await store.snapshot.sessions.filter { !homes.contains($0.id) }
+    /// Every session of every project (`addProject` makes none, #893).
+    func allSessions() async -> [Session] {
+        await store.snapshot.sessions
     }
 
     /// Where a test serves the daemon (and what agents' MCP servers are told to reach, `make(mcp:)`).
@@ -149,7 +148,12 @@ struct ManagerFixture {
     /// A root session in `repo`, ready for prompts.
     func rootSession(named name: String = "main") async throws -> Session {
         let project = try await manager.addProject(path: repo.path)
-        return try await manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .root)).session
+        return try await rootSession(in: project.id, named: name)
+    }
+
+    /// A new root session of `project`, as a project's first session (an older daemon's home) is.
+    func rootSession(in project: ProjectID, named name: String = "main") async throws -> Session {
+        try await manager.createSession(SessionCreateParams(projectID: project, name: name, workspace: .root)).session
     }
 
     /// Where Claude would keep `conversationID`'s transcript for a session working in `repo`.

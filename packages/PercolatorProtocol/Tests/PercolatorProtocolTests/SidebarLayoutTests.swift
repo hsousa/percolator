@@ -10,11 +10,8 @@ import Testing
     private func gid(_ local: String) -> GroupID { GroupID(host: Self.host, local: local) }
     private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
 
-    private func project(_ local: String, name: String? = nil, created: TimeInterval? = nil, home: String? = nil) -> Project {
-        Project(
-            id: pid(local), name: name ?? local, path: "/p/\(local)", isGitRepository: false,
-            homeSessionID: home.map(sid), createdAt: created.map(date)
-        )
+    private func project(_ local: String, name: String? = nil, created: TimeInterval? = nil) -> Project {
+        Project(id: pid(local), name: name ?? local, path: "/p/\(local)", isGitRepository: false, createdAt: created.map(date))
     }
 
     private func session(_ local: String, in project: String, created: TimeInterval = 0, active: TimeInterval = 0) -> Session {
@@ -170,11 +167,12 @@ import Testing
         #expect(result.sessionOrder[pid("a")] == [sid("s9"), sid("s1"), sid("sa"), sid("sb")])
     }
 
-    @Test func homeSessionIsExcluded() {
+    /// #893: no session is left out (a former home is an ordinary row).
+    @Test func everySessionIsOrdered() {
         let layout = SidebarLayout(sessionOrder: [pid("a"): [sid("home"), sid("s1")]])
         let sessions = [session("home", in: "a"), session("s1", in: "a", created: 1)]
-        let result = layout.effective(projects: [project("a", home: "home")], sessions: sessions)
-        #expect(result.sessionOrder[pid("a")] == [sid("s1")])
+        let result = layout.effective(projects: [project("a")], sessions: sessions)
+        #expect(result.sessionOrder[pid("a")] == [sid("home"), sid("s1")])
     }
 
     @Test func sessionOrderOfUnknownProjectIsDropped() {

@@ -106,7 +106,7 @@ final class ProviderUnavailableUITests: PercolatorUITestCase {
 
     func testAClaudeAgentShowsNoBanner() async throws {
         _ = try await launchOnUnavailableCodex()
-        selectHomeAgent()
+        selectRootAgent()
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertTrue(field.isEnabled, "a Claude agent's composer is disabled")

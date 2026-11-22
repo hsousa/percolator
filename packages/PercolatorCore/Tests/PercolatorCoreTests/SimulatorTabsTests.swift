@@ -22,7 +22,7 @@ import PercolatorProtocol
     }
 
     @Test func openingWithoutADeviceAddsATabAtTheEndOfTheSideRegionAndShowsIt() throws {
-        let (session, id) = try SimulatorTabs.open(udid: nil, region: .side, in: Self.session(), newID: Self.fresh, isHome: false)
+        let (session, id) = try SimulatorTabs.open(udid: nil, region: .side, in: Self.session(), newID: Self.fresh)
         #expect(id == Self.fresh)
         #expect(session.simulatorTabs == [SimulatorTab(id: Self.fresh)])
         #expect(session.layout?.side == [.simulator(Self.fresh)])
@@ -31,7 +31,7 @@ import PercolatorProtocol
 
     @Test func openingADeviceAlreadyInATabReusesItAndPlacesItIfUnplaced() throws {
         let tabs = [SimulatorTab(id: Self.first, udid: Self.phone)]
-        let (session, id) = try SimulatorTabs.open(udid: Self.phone, region: .main, in: Self.session(tabs: tabs), newID: Self.fresh, isHome: false)
+        let (session, id) = try SimulatorTabs.open(udid: Self.phone, region: .main, in: Self.session(tabs: tabs), newID: Self.fresh)
         #expect(id == Self.first)
         #expect(session.simulatorTabs == tabs)
         #expect(session.layout?.main.last == .simulator(Self.first))
@@ -41,25 +41,25 @@ import PercolatorProtocol
     @Test func aNewTabJoinsItsSiblingsAndDefaultsToSide() throws {
         let layout = SessionLayout(main: [.agent(Self.agent)], bottom: [.simulator(Self.first)])
         let before = Self.session(tabs: [SimulatorTab(id: Self.first, udid: Self.phone)], layout: layout)
-        let (joined, _) = try SimulatorTabs.open(udid: Self.pad, region: nil, in: before, newID: Self.fresh, isHome: false)
+        let (joined, _) = try SimulatorTabs.open(udid: Self.pad, region: nil, in: before, newID: Self.fresh)
         #expect(joined.layout?.bottom == [.simulator(Self.first), .simulator(Self.fresh)])
-        let (alone, _) = try SimulatorTabs.open(udid: nil, region: nil, in: Self.session(), newID: Self.fresh, isHome: false)
+        let (alone, _) = try SimulatorTabs.open(udid: nil, region: nil, in: Self.session(), newID: Self.fresh)
         #expect(alone.layout?.side == [.simulator(Self.fresh)])
     }
 
     @Test func tabsWithoutADeviceAreSeparateTabsAndTheCapHolds() throws {
         var session = Self.session()
         for n in 0..<SimulatorTabs.maxTabs {
-            session = try SimulatorTabs.open(udid: nil, region: .side, in: session, newID: SimulatorTabID(host: Self.host, local: "t\(n)"), isHome: false).session
+            session = try SimulatorTabs.open(udid: nil, region: .side, in: session, newID: SimulatorTabID(host: Self.host, local: "t\(n)")).session
         }
         #expect(session.simulatorTabs?.count == SimulatorTabs.maxTabs)
-        #expect(code { _ = try SimulatorTabs.open(udid: nil, region: .side, in: session, newID: Self.fresh, isHome: false) } == .invalidRequest)
+        #expect(code { _ = try SimulatorTabs.open(udid: nil, region: .side, in: session, newID: Self.fresh) } == .invalidRequest)
     }
 
     @Test func udidSpellingsOfOneDeviceShareATabAndAreStoredCanonically() throws {
-        let (opened, id) = try SimulatorTabs.open(udid: Self.phone.lowercased(), region: .side, in: Self.session(), newID: Self.fresh, isHome: false)
+        let (opened, id) = try SimulatorTabs.open(udid: Self.phone.lowercased(), region: .side, in: Self.session(), newID: Self.fresh)
         #expect(opened.simulatorTabs == [SimulatorTab(id: Self.fresh, udid: Self.phone)])
-        let (again, same) = try SimulatorTabs.open(udid: Self.phone, region: .side, in: opened, newID: Self.first, isHome: false)
+        let (again, same) = try SimulatorTabs.open(udid: Self.phone, region: .side, in: opened, newID: Self.first)
         #expect(same == id)
         #expect(again.simulatorTabs?.count == 1)
         let params = SimulatorTabDeviceParams(sessionID: opened.id, tabID: id, udid: Self.pad.lowercased())
@@ -67,7 +67,7 @@ import PercolatorProtocol
     }
 
     @Test func aMalformedUDIDIsRefusedEverywhere() {
-        #expect(code { _ = try SimulatorTabs.open(udid: "--help", region: .side, in: Self.session(), newID: Self.fresh, isHome: false) } == .invalidRequest)
+        #expect(code { _ = try SimulatorTabs.open(udid: "--help", region: .side, in: Self.session(), newID: Self.fresh) } == .invalidRequest)
         let params = SimulatorTabDeviceParams(sessionID: Self.session().id, tabID: Self.first, udid: "../x")
         #expect(code { _ = try SimulatorTabs.setDevice(params, in: Self.session(tabs: [SimulatorTab(id: Self.first)])) } == .invalidRequest)
     }

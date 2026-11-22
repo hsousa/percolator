@@ -19,7 +19,7 @@ final class SessionURLUITests: PercolatorUITestCase {
         XCTAssertFalse(element("add-host-link").exists, "a session link never opens Add Host")
 
         try await openLink(sessionURL(seed.sessions[0].id.description))
-        waitForHomeTitle(timeout: 20)
+        waitForRootTitle(timeout: 20)
         XCTAssertFalse(element("add-host-link").exists, "a session link never opens Add Host")
         let windows = app.windows.matching(NSPredicate(format: "identifier BEGINSWITH 'main'")).count
         XCTAssertLessThanOrEqual(windows, 1, "a link opened another main window")

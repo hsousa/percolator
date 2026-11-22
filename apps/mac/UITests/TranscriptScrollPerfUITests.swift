@@ -17,7 +17,7 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
     private var transcript: XCUIElement { app.scrollViews["transcript"].firstMatch }
 
     private var isMeasuring: Bool { ProcessInfo.processInfo.environment["PERCOLATOR_PERF"] == "1" }
-    /// The seeded sessions: the home, then (under `PerfLoad`) the worktree the load builds in.
+    /// The seeded sessions: the root session, then (under `PerfLoad`) the worktree the load builds in.
     private var seed: TestDaemon.Seed?
 
     /// Measuring: git status on, as in a real daemon (`PerfLoad`'s build churn costs what it costs there).
@@ -163,7 +163,7 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         XCTAssertGreaterThan(size, 5_000_000, "the transcript must exceed the daemon's 4 MiB snapshot budget, so earlier items page in")
         seed = try await daemon.seed(projectName: "demo", sessions: loadSession ? ["main", "load"] : ["main"])
         launchApp()
-        selectHomeAgent(timeout: 20)
+        selectRootAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))

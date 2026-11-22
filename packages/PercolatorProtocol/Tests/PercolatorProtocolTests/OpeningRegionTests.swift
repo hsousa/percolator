@@ -15,7 +15,6 @@ import Testing
 
     @Test func everyKindHasItsDefault() {
         #expect(Surface.agent(Self.agent).defaultRegion == .main)
-        #expect(Surface.home.defaultRegion == .main)
         #expect(Surface.settings.defaultRegion == .main)
         #expect(Surface.terminal(TerminalID(host: Self.host, local: "t")).defaultRegion == .bottom)
         for surface in [Surface.tasks(Self.agent), .diff, .files, Self.browserA, Self.simulatorA, Self.previewA] {

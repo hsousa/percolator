@@ -6,7 +6,7 @@ final class TerminalUITests: PercolatorUITestCase {
     func testANewTerminalShowsTheShellsOutputAndTakesTyping() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
 
         app.typeKey("t", modifierFlags: .command)
@@ -38,7 +38,7 @@ final class TerminalUITests: PercolatorUITestCase {
     func testTheAddMenuOffersATerminalAndTheDiff() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
 
         element("toolbar-add").click()
@@ -75,12 +75,12 @@ final class TerminalUITests: PercolatorUITestCase {
             }
         }
         XCTAssertEqual(ended, .exited)
-        // The home is made laid out (#216) with its empty bottom panel collapsed, and the daemon adds the terminal's tab
+        // A new session's layout has its empty bottom panel collapsed, and the daemon adds the terminal's tab
         // there without un-collapsing it (the app's own New Terminal reveals the panel): reveal it as the app would.
         _ = try await client.applyLayout(.setCollapsed(.bottom, false), to: seed.sessions[0].id)
 
         launchApp()
-        selectHome(timeout: 20)
+        selectRoot(timeout: 20)
         // The exited terminal is the session's only bottom tab, so it is selected by default (`SurfaceSelection.resolved`
         // picks a region's first tab); select it anyway if a stored selection says otherwise.
         let tab = element("tab-\(Surface.terminal(terminal.id).id)")

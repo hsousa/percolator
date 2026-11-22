@@ -30,17 +30,26 @@ import PercolatorProtocol
         return Tree(temp: temp, project: project)
     }
 
-    @Test func recentProjectPathBreaksEqualCreatedAtByHomeSessionID() {
-        let at = Date(timeIntervalSince1970: 1_800_000_000)
-        func project(_ local: String, home: String) -> Project {
-            var project = Project(id: ProjectID(host: Self.host, local: local), name: local, path: "/p/\(local)", isGitRepository: false)
-            project.homeSessionID = SessionID(host: Self.host, local: home)
-            return project
-        }
-        let low = project("a", home: "s1")
-        let high = project("b", home: "s2")
-        #expect(HostBrowser.recentProjectPath(projects: [low, high], createdAt: { _ in at }) == "/p/b")
-        #expect(HostBrowser.recentProjectPath(projects: [high, low], createdAt: { _ in at }) == "/p/b")
+    private static func session(_ local: String, in project: Project, at seconds: TimeInterval, status: SessionStatus = .idle) -> Session {
+        let date = Date(timeIntervalSince1970: seconds)
+        return Session(
+            id: SessionID(host: host, local: local), projectID: project.id, name: local, workspace: .root, status: status, agents: [],
+            createdAt: date, lastActivityAt: date
+        )
+    }
+
+    private static func project(_ local: String) -> Project {
+        Project(id: ProjectID(host: host, local: local), name: local, path: "/p/\(local)", isGitRepository: false)
+    }
+
+    /// #893: the recent project is the one whose newest session (any status) was created last; equal instants go to the
+    /// greater session id (last in `StateStore`'s `createdFirst` order).
+    @Test func recentProjectPathBreaksEqualCreatedAtBySessionID() {
+        let low = Self.project("a")
+        let high = Self.project("b")
+        let sessions = [Self.session("s2", in: high, at: 5), Self.session("s1", in: low, at: 5)]
+        #expect(HostBrowser.recentProjectPath(projects: [low, high], sessions: sessions) == "/p/b")
+        #expect(HostBrowser.recentProjectPath(projects: [high, low], sessions: sessions.reversed()) == "/p/b")
     }
 
     @Test func listsFoldersWithRepoConfigAndProjectFlags() throws {
@@ -232,16 +241,36 @@ import PercolatorProtocol
         #expect(folders.map(\.path) == ["/Code/B1", "/Code/b2", "/Code/b10"])
     }
 
-    @Test func recentProjectIsTheOneWithTheNewestHome() {
-        let older = SessionID(host: Self.host, local: "h1")
-        let newer = SessionID(host: Self.host, local: "h2")
-        var first = Project(id: ProjectID(host: Self.host, local: "a"), name: "a", path: "/a/a", isGitRepository: false)
-        first.homeSessionID = older
-        var second = Project(id: ProjectID(host: Self.host, local: "b"), name: "b", path: "/b/b", isGitRepository: false)
-        second.homeSessionID = newer
-        let dates = [older: Date(timeIntervalSince1970: 1), newer: Date(timeIntervalSince1970: 2)]
-        #expect(HostBrowser.recentProjectPath(projects: [second, first], createdAt: { dates[$0] }) == "/b/b")
-        #expect(HostBrowser.recentProjectPath(projects: [], createdAt: { dates[$0] }) == nil)
+    @Test func recentProjectIsTheOneWithTheNewestSession() {
+        let first = Self.project("a")
+        let second = Self.project("b")
+        let empty = Self.project("c")
+        let sessions = [
+            Self.session("old", in: first, at: 1), Self.session("archived", in: first, at: 3, status: .archived),
+            Self.session("mid", in: second, at: 2),
+        ]
+        // An archived session counts: the folder was in use.
+        #expect(HostBrowser.recentProjectPath(projects: [second, first, empty], sessions: sessions) == "/p/a")
+        // A session of a project not listed (being removed) counts for nothing.
+        #expect(HostBrowser.recentProjectPath(projects: [second], sessions: sessions) == "/p/b")
+        // Projects without sessions or an add date: none.
+        #expect(HostBrowser.recentProjectPath(projects: [empty], sessions: sessions) == nil)
+        #expect(HostBrowser.recentProjectPath(projects: [], sessions: sessions) == nil)
+    }
+
+    /// #893: `project.add` makes no session, so a project added after every session was created is the recent one; one
+    /// added before loses to a newer session elsewhere.
+    @Test func aJustAddedProjectWithoutSessionsIsTheRecentOne() {
+        let used = Self.project("a")
+        var added = Self.project("b")
+        added.createdAt = Date(timeIntervalSince1970: 10)
+        let sessions = [Self.session("s", in: used, at: 5)]
+        #expect(HostBrowser.recentProjectPath(projects: [used, added], sessions: sessions) == "/p/b")
+        added.createdAt = Date(timeIntervalSince1970: 1)
+        #expect(HostBrowser.recentProjectPath(projects: [used, added], sessions: sessions) == "/p/a")
+        // Its own newer session counts even when it was added long ago.
+        let later = sessions + [Self.session("t", in: added, at: 9)]
+        #expect(HostBrowser.recentProjectPath(projects: [used, added], sessions: later) == "/p/b")
     }
 
     @Test(arguments: [

@@ -273,7 +273,8 @@ import PercolatorProtocol
             if case .response(_, .failure(let error)) = envelope { Issue.record("unexpected failure \(error)"); return }
             if case .response(1, .project(let added)) = envelope { project = added }
         }
-        let home = try #require(project?.homeSessionID)
+        let added = try #require(project)
+        let home = try await daemon.manager.createSession(SessionCreateParams(projectID: added.id, name: "home", workspace: .root)).session.id
         try await client.send(2, .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.finished])))
         var accepted = false
         while !accepted, let envelope = try await client.next() {
@@ -310,7 +311,8 @@ import PercolatorProtocol
             if case .response(_, .failure(let error)) = envelope { Issue.record("unexpected failure \(error)"); return }
             if case .response(1, .project(let added)) = envelope { project = added }
         }
-        let home = try #require(project?.homeSessionID)
+        let added = try #require(project)
+        let home = try await daemon.manager.createSession(SessionCreateParams(projectID: added.id, name: "home", workspace: .root)).session.id
         try await client.send(2, .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.terminal])))
         var accepted = false
         while !accepted, let envelope = try await client.next() {

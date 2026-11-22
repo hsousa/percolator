@@ -5,7 +5,7 @@ extension Surface {
     /// main, terminals in bottom, everything that accompanies the transcript in side. A kind this peer doesn't know: main.
     public var defaultRegion: LayoutRegion {
         switch self {
-        case .agent, .home, .settings, .unknown: .main
+        case .agent, .settings, .unknown: .main
         case .terminal: .bottom
         case .tasks, .diff, .files, .browser, .simulator, .preview: .side
         }

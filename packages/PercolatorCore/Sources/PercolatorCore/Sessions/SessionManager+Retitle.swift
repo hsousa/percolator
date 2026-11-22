@@ -14,14 +14,14 @@ extension SessionManager {
     func setBeforeRetitleArmForTesting(_ hook: (@Sendable () async -> Void)?) { beforeRetitleArm = hook }
 
     /// Namer, when the create-time naming had a thin prompt. No-op unless: session exists, namePending == true, not
-    /// archived/missing, not the project's home, retitle == nil, config retitleTurns > 0. Not `autoName.enabled`: a pending
+    /// archived/missing, retitle == nil, config retitleTurns > 0. Not `autoName.enabled`: a pending
     /// name already means auto-naming applied (the request's own `autoName` may have turned it on). Answers whether the
     /// session now carries a marker (#582: the namer then leaves the placeholder for the re-title to replace).
     @discardableResult
     func armRetitle(_ id: SessionID, prompt: String, renameBranch: Bool) async -> Bool {
         guard let session = await store.session(id), session.namePending == true, session.retitle == nil,
               session.status != .archived, session.status != .missing,
-              let project = await store.project(session.projectID), project.homeSessionID != id else { return false }
+              let project = await store.project(session.projectID) else { return false }
         let auto = await configs.config(for: project).autoName
         guard auto.retitleTurns > 0 else { return false }
         let marker = Retitle(
@@ -43,11 +43,11 @@ extension SessionManager {
         }
     }
 
-    /// nil unless session has retitle with turnsLeft > 0, not archived/missing, not home, config retitleTurns > 0 (not `enabled`, as for arming).
+    /// nil unless session has retitle with turnsLeft > 0, not archived/missing, config retitleTurns > 0 (not `enabled`, as for arming).
     func retitleContext(for id: SessionID) async -> (context: NamingContext, retitle: Retitle)? {
         guard let session = await store.session(id), let retitle = session.retitle, retitle.turnsLeft > 0,
               session.status != .archived, session.status != .missing,
-              let project = await store.project(session.projectID), project.homeSessionID != id else { return nil }
+              let project = await store.project(session.projectID) else { return nil }
         let context = await makeNamingContext(session: session, project: project)
         guard context.autoName.retitleTurns > 0 else { return nil }
         return (context, retitle)

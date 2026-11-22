@@ -23,7 +23,7 @@ import PercolatorProtocol
     @Test func openingAddsATabAtTheEndOfTheRegionAndShowsACollapsedOne() throws {
         var layout = Self.session().effectiveLayout
         layout.sideCollapsed = true
-        let (session, tab) = try PreviewTabs.open(path: "a.md", region: .side, in: Self.session(layout: layout), newID: Self.fresh, isHome: false)
+        let (session, tab) = try PreviewTabs.open(path: "a.md", region: .side, in: Self.session(layout: layout), newID: Self.fresh)
         #expect(tab == PreviewTab(id: Self.fresh, path: "a.md"))
         #expect(session.previewTabs == [tab])
         #expect(session.layout?.side.last == .preview(Self.fresh))
@@ -35,7 +35,7 @@ import PercolatorProtocol
         layout.side.append(.preview(Self.first))
         layout.sideCollapsed = true
         let tabs = [PreviewTab(id: Self.first, path: "a.md")]
-        let (session, tab) = try PreviewTabs.open(path: "a.md", region: .main, in: Self.session(tabs: tabs, layout: layout), newID: Self.fresh, isHome: false)
+        let (session, tab) = try PreviewTabs.open(path: "a.md", region: .main, in: Self.session(tabs: tabs, layout: layout), newID: Self.fresh)
         #expect(tab.id == Self.first)
         #expect(session.previewTabs == tabs)
         // Stays where it is (side), shown.
@@ -48,15 +48,15 @@ import PercolatorProtocol
     @Test func aNewTabJoinsItsSiblingsAndDefaultsToSide() throws {
         let layout = SessionLayout(main: [.agent(Self.agent), .preview(Self.first)])
         let before = Self.session(tabs: [PreviewTab(id: Self.first, path: "a.md")], layout: layout)
-        let (joined, _) = try PreviewTabs.open(path: "b.md", region: nil, in: before, newID: Self.fresh, isHome: false)
+        let (joined, _) = try PreviewTabs.open(path: "b.md", region: nil, in: before, newID: Self.fresh)
         #expect(joined.layout?.main == [.agent(Self.agent), .preview(Self.first), .preview(Self.fresh)])
-        let (alone, _) = try PreviewTabs.open(path: "b.md", region: nil, in: Self.session(), newID: Self.fresh, isHome: false)
+        let (alone, _) = try PreviewTabs.open(path: "b.md", region: nil, in: Self.session(), newID: Self.fresh)
         #expect(alone.layout?.side == [.preview(Self.fresh)])
     }
 
     @Test func anOpenTabTheLayoutLostIsPlacedAgain() throws {
         let tabs = [PreviewTab(id: Self.first, path: "/tmp/a.pdf")]
-        let (session, tab) = try PreviewTabs.open(path: "/tmp/a.pdf", region: .main, in: Self.session(tabs: tabs), newID: Self.fresh, isHome: false)
+        let (session, tab) = try PreviewTabs.open(path: "/tmp/a.pdf", region: .main, in: Self.session(tabs: tabs), newID: Self.fresh)
         #expect(tab.id == Self.first)
         #expect(session.layout?.main.last == .preview(Self.first))
     }
@@ -66,17 +66,17 @@ import PercolatorProtocol
         layout.side.append(.preview(Self.first))
         layout.sideCollapsed = false
         let current = Self.session(tabs: [PreviewTab(id: Self.first, path: "a.md")], layout: layout)
-        #expect(try PreviewTabs.open(path: "a.md", region: .side, in: current, newID: Self.fresh, isHome: false).session == current)
+        #expect(try PreviewTabs.open(path: "a.md", region: .side, in: current, newID: Self.fresh).session == current)
     }
 
     @Test func theCapHoldsButReopeningAnOpenFileStillWorks() throws {
         var session = Self.session()
         for n in 0..<PreviewTabs.maxTabs {
-            session = try PreviewTabs.open(path: "f\(n).md", region: .side, in: session, newID: PreviewTabID(host: Self.host, local: "t\(n)"), isHome: false).session
+            session = try PreviewTabs.open(path: "f\(n).md", region: .side, in: session, newID: PreviewTabID(host: Self.host, local: "t\(n)")).session
         }
         #expect(session.previewTabs?.count == PreviewTabs.maxTabs)
-        #expect(code { _ = try PreviewTabs.open(path: "more.md", region: .side, in: session, newID: Self.fresh, isHome: false) } == .invalidRequest)
-        #expect(try PreviewTabs.open(path: "f0.md", region: .side, in: session, newID: Self.fresh, isHome: false).tab.local == "t0")
+        #expect(code { _ = try PreviewTabs.open(path: "more.md", region: .side, in: session, newID: Self.fresh) } == .invalidRequest)
+        #expect(try PreviewTabs.open(path: "f0.md", region: .side, in: session, newID: Self.fresh).tab.local == "t0")
     }
 
     @Test func closingATabsSurfaceRemovesItUnlessTheBatchShowsItAgain() {

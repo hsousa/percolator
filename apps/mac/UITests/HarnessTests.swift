@@ -10,9 +10,9 @@ final class HarnessTests: XCTestCase {
         try await daemon.start()
 
         let seed = try await daemon.seed(sessions: ["main", "feature"])
-        // The project's home (named after the project) and the "feature" worktree.
+        // The root session the harness made (named after the project) and the "feature" worktree.
         XCTAssertEqual(seed.sessions.count, 2)
-        XCTAssertEqual(seed.home.id, seed.project.homeSessionID)
+        XCTAssertEqual(seed.root.workspace, .root)
         XCTAssertEqual(seed.sessions.map(\.name), ["demo", "feature"])
 
         daemon.kill()
@@ -21,7 +21,7 @@ final class HarnessTests: XCTestCase {
             XCTAssertEqual(welcome.snapshot.projects.map(\.id), [seed.project.id])
             XCTAssertEqual(Set(welcome.snapshot.sessions.map(\.name)), ["demo", "feature"])
 
-            let session = try XCTUnwrap(welcome.snapshot.sessions.first { $0.id == seed.home.id })
+            let session = try XCTUnwrap(welcome.snapshot.sessions.first { $0.id == seed.root.id })
             let info = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
             let (_, events) = try await client.subscribe(terminal: info.id)
             let sawReady = await withTaskGroup(of: Bool.self) { group in

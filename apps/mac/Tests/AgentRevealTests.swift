@@ -65,7 +65,7 @@ import Testing
     }
 
     @Test func anAgentTabInACollapsedRegionIsRevealedSelectedAndFocused() async {
-        let session = Self.session(SessionLayout(main: [.home], side: [.files, .agent(Self.agent)], sideCollapsed: true))
+        let session = Self.session(SessionLayout(main: [.settings], side: [.files, .agent(Self.agent)], sideCollapsed: true))
         let link = LayoutLink(session: session)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
@@ -80,11 +80,11 @@ import Testing
     }
 
     @Test func anAgentTabBehindAnotherTabIsSelectedWithoutAskingTheDaemon() async {
-        let session = Self.session(SessionLayout(main: [.home, .agent(Self.agent)]))
+        let session = Self.session(SessionLayout(main: [.settings, .agent(Self.agent)]))
         let link = LayoutLink(session: session)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
-        scene.select(.home, in: session)
+        scene.select(.settings, in: session)
         await WorkspaceActions(store: store, scene: scene).revealAgent(Self.agent, in: session.id)
         #expect(link.requests.isEmpty)
         #expect(scene.state.selection(in: session).main == .agent(Self.agent))
@@ -109,7 +109,7 @@ import Testing
     }
 
     @Test func aSessionOrAgentTabTheStoreDoesNotKnowChangesNothing() async {
-        let session = Self.session(SessionLayout(main: [.home], side: [.files], sideCollapsed: true))
+        let session = Self.session(SessionLayout(main: [.settings], side: [.files], sideCollapsed: true))
         let link = LayoutLink(session: session)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
@@ -124,7 +124,7 @@ import Testing
     }
 
     @Test func aRefusedRevealIsReportedAndSelectsNothing() async {
-        let session = Self.session(SessionLayout(main: [.home], side: [.files, .agent(Self.agent)], sideCollapsed: true))
+        let session = Self.session(SessionLayout(main: [.settings], side: [.files, .agent(Self.agent)], sideCollapsed: true))
         let link = LayoutLink(session: session, refuses: true)
         let store = await Self.connectedStore(link)
         let scene = SceneModel()

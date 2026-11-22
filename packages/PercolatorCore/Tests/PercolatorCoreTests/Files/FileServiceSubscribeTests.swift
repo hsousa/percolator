@@ -23,7 +23,7 @@ private struct WatchRig {
     }
 
     func home() async throws -> SessionID {
-        try #require(try await f.manager.addProject(path: f.repo.path).homeSessionID)
+        try await f.rootSession().id
     }
 }
 
@@ -88,7 +88,7 @@ private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
         defer { f.temp.remove() }
         let watches = SessionWatches(watching: RefusingWatching(), pollInterval: .milliseconds(30))
         let files = FileService(store: f.store, watches: watches, hub: nil, coalesce: .milliseconds(30))
-        let session = try #require(try await f.manager.addProject(path: f.repo.path).homeSessionID)
+        let session = try await f.rootSession().id
         let events = try await files.subscribe(session)
         let overflow = FilesChanged(sessionID: session, dirs: [], overflow: true)
         #expect(await firstElements(2, of: events) == [overflow, overflow])

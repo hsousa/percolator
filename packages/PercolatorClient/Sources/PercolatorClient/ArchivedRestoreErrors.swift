@@ -1,9 +1,9 @@
 import PercolatorProtocol
 
-/// A history's restores (Home tab, project page, #892): the ones in flight (their buttons disabled) and the refused
+/// A history's restores (the project page, #892): the ones in flight (their buttons disabled) and the refused
 /// ones, one text per session (shown inline on that session's row). A session's text goes once a restore of it starts
 /// again or succeeds, or once it leaves the history.
-public struct HomeRestoreErrors: Equatable, Sendable {
+public struct ArchivedRestoreErrors: Equatable, Sendable {
     private var texts: [SessionID: String] = [:]
     private var inFlight: Set<SessionID> = []
 

@@ -66,11 +66,7 @@ public actor SessionManager {
     var beforeForkInsert: (@Sendable () async -> Void)?
     /// Test seam: runs with the planned directory after a create planned its worktree, right before git makes it.
     var beforeWorktreeAdd: (@Sendable (URL) async -> Void)?
-    /// One in-flight `ensureHome` per project, so concurrent callers share one result instead of making two homes.
-    var homeTasks: [ProjectID: Task<Session, any Error>] = [:]
-    /// Test seam: runs inside an `ensureHome` run (its task already stored) before it resolves the home.
-    var beforeHomeResolve: (@Sendable (ProjectID) async -> Void)?
-    /// Projects being removed (`removeProject`): creates and homes there are refused `notFound`, as is a second removal.
+    /// Projects being removed (`removeProject`): creates there are refused `notFound`, as is a second removal.
     var removingProjects: Set<ProjectID> = []
     /// Creates in flight per project, from their project lookup to their end (`beginProjectCreate`): a removal waits them out.
     var projectCreates: [ProjectID: Int] = [:]
@@ -216,8 +212,7 @@ public actor SessionManager {
         let beingRemoved = ProtocolError(code: .sessionBusy, message: "\(project.name) is being removed; add it again once it's gone")
         guard !removingProjects.contains(project.id) else { throw beingRemoved }
         if project.id == prototype.id { await restoreRememberedSettings(for: project, root: root, caseInsensitive: caseInsensitive) }
-        await ensureHomeKeepingProject(project.id)
-        // A removal may have been marked, or even committed, while the home step (or the store hop) suspended: re-check
+        // A removal may have been marked, or even committed, while the settings restore (or the store hop) suspended: re-check
         // both after the last suspension, so a removed or vanishing project is never handed back.
         guard let current = await store.project(project.id), !removingProjects.contains(project.id) else { throw beingRemoved }
         return current
@@ -565,7 +560,6 @@ public actor SessionManager {
         }
         // Already archived: nothing to do, and no git checks that could fail on a gone worktree.
         if session.status == .archived { return session }
-        try await refuseHomeArchive(session)
         let agentIDs = session.agents.map(\.id)
         // A working agent is never killed by a plain archive; `force` (which also discards changes) or `stopWork` (#836)
         // is the explicit way to stop its turn.
@@ -764,8 +758,6 @@ public actor SessionManager {
         } else {
             stalePin = false
         }
-        // A former home (replaced while archived) must not bring its Home tab into a session that isn't one.
-        let isHome = await store.project(session.projectID)?.homeSessionID == session.id
         let timestamp = now()
         let restored: Session
         do {
@@ -778,12 +770,6 @@ public actor SessionManager {
                 $0.unread = false
                 if let workspace { $0.workspace = workspace }
                 if stalePin { $0.accountID = nil }
-                if !isHome, var layout = $0.layout {
-                    for region in LayoutRegion.allCases {
-                        layout.setSurfaces(layout.surfaces(in: region).filter { $0 != .home }, in: region)
-                    }
-                    $0.layout = layout
-                }
             }
         } catch {
             if let recheckout { await undoRecheckout(recheckout, of: session) }

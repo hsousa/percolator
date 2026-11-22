@@ -270,7 +270,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     }
 
     /// Drops the selected session, the per-session selections, focus and Files state, and the drafts of sessions that
-    /// are gone. An archived session is kept: the Home tab's history opens one though no sidebar lists it.
+    /// are gone. An archived session is kept: the project page's history opens one though no sidebar lists it.
     public func reconciled(with sessions: [Session]) -> ClientSceneState {
         var result = self
         let keptIDs = Set(sessions.map(\.id))

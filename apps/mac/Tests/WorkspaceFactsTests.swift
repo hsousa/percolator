@@ -21,16 +21,14 @@ import Testing
             agents: agents.map { Agent(id: $0, conversationID: nil, previousConversationIDs: []) },
             terminals: [TerminalInfo(id: terminal, name: "build", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))],
             createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0),
-            layout: SessionLayout(main: agents.map(Surface.agent) + [.home], bottom: [.terminal(terminal)])
+            layout: SessionLayout(main: agents.map(Surface.agent) + [.settings], bottom: [.terminal(terminal)])
         )
     }
 
-    static func project(home: SessionID? = nil) -> Project {
-        Project(id: projectID, name: "demo", path: "/tmp/demo", isGitRepository: true, homeSessionID: home)
-    }
+    static let project = Project(id: projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
 
-    static func facts(_ session: Session, home: SessionID? = nil) -> WorkspaceFacts {
-        WorkspaceFacts(session: session, projects: [project(home: home)])
+    static func facts(_ session: Session) -> WorkspaceFacts {
+        WorkspaceFacts(session: session, projects: [project])
     }
 
     // MARK: WorkspaceFacts
@@ -62,27 +60,26 @@ import Testing
         var moved = Self.session()
         moved.layout?.bottomCollapsed = true
         #expect(Self.facts(moved) != base, "the layout")
-        #expect(Self.facts(Self.session(), home: Self.sessionID) != base, "the home flag and title")
     }
 
     @Test func eachRegionsTabsFollowTheLayoutWithTheirPresentationAndCloseRule() {
         let facts = Self.facts(Self.session(agents: [Self.core, Self.second]))
         let main = facts.tabs(in: .main)
-        #expect(main.map(\.surface) == [.agent(Self.core), .agent(Self.second), .home])
-        #expect(main.map(\.isCloseable) == [false, true, true], "the core agent's tab never closes; a stray Home does")
+        #expect(main.map(\.surface) == [.agent(Self.core), .agent(Self.second), .settings])
+        #expect(main.map(\.isCloseable) == [false, true, true], "the core agent's tab never closes")
         #expect(main.map(\.presentation) == main.map { TabPresentation(surface: $0.surface, session: Self.session(agents: [Self.core, Self.second])) })
-        #expect(main.map(\.moveTargets) == main.map { TabMoveMenu.items(surface: $0.surface, in: facts.layout, isHomeSession: false) })
+        #expect(main.map(\.moveTargets) == main.map { TabMoveMenu.items(surface: $0.surface, in: facts.layout) })
         #expect(facts.tabs(in: .bottom).map(\.surface) == [.terminal(Self.terminal)])
         #expect(facts.tabs(in: .side).isEmpty)
         #expect(facts.agents == [Self.core, Self.second])
     }
 
-    @Test func theHomeSessionPinsItsHomeTabAndIsTitledByItsProject() {
-        let facts = Self.facts(Self.session(), home: Self.sessionID)
-        #expect(facts.isHome)
-        #expect(facts.tabs(in: .main).first { $0.surface == .home }?.isCloseable == false)
-        let model = SettingsModel(session: Self.session(), project: Self.project(home: Self.sessionID))
+    /// #893: every session is titled by its own name, its project in the subtitle.
+    @Test func theTitleIsTheSessionsNameAndTheSubtitleItsProject() {
+        let facts = Self.facts(Self.session())
+        let model = SettingsModel(session: Self.session(), project: Self.project)
         #expect(facts.title == model.title)
+        #expect(facts.title == "fix-login")
         #expect(facts.subtitle == model.subtitle)
     }
 
@@ -90,7 +87,6 @@ import Testing
         let facts = WorkspaceFacts(session: Self.session(), projects: [])
         #expect(facts.title == "fix-login")
         #expect(facts.subtitle.isEmpty)
-        #expect(!facts.isHome)
     }
 
     @Test func theTasksTargetIsTheSelectedAgentElseTheFirst() {

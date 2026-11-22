@@ -45,9 +45,9 @@ import PercolatorProtocol
         let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { request in
             if case .agentSetProvider = request { .agent(answer) } else { .failure(ProtocolError(code: .invalidRequest, message: "unexpected")) }
         }
-        let returned = try await store.setAgentProvider(switched.id, to: .codex, clearConversation: true)
+        let returned = try await store.setAgentProvider(switched.id, to: .codex)
         #expect(returned == switched)
-        #expect(link.intents == [.agentSetProvider(AgentSetProviderParams(agentID: switched.id, provider: .codex, clearConversation: true))])
+        #expect(link.intents == [.agentSetProvider(AgentSetProviderParams(agentID: switched.id, provider: .codex))])
         #expect(store.session(session.id)?.agents[0].provider == .codex)
         await store.stop()
     }

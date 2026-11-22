@@ -91,6 +91,8 @@ import Testing
         case .attachmentCancel: "attachment.cancel"
         case .attachmentRead: "attachment.read"
         case .attachmentDerive: "attachment.derive"
+        case .attachmentMovePending: "attachment.movePending"
+        case .attachmentDiscardPending: "attachment.discardPending"
         case .taskOutput: "task.output"
         case .taskStop: "task.stop"
         case .terminalOpen: "terminal.open"
@@ -453,6 +455,7 @@ import Testing
         117: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         118: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         119: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        120: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -530,6 +533,7 @@ import Testing
         117: ["mac", "ios", "cli", "test", "tool"],
         118: ["mac", "ios", "cli", "test", "tool"],
         119: ["mac", "ios", "cli", "test", "tool"],
+        120: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -604,6 +608,7 @@ import Testing
         117: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         118: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         119: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        120: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -673,6 +678,8 @@ import Testing
             .attachmentCancel(AttachmentUploadTarget(uploadID: 1)),
             .attachmentRead(AttachmentReadParams(agentID: agent, id: AttachmentID(hashing: Data()))),
             .attachmentDerive(AttachmentDeriveParams(agentID: agent, id: AttachmentID(hashing: Data()), imageSize: .medium)),
+            .attachmentMovePending(AttachmentMovePendingParams(agentID: agent, fromProjectID: project.id, toProjectID: project.id)),
+            .attachmentDiscardPending(AttachmentDiscardPendingParams(projectID: project.id, agentID: agent)),
             .taskOutput(TaskOutputParams(agentID: agent, taskID: "t", offset: nil)),
             .taskStop(TaskStopParams(agentID: agent, taskID: "t")),
             .terminalOpen(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24)),
@@ -1054,6 +1061,7 @@ import Testing
         // 118: `home` retired (#893); an older peer's Home tab decodes as `.unknown`.
         118: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         119: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        120: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1199,5 +1207,6 @@ extension WireSurfaceTests {
         117: [64, 96, 96],
         118: [64, 96, 96],
         119: [64, 96, 96],
+        120: [64, 96, 96],
     ]
 }

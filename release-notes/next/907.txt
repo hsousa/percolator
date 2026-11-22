@@ -1,0 +1,1 @@
+INTERNAL: Daemon and protocol support for staging attachments before a session exists. (#901, #907)

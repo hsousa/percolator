@@ -15,6 +15,16 @@ extension AgentSupervisor {
         }
     }
 
+    /// `checkAttachments` for an agent that doesn't exist yet (a create's pending core agent, #907): its store is named by `project`.
+    func checkAttachments(_ attachments: [PromptAttachment], agent agentID: AgentID, project: ProjectID) async throws -> [PromptAttachment] {
+        guard !attachments.isEmpty else { return [] }
+        guard let attachmentStore else { throw Self.attachmentsUnavailable }
+        let location = try attachmentStore.location(project: project, agent: agentID)
+        return try await attachmentStore.resolve(attachments, in: location).map {
+            PromptAttachment(number: $0.number, id: $0.info.id, info: $0.info)
+        }
+    }
+
     /// What rebuilt or mirrored user messages resolve their attachments against; nil without a store (events pass as they are).
     func attachmentResolver(for agentID: AgentID, in session: Session) async -> AttachmentResolver? {
         guard let attachmentStore, let location = try? attachmentStore.location(project: session.projectID, agent: agentID) else { return nil }

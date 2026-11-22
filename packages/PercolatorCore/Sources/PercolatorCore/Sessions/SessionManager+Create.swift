@@ -261,10 +261,15 @@ extension SessionManager {
         await beginCreate(in: project.id)
         var holdsCreate = true
         defer { if holdsCreate { endCreate(in: project.id) } }
+        // Pending attachments (#907): refused here, inside the create slot and before any checkout, so the files stay for a retry.
+        // The id is claimed host-wide until the create ends (the agent exists by then, or the create failed).
+        let claimedAgent = try claimPendingAgent(params)
+        defer { if let claimedAgent { agents.pendingClaims.release(claimedAgent) } }
+        let pendingAttachments = try await checkPendingCreate(params, in: project.id)
         let plan = try await planWorkspace(project: project, slug: naming.slug, request: params.workspace, config: config, reserve: true)
 
         let timestamp = now()
-        var agent = Agent(id: AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider)
+        var agent = Agent(id: params.agentID ?? AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider)
         agent.settings = settings
         var session = Session(
             id: SessionID(host: hostID),
@@ -320,10 +325,11 @@ extension SessionManager {
         holdsOperation = false
 
         var promptError: ProtocolError?
-        if let prompt = naming.prompt {
+        if naming.prompt != nil || !pendingAttachments.isEmpty {
             do {
                 // Sent as typed (indentation, trailing newline); the trimmed text only names the session.
-                try await self.prompt(AgentPromptParams(agentID: agent.id, text: params.prompt ?? prompt))
+                try await self.prompt(AgentPromptParams(
+                    agentID: agent.id, text: params.prompt ?? naming.prompt ?? "", attachments: pendingAttachments.isEmpty ? nil : pendingAttachments))
             } catch let error as ProtocolError {
                 promptError = error
             } catch {

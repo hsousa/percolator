@@ -23,3 +23,32 @@ import PercolatorProtocol
         await daemon.stop()
     }
 }
+
+/// #907: the daemon's sweep knows each project's agents (`AttachmentService.make`), so only a pending directory no agent has goes.
+@Suite(.timeLimit(.minutes(1))) struct PendingAttachmentSweepDaemonTests {
+    @Test func startSweepsAnOldPendingDirectoryButKeepsAnAgentsAndAYoungOne() async throws {
+        let setup = try AgentDaemon()
+        defer { setup.temp.remove() }
+        let host = HostID(rawValue: "local")
+        let store = AttachmentStore(paths: setup.paths, host: host)
+        let project = ProjectID(host: host, local: "p")
+        try FileManager.default.createDirectory(at: setup.paths.projectDirectory(project), withIntermediateDirectories: true)
+        func stage(_ local: String, age: TimeInterval) async throws -> AttachmentLocation {
+            let location = try store.location(project: project, agent: AgentID(host: host, local: local))
+            let upload = try store.makeUploadFile(in: location)
+            try Data(local.utf8).write(to: upload)
+            _ = try await store.commit(upload: upload, in: location, id: AttachmentID(hashing: Data(local.utf8)), name: "f", mimeType: "x/y", kind: .file, size: Int64(local.utf8.count))
+            for name in try FileManager.default.contentsOfDirectory(atPath: location.directory.path) + [""] {
+                let url = location.directory.appending(path: name)
+                try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: url.path)
+            }
+            return location
+        }
+        let old = try await stage("6f9619ff-8b86-d011-b42d-00c04fc964ff", age: 2 * 24 * 3600)
+        let young = try await stage("0a1b2c3d-0000-4000-8000-000000000001", age: 60)
+        let daemon = try await setup.start()
+        #expect(!FileManager.default.fileExists(atPath: old.directory.path))
+        #expect(FileManager.default.fileExists(atPath: young.directory.path))
+        await daemon.stop()
+    }
+}

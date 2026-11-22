@@ -1,6 +1,7 @@
 import Foundation
 import os
 import PercolatorProtocol
+import Synchronization
 
 /// One agent's store directory, and the project's queue directory (the sweep spares what that agent's queue references).
 struct AttachmentLocation: Hashable, Sendable {
@@ -21,11 +22,17 @@ actor AttachmentStore {
 
     static let unsentLifetime: TimeInterval = 7 * 24 * 3600
     static let sweepInterval: Duration = .seconds(24 * 3600)
+    /// How long a pending directory (no agent has its id) may sit untouched before the sweep removes it (#907).
+    static let pendingLifetime: TimeInterval = 24 * 3600
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "attachments")
 
     let paths: PercolatorPaths
     let host: HostID
     private let now: @Sendable () -> Date
+    /// The local ids of a project's agents (the pending sweep); nil = unknown, the pending sweep skips the project.
+    private let agentIDs: @Sendable (ProjectID) async -> Set<String>?
+    /// Agent directories with an upload open (`attachment.begin` to its commit): `movePending`/`discardPending`/the sweep leave them.
+    nonisolated let holds = UploadHolds()
 
     private struct Cached {
         var signature: AttachmentIndex.Signature?
@@ -35,11 +42,49 @@ actor AttachmentStore {
     /// Decoded `index.json` per agent directory; dropped on every write and whenever the file's size/mtime differ.
     private var cache: [URL: Cached] = [:]
 
-    init(paths: PercolatorPaths, host: HostID, now: @escaping @Sendable () -> Date = Date.init) {
+    init(
+        paths: PercolatorPaths, host: HostID, now: @escaping @Sendable () -> Date = Date.init,
+        agentIDs: @escaping @Sendable (ProjectID) async -> Set<String>? = { _ in nil }
+    ) {
         self.paths = paths
         self.host = host
         self.now = now
+        self.agentIDs = agentIDs
     }
+
+    /// `attachment.movePending` (#907): `from`'s directory renamed to `to`'s (a draft switched project). Nothing to move = done.
+    /// Refused (`invalidRequest`) while an upload into either is open or the target exists; `notFound` when the target's
+    /// project is gone (the source stays).
+    func movePending(from source: AttachmentLocation, to destination: AttachmentLocation) async throws {
+        let manager = FileManager.default
+        try holds.whileUnheld([source.directory, destination.directory], else: Self.uploadOpen) {
+            guard manager.fileExists(atPath: source.directory.path) else { return }
+            if manager.fileExists(atPath: destination.directory.path) {
+                // A cancelled begin leaves only `.uploads/` behind: that shell never blocks the move.
+                let shell = ((try? manager.contentsOfDirectory(atPath: destination.directory.path)) ?? []).allSatisfy { $0 == ".uploads" }
+                guard shell else {
+                    throw ProtocolError(code: .invalidRequest, message: "That project already has attachments for this draft")
+                }
+                try manager.removeItem(at: destination.directory)
+            }
+            // One level at a time below the project's existing directory: a removed project is never recreated.
+            try Self.makeAttachmentsDirectory(of: destination)
+            try manager.moveItem(at: source.directory, to: destination.directory)
+        }
+        cache[source.directory] = nil
+        cache[destination.directory] = nil
+    }
+
+    /// `attachment.discardPending` (#907): the directory removed; none = done. Refused while an upload into it is open.
+    func discardPending(_ location: AttachmentLocation) async throws {
+        defer { cache[location.directory] = nil }
+        try holds.whileUnheld([location.directory], else: Self.uploadOpen) {
+            guard FileManager.default.fileExists(atPath: location.directory.path) else { return }
+            try FileManager.default.removeItem(at: location.directory)
+        }
+    }
+
+    private static let uploadOpen = ProtocolError(code: .invalidRequest, message: "An upload into these attachments is still open")
 
     static func notFound(_ id: AttachmentID) -> ProtocolError {
         ProtocolError(code: .attachmentNotFound, message: "No attachment \(id.rawValue)")
@@ -186,6 +231,47 @@ actor AttachmentStore {
                 try? manager.removeItem(at: directory)
             }
         }
+        await sweepPending()
+    }
+
+    /// Pending directories (#907) no agent of their project has: no sent entry, no open upload, untouched for
+    /// `pendingLifetime`. A project whose agents are unknown (`agentIDs` nil) is left alone.
+    private func sweepPending() async {
+        let manager = FileManager.default
+        let cutoff = now().addingTimeInterval(-Self.pendingLifetime)
+        let projects = (try? manager.contentsOfDirectory(atPath: paths.projectsRoot.path)) ?? []
+        for name in projects.filter(PercolatorPaths.isSafeFileName) {
+            let project = ProjectID(host: host, local: name)
+            let attachments = paths.projectDirectory(project).appending(path: "attachments", directoryHint: .isDirectory)
+            let children = ((try? manager.contentsOfDirectory(atPath: attachments.path)) ?? []).filter(PercolatorPaths.isSafeFileName)
+            guard !children.isEmpty, let agents = await agentIDs(project) else { continue }
+            for child in children where !agents.contains(child) && Self.isPendingName(child) {
+                guard let location = try? location(project: project, agent: AgentID(host: host, local: child)),
+                      let modified = Self.lastTouched(location.directory), modified < cutoff else { continue }
+                let entries = await liveEntries(in: location)
+                guard !entries.values.contains(where: { $0.sentAt != nil }) else { continue }
+                // Re-checked under the holds lock: an upload that began meanwhile keeps its directory.
+                try? holds.whileUnheld([location.directory], else: Self.uploadOpen) {
+                    try? manager.removeItem(at: location.directory)
+                }
+                cache[location.directory] = nil
+            }
+        }
+    }
+
+    /// A pending id's directory name: a lower-case UUID (`AttachmentService.checkPendingShape`).
+    private static func isPendingName(_ name: String) -> Bool { UUID(uuidString: name)?.uuidString.lowercased() == name }
+
+    /// When a pending directory last changed: its newest child other than `.uploads` (the startup `clearUploads` removes that
+    /// and so bumps the directory's own time on every restart), else its own time.
+    private static func lastTouched(_ directory: URL) -> Date? {
+        let manager = FileManager.default
+        func modified(_ name: String?) -> Date? {
+            let url = name.map { directory.appending(path: $0) } ?? directory
+            return (try? manager.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        }
+        let children = ((try? manager.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0 != ".uploads" }
+        return children.compactMap(modified).max() ?? modified(nil)
     }
 
     /// Partial uploads die with their connection; at startup none can be live.
@@ -348,13 +434,18 @@ actor AttachmentStore {
     /// `attachments/<agent>/`, made one level at a time below the project's existing directory, so a project removed
     /// meanwhile is never recreated: its absence is `notFound`.
     private static func makeAgentDirectory(_ location: AttachmentLocation) throws {
+        try makeAttachmentsDirectory(of: location)
+        try makePrivateChild(location.directory)
+    }
+
+    /// The project's `attachments/` (0700), only below its existing directory.
+    private static func makeAttachmentsDirectory(of location: AttachmentLocation) throws {
         let attachments = location.directory.deletingLastPathComponent()
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: attachments.deletingLastPathComponent().path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw projectGone
         }
         try makePrivateChild(attachments)
-        try makePrivateChild(location.directory)
     }
 
     /// A 0700 directory whose parent must already exist (no intermediates); one already there is kept. A missing parent
@@ -368,6 +459,31 @@ actor AttachmentStore {
             if manager.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue { return }
             if !manager.fileExists(atPath: url.deletingLastPathComponent().path) { throw projectGone }
             throw error
+        }
+    }
+}
+
+/// Directories with an upload in flight, counted: held from `attachment.begin` until the upload is cancelled, dropped with its
+/// connection, refused, or its commit is done.
+final class UploadHolds: Sendable {
+    private let counts = Mutex<[URL: Int]>([:])
+
+    func hold(_ directory: URL) { counts.withLock { $0[directory, default: 0] += 1 } }
+
+    func release(_ directory: URL) {
+        counts.withLock { counts in
+            guard let count = counts[directory] else { return }
+            counts[directory] = count > 1 ? count - 1 : nil
+        }
+    }
+
+    func isHeld(_ directory: URL) -> Bool { counts.withLock { $0[directory] != nil } }
+
+    /// Runs `body` while none of `directories` is held and no `hold` can start meanwhile; `refusal` when one is held.
+    func whileUnheld<T>(_ directories: [URL], else refusal: ProtocolError, _ body: () throws -> T) throws -> T {
+        try counts.withLock { counts in
+            guard !directories.contains(where: { counts[$0] != nil }) else { throw refusal }
+            return try body()
         }
     }
 }

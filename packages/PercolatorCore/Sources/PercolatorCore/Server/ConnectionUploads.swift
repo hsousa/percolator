@@ -8,12 +8,15 @@ struct ConnectionUploads {
 
     struct Finished: Sendable {
         let agent: AgentID
-        let session: SessionID
+        /// Nil for a pending core agent (#907): no session yet, so a remote connection needs no topic for it.
+        let session: SessionID?
         let location: AttachmentLocation
         let name: String
         let mimeType: String
         let size: Int64
         let file: URL
+        /// The holds registry this upload counted itself in (released after its commit); nil for daemon-made bytes.
+        var holds: UploadHolds?
     }
 
     private struct Pending {
@@ -26,7 +29,11 @@ struct ConnectionUploads {
     private var nextID: UInt32 = 1
     private var pending: [UInt32: Pending] = [:]
 
-    mutating func begin(agent: AgentID, session: SessionID, location: AttachmentLocation, name: String, mimeType: String, size: Int64, file: URL) throws -> UInt32 {
+    /// Counts the upload in `holds` (the caller has already held `location`'s directory); a throw leaves that hold to the caller.
+    mutating func begin(
+        agent: AgentID, session: SessionID?, location: AttachmentLocation, name: String, mimeType: String, size: Int64, file: URL,
+        holds: UploadHolds? = nil
+    ) throws -> UInt32 {
         guard pending.count < Self.maxOpen else {
             try? FileManager.default.removeItem(at: file)
             throw ProtocolError(code: .invalidRequest, message: "Too many uploads at once")
@@ -41,7 +48,7 @@ struct ConnectionUploads {
         let id = nextID
         nextID &+= 1
         pending[id] = Pending(
-            finished: Finished(agent: agent, session: session, location: location, name: name, mimeType: mimeType, size: size, file: file),
+            finished: Finished(agent: agent, session: session, location: location, name: name, mimeType: mimeType, size: size, file: file, holds: holds),
             handle: handle
         )
         return id
@@ -74,22 +81,37 @@ struct ConnectionUploads {
         guard let upload = pending.removeValue(forKey: uploadID) else {
             throw ProtocolError(code: .invalidRequest, message: "No upload \(uploadID)")
         }
-        if let failure = upload.failure { throw ProtocolError(code: .invalidRequest, message: failure) }
+        if let failure = upload.failure {
+            Self.release(upload)
+            throw ProtocolError(code: .invalidRequest, message: failure)
+        }
         try? upload.handle.close()
         guard upload.received == upload.finished.size else {
             try? FileManager.default.removeItem(at: upload.finished.file)
+            Self.release(upload)
             throw ProtocolError(code: .invalidRequest, message: "Upload incomplete: \(upload.received) of \(upload.finished.size) bytes")
         }
         return upload.finished
     }
 
     mutating func cancel(_ uploadID: UInt32) {
-        if let upload = pending.removeValue(forKey: uploadID) { Self.drop(upload) }
+        if let upload = pending.removeValue(forKey: uploadID) {
+            Self.drop(upload)
+            Self.release(upload)
+        }
     }
 
     mutating func discardAll() {
-        for upload in pending.values { Self.drop(upload) }
+        for upload in pending.values {
+            Self.drop(upload)
+            Self.release(upload)
+        }
         pending.removeAll()
+    }
+
+    /// An upload that leaves this connection without a commit gives its directory back (a finished one is released after its commit).
+    private static func release(_ upload: Pending) {
+        upload.finished.holds?.release(upload.finished.location.directory)
     }
 
     private static func drop(_ upload: Pending) {

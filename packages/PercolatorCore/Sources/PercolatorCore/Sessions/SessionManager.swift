@@ -814,12 +814,7 @@ public actor SessionManager {
     /// Claude has the prompt, or once it is queued; progress arrives as events.
     public func prompt(_ params: AgentPromptParams) async throws {
         let attachments = params.attachments ?? []
-        guard attachments.count <= AttachmentLimits.maxPerPrompt else {
-            throw ProtocolError(code: .invalidRequest, message: "At most \(AttachmentLimits.maxPerPrompt) attachments per message")
-        }
-        guard attachments.allSatisfy({ $0.number >= 1 }), Set(attachments.map(\.number)).count == attachments.count else {
-            throw ProtocolError(code: .invalidRequest, message: "Attachment numbers must be unique and positive")
-        }
+        try Self.validateAttachmentList(attachments)
         guard !attachments.isEmpty || !params.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ProtocolError(code: .invalidRequest, message: "The prompt is empty")
         }

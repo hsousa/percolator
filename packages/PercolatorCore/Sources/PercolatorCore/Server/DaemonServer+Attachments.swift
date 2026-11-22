@@ -14,15 +14,35 @@ extension DaemonServer {
             guard params.size <= AttachmentLimits.maxFileBytes else {
                 throw ProtocolError(code: .attachmentTooLarge, message: "\(params.name) is larger than 512 MiB")
             }
-            // One lookup. `location` only names paths; nothing is created before the topic check passes.
-            let (location, session) = try await attachments.location(for: params.agentID)
-            if kind.isRemote, !topics.contains(session) { throw notSubscribed(session) }
-            try attachments.checkDiskSpace(for: params.size, name: params.name, in: location)
-            let file = try attachments.store.makeUploadFile(in: location)
-            let uploadID = try uploads.begin(
-                agent: params.agentID, session: session, location: location, name: params.name,
-                mimeType: params.mimeType, size: params.size, file: file
-            )
+            // A pending core agent (#907) has no session: no topic. `location` only names paths; nothing is created before
+            // the checks pass. A pending directory is held before the rest is checked, so a move or discard can't slip between
+            // the check and the hold (`makeUploadFile` would recreate the moved-away directory).
+            let holds = attachments.store.holds
+            let location: AttachmentLocation
+            let session: SessionID?
+            if let project = params.projectID {
+                location = try attachments.pendingLocation(project: project, agent: params.agentID)
+                session = nil
+                holds.hold(location.directory)
+            } else {
+                let found = try await attachments.location(for: params.agentID)
+                if kind.isRemote, !topics.contains(found.session) { throw notSubscribed(found.session) }
+                (location, session) = (found.location, found.session)
+                holds.hold(location.directory)
+            }
+            let uploadID: UInt32
+            do {
+                if params.projectID != nil { try await attachments.requireUnused(params.agentID) }
+                try attachments.checkDiskSpace(for: params.size, name: params.name, in: location)
+                let file = try attachments.store.makeUploadFile(in: location)
+                uploadID = try uploads.begin(
+                    agent: params.agentID, session: session, location: location, name: params.name,
+                    mimeType: params.mimeType, size: params.size, file: file, holds: holds
+                )
+            } catch {
+                holds.release(location.directory)
+                throw error
+            }
             return .attachmentUpload(AttachmentUpload(uploadID: uploadID))
         } catch let error as ProtocolError {
             return .failure(error)

@@ -257,10 +257,15 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
     /// The core agent's own settings (`agent.setSettings`'s), applied before its first prompt; nil fields keep the layered
     /// defaults. Added in 117 (#866).
     public var settings: AgentSettings?
+    /// The core agent's local id, minted by the client (a UUID, unused in the project): the pending id files were uploaded
+    /// under (`AttachmentBeginParams.projectID`). An existing agent with it is `invalidRequest`. Added in 120 (#907, ADR 0021).
+    public var agentID: AgentID?
+    /// Sent with the first `prompt`, validated like `agent.prompt`'s before any checkout. Added in 120 (#907).
+    public var attachments: [PromptAttachment]?
 
     public init(
         projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil, prompt: String? = nil, autoName: Bool? = nil,
-        provider: ProviderID? = nil, settings: AgentSettings? = nil
+        provider: ProviderID? = nil, settings: AgentSettings? = nil, agentID: AgentID? = nil, attachments: [PromptAttachment]? = nil
     ) {
         self.projectID = projectID
         self.name = name
@@ -270,9 +275,11 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
         self.autoName = autoName
         self.provider = provider
         self.settings = settings
+        self.agentID = agentID
+        self.attachments = attachments
     }
 
-    private enum CodingKeys: String, CodingKey { case projectID, name, workspace, accountID, prompt, autoName, provider, settings }
+    private enum CodingKeys: String, CodingKey { case projectID, name, workspace, accountID, prompt, autoName, provider, settings, agentID, attachments }
 
     /// Tolerant: an older client's request has no `accountID`, `prompt`, `autoName`, `provider` or `settings`.
     public init(from decoder: any Decoder) throws {
@@ -285,6 +292,8 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
         autoName = try container.decodeIfPresent(Bool.self, forKey: .autoName)
         provider = try container.decodeIfPresent(ProviderID.self, forKey: .provider)
         settings = try container.decodeIfPresent(AgentSettings.self, forKey: .settings)
+        agentID = try container.decodeIfPresent(AgentID.self, forKey: .agentID)
+        attachments = try container.decodeIfPresent([PromptAttachment].self, forKey: .attachments)
     }
 }
 

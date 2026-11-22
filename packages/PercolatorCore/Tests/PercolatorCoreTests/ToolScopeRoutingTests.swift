@@ -395,6 +395,8 @@ import PercolatorProtocol
             .attachmentCancel(AttachmentUploadTarget(uploadID: 1)),
             .attachmentRead(AttachmentReadParams(agentID: agent, id: AttachmentID(hashing: Data()))),
             .attachmentDerive(AttachmentDeriveParams(agentID: agent, id: AttachmentID(hashing: Data()), imageSize: .small)),
+            .attachmentMovePending(AttachmentMovePendingParams(agentID: agent, fromProjectID: project, toProjectID: project)),
+            .attachmentDiscardPending(AttachmentDiscardPendingParams(projectID: project, agentID: agent)),
             .portsSubscribe(SessionTarget(sessionID: session)),
             .portsUnsubscribe(SessionTarget(sessionID: session)),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting])),
@@ -437,7 +439,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 152
+    static let kindCount = 154
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -626,6 +628,8 @@ import PercolatorProtocol
         case .slashCommandUsed: 149
         case .projectTrustFile: 150
         case .agentCompact: 151
+        case .attachmentMovePending: 152
+        case .attachmentDiscardPending: 153
         }
     }
 }

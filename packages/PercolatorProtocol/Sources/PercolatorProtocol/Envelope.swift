@@ -117,6 +117,10 @@ public enum Request: Sendable, Equatable {
     case attachmentRead(AttachmentReadParams)
     /// `attachment.derive`: a stored image resized to a preset, stored beside it; answered `.attachment`. Added in 82 (#271).
     case attachmentDerive(AttachmentDeriveParams)
+    /// `attachment.movePending`: rename a pending core agent's store dir to another project; answered `.accepted`. Added in 120 (#907).
+    case attachmentMovePending(AttachmentMovePendingParams)
+    /// `attachment.discardPending`: remove a pending core agent's store dir; answered `.accepted`. Added in 120 (#907).
+    case attachmentDiscardPending(AttachmentDiscardPendingParams)
     case taskOutput(TaskOutputParams)
     case taskStop(TaskStopParams)
     case terminalOpen(TerminalOpenParams)
@@ -314,6 +318,8 @@ public enum Request: Sendable, Equatable {
         case .attachmentCancel: "attachment.cancel"
         case .attachmentRead: "attachment.read"
         case .attachmentDerive: "attachment.derive"
+        case .attachmentMovePending: "attachment.movePending"
+        case .attachmentDiscardPending: "attachment.discardPending"
         case .taskOutput: "task.output"
         case .taskStop: "task.stop"
         case .terminalOpen: "terminal.open"
@@ -468,6 +474,8 @@ public enum Request: Sendable, Equatable {
         case .attachmentFinish(let params), .attachmentCancel(let params): try container.encode(params, forKey: key)
         case .attachmentRead(let params): try container.encode(params, forKey: key)
         case .attachmentDerive(let params): try container.encode(params, forKey: key)
+        case .attachmentMovePending(let params): try container.encode(params, forKey: key)
+        case .attachmentDiscardPending(let params): try container.encode(params, forKey: key)
         case .taskOutput(let params): try container.encode(params, forKey: key)
         case .taskStop(let params): try container.encode(params, forKey: key)
         case .terminalOpen(let params): try container.encode(params, forKey: key)
@@ -605,6 +613,8 @@ public enum Request: Sendable, Equatable {
         case "attachment.cancel": .attachmentCancel(try container.decode(AttachmentUploadTarget.self, forKey: key))
         case "attachment.read": .attachmentRead(try container.decode(AttachmentReadParams.self, forKey: key))
         case "attachment.derive": .attachmentDerive(try container.decode(AttachmentDeriveParams.self, forKey: key))
+        case "attachment.movePending": .attachmentMovePending(try container.decode(AttachmentMovePendingParams.self, forKey: key))
+        case "attachment.discardPending": .attachmentDiscardPending(try container.decode(AttachmentDiscardPendingParams.self, forKey: key))
         case "task.output": .taskOutput(try container.decode(TaskOutputParams.self, forKey: key))
         case "task.stop": .taskStop(try container.decode(TaskStopParams.self, forKey: key))
         case "terminal.open": .terminalOpen(try container.decode(TerminalOpenParams.self, forKey: key))

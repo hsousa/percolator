@@ -222,6 +222,12 @@ public struct RequestHandler: RequestHandling {
                 .attachmentBegin, .attachmentFinish, .attachmentCancel, .attachmentRead, .attachmentDerive, .simulatorSubscribe, .simulatorUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
+            case .attachmentMovePending(let params):
+                try await agents.movePendingAttachments(params)
+                return .accepted
+            case .attachmentDiscardPending(let params):
+                try await agents.discardPendingAttachments(params)
+                return .accepted
             case .slotsPrioritize, .slotsCancel, .slotsTimelines:
                 return try await handleSlots(request)
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,

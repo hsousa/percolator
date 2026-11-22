@@ -105,4 +105,23 @@ import PercolatorProtocol
             try await expectRefused(peer, gone, code: .attachmentNotFound)
         }
     }
+
+    /// #907: a pending core agent has no session, so no topic gates its uploads: a remote connection stages files before
+    /// `session.create` (the gate is the project-level one of `session.create`); a real agent's id still needs its topic.
+    @Test func aRemotePendingUploadNeedsNoTopic() async throws {
+        try await Rig.run { rig in
+            let peer = try await rig.pairedPeer()
+            let pending = AgentID(host: Rig.host, local: UUID().uuidString.lowercased())
+            let data = Data("draft".utf8)
+            let begin = AttachmentBeginParams(agentID: pending, name: "d.txt", mimeType: "text/plain", size: Int64(data.count), projectID: Rig.project)
+            guard case .attachmentUpload(let upload) = try await peer.request(.attachmentBegin(begin)) else { Issue.record("begin refused"); return }
+            try await peer.transport.send(UploadChunk(uploadID: upload.uploadID, offset: 0, bytes: data).frame())
+            let info = AttachmentInfo(id: AttachmentID(hashing: data), name: "d.txt", kind: .file, mimeType: "text/plain", size: Int64(data.count))
+            #expect(try await peer.request(.attachmentFinish(AttachmentUploadTarget(uploadID: upload.uploadID))) == .attachment(info))
+            #expect(await rig.service.store.info(info.id, in: try rig.service.store.location(project: Rig.project, agent: pending)) == info)
+            // The existing agent's id under a project is refused, never reaching its session's files without the topic.
+            let existing = AttachmentBeginParams(agentID: rig.agent, name: "d.txt", mimeType: "text/plain", size: 1, projectID: Rig.project)
+            try await expectRefused(peer, .attachmentBegin(existing), code: .invalidRequest)
+        }
+    }
 }

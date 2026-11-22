@@ -32,7 +32,9 @@ struct AttachmentService: SimulatorAttaching {
 
     /// The daemon's: agents resolve to their project and session through `sessions`.
     static func make(paths: PercolatorPaths, host: HostID, sessions: StateStore) -> AttachmentService {
-        AttachmentService(store: AttachmentStore(paths: paths, host: host), locate: { agent in
+        AttachmentService(store: AttachmentStore(paths: paths, host: host, agentIDs: { project in
+            Set(await sessions.sessions(in: project).flatMap(\.agents).map(\.id.local))
+        }), locate: { agent in
             guard let session = await sessions.session(containingAgent: agent) else { return nil }
             return (session.projectID, session.id)
         })
@@ -49,8 +51,31 @@ struct AttachmentService: SimulatorAttaching {
         return (try store.location(project: found.project, agent: agent), found.session)
     }
 
+    /// `invalidRequest` unless `agent` can be a pending core agent's id (#907): of this host, a canonical lower-case UUID (the form the daemon mints its own agent ids in),
+    /// so no two spellings share one directory on a case-insensitive volume.
+    static func checkPendingShape(_ agent: AgentID, host: HostID) throws {
+        guard agent.host == host, UUID(uuidString: agent.local)?.uuidString.lowercased() == agent.local else {
+            throw ProtocolError(code: .invalidRequest, message: "A pending agent id must be a UUID of this host")
+        }
+    }
+
+    /// The store location of a pending core agent of `project` (`attachment.begin` with a `projectID`): the id must be
+    /// UUID-shaped. Nothing is created; `requireUnused` is the other half of the check (run after the directory is held).
+    func pendingLocation(project: ProjectID, agent: AgentID) throws -> AttachmentLocation {
+        try Self.checkPendingShape(agent, host: store.host)
+        return try store.location(project: project, agent: agent)
+    }
+
+    /// `invalidRequest` when an agent has `agent`'s id.
+    func requireUnused(_ agent: AgentID) async throws {
+        if await locate(agent) != nil {
+            throw ProtocolError(code: .invalidRequest, message: "\(agent) is an existing agent, not a pending one")
+        }
+    }
+
     /// Hashes and classifies the received file (off any actor), then commits it.
     func finish(_ upload: ConnectionUploads.Finished) async throws -> AttachmentInfo {
+        defer { upload.holds?.release(upload.location.directory) }
         let examined: (AttachmentID, AttachmentKind)
         do {
             examined = try await Self.examine(upload.file)
@@ -73,7 +98,7 @@ struct AttachmentService: SimulatorAttaching {
             throw error
         }
         let upload = ConnectionUploads.Finished(agent: agent, session: session, location: location, name: name, mimeType: mimeType,
-                                            size: Int64(data.count), file: file)
+                                            size: Int64(data.count), file: file, holds: nil)
         return try await finish(upload)
     }
 

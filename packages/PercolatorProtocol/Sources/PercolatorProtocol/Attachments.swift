@@ -106,12 +106,41 @@ public struct AttachmentBeginParams: Codable, Hashable, Sendable {
     public var name: String
     public var mimeType: String
     public var size: Int64
+    /// Present = `agentID` is a pending core agent of that project (a client-minted UUID no agent of the project has yet,
+    /// `session.create`'s `agentID`), not an existing agent. Added in 120 (#907, ADR 0021).
+    public var projectID: ProjectID?
 
-    public init(agentID: AgentID, name: String, mimeType: String, size: Int64) {
+    public init(agentID: AgentID, name: String, mimeType: String, size: Int64, projectID: ProjectID? = nil) {
         self.agentID = agentID
         self.name = name
         self.mimeType = mimeType
         self.size = size
+        self.projectID = projectID
+    }
+}
+
+/// `attachment.movePending`: a draft that switched project moves its pending store dir. Refused while an upload into it is
+/// open or the target exists. Added in 120 (#907).
+public struct AttachmentMovePendingParams: Codable, Hashable, Sendable {
+    public var agentID: AgentID
+    public var fromProjectID: ProjectID
+    public var toProjectID: ProjectID
+
+    public init(agentID: AgentID, fromProjectID: ProjectID, toProjectID: ProjectID) {
+        self.agentID = agentID
+        self.fromProjectID = fromProjectID
+        self.toProjectID = toProjectID
+    }
+}
+
+/// `attachment.discardPending`: a draft dropped its pending files. Unknown id is no error; refused if an agent has it. Added in 120 (#907).
+public struct AttachmentDiscardPendingParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var agentID: AgentID
+
+    public init(projectID: ProjectID, agentID: AgentID) {
+        self.projectID = projectID
+        self.agentID = agentID
     }
 }
 

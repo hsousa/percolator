@@ -14,6 +14,8 @@ actor AgentSupervisor {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
 
     nonisolated let hub: ConversationHub
+    /// Pending core agent ids (#907) a create or a move/discard is working on now: host-wide, so two requests never act on one id.
+    nonisolated let pendingClaims = PendingAgentClaims()
     let store: StateStore
     private let accounts: AccountStore
     private let configs: ProjectConfigs

@@ -137,6 +137,9 @@
 ///     `.unknown`) (#893)
 /// 119: `agent.compact` (`AgentCompactParams`) -> `agentCompact` (`AgentCompactResult`): queue a compaction behind the
 ///     running turn, then a continue prompt (#905)
+/// 120: pending core agent attachments (ADR 0021): `AttachmentBeginParams.projectID`, `SessionCreateParams.agentID|attachments`
+///     (optional), `attachment.movePending` (`AttachmentMovePendingParams`) and `attachment.discardPending`
+///     (`AttachmentDiscardPendingParams`) -> `.accepted` (#907)
 public enum ProtocolVersion {
-    public static let current = 119
+    public static let current = 120
 }

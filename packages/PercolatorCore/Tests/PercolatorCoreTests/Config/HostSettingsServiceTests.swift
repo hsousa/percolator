@@ -80,6 +80,30 @@ final class HostSettingsPublished: Sendable {
 
     // MARK: Each allowlisted key
 
+    @Test func autoCompactAndIdleCompactionWriteAndPublish() async throws {
+        #expect(await service.current().autoCompactAfter == 400_000)
+        #expect(await service.current().idleCompaction == true)
+        try await set(HostSettingKey.autoCompactAfter, .int(0))
+        try await set(HostSettingKey.idleCompaction, .bool(false))
+        #expect(published.last?.autoCompactAfter == 0 && published.last?.idleCompaction == false)
+        let config = ConfigLoader(paths: paths).load(repositoryRoot: nil).config
+        #expect(config.autoCompactAfter == 0 && config.idleCompaction == false)
+        try await set(HostSettingKey.autoCompactAfter, .int(250_000))
+        #expect(published.last?.autoCompactAfter == 250_000)
+        try await set(HostSettingKey.autoCompactAfter, .unset)
+        try await set(HostSettingKey.idleCompaction, .unset)
+        #expect(published.last?.autoCompactAfter == 400_000 && published.last?.idleCompaction == true)
+        #expect(configText()?.contains("autoCompactAfter") != true)
+    }
+
+    @Test func autoCompactAndIdleCompactionRefuseWhatTheRangeAndKindsForbid() async throws {
+        for value: HostSettingValue in [.int(99_999), .int(1_000_001), .int(-5), .bool(true), .string("0"), .strings(["1"])] {
+            await expectInvalid(HostSettingKey.autoCompactAfter, value)
+        }
+        for value: HostSettingValue in [.int(1), .string("true")] { await expectInvalid(HostSettingKey.idleCompaction, value) }
+        #expect(configText()?.contains("autoCompactAfter") != true)
+    }
+
     @Test func autoNameEnabledWritesAndPublishes() async throws {
         try await set(HostSettingKey.autoNameEnabled, .bool(false))
         #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.autoName.enabled == false)

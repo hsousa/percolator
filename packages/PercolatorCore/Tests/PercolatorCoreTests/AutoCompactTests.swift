@@ -7,12 +7,12 @@ import PercolatorProtocol
 /// ends with at least that many tokens in the context queues a compaction (a visible `/compact` turn, then the continue
 /// prompt), at most once per `SessionManager.autoCompactCooldown`.
 @Suite(.timeLimit(.minutes(1))) struct AutoCompactTests {
-    @Test func theThresholdDefaultsToTwoHundredThousandAndIsClamped() throws {
+    @Test func theThresholdDefaultsToFourHundredThousandAndIsClamped() throws {
         func resolved(_ json: String?) throws -> Int {
             let agent = json.map { #"{"agent": {"autoCompactAfter": \#($0)}}"# } ?? "{}"
             return try ResolvedConfig(JSONDecoder().decode(PercolatorConfig.self, from: Data(agent.utf8))).autoCompactAfter
         }
-        #expect(try resolved(nil) == 200_000)
+        #expect(try resolved(nil) == 400_000)
         #expect(try resolved("300000") == 300_000)
         #expect(try resolved("50000") == ResolvedConfig.autoCompactRange.lowerBound)
         #expect(try resolved("5000000") == ResolvedConfig.autoCompactRange.upperBound)

@@ -161,6 +161,8 @@ extension SessionManager {
             "\(name) isn't a git repository, so it has no worktree pool"
         case .defaultWorkspace:
             "\(name) isn't a git repository, so its new sessions always use the project folder"
+        case .autoCompactAfter, .idleCompaction:
+            "\(name) isn't a git repository, so it has no project config to hold its compaction settings"
         case .tint, .icon, .model, .effort, .permissionMode, .imageSize:
             nil
         }
@@ -202,6 +204,17 @@ extension SessionManager {
             return change
         case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe:
             return .set(try WorktreePoolLimits.validated(value, key: key))
+        case .autoCompactAfter:
+            guard let tokens = value.intValue else { throw wrongKind() }
+            guard AutoCompactRules.isValid(tokens) else {
+                throw ProtocolError(
+                    code: .invalidRequest,
+                    message: "\(key.rawValue) is 0 (off) or \(AutoCompactRules.range.lowerBound)...\(AutoCompactRules.range.upperBound), not \(tokens)")
+            }
+            return change
+        case .idleCompaction:
+            guard value.boolValue != nil else { throw wrongKind() }
+            return change
         case .defaultWorkspace:
             guard let raw = value.stringValue else { throw wrongKind() }
             guard DefaultWorkspace(rawValue: raw) != nil else {

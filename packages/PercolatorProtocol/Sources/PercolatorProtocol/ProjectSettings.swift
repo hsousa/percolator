@@ -19,6 +19,11 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     /// A `DefaultWorkspace` raw value: what New Session's "Project default" makes. Git projects only (outside git a
     /// session always uses the folder), never in `ProjectUserSettings`. Added in 116 (#874).
     case defaultWorkspace = "sessions.defaultWorkspace"
+    /// `.int`: context tokens at which a turn's end queues a compaction, 0 = off, else `AutoCompactRules.range`. Git projects
+    /// only, never in `ProjectUserSettings`. Added in 121 (#911).
+    case autoCompactAfter = "agent.autoCompactAfter"
+    /// `.bool`: compact an idle conversation before its prompt cache expires. Git projects only. Added in 121 (#911).
+    case idleCompaction = "agent.idleCompaction"
 
     /// The worktree pool's keys (#750).
     public var isWorktreePoolKey: Bool {
@@ -28,8 +33,17 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
         }
     }
 
-    /// Keys that exist only in git projects: the pool's and `defaultWorkspace`. Never in `ProjectUserSettings`.
-    public var isGitOnly: Bool { isWorktreePoolKey || self == .defaultWorkspace }
+    /// Keys that exist only in git projects: the pool's, `defaultWorkspace` and the compaction pair. Never in `ProjectUserSettings`.
+    public var isGitOnly: Bool { isWorktreePoolKey || self == .defaultWorkspace || self == .autoCompactAfter || self == .idleCompaction }
+}
+
+/// `agent.autoCompactAfter`'s bounds (#911), shared by the daemon's validation and the clients' pickers.
+public enum AutoCompactRules {
+    /// A non-zero threshold lies in this range (context tokens); 0 turns threshold compaction off.
+    public static let range = 100_000...1_000_000
+    /// The built-in threshold when no layer sets one.
+    public static let builtInDefault = 400_000
+    public static func isValid(_ tokens: Int) -> Bool { tokens == 0 || range.contains(tokens) }
 }
 
 /// `sessions.defaultWorkspace`'s values (#874): a new worktree (built-in) or the project folder. Also the daemon's
@@ -452,7 +466,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .effort: effort.map { .string($0) }
             case .permissionMode: permissionMode.map { .string($0) }
             case .imageSize: imageSize.map { .string($0) }
-            case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace: nil
+            case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction: nil
             }
         }
         set {
@@ -469,7 +483,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .effort: effort = string
             case .permissionMode: permissionMode = string
             case .imageSize: imageSize = string
-            case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace: break
+            case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction: break
             }
         }
     }

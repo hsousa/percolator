@@ -1,0 +1,1 @@
+Agents now compact at 400,000 tokens of context by default instead of 200,000. Settings has new Compact After and Compact When Idle controls, for the host (Settings > Agents) and per project (Context), where Compact After is Off or 200k to 1M and the project's value overrides the host's. (#911)

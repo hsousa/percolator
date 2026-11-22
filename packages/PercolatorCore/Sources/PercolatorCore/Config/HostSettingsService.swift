@@ -97,7 +97,8 @@ actor HostSettingsService {
             xcslotShims: config.xcslot.shims, userShimsInstalled: await probes.userShimsInstalled(),
             appleModelAvailable: await probes.appleModelAvailable(),
             binaryPaths: Self.binaryPaths(config), agentDefaults: config.hostAgentDefaults.filter { HostSettingKey.agentDefaultProviders.contains($0.key) },
-            cliDefaults: cliDefaults, legacyAgentDefaults: Self.legacyAgentDefaults(config)
+            cliDefaults: cliDefaults, legacyAgentDefaults: Self.legacyAgentDefaults(config),
+            autoCompactAfter: config.autoCompactAfter, idleCompaction: config.idleCompaction
         )
     }
 
@@ -240,6 +241,17 @@ actor HostSettingsService {
             return .config(["sessions", "autoName", "instructions"], nil)
         case (HostSettingKey.autoNameReferences, .strings(let patterns)):
             return .config(["sessions", "autoName", "references"], .array(try references(patterns, existing: existingReferences)))
+        case (HostSettingKey.autoCompactAfter, .int(let tokens)):
+            guard AutoCompactRules.isValid(tokens) else {
+                throw invalid("\(key) is 0 (off) or \(AutoCompactRules.range.lowerBound)...\(AutoCompactRules.range.upperBound)")
+            }
+            return .config(["agent", "autoCompactAfter"], .int(tokens))
+        case (HostSettingKey.autoCompactAfter, .unset):
+            return .config(["agent", "autoCompactAfter"], nil)
+        case (HostSettingKey.idleCompaction, .bool(let value)):
+            return .config(["agent", "idleCompaction"], .bool(value))
+        case (HostSettingKey.idleCompaction, .unset):
+            return .config(["agent", "idleCompaction"], nil)
         case (HostSettingKey.xcslotShims, .bool(let value)):
             return .config(["xcslot", "shims"], .bool(value))
         case (_, .string(let path)) where binaryPathProvider(of: key) != nil:
@@ -291,7 +303,8 @@ actor HostSettingsService {
 
     private static let knownKeys: Set<String> = Set([
         HostSettingKey.autoNameEnabled, HostSettingKey.autoNameModel, HostSettingKey.autoNameInstructions,
-        HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims,
+        HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.autoCompactAfter,
+        HostSettingKey.idleCompaction,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))
 
     /// The provider whose binary path `key` names (`HostSettingKey.binaryPathProviders`), else nil.

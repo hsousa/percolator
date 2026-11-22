@@ -41,6 +41,7 @@ struct AgentsPane: View {
                         }
                     }
                     ForEach(model.rows) { row in providerSection(row).id(row.id) }
+                    CompactionHostSection(host: host, editor: editor, readOnly: readOnly)
                 }
                 .formStyle(.grouped)
                 .onAppear { reveal(proxy) }

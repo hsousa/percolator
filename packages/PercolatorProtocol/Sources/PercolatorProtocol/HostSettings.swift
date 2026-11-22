@@ -53,11 +53,18 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// The global config's provider-neutral `agent.model|effort|permissionMode` (legacy; they outrank the host defaults),
     /// nil when none is set. Added in 107 (#668).
     public var legacyAgentDefaults: AgentSettings?
+    /// The global config's `agent.autoCompactAfter` as resolved (0 = off, else clamped to `AutoCompactRules.range`; the
+    /// built-in when unset). Nil from a daemon older than 120 or when malformed. Added in 121 (#911).
+    public var autoCompactAfter: Int?
+    /// The global config's `agent.idleCompaction` as resolved (default on). Nil from a daemon older than 120 or when
+    /// malformed. Added in 121 (#911).
+    public var idleCompaction: Bool?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
         binaryPaths: [ProviderID: String]? = nil, agentDefaults: [ProviderID: AgentSettings]? = nil,
-        cliDefaults: [ProviderID: AgentSettings]? = nil, legacyAgentDefaults: AgentSettings? = nil
+        cliDefaults: [ProviderID: AgentSettings]? = nil, legacyAgentDefaults: AgentSettings? = nil,
+        autoCompactAfter: Int? = nil, idleCompaction: Bool? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -67,10 +74,13 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.agentDefaults = agentDefaults
         self.cliDefaults = cliDefaults
         self.legacyAgentDefaults = legacyAgentDefaults
+        self.autoCompactAfter = autoCompactAfter
+        self.idleCompaction = idleCompaction
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
+        case autoCompactAfter, idleCompaction
     }
 
     public init(from decoder: any Decoder) throws {
@@ -83,6 +93,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         agentDefaults = (try? container.decodeIfPresent([ProviderID: AgentSettings].self, forKey: .agentDefaults)) ?? nil
         cliDefaults = (try? container.decodeIfPresent([ProviderID: AgentSettings].self, forKey: .cliDefaults)) ?? nil
         legacyAgentDefaults = (try? container.decodeIfPresent(AgentSettings.self, forKey: .legacyAgentDefaults)) ?? nil
+        autoCompactAfter = (try? container.decodeIfPresent(Int.self, forKey: .autoCompactAfter)) ?? nil
+        idleCompaction = (try? container.decodeIfPresent(Bool.self, forKey: .idleCompaction)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -95,6 +107,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(agentDefaults, forKey: .agentDefaults)
         try container.encodeIfPresent(cliDefaults, forKey: .cliDefaults)
         try container.encodeIfPresent(legacyAgentDefaults, forKey: .legacyAgentDefaults)
+        try container.encodeIfPresent(autoCompactAfter, forKey: .autoCompactAfter)
+        try container.encodeIfPresent(idleCompaction, forKey: .idleCompaction)
     }
 }
 
@@ -159,6 +173,10 @@ public enum HostSettingKey {
     public static let autoNameInstructions = "sessions.autoName.instructions"
     public static let autoNameReferences = "sessions.autoName.references"
     public static let xcslotShims = "xcslot.shims"
+    /// `agent.autoCompactAfter`: an int, 0 or within `AutoCompactRules.range`, or unset (the built-in). Added in 121 (#911).
+    public static let autoCompactAfter = "agent.autoCompactAfter"
+    /// `agent.idleCompaction`: a bool, or unset (on). Added in 121 (#911).
+    public static let idleCompaction = "agent.idleCompaction"
     /// `<provider>.binaryPath` (`claude.binaryPath`, `codex.binaryPath`): a string (absolute or `~`) or unset. Added in 85 (#457).
     public static func binaryPath(_ provider: ProviderID) -> String { "\(provider.rawValue).binaryPath" }
     /// The providers whose binary path `host.setSetting` edits (a new provider with a `binaryPath` config key joins here).

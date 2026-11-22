@@ -456,6 +456,7 @@ import Testing
         118: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         119: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         120: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        121: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -534,6 +535,7 @@ import Testing
         118: ["mac", "ios", "cli", "test", "tool"],
         119: ["mac", "ios", "cli", "test", "tool"],
         120: ["mac", "ios", "cli", "test", "tool"],
+        121: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -609,6 +611,7 @@ import Testing
         118: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         119: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         120: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        121: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -1062,6 +1065,7 @@ import Testing
         118: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         119: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         120: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        121: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1208,5 +1212,6 @@ extension WireSurfaceTests {
         118: [64, 96, 96],
         119: [64, 96, 96],
         120: [64, 96, 96],
+        121: [64, 96, 96],
     ]
 }

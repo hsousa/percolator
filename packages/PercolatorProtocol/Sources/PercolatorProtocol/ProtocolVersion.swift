@@ -140,6 +140,8 @@
 /// 120: pending core agent attachments (ADR 0021): `AttachmentBeginParams.projectID`, `SessionCreateParams.agentID|attachments`
 ///     (optional), `attachment.movePending` (`AttachmentMovePendingParams`) and `attachment.discardPending`
 ///     (`AttachmentDiscardPendingParams`) -> `.accepted` (#907)
+/// 121: `ProjectSettingKey` `agent.autoCompactAfter|idleCompaction` (int/bool, git only), `HostSettingKey` the same keys,
+///     `HostSettings.autoCompactAfter|idleCompaction` (optional) (#911)
 public enum ProtocolVersion {
-    public static let current = 120
+    public static let current = 121
 }

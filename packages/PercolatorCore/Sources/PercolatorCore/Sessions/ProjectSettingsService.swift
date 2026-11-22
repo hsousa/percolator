@@ -192,6 +192,8 @@ actor ProjectSettingsService {
         case .poolMaxFree: .int(ResolvedWorktreeReuse.defaultMaxFree)
         case .poolIdleDays: .int(ResolvedWorktreeReuse.defaultIdleDays)
         case .poolWipe: .strings([])
+        case .autoCompactAfter: .int(ResolvedConfig.defaultAutoCompactAfter)
+        case .idleCompaction: .bool(ResolvedConfig.defaultIdleCompaction)
         default: nil
         }
     }
@@ -205,6 +207,7 @@ actor ProjectSettingsService {
         case .tint: value?.stringValue.flatMap(TintHex.normalized).map { .string($0) }
         case .poolMaxFree: value?.intValue.map { .int(max($0, 0)) }
         case .poolIdleDays: value?.intValue.map { .int(max($0, 1)) }
+        case .autoCompactAfter: value?.intValue.map { .int(ResolvedConfig.clampedAutoCompactAfter($0)) }
         case .poolWipe: value?.stringsValue.map { .strings($0.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) }
         default: value
         }
@@ -226,6 +229,8 @@ extension PercolatorConfig {
         case .poolIdleDays: worktrees?.reuse?.idleDays.map { .int($0) }
         case .poolWipe: worktrees?.reuse?.wipe.map { .strings($0) }
         case .defaultWorkspace: sessions?.defaultWorkspace.map { .string($0.rawValue) }
+        case .autoCompactAfter: agent?.autoCompactAfter.map { .int($0) }
+        case .idleCompaction: agent?.idleCompaction.map { .bool($0) }
         }
     }
 }

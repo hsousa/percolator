@@ -35,7 +35,7 @@ Read `docs/internals/agents.md` before changing environment capture/retries, wok
 
 ## Requested compaction (#905)
 - `agent.compact` (`SessionManager.compactAgent`; tool `session_compact`, own agent only): `AgentProvider.compactionPrompt(focus:)` (`/compact <focus>`) then `SessionManager.compactContinuePrompt`, both through the prompt queue, so a running turn finishes first and a failed compaction pauses before the continue prompt. Visible turns (unlike idle compaction). No queueing: context < `minTokens` (`small`), a compaction or continue prompt already queued (`alreadyQueued`); provider without `idleCompactionPrompt` -> `invalidRequest`.
-- `agent.autoCompactAfter` (default 200k, 0 off, else 100k...1M): a successful non-housekeeping `turnSettled` at/over it calls `compactAgent` (`autoCompactIfLarge`); skipped for hand-off, missing/archived, limited, draining, non-empty queue, or within `autoCompactCooldown` (30 min) of the last one.
+- `agent.autoCompactAfter` (default 400k, 0 off, else 100k...1M): a successful non-housekeeping `turnSettled` at/over it calls `compactAgent` (`autoCompactIfLarge`); skipped for hand-off, missing/archived, limited, draining, non-empty queue, or within `autoCompactCooldown` (30 min) of the last one.
 
 ## Settings and usage
 - `AgentSettings.resolved` per field: agent pick > config `agent.*` > provider host default (#668, no dangerous mode) > CLI default; a field the provider refuses drops alone; all sites use it.

@@ -1,0 +1,1 @@
+INTERNAL: The simulator UI tests that check the narrow side pane and panning a zoomed device set a narrow side panel themselves, since new layouts open it at half the window. (#897)

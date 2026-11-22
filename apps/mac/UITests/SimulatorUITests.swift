@@ -6,6 +6,10 @@ import XCTest
 final class SimulatorUITests: PercolatorUITestCase {
     override func makeDaemon() throws -> TestDaemon { try TestDaemon(simulators: true) }
 
+    /// The side fraction of the narrow-pane tests (~229 pt of the VM's 1024 pt window): new layouts open the side panel at
+    /// half the window (#820), wide enough for the wide toolbar and for a zoomed phone to fit without panning.
+    private static let narrowSide = 0.3
+
     /// Add > Simulator opens a tab with no device in the side region (~229 pt on the VM's 1024 pt window); picking the
     /// booted device persists it in the daemon's tab record. In that narrow pane the compact toolbar stays inside the
     /// window: the top bar holds the device button, Screenshot and Controls, Home/Lock/Rotate are direct buttons in the bottom
@@ -16,6 +20,7 @@ final class SimulatorUITests: PercolatorUITestCase {
     /// erases). Closing the tab drops the record.
     func testASimulatorTabPicksADeviceAndChangesAppearance() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        try await daemon.setSideFraction(Self.narrowSide, of: seed.home.id)
         launchApp()
         selectHome(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
@@ -474,7 +479,8 @@ final class SimulatorUITests: PercolatorUITestCase {
     /// hint shows while zoomed. A scroll pans the zoomed device and sends no touch. ⌘0 (picture focused) fits again.
     func testZoomKeepsTapsOnTheDrawnPointPansWithAScrollAndFits() async throws {
         try daemon.enableFakeFramebuffer(FakeSimulator.booted)
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        try await daemon.setSideFraction(Self.narrowSide, of: seed.home.id)
         openSimulatorTab(picking: FakeSimulator.booted)
         let frame = element("simulator-frame")
         XCTAssertTrue(frame.waitForExistence(timeout: 15), "the device frame is drawn")

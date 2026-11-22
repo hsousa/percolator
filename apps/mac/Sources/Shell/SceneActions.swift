@@ -34,8 +34,9 @@ struct SceneActions {
     private var workspace: WorkspaceActions { WorkspaceActions(store: store, scene: scene) }
     private var current: Session? { scene.selectedSession(in: store) }
 
+    /// ⌘N: the window's New Session draft (its project, else the shown session's).
     func newSession() {
-        scene.newSessionProject = current?.projectID ?? store.projects.first?.id
+        scene.requestNewSession()
     }
 
     func newTerminal() {
@@ -186,6 +187,13 @@ struct SceneActions {
     var context: CommandContext { actions?.commandContext ?? CommandContext() }
 
     func newSession() { actions?.newSession() }
+
+    /// New Session opens in the palette it was picked from (#866), never a second one.
+    func palettePage(forCommand id: String) -> PalettePage? {
+        guard id == "new-session", let scene = actions?.scene else { return nil }
+        return PaletteLauncher.newSessionPage(NewSessionRequest(project: nil, prompt: ""), app: app, scene: scene, window: nil,
+                                              openSettings: openSettings)
+    }
     func newWindow() { openWindow(id: "main") }
 
     func addHost() {

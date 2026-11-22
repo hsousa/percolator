@@ -33,6 +33,27 @@ import Testing
         #expect(key(36, form: true) == .enter, "Return still submits")
     }
 
+    /// #866: New Session's composer takes every key but ⌘K (↵ creates, ↑/↓ and ⇥ edit, its popover's Esc first); an Esc
+    /// it leaves comes back through `cancelOperation`.
+    @Test func newSessionsComposerKeepsEveryKeyButCommandK() {
+        for (code, flags) in [(36, NSEvent.ModifierFlags()), (36, .command), (126, []), (125, []), (48, []), (53, []), (51, [])] {
+            #expect(PaletteKeys.key(
+                keyCode: UInt16(code), modifiers: flags, characters: nil, fieldEmpty: true, showsForm: false, showsComposer: true) == nil)
+        }
+        #expect(PaletteKeys.key(
+            keyCode: 40, modifiers: .command, characters: "k", fieldEmpty: true, showsForm: false, showsComposer: true) == .commandK)
+    }
+
+    /// A click on the card that no control took reaches the margin view through the responder chain: only one outside the
+    /// card closes the palette.
+    @Test func onlyAClickOutsideTheCardCloses() {
+        let card = NSRect(x: 54, y: 54, width: 600, height: 420)
+        #expect(!PaletteMarginView.closes(at: NSPoint(x: 300, y: 200), card: card))
+        #expect(!PaletteMarginView.closes(at: NSPoint(x: 54, y: 54), card: card))
+        #expect(PaletteMarginView.closes(at: NSPoint(x: 20, y: 200), card: card))
+        #expect(PaletteMarginView.closes(at: NSPoint(x: 300, y: 500), card: card))
+    }
+
     @Test func otherChordsGoToTheField() {
         #expect(key(0, .command, "a") == nil)
         #expect(key(126, .shift) == nil, "⇧↑ extends the field's selection")

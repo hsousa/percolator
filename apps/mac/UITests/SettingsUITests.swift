@@ -143,13 +143,12 @@ final class SettingsUITests: PercolatorUITestCase {
 
     // MARK: The header's own controls
 
-    func testTheHeadersNewSessionButtonStillOpensTheSheet() async throws {
+    func testTheHeadersNewSessionButtonStillOpensNewSession() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         // The `+` shows while the header is hovered or selected (#892: selecting the home no longer selects it).
         let plus = newSessionButton()
-        plus.click()
-        XCTAssertTrue(element("new-session-name").waitForExistence(timeout: 5), "the + didn't open the New Session sheet")
+        openNewSession { plus.click() }
     }
 
     func testTheHeadersContextMenuStillOpensTheTintPopover() async throws {
@@ -245,8 +244,8 @@ final class ProjectDefaultProviderUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [badged], timeout: 10), .completed, "the Claude row isn't badged: \(element("session-row-other").label)")
 
         // New Session opens on the project's default provider and account.
-        newSessionButton().click()
-        let account = element("new-session-account")
+        openNewSession { self.newSessionButton().click() }
+        let account = element("palette-new-session-account")
         XCTAssertTrue(account.waitForExistence(timeout: 10), "no picker in New Session")
         XCTAssertTrue(waitForValue(of: account, toContain: "Codex (CodexAcct)"), "New Session isn't on the project default: \(account.value ?? "")")
     }

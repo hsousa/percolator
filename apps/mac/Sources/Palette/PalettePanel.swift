@@ -20,6 +20,16 @@ import SwiftUI
         controller.onClosed = { [weak self] in self?.open[key] = nil }
         controller.show()
     }
+
+    /// Closes the palette over `window`, if one is up.
+    func close(over window: NSWindow) {
+        open[ObjectIdentifier(window)]?.model.close()
+    }
+
+    /// The palette up over `window` now.
+    func model(over window: NSWindow) -> PaletteModel? {
+        open[ObjectIdentifier(window)]?.model
+    }
 }
 
 /// One palette: a key glass panel, a child window of `parent` (moves and closes with it), casting `PaletteShadow`
@@ -102,6 +112,7 @@ import SwiftUI
         let margin = PaletteShadow.margin
         panel.setFrame(cardFrame.insetBy(dx: -margin, dy: -margin), display: true)
         card.frame = container.bounds.insetBy(dx: margin, dy: margin)
+        container.card = card.frame
         glass.frame = card.bounds
         shadow.frame = container.bounds
         shadow.layout(card: card.frame, cornerRadius: Self.cornerRadius)
@@ -157,12 +168,19 @@ import SwiftUI
 }
 
 /// The panel's transparent margin around the card (room for its shadow): a click there is a click outside the palette.
+/// A click on the card that no control took (the glass, a label, empty space) travels up the responder chain to here
+/// too: it never closes the palette.
 final class PaletteMarginView: NSView {
     var onClick: (() -> Void)?
+    /// The card's frame, in this view's coordinates.
+    var card: NSRect = .zero
 
     override func mouseDown(with event: NSEvent) {
-        onClick?()
+        if Self.closes(at: convert(event.locationInWindow, from: nil), card: card) { onClick?() }
     }
+
+    /// Only a click outside the card closes the palette.
+    nonisolated static func closes(at point: NSPoint, card: NSRect) -> Bool { !card.contains(point) }
 }
 
 /// The card's shadows outside it only: each cast by an empty layer along the card's rounded rect, the whole masked
@@ -268,7 +286,7 @@ final class PalettePanel: NSPanel {
         if let editor = firstResponder as? NSTextView, editor.hasMarkedText() { return false }
         guard let key = PaletteKeys.key(
             keyCode: event.keyCode, modifiers: event.modifierFlags, characters: event.charactersIgnoringModifiers,
-            fieldEmpty: model.fieldText.isEmpty, showsForm: model.form != nil
+            fieldEmpty: model.fieldText.isEmpty, showsForm: model.form != nil, showsComposer: model.newSession != nil && model.actionList == nil
         ) else { return false }
         return model.handle(key)
     }
@@ -276,10 +294,15 @@ final class PalettePanel: NSPanel {
 
 /// AppKit key events → `PaletteKey`.
 enum PaletteKeys {
+    /// `showsComposer` (New Session, #866): every key but ⌘K is the composer's (↵ creates, ↑/↓ and ⇥ edit, Esc closes its
+    /// slash popover first); an Esc it leaves reaches the panel's `cancelOperation`.
     static func key(
-        keyCode: UInt16, modifiers: NSEvent.ModifierFlags, characters: String?, fieldEmpty: Bool, showsForm: Bool
+        keyCode: UInt16, modifiers: NSEvent.ModifierFlags, characters: String?, fieldEmpty: Bool, showsForm: Bool,
+        showsComposer: Bool = false
     ) -> PaletteKey? {
         let flags = modifiers.intersection([.command, .option, .control, .shift])
+        let commandK = flags == [.command] && characters?.lowercased() == "k"
+        guard !showsComposer else { return commandK ? .commandK : nil }
         switch (keyCode, flags) {
         case (126, []): return .up
         case (125, []): return .down

@@ -19,6 +19,8 @@ public enum PersonOnly: Hashable, Sendable {
         case .remoteConfigure: .approvable(summary: "Change remote access")
         case .projectSetTrust: .approvable(summary: "Trust a project's committed commands")
         case .agentSetSettings: .approvable(summary: "Change an agent's permission mode")
+        case .sessionCreate(let params) where params.settings?.permissionMode != nil:
+            .approvable(summary: "Create a session with its own permission mode")
         case .projectUpdateSetting(let params) where params.key == .permissionMode:
             .approvable(summary: "Change a project's default permission mode")
         case .hostSetSetting(let params): .approvable(summary: hostSettingSummary(params.key, params.value))

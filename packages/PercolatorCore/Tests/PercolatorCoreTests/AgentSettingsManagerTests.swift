@@ -214,6 +214,58 @@ extension ManagerFixture {
         #expect(project.settings?.agentDefaults.isEmpty == true)
     }
 
+    // MARK: Settings at create (#866)
+
+    @Test(.timeLimit(.minutes(1)))
+    func settingsGivenAtCreateAreStoredAndTheFirstTurnLaunchesWithThem() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let pick = AgentSettings(model: "opus", effort: "high", permissionMode: "plan")
+        try f.fake.enqueue(FakeLine.textTurn(reply: "Hi"))
+        var events = f.hub.subscribe().makeAsyncIterator()
+        let created = try await f.manager.createSession(
+            SessionCreateParams(projectID: project.id, name: "n", workspace: .root, prompt: "hello", settings: pick))
+        #expect(created.promptError == nil)
+        #expect(created.session.agents[0].settings == pick)
+        _ = await events.statuses(of: created.session.id, from: .idle, until: .idle)
+        let argv = try #require(f.fake.launches().first)
+        #expect(argv.contains("--model=opus"))
+        #expect(argv.contains("--effort") && argv[argv.firstIndex(of: "--effort")! + 1] == "high")
+        #expect(argv.contains("--permission-mode") && argv[argv.firstIndex(of: "--permission-mode")! + 1] == "plan")
+        await f.agents.stop([created.session.agents[0].id])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func emptyOrNoSettingsAtCreateStoreNone() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let none = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "a", workspace: .root))
+        let empty = try await f.manager.createSession(
+            SessionCreateParams(projectID: project.id, name: "b", workspace: .root, settings: AgentSettings()))
+        #expect(none.session.agents[0].settings == nil)
+        #expect(empty.session.agents[0].settings == nil)
+    }
+
+    /// Refused before any checkout: no session, worktree or branch is left behind.
+    @Test(.timeLimit(.minutes(1)))
+    func invalidSettingsAtCreateAreRefusedAndLeaveNothingBehind() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let before = await f.nonHomeSessions()
+        for settings in [AgentSettings(effort: "huge"), AgentSettings(permissionMode: "yolo"), AgentSettings(model: "")] {
+            await expectAccountError(.invalidRequest) {
+                _ = try await f.manager.createSession(SessionCreateParams(
+                    projectID: project.id, name: "Refused", workspace: .newWorktree(branch: "refused", baseRef: nil), settings: settings))
+            }
+        }
+        #expect(await f.nonHomeSessions().count == before.count)
+        #expect(try await WorktreeService().branchExists(repository: f.repo, branch: "refused") == false)
+        #expect(try await WorktreeService().list(repository: f.repo).allSatisfy { !$0.path.hasSuffix("/refused") })
+    }
+
     // MARK: Live, launch and terminal paths
 
     @Test(.timeLimit(.minutes(1)))

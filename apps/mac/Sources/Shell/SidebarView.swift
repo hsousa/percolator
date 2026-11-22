@@ -367,14 +367,6 @@ struct SidebarView: View {
                 scene.show(project: project, layout: host.store.sidebar, projects: host.store.projects)
             }
         }
-        .sheet(item: newSessionProjectBinding(in: store)) { project in
-            NewSessionSheet(
-                project: project, host: host, providers: store.providers, accounts: store.accounts,
-                globalDefaults: store.defaultAccountIDs, initialPrompt: scene.newSessionPrompt
-            ) { created, prompt in
-                scene.didCreate(created, prompt: prompt, from: project.id)
-            }
-        }
         .sheet(item: $renaming) { session in
             RenameSessionSheet(session: session, host: host)
         }
@@ -598,7 +590,7 @@ struct SidebarView: View {
     private func header(_ section: SidebarModel.ProjectSection) -> some View {
         SidebarProjectHeader(
             section: section, store: host.store, icons: host.projectIcons, scene: scene,
-            onNewSession: { scene.newSessionProject = section.id },
+            onNewSession: { scene.requestNewSession(in: section.id) },
             showsPopover: tintBinding(section.id),
             menu: { headerMenu(section) },
             popover: { headerPopover(section) }
@@ -630,7 +622,7 @@ struct SidebarView: View {
     private func headerMenu(_ section: SidebarModel.ProjectSection) -> some View {
         let store = host.store
         let project = store.projects.first { $0.id == section.id }
-        Button("New Session…") { scene.newSessionProject = section.id }
+        Button("New Session…") { scene.requestNewSession(in: section.id) }
             .accessibilityIdentifier("project-menu-new-session")
         if let project {
             Button("Rename Project…") { renamingProject = project }
@@ -722,7 +714,7 @@ struct SidebarView: View {
                     .disabled(!RenameSessionModel.canRename(session))
                     .accessibilityIdentifier("session-menu-rename")
             }
-            Button("New Session…") { scene.newSessionProject = session.projectID }
+            Button("New Session…") { scene.requestNewSession(in: session.projectID) }
             if let agent = session.agents.first {
                 Button("Open Agent in Terminal") {
                     let actions = WorkspaceActions(store: store, scene: scene)
@@ -784,16 +776,5 @@ struct SidebarView: View {
 
     private func tintBinding(_ id: ProjectID) -> Binding<Bool> {
         Binding(get: { scene.tintProject == id }, set: { if !$0 { scene.tintProject = nil } })
-    }
-
-    private func newSessionProjectBinding(in store: DaemonStore) -> Binding<Project?> {
-        Binding(
-            get: { project(scene.newSessionProject, in: store) },
-            set: { if let project = $0 { scene.newSessionProject = project.id } else { scene.newSessionClosed() } }
-        )
-    }
-
-    private func project(_ id: ProjectID?, in store: DaemonStore) -> Project? {
-        id.flatMap { id in store.projects.first { $0.id == id } }
     }
 }

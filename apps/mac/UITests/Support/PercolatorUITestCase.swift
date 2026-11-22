@@ -123,6 +123,30 @@ class PercolatorUITestCase: XCTestCase {
         return plus
     }
 
+    /// New Session's palette page (#866; `palette-new-session`).
+    func newSessionPage() -> XCUIElement { element("palette-new-session") }
+
+    /// New Session's composer field: the one inside the palette (the window's agent composer has the same id).
+    func newSessionField() -> XCUIElement {
+        newSessionPage().descendants(matching: .any).matching(identifier: "composer-field").firstMatch
+    }
+
+    /// Opens New Session with `open` (⌘N when nil) and waits for its composer.
+    func openNewSession(_ open: (() -> Void)? = nil, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
+        if let open { open() } else { app.typeKey("n", modifierFlags: .command) }
+        XCTAssertTrue(newSessionField().waitForExistence(timeout: timeout), "New Session didn't open in the palette", file: file, line: line)
+    }
+
+    /// Types `prompt` into New Session's composer and creates with ↵: the palette closes once the session is made.
+    func createSession(prompt: String, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
+        let field = newSessionField()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "New Session isn't open", file: file, line: line)
+        field.click()
+        field.typeText(prompt)
+        app.typeKey(.return, modifierFlags: [])
+        waitUntilGone("palette-new-session", timeout: timeout)
+    }
+
     /// The host rows the footer's popover lists (`host-row-<name>` → whether it is the window's host, value
     /// `selected`), opening it and closing it again (Escape).
     func hostPopoverRows(timeout: TimeInterval = 10) -> [String: Bool] {

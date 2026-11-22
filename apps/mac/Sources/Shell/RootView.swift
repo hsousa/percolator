@@ -382,6 +382,7 @@ private struct SceneSideEffects: View {
     let host: HostScope
     @Binding var storedState: String
     @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.openSettings) private var openSettings
     /// The window is on screen (#728): its session's git summary refreshes first.
     @State private var onScreen = false
 
@@ -436,6 +437,11 @@ private struct SceneSideEffects: View {
                 consumeProviderLoss()
             }
             .onChange(of: app.providerLosses, initial: true) { consumeProviderLoss() }
+            // Every way into New Session (#866) opens this window's palette on its draft.
+            .onChange(of: scene.newSessionRequest) { _, request in
+                guard request != nil, let request = scene.takeNewSessionRequest() else { return }
+                PaletteLauncher.openNewSession(request, app: app, scene: scene, window: nil) { openSettings() }
+            }
             .onChange(of: app.detachedAddHostOpen) { consumePendingInvitation() }
             .onChange(of: viewed, initial: true) { _, shown in app.setViewing(scene.id, shown) }
             .onChange(of: shownOnScreen, initial: true) { _, shown in app.setOnScreen(scene.id, shown) }

@@ -123,17 +123,12 @@ final class AccountsUITests: PercolatorUITestCase {
         _ = try await createAccount("Work")
         launchApp()
 
-        newSessionButton().click()
-        let name = element("new-session-name")
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        name.click()
-        name.typeText("billing")
-
-        let picker = element("new-session-account")
+        openNewSession { self.newSessionButton().click() }
+        let picker = element("palette-new-session-account")
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         picker.click()
         app.menuItems["Work"].click()
-        element("new-session-create").click()
+        createSession(prompt: "billing")
 
         XCTAssertTrue(element("session-row-billing").waitForExistence(timeout: 20))
         // The pick differs from the project's default, so the row names it.

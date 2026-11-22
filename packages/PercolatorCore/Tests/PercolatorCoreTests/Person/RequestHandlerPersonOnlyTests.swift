@@ -115,6 +115,34 @@ import PercolatorProtocol
         await rig.teardown()
     }
 
+    /// #866: a session created with its own mode is judged like a pick on its new agent: against what that agent would
+    /// resolve to without it (the project's layers and the requested provider included).
+    @Test func aCreatesLooserModeIsThePersonsATighterOneIsOpen() async throws {
+        let rig = try await Rig.make()
+        let project = try await rig.f.manager.addProject(path: rig.f.repo.path)
+        func create(_ settings: AgentSettings?, provider: ProviderID? = nil) -> Request {
+            .sessionCreate(SessionCreateParams(projectID: project.id, name: "", workspace: .root, prompt: "p", provider: provider, settings: settings))
+        }
+        let bypass = await rig.handler.personOnly(create(AgentSettings(permissionMode: "bypassPermissions")))
+        #expect(bypass == .approvable(summary: "Create a session in “\(project.name)” with the permission mode bypassPermissions"))
+        #expect(await rig.handler.personOnly(create(AgentSettings(permissionMode: "plan"))) == nil)
+        #expect(await rig.handler.personOnly(create(AgentSettings(model: "opus"))) == nil)
+        #expect(await rig.handler.personOnly(create(nil)) == nil)
+        // The project's default is already that loose: nothing loosens.
+        _ = try await rig.f.manager.updateProjectSetting(UpdateProjectSettingParams(
+            projectID: project.id, key: .permissionMode, user: .set(.string("bypassPermissions"))
+        ))
+        #expect(await rig.handler.personOnly(create(AgentSettings(permissionMode: "bypassPermissions"))) == nil)
+        // An unknown project is the handler's to refuse.
+        let ghost = SessionCreateParams(
+            projectID: ProjectID(host: ManagerFixture.host, local: "nope"), name: "n", workspace: nil, settings: AgentSettings(permissionMode: "auto"))
+        #expect(await rig.handler.personOnly(.sessionCreate(ghost)) == nil)
+        // Stateless, it fails closed for any mode.
+        #expect(Self.isApprovable(PersonOnly.candidate(create(AgentSettings(permissionMode: "plan")))))
+        #expect(PersonOnly.candidate(create(AgentSettings(model: "opus"))) == nil)
+        await rig.teardown()
+    }
+
     @Test func anUnknownAgentIsLeftToTheHandler() async throws {
         let rig = try await Rig.make()
         #expect(await rig.handler.personOnly(rig.settings(AgentID(host: ManagerFixture.host, local: "nope"), "bypassPermissions")) == nil)

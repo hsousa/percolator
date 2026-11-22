@@ -33,6 +33,11 @@ final class AppModel {
 
     /// Opens Settings > Agents on `host`, scrolled to `provider` (the banner's Open Settings, the pickers' Set up…, #457).
     func openAgentsSettings(host: HostRef, provider: ProviderID, open: OpenSettingsAction) {
+        openAgentsSettings(host: host, provider: provider) { open() }
+    }
+
+    /// `openAgentsSettings`, opening the Settings window with `open` (the palette's: it holds no `OpenSettingsAction`).
+    func openAgentsSettings(host: HostRef, provider: ProviderID, open: @MainActor () -> Void) {
         settingsHost = host
         settingsAgentProvider = provider
         settingsTab = .agents

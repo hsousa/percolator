@@ -24,7 +24,12 @@ import PercolatorClient
             PaletteItem(
                 id: "command:\(command.id)", title: command.title(self.context), symbol: command.symbol, section: Self.section.id,
                 keywords: command.keywords, shortcut: registry.activeShortcut(for: command, in: self.context)?.displayText,
-                actions: [PaletteAction(id: "run", title: String(localized: "Run", bundle: #bundle)) { command.run(target) }])
+                // A command with a page of its own (New Session) opens it here; any other runs (the palette closes).
+                actions: [PaletteAction(id: "run", title: String(localized: "Run", bundle: #bundle), effect: .pushPage {
+                    if let page = target.palettePage(forCommand: command.id) { return page }
+                    command.run(target)
+                    return nil
+                })])
         }
     }
 

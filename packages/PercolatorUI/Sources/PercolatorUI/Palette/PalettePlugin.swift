@@ -108,10 +108,14 @@ public struct PaletteItem: Identifiable, Sendable {
     }
 }
 
-/// What an action does: run (then the palette closes), push a view, narrow to a scope, or scope the hosts asked (the
-/// query clears, the palette stays).
+/// What an action does: run (then the palette closes), push a view, narrow to a scope, scope the hosts asked (the query
+/// clears, the palette stays), or apply a pick on a pushed step and go back to the page that pushed it.
 public enum PaletteEffect: Sendable {
     case run(@MainActor @Sendable () -> Void)
+    case apply(@MainActor @Sendable () -> Void)
+    /// Push the page `make` builds when chosen (built then, not with every row: New Session's draft, #866); nil = nothing
+    /// to show, the palette closes as after a run.
+    case pushPage(@MainActor @Sendable () -> PalettePage?)
     case push(PalettePage)
     case enterScope(String)
     case setHostScope(PaletteHostScope)
@@ -153,6 +157,8 @@ public enum PaletteContent: Sendable {
     /// Rows the field filters, like the root's.
     case list([PaletteItem])
     case form(PaletteForm)
+    /// New Session (#866): the composer, its header steps and status bar, drawn by each platform from the draft.
+    case newSession(NewSessionDraft)
 }
 
 /// A form page: its fields, and `submit` (the values by field id) returning an error to show, or nil to close.

@@ -2,7 +2,7 @@ import PercolatorProtocol
 import XCTest
 
 /// The project Settings' New Sessions section (#874): the Workspace picker writes `sessions.defaultWorkspace` and New
-/// Session's Project default follows it.
+/// Session's project default follows it (#866: its workspace ▾).
 final class DefaultWorkspaceSettingsUITests: PercolatorUITestCase {
     private func waitForValue(of element: XCUIElement, toContain text: String, timeout: TimeInterval = 10) -> Bool {
         let predicate = NSPredicate(format: "value CONTAINS %@ OR title CONTAINS %@", text, text)
@@ -25,16 +25,12 @@ final class DefaultWorkspaceSettingsUITests: PercolatorUITestCase {
             }
         }
 
-        newSessionButton().click()
-        let prompt = element("new-session-prompt")
-        XCTAssertTrue(prompt.waitForExistence(timeout: 10))
-        prompt.click()
-        prompt.typeText("Fix login")
-        let hint = element("new-session-workspace-hint")
-        XCTAssertTrue(hint.waitForExistence(timeout: 10), "no Project default caption")
-        let text = "Uses the project folder · Set in Project Settings"
-        let says = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@ OR value == %@", text, text), object: hint)
-        XCTAssertEqual(XCTWaiter().wait(for: [says], timeout: 10), .completed, "caption: \(hint.label) \(hint.value ?? "")")
+        openNewSession { self.newSessionButton().click() }
+        // New Session's workspace ▾ names what the project's default makes.
+        let workspace = element("palette-new-session-workspace")
+        XCTAssertTrue(workspace.waitForExistence(timeout: 10), "no workspace step")
+        let says = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Project folder (default)'"), object: workspace)
+        XCTAssertEqual(XCTWaiter().wait(for: [says], timeout: 10), .completed, "workspace: \(workspace.label)")
     }
 
     func testANonGitProjectHasNoWorkspacePicker() async throws {

@@ -275,10 +275,14 @@ import PercolatorProtocol
             return .accepted
         }
         _ = try await store.createSession(projectID: project.id, name: "new", workspace: .root, provider: Self.codex)
+        _ = try await store.createSession(
+            projectID: project.id, name: "new", workspace: .root, settings: AgentSettings(model: "opus", permissionMode: "plan"))
         let sent = link.intents.compactMap { request -> SessionCreateParams? in
             if case .sessionCreate(let params) = request { params } else { nil }
         }
-        #expect(sent.map(\.provider) == [Self.codex])
+        #expect(sent.map(\.provider) == [Self.codex, nil])
+        // #866: the core agent's own settings ride the create.
+        #expect(sent.map(\.settings) == [nil, AgentSettings(model: "opus", permissionMode: "plan")])
         await store.stop()
     }
 

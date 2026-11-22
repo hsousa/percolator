@@ -89,6 +89,20 @@ enum ComposerState {
     }
 }
 
+/// What the composer sends to and reads from (#866): an agent's `AgentSession`, or New Session's stand-in, which creates the
+/// session instead (no turn to interrupt, no failure, no live commands).
+@MainActor protocol ComposerAgent: AnyObject {
+    /// The agent the attachment strip reads previews for (none without attachments).
+    var agentID: AgentID { get }
+    var slashCommands: [String] { get }
+    var failure: String? { get }
+    /// True when it was sent (the composer then empties a text that still holds it).
+    func send(_ text: String, attachments: [PromptAttachment]) async -> Bool
+    func interrupt() async
+}
+
+extension AgentSession: ComposerAgent {}
+
 /// Text the host puts into the composer (a queued message's Edit), applied once by `ComposerModel.restore`.
 struct ComposerInsertion: Equatable {
     var text: String
@@ -105,7 +119,7 @@ struct ComposerInsertion: Equatable {
 /// with the caller's `projectCommands`, else its `hostCommands` — is a prompt; any other `/word` is sent after an inline notice. A capability whose hook
 /// is nil sends its command as a prompt.
 struct Composer: View {
-    let session: AgentSession
+    let session: any ComposerAgent
     /// From the daemon (`AgentActivity`): Interrupt shows while a turn runs (Send beside it only with text).
     let isTurnActive: Bool
     /// The field is first responder, both ways (`ComposerTextView.focus`: a plain Bool, not `FocusState`).
@@ -167,7 +181,7 @@ struct Composer: View {
     @Environment(\.providerInfo) private var providerInfo
 
     init(
-        session: AgentSession, isTurnActive: Bool, focus: Binding<Bool>, disabled: ComposerDisabledReason? = nil,
+        session: any ComposerAgent, isTurnActive: Bool, focus: Binding<Bool>, disabled: ComposerDisabledReason? = nil,
         initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in },
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,

@@ -27,12 +27,23 @@ public enum PaletteKey: Sendable {
     case up, down, enter, commandEnter, tab, optionTab, backspaceOnEmpty, escape, commandK
 }
 
-/// The ⌘K list of the selected row's actions, filtered by the field.
+/// The ⌘K list of the selected row's actions (New Session: its options, #866), filtered by the field.
 public struct PaletteActionList: Sendable {
-    public let itemID: String
+    /// What the actions act on: the row, or the page's own item.
+    let item: PaletteItem
+    public var itemID: String { item.id }
+    /// The list's title (the row's, or the page's).
+    public var title: String { item.title }
     public internal(set) var query: String
     public internal(set) var actions: [PaletteAction]
     public internal(set) var selected: Int
+
+    init(item: PaletteItem) {
+        self.item = item
+        query = ""
+        actions = item.actions
+        selected = 0
+    }
 }
 
 /// The footer's hints: the selected row's ↵ and ⌘↵ actions.
@@ -84,10 +95,12 @@ public struct PaletteFooter: Sendable {
     /// The root row whose action pushed the shown pages: the pick `onUsed` reports once a page row runs or a form
     /// submits (page rows aren't root rows; a push backed out of is no pick).
     @ObservationIgnored private var pushedFrom: String?
+    /// Opened on a page (⌘N's New Session, #866): that page is the bottom, backing out of it closes the palette.
+    @ObservationIgnored private let opensOnPage: Bool
 
     public init(
         plugins: [any PalettePlugin], context: PaletteContext, usage: [String: Double] = [:], recents: [String] = [],
-        clock: any Clock<Duration> = ContinuousClock(), debounce: Duration = .milliseconds(150)
+        clock: any Clock<Duration> = ContinuousClock(), debounce: Duration = .milliseconds(150), page opening: PalettePage? = nil
     ) {
         self.plugins = plugins
         self.context = context
@@ -95,6 +108,12 @@ public struct PaletteFooter: Sendable {
         self.recents = recents
         self.clock = clock
         self.debounce = debounce
+        opensOnPage = opening != nil
+        if let opening {
+            pages = [opening]
+            savedQueries = [""]
+            loadForm()
+        }
         refresh(resettingSelection: true)
     }
 
@@ -112,7 +131,7 @@ public struct PaletteFooter: Sendable {
         set {
             guard var list = actionList else { query = newValue; return }
             list.query = newValue
-            list.actions = Self.filtered(actionsOf: list.itemID, in: rows, query: newValue)
+            list.actions = PaletteMatcher.ranked(list.item.actions, query: newValue, title: \.title).map(\.element)
             list.selected = 0
             actionList = list
         }
@@ -137,6 +156,12 @@ public struct PaletteFooter: Sendable {
         return form
     }
 
+    /// The shown New Session page's draft.
+    public var newSession: NewSessionDraft? {
+        guard case .newSession(let draft)? = page?.content else { return nil }
+        return draft
+    }
+
     // MARK: Keys
 
     /// Handles `key`; false = it did nothing (the renderer may let the field have it).
@@ -151,6 +176,7 @@ public struct PaletteFooter: Sendable {
             return true
         case .enter:
             if let form { return submit(form) }
+            if newSession != nil { return false }
             guard let row = selectedRow, let action = row.item.actions.first else { return false }
             perform(action, of: row.item)
             return true
@@ -171,8 +197,13 @@ public struct PaletteFooter: Sendable {
             if !back() { close() }
             return true
         case .commandK:
+            // New Session has no rows: ⌘K lists its options (project, workspace, provider, model…), each a step.
+            if let draft = newSession {
+                actionList = PaletteActionList(item: draft.optionsItem)
+                return true
+            }
             guard let row = selectedRow, !row.item.actions.isEmpty else { return false }
-            actionList = PaletteActionList(itemID: row.id, query: "", actions: row.item.actions, selected: 0)
+            actionList = PaletteActionList(item: row.item)
             return true
         }
     }
@@ -196,16 +227,15 @@ public struct PaletteFooter: Sendable {
 
     /// Runs the action list's action at `index` (↵ or a click); false when no list shows or it has no such action.
     @discardableResult public func performAction(at index: Int) -> Bool {
-        guard let list = actionList, list.actions.indices.contains(index),
-              let item = rows.first(where: { $0.id == list.itemID })?.item else { return false }
+        guard let list = actionList, list.actions.indices.contains(index) else { return false }
         actionList = nil
-        perform(list.actions[index], of: item)
+        perform(list.actions[index], of: list.item)
         return true
     }
 
-    /// Back one level: the action list, a pushed page, then the scope. False at the root.
+    /// Back one level: the action list, a pushed page, then the scope. False at the root (and on the page it opened on).
     private func back() -> Bool {
-        if !pages.isEmpty {
+        if !pages.isEmpty, !(opensOnPage && pages.count == 1) {
             pages.removeLast()
             if pages.isEmpty { pushedFrom = nil }
             formError = nil
@@ -237,6 +267,17 @@ public struct PaletteFooter: Sendable {
             if let picked = pages.isEmpty ? item.id : pushedFrom { onUsed?(picked) }
             run()
             close()
+        case .apply(let apply):
+            apply()
+            _ = back()
+        case .pushPage(let make):
+            guard let page = make() else {
+                if let picked = pages.isEmpty ? item.id : pushedFrom { onUsed?(picked) }
+                close()
+                return
+            }
+            if pages.isEmpty { pushedFrom = item.id }
+            push(page)
         case .push(let page):
             if pages.isEmpty { pushedFrom = item.id }
             push(page)
@@ -251,6 +292,9 @@ public struct PaletteFooter: Sendable {
             if query.isEmpty { refresh(resettingSelection: true) } else { query = "" }
         }
     }
+
+    /// Pushes `page` over the shown one (a page's own control, e.g. New Session's project ▾).
+    public func pushPage(_ page: PalettePage) { push(page) }
 
     private func push(_ page: PalettePage) {
         cancelSearch()
@@ -412,8 +456,4 @@ public struct PaletteFooter: Sendable {
         if selectedRow == nil { selectedID = rows.first?.id }
     }
 
-    private static func filtered(actionsOf itemID: String, in rows: [PaletteRow], query: String) -> [PaletteAction] {
-        let actions = rows.first { $0.id == itemID }?.item.actions ?? []
-        return PaletteMatcher.ranked(actions, query: query, title: \.title).map(\.element)
-    }
 }

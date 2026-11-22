@@ -41,13 +41,11 @@ final class ProviderUnavailableUITests: PercolatorUITestCase {
         XCTAssertFalse(element("provider-unavailable-switch").exists, "a started conversation offers Switch")
         let newSession = element("provider-unavailable-new-session")
         XCTAssertTrue(newSession.waitForExistence(timeout: 10), "no New Session… on the banner")
-        newSession.click()
-        let prompt = element("new-session-prompt")
-        XCTAssertTrue(prompt.waitForExistence(timeout: 5), "New Session didn't open")
+        openNewSession { newSession.click() }
         // Nothing was ever sent on the Codex agent: the prompt opens empty.
-        XCTAssertEqual(prompt.value as? String ?? "", "")
-        element("new-session-cancel").click()
-        waitUntilGone("new-session-prompt")
+        XCTAssertEqual(newSessionField().value as? String ?? "", "")
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("palette-new-session")
     }
 
     /// Nothing runs in the session (#836): archived at once, no confirmation.

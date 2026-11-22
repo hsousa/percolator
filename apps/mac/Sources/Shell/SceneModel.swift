@@ -121,21 +121,41 @@ final class SceneModel {
     var returnConfirmation: AgentID?
     /// A tab close that asks first (`TabCloseConfirmation`): an agent tab, or a hand-off's terminal.
     var closeConfirmation: TabCloseConfirmation?
-    var newSessionProject: ProjectID?
-    /// New Session's opening prompt: the unavailable-provider banner's last prompt (#235), "" for every other way in.
-    /// Dropped whenever the sheet closes (`newSessionClosed()`), so the next one opens empty.
-    var newSessionPrompt = ""
+    /// A way into New Session was taken (#866): the window opens its palette on the draft (`RootView`), then clears it.
+    private(set) var newSessionRequest: NewSessionRequest?
+    /// New Session's drafts, one per host this window showed (#866): kept while the window lives, so ⌘N reopens one;
+    /// emptied by a create, dropped with their project.
+    @ObservationIgnored private(set) var newSessionDrafts: [HostRef: NewSessionDraft] = [:]
 
-    /// Opens New Session on `project` with `prompt` in its prompt field.
-    func requestNewSession(in project: ProjectID, prompt: String) {
-        newSessionPrompt = prompt
-        newSessionProject = project
+    /// Opens New Session: on `project` when one is named (else the draft's, else the shown session's, else the first),
+    /// with `prompt` in its composer (the unavailable-provider banner's last prompt, #235; "" keeps what it holds).
+    func requestNewSession(in project: ProjectID? = nil, prompt: String = "") {
+        newSessionRequest = NewSessionRequest(project: project, prompt: prompt)
     }
 
-    /// New Session closed (created, cancelled, its project gone, a host switch).
-    func newSessionClosed() {
-        newSessionProject = nil
-        newSessionPrompt = ""
+    /// The request was taken (the palette opened, or nothing could).
+    func takeNewSessionRequest() -> NewSessionRequest? {
+        defer { newSessionRequest = nil }
+        return newSessionRequest
+    }
+
+    /// This window's draft on `host` for the request, made on `source` when there is none (or its store was replaced):
+    /// on the request's project, else the draft's, else `fallback`. Nil without any project.
+    func newSessionDraft(
+        on host: HostRef, source: any NewSessionSource, for request: NewSessionRequest, fallback: ProjectID?
+    ) -> NewSessionDraft? {
+        let projects = Set(source.projects.map(\.id))
+        if let kept = newSessionDrafts[host], kept.reads(source), projects.contains(kept.projectID) {
+            if let project = request.project { kept.setProject(project) }
+            kept.seed(request.prompt)
+            return kept
+        }
+        guard let project = [request.project, fallback, source.projects.first?.id].compactMap(\.self).first(where: projects.contains)
+        else { return nil }
+        let draft = NewSessionDraft(host: host, project: project, source: source)
+        draft.seed(request.prompt)
+        newSessionDrafts[host] = draft
+        return draft
     }
 
     /// Fork from Here was chosen on a reply (#147): the fork sheet.
@@ -445,7 +465,7 @@ final class SceneModel {
     /// a person approval (#492: invitations, alerts and the pairing prompt wait for it).
     var hasOtherPresentation: Bool {
         !presentations.isEmpty || errorMessage != nil || handoffConfirmation != nil || returnConfirmation != nil
-            || closeConfirmation != nil || newSessionProject != nil || confirmingArchive != nil || dirtyArchive != nil
+            || closeConfirmation != nil || confirmingArchive != nil || dirtyArchive != nil
             || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
             || forkingSession != nil || providerLoss != nil || personApprovalID != nil || diskReclaim != nil
     }
@@ -550,7 +570,7 @@ final class SceneModel {
         trustReview = nil
         diskReclaim = nil
         personApprovalID = nil
-        newSessionClosed()
+        newSessionRequest = nil
         forkingSession = nil
         tintProject = nil
         handoffConfirmation = nil
@@ -587,6 +607,8 @@ final class SceneModel {
     /// A selected host that is no longer known (removed) falls back to This Mac with nothing selected.
     func reconcile(withHosts hosts: Set<HostRef>) {
         let before = selectedHost
+        // A removed host's New Session draft goes with it (it holds that host's store).
+        newSessionDrafts = newSessionDrafts.filter { hosts.contains($0.key) }
         state = state.reconciled(withHosts: hosts)
         if selectedHost != before { clearHostState() }
     }
@@ -670,10 +692,10 @@ final class SceneModel {
         startErrors[agent] = ErrorMessage.text(for: error)
     }
 
-    /// New Session's sheet for `project` made `created`: opened like a created session only while that sheet is still the
-    /// one up. A host switch drops `newSessionProject`, so a late answer never selects another host's session in this window.
-    func didCreate(_ created: CreatedSession, prompt: String?, from project: ProjectID) {
-        guard newSessionProject == project else { return }
+    /// New Session on `host` made `created`: opened like a created session only while the window still shows that host, so
+    /// a late answer never selects another host's session in this window (#267).
+    func didCreate(_ created: CreatedSession, prompt: String?, on host: HostRef) {
+        guard selectedHost == host else { return }
         didCreate(created, prompt: prompt)
     }
 
@@ -744,7 +766,8 @@ final class SceneModel {
         let projectIDs = Set(projects.map(\.id))
         let sessionIDs = Set(sessions.map(\.id))
         let agentIDs = Set(sessions.flatMap(\.agents).map(\.id))
-        if let id = newSessionProject, !projectIDs.contains(id) { newSessionClosed() }
+        if let request = newSessionRequest, let id = request.project, !projectIDs.contains(id) { newSessionRequest = nil }
+        newSessionDrafts = newSessionDrafts.filter { $0.key != selectedHost || projectIDs.contains($0.value.projectID) }
         if let id = tintProject, !projectIDs.contains(id) { tintProject = nil }
         if let review = trustReview, !projectIDs.contains(review.id) { trustReview = nil }
         if let reclaim = diskReclaim, !projectIDs.contains(reclaim.projectID) { diskReclaim = nil }
@@ -861,4 +884,10 @@ final class SceneModel {
     func requestAddressFocus(_ tab: BrowserTabID) { browserAddressFocusRequests[tab, default: 0] += 1 }
 
     func requestMediaRestart(_ tab: BrowserTabID) { browserMediaRestartRequests[tab, default: 0] += 1 }
+}
+
+/// One way into New Session (#866): the project it names (nil: the draft's or the window's) and a prompt to seed.
+struct NewSessionRequest: Equatable {
+    var project: ProjectID?
+    var prompt: String
 }

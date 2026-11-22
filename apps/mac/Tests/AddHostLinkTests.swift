@@ -454,10 +454,10 @@ import Testing
         let url = try #require(URL(string: try Self.text()))
         app.openURL(url)
         #expect(!scene.takeInvitation(from: app, active: false), "only the active window takes it")
-        scene.newSessionProject = ProjectID(host: HostID(rawValue: "mac"), local: "p")
+        scene.handoffConfirmation = AgentID(host: HostID(rawValue: "mac"), local: "a")
         #expect(!scene.takeInvitation(from: app, active: true))
-        #expect(app.pendingInvitation == url.absoluteString, "kept until New Session goes")
-        scene.newSessionProject = nil
+        #expect(app.pendingInvitation == url.absoluteString, "kept until the confirmation goes")
+        scene.handoffConfirmation = nil
         scene.setPresenting("alert", true)
         #expect(!scene.takeInvitation(from: app, active: true))
         scene.setPresenting("alert", false)

@@ -1,6 +1,7 @@
 import AppKit
 import PercolatorClient
 import PercolatorUI
+import SwiftUI
 
 /// Opens a window's palette (#863) with its context: the window's host and session, the connected hosts, the built-in
 /// plugins (#865: sessions, the registry's commands #864, projects, settings, hosts, files; under `-UITesting` a stub
@@ -35,6 +36,58 @@ import PercolatorUI
             }
             return model
         }
+    }
+
+    /// Opens `window`'s palette on New Session (#866) for `request` (`newSessionPage`). A palette already up over the
+    /// window closes first; nothing opens without a page.
+    static func openNewSession(
+        _ request: NewSessionRequest, app: AppModel, scene: SceneModel, window: NSWindow?, openSettings: @escaping @MainActor () -> Void
+    ) {
+        guard let window = paletteParent(window),
+              let page = newSessionPage(request, app: app, scene: scene, window: window, openSettings: openSettings) else { return }
+        let host = app.shownScope(for: scene.selectedHost)
+        PalettePresenter.shared.close(over: window)
+        PalettePresenter.shared.toggle(over: window) {
+            PaletteModel(
+                plugins: [], context: PaletteContext(windowHost: host.ref, hosts: [PaletteHost(ref: host.ref, name: host.connection.name)]),
+                page: page)
+        }
+    }
+
+    /// New Session's page for `request` (#866), opened by ⌘N or pushed in a palette already up (its rows, its New Session
+    /// command): the window's draft on its shown host (made on the request's project, else the shown session's, else the
+    /// first). Nil without a connected host with a project. A create opens its session only while a palette over the
+    /// window still shows that draft (dismissed meanwhile: it is just listed, #267); a refusal no palette shows (an
+    /// approval took key and closed it) goes to the window's alert.
+    static func newSessionPage(
+        _ request: NewSessionRequest, app: AppModel, scene: SceneModel, window: NSWindow?, openSettings: @escaping @MainActor () -> Void
+    ) -> PalettePage? {
+        guard let window = paletteParent(window) else { return nil }
+        let host = app.shownScope(for: scene.selectedHost)
+        let fallback = scene.selectedSession(in: host.store)?.projectID ?? scene.selectedProjectID
+        guard case .connected = host.store.connection,
+              let draft = scene.newSessionDraft(on: host.ref, source: host.store, for: request, fallback: fallback) else { return nil }
+        let ref = host.ref
+        let showing = { [weak window, weak draft] () -> PaletteModel? in
+            guard let window, let draft, let model = PalettePresenter.shared.model(over: window), model.newSession === draft else { return nil }
+            return model
+        }
+        draft.onCreated = { [weak scene] created, prompt in
+            guard let model = showing() else { return }
+            scene?.didCreate(created, prompt: prompt, on: ref)
+            model.close()
+        }
+        draft.onRefused = { [weak scene] text in
+            if showing() == nil { scene?.errorMessage = text }
+        }
+        draft.onSetUp = { [weak app] provider in app?.openAgentsSettings(host: ref, provider: provider, open: openSettings) }
+        return draft.page
+    }
+
+    /// The window a palette goes over: `window`, else the key one; a palette row asking: its panel is key, the window is
+    /// its parent.
+    private static func paletteParent(_ window: NSWindow?) -> NSWindow? {
+        (window ?? NSApp.keyWindow).map { ($0 as? PalettePanel)?.parent ?? $0 }
     }
 
     private static func plugins(app: AppModel, scene: SceneModel, target: MacCommandTarget) -> [any PalettePlugin] {

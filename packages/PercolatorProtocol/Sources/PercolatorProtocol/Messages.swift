@@ -254,10 +254,13 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
     public var autoName: Bool?
     /// The provider the session's agents run with; nil means the project's default (else `claude`). Added in 39.
     public var provider: ProviderID?
+    /// The core agent's own settings (`agent.setSettings`'s), applied before its first prompt; nil fields keep the layered
+    /// defaults. Added in 117 (#866).
+    public var settings: AgentSettings?
 
     public init(
         projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil, prompt: String? = nil, autoName: Bool? = nil,
-        provider: ProviderID? = nil
+        provider: ProviderID? = nil, settings: AgentSettings? = nil
     ) {
         self.projectID = projectID
         self.name = name
@@ -266,11 +269,12 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
         self.prompt = prompt
         self.autoName = autoName
         self.provider = provider
+        self.settings = settings
     }
 
-    private enum CodingKeys: String, CodingKey { case projectID, name, workspace, accountID, prompt, autoName, provider }
+    private enum CodingKeys: String, CodingKey { case projectID, name, workspace, accountID, prompt, autoName, provider, settings }
 
-    /// Tolerant: an older client's request has no `accountID`, `prompt`, `autoName` or `provider`.
+    /// Tolerant: an older client's request has no `accountID`, `prompt`, `autoName`, `provider` or `settings`.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         projectID = try container.decode(ProjectID.self, forKey: .projectID)
@@ -280,6 +284,7 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
         prompt = try container.decodeIfPresent(String.self, forKey: .prompt)
         autoName = try container.decodeIfPresent(Bool.self, forKey: .autoName)
         provider = try container.decodeIfPresent(ProviderID.self, forKey: .provider)
+        settings = try container.decodeIfPresent(AgentSettings.self, forKey: .settings)
     }
 }
 

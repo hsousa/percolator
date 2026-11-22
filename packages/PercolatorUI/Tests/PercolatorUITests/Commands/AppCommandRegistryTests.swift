@@ -5,8 +5,11 @@ import Testing
 /// What a test's commands did, in order.
 @MainActor final class CommandLog: AppCommandTarget {
     var entries: [String] = []
+    /// The pages commands open in the palette, by command id (none: they run).
+    var pages: [String: PalettePage] = [:]
 
     func newSession() { entries.append("newSession") }
+    func palettePage(forCommand id: String) -> PalettePage? { pages[id] }
     func newWindow() { entries.append("newWindow") }
     func addHost() { entries.append("addHost") }
     func toggleCommandPalette() { entries.append("toggleCommandPalette") }

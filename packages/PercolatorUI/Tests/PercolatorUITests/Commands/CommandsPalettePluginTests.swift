@@ -51,6 +51,19 @@ import Testing
         #expect(closed)
     }
 
+    /// #866: New Session opens its page in this palette (navigates) instead of running and opening another palette.
+    @Test func aCommandWithAPageOpensItInThePalette() {
+        log.pages["new-session"] = PalettePage(id: "new-session", title: "New Session", content: .list([]))
+        let model = PaletteModel(plugins: [plugin(.window)], context: Self.palette)
+        var closed = false
+        model.onClose = { closed = true }
+        model.query = "new session"
+        #expect(model.selectedRow?.id == "command:new-session")
+        model.handle(.enter)
+        #expect(model.page?.id == "new-session")
+        #expect(log.entries.isEmpty && !closed)
+    }
+
     @Test func aRegisteredPluginCommandIsListed() throws {
         var registry = AppCommandRegistry.builtIn
         try registry.register(AppCommand(id: "plugin-x", title: "Do X", keywords: ["ex"], isEnabled: { $0.hasSession }, run: { _ in }))

@@ -178,33 +178,27 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         waitUntilGone("composer-unknown-command")
     }
 
-    func testAFreshSessionKnowsItsProjectsCommands() async throws {
-        // A turn in main reports claude's command list (compact, context, review), which the daemon keeps on the project
-        // (#197). A new session's agent has listed nothing yet, so its composer falls back to the project's list: `/nonsense`
-        // as its very first message already gets the notice (the test daemon runs no catalog probe, so no host list).
+    /// A turn in main reports claude's command list (compact, context, review), which the daemon keeps on the project
+    /// (#197). New Session's composer (#866) has no agent yet: it suggests the project's list. Esc closes its popover
+    /// first, then the palette.
+    func testNewSessionsComposerKnowsItsProjectsCommands() async throws {
         try installControlFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         openMain()
         submit("hello")
         XCTAssertTrue(reply().waitForExistence(timeout: 20))
 
-        newSessionButton().click()
-        let name = element("new-session-name")
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        name.click()
-        name.typeText("fresh")
-        element("new-session-create").click()
-        XCTAssertTrue(element("session-row-fresh").waitForExistence(timeout: 20))
-        waitForWindowTitle("fresh")
-        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
-        XCTAssertTrue(element("composer-field").waitForExistence(timeout: 10))
-
-        submit("/nonsense")
-        XCTAssertTrue(element("composer-unknown-command").waitForExistence(timeout: 10))
-        XCTAssertTrue(element("composer-open-terminal").exists)
-        XCTAssertTrue(transcript().staticTexts["/nonsense"].waitForExistence(timeout: 20), "the text is sent as a prompt")
-        typeInComposer("x")
-        waitUntilGone("composer-unknown-command")
+        openNewSession()
+        let field = newSessionField()
+        field.click()
+        field.typeText("/comp")
+        XCTAssertTrue(element("slash-popover").waitForExistence(timeout: 10), "no slash popover in New Session")
+        XCTAssertTrue(element("slash-command-compact").exists, "the project's /compact isn't suggested")
+        field.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("slash-popover")
+        XCTAssertTrue(newSessionPage().exists, "Esc closed the palette before the popover")
+        field.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("palette-new-session")
     }
 
     func testTheUnknownCommandNoticeOffersToOpenTheTerminal() async throws {

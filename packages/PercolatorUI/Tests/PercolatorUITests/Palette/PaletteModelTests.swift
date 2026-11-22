@@ -557,4 +557,86 @@ import Testing
         #expect(model.scope == nil)
         #expect(log.entries.isEmpty)
     }
+
+    // MARK: Opening on a page, apply (#866)
+
+    @Test func openedOnAPageEscapeClosesAndAPushedStepComesBack() {
+        let source = FakeNewSessionSource()
+        source.projects = [PaletteFixtures.project("p1", name: "App"), PaletteFixtures.project("p2", name: "Site")]
+        let draft = NewSessionDraft(host: .local, project: source.projects[0].id, source: source)
+        let model = PaletteModel(plugins: [plugin()], context: Self.context, clock: clock, page: draft.page)
+        let log = log
+        model.onClose = { log.entries.append("close") }
+        model.onUsed = { log.entries.append("used \($0)") }
+        #expect(model.newSession === draft)
+        #expect(model.breadcrumb == ["New Session"])
+        #expect(model.handle(.enter) == false, "the composer's own Return creates")
+        // The project step: picking a row applies it and comes back to New Session.
+        model.pushPage(draft.projectPage)
+        #expect(model.newSession == nil)
+        #expect(titles(model) == ["App", "Site"])
+        model.selectedID = model.rows[1].id
+        #expect(model.handle(.enter))
+        #expect(model.newSession === draft)
+        #expect(draft.projectID == source.projects[1].id)
+        // Esc from a pushed step goes back; on the page it opened on, it closes.
+        model.pushPage(draft.workspacePage)
+        #expect(model.handle(.escape))
+        #expect(model.newSession === draft)
+        #expect(log.entries.isEmpty, "an apply is no pick and closes nothing")
+        #expect(model.handle(.escape))
+        #expect(log.entries == ["close"])
+    }
+
+    /// ⌘K on New Session lists its options (#866): each opens a list step driven by the keys; a pick goes back to New
+    /// Session with the draft changed. Esc closes the list first.
+    @Test func commandKOnNewSessionListsItsOptionsByKeyboard() {
+        let source = FakeNewSessionSource()
+        source.projects = [PaletteFixtures.project("p1", name: "App")]
+        let draft = NewSessionDraft(host: .local, project: source.projects[0].id, source: source)
+        let model = PaletteModel(plugins: [plugin()], context: Self.context, clock: clock, page: draft.page)
+        let log = log
+        model.onClose = { log.entries.append("close") }
+        #expect(model.handle(.commandK))
+        #expect(model.actionList?.title == "New Session")
+        #expect(model.actionList?.actions.map(\.id) == ["project", "workspace", "model", "effort", "mode"])
+        #expect(model.handle(.escape))
+        #expect(model.actionList == nil && model.newSession === draft && log.entries.isEmpty)
+
+        _ = model.handle(.commandK)
+        model.fieldText = "effort"
+        #expect(model.actionList?.actions.map(\.id) == ["effort"])
+        #expect(model.handle(.enter))
+        #expect(model.page?.id == "new-session-efforts")
+        model.query = "high"
+        #expect(titles(model).first == "High", "the best match first: \(titles(model))")
+        #expect(model.handle(.enter))
+        #expect(model.newSession === draft)
+        #expect(draft.picks.effort == "high")
+        #expect(log.entries.isEmpty)
+    }
+
+    /// `.pushPage` builds its page when chosen: pushed (Esc comes back), or none: the palette closes as after a run.
+    @Test func aPushPageEffectPushesWhatItBuildsOrCloses() {
+        let stub = plugin()
+        let page = PalettePage(id: "made", title: "Made", content: .list([item("x", "Inside")]))
+        stub.empty = [
+            PaletteItem(id: "page", title: "Page", section: Self.commands.id, actions: [
+                PaletteAction(id: "go", title: "Go", effect: .pushPage { page }),
+            ]),
+            PaletteItem(id: "none", title: "None", section: Self.commands.id, actions: [
+                PaletteAction(id: "go", title: "Go", effect: .pushPage { nil }),
+            ]),
+        ]
+        let model = model([stub])
+        model.selectedID = "page"
+        #expect(model.handle(.enter))
+        #expect(model.page?.id == "made" && titles(model) == ["Inside"])
+        #expect(log.entries.isEmpty)
+        #expect(model.handle(.escape))
+        #expect(model.page == nil)
+        model.selectedID = "none"
+        #expect(model.handle(.enter))
+        #expect(log.entries == ["used none", "close"])
+    }
 }

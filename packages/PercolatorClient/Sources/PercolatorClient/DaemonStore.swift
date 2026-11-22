@@ -749,13 +749,15 @@ public final class DaemonStore {
     /// Creates a session. With a `prompt` the daemon sends it to the new session's core agent; if that first turn can't
     /// start, `promptError` says why and the session is kept. The answer's session is inserted only if its event hasn't
     /// arrived, so a newer event is never overwritten. `provider` nil is the project's default (else Claude); one the host
-    /// can't run is refused (`providerUnavailable`, thrown).
+    /// can't run is refused (`providerUnavailable`, thrown). `settings` = the core agent's own model/effort/mode (#866).
     @discardableResult
     public func createSession(
         projectID: ProjectID, name: String, prompt: String? = nil, workspace: WorkspaceRequest?, accountID: AccountID? = nil, autoName: Bool? = nil,
-        provider: ProviderID? = nil
+        provider: ProviderID? = nil, settings: AgentSettings? = nil
     ) async throws -> CreatedSession {
-        let params = SessionCreateParams(projectID: projectID, name: name, workspace: workspace, accountID: accountID, prompt: prompt, autoName: autoName, provider: provider)
+        let params = SessionCreateParams(
+            projectID: projectID, name: name, workspace: workspace, accountID: accountID, prompt: prompt, autoName: autoName, provider: provider,
+            settings: settings)
         guard case .sessionCreated(let created) = try await send(.sessionCreate(params)) else { throw ClientError.unexpectedResponse }
         if sessionStore[created.session.id] == nil { setSession(created.session) }
         return CreatedSession(session: created.session, promptError: created.promptError)

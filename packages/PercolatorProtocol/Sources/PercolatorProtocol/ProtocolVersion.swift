@@ -131,6 +131,8 @@
 /// 115: `project.trustFile` (`TrustFileParams`) -> `trustFile` (`TrustFile`, `TrustFileVersion`): a Claude project file a
 ///     trust review lists, now and as approved (#744)
 /// 116: `ProjectSettingKey` `sessions.defaultWorkspace` (`DefaultWorkspace` worktree|root, git only) (#874)
+/// 117: `SessionCreateParams.settings` (`AgentSettings`, optional): New Session's model/effort/mode, set before the first
+///     prompt (#866)
 public enum ProtocolVersion {
-    public static let current = 116
+    public static let current = 117
 }

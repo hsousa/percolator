@@ -21,6 +21,10 @@ struct PaletteView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("palette")
         .onAppear { Task { @MainActor in fieldFocused = true } }
+        // An action list (New Session's options too) types into the field: one turn later, as the field appears with it.
+        .onChange(of: model.actionList != nil) { _, shown in
+            if shown { Task { @MainActor in fieldFocused = true } }
+        }
     }
 
     // MARK: Header
@@ -36,7 +40,8 @@ struct PaletteView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("palette-breadcrumb")
-            if model.form == nil {
+            // New Session's composer is its field; its ⌘K options list has the palette's.
+            if model.form == nil, model.newSession == nil || model.actionList != nil {
                 TextField(placeholder, text: $model.fieldText)
                     .textFieldStyle(.plain)
                     .font(.title3)
@@ -73,6 +78,8 @@ struct PaletteView: View {
             PaletteFormView(model: model, form: form)
         } else if let list = model.actionList {
             actionList(list)
+        } else if let draft = model.newSession {
+            NewSessionView(model: model, draft: draft)
         } else if model.rows.isEmpty {
             Text(model.fieldText.isEmpty ? String(localized: "Type to search") : String(localized: "No results"))
                 .foregroundStyle(.secondary)
@@ -151,7 +158,11 @@ struct PaletteView: View {
     private var footer: some View {
         HStack(spacing: Spacing.l) {
             Spacer()
-            if model.actionList == nil, model.form == nil {
+            if let draft = model.newSession, model.actionList == nil {
+                hint(String(localized: "Create"), "↵").accessibilityIdentifier("palette-footer-primary").opacity(draft.isCreating ? 0.5 : 1)
+                hint(String(localized: "New line"), "⇧↵")
+                hint(String(localized: "Options"), "⌘K").accessibilityIdentifier("palette-footer-actions")
+            } else if model.actionList == nil, model.form == nil {
                 if let primary = model.footer.primary {
                     hint(primary.title, "↵").accessibilityIdentifier("palette-footer-primary")
                 }

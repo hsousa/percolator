@@ -265,6 +265,9 @@ extension SessionManager {
         let provider = requiringAvailableProvider
             ? try await resolveProvider(request: providerID, project: project)
             : params.provider ?? project.defaultProvider ?? .claude
+        // The core agent's own settings (#866), checked against what its provider accepts, before any worktree too.
+        let settings = params.settings.flatMap { $0.isEmpty ? nil : $0 }
+        if let settings { try await validateSettings(settings, provider: provider, project: project) }
         let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
         // One create per project from planning to checkout, so concurrent creates pick distinct slugs.
         await beginCreate(in: project.id)
@@ -273,7 +276,8 @@ extension SessionManager {
         let plan = try await planWorkspace(project: project, slug: naming.slug, request: params.workspace, config: config, reserve: true)
 
         let timestamp = now()
-        let agent = Agent(id: AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider)
+        var agent = Agent(id: AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider)
+        agent.settings = settings
         var session = Session(
             id: SessionID(host: hostID),
             projectID: project.id,

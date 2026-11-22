@@ -83,9 +83,9 @@ import PercolatorProtocol
             PaletteAction(id: "new-terminal", title: paletteText("New Terminal"), symbol: "terminal") {
                 actions.newTerminal(in: id, on: host)
             },
-            PaletteAction(id: "new-session", title: paletteText("New Session in Project…"), symbol: "plus.bubble") {
+            PaletteAction(id: "new-session", title: paletteText("New Session in Project…"), symbol: "plus.bubble", effect: .pushPage {
                 actions.newSession(in: projectID, on: host)
-            },
+            }),
         ]
         if let branch {
             list.append(PaletteAction(id: "copy-branch", title: paletteText("Copy Branch Name"), symbol: "doc.on.doc") {

@@ -96,7 +96,7 @@ private struct ProjectOverview: View {
                     .id(model.location)
             }
             Spacer()
-            Button("New Session", systemImage: "plus") { scene.newSessionProject = project.id }
+            Button("New Session", systemImage: "plus") { scene.requestNewSession(in: project.id) }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .accessibilityIdentifier("project-new-session")

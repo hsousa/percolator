@@ -242,7 +242,7 @@ import Testing
         model.selectedSessionID = doomed.id
         model.setDraft("wip", for: agent)
         model.startErrors[agent] = "failed"
-        model.newSessionProject = Self.project.id
+        model.requestNewSession(in: Self.project.id)
         model.tintProject = Self.project.id
         model.trustReview = SceneModel.TrustReview(
             status: ProjectTrustStatus(projectID: Self.project.id, state: .untrusted, hash: "h", items: [])
@@ -262,7 +262,7 @@ import Testing
         #expect(model.selectedSessionID == nil)
         #expect(model.state.draft(for: agent) == "")
         #expect(model.startErrors.isEmpty)
-        #expect(model.newSessionProject == nil)
+        #expect(model.newSessionRequest == nil)
         #expect(model.tintProject == nil)
         #expect(model.trustReview == nil)
         #expect(model.confirmingArchive == nil)
@@ -279,13 +279,13 @@ import Testing
     @Test func anotherProjectsTransientStateStays() {
         let model = SceneModel()
         model.selectedSessionID = Self.session.id
-        model.newSessionProject = Self.project.id
+        model.requestNewSession(in: Self.project.id)
         model.tintProject = Self.project.id
         model.confirmingArchive = Self.session
         model.confirmingRemoveProject = RemoveProjectConfirmation(project: Self.project, sessions: [Self.session])
         model.projectsChanged([Self.project], sessions: [Self.session])
         #expect(model.selectedSessionID == Self.session.id)
-        #expect(model.newSessionProject == Self.project.id)
+        #expect(model.newSessionRequest?.project == Self.project.id)
         #expect(model.tintProject == Self.project.id)
         #expect(model.confirmingArchive == Self.session)
         #expect(model.confirmingRemoveProject != nil)

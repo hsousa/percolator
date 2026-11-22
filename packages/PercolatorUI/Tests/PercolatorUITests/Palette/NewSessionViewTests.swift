@@ -1,0 +1,33 @@
+#if os(macOS)
+import AppKit
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+import Testing
+@testable import PercolatorUI
+
+/// The New Session page drawn in a window (#866): it lays out with its header, error, composer and status bar, and
+/// reads the project's branches as it appears. Its ids and keys: `NewSessionUITests` (app).
+@MainActor @Suite(.timeLimit(.minutes(1))) struct NewSessionViewTests {
+    @Test func thePageDrawsAndLoadsTheBranchesAsItAppears() async {
+        let source = FakeNewSessionSource()
+        let project = PaletteFixtures.project("p1", name: "App")
+        source.projects = [project]
+        source.providers = [NewSessionDraftTests.claude, NewSessionDraftTests.codex]
+        source.branches[project.id] = ProjectBranches(branches: [BranchInfo(name: "feature")], defaultBase: "main")
+        source.refusal = ProtocolError(code: .branchExists, message: "taken")
+        let draft = NewSessionDraft(host: .local, project: project.id, source: source)
+        _ = await draft.create(prompt: "p")
+        #expect(draft.error != nil, "the page draws its error too")
+        let model = PaletteModel(plugins: [], context: PaletteContext(windowHost: .local, hosts: []), page: draft.page)
+
+        let hosting = NSHostingView(rootView: NewSessionView(model: model, draft: draft))
+        let window = TestWindow(width: 640, height: 420)
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        #expect(await waitFor { draft.branches.baseChoices == ["main", "feature"] }, "the page didn't read the branches")
+        #expect(hosting.fittingSize.height > 0)
+        window.contentView = nil
+    }
+}
+#endif

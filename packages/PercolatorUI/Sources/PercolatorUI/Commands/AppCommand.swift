@@ -91,6 +91,8 @@ public struct CommandContext: Hashable, Sendable {
 /// What commands act on: the app and its focused window. Each app conforms once (Mac: `MacCommandTarget`).
 @MainActor public protocol AppCommandTarget: AnyObject {
     func newSession()
+    /// The page a command opens inside the palette instead of running (New Session, #866); nil runs it.
+    func palettePage(forCommand id: String) -> PalettePage?
     func newWindow()
     func addHost()
     func toggleCommandPalette()
@@ -217,4 +219,8 @@ public struct AppCommandRegistry: Sendable {
     public func activeShortcut(for command: AppCommand, in context: CommandContext) -> CommandShortcut? {
         command.shortcutScope.applies(in: context) ? command.shortcut : nil
     }
+}
+
+public extension AppCommandTarget {
+    func palettePage(forCommand id: String) -> PalettePage? { nil }
 }

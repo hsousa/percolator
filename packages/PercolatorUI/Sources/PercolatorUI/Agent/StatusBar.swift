@@ -20,6 +20,8 @@ struct StatusBar: View {
     let onPick: (AgentSettings) async -> Void
     /// The shown agent's pick in flight and popover (kept across agents: no per-agent `.id`, #794).
     let state: StatusBarState
+    /// Where each menu's value comes from, as its hover text (New Session, #866); nil: no hover text.
+    var source: ((Field) -> String?)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var pending: Field? { state.pending }
@@ -96,6 +98,7 @@ struct StatusBar: View {
             StatusMenuLabel(text: model.modeLabel)
         }
         .statusMenu(disabled: pending != nil)
+        .help(source?(.mode) ?? "")
         .accessibilityIdentifier("status-mode")
     }
 
@@ -115,6 +118,7 @@ struct StatusBar: View {
             StatusMenuLabel(text: model.modelLabel)
         }
         .statusMenu(disabled: pending != nil)
+        .help(source?(.model) ?? "")
         .accessibilityIdentifier("status-model")
     }
 
@@ -139,6 +143,7 @@ struct StatusBar: View {
             StatusMenuLabel(text: model.effortLabel)
         }
         .statusMenu(disabled: pending != nil)
+        .help(source?(.effort) ?? "")
         .accessibilityIdentifier("status-effort")
     }
 

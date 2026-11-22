@@ -55,7 +55,10 @@ enum PaletteFixtures {
 
     func open(session: SessionID, on host: HostRef, newWindow: Bool) { log.append("open \(session) \(host.rawValue)\(newWindow ? " new" : "")") }
     func newTerminal(in session: SessionID, on host: HostRef) { log.append("terminal \(session)") }
-    func newSession(in project: ProjectID, on host: HostRef) { log.append("new-session \(project) \(host.rawValue)") }
+    func newSession(in project: ProjectID, on host: HostRef) -> PalettePage? {
+        log.append("new-session \(project) \(host.rawValue)")
+        return nil
+    }
     func openHome(of project: ProjectID, on host: HostRef) { log.append("home \(project)") }
     func openProjectSettings(of project: ProjectID, on host: HostRef) { log.append("project-settings \(project)") }
     func archive(session: SessionID, on host: HostRef) { log.append("archive \(session)") }
@@ -76,10 +79,13 @@ enum PaletteFixtures {
 extension PaletteItem {
     func action(_ id: String) -> PaletteAction? { actions.first { $0.id == id } }
 
-    /// Runs the action's `.run` closure (false: no such action, or it doesn't run).
+    /// Runs the action's `.run` closure, or builds its `.pushPage` page (false: no such action, or neither).
     @MainActor @discardableResult func run(_ id: String) -> Bool {
-        guard case .run(let perform)? = action(id)?.effect else { return false }
-        perform()
+        switch action(id)?.effect {
+        case .run(let perform)?: perform()
+        case .pushPage(let make)?: _ = make()
+        default: return false
+        }
         return true
     }
 

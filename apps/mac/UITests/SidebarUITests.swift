@@ -18,80 +18,19 @@ final class SidebarUITests: PercolatorUITestCase {
         waitForHomeTitle()
     }
 
+    /// The header's `+` opens New Session in the palette on that project (#866); the prompt names the session (#209).
     func testCreatingASessionFromTheProjectHeaderAddsAndSelectsIt() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
 
-        newSessionButton().click()
-        // Prompt first (#209); a name alone still creates a session (no prompt is sent).
-        let prompt = element("new-session-prompt")
-        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
-        let name = element("new-session-name")
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        XCTAssertLessThan(prompt.frame.minY, name.frame.minY, "the prompt isn't above the name")
-        XCTAssertFalse(element("new-session-create").isEnabled, "Create is enabled with neither a prompt nor a name")
-        name.click()
-        name.typeText("scratch")
-        // Return in a field doesn't create (⌘↩ does): the sheet stays until Create.
-        name.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(element("new-session-create").exists, "plain Return created the session")
-        element("new-session-create").click()
+        openNewSession { self.newSessionButton().click() }
+        let project = element("palette-new-session-project")
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        XCTAssertEqual(project.label, "demo", "New Session isn't on the header's project")
+        createSession(prompt: "scratch")
 
         XCTAssertTrue(element("session-row-scratch").waitForExistence(timeout: 20))
         waitForWindowTitle("scratch")
-    }
-
-    func testTheNewSessionSheetPreviewsTheWorkspaceAndBranch() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        launchApp()
-
-        newSessionButton().click()
-        // A prompt and no name: the name and the branch are previewed from the prompt.
-        let prompt = element("new-session-prompt")
-        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
-        prompt.click()
-        prompt.typeText("Fix login")
-        let name = element("new-session-name")
-        let named = expectation(for: NSPredicate(format: "placeholderValue == 'Fix login'"), evaluatedWith: name)
-        await fulfillment(of: [named], timeout: 10)
-
-        let hint = element("new-session-workspace-hint")
-        XCTAssertTrue(hint.waitForExistence(timeout: 10))
-        let says = expectation(
-            for: NSPredicate(format: "label BEGINSWITH 'Creates a new worktree' OR value BEGINSWITH 'Creates a new worktree'"), evaluatedWith: hint)
-        await fulfillment(of: [says], timeout: 10)
-
-        element("new-session-workspace-picker").click()
-        app.menuItems["New worktree"].click()
-        let branch = element("new-session-branch")
-        XCTAssertTrue(branch.waitForExistence(timeout: 5))
-        let previewed = expectation(for: NSPredicate(format: "placeholderValue CONTAINS 'fix-login'"), evaluatedWith: branch)
-        await fulfillment(of: [previewed], timeout: 10)
-    }
-
-    func testTheNewSessionSheetFlagsAnInvalidBranchAndBlocksCreate() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        launchApp()
-
-        newSessionButton().click()
-        let name = element("new-session-name")
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        name.click()
-        name.typeText("Fix login")
-        element("new-session-workspace-picker").click()
-        app.menuItems["New worktree"].click()
-        let branch = element("new-session-branch")
-        XCTAssertTrue(branch.waitForExistence(timeout: 5))
-        branch.click()
-        branch.typeText("bad name")
-
-        XCTAssertTrue(element("new-session-branch-error").waitForExistence(timeout: 5))
-        XCTAssertFalse(element("new-session-create").isEnabled)
-
-        branch.typeKey("a", modifierFlags: .command)
-        branch.typeText("good-name")
-        waitUntilGone("new-session-branch-error")
-        XCTAssertTrue(element("new-session-create").isEnabled)
     }
 
     /// The sidebar has no filter field (#304): every live session is listed.

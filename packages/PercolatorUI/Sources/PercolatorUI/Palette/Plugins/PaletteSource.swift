@@ -54,7 +54,8 @@ public struct PaletteSettingsPane: Hashable, Sendable {
     /// Shows `session` (its host first) in this window, or in a new one.
     func open(session: SessionID, on host: HostRef, newWindow: Bool)
     func newTerminal(in session: SessionID, on host: HostRef)
-    func newSession(in project: ProjectID, on host: HostRef)
+    /// New Session's page on `project` (its host first), pushed in this palette (#866); nil = nothing to show.
+    func newSession(in project: ProjectID, on host: HostRef) -> PalettePage?
     func openHome(of project: ProjectID, on host: HostRef)
     func openProjectSettings(of project: ProjectID, on host: HostRef)
     /// Archive, after the palette's confirm step (the app's own refusal dialogs still apply).

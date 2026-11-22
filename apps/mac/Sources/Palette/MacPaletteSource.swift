@@ -68,9 +68,11 @@ import SwiftUI
         Task { await actions.openTerminal(in: target) }
     }
 
-    func newSession(in project: ProjectID, on host: HostRef) {
-        guard let (scene, _) = workspace(on: host) else { return }
-        scene.newSessionProject = project
+    /// Pushed in this palette (#866), never a second palette.
+    func newSession(in project: ProjectID, on host: HostRef) -> PalettePage? {
+        guard let (scene, _) = workspace(on: host) else { return nil }
+        return PaletteLauncher.newSessionPage(
+            NewSessionRequest(project: project, prompt: ""), app: app, scene: scene, window: nil, openSettings: openSettingsWindow)
     }
 
     func openHome(of project: ProjectID, on host: HostRef) {

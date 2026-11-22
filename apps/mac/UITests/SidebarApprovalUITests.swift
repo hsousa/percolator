@@ -50,10 +50,9 @@ final class SidebarApprovalUITests: PercolatorUITestCase {
         XCTAssertEqual(header.label, "demo")
         XCTAssertEqual(header.value as? String, "default")
         XCTAssertEqual(header.descendants(matching: .button).count, 0, "the header's text element has controls inside it")
-        plus.click()
-        XCTAssertTrue(element("new-session-name").waitForExistence(timeout: 5), "+ didn't open New Session")
-        element("new-session-cancel").click()
-        waitUntilGone("new-session-name")
+        openNewSession { plus.click() }
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("palette-new-session")
     }
 
     /// Waits for `feature`'s row to wait on approval, with Allow / Deny in the sidebar (the window stays on another session).

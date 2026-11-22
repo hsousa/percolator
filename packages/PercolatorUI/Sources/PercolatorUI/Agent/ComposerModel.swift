@@ -157,7 +157,7 @@ final class ComposerModel {
     /// Sends `prompt` with `outgoing`. With a draft the send and its answer are the draft's (it empties its text if
     /// unchanged); without one, the text empties only while it still holds the prompt. Either way only this agent's.
     func send(
-        _ prompt: String, attachments outgoing: [PromptAttachment], session: AgentSession, in target: Target,
+        _ prompt: String, attachments outgoing: [PromptAttachment], session: any ComposerAgent, in target: Target,
         onSend: () -> Void = {}
     ) {
         isSending = true
@@ -166,7 +166,7 @@ final class ComposerModel {
             let sent = if let draft = target.draft {
                 await draft.send(prompt, attachments: outgoing)
             } else {
-                await session.send(prompt)
+                await session.send(prompt, attachments: [])
             }
             if sent, let next = ComposerState.draftAfterSend(current: text(in: target), sent: prompt) { setText(next, in: target) }
             isSending = false

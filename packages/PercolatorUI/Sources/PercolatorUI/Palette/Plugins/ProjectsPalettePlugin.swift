@@ -33,9 +33,9 @@ import PercolatorProtocol
 
     private func actions(for project: Project, host: HostRef) -> [PaletteAction] {
         let actions = actions, id = project.id, path = project.path
-        let newSession = PaletteAction(id: "new-session", title: paletteText("New Session…"), symbol: "plus.bubble") {
+        let newSession = PaletteAction(id: "new-session", title: paletteText("New Session…"), symbol: "plus.bubble", effect: .pushPage {
             actions.newSession(in: id, on: host)
-        }
+        })
         // Project settings are on the project page (#892): every project has them; Open Home only while it has a home.
         let settings = PaletteAction(id: "settings", title: paletteText("Project Settings"), symbol: "gearshape") {
             actions.openProjectSettings(of: id, on: host)

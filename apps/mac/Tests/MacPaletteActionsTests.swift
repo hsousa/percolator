@@ -28,6 +28,14 @@ import Testing
         #expect(app.takeNewWindowSelection() == HostSession(host: .local, session: Self.session))
     }
 
+    /// #866: a project row's New Session… is a page pushed in this palette, never a request for a second palette; with
+    /// no connected host there is none to push.
+    @Test func newSessionIsAPageInThisPaletteNotASecondPalette() {
+        let project = ProjectID(host: HostID(rawValue: "h"), local: "p")
+        #expect(actions().newSession(in: project, on: .local) == nil)
+        #expect(scene.newSessionRequest == nil)
+    }
+
     @Test func aSettingsRowOpensItsPaneOnTheWindowsHost() {
         var opened = 0
         actions { opened += 1 }.openSettings(pane: "build-queue")

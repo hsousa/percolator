@@ -449,30 +449,60 @@ import Testing
         #expect(session.canOpenAgentInTerminal(providers: [claude, ProviderInfo(id: codex, displayName: "Codex", available: true)]))
     }
 
-    /// The unavailable-provider banner's New Session… (#235) seeds the prompt; any way the sheet closes drops it.
-    @Test func newSessionCarriesItsPromptUntilTheSheetCloses() {
+    /// #866: a way into New Session is a one-shot request (taken once); a host switch or its project going drops it.
+    @Test func aNewSessionRequestIsTakenOnceAndDroppedWithItsHostOrProject() {
         let model = SceneModel()
         let project = ProjectID(host: Self.host, local: "p")
         model.requestNewSession(in: project, prompt: "fix the build")
-        #expect(model.newSessionProject == project)
-        #expect(model.newSessionPrompt == "fix the build")
-        model.newSessionClosed()
-        #expect(model.newSessionProject == nil)
-        #expect(model.newSessionPrompt == "")
-
-        model.requestNewSession(in: project, prompt: "")
-        #expect(model.newSessionProject == project)
-        #expect(model.newSessionPrompt == "")
+        #expect(model.takeNewSessionRequest() == NewSessionRequest(project: project, prompt: "fix the build"))
+        #expect(model.takeNewSessionRequest() == nil)
 
         model.requestNewSession(in: project, prompt: "again")
         model.selectHost(.remote("other"))
-        #expect(model.newSessionProject == nil)
-        #expect(model.newSessionPrompt == "")
+        #expect(model.newSessionRequest == nil)
 
         model.requestNewSession(in: project, prompt: "gone")
         model.projectsChanged([], sessions: [])
-        #expect(model.newSessionProject == nil)
-        #expect(model.newSessionPrompt == "")
+        #expect(model.newSessionRequest == nil)
+        // ⌘N names no project: kept whatever the projects.
+        model.requestNewSession()
+        model.projectsChanged([], sessions: [])
+        #expect(model.newSessionRequest == NewSessionRequest(project: nil, prompt: ""))
+    }
+
+    /// One draft per window and host: ⌘N reopens it (its project and prompt kept), a named project switches it, the
+    /// banner's prompt replaces its text; a replaced store or a gone project starts a new one.
+    @Test func newSessionDraftsAreKeptPerHost() {
+        let model = SceneModel()
+        let source = SceneNewSessionSource()
+        let app = Project(id: ProjectID(host: Self.host, local: "app"), name: "App", path: "/app", isGitRepository: false)
+        let site = Project(id: ProjectID(host: Self.host, local: "site"), name: "Site", path: "/site", isGitRepository: false)
+        source.projects = [app, site]
+        let request = { (project: ProjectID?, prompt: String) in NewSessionRequest(project: project, prompt: prompt) }
+
+        let first = model.newSessionDraft(on: .local, source: source, for: request(nil, ""), fallback: site.id)
+        #expect(first?.projectID == site.id, "no draft: the window's project")
+        first?.seed("half typed")
+        let again = model.newSessionDraft(on: .local, source: source, for: request(nil, ""), fallback: app.id)
+        #expect(again === first && again?.projectID == site.id && again?.prompt == "half typed")
+        let named = model.newSessionDraft(on: .local, source: source, for: request(app.id, "from the banner"), fallback: nil)
+        #expect(named === first && named?.projectID == app.id && named?.prompt == "from the banner")
+
+        let other = model.newSessionDraft(on: Self.studio, source: SceneNewSessionSource(projects: [app]), for: request(nil, ""), fallback: nil)
+        #expect(other !== first && other?.projectID == app.id, "another host: its own draft, its first project")
+
+        let replaced = SceneNewSessionSource(projects: [app, site])
+        #expect(model.newSessionDraft(on: .local, source: replaced, for: request(nil, ""), fallback: nil) !== first)
+
+        model.projectsChanged([site], sessions: [])
+        let fresh = model.newSessionDraft(on: .local, source: replaced, for: request(nil, ""), fallback: nil)
+        #expect(fresh?.prompt == "" && fresh?.projectID == app.id, "its project went: the draft went with it")
+        #expect(model.newSessionDraft(on: .local, source: SceneNewSessionSource(), for: request(nil, ""), fallback: nil) == nil)
+
+        // A removed host's draft goes with it; the others stay.
+        model.reconcile(withHosts: [.local])
+        #expect(model.newSessionDrafts[Self.studio] == nil)
+        #expect(model.newSessionDrafts[.local] != nil)
     }
 
     @Test func aRestoreNoticeStaysDismissedUntilTheTerminalIsRestoredAgain() {
@@ -900,7 +930,7 @@ import Testing
         var session = Self.session
         session.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
         model.trustReview = Self.review
-        model.newSessionProject = session.projectID
+        model.requestNewSession(in: session.projectID)
         model.tintProject = session.projectID
         model.handoffConfirmation = agent
         model.returnConfirmation = agent
@@ -917,26 +947,24 @@ import Testing
 
     static func holdsHostState(_ model: SceneModel) -> [Bool] {
         [
-            model.trustReview != nil, model.newSessionProject != nil, model.tintProject != nil,
+            model.trustReview != nil, model.newSessionRequest != nil, model.tintProject != nil,
             model.handoffConfirmation != nil, model.returnConfirmation != nil, model.closeConfirmation != nil,
             model.confirmingArchive != nil, model.dirtyArchive != nil, model.confirmingAccountSwitch != nil,
             model.forkingSession != nil,
         ]
     }
 
-    @Test func aCreateOpensOnlyWhileItsSheetIsStillUp() {
+    @Test func aCreateOpensOnlyWhileItsHostIsStillShown() {
         let (created, _) = Self.created()
-        let project = Self.session.projectID
         let model = SceneModel()
-        model.newSessionProject = project
-        model.didCreate(created, prompt: nil, from: project)
+        model.didCreate(created, prompt: nil, on: .local)
         #expect(model.selectedSessionID == created.session.id)
 
-        // A late success after the window switched host (the sheet was dropped): the other host's session isn't selected.
+        // A late success after the window switched host: the other host's session isn't selected.
         let late = Self.modelHoldingHostState()
         late.selectHost(.local)
         let selected = late.selectedSessionID
-        late.didCreate(created, prompt: "Fix it", from: project)
+        late.didCreate(created, prompt: "Fix it", on: Self.studio)
         #expect(late.selectedSessionID == selected && late.selectedSessionID != created.session.id)
         #expect(late.startErrors.isEmpty && late.state.drafts.isEmpty)
     }
@@ -1316,5 +1344,34 @@ import Testing
         #expect(model.startErrors[other] == "kept")
         model.clearStartError(agent)  // a later send is harmless
         #expect(model.startErrors == [other: "kept"])
+    }
+}
+
+/// New Session's host for `SceneModel` tests: projects only.
+@MainActor final class SceneNewSessionSource: NewSessionSource {
+    var projects: [Project]
+    var providers: [ProviderInfo] = []
+    var accounts: [Account] = []
+    var defaultAccountIDs: [ProviderID: AccountID] = [:]
+    var hostSettings: HostSettings?
+    var usage: [AccountID: AccountUsage] = [:]
+    var slashCommandUsageByProvider: [ProviderID: [String: SlashCommandUse]] = [:]
+
+    init(projects: [Project] = []) {
+        self.projects = projects
+    }
+
+    func providerInfo(for id: ProviderID?) -> ProviderInfo { .unknown(id ?? .claude) }
+    func settingsProvider(for id: ProviderID?) -> ProviderInfo? { nil }
+    func modelCatalog(for id: ProviderID?) -> [ModelInfo] { [] }
+    func slashCommands(for id: ProviderID?) -> [String] { [] }
+    func slashCommandDetails(for id: ProviderID?) -> [String: SlashCommandDetail] { [:] }
+    func recordSlashCommandUse(_ name: String, provider: ProviderID?) async throws {}
+    func projectBranches(_ projectID: ProjectID) async throws -> ProjectBranches { ProjectBranches(branches: [], defaultBase: "main") }
+    func createSession(
+        projectID: ProjectID, name: String, prompt: String?, workspace: WorkspaceRequest?, accountID: AccountID?, autoName: Bool?,
+        provider: ProviderID?, settings: AgentSettings?
+    ) async throws -> CreatedSession {
+        throw ProtocolError(code: .internalError, message: "not in these tests")
     }
 }

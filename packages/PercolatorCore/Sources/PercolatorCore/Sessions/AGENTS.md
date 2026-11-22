@@ -15,6 +15,7 @@
 
 ## Prompt-first create + naming (#209)
 - `session.create` without name or prompt only on `.existingBranch`: named `NameNormalizer.branchTitle(branch)` ?? branch, no namer.
+- `session.create` `settings` (#866): validated (`validateSettings`, resolved provider) before any checkout, stored as the core agent's own at insert (empty = nil).
 - `session.create` with `prompt`: placeholder name/branch (`PromptExcerpt.make`, `<id>-<slug>`), prompt sent as typed, `promptError` on failure (never rollback), `SessionNamer` renames async via the session's own provider. `.existingBranch` must exist, not checked out elsewhere; worktree owned with nil `baseRef` marker: archive removes worktree, never the branch.
 - Naming: any namer failure is silent; a limited agent uses only `apple` entries. Text from outside (issue bodies, transcript for re-title) goes to the model fenced as data (`NamingPrompt.fenced`). References match only through `matchReferences`.
 - `namePending`: set at create when auto-naming applies and a namer exists; answer applied only while still set, checked under the session operation guard (manual rename, archive, startup clear drop a late answer). `AutoNameSwitch` (`PERCOLATOR_AUTONAME=0`, DEBUG) disables; `TestDaemon` sets 0 unless `autoName: true`.

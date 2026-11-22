@@ -34,17 +34,17 @@ final class ProjectPageUITests: PercolatorUITestCase {
         XCTAssertFalse(element("project-page").exists, "the home row left the project page up")
     }
 
-    func testNewSessionFromThePageOpensTheSheetForThatProject() async throws {
+    func testNewSessionFromThePageOpensItForThatProject() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         openProjectPage()
         let button = element("project-new-session")
         XCTAssertTrue(button.waitForExistence(timeout: 10))
-        button.click()
-        XCTAssertTrue(element("new-session-name").waitForExistence(timeout: 5), "New Session didn't open its sheet")
-        element("new-session-cancel").click()
-        waitUntilGone("new-session-name")
-        XCTAssertTrue(element("project-page").exists, "cancelling left the project page")
+        openNewSession { button.click() }
+        XCTAssertEqual(element("palette-new-session-project").label, "demo", "New Session isn't on the page's project")
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("palette-new-session")
+        XCTAssertTrue(element("project-page").exists, "closing it left the project page")
     }
 
     func testRestoreFromThePageReturnsTheSessionAndSelectsIt() async throws {

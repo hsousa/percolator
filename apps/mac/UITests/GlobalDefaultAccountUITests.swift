@@ -41,14 +41,10 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
     }
 
-    /// Opens New Session for `demo`, names it and returns the sheet's account picker.
-    private func openNewSession(named name: String) -> XCUIElement {
-        newSessionButton().click()
-        let field = element("new-session-name")
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.click()
-        field.typeText(name)
-        let picker = element("new-session-account")
+    /// Opens New Session for `demo` in the palette (#866) and returns its account menu.
+    private func openNewSessionPicker() -> XCUIElement {
+        openNewSession { self.newSessionButton().click() }
+        let picker = element("palette-new-session-account")
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         return picker
     }
@@ -70,9 +66,9 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         closeSettings(pane: "accounts-pane")
 
         // A project without its own default starts new sessions on Work.
-        let picker = openNewSession(named: "billing")
+        let picker = openNewSessionPicker()
         XCTAssertTrue(waitForValue(of: picker, toContain: "Work", timeout: 5))
-        element("new-session-create").click()
+        createSession(prompt: "billing")
         let billing = element("session-row-billing")
         XCTAssertTrue(billing.waitForExistence(timeout: 20))
         // On the default, so the row names no account: it holds for a second.
@@ -81,11 +77,11 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [namesWork], timeout: 1), .completed)
 
         // Picking System deviates from the global default, so that row names it.
-        let other = openNewSession(named: "personal")
+        let other = openNewSessionPicker()
         other.click()
         // Claude's System: the harness's unavailable Codex lists its own System row, disabled (#457).
         app.menuItems.matching(NSPredicate(format: "title == 'System' AND isEnabled == true")).firstMatch.click()
-        element("new-session-create").click()
+        createSession(prompt: "personal")
         let personal = element("session-row-personal")
         XCTAssertTrue(personal.waitForExistence(timeout: 20))
         let namesSystem = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Account: System'"), object: personal)
@@ -95,7 +91,7 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         await client.close()
         XCTAssertEqual(welcome.snapshot.defaultAccountID, "work")
         XCTAssertEqual(welcome.snapshot.sessions.first { $0.name == "billing" }?.accountID, "work")
-        // The sheet sent "default" explicitly (not inheriting Work); a session pinned to Default stores no account.
+        // New Session sent "default" explicitly (not inheriting Work); a session pinned to Default stores no account.
         let personalSession = try XCTUnwrap(welcome.snapshot.sessions.first { $0.name == "personal" })
         XCTAssertNil(personalSession.accountID)
     }
@@ -118,10 +114,10 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         // The menu shows no lasting state to wait on: read the project's default through the daemon.
         let stored = try await projectDefault(seed.project.id, becomes: Account.defaultID)
         XCTAssertEqual(stored, Account.defaultID)
-        // The sheet reads the project once, when it opens. The app's mirror already holds it: `setProjectDefaultAccount`
+        // New Session reads the project's default from the app's mirror, which already holds it: `setProjectDefaultAccount`
         // upserts its own answer, which the daemon sends as it stores the value the poll above just read.
 
-        let picker = openNewSession(named: "billing")
+        let picker = openNewSessionPicker()
         XCTAssertTrue(waitForValue(of: picker, toContain: "System", timeout: 5))
     }
 }

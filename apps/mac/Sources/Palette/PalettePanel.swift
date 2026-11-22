@@ -34,13 +34,13 @@ import SwiftUI
 
 /// One palette: a key glass panel, a child window of `parent` (moves and closes with it), casting `PaletteShadow`
 /// shadow. It fades and zooms in from `PalettePanelMotion.scale` and back out (fade only under Reduce Motion). Esc, ⌘K
-/// again or the panel losing key status (a click on the window or anywhere else) close it (`PaletteModel.close`).
+/// again or the panel losing key status (a click on the window or in another of the app's windows) close it; switching apps does not (it is key again on return) (`PaletteModel.close`).
 @MainActor final class PalettePanelController {
     let model: PaletteModel
     var onClosed: (() -> Void)?
 
     private weak var parent: NSWindow?
-    private let panel: PalettePanel
+    let panel: PalettePanel
     /// Layer-backed holder of the card, `PaletteShadow.margin` larger all round (room for the shadow): the zoom is its
     /// `sublayerTransform`.
     private let container = PaletteMarginView()
@@ -51,6 +51,8 @@ import SwiftUI
     private let shadow = PaletteShadowView()
     private var observers: [any NSObjectProtocol] = []
     private var closed = false
+    /// The app is switching away (⌘Tab, a click in another app): the panel loses key with it, which is not a dismissal.
+    private var appDeactivating = false
 
     /// The panel's height; the list scrolls inside it.
     static let height: CGFloat = 420
@@ -90,8 +92,21 @@ import SwiftUI
         animate(alpha: 1, scale: (from: motion.hiddenScale, to: 1), duration: motion.appear, timing: .easeOut)
         let center = NotificationCenter.default
         observers = [
+            center.addObserver(forName: NSApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.appDeactivating = true }
+            },
+            center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.appDeactivating else { return }
+                    self.appDeactivating = false
+                    self.panel.makeKey()
+                }
+            },
             center.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.model.close() }
+                MainActor.assumeIsolated {
+                    guard let self, !self.appDeactivating else { return }
+                    self.model.close()
+                }
             },
             center.addObserver(forName: NSWindow.didResizeNotification, object: parent, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.layout() }

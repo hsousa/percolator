@@ -1,0 +1,1 @@
+FIXED mac: Switching to another app no longer closes the ⌘K palette. (#914)

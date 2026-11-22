@@ -358,9 +358,9 @@ import Testing
         #expect(table.rect(ofRow: tool.row).height > collapsed + 100)
     }
 
-    /// Pinned, an expansion near the bottom animates and the bottom stays in view at every step; opening, measuring and
-    /// new output never animate a height.
-    @Test func anExpansionWhilePinnedKeepsTheBottom() async throws {
+    /// Pinned, an expansion near the bottom animates and grows downward (#913): it unpins, the toggled row stays where it
+    /// is at every step; opening, measuring and new output never animate a height.
+    @Test func anExpansionWhilePinnedGrowsDownward() async throws {
         var rows = Self.rows()
         rows.append(.tool(ToolRow(
             id: "last-tool", name: "Bash", input: .object(["command": .string("ls")]),
@@ -377,16 +377,17 @@ import Testing
         coordinator.reduceMotionOverride = false
         let row = try #require(coordinator.tableRow(forID: "last-tool"))
         let collapsed = table.rect(ofRow: row).height
+        let offset = table.rect(ofRow: row).minY - table.visibleRect.minY
         coordinator.rowState.toggle("last-tool", default: false)
         for _ in 0 ..< 20 {
             await runMainLoop(for: 0.02)
-            #expect(Self.newestRowIsInView(probe), "the newest row slid out of view mid-animation")
-            #expect(coordinator.scroller.pin.isPinned, "unpinned mid-animation")
+            #expect(abs(table.rect(ofRow: row).minY - table.visibleRect.minY - offset) < 0.5, "the toggled row moved mid-animation")
+            #expect(!coordinator.scroller.pin.isPinned, "still pinned")
         }
         await probe.settle()
         #expect(coordinator.counters.heightAnimations >= 1)
         #expect(table.rect(ofRow: row).height > collapsed + 100)
-        Self.expectFollowing(probe)
+        #expect(abs(table.rect(ofRow: row).minY - table.visibleRect.minY - offset) < 0.5)
     }
 
     // MARK: Load earlier

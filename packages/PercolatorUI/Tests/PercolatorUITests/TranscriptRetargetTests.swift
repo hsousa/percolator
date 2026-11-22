@@ -379,7 +379,8 @@ import Testing
         await opened.probe.settle { opened.storeA.isIdle && coordinator.hasPendingLandings == false }
         #expect(coordinator.counters.fullReloads == reloads + 1)
         try Rows.expectHeightsAreLayouts(opened.probe, rowsA, store: opened.storeA)
-        await opened.probe.expectPinnedAndDrawn()
+        // The toggle unpinned it (#913): the agent resumes where it was left, not at the bottom.
+        #expect(opened.probe.ink() > 1000)
     }
 
     @Test func aRetargetDuringAJumpToLatestEndsIt() async throws {
@@ -397,6 +398,23 @@ import Testing
         #expect(!coordinator.isAnimatingScroll, "the previous agent's scroll stopped with it")
         await opened.settle()
         try Rows.expectHeightsAreLayouts(opened.probe, rowsB, store: opened.storeB)
+        await opened.probe.expectPinnedAndDrawn()
+    }
+
+    @Test func aRetargetClearsTheCollapsePaddingOfThePreviousAgent() async throws {
+        let opened = try await Opened(Rows.proseRows(80))
+        let coordinator = opened.coordinator
+        let rowsB = Self.rowsB(0 ..< 40)
+        await opened.warmB(rowsB)
+        coordinator.bottomPadding.grant(offset: coordinator.bottomOffset + 120, realMax: coordinator.bottomOffset)
+        coordinator.applyBottomPadding()
+        try #require(coordinator.bottomPadding.isActive)
+
+        opened.retarget(to: rowsB)
+        opened.probe.host.layoutSubtreeIfNeeded()
+        #expect(await waitUntil { coordinator.items.first?.id == "b-0" })
+        #expect(!coordinator.bottomPadding.isActive, "the previous agent's padding stayed")
+        await opened.settle()
         await opened.probe.expectPinnedAndDrawn()
     }
 

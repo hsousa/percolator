@@ -178,11 +178,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         didSet { followNow = MotionTime.elapsed(on: followClock) }
     }
     var followNow: () -> Duration = MotionTime.elapsed(on: ContinuousClock())
-    /// A pinned view gliding with an animated height change (#885, `TranscriptTable+Glide`), its frames, and the height
-    /// the bottom spacer adds meanwhile (a collapse keeps the glide's start reachable).
-    var heightGlide = HeightGlide()
-    var glideLink: CADisplayLink?
-    var glideExtra = 0.0
+    /// The bottom spacer's transient extra height after a collapse while pinned (#913): only shrinks, see
+    /// `TranscriptBottomPadding`. Cleared by `retarget`.
+    var bottomPadding = TranscriptBottomPadding()
     private(set) var publishedPinned = true
     private var lastWidth = 0.0
     private var lastViewportHeight = 0.0
@@ -388,6 +386,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         layouts.pendingLandings.removeAll()
         endScrollAnimation()  // nothing waits for it now
         stopFollow()
+        bottomPadding.clear()
         // A scroll the person has under way is the scroll view's, not the agent's.
         let userScrolling = scroller.pin.userScrolling
         scroller = TranscriptScroller()
@@ -615,7 +614,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     func height(ofItem index: Int) -> Double {
         switch items[index] {
-        case .bottom: return Self.edgeInset + glideExtra
+        case .bottom: return Self.edgeInset + bottomPadding.height
         case .loadEarlier: return TranscriptLoadEarlierCell.height
         case .row: break
         }
@@ -684,8 +683,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         guard let tableView, let scrollView else { return }
         // Jump to latest is on its way to the bottom and tracks it each step: jumping there now would jitter.
         if isAnimatingScroll && anchor == nil { return }
-        // A glide (#885) follows the bottom itself, each frame.
-        if anchor == nil, scroller.pin.isPinned, glideIsLive() { return }
         if anchor == nil, holdAtReply() { return }
         if anchor == nil, scroller.pin.isPinned, slides || followIsLive(), slideToBottom() { return }
         stopFollow()
@@ -786,8 +783,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     private func geometry() -> TranscriptPin.Geometry {
-        // A slide trailing the bottom (#233) or a glide on its way there (#885) is following: the pin sees its target.
-        let offset = heightGlide.isGliding ? heightGlide.pinOffset(visibleTop, bottom: bottomOffset) : bottomFollow.pinOffset(visibleTop)
+        // A slide trailing the bottom (#233) is following: the pin sees its target.
+        let offset = bottomFollow.pinOffset(visibleTop)
         return TranscriptPin.Geometry(
             offset: offset, contentHeight: Double(tableView?.frame.height ?? 0),
             containerHeight: Double(scrollView?.contentView.bounds.height ?? 0)
@@ -796,8 +793,31 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     /// Records the geometry our own change left (no follow: we just placed it).
     func observeGeometry() {
+        shrinkBottomPadding()
         _ = scroller.observe(geometry())
         publishPin()
+    }
+
+    /// The bottom without the padding (#913).
+    var realBottomOffset: Double {
+        guard let tableView, let scrollView else { return 0 }
+        return max(0, Double(tableView.frame.height - scrollView.contentView.bounds.height) - bottomPadding.height)
+    }
+
+    /// Keeps only the padding the view's position still needs (it only shrinks).
+    func shrinkBottomPadding() {
+        guard bottomPadding.isActive else { return }
+        if bottomPadding.observe(offset: visibleTop, realMax: realBottomOffset) { applyBottomPadding() }
+    }
+
+    /// Tells the table the spacer's height changed.
+    func applyBottomPadding() {
+        guard let tableView, tableView.numberOfRows > 0 else { return }
+        let wasAdjusting = isAdjusting
+        isAdjusting = true
+        withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: tableView.numberOfRows - 1)) }
+        fitDocument()
+        isAdjusting = wasAdjusting
     }
 
     /// Unpinned by the table itself (a tall reply, #856), the pill told.
@@ -817,6 +837,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         // Every scroll, ours too: other rows in view (their strips), other rows under a still pointer.
         scheduleChromeRefresh()
         guard !isAdjusting else { return }
+        shrinkBottomPadding()
         let follow = scroller.observe(geometry())
         publishPin()
         // The person scrolled away mid-slide: it stops where they took it.
@@ -845,7 +866,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let height = Double(scrollView.contentView.bounds.height)
         guard abs(height - lastViewportHeight) >= 0.5 else { return }
         lastViewportHeight = height
-        guard !isAnimatingScroll, !glideIsLive() else { return }
+        guard !isAnimatingScroll else { return }
         if scroller.pin.isPinned {
             scroll(to: bottomOffset)
             observeGeometry()

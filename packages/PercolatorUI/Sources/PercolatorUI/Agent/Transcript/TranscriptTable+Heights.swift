@@ -2,19 +2,25 @@
 import AppKit
 
 /// Rows changing height (an expansion toggled, a landing, a resize): the table told in one pass, the anchor or the
-/// bottom kept; an expansion's change animates (#885: a pinned view glides with it, `TranscriptTable+Glide`).
+/// bottom kept; an expansion toggled while pinned unpins (grows downward) or pads below on a collapse (#913).
 extension TranscriptTableCoordinator {
+    /// The rows' animation timing: ease-out.
+    static var heightTiming: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0, 0, 0.58, 1) }
+
     /// Tells the table that rows changed height and keeps the anchor (or the bottom) in place, in one pass. With a
     /// `duration` (an expansion, not under Reduce Motion) the row views slide to their new frames; the table's row
     /// geometry, which the anchor and the bottom are kept against, is the new one at once.
     /// `collapses` (id → height lost) are rows an expansion toggle shrank: one holding the anchor keeps its bottom.
     /// `slides` (landed content): a pinned view slides to the new bottom (`slideToBottom`) instead of snapping.
-    func changeHeights(_ tableRows: IndexSet, duration: Double = 0, collapses: [String: Double] = [:], slides: Bool = false) {
+    func changeHeights(_ tableRows: IndexSet, duration: Double = 0, toggled: Bool = false, collapses: [String: Double] = [:],
+                       slides: Bool = false) {
         guard let tableView, !tableRows.isEmpty else { return }
         counters.heightChanges += 1
+        // #913: an expansion toggled while pinned never keeps the bottom: it unpins so the rows above stay (it grows
+        // downward), and a collapse pads below instead of letting the view clamp.
+        let padsCollapse = toggled && scroller.pin.isPinned && !collapses.isEmpty
+        if toggled, scroller.pin.isPinned { stopFollowing() }
         let anchor = scroller.anchor(currentAnchor(), keepingBottomOf: collapses)
-        let glides = duration > 0 && glidesHeights(anchor: anchor)
-        let start = visibleTop
         isAdjusting = true
         if duration > 0 {
             counters.heightAnimations += 1
@@ -31,10 +37,24 @@ extension TranscriptTableCoordinator {
             withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: tableRows) }
         }
         fitDocument()
-        if glides { beginGlide(from: start, duration: duration) } else { restore(anchor, eligible: nil, slides: slides && duration == 0) }
+        if padsCollapse, let anchor { padCollapse(keeping: anchor) }
+        restore(anchor, eligible: nil, slides: slides && duration == 0)
         isAdjusting = false
         observeGeometry()
         chromeHeightsChanged(animating: duration > 0)
+    }
+
+    /// A collapse shortened the document under a view that keeps `anchor` in place: pads the bottom by what the
+    /// document lost below the view, so nothing moves (#913).
+    private func padCollapse(keeping anchor: TranscriptScroller.Anchor) {
+        guard let tableView, let scrollView, let index = indexByID[anchor.id] else { return }
+        let wanted = scroller.offset(
+            restoring: anchor, itemTops: [(anchor.id, Double(tableView.rect(ofRow: index + 1).minY))],
+            contentHeight: .greatestFiniteMagnitude, viewportHeight: Double(scrollView.contentView.bounds.height)
+        )
+        let before = bottomPadding.height
+        bottomPadding.grant(offset: wanted, realMax: realBottomOffset)
+        if bottomPadding.height != before { applyBottomPadding() }
     }
 
     /// An animated height change finished: the document and, while pinned, the bottom are checked against the final
@@ -44,11 +64,6 @@ extension TranscriptTableCoordinator {
         heightAnimationsRunning -= 1
         if epoch == agentEpoch { chromeHeightAnimationEnded() }
         guard tableView != nil, !isAnimatingScroll else { return }
-        // A glide (the newest toggle's) ends on its own frames: an earlier animation ending mustn't cut it short.
-        if glideIsLive() {
-            observeGeometry()
-            return
-        }
         isAdjusting = true
         fitDocument()
         if scroller.pin.isPinned, !followIsLive(), !holdAtReply() { scroll(to: bottomOffset) }
@@ -100,7 +115,9 @@ extension TranscriptTableCoordinator {
             }
             changed.insert(index + 1)
         }
-        changeHeights(changed, duration: animates ? Motion.toggleDuration(reduceMotion: reduceMotion) : 0, collapses: collapses)
+        changeHeights(
+            changed, duration: animates ? Motion.toggleDuration(reduceMotion: reduceMotion) : 0, toggled: animates, collapses: collapses
+        )
     }
 
     /// How long an expansion waits for its row's height to change before that change no longer animates.

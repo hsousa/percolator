@@ -58,8 +58,6 @@ extension TranscriptTableCoordinator {
         var scrolls = 0, nextTurnBlocks = 0, animationSteps = 0, placeholders = 0
         /// Slides to a new bottom begun while pinned (#233), and their frames.
         var followSlides = 0, followFrames = 0
-        /// Glides with an animated height change while pinned (#885), and their frames.
-        var heightGlides = 0, glideFrames = 0
         /// Height changes noted inside an animation, and the duration of the last one.
         var heightAnimations = 0, lastHeightAnimationDuration = 0.0
         /// Rows a width pass told the table about.

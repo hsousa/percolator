@@ -37,7 +37,7 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
 
 ## 3. Design
 
-- **Routine:** approach in chat: files, approach, edge-path tests; end with "context ~Nk: `/compact` now if >100k" (the context is re-read every turn; compact before implementing, not at 280k). Wait for confirmation. Issue underspecified → `/ptr:grill` first. `AskUserQuestion` only for genuine decisions.
+- **Routine:** approach in chat: files, approach, edge-path tests; end with "context ~Nk: `/compact` now if >250k (`/clear` if the next task is unrelated)" (the context is re-read every turn; compact before implementing, not at 500k). Wait for confirmation. Issue underspecified → `/ptr:grill` first. `AskUserQuestion` only for genuine decisions.
 - **Design-heavy:** `/ptr:grill` (it records ADR / issue comment / sub-issues), then stop and hand off the sub-issue list. Implement only if the user says so.
 - Turns design-heavy midway → stop, say so, switch.
 
@@ -64,7 +64,7 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
   - `scripts/test.sh --ui -only-testing:PercolatorMacUITests/<Suite>` for UI-flow changes per the `apps/mac/UITests/AGENTS.md` run policy.
 - All green → `scripts/verified-tree.sh record`: `/ptr:done` (any session) skips its verify while the tree matches; any edit invalidates it.
 - No claim of passing without output from a run after the last edit. Failing target: fix the root cause; a failure that reproduces before your change → bisect, own bug issue, no retry loop.
-- Green: end the message with "context ~Nk: `/compact` now if >100k" before Review.
+- Green: end the message with "context ~Nk: `/compact` now if >250k" before Review.
 
 ## 6. Review
 

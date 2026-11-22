@@ -1,0 +1,1 @@
+INTERNAL: The /ptr:issue workflow now suggests compacting the agent's context at 250k tokens instead of 100k, and /clear when the next task is unrelated. (#905)

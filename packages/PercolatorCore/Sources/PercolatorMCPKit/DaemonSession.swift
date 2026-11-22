@@ -118,6 +118,17 @@ public actor DaemonSession: ToolContext {
         guard case .session = response else { throw Self.unexpected(response) }
     }
 
+    /// `session.spawn` from this session (#699). Waits for the person's answer (the daemon bounds it at 45 s); never resent
+    /// (a lost answer may hide a created child: the sidebar shows it). Daemon refusals are the tool error.
+    public func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?) async throws -> SpawnedSession {
+        let params = SessionSpawnParams(
+            sessionID: sessionID, prompt: prompt, base: base, projectRoot: projectRoot, provider: provider.map { ProviderID(rawValue: $0) }
+        )
+        let response = try await send(.sessionSpawn(params), resend: false, what: "session_create", lost: .session)
+        guard case .sessionCreated(let created) = response else { throw Self.unexpected(response) }
+        return SpawnedSession(id: created.session.id.description, name: created.session.name)
+    }
+
     /// `agent.compact` of the agent this server was launched for (#905); no agent id (launch without one) = a tool error.
     public func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult {
         guard let agentID else { throw ToolError("this server wasn't launched for an agent (no PERCOLATOR_MCP_AGENT), so it can't compact one") }
@@ -339,6 +350,8 @@ public actor DaemonSession: ToolContext {
         case workspace
         /// A prune (#810).
         case disk
+        /// A spawned child session.
+        case session
 
         var name: String {
             switch self {
@@ -346,6 +359,7 @@ public actor DaemonSession: ToolContext {
             case .simulator: "simulator"
             case .workspace: "workspace"
             case .disk: "checkout"
+            case .session: "daemon"
             }
         }
 
@@ -355,6 +369,7 @@ public actor DaemonSession: ToolContext {
             case .simulator: "simulator_screenshot or simulator_ui_tree"
             case .workspace: "workspace_layout"
             case .disk: "disk_usage"
+            case .session: "the sidebar (a created session appears there)"
             }
         }
     }

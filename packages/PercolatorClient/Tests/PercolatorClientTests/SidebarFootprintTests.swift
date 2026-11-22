@@ -83,6 +83,7 @@ import PercolatorProtocol
         ]
         let notShown: Set = [
             "terminals", "layout", "accountID", "namePending", "retitle", "browserTabs", "simulatorTabs", "previewTabs",
+            "spawnBudget", "parentID",  // parentID joins the footprint with the hierarchy rows (#704)
         ]
         let fields = Set(Mirror(reflecting: Fixtures.session("e", in: Self.alpha)).children.compactMap(\.label))
         #expect(fields == inFootprint.union(notShown))

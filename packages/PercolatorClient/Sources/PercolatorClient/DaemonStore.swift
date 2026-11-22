@@ -18,7 +18,7 @@ public struct CreatedSession: Sendable, Equatable {
 /// State changes only from a Welcome or an event; an intent's own answer is inserted only if its event hasn't arrived.
 /// Conversation and terminal streams are not here: views subscribe to them through `client`.
 @MainActor @Observable
-public final class DaemonStore {
+public final class DaemonStore { // swiftlint:disable:this type_body_length - each approval kind keeps its pending list + in-flight sets as stored state
     public enum Connection: Equatable, Sendable {
         case connecting
         case connected(daemonVersion: String)
@@ -132,6 +132,12 @@ public final class DaemonStore {
     @ObservationIgnored var answeringPersonApprovals: Set<String> = []
     /// Of those, the ones a `person.approval.resolved` ended meanwhile: a failed answer must not put their row back.
     @ObservationIgnored var personResolvedWhileAnswering: Set<String> = []
+    /// Agents' `session.spawn` requests waiting for the person (#699, ADR 0012), in arrival order: `session.spawnApproval`
+    /// appends (by id), `.resolved` removes, `answerSpawnApproval` removes at once (restored on failure). Reset on every
+    /// (re)connect: the daemon replays what is pending after the Welcome.
+    public internal(set) var pendingSpawnApprovals: [SpawnApprovalRequest] = []
+    @ObservationIgnored var answeringSpawnApprovals: Set<String> = []
+    @ObservationIgnored var spawnResolvedWhileAnswering: Set<String> = []
     /// Devices paired with this daemon (`device.list`, then `devices` events).
     public private(set) var devices: [Device] = [] {
         didSet { devicesRevision &+= 1 }
@@ -598,6 +604,7 @@ public final class DaemonStore {
         accountLogins = [:]; diskScanProgress = [:]
         pendingBrowserApprovals = []
         pendingPersonApprovals = []
+        pendingSpawnApprovals = []
         pendingPairing = nil
         devices = []
         remoteStatus = nil
@@ -624,6 +631,8 @@ public final class DaemonStore {
         case .browserApprovalResolved(let id): noteBrowserApprovalResolved(id)
         case .personApprovalRequested(let request): notePersonApproval(request)
         case .personApprovalResolved(let id): notePersonApprovalResolved(id)
+        case .spawnApprovalRequested(let request): noteSpawnApproval(request)
+        case .spawnApprovalResolved(let id): noteSpawnApprovalResolved(id)
         default: break
         }
         guard sequenced.seq > lastSeq else { return }
@@ -673,6 +682,7 @@ public final class DaemonStore {
         case .layoutRevealed(let reveal): layoutRevealFanOut.yield(reveal)
         case .browserApprovalRequested, .browserApprovalResolved: break  // applied above, before the seq guard
         case .personApprovalRequested, .personApprovalResolved: break  // applied above, before the seq guard
+        case .spawnApprovalRequested, .spawnApprovalResolved: break  // applied above, before the seq guard
         case .diskLowSpace(let report): lowSpaceReportFanOut.yield(report)  // one-shot; the menu bar helper notifies from it
         case .diskLowSpaceState(let state): lowSpaceVolumes = state.volumes
         case .diskUsageProgress(let progress): diskScanProgress[progress.projectID] = progress

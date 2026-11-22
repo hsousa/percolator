@@ -41,6 +41,18 @@ struct SessionsList: View {
         }
         // One card per group (its members together under its header) or per top-level project (#621).
         return List(selection: $scene.selection) {
+            // Agents asking to start a child session (#699): the person answers here, oldest first (the Mac shows the card
+            // in the asking session's surface; this app has none yet).
+            if !store.pendingSpawnApprovals.isEmpty {
+                Section {
+                    ForEach(store.pendingSpawnApprovals) { request in
+                        SpawnApprovalRow(request: request) { id, answer in try await store.answerSpawnApproval(id, answer) }
+                            .id(request.id)
+                            .listRowInsets(EdgeInsets(top: 0, leading: Spacing.l, bottom: 0, trailing: Spacing.l))
+                    }
+                }
+                .accessibilityIdentifier("spawn-approvals")
+            }
             ForEach(SidebarModel.cards(items)) { card in
                 switch card {
                 case .group(let group, let members):

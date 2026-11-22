@@ -7,7 +7,7 @@ import PercolatorProtocol
 /// answer first and send nothing. Tabs are named by references (`WorkspaceTab`): `diff`, `files`, `settings`,
 /// `agent:<id>`, `tasks:<id>`, `terminal:<id>`, `browser:<id>`, `simulator:<id>`, `preview:<id>`.
 public enum WorkspaceTools {
-    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact, report]
+    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact, report, create]
 
     /// The `tab` argument of close/move/reveal. Etiquette lives in `MCPServer.instructions`.
     static let tabProperty: JSONValue = .object([
@@ -251,6 +251,44 @@ public enum WorkspaceTools {
         }
         try await context.reportSession(state: state, summary: summary)
         return ToolResult(text: "Reported this session as \(state.rawValue): \"\(summary)\".")
+    }
+
+    /// `session_create` (#699, ADR 0012): a child session for separate work, with the person's approval.
+    static let create = ToolDefinition(
+        name: "session_create",
+        description: """
+            Start a new session (its own worktree and agent) for separate work: an unrelated bug you found, or one part of a \
+            bigger job you are splitting up. The person decides: each request asks them to allow it (or they have allowed a \
+            budget for this session), so the call can wait up to 45 seconds and can be refused. Don't use it for work that \
+            belongs in this session. `prompt` is the new agent's whole task, written so it needs no other context. A session \
+            made this way can't create sessions itself, and only a limited number run at once. `base` is the branch to start \
+            from (default: the project's default branch), `project_root: true` works in the project folder instead of a new \
+            worktree, `provider` picks another agent (default: this session's). The answer names the new session.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "prompt": .object(["type": .string("string"), "description": .string("The task for the new session's agent.")]),
+            "base": .object(["type": .string("string"), "description": .string("Branch to start the worktree from.")]),
+            "project_root": .object(["type": .string("boolean"), "description": .string("Work in the project root, no new worktree.")]),
+            "provider": .object(["type": .string("string"), "description": .string("Agent provider id, e.g. claude or codex.")]),
+        ], required: ["prompt"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["prompt", "base", "project_root", "provider"])
+        let prompt = try args.string("prompt").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty, prompt.utf8.count <= SessionSpawnParams.maxPromptBytes else {
+            throw ToolError("prompt must be 1...\(SessionSpawnParams.maxPromptBytes) bytes")
+        }
+        func oneLine(_ name: String) throws -> String? {
+            guard let value = try args.optionalString(name) else { return nil }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.utf8.count <= 256, !trimmed.contains(where: { $0.isNewline || $0.asciiValue.map { $0 < 32 } == true }) else {
+                throw ToolError("\(name) must be one short line")
+            }
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        let spawned = try await context.spawnSession(
+            prompt: prompt, base: try oneLine("base"), projectRoot: try args.optionalBool("project_root"), provider: try oneLine("provider")
+        )
+        return ToolResult(text: "Created session \(spawned.id) \"\(SimulatorFormat.sanitized(spawned.name, max: 200))\"; its agent is working on the prompt.")
     }
 
     /// Longest `session_compact` `focus` accepted, in characters.

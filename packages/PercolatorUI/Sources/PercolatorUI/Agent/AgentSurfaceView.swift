@@ -44,6 +44,9 @@ public struct AgentSurfaceView: View {
     let onNewSessionInstead: ((String) -> Void)?
     let onArchiveInstead: (() -> Void)?
     let providerRecovery: ProviderRecovery
+    /// Open spawn requests of this session's agents (#699) and the answer path; nil `onAnswerSpawn` (a host without one) shows none.
+    let spawnApprovals: [SpawnApprovalRequest]
+    let onAnswerSpawn: (@MainActor (String, SpawnApprovalAnswer) async throws -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The composer's field is first responder (both ways; a plain Bool: `ComposerTextView.focus`).
     @State private var composerFocused = false
@@ -113,8 +116,12 @@ public struct AgentSurfaceView: View {
         onFork: (@MainActor @Sendable (MessageTarget) -> Void)? = nil,
         attachments: ComposerAttachmentsInput? = nil, providerBlock: ProviderBlock? = nil,
         onNewSessionInstead: ((String) -> Void)? = nil, onArchiveInstead: (() -> Void)? = nil,
-        providerRecovery: ProviderRecovery = ProviderRecovery(), state: AgentSurfaceState? = nil
+        providerRecovery: ProviderRecovery = ProviderRecovery(), state: AgentSurfaceState? = nil,
+        spawnApprovals: [SpawnApprovalRequest] = [],
+        onAnswerSpawn: (@MainActor (String, SpawnApprovalAnswer) async throws -> Void)? = nil
     ) {
+        self.spawnApprovals = spawnApprovals
+        self.onAnswerSpawn = onAnswerSpawn
         self.state = state
         self.providerRecovery = providerRecovery
         self.providerBlock = providerBlock
@@ -185,6 +192,18 @@ public struct AgentSurfaceView: View {
             }
             AgentTodoSection(session: session, provider: provider, onOpenTasks: onOpenTasks)
             Group { pendingRequests(facts.pendingRequests) }.id(session.agentID)
+            if let onAnswerSpawn {
+                // This session's agents asking to start a child (#699): the person answers here, oldest first.
+                ForEach(spawnApprovals) { request in
+                    SpawnApprovalRow(
+                        request: request, bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(surfaceHeight: surfaceHeight, requests: facts.pendingRequests.count + spawnApprovals.count),
+                        answer: onAnswerSpawn
+                    )
+                    .id(request.id)
+                    .padding(.horizontal, AgentSurfaceRules.blockInset)
+                    .contentColumn()
+                }
+            }
             if let limit = LimitBannerModel.bannerLimit(for: activity) {
                 LimitBanner(
                     limit: limit, accountName: limitAccountName, accountChoices: accountChoices,
@@ -293,7 +312,7 @@ public struct AgentSurfaceView: View {
                 isResponding: session.respondingTo.contains(request.id),
                 // Only the oldest request answers to ⏎ / ⌘⌫, and not while the person is typing in the composer.
                 bindsShortcuts: PendingShortcuts.binds(index: index, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus),
-                bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(surfaceHeight: surfaceHeight, requests: requests.count)
+                bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(surfaceHeight: surfaceHeight, requests: requests.count + (onAnswerSpawn == nil ? 0 : spawnApprovals.count))
             ) { decision in
                 Task { await session.respond(to: request.id, decision: decision) }
             }

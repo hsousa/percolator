@@ -54,6 +54,8 @@
 ## Person verification (#561)
 - `DaemonStore.isUnverified` = the link's `Welcome.unverified` (false when stopped). `SocketConnector` with a `personTicket` source: an unverified welcome is closed and connected ONCE more with a fresh ticket (second answer stands); each nil-ticket reason logged (`dev.percolator.client`/`person`). `PersonVerification` = ONE wording (`refusal`, `banner`); `AgentSession.failure` maps `personRequired` to `refusal`.
 
+- Spawn approvals (#699, `DaemonStore+SpawnApprovals.swift`): `pendingSpawnApprovals` = `session.spawnApproval` by id minus `.resolved`, before the seq guard, reset by `adopt`; `answerSpawnApproval(id, answer)` through `answerPending` like the person ones; `revokeSpawnBudget(sessionID:)`. No notification (UI shows the card).
+
 ## Person approvals (#492, ADR 0005; `DaemonStore+PersonApprovals.swift`)
 - `pendingPersonApprovals` = `person.approval` by id minus `.resolved`, applied before the seq guard (hello replay), reset by `adopt`: same rules as `pendingBrowserApprovals`. `answerPersonApproval(id, allow:)` = same remove/restore rules: both go through `answerPending` (`DaemonStore+PendingAnswers.swift`), own in-flight sets. `PendingRoutes.requestHost`/`takeHost` = host-only one-shot (a person approval click). No `NotificationKind`: clients notify from the list (PercolatorUI `PersonApprovalNotifier`).
 

@@ -49,7 +49,8 @@ struct ManagerFixture {
         attachmentPrepareHook: (@Sendable () -> Void)? = nil,
         mcp: (tokens: ToolTokenRegistry, command: URL?)? = nil,
         upsertWindow: Duration = StateStore.defaultUpsertWindow,
-        worktreeReuse: Bool = false
+        worktreeReuse: Bool = false,
+        spawnClock: any Clock<Duration> = ContinuousClock()
     ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -100,7 +101,8 @@ struct ManagerFixture {
         )
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
-            terminals: terminals, accounts: accounts, paths: paths, hostID: host, cleaner: cleaner, now: { now }
+            terminals: terminals, accounts: accounts, paths: paths, hostID: host, cleaner: cleaner, now: { now },
+            spawnClock: spawnClock
         )
         await manager.installQueueHooks()
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")

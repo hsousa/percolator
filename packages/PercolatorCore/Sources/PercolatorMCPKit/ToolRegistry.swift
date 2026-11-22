@@ -29,6 +29,9 @@ public protocol ToolContext: Sendable {
     func renameSession(title: String) async throws
     /// `session.report` (#698) for this session: its outcome. Resent after a lost connection (the same report twice is one report).
     func reportSession(state: SessionOutcomeState, summary: String) async throws
+    /// `session.spawn` (#699): asks the daemon (and through it the person) for a child session of this one. Never resent
+    /// after a lost connection: the first request may have created the child.
+    func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?) async throws -> SpawnedSession
     /// `agent.compact` (#905) of the agent this server was launched for: queues its compaction behind the running turn.
     /// Resent after a lost connection (a compaction already queued answers `alreadyQueued`).
     func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult
@@ -114,6 +117,16 @@ public struct ToolImage: Sendable, Equatable {
     public init(data: Data, mimeType: String) {
         self.data = data
         self.mimeType = mimeType
+    }
+}
+
+/// The child `session_create` made (#699): its wire id (`host:local`) and name.
+public struct SpawnedSession: Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
     }
 }
 

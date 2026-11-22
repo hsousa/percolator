@@ -63,6 +63,8 @@ public struct PaletteSettingsPane: Hashable, Sendable {
     func openProjectSettings(of project: ProjectID, on host: HostRef)
     /// Archive, after the palette's confirm step (the app's own refusal dialogs still apply).
     func archive(session: SessionID, on host: HostRef)
+    /// Clears the session's spawn budget (#699): its agent asks the person again before creating a session.
+    func revokeSpawnBudget(session: SessionID, on host: HostRef)
     func copy(_ text: String)
     /// A path on This Mac.
     func revealInFinder(_ path: String)

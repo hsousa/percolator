@@ -147,11 +147,14 @@ public struct RequestHandler: RequestHandling {
     }
 
     public func pendingNotices(scope: ToolScope?) async -> [Event] {
-        guard scope == nil, let browser else { return [] }
-        return await browser.pendingApprovals().map { .browserApprovalRequested($0) }
+        guard scope == nil else { return [] }
+        let spawns = await manager.pendingSpawnApprovals().map { Event.spawnApprovalRequested($0) }
+        guard let browser else { return spawns }
+        return await browser.pendingApprovals().map { .browserApprovalRequested($0) } + spawns
     }
 
     public func connectionClosing(_ connection: UUID) async {
+        await manager.spawnAskerGone(connection)
         await browser?.callerClosing(connection)
     }
 
@@ -196,6 +199,16 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.renameSession(params))
             case .sessionReport(let params):
                 return .session(try await manager.reportSession(params))
+            case .sessionSpawn(let params):
+                // Only a tool's agent spawns (`allows` pins its own session); the person and the apps never send it.
+                guard isTool else { return .failure(ProtocolError(code: .permissionDenied, message: "session.spawn is only for an agent's tool")) }
+                return .sessionCreated(try await manager.spawnSession(params, asker: connection))
+            case .spawnApprovalAnswer(let params):
+                // Person-only (`PersonOnly.candidate`): the gate admitted it.
+                try await manager.answerSpawnApproval(params)
+                return .accepted
+            case .sessionRevokeSpawnBudget(let target):
+                return .session(try await manager.revokeSpawnBudget(target.sessionID))
             case .linkPreview(let params):
                 return .linkPreview(try await linkPreview(params.url))
             case .sessionPreviewWorkspace(let params):
@@ -404,6 +417,9 @@ public struct RequestHandler: RequestHandling {
             return params.sessionID == scope.sessionID && params.branch == nil
         case .sessionReport(let params):
             // `session_report` (#698): its own session's outcome only.
+            return params.sessionID == scope.sessionID
+        case .sessionSpawn(let params):
+            // `session_create` (#699): spawned from its own session only (the daemon refuses a child, asks the person).
             return params.sessionID == scope.sessionID
         case .agentCompact(let params):
             // `session_compact` (#905): the calling agent's own conversation only.

@@ -458,6 +458,10 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var previewTabs: [PreviewTab]?
     /// What the session's agent reported (`session.report`); nil until it does and after the next turn starts. Added in 122 (#698).
     public var outcome: SessionOutcome?
+    /// The session that spawned this one (`session.spawn`); nil for every other session, and after a detach. Added in 123 (#699).
+    public var parentID: SessionID?
+    /// What the person let this session's agent spawn unasked; nil = ask each time. Added in 123 (#699).
+    public var spawnBudget: SpawnBudget?
 
     public init(
         id: SessionID,
@@ -478,7 +482,9 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         browserTabs: [BrowserTab]? = nil,
         simulatorTabs: [SimulatorTab]? = nil,
         previewTabs: [PreviewTab]? = nil,
-        outcome: SessionOutcome? = nil
+        outcome: SessionOutcome? = nil,
+        parentID: SessionID? = nil,
+        spawnBudget: SpawnBudget? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -499,11 +505,13 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.simulatorTabs = simulatorTabs
         self.previewTabs = previewTabs
         self.outcome = outcome
+        self.parentID = parentID
+        self.spawnBudget = spawnBudget
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, retitle, git, browserTabs,
-            simulatorTabs, previewTabs, outcome
+            simulatorTabs, previewTabs, outcome, parentID, spawnBudget
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -528,6 +536,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         simulatorTabs = (try? container.decodeIfPresent([SimulatorTab].self, forKey: .simulatorTabs)) ?? nil
         previewTabs = container.decodeLossyPreviewTabs(forKey: .previewTabs)
         outcome = (try? container.decodeIfPresent(SessionOutcome.self, forKey: .outcome)) ?? nil
+        parentID = (try? container.decodeIfPresent(SessionID.self, forKey: .parentID)) ?? nil
+        spawnBudget = (try? container.decodeIfPresent(SpawnBudget.self, forKey: .spawnBudget)) ?? nil
     }
 }
 

@@ -31,6 +31,7 @@ actor HostToolContext: ToolContext {
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab { throw Self.unused }
     func renameSession(title: String) async throws { throw Self.unused }
     func reportSession(state: SessionOutcomeState, summary: String) async throws { throw Self.unused }
+    func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?) async throws -> SpawnedSession { throw Self.unused }
     func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult { throw Self.unused }
     func diskUsage() async throws -> DiskUsage { throw Self.unused }
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult { throw Self.unused }

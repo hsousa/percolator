@@ -13,7 +13,7 @@ public enum PersonOnly: Hashable, Sendable {
     /// `RequestHandling`'s default; `RequestHandler` narrows it to the loosening direction from current state.
     public static func candidate(_ request: Request) -> PersonOnly? {
         switch request {
-        case .agentRespond, .browserSitesAnswer, .personApprovalAnswer: .answer
+        case .agentRespond, .browserSitesAnswer, .personApprovalAnswer, .spawnApprovalAnswer, .sessionRevokeSpawnBudget: .answer
         case .pairingApprove: .approvable(summary: "Pair a new device with this Mac")
         case .invitationCreate: .approvable(summary: "Create an invitation to pair a device")
         case .remoteConfigure: .approvable(summary: "Change remote access")

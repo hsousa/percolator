@@ -341,6 +341,11 @@ public actor StateStore {
         sessionsByID[id]
     }
 
+    /// The sessions `session.spawn`ed by `parent` that are still attached to it (#699).
+    public func children(of parent: SessionID) -> [Session] {
+        sessionsByID.values.filter { $0.parentID == parent }
+    }
+
     public func session(containingAgent id: AgentID) -> Session? {
         sessionsByID.values.first { $0.agents.contains { $0.id == id } }
     }

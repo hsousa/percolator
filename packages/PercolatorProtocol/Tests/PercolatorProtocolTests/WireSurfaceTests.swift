@@ -47,6 +47,9 @@ import Testing
         case .sessionUnarchive: "session.unarchive"
         case .sessionRename: "session.rename"
         case .sessionReport: "session.report"
+        case .sessionSpawn: "session.spawn"
+        case .spawnApprovalAnswer: "session.spawnApproval.answer"
+        case .sessionRevokeSpawnBudget: "session.revokeSpawnBudget"
         case .layoutApply: "layout.apply"
         case .layoutReveal: "layout.reveal"
         case .sessionMarkSeen: "session.markSeen"
@@ -281,6 +284,8 @@ import Testing
         case .browserApprovalRequested: "browser.approval"
         case .browserApprovalResolved: "browser.approval.resolved"
         case .layoutRevealed: "layout.revealed"
+        case .spawnApprovalRequested: "session.spawnApproval"
+        case .spawnApprovalResolved: "session.spawnApproval.resolved"
         case .personApprovalRequested: "person.approval"
         case .personApprovalResolved: "person.approval.resolved"
         case .diskLowSpace: "disk.lowSpace"
@@ -459,6 +464,7 @@ import Testing
         120: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         121: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         122: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        123: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -539,6 +545,7 @@ import Testing
         120: ["mac", "ios", "cli", "test", "tool"],
         121: ["mac", "ios", "cli", "test", "tool"],
         122: ["mac", "ios", "cli", "test", "tool"],
+        123: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -616,6 +623,7 @@ import Testing
         120: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         121: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         122: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
+        123: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -661,6 +669,9 @@ import Testing
             .sessionUnarchive(SessionTarget(sessionID: session.id)),
             .sessionRename(SessionRenameParams(sessionID: session.id, name: "n", branch: "b")),
             .sessionReport(SessionReportParams(sessionID: session.id, state: .done, summary: "s")),
+            .sessionSpawn(SessionSpawnParams(sessionID: session.id, prompt: "p")),
+            .spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .deny)),
+            .sessionRevokeSpawnBudget(SessionTarget(sessionID: session.id)),
             .layoutApply(LayoutApplyParams(sessionID: session.id, op: .closeTab(.diff))),
             .layoutReveal(LayoutRevealParams(sessionID: session.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session.id)),
@@ -877,6 +888,10 @@ import Testing
             .browserApprovalRequested(BrowserApprovalRequest(id: "r", sessionID: session.id, tabID: browserTab, project: "/p", site: "example.com", url: "https://example.com/", firstGrant: true)),
             .browserApprovalResolved("r"),
             .layoutRevealed(LayoutRevealParams(sessionID: session.id, surface: .diff)),
+            .spawnApprovalRequested(SpawnApprovalRequest(
+                id: "r", sessionID: session.id, sessionName: "n", promptExcerpt: "p", workspace: "w", expiresAt: Date(timeIntervalSince1970: 0)
+            )),
+            .spawnApprovalResolved("r"),
             .personApprovalRequested(PersonApprovalRequest(id: "r", summary: "s", origin: "o", provenance: "p", expiresAt: Date(timeIntervalSince1970: 0))),
             .personApprovalResolved("r"),
             .diskLowSpace(DiskLowSpaceWireTests.report), .diskLowSpaceState(DiskLowSpaceStateWireTests.state),
@@ -1072,6 +1087,7 @@ import Testing
         120: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         121: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         122: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        123: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1220,5 +1236,6 @@ extension WireSurfaceTests {
         120: [64, 96, 96],
         121: [64, 96, 96],
         122: [64, 96, 96],
+        123: [64, 96, 96],
     ]
 }

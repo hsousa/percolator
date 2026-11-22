@@ -310,8 +310,13 @@ import PercolatorProtocol
             .sessionArchive(SessionArchiveParams(sessionID: session, removeWorktree: false, force: true)),
             .sessionUnarchive(SessionTarget(sessionID: session)),
             .sessionRename(SessionRenameParams(sessionID: rig.other.id, name: "renamed", branch: nil)),
-            // Allowed only for the caller's own session (`sessionReportIsAllowedForTheCallersOwnSessionOnly`): another's is denied.
+            // Allowed only for the caller's own session (`SessionReportToolTests`): another's is denied.
             .sessionReport(SessionReportParams(sessionID: rig.other.id, state: .done, summary: "x")),
+            // Allowed only from the caller's own session (`SessionCreateToolTests`): another's is denied.
+            .sessionSpawn(SessionSpawnParams(sessionID: rig.other.id, prompt: "x")),
+            // The person's (#699): a tool never answers a spawn approval or clears a budget.
+            .spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .allowOnce)),
+            .sessionRevokeSpawnBudget(SessionTarget(sessionID: session)),
             .layoutApply(LayoutApplyParams(sessionID: session, op: .closeTab(.agent(agent)))),
             .layoutReveal(LayoutRevealParams(sessionID: rig.other.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session)),
@@ -441,7 +446,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 155
+    static let kindCount = 158
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -633,6 +638,9 @@ import PercolatorProtocol
         case .attachmentMovePending: 152
         case .attachmentDiscardPending: 153
         case .sessionReport: 154
+        case .sessionSpawn: 155
+        case .spawnApprovalAnswer: 156
+        case .sessionRevokeSpawnBudget: 157
         }
     }
 }

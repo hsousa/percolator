@@ -114,6 +114,11 @@ import PercolatorProtocol
                 })
             }
         }
+        if session.spawnBudget != nil {
+            list.append(PaletteAction(id: "revoke-spawn-budget", title: paletteText("Revoke Session Creation Budget"), symbol: "xmark.circle") {
+                actions.revokeSpawnBudget(session: id, on: host)
+            })
+        }
         list.append(PaletteAction(id: "archive", title: paletteText("Archive Session"), symbol: "archivebox") {
             actions.archive(session: id, on: host)
         })

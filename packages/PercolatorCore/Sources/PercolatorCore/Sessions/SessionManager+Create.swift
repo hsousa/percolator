@@ -236,6 +236,11 @@ extension SessionManager {
     /// A session that needs a checkout is stored as `.creating` before it starts (#667), so clients show it at once; it
     /// holds the session's operation guard until it is `.idle`, so nothing else acts on a half-made workspace.
     public func createSession(_ params: SessionCreateParams) async throws -> SessionCreated {
+        try await createSession(params, parentID: nil)
+    }
+
+    /// `parentID`: set on the session in the same insert (`session.spawn`, #699), so a child never exists without its parent.
+    func createSession(_ params: SessionCreateParams, parentID: SessionID?) async throws -> SessionCreated {
         // Counted with no suspension after the lookup: a removal marked before this refuses it, one marked after waits for it.
         guard let project = await store.project(params.projectID), beginProjectCreate(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
@@ -282,7 +287,8 @@ extension SessionManager {
             lastActivityAt: timestamp,
             accountID: accountID,
             // Pending only when something will name it (no namer: `PERCOLATOR_AUTONAME=0`, or tests).
-            namePending: naming.autoNaming && namer != nil ? true : nil
+            namePending: naming.autoNaming && namer != nil ? true : nil,
+            parentID: parentID
         )
         // A fresh id: never busy. Held until the session is ready, so an archive, prompt or terminal is refused meanwhile.
         try await beginOperation(on: session.id)

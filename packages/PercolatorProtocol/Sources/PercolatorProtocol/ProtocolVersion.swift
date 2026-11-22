@@ -144,6 +144,9 @@
 ///     `HostSettings.autoCompactAfter|idleCompaction` (optional) (#911)
 /// 122: `session.report` (`SessionReportParams`) -> `.session`, `Session.outcome` (`SessionOutcome`, optional),
 ///     `NotificationKind` `reportedDone|reportedBlocked|reportedFailed` (#698)
+/// 123: `session.spawn` (`SessionSpawnParams`) -> `.sessionCreated`, `session.spawnApproval.answer` -> `.accepted`,
+///     `session.revokeSpawnBudget` -> `.session`, events `session.spawnApproval|.resolved`, `Session.parentID|spawnBudget`
+///     (optional) (#699)
 public enum ProtocolVersion {
-    public static let current = 122
+    public static let current = 123
 }

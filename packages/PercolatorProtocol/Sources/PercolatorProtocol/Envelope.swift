@@ -41,6 +41,12 @@ public enum Request: Sendable, Equatable {
     case sessionRename(SessionRenameParams)
     /// `session.report`: the session's own agent reports done/blocked/failed; answered with `.session`. Added in 122 (#698).
     case sessionReport(SessionReportParams)
+    /// `session.spawn`: a tool's agent asks for a child session; answered with `.sessionCreated` after the person's approval. Tool only. Added in 123 (#699).
+    case sessionSpawn(SessionSpawnParams)
+    /// `session.spawnApproval.answer`: the person answers a spawn approval -> `.accepted`. Person-only. Added in 123 (#699).
+    case spawnApprovalAnswer(SpawnApprovalAnswerParams)
+    /// `session.revokeSpawnBudget`: clears the session's spawn budget -> `.session`. Person-only. Added in 123 (#699).
+    case sessionRevokeSpawnBudget(SessionTarget)
     /// `project.branches`: the project's local branches; answered with `.branches`. Added in 37.
     case projectBranches(ProjectBranchesParams)
     /// `link.preview`: resolve a URL to a preview card; answered with `.linkPreview`. Added in 43 (#228).
@@ -268,6 +274,9 @@ public enum Request: Sendable, Equatable {
         case .sessionUnarchive: "session.unarchive"
         case .sessionRename: "session.rename"
         case .sessionReport: "session.report"
+        case .sessionSpawn: "session.spawn"
+        case .spawnApprovalAnswer: "session.spawnApproval.answer"
+        case .sessionRevokeSpawnBudget: "session.revokeSpawnBudget"
         case .projectBranches: "project.branches"
         case .projectIconImage: "project.iconImage"
         case .projectImportIcon: "project.importIcon"
@@ -429,6 +438,9 @@ public enum Request: Sendable, Equatable {
         case .sessionUnarchive(let target): try container.encode(target, forKey: key)
         case .sessionRename(let params): try container.encode(params, forKey: key)
         case .sessionReport(let params): try container.encode(params, forKey: key)
+        case .sessionSpawn(let params): try container.encode(params, forKey: key)
+        case .spawnApprovalAnswer(let params): try container.encode(params, forKey: key)
+        case .sessionRevokeSpawnBudget(let target): try container.encode(target, forKey: key)
         case .projectBranches(let params): try container.encode(params, forKey: key)
         case .projectIconImage(let params): try container.encode(params, forKey: key)
         case .projectImportIcon(let params): try container.encode(params, forKey: key)
@@ -565,6 +577,9 @@ public enum Request: Sendable, Equatable {
         case "session.unarchive": .sessionUnarchive(try container.decode(SessionTarget.self, forKey: key))
         case "session.rename": .sessionRename(try container.decode(SessionRenameParams.self, forKey: key))
         case "session.report": .sessionReport(try container.decode(SessionReportParams.self, forKey: key))
+        case "session.spawn": .sessionSpawn(try container.decode(SessionSpawnParams.self, forKey: key))
+        case "session.spawnApproval.answer": .spawnApprovalAnswer(try container.decode(SpawnApprovalAnswerParams.self, forKey: key))
+        case "session.revokeSpawnBudget": .sessionRevokeSpawnBudget(try container.decode(SessionTarget.self, forKey: key))
         case "project.branches": .projectBranches(try container.decode(ProjectBranchesParams.self, forKey: key))
         case "project.iconImage": .projectIconImage(try container.decode(ProjectIconImageParams.self, forKey: key))
         case "project.importIcon": .projectImportIcon(try container.decode(ImportProjectIconParams.self, forKey: key))
@@ -1036,6 +1051,10 @@ public enum Event: Sendable, Equatable {
     /// A person-only request from a client that isn't the person waits for the person's answer; shown until
     /// `personApprovalResolved`. Added in 87 (#488, ADR 0005).
     case personApprovalRequested(PersonApprovalRequest)
+    /// A tool's agent asked to spawn a child session and waits for the person; ends with `spawnApprovalResolved`. Added in 123 (#699).
+    case spawnApprovalRequested(SpawnApprovalRequest)
+    /// The spawn approval with this id was answered, expired or its asker went away. Added in 123 (#699).
+    case spawnApprovalResolved(String)
     /// The person approval with this id was answered, expired or its asker disconnected; clients drop it. Added in 87.
     case personApprovalResolved(String)
     /// The low-space monitor reclaimed on a volume, or it stays low with nothing left to free; once per episode. Carries no
@@ -1079,6 +1098,8 @@ public enum Event: Sendable, Equatable {
         case .browserApprovalResolved: "browser.approval.resolved"
         case .layoutRevealed: "layout.revealed"
         case .personApprovalRequested: "person.approval"
+        case .spawnApprovalRequested: "session.spawnApproval"
+        case .spawnApprovalResolved: "session.spawnApproval.resolved"
         case .personApprovalResolved: "person.approval.resolved"
         case .diskLowSpace: "disk.lowSpace"
         case .diskLowSpaceState: "disk.lowSpaceState"
@@ -1120,6 +1141,8 @@ public enum Event: Sendable, Equatable {
         case .browserApprovalResolved(let id): try container.encode(id, forKey: key)
         case .layoutRevealed(let params): try container.encode(params, forKey: key)
         case .personApprovalRequested(let request): try container.encode(request, forKey: key)
+        case .spawnApprovalRequested(let request): try container.encode(request, forKey: key)
+        case .spawnApprovalResolved(let id): try container.encode(id, forKey: key)
         case .personApprovalResolved(let id): try container.encode(id, forKey: key)
         case .diskLowSpace(let report): try container.encode(report, forKey: key)
         case .diskLowSpaceState(let state): try container.encode(state, forKey: key)
@@ -1159,6 +1182,8 @@ public enum Event: Sendable, Equatable {
         case "browser.approval.resolved": .browserApprovalResolved(try container.decode(String.self, forKey: key))
         case "layout.revealed": .layoutRevealed(try container.decode(LayoutRevealParams.self, forKey: key))
         case "person.approval": .personApprovalRequested(try container.decode(PersonApprovalRequest.self, forKey: key))
+        case "session.spawnApproval": .spawnApprovalRequested(try container.decode(SpawnApprovalRequest.self, forKey: key))
+        case "session.spawnApproval.resolved": .spawnApprovalResolved(try container.decode(String.self, forKey: key))
         case "person.approval.resolved": .personApprovalResolved(try container.decode(String.self, forKey: key))
         case "disk.lowSpace": .diskLowSpace(try container.decode(DiskLowSpace.self, forKey: key))
         case "disk.lowSpaceState": .diskLowSpaceState(try container.decode(DiskLowSpaceState.self, forKey: key))

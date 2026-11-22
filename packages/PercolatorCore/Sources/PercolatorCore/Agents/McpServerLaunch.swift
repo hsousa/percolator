@@ -50,7 +50,8 @@ struct McpServerLaunch: Sendable, Hashable {
         `workspace_move` and `workspace_close` move and close tabs, and `workspace_region` collapses or sizes the bottom \
         and side regions. `session_rename` renames this session, only when the person asks for it. \
         `session_compact` compacts your own conversation when your turn ends: call it at a natural boundary when the context is large. \
-        `session_report` says this session is done, blocked or failed: only when the work is really finished or stuck, not after every turn.
+        `session_report` says this session is done, blocked or failed: only when the work is really finished or stuck, not after every turn. \
+        `session_create` starts a separate session for unrelated or split-off work, only with the person's approval.
         """
     /// The built-in hint for the disk tools (#810, ADR 0018); when to prune is in `MCPServer.instructions`.
     static let diskHint = """

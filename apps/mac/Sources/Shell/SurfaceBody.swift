@@ -374,7 +374,10 @@ private struct AgentSurfaceHost: View, Equatable {
             },
             providerRecovery: providerRecovery,
             // The window's per-agent state (ADR 0016): fetched here, never an `AgentTab` input (#634).
-            state: scene.surfaceState(for: agentID)
+            state: scene.surfaceState(for: agentID),
+            // Agents of this session asking to start a child session (#699): answered in the card, person-only.
+            spawnApprovals: store.pendingSpawnApprovals.filter { $0.sessionID == sessionID },
+            onAnswerSpawn: { [weak store] id, answer in try await store?.answerSpawnApproval(id, answer) }
         )
         // The agent's transcript layouts (ADR 0014), kept with its warm session: a switch back lays nothing out.
         .environment(\.transcriptLayouts, TranscriptLayoutSource(scope: actions.host, agent: agentID))

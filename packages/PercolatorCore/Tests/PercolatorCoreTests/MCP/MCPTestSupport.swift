@@ -45,6 +45,7 @@ actor FakeToolContext: ToolContext {
         case openPreview(String, LayoutRegion?)
         case rename(String)
         case report(SessionOutcomeState, String)
+        case spawn(prompt: String, base: String?, projectRoot: Bool?, provider: String?)
         case compact(focus: String?, minTokens: Int?)
     }
 
@@ -148,6 +149,15 @@ actor FakeToolContext: ToolContext {
     func reportSession(state: SessionOutcomeState, summary: String) async throws {
         workspaceCalls.append(.report(state, summary))
         if let failure { throw failure }
+    }
+
+    /// What the daemon answers `session.spawn` (#699).
+    var spawnAnswer = SpawnedSession(id: "test:child-1", name: "Fix the flaky test")
+
+    func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?) async throws -> SpawnedSession {
+        workspaceCalls.append(.spawn(prompt: prompt, base: base, projectRoot: projectRoot, provider: provider))
+        if let failure { throw failure }
+        return spawnAnswer
     }
 
     /// What the daemon answers `agent.compact` (#905).

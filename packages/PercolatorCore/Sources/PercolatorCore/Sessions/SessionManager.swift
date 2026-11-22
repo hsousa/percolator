@@ -24,6 +24,10 @@ public actor SessionManager {
     /// Settings of removed projects, restored when the folder is added again (#250).
     nonisolated let rememberedProjects: RememberedProjects
     let hostID: HostID
+    /// Open `session.spawn` approvals (#699, `+Spawn`).
+    let spawnApprovals: SpawnApprovals
+    /// Spawns past their budget/concurrency check whose child isn't stored yet, per parent: counted with the stored children.
+    var spawnReservations: [SessionID: Int] = [:]
     let now: @Sendable () -> Date
     private var busySessions: Set<SessionID> = []
     private(set) var shuttingDown = false
@@ -146,8 +150,10 @@ public actor SessionManager {
         paths: PercolatorPaths,
         hostID: HostID,
         cleaner: (any WorktreeArtifactCleaning)? = nil,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        spawnClock: any Clock<Duration> = ContinuousClock()
     ) {
+        self.spawnApprovals = SpawnApprovals(publish: { await store.publishNotice($0) }, clock: spawnClock, now: now)
         self.cleaner = cleaner
         self.store = store
         self.worktrees = worktrees

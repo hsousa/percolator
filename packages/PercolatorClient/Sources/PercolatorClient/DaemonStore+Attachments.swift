@@ -2,6 +2,9 @@ import Foundation
 import PercolatorProtocol
 
 extension DaemonStore {
+    /// The connection staged (pending) attachments go over (#908); nil without a daemon link.
+    public var attachmentTransport: (any AttachmentTransport)? { client }
+
     /// `attachment.derive` (#271): stored image `id` of `agent` at `imageSize`, stored beside it. A remote daemon admits it
     /// only under the agent's session topic (`send(_:holdingTopicOf:)`).
     public func deriveAttachment(agent: AgentID, id: AttachmentID, imageSize: ImageSizePreset) async throws -> AttachmentInfo {

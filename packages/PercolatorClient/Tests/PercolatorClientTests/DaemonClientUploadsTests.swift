@@ -110,4 +110,17 @@ import Testing
         #expect(await !client.isClosed)
         await client.close()
     }
+
+    @Test func pendingFormsReachTheWire() async throws {
+        let (client, daemon, _) = await Self.connect()
+        let app = ProjectID(host: HostID(rawValue: "t"), local: "p1"), site = ProjectID(host: HostID(rawValue: "t"), local: "p2")
+        _ = try await client.beginAttachment(agent: Self.agent, name: "a", mimeType: "x/y", size: 1, projectID: app)
+        try await client.movePendingAttachments(agent: Self.agent, from: app, to: site)
+        try await client.discardPendingAttachments(agent: Self.agent, project: site)
+        let seen = daemon.requests.withLock { $0 }
+        #expect(seen.contains(.attachmentBegin(AttachmentBeginParams(agentID: Self.agent, name: "a", mimeType: "x/y", size: 1, projectID: app))))
+        #expect(seen.contains(.attachmentMovePending(AttachmentMovePendingParams(agentID: Self.agent, fromProjectID: app, toProjectID: site))))
+        #expect(seen.contains(.attachmentDiscardPending(AttachmentDiscardPendingParams(projectID: site, agentID: Self.agent))))
+        await client.close()
+    }
 }

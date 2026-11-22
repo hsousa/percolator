@@ -64,7 +64,9 @@ public final class AttachmentUploads {
     public private(set) var presets: [UploadToken: ImageSizePreset] = [:]
     /// Called when an upload becomes `.ready`; the registry wires it to `AttachmentPreviews.noteStored`.
     @ObservationIgnored var onReady: (@MainActor (AttachmentInfo) -> Void)?
-    let agentID: AgentID
+    public let agentID: AgentID
+    /// Set: `agentID` is a New Session draft's pending core agent of this project (#908, ADR 0021), not an existing agent.
+    public private(set) var projectID: ProjectID?
     @ObservationIgnored private let transport: @MainActor () -> (any AttachmentTransport)?
     @ObservationIgnored private let hold: TopicHold
     @ObservationIgnored private var sources: [UploadToken: UploadSource] = [:]
@@ -75,9 +77,17 @@ public final class AttachmentUploads {
     @ObservationIgnored private var uploadIDs: [UploadToken: UInt32] = [:]
     /// `attachment.cancel` requests still unanswered: the topic is held until they are (a remote daemon refuses them without it).
     @ObservationIgnored private var pendingCancels = 0
+    /// Callers of `quiesce` waiting for `pendingCancels` to reach 0.
+    @ObservationIgnored private var quiescers: [CheckedContinuation<Void, Never>] = []
+    /// A `relocate` in progress: uploads begin only once it is done (their dir is where it moves it).
+    @ObservationIgnored private var relocating: Task<Void, Never>?
 
-    public init(agent: AgentID, transport: @escaping @MainActor () -> (any AttachmentTransport)?, topic: SessionTopic? = nil) {
+    public init(
+        agent: AgentID, pendingIn project: ProjectID? = nil, transport: @escaping @MainActor () -> (any AttachmentTransport)?,
+        topic: SessionTopic? = nil
+    ) {
         agentID = agent
+        projectID = project
         self.transport = transport
         hold = TopicHold(topic)
     }
@@ -123,6 +133,47 @@ public final class AttachmentUploads {
         images[token] = nil
         presets[token] = nil
         runs[token] = nil
+    }
+
+    /// A pending draft switched project (#908): the uploads in flight are stopped and cancelled (the daemon refuses a move
+    /// while one is open), `move` (`attachment.movePending`) runs, then they start again under `project`; finished ones
+    /// stay as they are. A `move` that throws leaves the project as it was and the stopped uploads stopped (the caller
+    /// drops the items). Uploads started meanwhile wait for it.
+    @discardableResult
+    public func relocate(to project: ProjectID, move: @escaping @MainActor () async throws -> Void) -> Task<Void, any Error> {
+        let previous = relocating
+        var stopped: [Task<Void, Never>] = []
+        let inFlight = tasks.keys.filter { tasks[$0] != nil }
+        for token in inFlight {
+            runs[token, default: 0] += 1 // the stopped run writes nothing back
+            if let task = tasks.removeValue(forKey: token) {
+                task.cancel()
+                stopped.append(task)
+            }
+            if let id = uploadIDs.removeValue(forKey: token) { sendCancel(id) }
+        }
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        relocating = Task { for await _ in gate {} }
+        let mine = relocating
+        return Task { [weak self] in
+            defer {
+                open.finish()
+                if let self, self.relocating == mine { self.relocating = nil }
+            }
+            await previous?.value
+            for task in stopped { await task.value }
+            await self?.quiesce()
+            try await move()
+            guard let self else { return }
+            self.projectID = project
+            for token in inFlight where self.sources[token] != nil { self.run(token) }
+        }
+    }
+
+    /// Returns once no `attachment.cancel` is unanswered.
+    private func quiesce() async {
+        guard pendingCancels > 0 else { return }
+        await withCheckedContinuation { quiescers.append($0) }
     }
 
     public func source(of token: UploadToken) -> UploadSource? { sources[token] }
@@ -177,6 +228,7 @@ public final class AttachmentUploads {
         guard let reader = try? await Self.open(source) else { return .failed(.unreadable) }
         defer { reader.close() }
         await hold.join()
+        await relocating?.value
         guard let transport = transport() else { return .failed(.connectionLost) }
         let outcome = await transfer(reader, described: described, size: size, token: token, run: run, over: transport)
         if runs[token] == run { uploadIDs[token] = nil }
@@ -285,10 +337,12 @@ public final class AttachmentUploads {
     private func begin(_ transport: any AttachmentTransport, name: String, mimeType: String, size: Int64) async throws -> UInt32 {
         try await Task {
             do {
-                return try await transport.beginAttachment(agent: self.agentID, name: name, mimeType: mimeType, size: size)
+                return try await transport.beginAttachment(
+                    agent: self.agentID, name: name, mimeType: mimeType, size: size, projectID: self.projectID)
             } catch let error as ProtocolError where error.code == .notSubscribed {
                 await self.hold.rejoin()
-                return try await transport.beginAttachment(agent: self.agentID, name: name, mimeType: mimeType, size: size)
+                return try await transport.beginAttachment(
+                    agent: self.agentID, name: name, mimeType: mimeType, size: size, projectID: self.projectID)
             }
         }.value
     }
@@ -303,6 +357,11 @@ public final class AttachmentUploads {
         Task {
             try? await transport.cancelAttachment(id)
             pendingCancels -= 1
+            if pendingCancels == 0 {
+                let waiting = quiescers
+                quiescers = []
+                for waiter in waiting { waiter.resume() }
+            }
             await leaveIfIdle()
         }
     }

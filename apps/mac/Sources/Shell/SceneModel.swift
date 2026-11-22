@@ -152,10 +152,17 @@ final class SceneModel {
         }
         guard let project = [request.project, fallback, source.projects.first?.id].compactMap(\.self).first(where: projects.contains)
         else { return nil }
+        if let replaced = newSessionDrafts[host] { Task { await replaced.close() } }  // its store went: what it staged goes (#908)
         let draft = NewSessionDraft(host: host, project: project, source: source)
         draft.seed(request.prompt)
         newSessionDrafts[host] = draft
         return draft
+    }
+
+    /// Keeps the New Session drafts `keep` accepts; a dropped one discards the files it staged (#908).
+    private func dropNewSessionDrafts(keeping keep: ((key: HostRef, value: NewSessionDraft)) -> Bool) {
+        for entry in newSessionDrafts where !keep(entry) { Task { await entry.value.close() } }
+        newSessionDrafts = newSessionDrafts.filter(keep)
     }
 
     /// Fork from Here was chosen on a reply (#147): the fork sheet.
@@ -608,7 +615,7 @@ final class SceneModel {
     func reconcile(withHosts hosts: Set<HostRef>) {
         let before = selectedHost
         // A removed host's New Session draft goes with it (it holds that host's store).
-        newSessionDrafts = newSessionDrafts.filter { hosts.contains($0.key) }
+        dropNewSessionDrafts(keeping: { hosts.contains($0.key) })
         state = state.reconciled(withHosts: hosts)
         if selectedHost != before { clearHostState() }
     }
@@ -767,7 +774,7 @@ final class SceneModel {
         let sessionIDs = Set(sessions.map(\.id))
         let agentIDs = Set(sessions.flatMap(\.agents).map(\.id))
         if let request = newSessionRequest, let id = request.project, !projectIDs.contains(id) { newSessionRequest = nil }
-        newSessionDrafts = newSessionDrafts.filter { $0.key != selectedHost || projectIDs.contains($0.value.projectID) }
+        dropNewSessionDrafts(keeping: { $0.key != selectedHost || projectIDs.contains($0.value.projectID) })
         if let id = tintProject, !projectIDs.contains(id) { tintProject = nil }
         if let review = trustReview, !projectIDs.contains(review.id) { trustReview = nil }
         if let reclaim = diskReclaim, !projectIDs.contains(reclaim.projectID) { diskReclaim = nil }

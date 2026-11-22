@@ -37,7 +37,7 @@ public struct NewSessionView: View {
                 initialText: draft.composerTarget.initialText, onDraftChange: draft.composerTarget.write,
                 statusBar: draft.statusBarInput, onPick: { [draft] in draft.pick($0) },
                 model: draft.composer, projectCommands: draft.projectCommands, hostCommands: draft.hostCommands,
-                providerID: draft.target.provider.rawValue, providerSlashCommands: draft.providerInfo.slashCommands, attachments: nil,
+                providerID: draft.target.provider.rawValue, providerSlashCommands: draft.providerInfo.slashCommands, attachments: draft.attachmentsInput,
                 commandDetails: draft.commandDetails, commandUsage: draft.commandUsage,
                 onSlashCommandUsed: { [draft] in draft.slashCommandUsed($0) })
             statusBar

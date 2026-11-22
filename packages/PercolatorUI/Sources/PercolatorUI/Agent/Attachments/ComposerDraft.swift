@@ -79,6 +79,8 @@ public final class ComposerDraft {
     /// A send of this draft is in flight.
     public private(set) var isSending = false
 
+    /// The strip's × took the last item (#908: a New Session draft discards what it staged).
+    @ObservationIgnored var onEmptied: (@MainActor () -> Void)?
     @ObservationIgnored private let hooks: Hooks
     @ObservationIgnored private var persisted: Persisted
     /// Stored items being derived (#271): each as it last settled, what a failed derive puts back.
@@ -155,6 +157,7 @@ public final class ComposerDraft {
         let result = attachments.remove(number, from: current)
         text = result
         changed()
+        if attachments.items.isEmpty { onEmptied?() }
         return result
     }
 

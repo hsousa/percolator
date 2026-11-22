@@ -18,10 +18,14 @@ import PercolatorProtocol
     func slashCommandDetails(for id: ProviderID?) -> [String: SlashCommandDetail]
     func recordSlashCommandUse(_ name: String, provider: ProviderID?) async throws
     func projectBranches(_ projectID: ProjectID) async throws -> ProjectBranches
+    // The wire's create fields, one by one (`DaemonStore.createSession`): a params struct would only repeat them.
+    // swiftlint:disable:next function_parameter_count
     func createSession(
         projectID: ProjectID, name: String, prompt: String?, workspace: WorkspaceRequest?, accountID: AccountID?, autoName: Bool?,
-        provider: ProviderID?, settings: AgentSettings?
+        provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?
     ) async throws -> CreatedSession
+    /// The connection staged attachments go over (#908): uploads, `attachment.movePending`, `attachment.discardPending`; nil = none.
+    var attachmentTransport: (any AttachmentTransport)? { get }
 }
 
 extension DaemonStore: NewSessionSource {}

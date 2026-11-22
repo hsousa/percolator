@@ -62,6 +62,7 @@
 
 ## Attachments (#130, #271)
 - `AttachmentUploads` per agent via registry (not `RefCountedSessions`: uploads outlive tab leases); holds the session topic while any upload runs. An image-size run replaced/cancelled still `leaveIfIdle()` (else the topic leaks).
+- Pending uploads (#908, ADR 0021): `AttachmentUploads(pendingIn: project)` begins with `projectID` (agent id = a New Session draft's minted UUID, no topic). `relocate(to:move:)` = the ONE project switch: stops + cancels in-flight uploads, awaits the cancels, runs `attachment.movePending` (refused while one is open), restarts only those; uploads started meanwhile wait. A refused move leaves the project: the caller drops the chips.
 - `ComposerAttachments.tokenRegex` = the one token rule (`[Image #n]`/`[File #n]`; PercolatorUI uses it). <=20 items; numbers only grow.
 - Read `docs/internals/client.md` Attachments before changing upload chunks/errors, `AttachmentPreviews` caching or image-size runs.
 

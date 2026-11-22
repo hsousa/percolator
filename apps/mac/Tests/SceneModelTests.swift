@@ -1332,6 +1332,7 @@ import Testing
     var hostSettings: HostSettings?
     var usage: [AccountID: AccountUsage] = [:]
     var slashCommandUsageByProvider: [ProviderID: [String: SlashCommandUse]] = [:]
+    var attachmentTransport: (any AttachmentTransport)?
 
     init(projects: [Project] = []) {
         self.projects = projects
@@ -1346,7 +1347,7 @@ import Testing
     func projectBranches(_ projectID: ProjectID) async throws -> ProjectBranches { ProjectBranches(branches: [], defaultBase: "main") }
     func createSession(
         projectID: ProjectID, name: String, prompt: String?, workspace: WorkspaceRequest?, accountID: AccountID?, autoName: Bool?,
-        provider: ProviderID?, settings: AgentSettings?
+        provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?
     ) async throws -> CreatedSession {
         throw ProtocolError(code: .internalError, message: "not in these tests")
     }

@@ -19,6 +19,8 @@ import Testing
     /// Held until released: a create in flight.
     var holdsCreate = false
     private var held: CheckedContinuation<Void, Never>?
+    /// The connection uploads and pending moves go over (#908); nil = none.
+    var attachmentTransport: (any AttachmentTransport)?
     private(set) var created: [SessionCreateParams] = []
     private(set) var branchReads = 0
     private(set) var usedCommands: [String] = []
@@ -39,11 +41,11 @@ import Testing
 
     func createSession(
         projectID: ProjectID, name: String, prompt: String?, workspace: WorkspaceRequest?, accountID: AccountID?, autoName: Bool?,
-        provider: ProviderID?, settings: AgentSettings?
+        provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?
     ) async throws -> CreatedSession {
         created.append(SessionCreateParams(
             projectID: projectID, name: name, workspace: workspace, accountID: accountID, prompt: prompt, autoName: autoName, provider: provider,
-            settings: settings))
+            settings: settings, agentID: agentID, attachments: attachments))
         if holdsCreate { await withCheckedContinuation { held = $0 } }
         if let refusal {
             self.refusal = nil

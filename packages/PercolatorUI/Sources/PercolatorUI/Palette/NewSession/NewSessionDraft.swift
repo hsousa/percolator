@@ -39,12 +39,20 @@ import PercolatorProtocol
     /// The current project's branch load, shared by whoever asks while it runs.
     @ObservationIgnored private var branchTask: (project: ProjectID, task: Task<Void, Never>)?
     @ObservationIgnored private lazy var agent = NewSessionComposerAgent(draft: self)
+    /// The composer's text and attachments (#908). Its uploads stage under `pendingAgent`, the core agent id the next
+    /// create claims; replaced by a fresh one (new id) once a create succeeds.
+    private(set) var composerDraft: ComposerDraft!
+    /// The last create's refusal as the protocol sent it (`attachmentNotFound` marks a chip missing).
+    @ObservationIgnored private var refusal: ProtocolError?
+    /// Moves and discards of the staged files, one after another.
+    @ObservationIgnored private var attachmentsWork: Task<Void, Never>?
 
     public init(host: HostRef, project: ProjectID, source: any NewSessionSource, clock: any Clock<Duration> = ContinuousClock()) {
         self.host = host
         self.projectID = project
         self.source = source
         composer = ComposerModel(clock: clock)
+        composerDraft = makeComposerDraft(text: "")
     }
 
     /// The draft reads `other` (a host's store replaced since: a new draft).
@@ -142,9 +150,92 @@ import PercolatorProtocol
         Task { [source] in try? await source.recordSlashCommandUse(name, provider: provider) }
     }
 
-    /// The composer's text target: the composer model holds the text; the draft keeps what it writes.
+    /// The composer's text target: the composer's draft holds the text (#395); the draft keeps what it writes.
     var composerTarget: ComposerModel.Target {
-        ComposerModel.Target(draft: nil, initialText: storedPrompt, write: { [weak self] in self?.storedPrompt = $0 })
+        ComposerModel.Target(draft: composerDraft, initialText: storedPrompt, write: { [weak self] in self?.storedPrompt = $0 })
+    }
+
+    /// What the composer gets for attachments (#908): + menu, paste and drop stage files under `pendingAgent`. No previews
+    /// (the agent doesn't exist yet): a chip shows its local original or an icon.
+    public var attachmentsInput: ComposerAttachmentsInput {
+        ComposerAttachmentsInput(
+            draft: composerDraft, previews: nil,
+            previewFile: { _, source in if case .file(let url)? = source { url } else { nil } })
+    }
+
+    /// The core agent id the staged files are under and the next create claims (a UUID minted with the draft).
+    var pendingAgent: AgentID { composerDraft.uploads.agentID }
+
+    private func makeComposerDraft(text: String) -> ComposerDraft {
+        // Lowercase: the only spelling the daemon accepts for a pending id (`AttachmentService.checkPendingShape`).
+        let agent = AgentID(host: projectID.host, local: UUID().uuidString.lowercased())
+        let uploads = AttachmentUploads(agent: agent, pendingIn: projectID, transport: { [weak source] in source?.attachmentTransport })
+        let hooks = ComposerDraft.Hooks(
+            send: { [weak self] text, attachments in
+                guard let self else { return .refused(nil) }
+                return await create(prompt: text, attachments: attachments) ? .sent : .refused(refusal)
+            },
+            persistText: { [weak self] in self?.storedPrompt = $0 },
+            persistAttachments: { _ in })
+        let draft = ComposerDraft(text: text, attachments: ComposerAttachments(), uploads: uploads, hooks: hooks)
+        draft.onEmptied = { [weak self, uploads] in self?.discard(uploads) }
+        return draft
+    }
+
+    /// Runs `work` after the moves and discards before it.
+    private func chain(_ work: @escaping @MainActor () async -> Void) {
+        let previous = attachmentsWork
+        attachmentsWork = Task {
+            await previous?.value
+            await work()
+        }
+    }
+
+    /// Returns once every move and discard asked so far has been answered.
+    func settled() async {
+        while let work = attachmentsWork {
+            await work.value
+            if attachmentsWork == work { return }
+        }
+    }
+
+    /// The last file went: its staged dir goes (best effort; the daemon's sweep takes what this misses).
+    private func discard(_ uploads: AttachmentUploads) {
+        guard uploads === composerDraft.uploads else { return }
+        chain { [weak self] in
+            guard let transport = self?.source.attachmentTransport, let project = uploads.projectID else { return }
+            try? await transport.discardPendingAttachments(agent: uploads.agentID, project: project)
+        }
+    }
+
+    /// The draft is dropped (its window or host store went): what it staged is discarded, its chips go.
+    public func close() async {
+        let draft = composerDraft!
+        var text = draft.text
+        for number in draft.attachments.items.map(\.number) { text = draft.remove(number, from: text) }
+        await settled()
+    }
+
+    /// The project changed: the staged files move with it (`attachment.movePending`), uploads in flight start again there.
+    private func moveStaged(to new: ProjectID) {
+        let draft = composerDraft!, uploads = draft.uploads
+        guard let old = uploads.projectID, old != new else { return }
+        let agent = uploads.agentID
+        let hasFiles = !draft.attachments.items.isEmpty
+        let move = uploads.relocate(to: new) { [weak self] in
+            guard hasFiles else { return }
+            guard let transport = self?.source.attachmentTransport else { throw ClientError.connectionClosed }
+            try await transport.movePendingAttachments(agent: agent, from: old, to: new)
+        }
+        chain { [weak self] in
+            do { try await move.value } catch {
+                // The files stayed where they were: the chips can't be sent. Dropped (the last one's discard clears the dir).
+                guard let self, draft === self.composerDraft else { return }
+                var text = draft.text
+                for number in draft.attachments.items.map(\.number) { text = draft.remove(number, from: text) }
+                self.error = String(localized: "The attachments couldn't move to this project. Attach them again.", bundle: #bundle)
+            }
+        }
     }
 
     /// The prompt in the composer now.
@@ -165,6 +256,7 @@ import PercolatorProtocol
         guard id != projectID, source.projects.contains(where: { $0.id == id }) else { return }
         let provider = target.provider
         projectID = id
+        moveStaged(to: id)
         workspace = .projectDefault
         pickedTarget = nil
         if target.provider != provider { picks = AgentSettings() }
@@ -228,7 +320,7 @@ import PercolatorProtocol
     /// Creates the session with `prompt` (prompt first, #209: the daemon names it). A refusal stays inline; a second ↵ while
     /// one is in flight does nothing. True once created: the draft is then empty for the next ⌘N.
     @discardableResult
-    public func create(prompt: String) async -> Bool {
+    public func create(prompt: String, attachments: [PromptAttachment] = []) async -> Bool {
         guard !isCreating else { return false }
         if let problem = Self.problem(prompt: prompt) {
             error = problem
@@ -238,17 +330,21 @@ import PercolatorProtocol
         error = nil
         let sent = NewSessionRules.promptToSend(prompt)
         let target = target
+        // A move of the staged files (a project switch) lands first: the create names the project they are in.
+        await settled()
+        let claimed = attachments.isEmpty ? nil : pendingAgent
         do {
             let created = try await source.createSession(
                 projectID: projectID, name: "", prompt: sent, workspace: workspace.request, accountID: accountToSend, autoName: nil,
                 provider: NewSessionRules.providerToSend(target.provider, choiceOffered: source.providers.count >= 2),
-                settings: NewSessionRules.settingsToSend(picks))
+                settings: NewSessionRules.settingsToSend(picks), agentID: claimed, attachments: attachments.isEmpty ? nil : attachments)
             isCreating = false
             reset()
             onCreated?(created, sent)
             return true
         } catch {
             let text = ErrorMessage.text(for: error)
+            refusal = error as? ProtocolError
             self.error = text
             isCreating = false
             onRefused?(text)
@@ -262,6 +358,9 @@ import PercolatorProtocol
         pickedTarget = nil
         picks = AgentSettings()
         error = nil
+        // The staged files belong to the session now: a fresh id for the next one (the old composer draft empties itself).
+        storedPrompt = ""
+        composerDraft = makeComposerDraft(text: "")
     }
 }
 
@@ -279,7 +378,7 @@ import PercolatorProtocol
     var failure: String? { nil }
 
     func send(_ text: String, attachments: [PromptAttachment]) async -> Bool {
-        await draft?.create(prompt: text) ?? false
+        await draft?.create(prompt: text, attachments: attachments) ?? false
     }
 
     func interrupt() async {}

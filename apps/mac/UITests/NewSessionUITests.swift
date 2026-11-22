@@ -1,3 +1,4 @@
+import AppKit
 import PercolatorProtocol
 import XCTest
 
@@ -247,6 +248,36 @@ final class NewSessionUITests: PercolatorUITestCase {
         XCTAssertEqual(codexRows.count, 2, "one System row per provider")
         XCTAssertEqual(codexRows.filter(\.isEnabled).count, 1, "the unavailable Codex's System row is pickable")
         app.typeKey(.escape, modifierFlags: [])
+    }
+
+    /// Attachments in New Session (#908): a pasted image is staged under the draft's pending agent before any session exists,
+    /// survives the create, and shows on the created session's first prompt.
+    func testAPastedImageIsStagedAndShowsOnTheCreatedSessionsFirstPrompt() async throws {
+        try installRecordedFakeClaude()
+        try await openPalette()
+        let field = newSessionField()
+        field.click()
+        let image = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { rect in
+            NSColor.systemBlue.setFill()
+            rect.fill()
+            return true
+        }
+        let tiff = try XCTUnwrap(image.tiffRepresentation)
+        let png = try XCTUnwrap(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
+        NSPasteboard.general.clearContents()
+        XCTAssertTrue(NSPasteboard.general.setData(png, forType: .png))
+        field.typeKey("v", modifierFlags: .command)
+        let staged = element("attachment-1")
+        XCTAssertTrue(
+            waitForValue(staged, "placed", timeout: 20),
+            "the pasted image never finished staging: exists \(staged.exists), value \(staged.value ?? "nil"), label \(staged.label), strip \(element("attachment-strip").exists), error shown \(element("palette-new-session-error").exists)")
+        field.typeText("describe it")
+        app.typeKey(.return, modifierFlags: [])
+        waitUntilGone("palette-new-session", timeout: 20)
+        XCTAssertTrue(promptBubble().waitForExistence(timeout: 20), "↵ didn't create the session")
+        let tile = transcript().descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'prompt-attachment-' AND identifier ENDSWITH '-1'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 20), "the first prompt shows no image")
     }
 }
 

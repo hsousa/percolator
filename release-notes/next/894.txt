@@ -1,0 +1,1 @@
+INTERNAL: Restyled the sidebar: tree lines, one-line session rows, collapsible projects and a demo sample set. (#894)

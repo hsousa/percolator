@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Synchronization
 import Testing
+import PercolatorProtocol
 @testable import PercolatorCore
 
 /// `start` racing `stop` (a signal during a slow start): once `stop` has begun, `start` installs nothing (ledger observer,
@@ -75,6 +76,24 @@ import Testing
         defer { rig.daemon.setStartHookForTesting(nil) }
         try await rig.daemon.start()
         #expect(reached.steps == Self.installed)
+        await rig.daemon.stop()
+    }
+
+    /// #894: a debug daemon asked for the sample sidebar has it before the first client, running states included (the
+    /// startup reconcile ran first), and puts its sample folders under its own home.
+    @Test(.timeLimit(.minutes(1)))
+    func aDemoStartSeedsTheSampleSidebarAfterTheReconcile() async throws {
+        let rig = try await Rig.make()
+        defer { rig.temp.remove() }
+        rig.daemon.seedDemoSidebarForTesting()
+        try await rig.daemon.start()
+        let store = await rig.daemon.manager.store
+        let projects = await store.projects
+        #expect(!projects.isEmpty)
+        #expect(projects.allSatisfy { $0.path.hasPrefix(rig.paths.root.path) })
+        var sessions: [Session] = []
+        for project in projects { sessions += await store.sessions(in: project.id) }
+        #expect(sessions.contains { $0.status == .running } && sessions.contains { $0.status == .waiting })
         await rig.daemon.stop()
     }
 

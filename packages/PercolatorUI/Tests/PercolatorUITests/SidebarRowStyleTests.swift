@@ -152,31 +152,60 @@ import Testing
         return try #require(SlotStatus.of(SlotPresentationTests.mine, in: snapshot))
     }
 
-    /// #589: a session row's glyph is in the gutter, so its trailing edge holds only the slot and tasks icons, both at once.
+    /// #589: a session row's glyph is at the tree, so its trailing edge holds only the slot and tasks icons, both at once.
     @Test func aSessionRowTrailsWithItsSlotAndTasksIcons() throws {
         let busy = SidebarRowContent(name: "a", glyph: .waitingApproval, runningTasks: 3, slot: try Self.runningSlot())
-        #expect(SidebarRowStyle.trailingItems(busy, header: false, showsDetails: true) == [.slot, .tasks])
+        #expect(SidebarRowStyle.trailingItems(busy, header: false) == [.slot, .tasks])
         let tasksOnly = SidebarRowContent(name: "a", glyph: .working, runningTasks: 1)
-        #expect(SidebarRowStyle.trailingItems(tasksOnly, header: false, showsDetails: true) == [.tasks])
+        #expect(SidebarRowStyle.trailingItems(tasksOnly, header: false) == [.tasks])
         let idle = SidebarRowContent(name: "a", glyph: .idle)
-        #expect(SidebarRowStyle.trailingItems(idle, header: false, showsDetails: true).isEmpty)
+        #expect(SidebarRowStyle.trailingItems(idle, header: false).isEmpty)
     }
 
-    /// A project header keeps `+` (always reserved, drawn while hovered or selected), then slot, tasks and its home's glyph.
-    @Test func aProjectHeaderTrailsWithNewSessionSlotTasksAndGlyph() throws {
+    /// #894: a project header is tile and name; its trailing edge holds only `+` (room always reserved, drawn while hovered
+    /// or selected), whatever the content.
+    @Test func aProjectHeaderTrailsWithNewSessionOnly() throws {
         let busy = SidebarRowContent(name: "p", glyph: .working, runningTasks: 2, slot: try Self.runningSlot())
-        #expect(SidebarRowStyle.trailingItems(busy, header: true, newSession: true, showsDetails: true) == [.newSession, .slot, .tasks, .glyph])
-        let idle = SidebarRowContent(name: "p", glyph: .idle)
-        #expect(SidebarRowStyle.trailingItems(idle, header: true, newSession: true, showsDetails: true) == [.newSession, .glyph])
-        #expect(SidebarRowStyle.trailingItems(busy, header: true, newSession: true, showsDetails: false) == [.newSession], "minimal header")
+        #expect(SidebarRowStyle.trailingItems(busy, header: true, newSession: true) == [.newSession])
         // A header without a new-session action (iOS) reserves no room for `+`.
-        #expect(SidebarRowStyle.trailingItems(busy, header: true, newSession: false, showsDetails: true) == [.slot, .tasks, .glyph])
+        #expect(SidebarRowStyle.trailingItems(busy, header: true, newSession: false).isEmpty)
+    }
+
+    /// #894: the collapsed rollup's dot is colour AND words, and an empty project has no rollup.
+    @Test func aRollupStyleHasACountADotAndWords() {
+        #expect(SidebarRollupStyle(SidebarModel.Rollup(count: 0, needYou: 0, worst: nil)) == nil)
+        let quiet = SidebarRollupStyle(SidebarModel.Rollup(count: 4, needYou: 0, worst: nil))
+        #expect(quiet?.count == "4" && quiet?.dot == nil && quiet?.wording == "4")
+        let tones: [(SidebarModel.Rollup.Worst, SidebarRollupStyle.Tone)] = [
+            (.needsApproval, .orange), (.question, .orange), (.failed, .red), (.blocked, .purple),
+        ]
+        for (worst, tone) in tones {
+            let style = SidebarRollupStyle(SidebarModel.Rollup(count: 7, needYou: 2, worst: worst))
+            #expect(style?.dot == tone)
+            #expect(style?.wording == "7 · 2 need you")
+        }
+    }
+
+    /// #894: the tree's elbow reaches from the trunk to the glyph; the last row's trunk stops at the elbow (└), another's
+    /// runs through (├).
+    @Test func theTreeElbowStopsAtTheLastRowAndRunsThroughOthers() {
+        let leading = SidebarMetrics.memberProjectLeading
+        let rect = CGRect(x: 0, y: 0, width: 200, height: SidebarMetrics.sessionRowHeight)
+        let trunk = SidebarMetrics.trunkX(projectLeading: leading)
+        let elbowY = SidebarMetrics.sessionElbowY
+        let middle = SidebarTreeElbow(projectLeading: leading, isLast: false, elbowY: elbowY).path(in: rect)
+        let last = SidebarTreeElbow(projectLeading: leading, isLast: true, elbowY: elbowY).path(in: rect)
+        let below = CGPoint(x: trunk, y: rect.maxY - 1)
+        #expect(middle.boundingRect.maxY == rect.maxY && last.boundingRect.maxY <= elbowY + 0.5, "trunk below the elbow only in ├")
+        #expect(middle.boundingRect.minY == 0 && last.boundingRect.minY == 0, "both start at the row's top, flush with the row above")
+        let reach = leading + SidebarMetrics.sessionGlyphIndent - SidebarMetrics.treeElbowGap
+        #expect(abs(middle.boundingRect.maxX - reach) < 0.01 && abs(last.boundingRect.maxX - reach) < 0.01)
+        _ = below
     }
 
     /// #747: the background-work glyph is the tasks icon already, so the row doesn't draw it twice.
     @Test func theBackgroundGlyphReplacesTheTasksIcon() throws {
         let background = SidebarRowContent(name: "a", glyph: .background, runningTasks: 1, slot: try Self.runningSlot())
-        #expect(SidebarRowStyle.trailingItems(background, header: false, showsDetails: true) == [.slot])
-        #expect(SidebarRowStyle.trailingItems(background, header: true, newSession: true, showsDetails: true) == [.newSession, .slot, .glyph])
+        #expect(SidebarRowStyle.trailingItems(background, header: false) == [.slot])
     }
 }

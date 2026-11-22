@@ -34,6 +34,8 @@ final class SceneModel {
     /// `state.collapsedGroupIDs`, kept apart so what builds a `SidebarModel` (the List body, the quick-switch list)
     /// isn't woken by every other `state` write, a selection change above all (#633).
     private(set) var collapsedGroupIDs: Set<GroupID> = []
+    /// `state.collapsedProjectIDs` (#894), kept apart like `collapsedGroupIDs`.
+    private(set) var collapsedProjectIDs: Set<ProjectID> = []
     /// `state.selectedSession` and `.selectedHost`, kept apart like `collapsedGroupIDs` (#632).
     private var shownSession: SessionID?
     /// `state.selectedProject` (#892), kept apart like `shownSession`.
@@ -57,6 +59,7 @@ final class SceneModel {
     /// afresh: a write made by an observer of an earlier cell (synchronously, inside this) is newer than this one's.
     private func project(from old: ClientSceneState) {
         if collapsedGroupIDs != stored.collapsedGroupIDs { collapsedGroupIDs = stored.collapsedGroupIDs }
+        if collapsedProjectIDs != stored.collapsedProjectIDs { collapsedProjectIDs = stored.collapsedProjectIDs }
         if shownHost != stored.selectedHost { shownHost = stored.selectedHost }
         if simulatorShowsFrame != stored.simulatorShowsFrame { simulatorShowsFrame = stored.simulatorShowsFrame }
         Self.update(tabSelections, from: old.selections, to: stored.selections)

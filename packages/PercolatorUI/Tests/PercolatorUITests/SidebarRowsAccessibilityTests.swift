@@ -47,33 +47,37 @@ import Testing
         #expect(row.leaf == noButtons.leaf)
     }
 
-    @Test(arguments: [false, true], [false, true])
-    func aHeadersLeafIsTheSameHoveredOrNotWithOrWithoutButtons(hovering: Bool, withButtons: Bool) {
-        func header(hovering: Bool, respond: ((PermissionDecision) -> Void)?) -> SidebarProjectHeaderView {
+    @Test(arguments: [false, true])
+    func aHeadersLeafIsTheSameHoveredOrNot(hovering: Bool) {
+        func header(hovering: Bool) -> SidebarProjectHeaderView {
             SidebarProjectHeaderView(
-                projectName: "percolator", icon: .default, tint: nil, home: content(pending: withButtons ? approval : nil),
-                providerBadge: badge, selected: false, hovering: hovering, onNewSession: {}, respond: respond
+                projectName: "percolator", icon: .default, tint: "#1C7ED6", selected: false, hovering: hovering, onNewSession: {}
             )
         }
-        let leaf = header(hovering: hovering, respond: { _ in }).leaf
+        let leaf = header(hovering: hovering).leaf
         #expect(leaf.identifier == "project-header-percolator")
-        #expect(leaf.value == "default")
-        let text = label(leaf)
-        #expect(text.hasPrefix("percolator"), "\(text)")
-        #expect(text.contains("2 running tasks"), "\(text)")
-        #expect(text.contains("Provider: Codex"), "\(text)")
-        #expect(leaf == header(hovering: !hovering, respond: nil).leaf, "`+` and the buttons never change the leaf")
+        #expect(leaf.value == "#1C7ED6")
+        #expect(leaf.provider == nil)
+        #expect(label(leaf) == "percolator")
+        #expect(leaf == header(hovering: !hovering).leaf, "`+` and the chevron never change the leaf")
     }
 
-    @Test func aTintedMinimalHeadersLeafCarriesItsTintAndNoProvider() {
-        let header = SidebarProjectHeaderView(
-            projectName: "percolator", icon: .default, tint: "#1C7ED6", home: nil, providerBadge: badge, selected: false,
-            hovering: true, onNewSession: {}
-        )
-        #expect(header.leaf.identifier == "project-header-percolator")
-        #expect(header.leaf.value == "#1C7ED6")
-        #expect(header.leaf.provider == nil)
-        #expect(label(header.leaf) == "percolator")
+    @Test func anUntintedHeadersValueIsDefault() {
+        let header = SidebarProjectHeaderView(projectName: "p", icon: .default, tint: nil, selected: false, hovering: false, onNewSession: nil)
+        #expect(header.leaf.value == "default")
+    }
+
+    /// #894: a collapsed header says what its count and dot mean in the tooltip and label; an expanded one says nothing more.
+    @Test func aCollapsedHeadersLeafCarriesTheRollupWording() {
+        let rollup = SidebarModel.Rollup(count: 7, needYou: 2, worst: .needsApproval)
+        func header(collapsed: Bool) -> SidebarProjectHeaderView {
+            SidebarProjectHeaderView(
+                projectName: "percolator", icon: .default, tint: nil, rollup: rollup, collapsed: collapsed, selected: false,
+                hovering: false, onNewSession: nil
+            )
+        }
+        #expect(header(collapsed: true).leaf.note == "7 · 2 need you")
+        #expect(header(collapsed: false).leaf.note == nil)
     }
 
     @Test(arguments: [false, true])
@@ -84,10 +88,8 @@ import Testing
         let text = label(row.leaf)
         #expect(text.contains(needsAttention ? "Account: Work, needs attention" : "Account: Work"), "\(text)")
         #expect(text.contains("needs attention") == needsAttention, "\(text)")
-        #expect(
-            SidebarRowText.accountHelp(content.account!)
-                == (needsAttention ? "This account needs attention: sign in again or pick another" : "Claude account: Work")
-        )
+        let help = SidebarRowText.help(content, now: started.addingTimeInterval(5))
+        #expect(help?.contains(needsAttention ? "Account: Work, needs attention" : "Account: Work") == true, "\(String(describing: help))")
         #expect(!label(SidebarSessionRowView(content: self.content()).leaf).contains("Account:"))
     }
 
@@ -97,14 +99,19 @@ import Testing
         #expect(label(row.leaf).hasPrefix("fix-login"), "\(label(row.leaf))")
     }
 
-    @Test func theSharedFolderMarkerShowsInTheSubtitleAndJoinsTheLabel() {
+    /// #894: rows are one line, so the shared-folder marker, provider and branch are in the label and the tooltip.
+    @Test func theSharedFolderMarkerJoinsTheLabelAndTheTooltip() {
         var shared = SidebarRowContent(name: "fix-login", glyph: .idle)
-        #expect(!SidebarRowText.showsSubtitle(shared, provider: nil, showsDetails: true))
         #expect(!label(SidebarSessionRowView(content: shared).leaf).contains("uses this folder"))
+        #expect(SidebarRowText.help(shared, now: started) == nil)
         shared.sharedWorkspace = true
-        #expect(SidebarRowText.showsSubtitle(shared, provider: nil, showsDetails: true), "the marker alone makes a subtitle")
-        #expect(!SidebarRowText.showsSubtitle(shared, provider: nil, showsDetails: false), "a minimal header has none")
         let text = label(SidebarSessionRowView(content: shared, rowID: "session-row-fix-login").leaf)
         #expect(text.contains("Another session uses this folder"), "\(text)")
+        #expect(SidebarRowText.help(shared, now: started) == "Another session uses this folder")
+    }
+
+    @Test func providerAndBranchAreInTheTooltip() {
+        let help = SidebarRowText.help(content(), provider: "Codex", now: started.addingTimeInterval(5))
+        #expect(help?.contains("Provider: Codex") == true && help?.contains("Branch feat/login") == true, "\(String(describing: help))")
     }
 }

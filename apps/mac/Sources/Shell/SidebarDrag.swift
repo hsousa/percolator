@@ -42,13 +42,14 @@ struct SidebarDragPayload: Codable, Hashable, Identifiable, Sendable, Transferab
 enum SidebarRow: Identifiable, Equatable {
     case group(SidebarModel.GroupHeader)
     case project(SidebarModel.ProjectSection)
-    case session(SidebarModel.Row, project: ProjectID, group: GroupID?)
+    /// `isLast`: the project's last top-level session (the tree's └).
+    case session(SidebarModel.Row, project: ProjectID, group: GroupID?, isLast: Bool)
 
     var id: SidebarRowID {
         switch self {
         case .group(let header): .group(header.id)
         case .project(let section): .project(section.id)
-        case .session(let row, _, _): .session(row.id)
+        case .session(let row, _, _, _): .session(row.id)
         }
     }
 
@@ -56,7 +57,7 @@ enum SidebarRow: Identifiable, Equatable {
         switch self {
         case .group(let header): SidebarDrop.Slot(id: .group(header.id), project: nil, group: header.id)
         case .project(let section): SidebarDrop.Slot(id: .project(section.id), project: section.id, group: section.group?.id)
-        case .session(let row, let project, let group):
+        case .session(let row, let project, let group, _):
             SidebarDrop.Slot(id: .session(row.id), project: project, group: group)
         }
     }
@@ -66,7 +67,11 @@ enum SidebarRow: Identifiable, Equatable {
             switch item {
             case .group(let header): return [.group(header)]
             case .project(let section):
-                return [.project(section)] + section.rows.map { .session($0, project: section.id, group: section.group?.id) }
+                // A collapsed project lists no session rows (its header carries the rollup, #894).
+                guard !section.isCollapsed else { return [.project(section)] }
+                return [.project(section)] + section.rows.map {
+                    .session($0, project: section.id, group: section.group?.id, isLast: section.isLast($0))
+                }
             }
         }
     }

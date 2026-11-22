@@ -165,6 +165,8 @@ public final class Daemon: Sendable {
     /// Where `start` calls `startHook` (test seam: a `stop` landing mid-start).
     enum StartStep: Sendable { case beforeObserve, beforeAttachmentSweep, beforeServe, afterServe }
     private let startHook = Mutex<(@Sendable (StartStep) async -> Void)?>(nil)
+    /// Whether `start` seeds the sample sidebar (#894): `PERCOLATOR_DEMO_SIDEBAR=1` in this process, or a test.
+    private let seedsDemoSidebar = Mutex(DemoSidebarSeed.isRequested(environment: ProcessInfo.processInfo.environment, debug: true))
     #endif
 
     /// - Parameters:
@@ -796,6 +798,14 @@ public final class Daemon: Sendable {
             await agents.restoreIdleCompactions()
             // No task survives a restart, so no stored running count does either.
             await agents.restoreRunningTasks()
+            #if DEBUG
+            // `scripts/demo-sidebar.sh` (#894): a sample sidebar, after the reconcile that would stop its running sessions.
+            if seedsDemoSidebar.withLock({ $0 }) {
+                try await DemoSidebarSeed.apply(
+                    to: manager.store, host: hostID, folder: paths.root.appending(path: "demo-projects").path
+                )
+            }
+            #endif
             // Hand-offs: mirrors first (a relaunched TUI may write at once), then the TUIs, then whatever didn't come back ends.
             await manager.prepareHandoffs()
             await terminals.restoreAll()
@@ -1001,6 +1011,7 @@ public final class Daemon: Sendable {
 
     #if DEBUG
     func setStartHookForTesting(_ hook: (@Sendable (StartStep) async -> Void)?) { startHook.withLock { $0 = hook } }
+    func seedDemoSidebarForTesting() { seedsDemoSidebar.withLock { $0 = true } }
     /// Waits for the start's continuations (#494) to have run.
     func continuationsSettledForTesting() async { await continuations.withLock { $0 }?.value }
     /// Which of the heartbeat, conversation sweep and attachment sweep tasks are installed.

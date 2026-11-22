@@ -16,6 +16,8 @@ private struct SidebarSessionRow: View {
     let respond: ((PermissionDecision) -> Void)?
     /// Its project header's leading padding (top level or group member): the title stays in line with the project name.
     let projectLeading: CGFloat
+    /// Whether another top-level session follows it in its project (the tree's ├ or └).
+    let isLast: Bool
     @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.textMotion) private var textMotion
@@ -33,6 +35,7 @@ private struct SidebarSessionRow: View {
                 for: row.id, name: content.name, animated: Motion.animatesText(reduceMotion: reduceMotion, textMotion: textMotion)),
             providerBadge: providerBadge(for: session, store: store, modeRaw: providerBadgeMode),
             leadingInset: SidebarMetrics.sessionTextInset(projectLeading: projectLeading),
+            tree: SidebarTreePosition(projectLeading: projectLeading, isLast: isLast),
             rowID: "session-row-\(row.name)", respond: respond
         )
     }
@@ -56,6 +59,7 @@ private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
     /// Read here (`isSelected`), never by the List body: a selection change re-runs only the two headers it touches.
     let scene: SceneModel
     let onNewSession: () -> Void
+    let onToggleCollapse: () -> Void
     let showsPopover: Binding<Bool>
     @ViewBuilder let menu: () -> Menu
     @ViewBuilder let popover: () -> PopoverContent
@@ -68,11 +72,14 @@ private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
         SidebarProjectHeaderView(
             projectName: section.name, icon: icon, iconImage: iconData.map { ProjectTileImage(project: section.id, data: $0) },
             tint: ProjectTint.shown(project?.settings),
-            home: nil,
+            rollup: section.rollup,
+            collapsed: section.isCollapsed,
+            showsTrunk: !section.isCollapsed && !section.rows.isEmpty,
             selected: scene.isSelected(project: section.id),
             hovering: hover.isHovering(section.id),
             leadingPadding: SidebarView.projectLeading(grouped: section.group != nil),
-            onNewSession: onNewSession
+            onNewSession: onNewSession,
+            onToggleCollapse: onToggleCollapse
         )
         .onHover { hovering in hover.set(section.id, hovering: hovering) }
         .contextMenu { menu() }
@@ -157,6 +164,7 @@ private struct SidebarAnimationKey: Equatable {
     let layout: SidebarLayout
     let ids: [ProjectID]
     let collapsed: Set<GroupID>
+    let collapsedProjects: Set<ProjectID>
 }
 
 /// What the sidebar's sheets can name: the host's projects and groups.
@@ -197,10 +205,11 @@ struct SidebarView: View {
 
     /// No leading or trailing List inset on header and session rows: their views inset their own content
     /// (`SidebarMetrics`), so the session title lines up with the project name measured from the row's edge.
-    private static let rowInsets = EdgeInsets(top: Spacing.xs, leading: 0, bottom: Spacing.xs, trailing: 0)
+    /// No vertical inset either (#894): the row pads itself, so the tree line runs unbroken through the List rows.
+    private static let rowInsets = EdgeInsets()
     /// A project header's insets: symmetric, so the selection fill (the whole row, as the List's own highlight) has even
     /// padding; the top one is also the gap between projects (with the row above's bottom inset).
-    private static let headerInsets = EdgeInsets(top: Spacing.s, leading: 0, bottom: Spacing.s, trailing: 0)
+    private static let headerInsets = EdgeInsets()
     /// A group header's insets: more air above than below, so it reads as the head of what follows (macOS 27 lays the
     /// row out as if the bottom were the top too: 22pt + 8 + 8 = 38pt, hosted-measured).
     private static let groupInsets = EdgeInsets(top: Spacing.m, leading: 0, bottom: Spacing.xxs, trailing: 0)
@@ -246,7 +255,7 @@ struct SidebarView: View {
         let layout = store.sidebar
         let model = SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions, layout: layout,
-            collapsedGroups: scene.collapsedGroupIDs
+            collapsedGroups: scene.collapsedGroupIDs, collapsedProjects: scene.collapsedProjectIDs
         )
         let rows = SidebarRow.rows(of: model)
         let slots = rows.map(\.slot)
@@ -314,7 +323,9 @@ struct SidebarView: View {
         }
         .animation(
             Motion.toggle(reduceMotion: reduceMotion),
-            value: SidebarAnimationKey(layout: layout, ids: store.projects.map(\.id), collapsed: scene.collapsedGroupIDs)
+            value: SidebarAnimationKey(
+                layout: layout, ids: store.projects.map(\.id), collapsed: scene.collapsedGroupIDs, collapsedProjects: scene.collapsedProjectIDs
+            )
         )
         .overlay {
             if model.items.isEmpty {
@@ -413,11 +424,11 @@ struct SidebarView: View {
         case .project(let section):
             headerRow(section)
                 .opacity(dims(row.slot) ? 0.45 : 1)
-        case .session(let sessionRow, _, let group):
+        case .session(let sessionRow, _, let group, let isLast):
             SidebarSessionRow(
                 row: sessionRow, store: store, slots: host.slots, titles: host.titleReveals,
                 respond: respond(to: sessionRow, store: store),
-                projectLeading: Self.projectLeading(grouped: group != nil)
+                projectLeading: Self.projectLeading(grouped: group != nil), isLast: isLast
             )
                 .listRowInsets(Self.rowInsets)
                 .background(NativeSelectionSuppressor().accessibilityHidden(true))
@@ -456,6 +467,12 @@ struct SidebarView: View {
             springOpen: { setGroup(header.id, collapsed: false) },
             menu: { groupMenu(header) }
         )
+    }
+
+    private func setProject(_ id: ProjectID, collapsed: Bool) {
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
+            scene.state.setProject(id, collapsed: collapsed)
+        }
     }
 
     private func setGroup(_ id: GroupID, collapsed: Bool) {
@@ -581,6 +598,7 @@ struct SidebarView: View {
         SidebarProjectHeader(
             section: section, store: host.store, icons: host.projectIcons, scene: scene,
             onNewSession: { scene.requestNewSession(in: section.id) },
+            onToggleCollapse: { setProject(section.id, collapsed: !section.isCollapsed) },
             showsPopover: tintBinding(section.id),
             menu: { headerMenu(section) },
             popover: { headerPopover(section) }

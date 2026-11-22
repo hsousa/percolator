@@ -1,30 +1,55 @@
 import SwiftUI
 
-/// The sidebar's sizes. The project header and the session rows use the same constants, so a session's title starts
-/// exactly where its project's name does (`sessionTextInset`): the hierarchy reads from the tile and the indent alone.
+/// The sidebar's sizes (#894 full tree). A project header is tile + name (`nameInset`); its sessions hang off a trunk from
+/// the tile's centre, each glyph `sessionGlyphIndent` right of the tile's leading edge, its title one `nameGap` after
+/// the glyph: the glyph → title gap is the tile → name gap.
 public enum SidebarMetrics {
-    /// The project tile, in both header modes, so the project name never moves when the header changes mode.
-    public static let tile: CGFloat = 30
-    public static let tileCornerRadius: CGFloat = 8
+    /// The project tile, 26pt.
+    public static let tile: CGFloat = 26
+    public static let tileCornerRadius: CGFloat = 7
     /// The hairline around a project image.
     public static let tileHairline: CGFloat = 1
     public static let headerHorizontalPadding: CGFloat = Spacing.s
+    /// A session row's trailing padding: small, so a title gets the room (the header keeps `headerHorizontalPadding`).
+    public static let sessionTrailingPadding: CGFloat = Spacing.xxs
+    /// Tile → name and glyph → title.
+    public static let nameGap: CGFloat = 10
     /// A group member's header leading padding (#304): the tile sits inset from the group header's folder glyph.
     public static let memberProjectLeading: CGFloat = headerHorizontalPadding
     /// A top-level (ungrouped) project header's leading padding (#304): its tile's left edge lines up with a group
-    /// header's folder glyph, drawn at the group row's leading edge (#589; VM screenshot on macOS 27, `SidebarGroupsUITests`).
+    /// header's label, drawn at the group row's leading edge (#589; VM screenshot on macOS 27, `SidebarGroupsUITests`).
     public static let topLevelProjectLeading: CGFloat = 0
-    /// Where a session row's text starts: the header's padding, its tile and the gap before the project name.
+    /// A session glyph's leading edge, from its project tile's leading edge.
+    public static let sessionGlyphIndent: CGFloat = 25
+    /// Where a session row's text starts: the glyph's square (`sessionGlyphIndent`) and the gap before the title.
     public static let sessionTextInset: CGFloat = sessionTextInset(projectLeading: headerHorizontalPadding)
 
-    /// Where a session row's text starts under a project header with `projectLeading` padding: in line with its name.
-    public static func sessionTextInset(projectLeading: CGFloat) -> CGFloat { projectLeading + tile + Spacing.m }
-    /// The x a session row's state glyph is centred on (#589): the middle of the gutter under its project's tile, from the
-    /// row's text inset (`sessionTextInset(projectLeading:)`).
-    public static func gutterCentre(textInset: CGFloat) -> CGFloat { textInset - Spacing.m - tile / 2 }
+    /// Where a project header's name starts under `projectLeading` padding.
+    public static func nameInset(projectLeading: CGFloat) -> CGFloat { projectLeading + tile + nameGap }
+    /// Where a session row's text starts under a project header with `projectLeading` padding.
+    public static func sessionTextInset(projectLeading: CGFloat) -> CGFloat {
+        projectLeading + sessionGlyphIndent + glyph + nameGap
+    }
+    /// The x a session row's state glyph is centred on, from the row's text inset (`sessionTextInset(projectLeading:)`).
+    public static func gutterCentre(textInset: CGFloat) -> CGFloat { textInset - nameGap - glyph / 2 }
+    /// The tree trunk's x: the middle of the project tile.
+    public static func trunkX(projectLeading: CGFloat) -> CGFloat { projectLeading + tile / 2 }
+    /// The tree lines' stroke and the radius of the last elbow's corner.
+    public static let treeLineWidth: CGFloat = 1
+    public static let treeElbowRadius: CGFloat = 5
+    public static let treeLineOpacity: Double = 0.35
+    /// The elbow stops this short of the glyph.
+    public static let treeElbowGap: CGFloat = 3
+    /// A session row: the title line's height, the padding above and below it (the row is `sessionRowHeight` at least,
+    /// the sidebar's own row floor), so the elbow's y is the same in every row: `sessionElbowY`.
+    public static let sessionLineHeight: CGFloat = 20
+    public static let sessionRowVerticalPadding: CGFloat = 6
+    public static var sessionRowHeight: CGFloat { sessionLineHeight + 2 * sessionRowVerticalPadding }
+    public static var sessionElbowY: CGFloat { sessionRowVerticalPadding + sessionLineHeight / 2 }
+    /// A project header's padding above and below its tile, inside the row (the trunk stub fills the bottom one).
+    public static let headerVerticalPadding: CGFloat = Spacing.s
     /// The state glyph's square; the unread dot inside it.
     public static let glyph: CGFloat = 14
-    public static let unreadDot: CGFloat = 9
     public static let spinnerLineWidth: CGFloat = 2
     /// Gap between a row's title line and its subtitle.
     public static let lineSpacing: CGFloat = 2
@@ -43,7 +68,7 @@ public enum SidebarMetrics {
 
 /// The parts of a sidebar row whose frames the layout tests read (anchors only: nothing is measured at run time).
 enum SidebarLayoutPart: Hashable, Sendable {
-    case title, subtitle, tile, glyph, slot, tasks, approvalTool, approvalButtons
+    case title, tile, glyph, slot, tasks, approvalTool, approvalButtons, collapse
 }
 
 struct SidebarLayoutAnchors: PreferenceKey {

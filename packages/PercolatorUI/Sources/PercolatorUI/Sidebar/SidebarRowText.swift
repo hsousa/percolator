@@ -72,7 +72,7 @@ public struct SidebarAccountBadge: Equatable, Sendable {
     }
 }
 
-/// The words of a sidebar row: its subtitle's git part, its tooltip and its accessibility label. Pure, so the wording
+/// The words of a sidebar row: its tooltip and its accessibility label. Pure, so the wording
 /// is tested; `now` is passed in (never the real clock).
 enum SidebarRowText {
     /// The subtitle's branch: git's, else the one the session was made on. The row says nothing else about git (#589:
@@ -116,9 +116,9 @@ enum SidebarRowText {
     }
 
     /// The tooltip: the state, with a working turn's elapsed time ("Working 28s"), then the queue slot's full text and the
-    /// running tasks ("2 running tasks"), then where the session runs ("Worktree": the gutter shows it only while idle),
-    /// each on its own line (the row shows their icons only); nil when there is none.
-    static func help(_ content: SidebarRowContent, now: Date) -> String? {
+    /// running tasks ("2 running tasks"), then what the one-line row no longer shows (#894): provider, account, where the
+    /// session runs ("Worktree"), branch and the shared-folder marker, each on its own line; nil when there is none.
+    static func help(_ content: SidebarRowContent, provider: String? = nil, now: Date) -> String? {
         var lines: [String] = []
         if let state = stateWords(content.glyph) {
             if let elapsed = elapsedText(content, now: now) {
@@ -129,7 +129,11 @@ enum SidebarRowText {
         }
         if let slot = content.slot { lines.append(SlotChipPresentation(status: slot, now: now).label) }
         if let tasks = RunningTasksPresentation(count: content.runningTasks) { lines.append(tasks.label) }
+        if let provider { lines.append(String(localized: "Provider: \(provider)", bundle: #bundle)) }
+        if let account = content.account { lines.append(accountLabel(account)) }
         if let words = workspaceWords(content.kind) { lines.append(words) }
+        if let branch = content.branch { lines.append(String(localized: "Branch \(branch)", bundle: #bundle)) }
+        if content.sharedWorkspace { lines.append(sharedFolderText) }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
@@ -140,22 +144,8 @@ enum SidebarRowText {
             : String(localized: "Account: \(account.label)", bundle: #bundle)
     }
 
-    /// The account's tooltip in the subtitle.
-    static func accountHelp(_ account: SidebarAccountBadge) -> String {
-        account.needsAttention
-            ? String(localized: "This account needs attention: sign in again or pick another", bundle: #bundle)
-            : String(localized: "\(account.providerName) account: \(account.label)", bundle: #bundle)
-    }
-
-    /// The tooltip and accessibility phrase of the shared-folder marker.
+    /// The tooltip and accessibility phrase of the shared-folder marker (#894: rows no longer draw it).
     static var sharedFolderText: String { String(localized: "Another session uses this folder", bundle: #bundle) }
-
-    /// Whether the row has a subtitle line: branch, provider mark, account or shared-folder marker.
-    static func showsSubtitle(_ content: SidebarRowContent, provider: ProviderBadge.Label?, showsDetails: Bool) -> Bool {
-        guard showsDetails else { return false }
-        return content.branch != nil || provider != nil
-            || content.account != nil || content.sharedWorkspace
-    }
 
     /// Name, state, elapsed time, pending tool, the queue slot's full text, "N running task(s)", "Provider: <name>", "Account:
     /// <label>", "Another session uses this folder", "Project root"/"Worktree", branch. No change summary (#589).

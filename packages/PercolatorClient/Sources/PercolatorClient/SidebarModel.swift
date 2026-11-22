@@ -70,6 +70,29 @@ public struct SidebarModel: Equatable, Sendable {
         public let rows: [Row]
         /// The section's group, nil for a top-level project.
         public let group: GroupRef?
+        /// The window collapsed the project (#894): its header shows the rollup, the UI lists no session rows. `rows` keep
+        /// every live session, so the rollup and an attention list still see them.
+        public let isCollapsed: Bool
+
+        init(id: ProjectID, name: String, rows: [Row], group: GroupRef?, isCollapsed: Bool = false) {
+            self.id = id
+            self.name = name
+            self.rows = rows
+            self.group = group
+            self.isCollapsed = isCollapsed
+        }
+
+        /// The project's count and worst state (`Rollup`): the collapsed header's badge.
+        public var rollup: Rollup { Rollup(rows: rows) }
+
+        /// A top-level session's tree line (#894): another row follows it in the project. The trunk runs on past it.
+        public func hasSiblingBelow(_ row: Row) -> Bool {
+            guard let index = rows.firstIndex(where: { $0.id == row.id }) else { return false }
+            return index < rows.count - 1
+        }
+
+        /// The row is the project's last: its elbow is the rounded └.
+        public func isLast(_ row: Row) -> Bool { !hasSiblingBelow(row) }
 
         /// The rows whose badge is `badge`: what an attention list (the menu bar) shows.
         public func rows(with badge: Badge) -> [Row] {
@@ -85,6 +108,52 @@ public struct SidebarModel: Equatable, Sendable {
         /// The two halves of `attentionLabel`: the project and the session.
         public func attentionParts(for row: Row) -> (project: String, session: String) {
             (name, row.name)
+        }
+    }
+
+    /// A project's live sessions in one line (#894): how many, how many need the person, and the worst state. Pure, shared
+    /// with the hierarchy's parent rollup (#704).
+    public struct Rollup: Equatable, Sendable {
+        /// Worst first: this order is the precedence.
+        public enum Worst: Int, Equatable, Sendable, CaseIterable {
+            case needsApproval, question, failed, blocked
+        }
+
+        public let count: Int
+        /// Sessions in any `Worst` state.
+        public let needYou: Int
+        public let worst: Worst?
+
+        public init(count: Int, needYou: Int, worst: Worst?) {
+            self.count = count
+            self.needYou = needYou
+            self.worst = worst
+        }
+
+        init(rows: [Row]) {
+            let states = rows.compactMap { Self.state(of: $0.glyph) }
+            self.init(count: rows.count, needYou: states.count, worst: states.min { $0.rawValue < $1.rawValue })
+        }
+
+        /// A stopped or missing session is `failed`; one held by a limit is `blocked`.
+        static func state(of glyph: GlyphState) -> Worst? {
+            switch glyph {
+            case .waitingApproval: .needsApproval
+            case .waitingQuestion: .question
+            case .stopped, .missing: .failed
+            case .limited: .blocked
+            case .idle, .working, .unread, .creating, .background: nil
+            }
+        }
+
+        /// "7", "7 · 2 need you", "7 · 1 needs you"; nil for an empty project. The collapsed header shows only the count
+        /// and a dot: this wording is its tooltip and accessibility label.
+        public var label: String? {
+            guard count > 0 else { return nil }
+            guard needYou > 0 else { return "\(count)" }
+            return needYou == 1
+                ? String(localized: "\(count) · \(needYou) needs you")
+                : String(localized: "\(count) · \(needYou) need you")
         }
     }
 
@@ -142,7 +211,7 @@ public struct SidebarModel: Equatable, Sendable {
     /// project's session order; projects it lacks are appended (`SidebarLayout.effective`). Archived sessions are not listed.
     public init(
         projects: [Project], sessions: [Session], layout: SidebarLayout = .empty, collapsedGroups: Set<GroupID> = [],
-        now: Date = Date()
+        collapsedProjects: Set<ProjectID> = [], now: Date = Date()
     ) {
         let effective = layout.effective(projects: projects, sessions: sessions)
         let byActivity = effective.sessionSort == .recentActivity
@@ -159,7 +228,7 @@ public struct SidebarModel: Equatable, Sendable {
                 Row(session: session, shared: perFolder[Self.workspaceKey(session), default: 0] > 1, byActivity: byActivity, now: now)
             }
             let rows = (effective.sessionOrder[id] ?? []).compactMap { liveByID[$0] }.map(row)
-            return ProjectSection(id: id, name: project.name, rows: rows, group: group)
+            return ProjectSection(id: id, name: project.name, rows: rows, group: group, isCollapsed: collapsedProjects.contains(id))
         }
 
         var items: [Item] = []
@@ -190,6 +259,7 @@ public struct SidebarModel: Equatable, Sendable {
         runningCount = counts.running
         waitingCount = counts.waiting
         quickSwitch = sections
+            .filter { !$0.isCollapsed }
             .flatMap(\.rows)
             .prefix(9)
             .map { QuickSwitchItem(id: $0.id, name: $0.name) }
@@ -303,7 +373,9 @@ extension SidebarModel {
             if matches(section.name) { return section }
             let rows = section.rows.filter(rowMatches)
             guard !rows.isEmpty else { return nil }
-            return ProjectSection(id: section.id, name: section.name, rows: rows, group: section.group)
+            return ProjectSection(
+                id: section.id, name: section.name, rows: rows, group: section.group, isCollapsed: section.isCollapsed
+            )
         }
 
         var result: [Item] = []

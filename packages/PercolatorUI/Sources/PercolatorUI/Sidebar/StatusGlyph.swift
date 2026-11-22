@@ -3,12 +3,12 @@ import PercolatorClient
 import SwiftUI
 
 /// How a row's state glyph looks: shape, colour role and label. Shape and colour both differ between states (never
-/// colour alone). An idle session shows where it runs instead (`kind`: house = project root, branch = worktree), gray;
-/// any other state replaces it. Idle without a kind (a project header's home) draws nothing. Pure, so the status
+/// colour alone). An idle session is a gray circle (#894: nothing is happening; where it runs is in the label and
+/// tooltip, `kind`); any other state replaces it. Idle without a kind (a project header's home) draws nothing. Pure, so the status
 /// language is tested without drawing.
 struct StatusGlyphStyle: Equatable, Sendable {
-    enum Shape: Equatable, Sendable { case none, spinner, dot, symbol(String) }
-    enum Tone: Equatable, Sendable { case green, gray, orange, blue, purple, red }
+    enum Shape: Equatable, Sendable { case none, spinner, ring, symbol(String) }
+    enum Tone: Equatable, Sendable { case green, gray, faint, orange, blue, purple, red }
 
     let shape: Shape
     let tone: Tone
@@ -19,9 +19,9 @@ struct StatusGlyphStyle: Equatable, Sendable {
         case .idle:
             switch kind {
             case .root?:
-                (shape, tone, label) = (.symbol(Self.rootSymbol), .gray, LocalizedStringResource("Project root", bundle: #bundle))
+                (shape, tone, label) = (.ring, .faint, LocalizedStringResource("Project root", bundle: #bundle))
             case .worktree?:
-                (shape, tone, label) = (.symbol(Self.worktreeSymbol), .gray, LocalizedStringResource("Worktree", bundle: #bundle))
+                (shape, tone, label) = (.ring, .faint, LocalizedStringResource("Worktree", bundle: #bundle))
             case nil:
                 (shape, tone, label) = (.none, .gray, LocalizedStringResource("Idle", bundle: #bundle))
             }
@@ -38,7 +38,9 @@ struct StatusGlyphStyle: Equatable, Sendable {
                 .symbol("questionmark.circle.fill"), .orange, LocalizedStringResource("Waiting for an answer", bundle: #bundle)
             )
         case .unread:
-            (shape, tone, label) = (.dot, .blue, LocalizedStringResource("Unread", bundle: #bundle))
+            (shape, tone, label) = (
+                .symbol("checkmark.circle.fill"), .blue, LocalizedStringResource("Unread", bundle: #bundle)
+            )
         case .limited:
             (shape, tone, label) = (.symbol("chart.pie.fill"), .purple, LocalizedStringResource("Limit reached", bundle: #bundle))
         case .stopped:
@@ -54,13 +56,12 @@ struct StatusGlyphStyle: Equatable, Sendable {
         }
     }
 
-    static let rootSymbol = "house"
-    static let worktreeSymbol = "arrow.triangle.branch"
-
-    /// The glyph's colour.
-    var color: Color {
+    /// The glyph's colour. Green is darkened in light mode: system green is too pale on the sidebar's gray. The idle ring
+    /// is as soft as the tree lines.
+    func color(in scheme: ColorScheme) -> Color {
         switch tone {
-        case .green: .green
+        case .green: scheme == .light ? Color.green.mix(with: .black, by: 0.25) : .green
+        case .faint: Color.secondary.opacity(SidebarMetrics.treeLineOpacity)
         case .gray: .secondary
         case .orange: .statusWaiting
         case .blue: .blue
@@ -72,13 +73,14 @@ struct StatusGlyphStyle: Equatable, Sendable {
 
 /// A row's state (a session's in its leading gutter, a project header's at its trailing edge, #589): spinner (working
 /// green, creating gray), waiting `!`/`?`, unread dot, limit, stopped square, missing warning, background work (gray
-/// tasks icon); when idle, the session's
-/// root/worktree icon (`kind`), else nothing. Fixed size, so it never truncates; `reservesSpace` keeps its square even
+/// tasks icon); when idle, a gray circle
+/// for a session (`kind`), else nothing. Fixed size, so it never truncates; `reservesSpace` keeps its square even
 /// when it draws nothing (the gutter, so the text never shifts). Decorative: the row's label says the state; the tooltip
 /// is the row's (the session row puts it on the glyph too, outside its leaf).
 public struct StatusGlyph: View {
     private let style: StatusGlyphStyle
     private let reservesSpace: Bool
+    @Environment(\.colorScheme) private var scheme
 
     public init(_ state: SidebarModel.GlyphState, kind: SidebarModel.Kind? = nil, reservesSpace: Bool = false) {
         style = StatusGlyphStyle(state: state, kind: kind)
@@ -92,9 +94,10 @@ public struct StatusGlyph: View {
                 // A modified EmptyView takes no room: only a clear square keeps the gutter's width.
                 if reservesSpace { Color.clear } else { EmptyView() }
             case .spinner:
-                GlyphSpinner(color: style.color)
-            case .dot:
-                Circle().fill(style.color).frame(width: SidebarMetrics.unreadDot, height: SidebarMetrics.unreadDot)
+                GlyphSpinner(color: style.color(in: scheme))
+            case .ring:
+                // The spinner's ring at rest: same size and stroke, so idle and working read as one family.
+                Circle().strokeBorder(style.color(in: scheme), lineWidth: SidebarMetrics.spinnerLineWidth)
             case .symbol(let name):
                 symbol(name)
             }
@@ -105,6 +108,6 @@ public struct StatusGlyph: View {
     }
 
     private func symbol(_ name: String) -> some View {
-        Image(systemName: name).resizable().scaledToFit().foregroundStyle(style.color)
+        Image(systemName: name).resizable().scaledToFit().foregroundStyle(style.color(in: scheme))
     }
 }

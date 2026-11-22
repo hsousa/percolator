@@ -23,20 +23,17 @@ public struct SidebarRowStyle: Equatable {
     public static func showsSelectionRing(needsAttention: Bool, appearsActive: Bool) -> Bool { needsAttention && appearsActive }
 
     /// What a row's title line shows after the title, in order.
-    enum TrailingItem: Equatable { case newSession, slot, tasks, glyph }
+    enum TrailingItem: Equatable { case newSession, slot, tasks }
 
-    /// A project header: `+` when it has a new-session action (`newSession`; its room always kept, drawn while hovered or
-    /// selected), then, while its home is shown, the slot and tasks icons and the home's glyph. A session row: the slot and
-    /// tasks icons only (its glyph is in the gutter, #589). Both icons show together; their details are in the tooltip.
-    static func trailingItems(
-        _ content: SidebarRowContent, header: Bool, newSession: Bool = false, showsDetails: Bool
-    ) -> [TrailingItem] {
-        var items: [TrailingItem] = header && newSession ? [.newSession] : []
-        guard showsDetails else { return items }
+    /// A project header: `+` when it has a new-session action (`newSession`; its room taken only while hovered or
+    /// selected), nothing else (#894: the header is tile and name). A session row: the slot and tasks icons only (its
+    /// glyph is at the tree, #589). Both icons show together; their details are in the tooltip.
+    static func trailingItems(_ content: SidebarRowContent, header: Bool, newSession: Bool = false) -> [TrailingItem] {
+        if header { return newSession ? [.newSession] : [] }
+        var items: [TrailingItem] = []
         if content.slot != nil { items.append(.slot) }
         // The background glyph is the tasks icon (#747): never twice.
         if content.runningTasks > 0, content.glyph != .background { items.append(.tasks) }
-        if header { items.append(.glyph) }
         return items
     }
 

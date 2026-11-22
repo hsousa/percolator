@@ -31,7 +31,7 @@ import Testing
         #expect(style(.creating).shape == .spinner && style(.creating).tone == .gray)
         #expect(style(.waitingApproval).tone == .orange && style(.waitingQuestion).tone == .orange)
         #expect(style(.waitingApproval).shape != style(.waitingQuestion).shape)
-        #expect(style(.unread).shape == .dot && style(.unread).tone == .blue)
+        #expect(style(.unread).shape == .symbol("checkmark.circle.fill") && style(.unread).tone == .blue)
         #expect(style(.limited).tone == .purple)
         #expect(style(.stopped).tone == .red)
         #expect(style(.missing).tone == .gray)
@@ -39,11 +39,11 @@ import Testing
         #expect(style(.background).shape == .symbol(RunningTasksPresentation.symbol) && style(.background).tone == .gray)
     }
 
-    /// An idle session shows where it runs in the gutter; any other state replaces it, and no kind draws nothing.
-    @Test func anIdleSessionShowsItsKindAndAnyStateReplacesIt() {
+    /// An idle session is a gray circle in the gutter (its kind is in the label); any other state replaces it, and no kind draws nothing.
+    @Test func anIdleSessionIsACircleAndAnyStateReplacesIt() {
         let root = StatusGlyphStyle(state: .idle, kind: .root), worktree = StatusGlyphStyle(state: .idle, kind: .worktree)
-        #expect(root.shape == .symbol(StatusGlyphStyle.rootSymbol) && root.tone == .gray)
-        #expect(worktree.shape == .symbol(StatusGlyphStyle.worktreeSymbol) && worktree.tone == .gray)
+        #expect(root.shape == .ring && root.tone == .faint)
+        #expect(worktree.shape == .ring && worktree.tone == .faint)
         #expect(String(localized: root.label) == "Project root" && String(localized: worktree.label) == "Worktree")
         let stateShapes = State.allCases.map { StatusGlyphStyle(state: $0).shape }
         #expect(!stateShapes.contains(root.shape) && !stateShapes.contains(worktree.shape), "kinds never look like a state")

@@ -100,7 +100,8 @@ struct SessionsList: View {
     }
 }
 
-/// A group's header: folder, name, and while collapsed its project count and the waiting sessions inside. Tap toggles.
+/// A group's header: a quiet small-caps label (#894), and while collapsed its project count and the waiting sessions
+/// inside. Tap toggles.
 private struct GroupHeaderButton: View {
     let header: SidebarModel.GroupHeader
     let toggle: () -> Void
@@ -108,8 +109,9 @@ private struct GroupHeaderButton: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: Spacing.s) {
-                Image(systemName: "folder.fill")
                 Text(header.name).lineLimit(1)
+                    .textCase(nil)
+                    .font(.footnote.weight(.semibold).smallCaps())
                 if header.isCollapsed {
                     Text(verbatim: "· \(header.projectCount)").fontWeight(.regular)
                 }
@@ -125,7 +127,6 @@ private struct GroupHeaderButton: View {
                     .rotationEffect(.degrees(header.isCollapsed ? -90 : 0))
                     .imageScale(.small)
             }
-            .font(.subheadline.weight(.semibold))
             .foregroundStyle(.secondary)
             .contentShape(Rectangle())
         }
@@ -156,12 +157,20 @@ private struct ProjectRows: View {
         // The header opens the project page (#892); the project's sessions follow it.
         let rows = section.rows
         ProjectHeaderRow(section: section, store: store)
+            .listRowInsets(ProjectTreeInsets.insets)
             .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && rows.isEmpty))
         ForEach(rows) { row in
-            SessionRow(row: row, store: store).tag(SceneSelection.session(row.id))
+            SessionRow(row: row, store: store, isLast: section.isLast(row)).tag(SceneSelection.session(row.id))
+                .listRowInsets(ProjectTreeInsets.insets)
                 .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && row.id == rows.last?.id))
         }
     }
+}
+
+/// The tree's rows pad themselves vertically (`SidebarSessionRowView`, `SidebarProjectHeaderView`), so the trunk runs
+/// unbroken from one List row to the next: no vertical row inset.
+private enum ProjectTreeInsets {
+    static let insets = EdgeInsets(top: 0, leading: Spacing.m, bottom: 0, trailing: Spacing.m)
 }
 
 /// The separator under a project's last row in a group's card starts at the row's leading edge, marking where the next
@@ -188,7 +197,8 @@ private struct ProjectHeaderRow: View {
         let project = store.projects.first { $0.id == section.id }
         SidebarProjectHeaderView(
             projectName: section.name, icon: ProjectIcon(resolved: project?.settings?.effectiveIcon),
-            tint: ProjectTint.shown(project?.settings), home: nil, selected: false, hovering: false, onNewSession: nil
+            tint: ProjectTint.shown(project?.settings), showsTrunk: !section.rows.isEmpty, selected: false, hovering: false,
+            onNewSession: nil
         )
         .tag(SceneSelection.project(section.id))
     }
@@ -198,12 +208,14 @@ private struct ProjectHeaderRow: View {
 private struct SessionRow: View {
     let row: SidebarModel.Row
     let store: DaemonStore
+    let isLast: Bool
 
     var body: some View {
         let session = store.session(row.id)
         SidebarSessionRowView(
             content: SidebarRowInputs.content(for: row, session: session, account: session.flatMap { rowAccount($0, store: store) }),
             providerBadge: rowProviderBadge(session, store: store),
+            tree: SidebarTreePosition(projectLeading: SidebarMetrics.headerHorizontalPadding, isLast: isLast),
             rowID: "session-row-\(row.name)"
         )
     }

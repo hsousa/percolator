@@ -3,8 +3,8 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A custom group's header row (#304, approved UX option B): `folder.fill` + name, gray 13pt medium, no background at
-/// rest. On hover the glyph becomes a chevron and a trailing "＋" menu shows; a click anywhere on the name toggles
+/// A custom group's header row (#304, #894): a quiet small-caps label, no glyph and no background at rest. On hover a
+/// chevron follows the name and a trailing "＋" menu shows; a click anywhere on the name toggles
 /// collapse. While collapsed with something waiting (`GroupHeader.attentionCount`), an orange number badge sits in the
 /// trailing slot (none while expanded). Its own view: the hover state re-runs only this row.
 ///
@@ -45,11 +45,13 @@ struct SidebarGroupHeader<MenuContent: View, DragSource: ViewModifier>: View {
     var body: some View {
         HStack(spacing: Spacing.s) {
             Button(action: toggle) {
-                HStack(spacing: Spacing.s) {
-                    glyph
+                HStack(spacing: Spacing.xs) {
                     Text(header.name)
+                        .font(.system(size: 11, weight: .semibold).smallCaps())
+                        .tracking(0.4)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                    chevron
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
@@ -62,9 +64,8 @@ struct SidebarGroupHeader<MenuContent: View, DragSource: ViewModifier>: View {
             .accessibilityIdentifier("group-header-\(header.name)")
             trailing
         }
-        .font(.system(size: 13, weight: .medium))
         .foregroundStyle(.secondary)
-        // No leading padding (#589): the glyph sits at the row's leading edge, in line with a loose project's tile and
+        // No leading padding (#589): the label sits at the row's leading edge, in line with a loose project's tile and
         // left of a member's (VM screenshot: a leading padding shows, unlike the row's AX frame suggests).
         .padding(.trailing, SidebarMetrics.headerHorizontalPadding + Spacing.xs)
         .frame(minHeight: 22)
@@ -85,16 +86,14 @@ struct SidebarGroupHeader<MenuContent: View, DragSource: ViewModifier>: View {
         .onDisappear { endTargeting() }
     }
 
+    /// The hover chevron after the label: right while collapsed, down while open.
     @ViewBuilder
-    private var glyph: some View {
+    private var chevron: some View {
         if hovering {
             Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 9, weight: .bold))
                 .rotationEffect(.degrees(header.isCollapsed ? 0 : 90))
-                .frame(width: 16)
-        } else {
-            Image(systemName: "folder.fill")
-                .frame(width: 16)
+                .transition(.opacity)
         }
     }
 

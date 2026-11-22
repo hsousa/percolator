@@ -5,17 +5,32 @@ import Testing
 @testable import PercolatorUI
 
 @Suite(.timeLimit(.minutes(1))) struct SidebarMetricsTests {
-    @Test func sessionTextLinesUpWithTheProjectName() {
-        #expect(SidebarMetrics.tile == 30)
+    @Test func theTileIs26AndBothGapsAre10() {
+        #expect(SidebarMetrics.tile == 26)
         #expect(SidebarMetrics.headerHorizontalPadding == Spacing.s)
-        #expect(SidebarMetrics.sessionTextInset == SidebarMetrics.headerHorizontalPadding + SidebarMetrics.tile + Spacing.m)
+        #expect(SidebarMetrics.nameGap == 10)
     }
 
-    /// A session's glyph sits in the gutter under its project's tile, centred on the tile, whatever the project's padding.
+    /// #894 full tree: a session's glyph starts `sessionGlyphIndent` right of the tile's leading edge, its title one
+    /// `nameGap` after the glyph: the glyph → title gap is the tile → name gap.
     @Test(arguments: [SidebarMetrics.memberProjectLeading, SidebarMetrics.topLevelProjectLeading])
-    func theGutterIsCentredUnderTheTile(projectLeading: CGFloat) {
+    func glyphToTitleGapEqualsTileToNameGap(projectLeading: CGFloat) {
         let inset = SidebarMetrics.sessionTextInset(projectLeading: projectLeading)
-        #expect(SidebarMetrics.gutterCentre(textInset: inset) == projectLeading + SidebarMetrics.tile / 2)
+        let glyphLeading = SidebarMetrics.gutterCentre(textInset: inset) - SidebarMetrics.glyph / 2
+        #expect(glyphLeading == projectLeading + SidebarMetrics.sessionGlyphIndent)
+        #expect(inset - (glyphLeading + SidebarMetrics.glyph) == SidebarMetrics.nameGap)
+        #expect(SidebarMetrics.sessionTextInset == SidebarMetrics.sessionTextInset(projectLeading: SidebarMetrics.headerHorizontalPadding))
+    }
+
+    /// The trunk leaves the tile at its centre; each elbow runs from there to the glyph's leading edge, with room for a
+    /// rounded corner.
+    @Test(arguments: [SidebarMetrics.memberProjectLeading, SidebarMetrics.topLevelProjectLeading])
+    func treeElbowsReachTheGlyphFromTheTrunk(projectLeading: CGFloat) {
+        let trunk = SidebarMetrics.trunkX(projectLeading: projectLeading)
+        #expect(trunk == projectLeading + SidebarMetrics.tile / 2)
+        let run = projectLeading + SidebarMetrics.sessionGlyphIndent - trunk
+        #expect(run > SidebarMetrics.treeElbowRadius)
+        #expect(SidebarMetrics.treeLineWidth > 0)
     }
 
     // MARK: Elapsed

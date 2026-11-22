@@ -147,6 +147,9 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     /// `HostRef.rawValue`), so collapse state is per client and per host. Use `isCollapsed(group:)`/`collapsedGroupIDs`.
     /// Keys of an older form (`<host>\n<parent folder path>`) are ignored and dropped by `reconciled(withGroups:)`.
     public var collapsedGroups: Set<String>
+    /// The sidebar's collapsed projects (#894), keyed like `collapsedGroups` (`<host>\n<ProjectID.description>`): per
+    /// client and host. Use `isCollapsed(project:)`/`collapsedProjectIDs`; `reconciled(withProjects:)` drops gone ones.
+    public var collapsedProjectKeys: Set<String>
     /// Each session's Files tab state in this window, keyed like `selections` (#226). Empty states are not stored.
     public var files: [String: FilesViewState]
     /// Whether simulator tabs draw the device's 2D frame (#351); one switch per window, default on.
@@ -156,7 +159,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selectedProject: ProjectID? = nil, selections: [String: SurfaceSelection] = [:],
         focus: [String: Surface] = [:], drafts: [String: String] = [:],
         draftAttachments: [String: ComposerAttachments] = [:], collapsedGroups: Set<String> = [],
-        files: [String: FilesViewState] = [:], simulatorShowsFrame: Bool = true
+        collapsedProjectKeys: Set<String> = [], files: [String: FilesViewState] = [:], simulatorShowsFrame: Bool = true
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
@@ -166,12 +169,13 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.drafts = drafts
         self.draftAttachments = draftAttachments.filter { !$0.value.isEmpty }
         self.collapsedGroups = collapsedGroups
+        self.collapsedProjectKeys = collapsedProjectKeys
         self.files = files.filter { !$0.value.isEmpty }
         self.simulatorShowsFrame = simulatorShowsFrame
     }
 
     private enum CodingKeys: String, CodingKey {
-        case selectedHost, selectedSession, selectedProject, selections, focus, drafts, draftAttachments, collapsedGroups, files, simulatorShowsFrame
+        case selectedHost, selectedSession, selectedProject, selections, focus, drafts, draftAttachments, collapsedGroups, collapsedProjectKeys, files, simulatorShowsFrame
     }
 
     /// Tolerant: any field may be missing (an older app version wrote the string); unknown keys (an older version's
@@ -191,6 +195,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         let attachments = (try? container.decodeIfPresent([String: TolerantComposerAttachments].self, forKey: .draftAttachments)) ?? nil
         draftAttachments = (attachments ?? [:]).compactMapValues { $0.value.flatMap { $0.isEmpty ? nil : $0 } }
         collapsedGroups = (try? container.decodeIfPresent(Set<String>.self, forKey: .collapsedGroups)) ?? []
+        collapsedProjectKeys = (try? container.decodeIfPresent(Set<String>.self, forKey: .collapsedProjectKeys)) ?? []
         let files = (try? container.decodeIfPresent([String: TolerantFilesViewState].self, forKey: .files)) ?? nil
         self.files = (files ?? [:]).compactMapValues { entry in entry.state.flatMap { $0.isEmpty ? nil : $0 } }
         simulatorShowsFrame = (try? container.decodeIfPresent(Bool.self, forKey: .simulatorShowsFrame)) ?? true
@@ -289,7 +294,30 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public func reconciled(withProjects projects: [Project]) -> ClientSceneState {
         var result = self
         if let selected = result.selectedProject, !projects.contains(where: { $0.id == selected }) { result.selectedProject = nil }
+        // The shown host's collapse keys of projects that are gone; other hosts' wait for when they are shown.
+        let prefix = groupKeyPrefix
+        let kept = Set(projects.map { projectKey($0.id) })
+        result.collapsedProjectKeys = collapsedProjectKeys.filter { !$0.hasPrefix(prefix) || kept.contains($0) }
         return result
+    }
+
+    // MARK: Collapsed projects (#894)
+
+    private func projectKey(_ id: ProjectID) -> String { groupKeyPrefix + id.description }
+
+    /// The shown host's collapsed projects (what `SidebarModel` takes).
+    public var collapsedProjectIDs: Set<ProjectID> {
+        let prefix = groupKeyPrefix
+        return Set(collapsedProjectKeys.compactMap { key in
+            key.hasPrefix(prefix) ? ProjectID(string: String(key.dropFirst(prefix.count))) : nil
+        })
+    }
+
+    public func isCollapsed(project id: ProjectID) -> Bool { collapsedProjectKeys.contains(projectKey(id)) }
+
+    /// Collapses or expands the shown host's project `id`.
+    public mutating func setProject(_ id: ProjectID, collapsed: Bool) {
+        if collapsed { collapsedProjectKeys.insert(projectKey(id)) } else { collapsedProjectKeys.remove(projectKey(id)) }
     }
 
     // MARK: Collapsed groups (#304)
@@ -321,9 +349,11 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         if collapsed { collapsedGroups.insert(groupKey(id)) } else { collapsedGroups.remove(groupKey(id)) }
     }
 
-    /// Expands the group `session`'s project is in (per `layout`), so a session being shown is never hidden inside a
-    /// collapsed group. A project that is top-level or unknown changes nothing.
+    /// Expands the group `session`'s project is in (per `layout`) and the project itself, so a session being shown is
+    /// never hidden inside a collapsed group or project. A project that is top-level or unknown changes nothing.
     public mutating func expandGroup(containing session: Session, in layout: SidebarLayout, projects: [Project]) {
+        // The project too (#894): a shown session's row is never hidden inside a collapsed project.
+        setProject(session.projectID, collapsed: false)
         expandGroup(containing: session.projectID, in: layout, projects: projects)
     }
 
@@ -359,6 +389,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         // A removed host's groups go with it.
         let known = Set(hosts.map { "\($0.rawValue)\n" } + ["local\n"])
         result.collapsedGroups = result.collapsedGroups.filter { key in known.contains { key.hasPrefix($0) } }
+        result.collapsedProjectKeys = result.collapsedProjectKeys.filter { key in known.contains { key.hasPrefix($0) } }
         return result
     }
 

@@ -26,8 +26,10 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 
 ## Sidebar geometry
 
-- Title x = project name x = `SidebarMetrics.sessionTextInset(projectLeading:)`; measured via `SidebarLayoutAnchors`.
-- Session glyph sits in the gutter under the tile (`gutterCentre(textInset:)`, always keeps its square), a project header's at its trailing edge; trailing order = `SidebarRowStyle.trailingItems` (`+` room reserved only with an `onNewSession`; iOS passes nil).
+- Full tree (#894): tile 26, `nameGap` 10 for tile → name AND glyph → title. Name x = `nameInset(projectLeading:)`; a session glyph starts `sessionGlyphIndent` (25) right of the tile's leading edge, its title at `sessionTextInset(projectLeading:)` (glyph + 10); `gutterCentre(textInset:)` = glyph centre. Measured via `SidebarLayoutAnchors`.
+- Tree: trunk at `trunkX` (tile centre). `SidebarTrunkStub` = the header's bottom `headerVerticalPadding`, flush from the tile; each session row draws its piece (`SidebarTreeElbow`: ├ runs the full row, └ stops at `sessionElbowY` with a rounded corner). Title line is a fixed `sessionLineHeight` with `sessionRowVerticalPadding` above/below, so the elbow y is the same in every row (an approval part adds below). List rows get NO vertical inset (Mac `rowInsets`/`headerInsets` empty, iOS `ProjectTreeInsets`), else the trunk breaks between rows.
+- Header trailing: `+` (room taken only while hovered/selected and with an `onNewSession`; iOS passes nil), then the collapsed rollup (`SidebarRollupStyle`: count + worst dot; wording "7 · 2 need you" in the leaf's `note` = tooltip + label). Session trailing order = `SidebarRowStyle.trailingItems` (slot, tasks).
+- Collapse: per client (`ClientSceneState.collapsedProjectKeys`, dropped by `reconciled(withProjects:)`); a collapsed project lists no rows (`SidebarRow.rows`), quick switch skips it, showing one of its sessions expands it.
 
 ## Files preview tab (`Files/Preview/`, #476)
 

@@ -22,54 +22,67 @@ import Testing
         )
     }
 
-    private func header(home: SidebarRowContent?) -> SidebarProjectHeaderView {
+    private func header(collapsed: Bool = false, rollup: SidebarModel.Rollup? = nil, hovering: Bool = false) -> SidebarProjectHeaderView {
         SidebarProjectHeaderView(
-            projectName: "percolator", icon: .default, tint: "#1C7ED6", home: home, selected: false, hovering: false,
-            onNewSession: {}, respond: { _ in }
+            projectName: "percolator", icon: .default, tint: "#1C7ED6", rollup: rollup, collapsed: collapsed, showsTrunk: true,
+            selected: false, hovering: hovering, onNewSession: {}, onToggleCollapse: {}
         )
     }
 
-    @Test func sessionTitleLinesUpWithTheProjectNameInBothHeaderModes() throws {
-        let row = try frames(SidebarSessionRowView(content: content(), respond: { _ in }), width: 300)
+    /// #894: a header's name starts one `nameGap` after its tile; a session's title one `nameGap` after its glyph, which sits
+    /// `sessionGlyphIndent` from the tile's leading edge.
+    @Test func theNameAndTheSessionTitleStartWhereTheMetricsSayInEveryHeaderState() throws {
+        let row = try frames(SidebarSessionRowView(content: content()), width: 300)
         let title = try #require(row[.title])
         #expect(abs(title.minX - SidebarMetrics.sessionTextInset) < 0.5, "row title \(title)")
 
-        let full = try frames(header(home: content("home")), width: 300)
-        let fullName = try #require(full[.title])
-        #expect(abs(fullName.minX - SidebarMetrics.sessionTextInset) < 0.5, "full header name \(fullName)")
-        #expect(full[.subtitle] != nil, "an alive home shows its subtitle")
-
-        let minimal = try frames(header(home: content("home", hasAgent: false)), width: 300)
-        let minimalName = try #require(minimal[.title])
-        #expect(abs(minimalName.minX - SidebarMetrics.sessionTextInset) < 0.5, "minimal header name \(minimalName)")
-        #expect(minimal[.subtitle] == nil, "an unused home shows the name only")
-
-        let noHome = try frames(header(home: nil), width: 300)
-        #expect(abs(try #require(noHome[.title]).minX - SidebarMetrics.sessionTextInset) < 0.5)
+        let nameInset = SidebarMetrics.nameInset(projectLeading: SidebarMetrics.headerHorizontalPadding)
+        let rollup = SidebarModel.Rollup(count: 7, needYou: 2, worst: .question)
+        for header in [header(), header(hovering: true), header(collapsed: true, rollup: rollup)] {
+            let parts = try frames(header, width: 300)
+            let name = try #require(parts[.title])
+            #expect(abs(name.minX - nameInset) < 0.5, "header name \(name)")
+            #expect(parts[.tile]?.width == SidebarMetrics.tile && parts[.tile]?.height == SidebarMetrics.tile)
+        }
     }
 
-    /// #589: a session's glyph sits in the gutter, centred under its project's tile and on the row's two lines; the title
-    /// keeps its x at every sidebar width.
+    /// A session row is one line: its glyph is centred on the title line, the row is the row floor tall, and the title's x
+    /// holds at every sidebar width.
     @Test(arguments: [220.0, 260.0, 400.0])
-    func aSessionsGlyphSitsInTheGutterUnderTheTile(width: Double) throws {
+    func aSessionRowIsOneLineWithItsGlyphOnTheTitleLine(width: Double) throws {
         for projectLeading in [SidebarMetrics.memberProjectLeading, SidebarMetrics.topLevelProjectLeading] {
             let inset = SidebarMetrics.sessionTextInset(projectLeading: projectLeading)
             let row = try frames(SidebarSessionRowView(content: content(), leadingInset: inset), width: width)
             let glyph = try #require(row[.glyph])
             let title = try #require(row[.title])
-            let subtitle = try #require(row[.subtitle])
             #expect(abs(glyph.midX - SidebarMetrics.gutterCentre(textInset: inset)) < 0.5, "\(width) glyph \(glyph)")
-            #expect(glyph.maxX < title.minX, "glyph \(glyph) left of title \(title)")
-            #expect(abs(title.minX - inset) < 0.5, "\(width) title \(title)")
-            #expect(abs(glyph.midY - (title.minY + subtitle.maxY) / 2) < 1, "glyph \(glyph) on lines \(title) \(subtitle)")
+            #expect(abs(title.minX - glyph.maxX - SidebarMetrics.nameGap) < 0.5, "glyph \(glyph) title \(title)")
+            #expect(abs(glyph.midY - SidebarMetrics.sessionElbowY) < 1, "glyph \(glyph)")
+            #expect(abs(title.midY - SidebarMetrics.sessionElbowY) < 1, "title \(title)")
         }
     }
 
-    /// A project header's tile owns the gutter: its home's glyph stays at the trailing edge.
-    @Test func aProjectHeadersGlyphStaysAtTheTrailingEdge() throws {
-        let full = try frames(header(home: content("home")), width: 300)
-        let glyph = try #require(full[.glyph])
-        #expect(abs(glyph.maxX - (300 - SidebarMetrics.headerHorizontalPadding)) < 0.5, "glyph \(glyph)")
+    /// The tree line is a background: a row with one lays out exactly as one without, from the model's row.
+    @Test func aTreeLineChangesNoFrame() throws {
+        let host = HostID(rawValue: "h")
+        let project = Project(id: ProjectID(host: host, local: "p"), name: "p", path: "/p", isGitRepository: false)
+        let session = Session(
+            id: SessionID(host: host, local: "s"), projectID: project.id, name: "fix-login", workspace: .root, status: .idle,
+            agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+        )
+        let row = try #require(SidebarModel(projects: [project], sessions: [session]).sections.first?.rows.first)
+        let plain = try frames(SidebarSessionRowView(row: row), width: 300)
+        for isLast in [false, true] {
+            let tree = SidebarTreePosition(projectLeading: SidebarMetrics.headerHorizontalPadding, isLast: isLast)
+            let treed = try frames(SidebarSessionRowView(row: row, tree: tree), width: 300)
+            #expect(treed[.title] == plain[.title] && treed[.glyph] == plain[.glyph])
+        }
+    }
+
+    @Test func aSessionRowIsAtLeastTheRowFloorTall() throws {
+        let size = fittingSize(SidebarSessionRowView(content: content()).frame(width: 300))
+        #expect(size.height >= SidebarMetrics.sessionRowHeight - 0.5, "\(size)")
+        #expect(size.height <= SidebarMetrics.sessionRowHeight + 0.5, "one line, nothing taller: \(size)")
     }
 
     /// #589: a session row trails with its slot then its tasks icon at the edge.
@@ -80,7 +93,7 @@ import Testing
         let parts = try frames(SidebarSessionRowView(content: row), width: 300)
         let title = try #require(parts[.title]), slot = try #require(parts[.slot]), tasks = try #require(parts[.tasks])
         #expect(title.maxX <= slot.minX && slot.maxX <= tasks.minX, "title \(title) slot \(slot) tasks \(tasks)")
-        #expect(abs(tasks.maxX - (300 - SidebarMetrics.headerHorizontalPadding)) < 0.5, "tasks \(tasks)")
+        #expect(abs(tasks.maxX - (300 - SidebarMetrics.sessionTrailingPadding)) < 0.5, "tasks \(tasks)")
     }
 
     /// An idle session (its kind in the gutter, or no kind and nothing drawn) keeps its glyph's square: the title never
@@ -96,25 +109,17 @@ import Testing
         #expect(glyph.width == SidebarMetrics.glyph, "glyph \(glyph)")
     }
 
-    /// A project header trails slot → tasks → glyph.
-    @Test func aProjectHeaderTrailsSlotTasksThenGlyph() throws {
-        var home = content("home", tasks: 1)
-        home.slot = try SidebarRowStyleTests.runningSlot()
-        home.kind = .root
-        let parts = try frames(header(home: home), width: 300)
-        let slot = try #require(parts[.slot]), tasks = try #require(parts[.tasks]), glyph = try #require(parts[.glyph])
-        #expect(slot.maxX <= tasks.minX && tasks.maxX <= glyph.minX, "slot \(slot) tasks \(tasks) glyph \(glyph)")
-    }
-
-    /// The tile is centred against the two text lines of a full header.
-    @Test func theTileIsCentredOnTheTwoLinesOfAFullHeader() throws {
-        let full = try frames(header(home: content("home")), width: 300)
-        let tile = try #require(full[.tile])
-        let name = try #require(full[.title])
-        let subtitle = try #require(full[.subtitle])
-        #expect(tile.width == SidebarMetrics.tile && tile.height == SidebarMetrics.tile)
-        let linesMid = (name.minY + subtitle.maxY) / 2
-        #expect(abs(tile.midY - linesMid) < 1, "tile \(tile) lines \(name) \(subtitle)")
+    /// The header's `+` keeps its room whether hovered or not; the collapsed rollup trails the name.
+    @Test func aCollapsedHeaderKeepsTheNameInPlaceAndTheChevronSitsOnTheTile() throws {
+        let rollup = SidebarModel.Rollup(count: 3, needYou: 1, worst: .failed)
+        let open = try frames(header(hovering: true), width: 300)
+        let closed = try frames(header(collapsed: true, rollup: rollup, hovering: true), width: 300)
+        #expect(open[.title]?.minX == closed[.title]?.minX)
+        let chevron = try #require(closed[.collapse]), tile = try #require(closed[.tile])
+        #expect(abs(chevron.midX - tile.midX) < 1 && abs(chevron.midY - tile.midY) < 1, "chevron \(chevron) tile \(tile)")
+        #expect(try frames(header(hovering: false), width: 300)[.collapse] == nil, "an open header's chevron shows on hover only")
+        let resting = try frames(header(collapsed: true, rollup: rollup, hovering: false), width: 300)
+        #expect(resting[.collapse] != nil, "a collapsed header always offers its chevron")
     }
 
     @Test func aNarrowRowTruncatesItsTitleButNotTheGlyphOrTheButtons() throws {

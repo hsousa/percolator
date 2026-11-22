@@ -43,7 +43,7 @@ One commit per issue: group commits by `(#N)` (fold obviously related untagged o
 
 ## 5. Lock, rebase, verify the rebase, push
 
-One worktree at a time integrates (#838): `scripts/integrate-lock.sh acquire` (xcslot pool `integrate`; waits while another worktree integrates: run it in the background, fallback Monitor/loop while `scripts/integrate-lock.sh status` prints `waiting`; then `held` → go on, `not held` → read acquire's output: 75 = gave up, report, stop). The lock is tied to this agent session (it frees if the session dies) and capped at 60m. From here **every** exit path, push or stop, runs `scripts/integrate-lock.sh release` first; release right after the push succeeds, before step 6.
+One worktree at a time integrates (#838): `scripts/integrate-lock.sh acquire` (xcslot pool `integrate`; waits while another worktree integrates: run it with `run_in_background`; if it is still running, wait with `scripts/integrate-lock.sh wait` (background/Monitor; silent, never write your own `status | grep` loop: `status` prints `integrate-lock: held`, not `held`). Exit 0 = held → go on; 75 = not held / gave up (read acquire's output), report, stop). The lock is tied to this agent session (it frees if the session dies) and capped at 60m. From here **every** exit path, push or stop, runs `scripts/integrate-lock.sh release` first; release right after the push succeeds, before step 6.
 
 ```bash
 git fetch origin main
@@ -57,7 +57,7 @@ Then verify only what the rebase can have broken, with step 3's lane commands (o
 - Conflicts: plus the lanes of `scripts/affected-packages.sh -- <every conflicted file>`.
 - No `--mac` or `--ios` full lane beside its `build:` twin: the full lane builds the same app.
 
-Push. Right before each push, `scripts/integrate-lock.sh status` must print `held`; otherwise (the 60m cap hit during a long verify) acquire again, then take the non-fast-forward retry path below.
+Push. Right before each push, `scripts/integrate-lock.sh status` must exit 0 (= held); otherwise (the 60m cap hit during a long verify) acquire again, then take the non-fast-forward retry path below.
 
 **Main checkout:**
 ```bash

@@ -101,6 +101,34 @@ until_true 10 pool_is "0 0"; check "a dead owner's waiter frees the lock once ad
 (cd "$work/a" && PERCOLATOR_INTEGRATE_OWNER=1 "$script" acquire) > "$work/out" 2>&1
 [[ $? -eq 2 ]]; check "an owner that is no agent (launchd) is refused" $?
 
+# wait (#906): block until a running acquire holds the lock; agents never hand-roll a status loop.
+lock a wait; [[ $? -eq 75 ]] && grep -q "not held" "$work/out"; check "wait with nothing running: 75, not held" $?
+lock a acquire
+lock a wait; check "wait while held: exit 0" $?
+grep -q "integrate-lock: held" "$work/out"; check "wait says held" $?
+[[ $(wc -l < "$work/out") -eq 1 ]]; check "wait prints nothing per poll" $?
+(cd "$work/b" && exec "$script" acquire) > "$work/b-acquire" 2>&1 &
+b_acquire=$!
+until_true 30 pool_is "1 1"; check "b waits behind a" $?
+(cd "$work/b" && exec "$script" wait) > "$work/b-wait" 2>&1 &
+b_wait=$!
+(cd "$work/b" && XCSLOT_MAX_WAIT=1 "$script" wait) > "$work/out" 2>&1
+[[ $? -eq 75 ]]; check "wait gives up with 75 after XCSLOT_MAX_WAIT" $?
+lock b status; grep -q "waiting" "$work/out"; check "a timed-out wait leaves the acquire waiting" $?
+lock a release
+wait "$b_wait"; check "wait returns 0 once the holder releases" $?
+wait "$b_acquire"; check "the acquire it attached to holds" $?
+lock b release
+# The acquire it waited for gives up: wait reports 75 too.
+lock a acquire
+(cd "$work/b" && XCSLOT_MAX_WAIT=2 exec "$script" acquire) > "$work/b-acquire" 2>&1 &
+b_acquire=$!
+until_true 30 pool_is "1 1"; check "b waits again" $?
+(cd "$work/b" && exec "$script" wait) > "$work/out" 2>&1
+[[ $? -eq 75 ]]; check "wait returns 75 when the acquire gives up" $?
+wait "$b_acquire"
+lock a release
+
 lock a bogus; [[ $? -eq 2 ]]; check "unknown command exits 2" $?
 
 echo "integrate-lock: $failures failures"

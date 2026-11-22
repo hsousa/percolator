@@ -6,6 +6,9 @@
 #   scripts/integrate-lock.sh acquire   wait for the lock, then hold it in a background holder; exit 0 held (also when
 #                                       this worktree already holds it), 75 gave up (XCSLOT_MAX_WAIT, default 60m),
 #                                       1 the holder failed (its log is printed), 2 usage
+#   scripts/integrate-lock.sh wait      attach to an acquire in flight, silently, until the lock is held: exit 0 held, 75 not
+#                                       held (nothing running, the acquire gave up or died) or nothing after
+#                                       XCSLOT_MAX_WAIT (default 60m; the acquire keeps waiting), 2 usage
 #   scripts/integrate-lock.sh release   end this worktree's hold or wait; exit 0 (also with none)
 #   scripts/integrate-lock.sh status    "held", "waiting" or "not held"; exit 0 only when held
 #
@@ -21,7 +24,7 @@ set -euo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 self="$here/integrate-lock.sh"
-usage() { echo "usage: integrate-lock.sh acquire|release|status" >&2; exit 2; }
+usage() { echo "usage: integrate-lock.sh acquire|wait|release|status" >&2; exit 2; }
 [[ $# -ge 1 ]] || usage
 # A process's start time, single-spaced (ps pads it): pid + this = never a recycled pid.
 started() { ps -o lstart= -p "$1" 2> /dev/null | tr -s ' ' | sed 's/^ //; s/ $//'; }
@@ -62,7 +65,7 @@ case "$1" in
     rm -f "$state/held"
     echo "$rc" > "$state/exit.tmp" && mv "$state/exit.tmp" "$state/exit"
     exit 0 ;;
-  acquire|release|status) ;;
+  acquire|wait|release|status) ;;
   *) usage ;;
 esac
 [[ $# -eq 1 ]] || usage
@@ -89,6 +92,21 @@ case "$1" in
     if held; then echo "integrate-lock: held"; exit 0; fi
     if alive; then echo "integrate-lock: waiting"; else echo "integrate-lock: not held"; fi
     exit 1 ;;
+  wait)
+    limit=${XCSLOT_MAX_WAIT:-60m}  # seconds, or with an s/m/h suffix (xcslot's duration syntax)
+    case "$limit" in
+      *h) limit=$((${limit%h} * 3600)) ;;
+      *m) limit=$((${limit%m} * 60)) ;;
+      *s) limit=${limit%s} ;;
+    esac
+    [[ "$limit" =~ ^[0-9]+$ ]] || { echo "integrate-lock: bad XCSLOT_MAX_WAIT" >&2; exit 2; }
+    deadline=$((SECONDS + limit))
+    while :; do
+      if held; then echo "integrate-lock: held"; exit 0; fi
+      alive || { echo "integrate-lock: not held"; exit 75; }
+      [[ $SECONDS -lt $deadline ]] || { echo "integrate-lock: not held (waited out)"; exit 75; }
+      sleep 0.5
+    done ;;
   release)
     if ! alive; then clear_state; echo "integrate-lock: not held"; exit 0; fi
     if [[ -f "$state/held" ]]; then

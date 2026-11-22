@@ -6,6 +6,11 @@ import SwiftUI
 /// Opens a window's palette (#863) with its context: the window's host and session, the connected hosts, the built-in
 /// plugins (#865: sessions, the registry's commands #864, projects, settings, hosts, files; under `-UITesting` a stub
 /// before them) and this client's recent picks (`PaletteRecents`, kept in the app's defaults; in memory under UI tests).
+/// Whether the palette was closed by a New Session commit whose answer is still pending.
+@MainActor private final class Committed {
+    var value = false
+}
+
 @MainActor enum PaletteLauncher {
     static let recentsKey = "paletteRecents"
     /// The recents under `-UITesting` (never the developer's defaults).
@@ -72,12 +77,23 @@ import SwiftUI
             guard let window, let draft, let model = PalettePresenter.shared.model(over: window), model.newSession === draft else { return nil }
             return model
         }
-        draft.onCreated = { [weak scene] created, prompt in
+        // A commit closes the palette at once; its answer then still opens the session (only a palette dismissed
+        // BEFORE the commit leaves the session just listed, #267).
+        let committed = Committed()
+        draft.onCommitted = {
             guard let model = showing() else { return }
-            scene?.didCreate(created, prompt: prompt, on: ref)
+            committed.value = true
             model.close()
         }
+        draft.onCreated = { [weak scene] created, prompt in
+            let wasCommitted = committed.value
+            committed.value = false
+            guard wasCommitted || showing() != nil else { return }
+            scene?.didCreate(created, prompt: prompt, on: ref)
+            showing()?.close()
+        }
         draft.onRefused = { [weak scene] text in
+            committed.value = false
             if showing() == nil { scene?.errorMessage = text }
         }
         draft.onSetUp = { [weak app] provider in app?.openAgentsSettings(host: ref, provider: provider, open: openSettings) }

@@ -154,6 +154,36 @@ import Testing
         #expect(refused.count == 1, "a refusal on the page itself (a built-in) isn't reported")
     }
 
+    @Test func aValidCreateIsCommittedBeforeTheDaemonAnswers() async {
+        let draft = draft()
+        source.holdsCreate = true
+        var events: [String] = []
+        draft.onCommitted = { events.append("committed") }
+        draft.onCreated = { _, _ in events.append("created") }
+        let create = Task { await draft.create(prompt: "p") }
+        _ = await waitFor { draft.isCreating && source.created.count == 1 }
+        #expect(events == ["committed"], "committed while the answer is still pending")
+        source.release()
+        #expect(await create.value)
+        #expect(events == ["committed", "created"])
+    }
+
+    @Test func aCreateThatNeverStartsIsNotCommitted() async {
+        let draft = draft()
+        var committed = 0
+        draft.onCommitted = { committed += 1 }
+        #expect(await draft.create(prompt: "/clear") == false)
+        #expect(committed == 0)
+        // A second ↵ while one is in flight doesn't commit again.
+        source.holdsCreate = true
+        let first = Task { await draft.create(prompt: "p") }
+        _ = await waitFor { draft.isCreating && source.created.count == 1 }
+        #expect(await draft.create(prompt: "p") == false)
+        #expect(committed == 1)
+        source.release()
+        _ = await first.value
+    }
+
     /// The page appearing and a project switch ask the same load: one read per project.
     @Test func branchesAreReadOncePerProject() async {
         source.branches[app.id] = ProjectBranches(branches: [BranchInfo(name: "feature")], defaultBase: "main")

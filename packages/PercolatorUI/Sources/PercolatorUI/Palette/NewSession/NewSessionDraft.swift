@@ -23,6 +23,8 @@ import PercolatorProtocol
     /// The provider + account picked here; nil = the project's (`openingTarget`).
     private var pickedTarget: ProviderAccountChoice?
 
+    /// A create passed validation and is on its way to the daemon: the host closes the palette now (no waiting on the answer).
+    @ObservationIgnored public var onCommitted: (() -> Void)?
     /// A create succeeded: the session and the prompt sent with it (the host opens it, the palette closes).
     @ObservationIgnored public var onCreated: ((CreatedSession, String?) -> Void)?
     /// A create was refused (the text is also `error`): the host shows it when the page no longer does.
@@ -330,6 +332,7 @@ import PercolatorProtocol
         error = nil
         let sent = NewSessionRules.promptToSend(prompt)
         let target = target
+        onCommitted?()
         // A move of the staged files (a project switch) lands first: the create names the project they are in.
         await settled()
         let claimed = attachments.isEmpty ? nil : pendingAgent

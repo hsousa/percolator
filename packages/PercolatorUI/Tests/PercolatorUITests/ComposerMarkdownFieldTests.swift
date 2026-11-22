@@ -198,6 +198,15 @@ import Testing
         #expect(try !shortcut("q", .command, in: stand))
     }
 
+    /// ⌘K is the command palette's (#899): the focused field leaves it to the menu and inserts nothing.
+    @Test func commandKIsLeftToThePalette() throws {
+        let stand = focused("see docs")
+        defer { stand.close() }
+        stand.field.setSelectedRange(NSRange(location: 4, length: 4))
+        #expect(try !shortcut("k", .command, in: stand))
+        #expect(stand.field.modelText == "see docs")
+    }
+
     @Test func aDisabledFieldTakesNoShortcut() throws {
         let stand = focused("abc")
         defer { stand.close() }

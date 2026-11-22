@@ -1,0 +1,1 @@
+FIXED mac: ⌘K opens the command palette while the composer has focus, instead of inserting a Markdown link. (#899)

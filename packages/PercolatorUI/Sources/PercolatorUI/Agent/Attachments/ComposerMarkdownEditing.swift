@@ -18,7 +18,7 @@ enum ComposerMarkdownEditing {
     }
 
     enum Format: Equatable, Sendable {
-        case strong, emphasis, code, strike, link
+        case strong, emphasis, code, strike
 
         var delimiter: String {
             switch self {
@@ -26,12 +26,11 @@ enum ComposerMarkdownEditing {
             case .emphasis: "*"
             case .code: "`"
             case .strike: "~~"
-            case .link: ""
             }
         }
     }
 
-    /// ⌘B ⌘I ⌘E ⇧⌘X ⌘K; any other modifier (or none of them) is no format.
+    /// ⌘B ⌘I ⌘E ⇧⌘X; any other modifier (or none of them) is no format. ⌘K is the command palette's (#899).
     static func shortcut(key: String, command: Bool, shift: Bool, option: Bool, control: Bool) -> Format? {
         guard command, !option, !control else { return nil }
         switch (key.lowercased(), shift) {
@@ -39,7 +38,6 @@ enum ComposerMarkdownEditing {
         case ("i", false): return .emphasis
         case ("e", false): return .code
         case ("x", true): return .strike
-        case ("k", false): return .link
         default: return nil
         }
     }
@@ -57,7 +55,6 @@ enum ComposerMarkdownEditing {
     static func format(_ format: Format, text: String, selection: Range<Int>) -> Edit {
         let units = Array(text.utf16)
         let selection = selection.clamped(to: 0..<units.count)
-        if format == .link { return link(selection) }
         let lines = lineRanges(units, covering: selection)
         if lines.count > 1 {
             return format == .code ? fence(units, selection) : wrapEachLine(format, units, selection, lines)
@@ -70,16 +67,6 @@ enum ComposerMarkdownEditing {
                     selection: selection.lowerBound + length..<selection.upperBound + length)
     }
 
-    private static func link(_ selection: Range<Int>) -> Edit {
-        if selection.isEmpty {
-            return Edit(changes: [Change(range: selection, replacement: "[]()")], selection: selection.lowerBound + 1..<selection.lowerBound + 1)
-        }
-        let caret = selection.upperBound + 3
-        return Edit(changes: [Change(range: selection.lowerBound..<selection.lowerBound, replacement: "["),
-                              Change(range: selection.upperBound..<selection.upperBound, replacement: "]()")],
-                    selection: caret..<caret)
-    }
-
     /// The delimiter around the selection (outside it, or as its own first and last characters) taken off; nil when it
     /// isn't wrapped. `*` runs tell emphasis (odd) from strong (two or more) apart.
     private static func unwrap(_ format: Format, _ units: [UInt16], _ selection: Range<Int>) -> Edit? {
@@ -90,7 +77,6 @@ enum ComposerMarkdownEditing {
             case .emphasis: run % 2 == 1
             case .strong, .strike: run >= 2
             case .code: run >= 1
-            case .link: false
             }
         }
         var before = 0

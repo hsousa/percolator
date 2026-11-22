@@ -98,11 +98,6 @@ import Testing
         #expect(format(.code, "x «a\nb» y") == "x \n```\n«a\nb»\n```\n y")
     }
 
-    @Test func aLinkPutsTheCaretWhereTheURLGoes() {
-        #expect(format(.link, "see «docs» now") == "see [docs](|) now")
-        #expect(format(.link, "|") == "[|]()")
-    }
-
     @Test func formattingKeepsAChipInside() {
         #expect(format(.strong, "«a\u{FFFC}b»") == "**«a\u{FFFC}b»**")
     }
@@ -112,7 +107,7 @@ import Testing
         #expect(Editing.shortcut(key: "i", command: true, shift: false, option: false, control: false) == .emphasis)
         #expect(Editing.shortcut(key: "e", command: true, shift: false, option: false, control: false) == .code)
         #expect(Editing.shortcut(key: "x", command: true, shift: true, option: false, control: false) == .strike)
-        #expect(Editing.shortcut(key: "k", command: true, shift: false, option: false, control: false) == .link)
+        #expect(Editing.shortcut(key: "k", command: true, shift: false, option: false, control: false) == nil, "⌘K = palette (#899)")
         #expect(Editing.shortcut(key: "B", command: true, shift: false, option: false, control: false) == .strong)
         #expect(Editing.shortcut(key: "b", command: false, shift: false, option: false, control: false) == nil)
         #expect(Editing.shortcut(key: "x", command: true, shift: false, option: false, control: false) == nil)

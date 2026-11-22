@@ -118,7 +118,7 @@ extension ComposerNSTextView {
         return range.location..<NSMaxRange(range)
     }
 
-    /// ⌘B ⌘I ⌘E ⇧⌘X ⌘K while the field has focus and takes edits.
+    /// ⌘B ⌘I ⌘E ⇧⌘X while the field has focus and takes edits.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags
         guard window?.firstResponder === self, isEditable, !hasMarkedText(), let key = event.charactersIgnoringModifiers,

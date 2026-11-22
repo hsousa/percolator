@@ -11,14 +11,9 @@ final class PalettePluginsUITests: PercolatorUITestCase {
         return seed
     }
 
-    /// `fromMenu`: Session > Command Palette… (with a composer focused, ⌘K is the composer's own link shortcut).
-    private func openPalette(typing query: String, fromMenu: Bool = false) {
-        if fromMenu {
-            app.menuBars.menuBarItems["Session"].click()
-            app.menuItems["Command Palette…"].click()
-        } else {
-            app.typeKey("k", modifierFlags: .command)
-        }
+    /// ⌘K, also while a composer has focus (#899).
+    private func openPalette(typing query: String) {
+        app.typeKey("k", modifierFlags: .command)
         XCTAssertTrue(element("palette-field").waitForExistence(timeout: 5), "no palette")
         app.typeText(query)
     }
@@ -40,7 +35,7 @@ final class PalettePluginsUITests: PercolatorUITestCase {
         waitUntilGone("palette-field")
         waitForWindowTitle("feature")
 
-        openPalette(typing: "docs", fromMenu: true)
+        openPalette(typing: "docs")
         XCTAssertTrue(element(try row("docs", in: seed)).waitForExistence(timeout: 5))
         app.typeKey(.return, modifierFlags: .command)
         let two = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: app.windows)

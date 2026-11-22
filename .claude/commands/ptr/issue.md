@@ -33,22 +33,23 @@ gh project item-edit --project-id PVT_kwHOAB-B8s4BnzZj --id "$ITEM_ID" \
 | `new-flow` (sheet, route, tab, menu command, a11y id) | logic side | yes (write now, run at verify) |
 | `polish` (copy, spacing, symbol) | skip, say why | skip, say why |
 
-Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 files, else `large`. Path: **routine** (default: bugs, features, refactors, tooling, wire additions following an existing pattern) or **design-heavy** (new subsystem, new wire/protocol design, security model, cross-layer change, epics, "needs design"). State class, scope, path.
+Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 files, else `large`. Path: **routine** (default: bugs, features, refactors, tooling, wire additions following an existing pattern) or **design-heavy** (new subsystem, new wire/protocol design, security model, cross-layer change, epics, "needs design"). State class, scope, path. Design-heavy on a Sonnet session → say so: Opus fits (`/model`), switching now is cheap (small context).
 
 ## 3. Design
 
-- **Routine:** approach in chat: files, approach, edge-path tests. Wait for confirmation. Issue underspecified → `/ptr:grill` first. `AskUserQuestion` only for genuine decisions.
+- **Routine:** approach in chat: files, approach, edge-path tests; end with "context ~Nk: `/compact` now if >100k" (the context is re-read every turn; compact before implementing, not at 280k). Wait for confirmation. Issue underspecified → `/ptr:grill` first. `AskUserQuestion` only for genuine decisions.
 - **Design-heavy:** `/ptr:grill` (it records ADR / issue comment / sub-issues), then stop and hand off the sub-issue list. Implement only if the user says so.
 - Turns design-heavy midway → stop, say so, switch.
 
 ## 4. Implement
 
-- **Inline by default**: the main thread has the cached context; a subagent starts cold (system prompt, AGENTS.md, re-reads). Subagent only for independent chunks with disjoint files run in parallel, or a broad read-only sweep whose detail you won't need (`Explore`). Always pass `model` (`sonnet` for mechanical work and exploration; anything above the session model is the user's call). Brief: goal, files, AGENTS.md rules touched, tests required, bounded Bash timeouts, on exit 124 stop and report the stuck test from the newest xcslot hang report, never `--ui`, never push.
+- **Inline by default**: the main thread has the cached context; a subagent starts cold (system prompt, AGENTS.md, re-reads). Subagent only for independent chunks with disjoint files run in parallel, or a broad read-only sweep whose detail you won't need (`Explore`). Always pass `model: "sonnet"` (never inherit the session model, which may be Opus; a stronger one only when the user asks). Brief: goal, files, AGENTS.md rules touched, tests required, bounded Bash timeouts, on exit 124 stop and report the stuck test from the newest xcslot hang report, never `--ui`, never push.
 - **Test-first** per class: failing test in the lowest package that can host it; run it, confirm it fails on an assertion, not a compile error.
 - **Logic added later** (fix, review finding, iteration) gets its failing test in the same step, before the code. Never "tests at the end".
 - **Edge-path tests are part of the task**: removal/deletion and what dangles after, restart/restore, races, persisted-format loading (older, newer, hostile), error codes and their consumers.
 - **Bugs:** reproduce first, fix the root cause with evidence, not a guess. Three failed fixes → stop, question the approach, tell the user.
 - Wire additions: bump `ProtocolVersion.current`, update `WireSurfaceTests`; new fields optional.
+- Tokens: a screenshot costs ~0.5 MB of context. Prefer `browser_snapshot` / `simulator_ui_tree`; `*_screenshot` only for visual issues, once, after the change. Pipe long command output through `xcsift`/`tail`.
 
 ## 5. Verify
 
@@ -63,10 +64,11 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
   - `scripts/test.sh --ui -only-testing:PercolatorMacUITests/<Suite>` for UI-flow changes per the `apps/mac/UITests/AGENTS.md` run policy.
 - All green → `scripts/verified-tree.sh record`: `/ptr:done` (any session) skips its verify while the tree matches; any edit invalidates it.
 - No claim of passing without output from a run after the last edit. Failing target: fix the root cause; a failure that reproduces before your change → bisect, own bug issue, no retry loop.
+- Green: end the message with "context ~Nk: `/compact` now if >100k" before Review.
 
 ## 6. Review
 
-- One pass at the end. `small`: self-review `git diff origin/main...HEAD` against the checklist below. `large`: `/code-review high`.
+- One pass at the end. `small`: self-review `git diff origin/main...HEAD` against the checklist below. `large`: `/code-review medium`; `high` only when the diff touches protocol/wire, persisted formats, security/consent, or concurrency.
 - **Coverage** first: Verify's `diff-coverage.sh` output (uncovered changed lines; `diff-coverage.sh --no-run <Package>` reprints it from the kept profile, no tests). Each uncovered line → write the test, or name it `manual: <why>` in the summary. Then the **coverage map**: one line per behaviour added/changed → covering test (`Suite/test`) or `manual: <why>`; executed is not asserted, so check the test actually checks it. "No test yet" is not a reason: write it. Mac app code (`apps/mac`) has no script: map only.
 - Checklist: test posture per class (missing mandated test = blocker), AGENTS.md rules, cleanup on remove/delete, dangling refs, leaked processes/files, blank/broken UI states.
 - Every finding: verify against the code, then **fix now** (anything this issue introduced, AGENTS.md/ADR contradictions, cheap polish in touched code; "minor" is no reason to defer) or **dismiss** with a one-line reason. **Follow-up issue** only when pre-existing or needing something unavailable now (real `claude`, a device, a decision) and harmless left open. Missing tests are never a follow-up.

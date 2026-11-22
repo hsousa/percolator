@@ -265,6 +265,26 @@ import Testing
         SessionNotification(sessionID: id, kind: kind, sessionName: "main", projectName: "demo", detail: nil)
     }
 
+    @Test func aReportedOutcomeShowsItsSummaryUnderTheState() {
+        func body(_ kind: SessionNotification.Kind, _ summary: String?) -> String {
+            let note = SessionNotification(sessionID: Self.id, kind: kind, sessionName: "main", projectName: "demo", detail: nil, body: summary)
+            return NotificationContent.make(from: note, host: .local, hostName: nil).body
+        }
+        #expect(body(.reportedDone, "All green") == "Done: All green")
+        #expect(body(.reportedBlocked, "Needs the key") == "Blocked: Needs the key")
+        #expect(body(.reportedFailed, "Tests red") == "Failed: Tests red")
+        #expect(body(.reportedDone, nil) == "Done.")
+        #expect(body(.reportedBlocked, "  ") == "Blocked.")
+        #expect(body(.reportedFailed, nil) == "Failed.")
+    }
+
+    @Test func aReportedOutcomeReplacesTheTurnsEarlierNotification() async throws {
+        let rig = Rig()
+        let note = SessionNotification(sessionID: Self.id, kind: .reportedDone, sessionName: "main", projectName: "demo", detail: nil, body: "ok")
+        await rig.controller.receive(note)
+        #expect(rig.center.posted.map(\.identifier) == [NotificationContent.identifier(host: .local, session: Self.id)])
+    }
+
     @Test func aLimitNotificationNamesTheKindAndTheResetTime() {
         let reset = Date(timeIntervalSince1970: 1_000_000)
         let time = LimitBannerModel.absolute(reset, now: .now, locale: .autoupdatingCurrent, timeZone: .autoupdatingCurrent)

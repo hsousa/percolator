@@ -23,12 +23,14 @@ public struct SidebarRowContent: Equatable, Sendable {
     public var slot: SlotStatus?
     /// Where the session runs (project root or a worktree); nil for a project header's home, which is always the root.
     public var kind: SidebarModel.Kind?
+    /// The one-line summary the session's agent reported (#698), shown in the tooltip and label after the state.
+    public var outcomeSummary: String?
 
     public init(
         name: String, glyph: SidebarModel.GlyphState, runningTasks: Int = 0, turnStartedAt: Date? = nil,
         pending: PendingRequestSummary? = nil, git: GitSummary? = nil, hasAgent: Bool = true,
         fallbackBranch: String? = nil, account: SidebarAccountBadge? = nil,
-        sharedWorkspace: Bool = false, slot: SlotStatus? = nil, kind: SidebarModel.Kind? = nil
+        sharedWorkspace: Bool = false, slot: SlotStatus? = nil, kind: SidebarModel.Kind? = nil, outcomeSummary: String? = nil
     ) {
         self.name = name
         self.glyph = glyph
@@ -41,6 +43,7 @@ public struct SidebarRowContent: Equatable, Sendable {
         self.sharedWorkspace = sharedWorkspace
         self.slot = slot
         self.kind = kind
+        self.outcomeSummary = outcomeSummary
     }
 
     public init(
@@ -50,7 +53,7 @@ public struct SidebarRowContent: Equatable, Sendable {
             name: row.name, glyph: row.glyph, runningTasks: row.runningTasks, turnStartedAt: row.turnStartedAt,
             pending: row.pending, git: row.git, hasAgent: row.hasAgent,
             fallbackBranch: fallbackBranch, account: account, sharedWorkspace: row.sharedWorkspace, slot: slot,
-            kind: row.kind
+            kind: row.kind, outcomeSummary: row.outcome?.summary
         )
     }
 
@@ -126,6 +129,7 @@ enum SidebarRowText {
             } else {
                 lines.append(state)
             }
+            if let summary = content.outcomeSummary { lines.append(summary) }
         }
         if let slot = content.slot { lines.append(SlotChipPresentation(status: slot, now: now).label) }
         if let tasks = RunningTasksPresentation(count: content.runningTasks) { lines.append(tasks.label) }
@@ -151,7 +155,10 @@ enum SidebarRowText {
     /// <label>", "Another session uses this folder", "Project root"/"Worktree", branch. No change summary (#589).
     static func accessibilityLabel(_ content: SidebarRowContent, provider: String?, now: Date) -> String {
         var parts = [content.name]
-        if let state = stateWords(content.glyph) { parts.append(state) }
+        if let state = stateWords(content.glyph) {
+            parts.append(state)
+            if let summary = content.outcomeSummary { parts.append(summary) }
+        }
         if let elapsed = elapsedText(content, now: now) { parts.append(elapsed) }
         if let tool = approvalTool(content.pending) {
             parts.append(tool)

@@ -39,6 +39,8 @@ public enum Request: Sendable, Equatable {
     case sessionUnarchive(SessionTarget)
     /// `session.rename`: change the name and/or worktree branch; answered with `.session`. Added in 37.
     case sessionRename(SessionRenameParams)
+    /// `session.report`: the session's own agent reports done/blocked/failed; answered with `.session`. Added in 122 (#698).
+    case sessionReport(SessionReportParams)
     /// `project.branches`: the project's local branches; answered with `.branches`. Added in 37.
     case projectBranches(ProjectBranchesParams)
     /// `link.preview`: resolve a URL to a preview card; answered with `.linkPreview`. Added in 43 (#228).
@@ -265,6 +267,7 @@ public enum Request: Sendable, Equatable {
         case .sessionArchive: "session.archive"
         case .sessionUnarchive: "session.unarchive"
         case .sessionRename: "session.rename"
+        case .sessionReport: "session.report"
         case .projectBranches: "project.branches"
         case .projectIconImage: "project.iconImage"
         case .projectImportIcon: "project.importIcon"
@@ -425,6 +428,7 @@ public enum Request: Sendable, Equatable {
         case .sessionArchive(let params): try container.encode(params, forKey: key)
         case .sessionUnarchive(let target): try container.encode(target, forKey: key)
         case .sessionRename(let params): try container.encode(params, forKey: key)
+        case .sessionReport(let params): try container.encode(params, forKey: key)
         case .projectBranches(let params): try container.encode(params, forKey: key)
         case .projectIconImage(let params): try container.encode(params, forKey: key)
         case .projectImportIcon(let params): try container.encode(params, forKey: key)
@@ -560,6 +564,7 @@ public enum Request: Sendable, Equatable {
         case "session.archive": .sessionArchive(try container.decode(SessionArchiveParams.self, forKey: key))
         case "session.unarchive": .sessionUnarchive(try container.decode(SessionTarget.self, forKey: key))
         case "session.rename": .sessionRename(try container.decode(SessionRenameParams.self, forKey: key))
+        case "session.report": .sessionReport(try container.decode(SessionReportParams.self, forKey: key))
         case "project.branches": .projectBranches(try container.decode(ProjectBranchesParams.self, forKey: key))
         case "project.iconImage": .projectIconImage(try container.decode(ProjectIconImageParams.self, forKey: key))
         case "project.importIcon": .projectImportIcon(try container.decode(ImportProjectIconParams.self, forKey: key))

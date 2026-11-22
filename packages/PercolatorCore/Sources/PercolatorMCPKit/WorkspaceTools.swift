@@ -7,7 +7,7 @@ import PercolatorProtocol
 /// answer first and send nothing. Tabs are named by references (`WorkspaceTab`): `diff`, `files`, `settings`,
 /// `agent:<id>`, `tasks:<id>`, `terminal:<id>`, `browser:<id>`, `simulator:<id>`, `preview:<id>`.
 public enum WorkspaceTools {
-    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact]
+    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact, report]
 
     /// The `tab` argument of close/move/reveal. Etiquette lives in `MCPServer.instructions`.
     static let tabProperty: JSONValue = .object([
@@ -224,6 +224,33 @@ public enum WorkspaceTools {
         }
         try await context.renameSession(title: title)
         return ToolResult(text: "Renamed this session to \"\(title)\".")
+    }
+
+    /// `session_report` (#698, ADR 0012): this session's outcome, shown on its sidebar row and as a notification.
+    static let report = ToolDefinition(
+        name: "session_report",
+        description: """
+            Tell the person how this session's work ended up: `done` (finished), `blocked` (stuck, needs them or something \
+            external) or `failed` (gave up). Report only when the work is really finished or stuck, not after every turn: \
+            a normal reply needs no report. It replaces the ordinary "finished" notification for this turn and clears when \
+            the next turn starts. `summary` is one line (at most \(SessionOutcome.maxSummaryLength) characters).
+            """,
+        inputSchema: SimulatorTools.schema([
+            "state": .object([
+                "type": .string("string"), "enum": .array(SessionOutcomeState.allCases.map { .string($0.rawValue) }),
+                "description": .string("done, blocked or failed."),
+            ]),
+            "summary": .object(["type": .string("string"), "description": .string("One line saying what was done, or what blocks it.")]),
+        ], required: ["state", "summary"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["state", "summary"])
+        let state = try args.choice("state", of: SessionOutcomeState.self)
+        let summary = try args.string("summary").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        guard !summary.isEmpty, summary.count <= SessionOutcome.maxSummaryLength else {
+            throw ToolError("summary must be one non-empty line of at most \(SessionOutcome.maxSummaryLength) characters")
+        }
+        try await context.reportSession(state: state, summary: summary)
+        return ToolResult(text: "Reported this session as \(state.rawValue): \"\(summary)\".")
     }
 
     /// Longest `session_compact` `focus` accepted, in characters.

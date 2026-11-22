@@ -49,6 +49,12 @@ struct StatusGlyphStyle: Equatable, Sendable {
             (shape, tone, label) = (
                 .symbol("exclamationmark.triangle.fill"), .gray, LocalizedStringResource("Workspace missing", bundle: #bundle)
             )
+        case .done:
+            (shape, tone, label) = (.symbol("checkmark.circle.fill"), .green, LocalizedStringResource("Done", bundle: #bundle))
+        case .blocked:
+            (shape, tone, label) = (.symbol("pause.circle.fill"), .orange, LocalizedStringResource("Blocked", bundle: #bundle))
+        case .failed:
+            (shape, tone, label) = (.symbol("xmark.circle.fill"), .red, LocalizedStringResource("Failed", bundle: #bundle))
         case .background:
             (shape, tone, label) = (
                 .symbol(RunningTasksPresentation.symbol), .gray, LocalizedStringResource("Background work running", bundle: #bundle)

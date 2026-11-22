@@ -194,6 +194,8 @@ public struct RequestHandler: RequestHandling {
                 return .sessionCreated(try await manager.forkSession(params))
             case .sessionRename(let params):
                 return .session(try await manager.renameSession(params))
+            case .sessionReport(let params):
+                return .session(try await manager.reportSession(params))
             case .linkPreview(let params):
                 return .linkPreview(try await linkPreview(params.url))
             case .sessionPreviewWorkspace(let params):
@@ -400,6 +402,9 @@ public struct RequestHandler: RequestHandling {
         case .sessionRename(let params):
             // `session_rename` (#612): its own session's title only; a branch rename could break the agent's git work.
             return params.sessionID == scope.sessionID && params.branch == nil
+        case .sessionReport(let params):
+            // `session_report` (#698): its own session's outcome only.
+            return params.sessionID == scope.sessionID
         case .agentCompact(let params):
             // `session_compact` (#905): the calling agent's own conversation only.
             return params.agentID == scope.agentID

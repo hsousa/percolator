@@ -22,9 +22,10 @@ import PercolatorProtocol
         var limited = false
         var kind: PendingRequestSummary.Kind?
         var tasks = 0
+        var outcome: SessionOutcomeState?
         var expected: SidebarModel.GlyphState
         var testDescription: String {
-            "\(status) unread=\(unread) limited=\(limited) kind=\(String(describing: kind)) tasks=\(tasks) -> \(expected)"
+            "\(status) unread=\(unread) limited=\(limited) kind=\(String(describing: kind)) tasks=\(tasks) outcome=\(String(describing: outcome)) -> \(expected)"
         }
     }
 
@@ -47,6 +48,18 @@ import PercolatorProtocol
         Case(status: .running, tasks: 1, expected: .working),
         Case(status: .waiting, kind: .approval, tasks: 1, expected: .waitingApproval),
         Case(status: .stopped, tasks: 1, expected: .stopped),
+        // #698: the agent's report shows while the session is idle; it beats unread and background work, nothing else.
+        Case(status: .idle, outcome: .done, expected: .done),
+        Case(status: .idle, outcome: .blocked, expected: .blocked),
+        Case(status: .idle, outcome: .failed, expected: .failed),
+        Case(status: .idle, unread: true, outcome: .done, expected: .done),
+        Case(status: .idle, tasks: 1, outcome: .blocked, expected: .blocked),
+        Case(status: .idle, limited: true, outcome: .done, expected: .limited),
+        Case(status: .running, outcome: .done, expected: .working),
+        Case(status: .creating, outcome: .done, expected: .creating),
+        Case(status: .waiting, kind: .approval, outcome: .blocked, expected: .waitingApproval),
+        Case(status: .stopped, outcome: .done, expected: .stopped),
+        Case(status: .missing, outcome: .failed, expected: .missing),
     ]
 
     @Test(arguments: cases)
@@ -56,7 +69,26 @@ import PercolatorProtocol
         if c.limited { session.agents[0].limit = AgentLimit(kind: .session, resetsAt: Self.now.addingTimeInterval(60)) }
         if let kind = c.kind { session.agents[0].pendingRequest = Self.pending(kind) }
         if c.tasks > 0 { session.agents[0].runningTasks = c.tasks }
+        session.outcome = c.outcome.map { SessionOutcome(state: $0, summary: "the summary", at: Self.now) }
         #expect(Self.row(session).glyph == c.expected)
+    }
+
+    @Test func theRowCarriesTheReportedOutcomeForItsTooltip() {
+        var session = Fixtures.session("g", in: Self.project)
+        #expect(Self.row(session).outcome == nil)
+        session.outcome = SessionOutcome(state: .blocked, summary: "needs the key", at: Self.now)
+        #expect(Self.row(session).outcome == session.outcome)
+    }
+
+    @Test func aBlockedOrFailedReportCountsAsNeedingYouAndADoneOneDoesNot() {
+        func rollup(_ state: SessionOutcomeState) -> SidebarModel.Rollup {
+            var session = Fixtures.session("g", in: Self.project)
+            session.outcome = SessionOutcome(state: state, summary: "s", at: Self.now)
+            return SidebarModel(projects: [Self.project], sessions: [session], now: Self.now).sections[0].rollup
+        }
+        #expect(rollup(.blocked).needYou == 1 && rollup(.blocked).worst == .blocked)
+        #expect(rollup(.failed).needYou == 1 && rollup(.failed).worst == .failed)
+        #expect(rollup(.done).needYou == 0 && rollup(.done).worst == nil)
     }
 
     @Test func everyGlyphStateIsCoveredByTheTable() {

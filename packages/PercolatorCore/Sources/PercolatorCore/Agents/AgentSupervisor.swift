@@ -750,6 +750,8 @@ actor AgentSupervisor {
                     session.status = Self.status(of: session.agents)
                     session.lastActivityAt = timestamp
                     session.unread = false
+                    // #698: a new turn starts: the last report no longer describes the session.
+                    session.outcome = nil
                 case .waitingForUser:
                     session.agents[index].turn = .waiting
                     session.status = Self.status(of: session.agents)

@@ -14,7 +14,10 @@ public struct ApprovalRef: Equatable, Hashable, Sendable {
 
 /// Something worth telling the person about a session: it needs them, finished, or stopped.
 public struct SessionNotification: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable { case waiting, finished, stopped, limitReached, limitReset, terminal, browserApproval }
+    public enum Kind: Equatable, Sendable { case waiting, finished, stopped, limitReached, limitReset, terminal, browserApproval
+        /// The session's agent reported its outcome (`session_report`, #698); `body` = its summary. Replaces `finished`.
+        case reportedDone, reportedBlocked, reportedFailed
+    }
 
     public let sessionID: SessionID
     public let kind: Kind

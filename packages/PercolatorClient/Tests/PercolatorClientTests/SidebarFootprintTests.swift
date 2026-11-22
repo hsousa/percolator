@@ -28,6 +28,7 @@ import PercolatorProtocol
         ("worktree", { $0.workspace = .worktree(path: "/w/x", branch: "x", baseRef: nil, owned: true) }),
         ("context", { $0.agents[0].context = ContextUsage(usedTokens: 10) }),
         ("account", { $0.accountID = "work" }),
+        ("outcome", { $0.outcome = SessionOutcome(state: .done, summary: "ok", at: Date(timeIntervalSince1970: 5)) }),
         ("tabs", { $0.browserTabs = [BrowserTab(id: BrowserTabID(host: Fixtures.host, local: "t"), url: "u")] }),
     ]
 
@@ -78,7 +79,7 @@ import PercolatorProtocol
     /// and gets an entry in `edits`) or not.
     @Test func everySessionFieldIsClassifiedForTheFootprint() {
         let inFootprint: Set = [
-            "id", "projectID", "name", "workspace", "status", "agents", "createdAt", "lastActivityAt", "unread", "git",
+            "id", "projectID", "name", "workspace", "status", "agents", "createdAt", "lastActivityAt", "unread", "git", "outcome",
         ]
         let notShown: Set = [
             "terminals", "layout", "accountID", "namePending", "retitle", "browserTabs", "simulatorTabs", "previewTabs",

@@ -142,6 +142,8 @@
 ///     (`AttachmentDiscardPendingParams`) -> `.accepted` (#907)
 /// 121: `ProjectSettingKey` `agent.autoCompactAfter|idleCompaction` (int/bool, git only), `HostSettingKey` the same keys,
 ///     `HostSettings.autoCompactAfter|idleCompaction` (optional) (#911)
+/// 122: `session.report` (`SessionReportParams`) -> `.session`, `Session.outcome` (`SessionOutcome`, optional),
+///     `NotificationKind` `reportedDone|reportedBlocked|reportedFailed` (#698)
 public enum ProtocolVersion {
-    public static let current = 121
+    public static let current = 122
 }

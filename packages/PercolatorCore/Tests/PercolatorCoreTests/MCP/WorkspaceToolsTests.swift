@@ -12,7 +12,7 @@ import PercolatorProtocol
     static let terminal = TerminalID(host: host, local: "t9")
     static let browser = BrowserTabID(host: host, local: "b1")
 
-    static let workspaceToolNames = ["workspace_layout", "workspace_open", "workspace_close", "workspace_move", "workspace_reveal", "workspace_region", "session_rename", "session_compact"]
+    static let workspaceToolNames = ["workspace_layout", "workspace_open", "workspace_close", "workspace_move", "workspace_reveal", "workspace_region", "session_rename", "session_compact", "session_report"]
 
     private func run(_ context: FakeToolContext, _ tool: String, _ arguments: String = "{}") async -> (text: String?, isError: Bool?) {
         let harness = MCPHarness(context: context)
@@ -24,7 +24,7 @@ import PercolatorProtocol
     @Test func theRegistryServesTheWorkspaceToolsBeforeTheDiskTools() async throws {
         #expect(ToolRegistry.workspace().tools.map(\.name) == Self.workspaceToolNames)
         let served = MCPLaunch.registry.tools.map(\.name)
-        #expect(Array(served.suffix(10)) == Self.workspaceToolNames + DiskToolsTests.diskToolNames)
+        #expect(Array(served.suffix(11)) == Self.workspaceToolNames + DiskToolsTests.diskToolNames)
         let harness = MCPHarness(registry: .workspace(), context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         for tool in tools {
@@ -513,6 +513,7 @@ import PercolatorProtocol
             ("workspace_close", #"{"tab": "diff"}"#), ("workspace_move", #"{"tab": "diff", "region": "side"}"#),
             ("workspace_reveal", #"{"tab": "diff"}"#), ("workspace_region", #"{"region": "side", "collapsed": true}"#),
             ("session_rename", #"{"title": "Queue Rows"}"#), ("session_compact", "{}"),
+            ("session_report", #"{"state": "done", "summary": "ok"}"#),
         ]
         for (id, (tool, arguments)) in calls.enumerated() {
             let result = await harness.callTool(id: id + 1, tool, arguments: arguments)

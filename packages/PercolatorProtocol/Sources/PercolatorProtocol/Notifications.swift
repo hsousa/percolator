@@ -7,6 +7,8 @@ public enum NotificationKind: String, Codable, CaseIterable, Sendable {
     case terminal
     /// An agent's browser tool waits for a site approval. Added in 77 (#321).
     case browserApproval
+    /// The session's agent reported its outcome (`session.report`); each replaces that turn's `finished`. Added in 122 (#698).
+    case reportedDone, reportedBlocked, reportedFailed
 }
 
 /// `notifications.subscribe`: the kinds this connection wants pushed as `notification` envelopes (empty = unsubscribe)

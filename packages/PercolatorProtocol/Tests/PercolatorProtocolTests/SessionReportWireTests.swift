@@ -1,0 +1,79 @@
+import Foundation
+import Testing
+@testable import PercolatorProtocol
+
+/// #698: `session.report` lets a session's agent say it is done, blocked or failed; the claim rides `Session.outcome`.
+@Suite(.timeLimit(.minutes(1))) struct SessionReportWireTests {
+    private let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+
+    private func json(_ value: some Encodable) throws -> String {
+        String(decoding: try PercolatorJSON.encoder().encode(value), as: UTF8.self)
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try PercolatorJSON.decoder().decode(type, from: Data(json.utf8))
+    }
+
+    private func makeSession() -> Session {
+        Session(
+            id: session, projectID: ProjectID(host: HostID(rawValue: "h"), local: "p"), name: "n", workspace: .root, status: .idle,
+            agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+        )
+    }
+
+    @Test func theRequestIsPinnedByGoldenJSON() throws {
+        let envelope = Envelope.request(id: 4, .sessionReport(SessionReportParams(sessionID: session, state: .blocked, summary: "needs the API key")))
+        let text = try json(envelope)
+        #expect(text == #"{"id":4,"method":"session.report","params":{"sessionID":"h:s","state":"blocked","summary":"needs the API key"},"type":"req"}"#)
+        #expect(try decode(Envelope.self, text) == envelope)
+    }
+
+    @Test func aRequestWithAnUnknownStateFails() {
+        #expect(throws: DecodingError.self) {
+            try decode(SessionReportParams.self, #"{"sessionID":"h:s","state":"meh","summary":"x"}"#)
+        }
+    }
+
+    @Test func aRequestWithoutASummaryFails() {
+        #expect(throws: DecodingError.self) { try decode(SessionReportParams.self, #"{"sessionID":"h:s","state":"done"}"#) }
+    }
+
+    @Test func theOutcomeIsPinnedByGoldenJSON() throws {
+        let outcome = SessionOutcome(state: .done, summary: "all green", at: Date(timeIntervalSince1970: 0.25))
+        let text = try json(outcome)
+        #expect(text == #"{"at":"1970-01-01T00:00:00.250Z","state":"done","summary":"all green"}"#)
+        #expect(try decode(SessionOutcome.self, text) == outcome)
+    }
+
+    @Test func everyStateHasAStableRawValue() {
+        #expect(SessionOutcomeState.allCases.map(\.rawValue) == ["done", "blocked", "failed"])
+    }
+
+    @Test func aSessionWithoutAnOutcomeDecodesAndOmitsTheKey() throws {
+        let plain = makeSession()
+        #expect(plain.outcome == nil)
+        #expect(!(try json(plain)).contains("outcome"))
+        let decoded = try decode(Session.self, try json(plain))
+        #expect(decoded.outcome == nil)
+    }
+
+    @Test func aSessionRoundTripsItsOutcome() throws {
+        var reported = makeSession()
+        reported.outcome = SessionOutcome(state: .failed, summary: "tests red", at: Date(timeIntervalSince1970: 1))
+        #expect(try decode(Session.self, try json(reported)).outcome == reported.outcome)
+    }
+
+    @Test func aMalformedOutcomeReadsNilInsteadOfFailingTheSession() throws {
+        var reported = makeSession()
+        reported.outcome = SessionOutcome(state: .done, summary: "x", at: Date(timeIntervalSince1970: 1))
+        let text = try json(reported).replacingOccurrences(of: #""state":"done""#, with: #""state":"someday""#)
+        #expect(try decode(Session.self, text).outcome == nil)
+    }
+
+    @Test func theReportNotificationKindsRoundTrip() throws {
+        for kind in [NotificationKind.reportedDone, .reportedBlocked, .reportedFailed] {
+            #expect(try decode(NotificationKind.self, try json(kind)) == kind)
+        }
+        #expect(NotificationKind.reportedDone.rawValue == "reportedDone")
+    }
+}

@@ -13,15 +13,15 @@ import Testing
     @Test(arguments: [
         (SidebarModel.GlyphState.waitingApproval, true), (.waitingQuestion, true), (.unread, true),
         (.idle, false), (.working, false), (.limited, false), (.stopped, false), (.missing, false), (.creating, false),
-        (.background, false),
+        (.background, false), (.done, false), (.blocked, true), (.failed, true),
     ])
-    func onlyWaitingAndUnreadNeedAttention(glyph: SidebarModel.GlyphState, expected: Bool) {
+    func onlyWaitingUnreadBlockedAndFailedNeedAttention(glyph: SidebarModel.GlyphState, expected: Bool) {
         #expect(SidebarRowStyle.needsAttention(glyph) == expected)
     }
 
     @Test func everyGlyphStateIsClassified() {
         let attention = SidebarModel.GlyphState.allCases.filter { SidebarRowStyle.needsAttention($0) }
-        #expect(Set(attention) == [.waitingApproval, .waitingQuestion, .unread])
+        #expect(Set(attention) == [.waitingApproval, .waitingQuestion, .unread, .blocked, .failed])
     }
 
     @Test func theRingNeedsAttentionAndAnActiveWindow() {

@@ -1,0 +1,1 @@
+INTERNAL: Added session_report so an agent can report done, blocked or failed on its session. (#698)

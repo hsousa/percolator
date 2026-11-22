@@ -114,4 +114,21 @@ import Testing
         let help = SidebarRowText.help(content(), provider: "Codex", now: started.addingTimeInterval(5))
         #expect(help?.contains("Provider: Codex") == true && help?.contains("Branch feat/login") == true, "\(String(describing: help))")
     }
+
+    /// #698: the summary is in the tooltip and the label, after the state; no wording in the row itself.
+    @Test(arguments: [
+        (SidebarModel.GlyphState.done, "Done"), (.blocked, "Blocked"), (.failed, "Failed"),
+    ])
+    func aReportedOutcomeNamesItsStateAndSummaryInTheTooltipAndLabel(glyph: SidebarModel.GlyphState, state: String) {
+        var reported = SidebarRowContent(name: "fix-login", glyph: glyph)
+        reported.outcomeSummary = "needs the API key"
+        #expect(SidebarRowText.help(reported, now: started) == "\(state)\nneeds the API key")
+        let text = label(SidebarSessionRowView(content: reported, rowID: "session-row-fix-login").leaf)
+        #expect(text.hasPrefix("fix-login, \(state), needs the API key"), "\(text)")
+    }
+
+    @Test func aRowWithoutAReportSaysNothingOfIt() {
+        let plain = SidebarRowContent(name: "fix-login", glyph: .done)
+        #expect(SidebarRowText.help(plain, now: started) == "Done")
+    }
 }

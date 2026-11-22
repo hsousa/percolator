@@ -46,6 +46,7 @@ import Testing
         case .sessionArchive: "session.archive"
         case .sessionUnarchive: "session.unarchive"
         case .sessionRename: "session.rename"
+        case .sessionReport: "session.report"
         case .layoutApply: "layout.apply"
         case .layoutReveal: "layout.reveal"
         case .sessionMarkSeen: "session.markSeen"
@@ -457,6 +458,7 @@ import Testing
         119: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         120: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         121: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        122: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -536,6 +538,7 @@ import Testing
         119: ["mac", "ios", "cli", "test", "tool"],
         120: ["mac", "ios", "cli", "test", "tool"],
         121: ["mac", "ios", "cli", "test", "tool"],
+        122: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -612,6 +615,7 @@ import Testing
         119: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         120: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         121: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        122: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -656,6 +660,7 @@ import Testing
             .sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false)),
             .sessionUnarchive(SessionTarget(sessionID: session.id)),
             .sessionRename(SessionRenameParams(sessionID: session.id, name: "n", branch: "b")),
+            .sessionReport(SessionReportParams(sessionID: session.id, state: .done, summary: "s")),
             .layoutApply(LayoutApplyParams(sessionID: session.id, op: .closeTab(.diff))),
             .layoutReveal(LayoutRevealParams(sessionID: session.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session.id)),
@@ -1066,6 +1071,7 @@ import Testing
         119: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         120: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         121: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        122: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1213,5 +1219,6 @@ extension WireSurfaceTests {
         119: [64, 96, 96],
         120: [64, 96, 96],
         121: [64, 96, 96],
+        122: [64, 96, 96],
     ]
 }

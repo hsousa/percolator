@@ -12,6 +12,8 @@ public struct SidebarModel: Equatable, Sendable {
     /// an idle session with nothing to read, its running tasks (`background`, #747).
     public enum GlyphState: Equatable, Sendable, CaseIterable {
         case idle, working, waitingApproval, waitingQuestion, unread, limited, stopped, missing, creating, background
+        /// The session's agent reported its outcome while the session is idle (#698, `session_report`).
+        case done, blocked, failed
     }
 
     public struct Row: Identifiable, Equatable, Sendable {
@@ -24,6 +26,8 @@ public struct SidebarModel: Equatable, Sendable {
         /// Tasks the session's agents are running.
         public let runningTasks: Int
         public let glyph: GlyphState
+        /// What the session's agent reported (`Session.outcome`, #698); cleared by the next turn.
+        public let outcome: SessionOutcome?
         /// When the running turn started (earliest across the session's agents); nil when none runs.
         public let turnStartedAt: Date?
         /// The session's first pending approval or question (`Session.firstPendingRequest`), with that agent's id in
@@ -47,7 +51,8 @@ public struct SidebarModel: Equatable, Sendable {
             lhs.id == rhs.id && lhs.name == rhs.name && lhs.kind == rhs.kind && lhs.badge == rhs.badge
                 && lhs.orderingActivity == rhs.orderingActivity
                 && lhs.sharedWorkspace == rhs.sharedWorkspace
-                && lhs.runningTasks == rhs.runningTasks && lhs.glyph == rhs.glyph && lhs.turnStartedAt == rhs.turnStartedAt
+                && lhs.runningTasks == rhs.runningTasks && lhs.glyph == rhs.glyph
+                && lhs.outcome == rhs.outcome && lhs.turnStartedAt == rhs.turnStartedAt
                 && lhs.pending == rhs.pending && lhs.pendingAgentID == rhs.pendingAgentID && lhs.git == rhs.git && lhs.hasAgent == rhs.hasAgent
         }
     }
@@ -140,9 +145,9 @@ public struct SidebarModel: Equatable, Sendable {
             switch glyph {
             case .waitingApproval: .needsApproval
             case .waitingQuestion: .question
-            case .stopped, .missing: .failed
-            case .limited: .blocked
-            case .idle, .working, .unread, .creating, .background: nil
+            case .stopped, .missing, .failed: .failed
+            case .limited, .blocked: .blocked
+            case .idle, .working, .unread, .creating, .background, .done: nil
             }
         }
 
@@ -278,8 +283,11 @@ public struct SidebarModel: Equatable, Sendable {
     }
 
     /// `runningTasks` only shows on an idle row without news: the turn that started them is over and its `unread` is held
-    /// (#747), so the work going on is what the row says.
-    static func glyph(status: SessionStatus, badge: Badge, pending: PendingRequestSummary?, runningTasks: Int = 0) -> GlyphState {
+    /// (#747), so the work going on is what the row says. An idle session's reported `outcome` (#698) shows instead of
+    /// unread and background work; a running turn, a pending request, a limit, a stop or a missing workspace come first.
+    static func glyph(
+        status: SessionStatus, badge: Badge, pending: PendingRequestSummary?, runningTasks: Int = 0, outcome: SessionOutcome? = nil
+    ) -> GlyphState {
         if status == .creating { return .creating }
         switch badge {
         case .waiting: return pending?.kind == .approval ? .waitingApproval : .waitingQuestion
@@ -287,8 +295,17 @@ public struct SidebarModel: Equatable, Sendable {
         case .limited: return .limited
         case .stopped: return .stopped
         case .missing: return .missing
-        case .unread: return .unread
-        case .none: return status == .idle && runningTasks > 0 ? .background : .idle
+        case .unread, .none:
+            if let outcome { return glyph(of: outcome.state) }
+            return badge == .unread ? .unread : status == .idle && runningTasks > 0 ? .background : .idle
+        }
+    }
+
+    private static func glyph(of state: SessionOutcomeState) -> GlyphState {
+        switch state {
+        case .done: .done
+        case .blocked: .blocked
+        case .failed: .failed
         }
     }
 
@@ -423,6 +440,7 @@ extension SidebarModel.Row {
         name = session.name
         badge = SidebarModel.badge(for: session.status, unread: session.unread, limit: session.activeLimit(at: now), now: now)
         runningTasks = session.runningTasks
+        outcome = session.outcome
         sharedWorkspace = shared
         orderingActivity = byActivity ? session.lastActivityAt : nil
         hasAgent = SidebarModel.hasUsedAgent(session)
@@ -431,7 +449,7 @@ extension SidebarModel.Row {
         pendingAgentID = first?.agent
         git = session.git
         turnStartedAt = session.agents.compactMap(\.turnStartedAt).min()
-        glyph = SidebarModel.glyph(status: session.status, badge: badge, pending: pending, runningTasks: runningTasks)
+        glyph = SidebarModel.glyph(status: session.status, badge: badge, pending: pending, runningTasks: runningTasks, outcome: session.outcome)
         switch session.workspace {
         case .root: kind = .root
         case .worktree: kind = .worktree

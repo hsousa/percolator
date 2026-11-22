@@ -35,6 +35,10 @@ import Testing
         #expect(style(.limited).tone == .purple)
         #expect(style(.stopped).tone == .red)
         #expect(style(.missing).tone == .gray)
+        // #698: the agent's report: done ✓ green, blocked ‖ orange, failed ✕ red.
+        #expect(style(.done).shape == .symbol("checkmark.circle.fill") && style(.done).tone == .green)
+        #expect(style(.blocked).shape == .symbol("pause.circle.fill") && style(.blocked).tone == .orange)
+        #expect(style(.failed).shape == .symbol("xmark.circle.fill") && style(.failed).tone == .red)
         // #747: idle with background work running = the tasks icon, gray.
         #expect(style(.background).shape == .symbol(RunningTasksPresentation.symbol) && style(.background).tone == .gray)
     }

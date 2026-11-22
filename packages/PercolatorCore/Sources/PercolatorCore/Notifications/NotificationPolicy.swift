@@ -4,7 +4,8 @@ import PercolatorProtocol
 /// Which session changes are host notifications (#177). Pure. A session absent from `previous` is baseline, never news;
 /// archived sessions are skipped. `now` decides whether a limit is in force; a session with one posts no `finished` (the
 /// limit notice stands in for it, even when the limit came in an earlier change than the turn's end), and neither does one
-/// whose turn ended with a task still running (`Agent.runningTasks`: the turn that task's end wakes posts it). A limit that goes
+/// whose turn ended with a task still running (`Agent.runningTasks`: the turn that task's end wakes posts it). A turn that
+/// ends with the agent's `Session.outcome` posts `reportedDone|Blocked|Failed` (summary as `body`) instead of `finished` (#698). A limit that goes
 /// from set to cleared with no turn in between is a reset; it needs the limit to have been in force at `previousAt` (when
 /// `previous` was recorded), the agent that carried it to still be in the session, the session not running a turn, and
 /// its `lastActivityAt` not advanced since `previous` (a turn bumps it, even one that started and ended in one change).
@@ -34,7 +35,10 @@ enum NotificationPolicy {
         // Before `finished`: a held unread (#747) let go as the process crashed comes with the stop, which is the news.
         if session.status == .stopped, before.status != .stopped { return .stopped }
         // The daemon holds `unread` back while a turn's background work runs (#747): once set, it is news.
-        if session.unread, !before.unread, session.activeLimit(at: now) == nil { return .finished }
+        // #698: the agent's report for that turn replaces `finished` (never both).
+        if session.unread, !before.unread, session.activeLimit(at: now) == nil {
+            return session.outcome.map { reportKind($0.state) } ?? .finished
+        }
         if clearedLimit(from: before, to: session, activeAt: previousAt) != nil { return .limitReset }
         return nil
     }
@@ -51,9 +55,19 @@ enum NotificationPolicy {
         case .limitReset:
             let cleared = clearedLimit(from: before, to: session, activeAt: previousAt)
             return HostNotification(id: id, sessionID: session.id, kind: kind, limitKind: cleared?.kind)
+        case .reportedDone, .reportedBlocked, .reportedFailed:
+            return HostNotification(id: id, sessionID: session.id, kind: kind, body: session.outcome?.summary)
         // `terminal` and `browserApproval` never come from a session transition (`HostNotifier.terminalNotification`, #194; approvals #321).
         case .finished, .stopped, .terminal, .browserApproval:
             return HostNotification(id: id, sessionID: session.id, kind: kind)
+        }
+    }
+
+    private static func reportKind(_ state: SessionOutcomeState) -> NotificationKind {
+        switch state {
+        case .done: .reportedDone
+        case .blocked: .reportedBlocked
+        case .failed: .reportedFailed
         }
     }
 

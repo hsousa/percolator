@@ -146,6 +146,12 @@ public struct NotificationContent: Equatable, Sendable {
         return String(localized: "Approval needed: \(tool) · \(short)", bundle: #bundle)
     }
 
+    /// "Blocked: Needs the key", or "Blocked." without a summary. The summary is the daemon's trimmed one-liner.
+    static func reportBody(_ state: String, summary: String?) -> String {
+        guard let summary = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else { return state + "." }
+        return "\(state): \(summary)"
+    }
+
     /// "Weekly limit reached. Resets at Wed 3:00 PM.": the reset time as the banner gives it (the weekday when it
     /// isn't today), two sentences localised separately.
     public static func limitBody(
@@ -210,6 +216,9 @@ public struct NotificationContent: Equatable, Sendable {
         case .stopped: body = notification.detail ?? String(localized: "Stopped.", bundle: #bundle)
         case .limitReached: body = limitBody(kind: notification.limitKind, resetsAt: notification.resetsAt)
         case .limitReset: body = String(localized: "Limit reset. You can continue.", bundle: #bundle)
+        case .reportedDone: body = reportBody(String(localized: "Done", bundle: #bundle), summary: notification.body)
+        case .reportedBlocked: body = reportBody(String(localized: "Blocked", bundle: #bundle), summary: notification.body)
+        case .reportedFailed: body = reportBody(String(localized: "Failed", bundle: #bundle), summary: notification.body)
         case .terminal: return terminal(from: notification, host: host, hostName: hostName)
         case .browserApproval: return site(from: notification, host: host, hostName: hostName)
         }

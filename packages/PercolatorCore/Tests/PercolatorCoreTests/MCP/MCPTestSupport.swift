@@ -44,6 +44,7 @@ actor FakeToolContext: ToolContext {
         case apply([LayoutOp]), closeTab(Surface, [LayoutOp]), reveal(Surface), openTerminal(String?), closeTerminal(TerminalID)
         case openPreview(String, LayoutRegion?)
         case rename(String)
+        case report(SessionOutcomeState, String)
         case compact(focus: String?, minTokens: Int?)
     }
 
@@ -142,6 +143,11 @@ actor FakeToolContext: ToolContext {
         workspaceCalls.append(.rename(title))
         if let failure { throw failure }
         current.name = title
+    }
+
+    func reportSession(state: SessionOutcomeState, summary: String) async throws {
+        workspaceCalls.append(.report(state, summary))
+        if let failure { throw failure }
     }
 
     /// What the daemon answers `agent.compact` (#905).

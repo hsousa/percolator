@@ -27,6 +27,8 @@ public protocol ToolContext: Sendable {
     /// touches the path), new in `region` (nil: side) or the file's existing tab where it is.
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab
     func renameSession(title: String) async throws
+    /// `session.report` (#698) for this session: its outcome. Resent after a lost connection (the same report twice is one report).
+    func reportSession(state: SessionOutcomeState, summary: String) async throws
     /// `agent.compact` (#905) of the agent this server was launched for: queues its compaction behind the running turn.
     /// Resent after a lost connection (a compaction already queued answers `alreadyQueued`).
     func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult

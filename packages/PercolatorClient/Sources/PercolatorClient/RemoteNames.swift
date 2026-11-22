@@ -63,6 +63,11 @@ enum RemoteNames {
             session.terminals[index].name = DeviceName.cleaned(session.terminals[index].name)
         }
         session.browserTabs = session.browserTabs?.map(clean)
+        // #698: the agent's one-line report is shown in the sidebar tooltip.
+        if var outcome = session.outcome {
+            outcome.summary = DeviceName.cleaned(outcome.summary)
+            session.outcome = outcome
+        }
         return session
     }
 

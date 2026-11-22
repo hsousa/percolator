@@ -21,6 +21,7 @@ enum DemoSidebarSeed {
         var pending: PendingRequestSummary.Kind?
         var limited = false
         var tasks = 0
+        var outcome: SessionOutcomeState?
         var worktree = false
         /// Another session of the project uses this one's folder.
         var folder: String?
@@ -41,6 +42,9 @@ enum DemoSidebarSeed {
         Spec(name: "workspace deleted", status: .missing, worktree: true),
         Spec(name: "setting up the checkout", status: .creating, worktree: true),
         Spec(name: "dev server running in the background", tasks: 2),
+        Spec(name: "migration shipped", outcome: .done, worktree: true),
+        Spec(name: "needs the staging API key", outcome: .blocked),
+        Spec(name: "tests still red after three tries", outcome: .failed),
         Spec(name: "idle in a worktree", worktree: true),
         Spec(name: "idle in the project root"),
     ]
@@ -122,7 +126,16 @@ enum DemoSidebarSeed {
         let created = now.addingTimeInterval(-86_400 + order)
         return Session(
             id: id, projectID: project.id, name: spec.name, workspace: workspace, status: spec.status, agents: [agent],
-            createdAt: created, lastActivityAt: now.addingTimeInterval(-order * 60), unread: spec.unread
+            createdAt: created, lastActivityAt: now.addingTimeInterval(-order * 60), unread: spec.unread,
+            outcome: spec.outcome.map { SessionOutcome(state: $0, summary: Self.summary(of: $0), at: now) }
         )
+    }
+
+    private static func summary(of state: SessionOutcomeState) -> String {
+        switch state {
+        case .done: "Merged the migration and the tests pass"
+        case .blocked: "Needs the staging API key to continue"
+        case .failed: "Gave up after three attempts at the flaky test"
+        }
     }
 }

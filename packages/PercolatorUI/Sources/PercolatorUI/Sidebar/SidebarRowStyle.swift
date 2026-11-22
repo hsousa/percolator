@@ -11,11 +11,11 @@ public struct SidebarRowStyle: Equatable {
         titleWeight = content.glyph == .unread ? .bold : .regular
     }
 
-    /// Waiting (approval/question) and unread rows need the person: a selected one is ringed.
+    /// Waiting (approval/question), unread, blocked and failed rows need the person: a selected one is ringed.
     public static func needsAttention(_ glyph: SidebarModel.GlyphState) -> Bool {
         switch glyph {
-        case .waitingApproval, .waitingQuestion, .unread: true
-        case .idle, .working, .limited, .stopped, .missing, .creating, .background: false
+        case .waitingApproval, .waitingQuestion, .unread, .blocked, .failed: true
+        case .idle, .working, .limited, .stopped, .missing, .creating, .background, .done: false
         }
     }
 

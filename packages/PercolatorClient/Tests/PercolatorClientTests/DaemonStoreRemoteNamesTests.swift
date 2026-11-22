@@ -28,6 +28,7 @@ import PercolatorProtocol
         session.name = hostile
         session.terminals = [TerminalInfo(id: TerminalID(host: Fixtures.host, local: "t"), name: long, command: nil, cwd: "/", createdAt: .distantPast)]
         session.browserTabs = [BrowserTab(id: BrowserTabID(host: Fixtures.host, local: "b"), url: "https://a.test/", title: hostile)]
+        session.outcome = SessionOutcome(state: .blocked, summary: hostile, at: .distantPast)
         return session
     }
 
@@ -53,6 +54,8 @@ import PercolatorProtocol
         #expect(mirrored?.name == "Evil")
         #expect(mirrored?.terminals.map(\.name) == [Self.cut])
         #expect(mirrored?.browserTabs?.map(\.title) == ["Evil"])
+        #expect(mirrored?.outcome?.summary == "Evil")
+        #expect(mirrored?.outcome?.state == .blocked)
         #expect(groupNames(store) == ["Evil"])
         #expect(store.accounts.map(\.label) == ["Evil"])
         #expect(store.accounts.map(\.orgName) == [Self.cut])

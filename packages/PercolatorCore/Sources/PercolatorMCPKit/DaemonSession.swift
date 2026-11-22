@@ -112,6 +112,12 @@ public actor DaemonSession: ToolContext {
         guard case .session = response else { throw Self.unexpected(response) }
     }
 
+    /// `session.report` of this session (#698). Resent after a lost connection: the same report twice only moves `at`.
+    public func reportSession(state: SessionOutcomeState, summary: String) async throws {
+        let response = try await send(.sessionReport(SessionReportParams(sessionID: sessionID, state: state, summary: summary)))
+        guard case .session = response else { throw Self.unexpected(response) }
+    }
+
     /// `agent.compact` of the agent this server was launched for (#905); no agent id (launch without one) = a tool error.
     public func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult {
         guard let agentID else { throw ToolError("this server wasn't launched for an agent (no PERCOLATOR_MCP_AGENT), so it can't compact one") }

@@ -70,14 +70,25 @@ import PercolatorProtocol
     }
 
     private func actions(for session: Session, project: Project?, branch: String?, host: HostRef) -> [PaletteAction] {
-        let actions = actions, id = session.id, projectID = session.projectID
-        var list = [
+        let actions = actions, id = session.id
+        let open = [
             PaletteAction(id: "open", title: paletteText("Open"), symbol: "arrow.right.circle") {
                 actions.open(session: id, on: host, newWindow: false)
             },
             PaletteAction(id: "open-new-window", title: paletteText("Open in New Window"), symbol: "macwindow.badge.plus") {
                 actions.open(session: id, on: host, newWindow: true)
             },
+        ]
+        return open + Self.sessionActions(for: session, project: project, host: host, actions: actions)
+    }
+
+    /// What a session offers beyond showing it: the row's ⌘K list, and the "This Session" section's rows for the window's
+    /// own (`CurrentSessionPalettePlugin`). Archive runs directly: the app's own dialogs ask when work runs or changes are
+    /// left (`requestArchive`).
+    static func sessionActions(for session: Session, project: Project?, host: HostRef, actions: any PaletteActions) -> [PaletteAction] {
+        let id = session.id, projectID = session.projectID
+        let branch = branch(of: session), path = path(of: session, project: project)
+        var list = [
             PaletteAction(id: "new-terminal", title: paletteText("New Terminal"), symbol: "terminal") {
                 actions.newTerminal(in: id, on: host)
             },
@@ -90,24 +101,18 @@ import PercolatorProtocol
                 actions.copy(branch)
             })
         }
-        if host == .local, let path = Self.path(of: session, project: project) {
-            list.append(PaletteAction(id: "reveal", title: paletteText("Reveal in Finder"), symbol: "folder") {
-                actions.revealInFinder(path)
-            })
+        if let path {
+            list.append(PaletteAction(id: "copy-path", title: paletteText("Copy Path"), symbol: "doc.on.doc") { actions.copy(path) })
+            if host == .local {
+                list.append(PaletteAction(id: "reveal", title: paletteText("Reveal in Finder"), symbol: "folder") {
+                    actions.revealInFinder(path)
+                })
+            }
         }
-        list.append(PaletteAction(id: "archive", title: paletteText("Archive…"), symbol: "archivebox", effect: .push(archivePage(session, host: host))))
+        list.append(PaletteAction(id: "archive", title: paletteText("Archive Session"), symbol: "archivebox") {
+            actions.archive(session: id, on: host)
+        })
         return list
-    }
-
-    /// The confirm step: one row that archives (the app's own dialogs still ask when work runs or changes are left).
-    private func archivePage(_ session: Session, host: HostRef) -> PalettePage {
-        let actions = actions, id = session.id
-        let confirm = PaletteItem(
-            id: "archive-confirm:\(host.rawValue):\(session.id)", title: paletteText("Archive “\(session.name)”"), symbol: "archivebox",
-            section: "archive", actions: [
-                PaletteAction(id: "archive", title: paletteText("Archive")) { actions.archive(session: id, on: host) },
-            ])
-        return PalettePage(id: "archive:\(host.rawValue):\(session.id)", title: paletteText("Archive"), content: .list([confirm]))
     }
 
     /// The checked-out branch: the worktree's, else what git last read.

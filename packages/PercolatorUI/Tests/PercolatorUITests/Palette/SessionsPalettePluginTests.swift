@@ -81,12 +81,17 @@ import Testing
         #expect(try item("Deploy", in: F.context(scope: .all)).action("reveal") == nil)
     }
 
-    @Test func archiveAsksInAPushedStepFirst() throws {
-        let page = try #require(try item("Fix login").pushed("archive"))
-        #expect(actions.log.isEmpty)
-        #expect(page.items.map(\.title) == ["Archive “Fix login”"])
-        page.items.first?.run("archive")
+    /// The app's own dialogs ask when work runs or changes are left (`requestArchive`): no confirm step of the palette's.
+    @Test func archiveRunsDirectly() throws {
+        let row = try item("Fix login")
+        #expect(row.pushed("archive") == nil)
+        row.run("archive")
         #expect(actions.log == ["archive mac:s1"])
+    }
+
+    @Test func copyPathCopiesTheSessionFolder() throws {
+        try item("Fix login").run("copy-path")
+        #expect(actions.log == ["copy /wt/s1"])
     }
 
     @Test func theEmptyStateIsTheMostRecentlyActiveButTheWindowsOwn() {

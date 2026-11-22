@@ -94,6 +94,7 @@ import SwiftUI
         let source = MacPaletteSource(app: app)
         let actions = MacPaletteActions(app: app, scene: scene, openSettings: target.openSettings)
         let builtIn: [any PalettePlugin] = [
+            CurrentSessionPalettePlugin(source: source, actions: actions),
             SessionsPalettePlugin(source: source, actions: actions),
             CommandsPalettePlugin(registry: .builtIn, context: target.context, target: target),
             ProjectsPalettePlugin(source: source, actions: actions),

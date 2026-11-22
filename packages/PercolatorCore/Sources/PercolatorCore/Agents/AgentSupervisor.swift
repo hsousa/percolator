@@ -1298,6 +1298,17 @@ extension AgentSupervisor {
         provider(for: agent)?.idleCompactionPrompt != nil
     }
 
+    /// The prompt that compacts `agent`'s conversation on its own request (`AgentProvider.compactionPrompt`, #905); nil when
+    /// its provider can't.
+    func compactionPrompt(for agent: Agent, focus: String?) -> String? {
+        provider(for: agent)?.compactionPrompt(focus: focus)
+    }
+
+    /// The bare compaction prompt of `agent`'s provider (no focus): what a queued compaction starts with.
+    func bareCompactionPrompt(for agent: Agent) -> String? {
+        provider(for: agent)?.idleCompactionPrompt
+    }
+
     /// Starts the agent's idle compaction: its provider's `idleCompactionPrompt` as a housekeeping turn
     /// (`TurnKind.idleCompaction`). `SessionManager.idleCompact` calls this under the session's operation guard.
     func startIdleCompaction(agent agentID: AgentID, in session: Session, project: Project) async throws {

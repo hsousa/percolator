@@ -27,6 +27,9 @@ public protocol ToolContext: Sendable {
     /// touches the path), new in `region` (nil: side) or the file's existing tab where it is.
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab
     func renameSession(title: String) async throws
+    /// `agent.compact` (#905) of the agent this server was launched for: queues its compaction behind the running turn.
+    /// Resent after a lost connection (a compaction already queued answers `alreadyQueued`).
+    func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult
 
     // Disk tools (#810, ADR 0018): this session's checkout only (the daemon refuses anything else).
     /// `disk.usage` scoped to this session: scanned now.

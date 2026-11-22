@@ -157,7 +157,7 @@ import Testing
         ),
         agent: AgentConfig(
             model: "m", effort: "high", permissionMode: "plan", appendSystemPrompt: "x", env: ["ANY": "1"], idleTimeoutSeconds: 60,
-            idleCompaction: false
+            idleCompaction: false, autoCompactAfter: 300_000
         ),
         terminals: [TerminalConfig(name: "t", command: "ls")],
         env: ["ANY": "1"],

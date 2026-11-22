@@ -127,8 +127,13 @@ public struct AgentConfig: Codable, Sendable, Equatable {
     public var idleTimeoutSeconds: Int?
     /// Compact an idle conversation shortly before its prompt cache expires (#449); nil is on.
     public var idleCompaction: Bool?
+    /// Context tokens at which a turn's end queues a compaction (#905); nil is 200k, 0 is off, else clamped to
+    /// `ResolvedConfig.autoCompactRange`.
+    public var autoCompactAfter: Int?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case model, effort, permissionMode, appendSystemPrompt, env, idleTimeoutSeconds, idleCompaction }
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case model, effort, permissionMode, appendSystemPrompt, env, idleTimeoutSeconds, idleCompaction, autoCompactAfter
+    }
 }
 
 public struct TerminalConfig: Codable, Sendable, Equatable {
@@ -429,7 +434,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 appendSystemPrompt: overlay.agent?.appendSystemPrompt ?? agent?.appendSystemPrompt,
                 env: (agent?.env ?? [:]).merging(overlay.agent?.env ?? [:]) { _, new in new },
                 idleTimeoutSeconds: overlay.agent?.idleTimeoutSeconds ?? agent?.idleTimeoutSeconds,
-                idleCompaction: overlay.agent?.idleCompaction ?? agent?.idleCompaction
+                idleCompaction: overlay.agent?.idleCompaction ?? agent?.idleCompaction,
+                autoCompactAfter: overlay.agent?.autoCompactAfter ?? agent?.autoCompactAfter
             ),
             terminals: overlay.terminals ?? terminals,
             env: (env ?? [:]).merging(overlay.env ?? [:]) { _, new in new },

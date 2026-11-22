@@ -1,0 +1,65 @@
+import Foundation
+import os
+import PercolatorProtocol
+
+private let compactLogger = Logger(subsystem: "dev.percolator.daemon", category: "compact")
+
+extension SessionManager {
+    /// The prompt that follows a requested compaction, so the agent carries on from its summary (#905).
+    static let compactContinuePrompt = "The conversation was just compacted. Continue the work from the summary."
+
+    /// How long after a threshold compaction the next may start: a compaction that leaves the context over the threshold
+    /// must not make every following turn compact again.
+    static let autoCompactCooldown: TimeInterval = 30 * 60
+
+    /// A turn of `agentID` ended well (#905, `agent.autoCompactAfter`): when its context holds at least the threshold, queues
+    /// a compaction like the agent's own `session_compact`. Not for a hand-off, a missing workspace, a limited account, a
+    /// draining daemon, an agent with prompts queued (they run first) or within `autoCompactCooldown` of the last one.
+    func autoCompactIfLarge(_ agentID: AgentID, in session: Session) async {
+        guard !draining, session.status != .archived, session.status != .missing,
+              let agent = session.agents.first(where: { $0.id == agentID }), agent.mode == .rendered, agent.limit == nil,
+              let used = agent.context?.usedTokens, let project = await store.project(session.projectID) else { return }
+        let threshold = await configs.config(for: project).autoCompactAfter
+        guard threshold > 0, used >= threshold else { return }
+        if let last = autoCompactedAt[agentID], now().timeIntervalSince(last) < Self.autoCompactCooldown { return }
+        guard await agents.queue(of: agentID, in: session).isEmpty else { return }
+        autoCompactedAt[agentID] = now()
+        // A refusal (a provider that can't compact) is the same as nothing queued: the next turn tries again after the cooldown.
+        let queued = (try? await compactAgent(AgentCompactParams(agentID: agentID)))?.queued ?? false
+        compactLogger.log("auto-compaction of \(agentID.local, privacy: .public) at \(used) tokens: \(queued ? "queued" : "not queued", privacy: .public)")
+    }
+
+    /// `agent.compact` (#905): queues the agent's compaction, a visible `/compact <focus>` turn, then the continue prompt,
+    /// through the prompt queue: a running turn finishes first (never mid-turn), a failed or interrupted compaction pauses
+    /// the queue before the continue prompt, and an idle agent starts at once. Nothing is queued when the context is below
+    /// `minTokens` or a compaction already waits; the answer says what the context holds either way.
+    func compactAgent(_ params: AgentCompactParams) async throws -> AgentCompactResult {
+        if let focus = params.focus, focus.count > AgentCompactParams.maxFocusLength {
+            throw ProtocolError(code: .invalidRequest, message: "The focus is longer than \(AgentCompactParams.maxFocusLength) characters")
+        }
+        if let minTokens = params.minTokens, minTokens < 0 {
+            throw ProtocolError(code: .invalidRequest, message: "minTokens can't be negative")
+        }
+        guard let session = await store.session(containingAgent: params.agentID),
+              let agent = session.agents.first(where: { $0.id == params.agentID }) else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")
+        }
+        guard let prompt = await agents.compactionPrompt(for: agent, focus: params.focus),
+              let bare = await agents.bareCompactionPrompt(for: agent) else {
+            throw ProtocolError(code: .invalidRequest, message: "This agent's provider can't compact its conversation")
+        }
+        let tokens = agent.context?.usedTokens
+        if let minTokens = params.minTokens, let tokens, tokens < minTokens {
+            return AgentCompactResult(queued: false, contextTokens: tokens, skipped: .small)
+        }
+        let queued = await agents.queue(of: params.agentID, in: session).items
+        // The continue prompt waiting also means a compaction is under way (its own prompt already started as the turn).
+        if queued.contains(where: { $0.text == bare || $0.text.hasPrefix(bare + " ") || $0.text == Self.compactContinuePrompt }) {
+            return AgentCompactResult(queued: false, contextTokens: tokens, skipped: .alreadyQueued)
+        }
+        try await self.prompt(AgentPromptParams(agentID: params.agentID, text: prompt))
+        // The compaction is in; if the continue prompt can't be queued (queue full) the agent just isn't told to go on.
+        try? await self.prompt(AgentPromptParams(agentID: params.agentID, text: Self.compactContinuePrompt))
+        return AgentCompactResult(queued: true, contextTokens: tokens)
+    }
+}

@@ -214,7 +214,7 @@ public struct RequestHandler: RequestHandling {
                 // Answered by the person gate (`PersonConnections.admit`); without one nothing raises approvals.
                 return .failure(ProtocolError(code: .notFound, message: "No such approval"))
             case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .agentOpenInTerminal, .agentReturnToRendered, .agentClear,
-                .agentSetProvider, .agentSetSettings, .taskOutput, .taskStop:
+                .agentSetProvider, .agentSetSettings, .agentCompact, .taskOutput, .taskStop:
                 return try await handleAgent(request)
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
                 .filesUnsubscribe, .filesWatch, .filesUnwatch, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe,
@@ -313,6 +313,8 @@ public struct RequestHandler: RequestHandling {
             return .agent(try await manager.setAgentProvider(params))
         case .agentSetSettings(let params):
             return .agent(try await manager.setAgentSettings(params))
+        case .agentCompact(let params):
+            return .agentCompact(try await manager.compactAgent(params))
         case .taskOutput(let params):
             return .taskOutput(try await agents.taskOutput(params.agentID, taskID: params.taskID, offset: params.offset))
         case .taskStop(let params):
@@ -379,7 +381,7 @@ public struct RequestHandler: RequestHandling {
     /// `terminal.open` in its own session (shell or preset, the params carry no command) and `terminal.close` of a
     /// terminal its session holds, never a hand-off's; read-only `diff.file`/`files.*` of its own session; the agent
     /// simulator tools' requests (`allowsSimulator`); `disk.usage` and `disk.reclaim` (`automatic` items only) scoped to its
-    /// own session (#810, ADR 0018).
+    /// own session (#810, ADR 0018); `agent.compact` of its own agent (#905).
     private func allows(_ request: Request, for scope: ToolScope) async -> Bool {
         if request.simulatorSessionID != nil { return await allowsSimulator(request, for: scope) }
         if let target = request.browserTarget { return await allowsBrowser(request, target: target, for: scope) }
@@ -392,6 +394,9 @@ public struct RequestHandler: RequestHandling {
         case .sessionRename(let params):
             // `session_rename` (#612): its own session's title only; a branch rename could break the agent's git work.
             return params.sessionID == scope.sessionID && params.branch == nil
+        case .agentCompact(let params):
+            // `session_compact` (#905): the calling agent's own conversation only.
+            return params.agentID == scope.agentID
         case .previewOpen(let params):
             return params.sessionID == scope.sessionID
         case .terminalOpen(let params):

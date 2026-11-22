@@ -25,13 +25,13 @@ import PercolatorProtocol
     private func rig(config: String? = nil) async throws -> Rig {
         let clock = ManualClock()
         let f = try await ManagerFixture.make(recordTurns: true, agentClock: clock)
-        if let config {
-            let json = #"""
-            {"claude": {"binaryPath": "\#(f.fake.executable.path)"}, "agent": \#(config),
-             "env": {"FAKE_CLAUDE_DIR": "\#(f.fake.directory.path)", "CLAUDE_CONFIG_DIR": "\#(f.claudeHome.path)"}}
-            """#
-            try json.write(to: f.paths.configFile, atomically: true, encoding: .utf8)
-        }
+        // These turns hold 250k: the context threshold (#905) is off, so only the idle compaction is under test.
+        let agent = config.map { #"{"autoCompactAfter": 0, "#  + $0.dropFirst() } ?? #"{"autoCompactAfter": 0}"#
+        let json = #"""
+        {"claude": {"binaryPath": "\#(f.fake.executable.path)"}, "agent": \#(agent),
+         "env": {"FAKE_CLAUDE_DIR": "\#(f.fake.directory.path)", "CLAUDE_CONFIG_DIR": "\#(f.claudeHome.path)"}}
+        """#
+        try json.write(to: f.paths.configFile, atomically: true, encoding: .utf8)
         return Rig(f: f, clock: clock, session: try await f.rootSession())
     }
 

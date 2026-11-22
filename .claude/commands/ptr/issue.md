@@ -37,7 +37,7 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
 
 ## 3. Design
 
-- **Routine:** approach in chat: files, approach, edge-path tests; end with "context ~Nk: `/compact` now if >250k (`/clear` if the next task is unrelated)" (the context is re-read every turn; compact before implementing, not at 500k). Wait for confirmation. Issue underspecified → `/ptr:grill` first. `AskUserQuestion` only for genuine decisions.
+- **Routine:** approach in chat: files, approach, edge-path tests. Wait for confirmation (never compact here: the compaction would continue you past it). Issue underspecified → `/ptr:grill` first. `AskUserQuestion` only for genuine decisions.
 - **Design-heavy:** `/ptr:grill` (it records ADR / issue comment / sub-issues), then stop and hand off the sub-issue list. Implement only if the user says so.
 - Turns design-heavy midway → stop, say so, switch.
 
@@ -45,6 +45,7 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
 
 - **Inline by default**: the main thread has the cached context; a subagent starts cold (system prompt, AGENTS.md, re-reads). Subagent only for independent chunks with disjoint files run in parallel, or a broad read-only sweep whose detail you won't need (`Explore`). Always pass `model: "sonnet"` (never inherit the session model, which may be Opus; a stronger one only when the user asks). Brief: goal, files, AGENTS.md rules touched, tests required, bounded Bash timeouts, on exit 124 stop and report the stuck test from the newest xcslot hang report, never `--ui`, never push.
 - **Test-first** per class: failing test in the lowest package that can host it; run it, confirm it fails on an assertion, not a compile error.
+- **Compact after the failing tests exist** (the context is re-read every turn): call `session_compact(focus: "the issue, the agreed approach, the failing tests, files touched", min_tokens: 250000)` and end the turn; it compacts when the turn ends, then you continue from the summary. It answers how large the context is and skips a small one. No such tool (older daemon) → skip.
 - **Logic added later** (fix, review finding, iteration) gets its failing test in the same step, before the code. Never "tests at the end".
 - **Edge-path tests are part of the task**: removal/deletion and what dangles after, restart/restore, races, persisted-format loading (older, newer, hostile), error codes and their consumers.
 - **Bugs:** reproduce first, fix the root cause with evidence, not a guess. Three failed fixes → stop, question the approach, tell the user.
@@ -64,7 +65,7 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
   - `scripts/test.sh --ui -only-testing:PercolatorMacUITests/<Suite>` for UI-flow changes per the `apps/mac/UITests/AGENTS.md` run policy.
 - All green → `scripts/verified-tree.sh record`: `/ptr:done` (any session) skips its verify while the tree matches; any edit invalidates it.
 - No claim of passing without output from a run after the last edit. Failing target: fix the root cause; a failure that reproduces before your change → bisect, own bug issue, no retry loop.
-- Green: end the message with "context ~Nk: `/compact` now if >250k" before Review.
+- Green: `session_compact(focus: "the issue, files changed, verify results, the coverage output", min_tokens: 250000)` before Review, then end the turn.
 
 ## 6. Review
 

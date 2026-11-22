@@ -7,7 +7,7 @@ import PercolatorProtocol
 /// answer first and send nothing. Tabs are named by references (`WorkspaceTab`): `diff`, `files`, `settings`,
 /// `agent:<id>`, `tasks:<id>`, `terminal:<id>`, `browser:<id>`, `simulator:<id>`, `preview:<id>`.
 public enum WorkspaceTools {
-    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename]
+    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact]
 
     /// The `tab` argument of close/move/reveal. Etiquette lives in `MCPServer.instructions`.
     static let tabProperty: JSONValue = .object([
@@ -224,6 +224,46 @@ public enum WorkspaceTools {
         }
         try await context.renameSession(title: title)
         return ToolResult(text: "Renamed this session to \"\(title)\".")
+    }
+
+    /// Longest `session_compact` `focus` accepted, in characters.
+    static let maxCompactFocusLength = AgentCompactParams.maxFocusLength
+
+    /// `session_compact` (#905): queues a compaction of this agent's own conversation for when the turn ends. The answer
+    /// says what the context holds, so the agent can also use it to read its size (`min_tokens` skips a small one).
+    static let compact = ToolDefinition(
+        name: "session_compact",
+        description: """
+            Compact your own conversation at a natural boundary (a plan is agreed, tests pass, a phase is done) when the \
+            context is large, so every later turn re-reads less. The compaction runs when your current turn ends, never \
+            mid-turn, then you are told to continue from the summary: end your turn after calling it. Pass `focus` \
+            (what the summary must keep: the plan, the failing test, the files touched) and `min_tokens` (compact only \
+            when the context holds at least that many tokens; the answer always says how many it holds).
+            """,
+        inputSchema: SimulatorTools.schema([
+            "focus": .object(["type": .string("string"), "description": .string("What the summary must keep.")]),
+            "min_tokens": .object([
+                "type": .string("integer"), "minimum": .number(0),
+                "description": .string("Compact only when the context holds at least this many tokens."),
+            ]),
+        ], required: [])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["focus", "min_tokens"])
+        let focus = try args.optionalString("focus")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let focus, focus.count > maxCompactFocusLength {
+            throw ToolError("focus must be at most \(maxCompactFocusLength) characters")
+        }
+        let minTokens = try args.integer("min_tokens", in: 0...100_000_000)
+        let result = try await context.compactSession(focus: focus?.isEmpty == true ? nil : focus, minTokens: minTokens)
+        let size = result.contextTokens.map { "about \(TokenCountText.compact($0)) tokens" } ?? "an unknown number of tokens"
+        switch (result.queued, result.skipped) {
+        case (true, _):
+            return ToolResult(text: "Compaction queued; it runs when this turn ends, then you continue from the summary. The context holds \(size).")
+        case (false, .small?):
+            return ToolResult(text: "Not compacted: the context holds \(size), below min_tokens.")
+        case (false, _):
+            return ToolResult(text: "A compaction is already queued. The context holds \(size).")
+        }
     }
 
     static let region = ToolDefinition(

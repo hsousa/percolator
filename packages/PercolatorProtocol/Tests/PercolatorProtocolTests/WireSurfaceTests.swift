@@ -82,6 +82,7 @@ import Testing
         case .agentReturnToRendered: "agent.returnToRendered"
         case .agentClear: "agent.clear"
         case .agentSetProvider: "agent.setProvider"
+        case .agentCompact: "agent.compact"
         case .agentQueueSendNow: "agent.queueSendNow"
         case .agentQueueCancel: "agent.queueCancel"
         case .agentQueueTake: "agent.queueTake"
@@ -231,6 +232,7 @@ import Testing
         case .accounts: "accounts"
         case .account: "account"
         case .accountLoginURL: "accountLoginURL"
+        case .agentCompact: "agentCompact"
         case .pairing: "pairing"
         case .devices: "devices"
         case .remoteStatus: "remoteStatus"
@@ -450,6 +452,7 @@ import Testing
         116: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         117: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         118: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        119: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -526,6 +529,7 @@ import Testing
         116: ["mac", "ios", "cli", "test", "tool"],
         117: ["mac", "ios", "cli", "test", "tool"],
         118: ["mac", "ios", "cli", "test", "tool"],
+        119: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -599,6 +603,7 @@ import Testing
         116: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         117: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
         118: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
+        119: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -659,6 +664,7 @@ import Testing
             .agentReturnToRendered(target),
             .agentClear(target),
             .agentSetProvider(AgentSetProviderParams(agentID: agent, provider: .codex)),
+            .agentCompact(AgentCompactParams(agentID: agent, focus: nil, minTokens: nil)),
             .agentQueueSendNow(QueuedPromptTarget(agentID: agent, id: "q")),
             .agentQueueCancel(QueuedPromptTarget(agentID: agent, id: "q")),
             .agentQueueTake(QueuedPromptTarget(agentID: agent, id: "q")),
@@ -821,6 +827,7 @@ import Testing
             .accounts([]),
             .account(Account(id: "default", label: "Default", createdAt: Date(timeIntervalSince1970: 0))),
             .accountLoginURL("https://claude.ai/oauth/authorize"),
+            .agentCompact(AgentCompactResult(queued: true, contextTokens: 1, skipped: nil)),
             .pairing(PairingInfo(id: "p", code: "123456", deviceName: nil, expiresAt: Date(timeIntervalSince1970: 0))),
             .devices([]),
             .remoteStatus(RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0)),
@@ -1046,6 +1053,7 @@ import Testing
         117: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser", "simulator", "preview"],
         // 118: `home` retired (#893); an older peer's Home tab decodes as `.unknown`.
         118: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        119: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1190,5 +1198,6 @@ extension WireSurfaceTests {
         116: [64, 96, 96],
         117: [64, 96, 96],
         118: [64, 96, 96],
+        119: [64, 96, 96],
     ]
 }

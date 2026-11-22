@@ -135,6 +135,8 @@
 ///     prompt (#866)
 /// 118: no project home (ADR 0020): `Project.homeSessionID` and `Surface.home` removed (an older `home` tab decodes as
 ///     `.unknown`) (#893)
+/// 119: `agent.compact` (`AgentCompactParams`) -> `agentCompact` (`AgentCompactResult`): queue a compaction behind the
+///     running turn, then a continue prompt (#905)
 public enum ProtocolVersion {
-    public static let current = 118
+    public static let current = 119
 }

@@ -154,6 +154,7 @@ extension SessionManager {
         if !housekeeping, let project = await store.project(session.projectID) {
             await agents.titleConversations(of: session, project: project, only: agentID)
         }
+        if succeeded, !housekeeping { await autoCompactIfLarge(agentID, in: session) }
         let queued = await !agents.queue(of: agentID, in: session).isEmpty
         guard queued || sendNowArmed[agentID] != nil else { return }
         await waitForOperation(on: sessionID)

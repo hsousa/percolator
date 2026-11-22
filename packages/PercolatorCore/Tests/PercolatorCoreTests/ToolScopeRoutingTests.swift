@@ -327,6 +327,8 @@ import PercolatorProtocol
             .agentReturnToRendered(target),
             .agentClear(target),
             .agentSetProvider(AgentSetProviderParams(agentID: agent, provider: .codex)),
+            // Allowed only for the caller's own agent (`agentCompactIsAllowedForTheCallersOwnAgentOnly`): another's is denied.
+            .agentCompact(AgentCompactParams(agentID: rig.other.agents[0].id)),
             .agentQueueSendNow(QueuedPromptTarget(agentID: agent, id: "q")),
             .agentQueueCancel(QueuedPromptTarget(agentID: agent, id: "q")),
             .agentQueueTake(QueuedPromptTarget(agentID: agent, id: "q")),
@@ -435,7 +437,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 151
+    static let kindCount = 152
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -623,6 +625,7 @@ import PercolatorProtocol
         case .usageRefresh: 148
         case .slashCommandUsed: 149
         case .projectTrustFile: 150
+        case .agentCompact: 151
         }
     }
 }

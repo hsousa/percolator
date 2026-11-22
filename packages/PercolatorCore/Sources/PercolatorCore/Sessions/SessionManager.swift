@@ -38,6 +38,8 @@ public actor SessionManager {
     /// Agents whose Send now interrupted their turn, with the prompt it was for: that turn's end starts it whatever its
     /// outcome if still queued (`SessionManager+Queue`). Cleared by any dispatch and by the turn settling.
     var sendNowArmed: [AgentID: String] = [:]
+    /// When each agent was last compacted by the context threshold (#905), for `autoCompactCooldown`.
+    var autoCompactedAt: [AgentID: Date] = [:]
     /// Sessions whose guard queue work holds (a dispatch, a Send now, a prompt joining the queue): `claimForPrompt` waits.
     var queueOperations: Set<SessionID> = []
     /// Test seam: runs in `deliver` once it saw a turn running, before the prompt joins the queue.

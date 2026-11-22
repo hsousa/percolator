@@ -1,1 +1,1 @@
-INTERNAL: The /ptr:issue workflow now suggests compacting the agent's context at 250k tokens instead of 100k, and /clear when the next task is unrelated. (#905)
+Agents can now compact their own conversation at a natural boundary with a new `session_compact` tool: the compaction runs as a normal `/compact` turn once the current turn ends, then the agent carries on from the summary. Agents that never call it are compacted anyway when a turn ends with 200,000 or more tokens of context; change the limit with `agent.autoCompactAfter` (100,000 to 1,000,000, 0 turns it off). (#905)

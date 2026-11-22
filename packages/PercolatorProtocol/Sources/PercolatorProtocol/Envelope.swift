@@ -98,6 +98,9 @@ public enum Request: Sendable, Equatable {
     /// `agent.setProvider`: move an agent that has no conversation to another provider; answered with `.agent`. Added in 85
     /// (#457).
     case agentSetProvider(AgentSetProviderParams)
+    /// `agent.compact`: queue a compaction of the agent's conversation behind its running turn (then a "continue" prompt);
+    /// answered with `.agentCompact`. Added in 119 (#905).
+    case agentCompact(AgentCompactParams)
     /// `agent.queueSendNow`: send a queued prompt now, interrupting the running turn. Added in 33.
     case agentQueueSendNow(QueuedPromptTarget)
     /// `agent.queueCancel`: drop a queued prompt. Added in 33.
@@ -302,6 +305,7 @@ public enum Request: Sendable, Equatable {
         case .agentReturnToRendered: "agent.returnToRendered"
         case .agentClear: "agent.clear"
         case .agentSetProvider: "agent.setProvider"
+        case .agentCompact: "agent.compact"
         case .agentQueueSendNow: "agent.queueSendNow"
         case .agentQueueCancel: "agent.queueCancel"
         case .agentQueueTake: "agent.queueTake"
@@ -456,6 +460,7 @@ public enum Request: Sendable, Equatable {
         case .agentReturnToRendered(let params): try container.encode(params, forKey: key)
         case .agentClear(let params): try container.encode(params, forKey: key)
         case .agentSetProvider(let params): try container.encode(params, forKey: key)
+        case .agentCompact(let params): try container.encode(params, forKey: key)
         case .agentQueueSendNow(let params): try container.encode(params, forKey: key)
         case .agentQueueCancel(let params): try container.encode(params, forKey: key)
         case .agentQueueTake(let params): try container.encode(params, forKey: key)
@@ -591,6 +596,7 @@ public enum Request: Sendable, Equatable {
         case "agent.returnToRendered": .agentReturnToRendered(try container.decode(AgentTarget.self, forKey: key))
         case "agent.clear": .agentClear(try container.decode(AgentTarget.self, forKey: key))
         case "agent.setProvider": .agentSetProvider(try container.decode(AgentSetProviderParams.self, forKey: key))
+        case "agent.compact": .agentCompact(try container.decode(AgentCompactParams.self, forKey: key))
         case "agent.queueSendNow": .agentQueueSendNow(try container.decode(QueuedPromptTarget.self, forKey: key))
         case "agent.queueCancel": .agentQueueCancel(try container.decode(QueuedPromptTarget.self, forKey: key))
         case "agent.queueTake": .agentQueueTake(try container.decode(QueuedPromptTarget.self, forKey: key))
@@ -715,6 +721,8 @@ public enum Response: Sendable, Equatable {
     case projectIconCandidates(ProjectIconCandidates)
     /// `project.emptyWorktreePool`'s answer. Added in 103 (#750).
     case worktreePool(WorktreePoolCounts)
+    /// `agent.compact`'s answer. Added in 119 (#905).
+    case agentCompact(AgentCompactResult)
     /// `disk.usage`'s answer. Added in 109 (#804).
     case diskUsage(DiskUsage)
     /// `disk.reclaim`'s answer. Added in 109 (#804).
@@ -822,6 +830,7 @@ public enum Response: Sendable, Equatable {
         case .projectIconImported(let value): try put("projectIconImported", value)
         case .projectIconCandidates(let value): try put("projectIconCandidates", value)
         case .worktreePool(let value): try put("worktreePool", value)
+        case .agentCompact(let value): try put("agentCompact", value)
         case .diskUsage(let value): try put("diskUsage", value)
         case .diskReclaim(let value): try put("diskReclaim", value)
         case .hostDirectory(let value): try put("hostDirectory", value)
@@ -893,6 +902,7 @@ public enum Response: Sendable, Equatable {
         case "projectIconImported": .projectIconImported(try container.decode(ImportProjectIconResult.self, forKey: key))
         case "projectIconCandidates": .projectIconCandidates(try container.decode(ProjectIconCandidates.self, forKey: key))
         case "worktreePool": .worktreePool(try container.decode(WorktreePoolCounts.self, forKey: key))
+        case "agentCompact": .agentCompact(try container.decode(AgentCompactResult.self, forKey: key))
         case "diskUsage": .diskUsage(try container.decode(DiskUsage.self, forKey: key))
         case "diskReclaim": .diskReclaim(try container.decode(DiskReclaimResult.self, forKey: key))
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))

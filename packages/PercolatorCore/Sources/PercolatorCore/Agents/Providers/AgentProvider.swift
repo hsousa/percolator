@@ -262,6 +262,14 @@ extension AgentProvider {
     /// (#449, `IdleCompactor`); nil (the default): its agents are never compacted while idle.
     var idleCompactionPrompt: String? { nil }
 
+    /// The prompt that compacts the conversation on an agent's request (#905, `agent.compact`): `idleCompactionPrompt`, with
+    /// `focus` (what the summary keeps) after it as the compaction instruction; nil: the provider can't compact.
+    func compactionPrompt(focus: String?) -> String? {
+        guard let base = idleCompactionPrompt else { return nil }
+        let trimmed = focus?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? base : "\(base) \(trimmed)"
+    }
+
     /// Plain text (the default): a rebuilt history shows it as a prompt row.
     func continuationPrompt(_ body: String) -> String { body }
 

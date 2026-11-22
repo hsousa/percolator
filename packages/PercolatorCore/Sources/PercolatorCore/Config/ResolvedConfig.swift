@@ -98,6 +98,10 @@ public struct ResolvedConfig: Sendable, Equatable {
     public static let minimumIdleTimeoutSeconds = 30
     /// `agent.idleCompaction` (#449): compact an idle conversation before its prompt cache expires. Default on.
     public var idleCompaction: Bool
+    /// `agent.autoCompactAfter` (#905): context tokens at which a turn's end queues a compaction; 0 = off. Default 200k.
+    public var autoCompactAfter: Int
+    public static let autoCompactRange = 100_000...1_000_000
+    public static let defaultAutoCompactAfter = 200_000
     public var terminals: [TerminalConfig]
     public var env: [String: String]
     public var tint: String
@@ -145,6 +149,11 @@ public struct ResolvedConfig: Sendable, Equatable {
         agentEnv = config.agent?.env ?? [:]
         idleTimeoutSeconds = max(Self.minimumIdleTimeoutSeconds, config.agent?.idleTimeoutSeconds ?? 900)
         idleCompaction = config.agent?.idleCompaction ?? true
+        autoCompactAfter = switch config.agent?.autoCompactAfter {
+        case nil: Self.defaultAutoCompactAfter
+        case let value? where value <= 0: 0
+        case let value?: min(max(value, Self.autoCompactRange.lowerBound), Self.autoCompactRange.upperBound)
+        }
         terminals = config.terminals ?? [TerminalConfig(name: "zsh", command: nil)]
         env = config.env ?? [:]
         tint = config.appearance?.tint ?? TintHex.builtInDefault

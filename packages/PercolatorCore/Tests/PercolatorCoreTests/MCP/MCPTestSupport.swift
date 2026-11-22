@@ -44,6 +44,7 @@ actor FakeToolContext: ToolContext {
         case apply([LayoutOp]), closeTab(Surface, [LayoutOp]), reveal(Surface), openTerminal(String?), closeTerminal(TerminalID)
         case openPreview(String, LayoutRegion?)
         case rename(String)
+        case compact(focus: String?, minTokens: Int?)
     }
 
     static let sessionID = SessionID(host: host, local: "s")
@@ -141,6 +142,17 @@ actor FakeToolContext: ToolContext {
         workspaceCalls.append(.rename(title))
         if let failure { throw failure }
         current.name = title
+    }
+
+    /// What the daemon answers `agent.compact` (#905).
+    var compactAnswer = AgentCompactResult(queued: true, contextTokens: 120_000)
+
+    func setCompactAnswer(_ answer: AgentCompactResult) { compactAnswer = answer }
+
+    func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult {
+        workspaceCalls.append(.compact(focus: focus, minTokens: minTokens))
+        if let failure { throw failure }
+        return compactAnswer
     }
 
     // MARK: disk (#810)

@@ -107,8 +107,10 @@ final class NewSessionUITests: PercolatorUITestCase {
         XCTAssertTrue(element("palette-action-project").exists && element("palette-action-workspace").exists)
         app.typeText("effort")
         app.typeKey(.return, modifierFlags: [])
-        let high = element("palette-row-new-session-effort-high")
-        XCTAssertTrue(high.waitForExistence(timeout: 5), "the Effort step didn't open")
+        // The step opens inside the menu (#904), not on the palette.
+        let high = element("palette-action-new-session-effort-high")
+        XCTAssertTrue(high.waitForExistence(timeout: 5), "the Effort step didn't open in the menu")
+        XCTAssertTrue(element("palette-action-menu").exists)
         app.typeText("high")
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(newSessionField().waitForExistence(timeout: 5), "the pick didn't go back to New Session")

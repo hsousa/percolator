@@ -37,12 +37,34 @@ public struct PaletteActionList: Sendable {
     public internal(set) var query: String
     public internal(set) var actions: [PaletteAction]
     public internal(set) var selected: Int
+    /// The levels this step was opened from, outermost first (each with no parents of its own): Esc steps back.
+    var parents: [PaletteActionList] = []
 
     init(item: PaletteItem) {
         self.item = item
         query = ""
         actions = item.actions
         selected = 0
+    }
+
+    /// The step a list `page` shows inside the menu: its pickable rows as actions (a row with none can't be chosen).
+    func opening(_ page: PalettePage) -> PaletteActionList? {
+        guard case .list(let items) = page.content else { return nil }
+        let rows = items.compactMap { row in
+            row.actions.first.map { PaletteAction(id: row.id, title: row.title, symbol: row.symbol, effect: $0.effect) }
+        }
+        var step = PaletteActionList(item: PaletteItem(id: page.id, title: page.title, section: page.id, actions: rows))
+        var base = self
+        base.parents = []
+        step.parents = parents + [base]
+        return step
+    }
+
+    /// The level this step was opened from, as it was left.
+    var steppedBack: PaletteActionList? {
+        guard var parent = parents.last else { return nil }
+        parent.parents = Array(parents.dropLast())
+        return parent
     }
 }
 
@@ -217,7 +239,9 @@ public struct PaletteFooter: Sendable {
             actionList = list
         case .enter:
             performAction(at: list.selected)
-        case .escape, .commandK, .backspaceOnEmpty:
+        case .escape, .backspaceOnEmpty:
+            actionList = list.steppedBack
+        case .commandK:
             actionList = nil
         case .commandEnter, .tab, .optionTab:
             break
@@ -225,11 +249,28 @@ public struct PaletteFooter: Sendable {
         return true
     }
 
-    /// Runs the action list's action at `index` (↵ or a click); false when no list shows or it has no such action.
+    /// Runs the action list's action at `index` (↵ or a click); false when no list shows or it has no such action. A list
+    /// step opens inside the menu, a pick on one applies and closes the menu; other pushes go to the palette (#904).
     @discardableResult public func performAction(at index: Int) -> Bool {
         guard let list = actionList, list.actions.indices.contains(index) else { return false }
+        let action = list.actions[index]
+        switch action.effect {
+        case .push(let page):
+            if let step = list.opening(page) { actionList = step; return true }
+        case .pushPage(let make):
+            if let page = make(), let step = list.opening(page) {
+                actionList = step
+                return true
+            }
+        case .apply(let apply):
+            actionList = nil
+            apply()
+            return true
+        default:
+            break
+        }
         actionList = nil
-        perform(list.actions[index], of: list.item)
+        perform(action, of: list.item)
         return true
     }
 

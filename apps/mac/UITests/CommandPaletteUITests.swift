@@ -39,6 +39,33 @@ final class CommandPaletteUITests: PercolatorUITestCase {
         XCTAssertTrue(element("palette-field").exists, "Esc closed the action list, not the palette")
     }
 
+    /// ⌘K floats the actions as a child menu over the palette (#904): the list stays behind it, its own field filters,
+    /// ↵ runs, Esc closes it back to the list with the selection kept.
+    func testTheActionMenuFloatsOverTheListFiltersRunsAndEscapeCloses() async throws {
+        try await launchAndOpen()
+        app.typeText("say")
+        XCTAssertTrue(element("palette-row-ui-test-hello").waitForExistence(timeout: 5))
+        app.typeKey("k", modifierFlags: .command)
+        XCTAssertTrue(element("palette-action-menu").waitForExistence(timeout: 5), "⌘K showed no action menu")
+        XCTAssertTrue(element("palette-row-ui-test-hello").exists, "the list hides behind the menu")
+        XCTAssertEqual(element("palette-action-menu-title").label, "Say Hello")
+        XCTAssertTrue(element("palette-action-run").exists && element("palette-action-goodbye").exists)
+
+        app.typeText("good")
+        waitUntilGone("palette-action-run")
+        XCTAssertTrue(element("palette-action-goodbye").exists, "the menu's field filters the actions")
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("palette-action-menu")
+        XCTAssertTrue(element("palette-row-ui-test-hello").exists, "Esc returns to the list")
+        XCTAssertEqual(element("palette-field").value as? String, "say", "the filter didn't leak into the palette's field")
+
+        app.typeKey("k", modifierFlags: .command)
+        XCTAssertTrue(element("palette-action-goodbye").waitForExistence(timeout: 5))
+        app.typeKey(.return, modifierFlags: [])
+        waitUntilGone("palette-field")
+        expectRan("Hello")
+    }
+
     func testReturnAndCommandReturnRunTheSelectedRow() async throws {
         try await launchAndOpen()
         app.typeText("say")

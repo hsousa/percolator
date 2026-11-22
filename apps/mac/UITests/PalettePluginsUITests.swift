@@ -53,7 +53,8 @@ final class PalettePluginsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("palette-action-archive").waitForExistence(timeout: 5), "no Archive action")
         app.typeText("archive")
         app.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(element("palette-row-archive-confirm:local:\(docs.id)").waitForExistence(timeout: 5), "no confirm step")
+        // The step opens inside the ⌘K menu (#904).
+        XCTAssertTrue(element("palette-action-archive-confirm:local:\(docs.id)").waitForExistence(timeout: 5), "no confirm step")
         XCTAssertTrue(element("session-row-docs").exists, "nothing is archived before the confirm")
         app.typeKey(.return, modifierFlags: [])
         waitUntilGone("session-row-docs", timeout: 15)

@@ -1,0 +1,1 @@
+NEW mac: The command palette's ⌘K actions open as a glass menu over the list, with their own search. (#904)

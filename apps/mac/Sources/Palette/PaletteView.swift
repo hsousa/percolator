@@ -20,10 +20,16 @@ struct PaletteView: View {
         // The panel's `NSGlassEffectView` is the background (Liquid Glass over whatever is behind the window).
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("palette")
+        // The ⌘K action list floats over the content (#904); its own field takes the typing, back to this one on close.
+        .overlay(alignment: .bottomTrailing) {
+            if let list = model.actionList {
+                PaletteActionMenu(model: model, list: list)
+                    .transition(.identity)
+            }
+        }
         .onAppear { Task { @MainActor in fieldFocused = true } }
-        // An action list (New Session's options too) types into the field: one turn later, as the field appears with it.
         .onChange(of: model.actionList != nil) { _, shown in
-            if shown { Task { @MainActor in fieldFocused = true } }
+            if !shown { Task { @MainActor in fieldFocused = true } }
         }
     }
 
@@ -40,9 +46,9 @@ struct PaletteView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("palette-breadcrumb")
-            // New Session's composer is its field; its ⌘K options list has the palette's.
-            if model.form == nil, model.newSession == nil || model.actionList != nil {
-                TextField(placeholder, text: $model.fieldText)
+            // New Session's composer is its field.
+            if model.form == nil, model.newSession == nil {
+                TextField(placeholder, text: $model.query)
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($fieldFocused)
@@ -66,7 +72,6 @@ struct PaletteView: View {
     }
 
     private var placeholder: String {
-        if model.actionList != nil { return String(localized: "Search actions") }
         if let scope = model.scope, model.page == nil { return String(localized: "Search \(scope.title)") }
         return String(localized: "Search for anything")
     }
@@ -76,12 +81,10 @@ struct PaletteView: View {
     @ViewBuilder private var content: some View {
         if let form = model.form {
             PaletteFormView(model: model, form: form)
-        } else if let list = model.actionList {
-            actionList(list)
         } else if let draft = model.newSession {
             NewSessionView(model: model, draft: draft)
         } else if model.rows.isEmpty {
-            Text(model.fieldText.isEmpty ? String(localized: "Type to search") : String(localized: "No results"))
+            Text(model.query.isEmpty ? String(localized: "Type to search") : String(localized: "No results"))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("palette-empty")
@@ -123,32 +126,6 @@ struct PaletteView: View {
         }
     }
 
-    private func actionList(_ list: PaletteActionList) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(list.actions.enumerated()), id: \.element.id) { index, action in
-                    HStack(spacing: Spacing.m) {
-                        if let symbol = action.symbol { Image(systemName: symbol).frame(width: 18) }
-                        Text(action.title)
-                        Spacer()
-                        if index == 0 { Text("↵").foregroundStyle(.secondary) }
-                        if index == 1 { Text("⌘↵").foregroundStyle(.secondary) }
-                    }
-                    .padding(.horizontal, Spacing.l)
-                    .padding(.vertical, Spacing.s)
-                    .background(index == list.selected ? Color.accentColor.opacity(0.2) : .clear,
-                                in: RoundedRectangle(cornerRadius: 6))
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.performAction(at: index) }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("palette-action-\(action.id)")
-                    .accessibilityAddTraits(index == list.selected ? .isSelected : [])
-                }
-            }
-            .padding(Spacing.xs)
-        }
-    }
-
     private func hostName(_ ref: HostRef?) -> String? {
         ref.flatMap { ref in model.context.hosts.first { $0.ref == ref }?.name }
     }
@@ -183,7 +160,7 @@ struct PaletteView: View {
     private func hint(_ title: String, _ keys: String) -> some View {
         HStack(spacing: Spacing.xs) {
             Text(title)
-            Text(keys).foregroundStyle(.secondary)
+            PaletteKeycaps(keys: keys)
         }
         .accessibilityElement(children: .combine)
     }
@@ -212,7 +189,7 @@ private struct PaletteRowView: View {
                 Text(hostName).font(.caption).foregroundStyle(.secondary)
             }
             if let shortcut = row.item.shortcut {
-                Text(shortcut).font(.callout.monospaced()).foregroundStyle(.secondary)
+                PaletteKeycaps(keys: shortcut).accessibilityHidden(true)  // the row's value carries it
             }
         }
         .padding(.horizontal, Spacing.l)

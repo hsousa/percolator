@@ -607,13 +607,55 @@ import Testing
         model.fieldText = "effort"
         #expect(model.actionList?.actions.map(\.id) == ["effort"])
         #expect(model.handle(.enter))
-        #expect(model.page?.id == "new-session-efforts")
-        model.query = "high"
-        #expect(titles(model).first == "High", "the best match first: \(titles(model))")
+        // The step stays in the menu (#904): the palette's page is untouched, the menu shows the step's rows.
+        #expect(model.page?.id == NewSessionDraft.pageID)
+        #expect(model.actionList?.title == "Effort" && model.fieldText.isEmpty)
+        #expect(model.handle(.escape), "Esc steps back to the options")
+        #expect(model.actionList?.title == "New Session")
+        #expect(model.handle(.down) && model.handle(.up))
+        model.fieldText = "effort"
         #expect(model.handle(.enter))
-        #expect(model.newSession === draft)
+        model.fieldText = "high"
+        #expect(model.actionList?.actions.first?.title == "High", "the best match first: \(model.actionList?.actions.map(\.title) ?? [])")
+        #expect(model.handle(.enter))
+        #expect(model.actionList == nil && model.newSession === draft)
         #expect(draft.picks.effort == "high")
-        #expect(log.entries.isEmpty)
+        #expect(model.query.isEmpty && log.entries.isEmpty)
+    }
+
+    /// A built list page (`.pushPage`) opens as a step in the menu too; a row without actions isn't offered.
+    @Test func anActionListBuiltListStepOpensInTheMenu() {
+        let stub = plugin()
+        let page = PalettePage(id: "made", title: "Made", content: .list([
+            PaletteItem(id: "a", title: "A", section: "made", actions: [PaletteAction(id: "choose", title: "Choose", effect: .apply {})]),
+            PaletteItem(id: "b", title: "B", section: "made", actions: []),
+        ]))
+        stub.empty = [
+            PaletteItem(id: "row", title: "Row", section: Self.commands.id, actions: [
+                PaletteAction(id: "go", title: "Go", effect: .pushPage { page }),
+            ]),
+        ]
+        let model = model([stub])
+        model.selectedID = "row"
+        _ = model.handle(.commandK)
+        #expect(model.handle(.enter))
+        #expect(model.page == nil && model.actionList?.title == "Made" && model.actionList?.actions.map(\.id) == ["a"])
+    }
+
+    /// A step that isn't a list (a form) can't show in the menu: it pushes onto the palette as before.
+    @Test func anActionListFormStepPushesOntoThePalette() {
+        let stub = plugin()
+        let form = PalettePage(id: "f", title: "F", content: .form(PaletteForm(fields: [], submitTitle: "Go") { _ in nil }))
+        stub.empty = [
+            PaletteItem(id: "row", title: "Row", section: Self.commands.id, actions: [
+                PaletteAction(id: "open", title: "Open", effect: .push(form)),
+            ]),
+        ]
+        let model = model([stub])
+        model.selectedID = "row"
+        _ = model.handle(.commandK)
+        #expect(model.handle(.enter))
+        #expect(model.actionList == nil && model.page?.id == "f")
     }
 
     /// `.pushPage` builds its page when chosen: pushed (Esc comes back), or none: the palette closes as after a run.

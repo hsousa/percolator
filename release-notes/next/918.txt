@@ -1,0 +1,1 @@
+FIXED mac: Fixed the palette footer changing height when the ⌘K action list opens. (#918)

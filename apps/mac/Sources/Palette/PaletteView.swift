@@ -135,11 +135,11 @@ struct PaletteView: View {
     private var footer: some View {
         HStack(spacing: Spacing.l) {
             Spacer()
-            if let draft = model.newSession, model.actionList == nil {
+            if let draft = model.newSession {
                 hint(String(localized: "Create"), "↵").accessibilityIdentifier("palette-footer-primary").opacity(draft.isCreating ? 0.5 : 1)
                 hint(String(localized: "New line"), "⇧↵")
                 hint(String(localized: "Options"), "⌘K").accessibilityIdentifier("palette-footer-actions")
-            } else if model.actionList == nil, model.form == nil {
+            } else if model.form == nil {
                 if let primary = model.footer.primary {
                     hint(primary.title, "↵").accessibilityIdentifier("palette-footer-primary")
                 }
@@ -151,6 +151,9 @@ struct PaletteView: View {
                 }
             }
         }
+        // Hidden, not removed, while the ⌘K list is open: dropping the keycaps shrinks the bar and moves the divider.
+        .opacity(model.actionList == nil ? 1 : 0)
+        .accessibilityHidden(model.actionList != nil)
         .font(.caption)
         .padding(.horizontal, Spacing.xl)
         .padding(.vertical, Spacing.m)

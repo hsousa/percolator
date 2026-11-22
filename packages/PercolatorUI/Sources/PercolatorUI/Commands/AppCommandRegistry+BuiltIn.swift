@@ -56,6 +56,9 @@ extension AppCommandRegistry {
                 id: "show-files", title: text("Show Files"), keywords: ["tree", "browse"], symbol: "folder",
                 shortcut: CommandShortcut("e", [.command, .shift]), menu: menu(1), isEnabled: session) { $0.openFiles() },
             AppCommand(
+                id: "show-tasks", title: text("Show Tasks"), keywords: ["background", "subagents"], symbol: "list.bullet.rectangle",
+                menu: menu(1), isEnabled: { $0.canOpenTasks }, run: { $0.openTasks() }),
+            AppCommand(
                 id: "open-location", title: text("Open Location"), keywords: ["url", "address"], symbol: "link",
                 shortcut: CommandShortcut("l"), menu: menu(2), isEnabled: browser) { $0.openLocation() },
             AppCommand(

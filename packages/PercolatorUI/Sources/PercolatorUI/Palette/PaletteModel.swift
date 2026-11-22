@@ -45,6 +45,9 @@ public struct PaletteFooter: Sendable {
 /// ones filling in below, debounced and cancelled per keystroke, never moving the selection), ⇥ scopes, the host
 /// scope, pushed pages, the ⌘K action list. A renderer draws it and sends `PaletteKey`s.
 @MainActor @Observable public final class PaletteModel {
+    /// The Recent section's most rows.
+    public static let maxRecentRows = 5
+
     public private(set) var context: PaletteContext
     /// The text of the root, scope or pushed list (not the action list's: `fieldText`).
     public var query = "" { didSet { if query != oldValue { refresh(resettingSelection: true) } } }
@@ -62,11 +65,14 @@ public struct PaletteFooter: Sendable {
 
     /// Closes the panel; called once per close.
     @ObservationIgnored public var onClose: (() -> Void)?
-    /// A row's action ran (its id): the host counts usage.
+    /// A root row was picked (its id; a pushed step's row counts as the root row that pushed it, once it ran): the
+    /// host counts usage.
     @ObservationIgnored public var onUsed: ((String) -> Void)?
 
     @ObservationIgnored private let plugins: [any PalettePlugin]
     @ObservationIgnored private let usage: [String: Double]
+    /// Recent picks' item ids, most recent first.
+    @ObservationIgnored private let recents: [String]
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let debounce: Duration
     @ObservationIgnored private var search: Task<Void, Never>?
@@ -75,14 +81,18 @@ public struct PaletteFooter: Sendable {
     @ObservationIgnored private var asyncRows: [PaletteRow] = []
     /// The query each pushed page replaced, restored on pop.
     @ObservationIgnored private var savedQueries: [String] = []
+    /// The root row whose action pushed the shown pages: the pick `onUsed` reports once a page row runs or a form
+    /// submits (page rows aren't root rows; a push backed out of is no pick).
+    @ObservationIgnored private var pushedFrom: String?
 
     public init(
-        plugins: [any PalettePlugin], context: PaletteContext, usage: [String: Double] = [:],
+        plugins: [any PalettePlugin], context: PaletteContext, usage: [String: Double] = [:], recents: [String] = [],
         clock: any Clock<Duration> = ContinuousClock(), debounce: Duration = .milliseconds(150)
     ) {
         self.plugins = plugins
         self.context = context
         self.usage = usage
+        self.recents = recents
         self.clock = clock
         self.debounce = debounce
         refresh(resettingSelection: true)
@@ -197,6 +207,7 @@ public struct PaletteFooter: Sendable {
     private func back() -> Bool {
         if !pages.isEmpty {
             pages.removeLast()
+            if pages.isEmpty { pushedFrom = nil }
             formError = nil
             isSubmitting = false
             loadForm()
@@ -223,16 +234,21 @@ public struct PaletteFooter: Sendable {
     public func perform(_ action: PaletteAction, of item: PaletteItem) {
         switch action.effect {
         case .run(let run):
-            onUsed?(item.id)
+            if let picked = pages.isEmpty ? item.id : pushedFrom { onUsed?(picked) }
             run()
             close()
         case .push(let page):
-            onUsed?(item.id)
+            if pages.isEmpty { pushedFrom = item.id }
             push(page)
         case .enterScope(let id):
             guard let target = allScopes.first(where: { $0.id == id }) else { return }
             onUsed?(item.id)
             enter(target, clearingQuery: true)
+        case .setHostScope(let target):
+            if case .host(let ref) = target, !context.hosts.contains(where: { $0.ref == ref }) { return }
+            onUsed?(item.id)
+            context.hostScope = target
+            if query.isEmpty { refresh(resettingSelection: true) } else { query = "" }
         }
     }
 
@@ -257,7 +273,12 @@ public struct PaletteFooter: Sendable {
             let error = await form.submit(values)
             guard let self, self.page?.id == pageID, self.isSubmitting else { return }
             self.isSubmitting = false
-            if let error { self.formError = error } else { self.close() }
+            if let error {
+                self.formError = error
+            } else {
+                if let picked = self.pushedFrom { self.onUsed?(picked) }
+                self.close()
+            }
         }
         return true
     }
@@ -299,11 +320,22 @@ public struct PaletteFooter: Sendable {
             return
         }
         let known = orderedSections
-        var seen = Set<String>()
-        let candidates = (query.isEmpty && scope == nil ? plugins.flatMap { $0.emptyStateItems(in: context) }
-                                                         : plugins.flatMap { $0.items(in: context) })
-            .filter { item in known.contains { $0.id == item.section && !$0.isAsync } && seen.insert(item.id).inserted }
+        let isEmptyState = query.isEmpty && scope == nil
+        let instant = { (item: PaletteItem) in known.contains { $0.id == item.section && !$0.isAsync } }
         var result: [PaletteResultSection] = []
+        var seen = Set<String>()
+        if isEmptyState, !recents.isEmpty {
+            let offered = Dictionary(plugins.flatMap { $0.recentItems(in: context) }.filter(instant).map { ($0.id, $0) },
+                                     uniquingKeysWith: { first, _ in first })
+            let recent = recents.compactMap { offered[$0] }.prefix(Self.maxRecentRows)
+            seen = Set(recent.map(\.id))
+            if !recent.isEmpty {
+                let rows = recent.map { PaletteRow(item: $0, match: .init(tier: .all, offsets: [])) }
+                result.append(PaletteResultSection(section: .recent, rows: dedup(rows)))
+            }
+        }
+        let candidates = (isEmptyState ? plugins.flatMap { $0.emptyStateItems(in: context) } : plugins.flatMap { $0.items(in: context) })
+            .filter { item in instant(item) && seen.insert(item.id).inserted }
         for section in known {
             let rows: [PaletteRow]
             if section.isAsync {
@@ -350,7 +382,8 @@ public struct PaletteFooter: Sendable {
     private func startSearch() {
         guard page == nil, !query.isEmpty, orderedSections.contains(where: \.isAsync) else { return }
         let generation = generation, query = query, context = context, clock = clock, debounce = debounce
-        let jobs = context.targetHosts.flatMap { host in plugins.map { PaletteSearchJob(plugin: $0, host: host) } }
+        let asyncPlugins = plugins.filter { $0.sections.contains(where: \.isAsync) }
+        let jobs = context.targetHosts.flatMap { host in asyncPlugins.map { PaletteSearchJob(plugin: $0, host: host) } }
         isSearching = true
         search = Task { [weak self] in
             do { try await clock.sleep(for: debounce) } catch { return }
@@ -369,6 +402,7 @@ public struct PaletteFooter: Sendable {
     }
 
     private func merge(_ items: [PaletteItem]) {
+        guard !items.isEmpty else { return }
         let shown = Set(asyncRows.map(\.id))
         asyncRows += items.filter { !shown.contains($0.id) }.map { item in
             PaletteRow(item: item, match: PaletteMatcher.match(query, title: item.title, keywords: item.keywords)

@@ -16,6 +16,7 @@ import Testing
     func openAgentInTerminal() { entries.append("openAgentInTerminal") }
     func openDiff() { entries.append("openDiff") }
     func openFiles() { entries.append("openFiles") }
+    func openTasks() { entries.append("openTasks") }
     func openLocation() { entries.append("openLocation") }
     func reloadPage() { entries.append("reloadPage") }
     func copyPageURL() { entries.append("copyPageURL") }
@@ -59,7 +60,7 @@ extension CommandContext {
         #expect(groups == [
             ["Command Palette… ⌘K"],
             ["New Terminal ⌘T", "New Browser Tab ⌘T", "New Simulator Tab -", "Open Agent in Terminal ⇧⌘T", "Show Diff ⌘D",
-             "Show Files ⇧⌘E"],
+             "Show Files ⇧⌘E", "Show Tasks -"],
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
              "Show Web Inspector ⌥⌘I"],
             ["Toggle Bottom Panel ⌘J", "Toggle Inspector ⌥⌘S"],
@@ -99,8 +100,9 @@ extension CommandContext {
         context.canOpenAgentInTerminal = true
         context.canOpenPageExternally = true
         context.canToggleWebInspector = true
+        context.canOpenTasks = true
         #expect(enabled(in: context).subtracting(enabled(in: .browser))
-            == ["open-agent-in-terminal", "open-page-in-default-browser", "toggle-web-inspector"])
+            == ["open-agent-in-terminal", "open-page-in-default-browser", "toggle-web-inspector", "show-tasks"])
     }
 
     @Test func theWebInspectorTitleFollowsTheFocusedTab() throws {

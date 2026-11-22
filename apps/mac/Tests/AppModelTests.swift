@@ -33,6 +33,32 @@ import Testing
         #expect(model.takePendingSelection() == nil)
     }
 
+    /// #865: the palette's Open in New Window opens a window, which takes the session once; the active window's
+    /// pending selection stays untouched (it would otherwise take it first).
+    @Test func openInNewWindowOpensOneAndItsSelectionIsTakenOnce() {
+        let model = AppModel()
+        var opened = 0
+        model.openMainWindow = { opened += 1 }
+        model.openInNewWindow(host: .local, session: Self.id)
+        #expect(opened == 1)
+        #expect(model.pendingSelection == nil)
+        #expect(model.takeNewWindowSelection() == Self.here)
+        #expect(model.takeNewWindowSelection() == nil)
+    }
+
+    @Test func withNoWayToOpenAWindowNothingWaitsForTheNextOne() {
+        let model = AppModel()
+        model.openInNewWindow(host: .local, session: Self.id)
+        #expect(model.takeNewWindowSelection() == nil)
+    }
+
+    @Test func aNewWindowSelectionOnAnUnknownHostIsDropped() {
+        let model = AppModel()
+        model.openMainWindow = {}
+        model.openInNewWindow(host: .remote("gone"), session: Self.id)
+        #expect(model.takeNewWindowSelection() == nil)
+    }
+
     @Test func aNewRequestReplacesAnUntakenOne() {
         let model = AppModel()
         let other = SessionID(host: HostID(rawValue: "h"), local: "t")

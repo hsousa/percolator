@@ -775,6 +775,25 @@ final class AppModel {
     /// One-shot: the first window to take it wins. A host that isn't known (any more) has nothing to show: dropped.
     func takePendingSelection() -> HostSession? { routes.takeSelection { scope(for: $0) != nil } }
 
+    /// A session the palette's Open in New Window asked for (#865): the next window to appear shows it (the active
+    /// window would take a `pendingSelection` before the new one exists). One-shot.
+    @ObservationIgnored private var newWindowSelection: HostSession?
+
+    /// Opens a window showing `session` on `host`.
+    func openInNewWindow(host: HostRef, session: SessionID) {
+        // No opener yet (launching): nothing may wait for a window opened later by something else.
+        guard let openMainWindow else { return }
+        newWindowSelection = HostSession(host: host, session: session)
+        openMainWindow()
+    }
+
+    /// One-shot, for a window that just appeared; an unknown host's is dropped.
+    func takeNewWindowSelection() -> HostSession? {
+        defer { newWindowSelection = nil }
+        guard let target = newWindowSelection, scope(for: target.host) != nil else { return nil }
+        return target
+    }
+
     /// Providers seen going unavailable with projects or live sessions on them (#235), oldest first; the active window
     /// takes the first (`takeProviderLoss()`) and shows the alert.
     private(set) var providerLosses: [ProviderLoss] = []
@@ -819,6 +838,6 @@ final class AppModel {
 }
 
 /// The Settings window's tabs.
-enum SettingsTab: Hashable, Sendable {
+enum SettingsTab: Hashable, Sendable, CaseIterable {
     case general, hosts, agents, accounts, devices, remoteAccess, buildQueue, sessionNaming, browserSites
 }

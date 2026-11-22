@@ -479,7 +479,7 @@ import Testing
         #expect(model.handle(.enter))
         #expect(model.handle(.escape))
         #expect(model.page == nil)
-        #expect(log.entries == ["used model", "used model"])
+        #expect(log.entries.isEmpty, "a push backed out of is no pick")
     }
 
     @Test func aPushedListRunsItsRowsActions() {
@@ -491,7 +491,7 @@ import Testing
         model.query = "mod"
         _ = model.handle(.enter)
         #expect(model.handle(.enter))
-        #expect(log.entries == ["used model", "used opus", "open opus", "close"])
+        #expect(log.entries == ["used model", "open opus", "close"], "the pick is the row that pushed, not the page's")
     }
 
     @Test func aFormSubmitsItsValuesKeepsAnErrorAndClosesOnSuccess() async {
@@ -519,7 +519,7 @@ import Testing
         #expect(model.handle(.enter))
         #expect(!model.handle(.enter), "a second Return while submitting is refused")
         #expect(await waitFor { log.entries.last == "close" })
-        #expect(log.entries == ["used rename", "submit ", "submit new", "close"])
+        #expect(log.entries == ["submit ", "submit new", "used rename", "close"], "a form counts once it submitted")
     }
 
     // MARK: Keys

@@ -16,6 +16,9 @@ public struct PaletteSection: Hashable, Sendable {
         self.order = order
         self.isAsync = isAsync
     }
+
+    /// The empty state's first section: the client's recent picks (`PaletteRecents`) that a plugin still offers.
+    public static let recent = PaletteSection(id: "recent", title: String(localized: "Recent", bundle: #bundle), order: Int.min)
 }
 
 /// What ⇥ narrows the palette to: only `sections` show (all their items for an empty query), with a chip in the field.
@@ -105,11 +108,13 @@ public struct PaletteItem: Identifiable, Sendable {
     }
 }
 
-/// What an action does: run (then the palette closes), push a view, or narrow to a scope.
+/// What an action does: run (then the palette closes), push a view, narrow to a scope, or scope the hosts asked (the
+/// query clears, the palette stays).
 public enum PaletteEffect: Sendable {
     case run(@MainActor @Sendable () -> Void)
     case push(PalettePage)
     case enterScope(String)
+    case setHostScope(PaletteHostScope)
 }
 
 public struct PaletteAction: Identifiable, Sendable {
@@ -189,6 +194,8 @@ public struct PaletteFormField: Identifiable, Hashable, Sendable {
     func items(in context: PaletteContext) -> [PaletteItem]
     /// What shows before anything is typed at the root.
     func emptyStateItems(in context: PaletteContext) -> [PaletteItem]
+    /// The rows a recent pick may bring back into the empty state's Recent section (default: `items`).
+    func recentItems(in context: PaletteContext) -> [PaletteItem]
     /// `query`'s results on `host`, for the plugin's async sections.
     func asyncItems(matching query: String, on host: HostRef, in context: PaletteContext) async -> [PaletteItem]
 }
@@ -197,5 +204,6 @@ public extension PalettePlugin {
     var scopes: [PaletteScope] { [] }
     func items(in context: PaletteContext) -> [PaletteItem] { [] }
     func emptyStateItems(in context: PaletteContext) -> [PaletteItem] { [] }
+    func recentItems(in context: PaletteContext) -> [PaletteItem] { items(in: context) }
     func asyncItems(matching query: String, on host: HostRef, in context: PaletteContext) async -> [PaletteItem] { [] }
 }

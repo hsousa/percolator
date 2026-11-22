@@ -1,0 +1,98 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+@testable import PercolatorUI
+
+/// Hosts, projects and sessions the plugin tests read (`FakePaletteSource`), and what their actions did (`FakePaletteActions`).
+enum PaletteFixtures {
+    static let studio = HostRef.remote("h-1")
+    static let localID = HostID(rawValue: "mac")
+    static let studioID = HostID(rawValue: "studio")
+    static let hosts = [PaletteHost(ref: .local, name: "This Mac"), PaletteHost(ref: studio, name: "Studio")]
+
+    static func context(session: SessionID? = nil, scope: PaletteHostScope? = nil) -> PaletteContext {
+        var context = PaletteContext(windowHost: .local, hosts: hosts, session: session)
+        if let scope { context.hostScope = scope }
+        return context
+    }
+
+    static func project(_ local: String, name: String, host: HostID = localID, path: String = "/Users/me/Code/app", home: String? = nil) -> Project {
+        Project(
+            id: ProjectID(host: host, local: local), name: name, path: path, isGitRepository: true,
+            homeSessionID: home.map { SessionID(host: host, local: $0) })
+    }
+
+    static func session(
+        _ local: String, name: String, project: String, host: HostID = localID, workspace: Workspace = .root,
+        status: SessionStatus = .idle, git: GitSummary? = nil, activity: TimeInterval = 0, provider: ProviderID? = nil
+    ) -> Session {
+        Session(
+            id: SessionID(host: host, local: local), projectID: ProjectID(host: host, local: project), name: name, workspace: workspace,
+            status: status, agents: [Agent(id: AgentID(host: host, local: "a-\(local)"), conversationID: nil, previousConversationIDs: [], provider: provider)],
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: activity), git: git)
+    }
+}
+
+@MainActor final class FakePaletteSource: PaletteSource {
+    var sessions: [HostRef: [Session]] = [:]
+    var projects: [HostRef: [Project]] = [:]
+    var defaults: [HostRef: [PaletteAgentDefaults]] = [:]
+    var files: [String]? = []
+    private(set) var searched: [String] = []
+
+    func sessions(on host: HostRef) -> [Session] { sessions[host] ?? [] }
+    func projects(on host: HostRef) -> [Project] { projects[host] ?? [] }
+    func agentDefaults(on host: HostRef) -> [PaletteAgentDefaults] { defaults[host] ?? [] }
+
+    func searchFiles(_ query: String, in session: SessionID, on host: HostRef) async -> [String]? {
+        searched.append("\(query) in \(session) on \(host.rawValue)")
+        return files
+    }
+}
+
+@MainActor final class FakePaletteActions: PaletteActions {
+    var log: [String] = []
+
+    func open(session: SessionID, on host: HostRef, newWindow: Bool) { log.append("open \(session) \(host.rawValue)\(newWindow ? " new" : "")") }
+    func newTerminal(in session: SessionID, on host: HostRef) { log.append("terminal \(session)") }
+    func newSession(in project: ProjectID, on host: HostRef) { log.append("new-session \(project) \(host.rawValue)") }
+    func openHome(of project: ProjectID, on host: HostRef) { log.append("home \(project)") }
+    func openProjectSettings(of project: ProjectID, on host: HostRef) { log.append("project-settings \(project)") }
+    func archive(session: SessionID, on host: HostRef) { log.append("archive \(session)") }
+    func copy(_ text: String) { log.append("copy \(text)") }
+    func revealInFinder(_ path: String) { log.append("finder \(path)") }
+    func openSettings(pane: String) { log.append("settings \(pane)") }
+    func openHostSettings(_ host: HostRef) { log.append("host-settings \(host.rawValue)") }
+
+    func setAgentDefault(_ field: HostSettingKey.AgentDefaultField, _ value: String?, provider: ProviderID, on host: HostRef) {
+        log.append("default \(provider.rawValue).\(field.rawValue)=\(value ?? "nil") \(host.rawValue)")
+    }
+
+    func openFile(_ path: String, in session: SessionID, on host: HostRef, reveal: Bool) {
+        log.append("\(reveal ? "reveal" : "preview") \(path) in \(session)")
+    }
+}
+
+extension PaletteItem {
+    func action(_ id: String) -> PaletteAction? { actions.first { $0.id == id } }
+
+    /// Runs the action's `.run` closure (false: no such action, or it doesn't run).
+    @MainActor @discardableResult func run(_ id: String) -> Bool {
+        guard case .run(let perform)? = action(id)?.effect else { return false }
+        perform()
+        return true
+    }
+
+    /// The page the action pushes.
+    func pushed(_ id: String) -> PalettePage? {
+        guard case .push(let page)? = action(id)?.effect else { return nil }
+        return page
+    }
+}
+
+extension PalettePage {
+    var items: [PaletteItem] {
+        guard case .list(let items) = content else { return [] }
+        return items
+    }
+}

@@ -236,8 +236,8 @@ struct SessionWorkspaceView: View {
     /// The Tasks entry is offered only when the tasks agent's provider has background tasks (no agent: as before, a
     /// disabled entry).
     private var tasksSupported: Bool {
-        guard let agent = tasksAgent, let provider = host.store.provider(ofAgent: agent) else { return true }
-        return TasksGating.isEnabled(provider: host.store.providerInfo(for: provider))
+        guard let agent = tasksAgent else { return true }
+        return host.store.offersTasks(for: agent)
     }
 
     private var tasksTitle: String {

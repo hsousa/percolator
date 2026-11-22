@@ -3,10 +3,12 @@ import PercolatorClient
 import PercolatorUI
 
 /// Opens a window's palette (#863) with its context: the window's host and session, the connected hosts, the built-in
-/// plugins (the registry's commands #864; sessions and the rest #865; under `-UITesting` a stub before them).
+/// plugins (#865: sessions, the registry's commands #864, projects, settings, hosts, files; under `-UITesting` a stub
+/// before them) and this client's recent picks (`PaletteRecents`, kept in the app's defaults; in memory under UI tests).
 @MainActor enum PaletteLauncher {
-    /// This run's counts of rows used (by item id): ranks a match tier. In memory only.
-    private static var usage: [String: Double] = [:]
+    static let recentsKey = "paletteRecents"
+    /// The recents under `-UITesting` (never the developer's defaults).
+    private static var testRecents = PaletteRecents()
 
     /// `target` = the window's commands (its context is read as the palette opens).
     static func toggle(app: AppModel, scene: SceneModel, window: NSWindow?, target: MacCommandTarget) {
@@ -22,15 +24,31 @@ import PercolatorUI
                 windowHost: windowHost,
                 hosts: hosts.contains { $0.ref == windowHost } ? hosts : [PaletteHost(ref: windowHost, name: "")] + hosts,
                 session: scene.selectedSessionID)
-            let model = PaletteModel(plugins: plugins(app: app, scene: scene, target: target), context: context, usage: usage)
-            model.onUsed = { usage[$0, default: 0] += 1 }
+            let testing = app.options.isUITesting
+            var recents = testing ? testRecents : PaletteRecents(data: UserDefaults.standard.data(forKey: recentsKey))
+            let model = PaletteModel(
+                plugins: plugins(app: app, scene: scene, target: target), context: context, usage: recents.usage(at: .now),
+                recents: recents.ids)
+            model.onUsed = { id in
+                recents.record(id, at: .now)
+                if testing { testRecents = recents } else { UserDefaults.standard.set(recents.encoded(), forKey: recentsKey) }
+            }
             return model
         }
     }
 
     private static func plugins(app: AppModel, scene: SceneModel, target: MacCommandTarget) -> [any PalettePlugin] {
-        let commands = CommandsPalettePlugin(registry: .builtIn, context: target.context, target: target)
-        return (app.options.isUITesting ? [UITestPalettePlugin(scene: scene)] : []) + [commands]
+        let source = MacPaletteSource(app: app)
+        let actions = MacPaletteActions(app: app, scene: scene, openSettings: target.openSettings)
+        let builtIn: [any PalettePlugin] = [
+            SessionsPalettePlugin(source: source, actions: actions),
+            CommandsPalettePlugin(registry: .builtIn, context: target.context, target: target),
+            ProjectsPalettePlugin(source: source, actions: actions),
+            SettingsPalettePlugin(panes: SettingsTab.palettePanes.map(\.pane), source: source, actions: actions),
+            HostsPalettePlugin(actions: actions),
+            FilesPalettePlugin(source: source, actions: actions),
+        ]
+        return (app.options.isUITesting ? [UITestPalettePlugin(scene: scene)] : []) + builtIn
     }
 }
 

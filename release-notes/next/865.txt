@@ -1,0 +1,1 @@
+NEW mac: The command palette finds sessions, projects, settings, hosts and the session's files, remembers what you picked recently, and adds Show Tasks to the Session menu. (#865)

@@ -70,6 +70,21 @@ struct SceneActions {
         Task { await workspace.openFiles(in: session) }
     }
 
+    /// The agent the Tasks tab shows (the selected one, else the first), when its provider has background tasks.
+    private var tasksAgent: AgentID? {
+        guard let session = current,
+              let agent = Session.tasksAgent(of: session.agents.map(\.id), selection: scene.selection(in: session)),
+              store.offersTasks(for: agent) else { return nil }
+        return agent
+    }
+
+    var canOpenTasks: Bool { tasksAgent != nil }
+
+    func openTasks() {
+        guard let session = current, let agent = tasksAgent else { return }
+        Task { await workspace.openTasks(agent: agent, in: session) }
+    }
+
     /// The browser tab with keyboard focus in this window's session, if any: ⌘T then opens a browser tab and the browser
     /// commands are enabled.
     var focusedBrowser: BrowserTabID? {
@@ -149,7 +164,7 @@ struct SceneActions {
             hasWindow: true, hasSession: hasSession, browserFocused: focusedBrowser != nil,
             canOpenAgentInTerminal: canOpenAgentInTerminal, canOpenPageExternally: canOpenPageExternally,
             canToggleWebInspector: canToggleWebInspector, webInspectorTitle: webInspectorTitle,
-            quickSwitchNames: scene.quickSwitch.map(\.name))
+            quickSwitchNames: scene.quickSwitch.map(\.name), canOpenTasks: canOpenTasks)
     }
 }
 
@@ -158,11 +173,14 @@ struct SceneActions {
     let app: AppModel
     let actions: SceneActions?
     private let openWindow: OpenWindowAction
+    /// Opens the Settings window (the palette's Settings rows).
+    let openSettings: @MainActor () -> Void
 
-    init(app: AppModel, actions: SceneActions?, openWindow: OpenWindowAction) {
+    init(app: AppModel, actions: SceneActions?, openWindow: OpenWindowAction, openSettings: @escaping @MainActor () -> Void = {}) {
         self.app = app
         self.actions = actions
         self.openWindow = openWindow
+        self.openSettings = openSettings
     }
 
     var context: CommandContext { actions?.commandContext ?? CommandContext() }
@@ -188,6 +206,7 @@ struct SceneActions {
     func openAgentInTerminal() { actions?.openAgentInTerminal() }
     func openDiff() { actions?.openDiff() }
     func openFiles() { actions?.openFiles() }
+    func openTasks() { actions?.openTasks() }
     func openLocation() { actions?.openLocation() }
     func reloadPage() { actions?.reloadPage() }
     func copyPageURL() { actions?.copyPageURL() }

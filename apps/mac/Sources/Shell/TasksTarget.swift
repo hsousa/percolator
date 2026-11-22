@@ -36,3 +36,12 @@ enum TasksOpening {
         running > 0 ? String(localized: "Background Tasks (\(running) running)") : String(localized: "Background Tasks")
     }
 }
+
+extension DaemonStore {
+    /// The Tasks tab is offered for `agent` (toolbar Add, Session > Show Tasks, the palette): its provider has background
+    /// tasks, or isn't reported yet (no flash of a missing entry).
+    func offersTasks(for agent: AgentID) -> Bool {
+        guard let provider = provider(ofAgent: agent) else { return true }
+        return TasksGating.isEnabled(provider: providerInfo(for: provider))
+    }
+}

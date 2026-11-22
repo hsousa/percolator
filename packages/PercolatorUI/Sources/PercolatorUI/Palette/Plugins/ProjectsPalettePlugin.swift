@@ -1,0 +1,61 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+
+/// The palette's Projects section (#865): each project on the hosts in scope. ↵ opens its home (a project without one:
+/// New Session), with New Session, Project Settings (home only) and (This Mac) Reveal in Finder.
+@MainActor public final class ProjectsPalettePlugin: PalettePlugin {
+    public static let section = PaletteSection(id: "projects", title: paletteText("Projects"), order: 30)
+
+    public let id = "projects"
+    public let sections = [ProjectsPalettePlugin.section]
+    public let scopes = [PaletteScope(id: "projects", title: paletteText("Projects"), sections: ["projects"])]
+    private let source: any PaletteSource
+    private let actions: any PaletteActions
+
+    public init(source: any PaletteSource, actions: any PaletteActions) {
+        self.source = source
+        self.actions = actions
+    }
+
+    /// Host-qualified: a `HostID` isn't unique across Macs.
+    public static func itemID(_ project: ProjectID, on host: HostRef) -> String { "project:\(host.rawValue):\(project)" }
+
+    public func items(in context: PaletteContext) -> [PaletteItem] {
+        context.targetHosts.flatMap { host in source.projects(on: host).map { item($0, host: host) } }
+    }
+
+    private func item(_ project: Project, host: HostRef) -> PaletteItem {
+        PaletteItem(
+            id: Self.itemID(project.id, on: host), title: project.name, subtitle: Self.shortPath(project.path), symbol: "folder",
+            section: Self.section.id, keywords: ["project"], host: host, actions: actions(for: project, host: host))
+    }
+
+    private func actions(for project: Project, host: HostRef) -> [PaletteAction] {
+        let actions = actions, id = project.id, path = project.path
+        let newSession = PaletteAction(id: "new-session", title: paletteText("New Session…"), symbol: "plus.bubble") {
+            actions.newSession(in: id, on: host)
+        }
+        var list = [newSession]
+        if project.homeSessionID != nil {
+            list = [
+                PaletteAction(id: "open-home", title: paletteText("Open Home"), symbol: "house") { actions.openHome(of: id, on: host) },
+                newSession,
+                PaletteAction(id: "settings", title: paletteText("Project Settings"), symbol: "gearshape") {
+                    actions.openProjectSettings(of: id, on: host)
+                },
+            ]
+        }
+        if host == .local {
+            list.append(PaletteAction(id: "reveal", title: paletteText("Reveal in Finder"), symbol: "folder") { actions.revealInFinder(path) })
+        }
+        return list
+    }
+
+    /// The path with the home folder as `~` (This Mac's convention; a remote's home differs, so only `/Users/<name>`).
+    static func shortPath(_ path: String) -> String {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 3, parts[0].isEmpty, parts[1] == "Users", !parts[2].isEmpty else { return path }
+        return (["~"] + parts.dropFirst(3)).joined(separator: "/")
+    }
+}

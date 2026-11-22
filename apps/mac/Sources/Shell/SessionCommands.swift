@@ -7,6 +7,7 @@ struct SessionCommands: Commands {
     let delegate: AppDelegate
     @FocusedValue(\.sceneModel) private var scene
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     /// Nil when no window is focused. Acts on the host the focused window shows.
     private var actions: SceneActions? {
@@ -33,7 +34,7 @@ struct SessionCommands: Commands {
         // A result builder takes a declaration, not `_ = …` (an expression it would try to build).
         // swiftlint:disable:next redundant_discardable_let
         let _ = prepareLaunch()
-        let target = MacCommandTarget(app: app, actions: actions, openWindow: openWindow)
+        let target = MacCommandTarget(app: app, actions: actions, openWindow: openWindow) { [openSettings] in openSettings() }
         CommandGroup(replacing: .newItem) {
             CommandMenuItems(registry: registry, menu: .file, target: target)
         }

@@ -1,0 +1,129 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+
+/// The palette's Sessions section (#865): every live session on the hosts in scope (a project's home is its Projects
+/// row), named with its project and branch, its agents' providers as keywords. ↵ shows it in this window, ⌘↵ in a new
+/// one. Before anything is typed: the most recently active ones, the window's own left out.
+@MainActor public final class SessionsPalettePlugin: PalettePlugin {
+    public static let section = PaletteSection(id: "sessions", title: paletteText("Sessions"), order: 10)
+    /// The empty state's most sessions.
+    public static let emptyStateCount = 5
+
+    public let id = "sessions"
+    public let sections = [SessionsPalettePlugin.section]
+    public let scopes = [PaletteScope(id: "sessions", title: paletteText("Sessions"), sections: ["sessions"])]
+    private let source: any PaletteSource
+    private let actions: any PaletteActions
+
+    public init(source: any PaletteSource, actions: any PaletteActions) {
+        self.source = source
+        self.actions = actions
+    }
+
+    /// Host-qualified: a `HostID` isn't unique across Macs.
+    public static func itemID(_ session: SessionID, on host: HostRef) -> String { "session:\(host.rawValue):\(session)" }
+
+    public func items(in context: PaletteContext) -> [PaletteItem] {
+        live(in: context).map { item($0.session, project: $0.project, host: $0.host) }
+    }
+
+    /// Recent picks never bring back the window's own session (it is shown already).
+    public func recentItems(in context: PaletteContext) -> [PaletteItem] {
+        live(in: context).filter { !Self.isWindowSession($0, in: context) }.map { item($0.session, project: $0.project, host: $0.host) }
+    }
+
+    public func emptyStateItems(in context: PaletteContext) -> [PaletteItem] {
+        live(in: context).filter { !Self.isWindowSession($0, in: context) }
+            .sorted { $0.session.lastActivityAt > $1.session.lastActivityAt }
+            .prefix(Self.emptyStateCount)
+            .map { item($0.session, project: $0.project, host: $0.host) }
+    }
+
+    private struct Entry {
+        let session: Session
+        let project: Project?
+        let host: HostRef
+    }
+
+    private static func isWindowSession(_ entry: Entry, in context: PaletteContext) -> Bool {
+        entry.host == context.windowHost && entry.session.id == context.session
+    }
+
+    private func live(in context: PaletteContext) -> [Entry] {
+        context.targetHosts.flatMap { host -> [Entry] in
+            let projects = source.projects(on: host)
+            let homes = Set(projects.compactMap(\.homeSessionID))
+            return source.sessions(on: host)
+                .filter { $0.status != .archived && !homes.contains($0.id) }
+                .map { session in Entry(session: session, project: projects.first { $0.id == session.projectID }, host: host) }
+        }
+    }
+
+    private func item(_ session: Session, project: Project?, host: HostRef) -> PaletteItem {
+        let branch = Self.branch(of: session)
+        let subtitle = [project?.name, branch].compactMap(\.self).joined(separator: " · ")
+        let providers = session.agents.map(\.resolvedProvider.rawValue)
+        return PaletteItem(
+            id: Self.itemID(session.id, on: host), title: session.name, subtitle: subtitle.isEmpty ? nil : subtitle,
+            symbol: "bubble.left.and.text.bubble.right", section: Self.section.id,
+            keywords: [project?.name, branch].compactMap(\.self) + providers, host: host,
+            actions: actions(for: session, project: project, branch: branch, host: host))
+    }
+
+    private func actions(for session: Session, project: Project?, branch: String?, host: HostRef) -> [PaletteAction] {
+        let actions = actions, id = session.id, projectID = session.projectID
+        var list = [
+            PaletteAction(id: "open", title: paletteText("Open"), symbol: "arrow.right.circle") {
+                actions.open(session: id, on: host, newWindow: false)
+            },
+            PaletteAction(id: "open-new-window", title: paletteText("Open in New Window"), symbol: "macwindow.badge.plus") {
+                actions.open(session: id, on: host, newWindow: true)
+            },
+            PaletteAction(id: "new-terminal", title: paletteText("New Terminal"), symbol: "terminal") {
+                actions.newTerminal(in: id, on: host)
+            },
+            PaletteAction(id: "new-session", title: paletteText("New Session in Project…"), symbol: "plus.bubble") {
+                actions.newSession(in: projectID, on: host)
+            },
+        ]
+        if let branch {
+            list.append(PaletteAction(id: "copy-branch", title: paletteText("Copy Branch Name"), symbol: "doc.on.doc") {
+                actions.copy(branch)
+            })
+        }
+        if host == .local, let path = Self.path(of: session, project: project) {
+            list.append(PaletteAction(id: "reveal", title: paletteText("Reveal in Finder"), symbol: "folder") {
+                actions.revealInFinder(path)
+            })
+        }
+        list.append(PaletteAction(id: "archive", title: paletteText("Archive…"), symbol: "archivebox", effect: .push(archivePage(session, host: host))))
+        return list
+    }
+
+    /// The confirm step: one row that archives (the app's own dialogs still ask when work runs or changes are left).
+    private func archivePage(_ session: Session, host: HostRef) -> PalettePage {
+        let actions = actions, id = session.id
+        let confirm = PaletteItem(
+            id: "archive-confirm:\(host.rawValue):\(session.id)", title: paletteText("Archive “\(session.name)”"), symbol: "archivebox",
+            section: "archive", actions: [
+                PaletteAction(id: "archive", title: paletteText("Archive")) { actions.archive(session: id, on: host) },
+            ])
+        return PalettePage(id: "archive:\(host.rawValue):\(session.id)", title: paletteText("Archive"), content: .list([confirm]))
+    }
+
+    /// The checked-out branch: the worktree's, else what git last read.
+    static func branch(of session: Session) -> String? {
+        if case .worktree(_, let branch?, _, _) = session.workspace, !branch.isEmpty { return branch }
+        guard let branch = session.git?.branch, !branch.isEmpty, session.git?.detached != true else { return nil }
+        return branch
+    }
+
+    /// The session's folder on its host: the worktree, else the project root.
+    static func path(of session: Session, project: Project?) -> String? {
+        switch session.workspace {
+        case .worktree(let path, _, _, _): path
+        case .root: project?.path
+        }
+    }
+}

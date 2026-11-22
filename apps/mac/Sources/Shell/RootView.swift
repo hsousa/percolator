@@ -69,6 +69,8 @@ struct RootView: View {
                 guard let store = app.scope(for: ref)?.store, case .connected = store.connection else { return nil }
                 return store.sessions
             }
+            // A window the palette opened for a session (#865) shows it over what it restored.
+            if let target = app.takeNewWindowSelection() { scene.show(target) }
         }
         .background { SceneSideEffects(scene: scene, app: app, host: host, storedState: $storedState) }
         .alert("Something went wrong", isPresented: errorBinding) {

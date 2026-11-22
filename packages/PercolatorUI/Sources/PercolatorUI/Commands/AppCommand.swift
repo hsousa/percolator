@@ -64,6 +64,8 @@ public struct CommandContext: Hashable, Sendable {
     public var canOpenAgentInTerminal: Bool
     public var canOpenPageExternally: Bool
     public var canToggleWebInspector: Bool
+    /// The session has an agent whose provider runs background tasks (the Tasks tab, #865).
+    public var canOpenTasks: Bool
     /// "Show/Hide Web Inspector" for the focused tab; nil = the default title.
     public var webInspectorTitle: String?
     /// ⌘1–9's sessions, as the sidebar shows them.
@@ -72,7 +74,7 @@ public struct CommandContext: Hashable, Sendable {
     public init(
         hasWindow: Bool = false, hasSession: Bool = false, browserFocused: Bool = false, canOpenAgentInTerminal: Bool = false,
         canOpenPageExternally: Bool = false, canToggleWebInspector: Bool = false, webInspectorTitle: String? = nil,
-        quickSwitchNames: [String] = []
+        quickSwitchNames: [String] = [], canOpenTasks: Bool = false
     ) {
         self.hasWindow = hasWindow
         self.hasSession = hasSession
@@ -80,6 +82,7 @@ public struct CommandContext: Hashable, Sendable {
         self.canOpenAgentInTerminal = canOpenAgentInTerminal
         self.canOpenPageExternally = canOpenPageExternally
         self.canToggleWebInspector = canToggleWebInspector
+        self.canOpenTasks = canOpenTasks
         self.webInspectorTitle = webInspectorTitle
         self.quickSwitchNames = quickSwitchNames
     }
@@ -97,6 +100,7 @@ public struct CommandContext: Hashable, Sendable {
     func openAgentInTerminal()
     func openDiff()
     func openFiles()
+    func openTasks()
     func openLocation()
     func reloadPage()
     func copyPageURL()

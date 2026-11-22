@@ -22,6 +22,11 @@ final class TranscriptTableView: NSTableView {
         return false
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        coordinator?.tableMovedToWindow(window)
+    }
+
     override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         coordinator?.liveResizeEnded()

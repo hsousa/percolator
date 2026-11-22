@@ -76,6 +76,9 @@ extension TranscriptTableCoordinator {
         /// `reloadData` calls: every row view purged and made again (a first fill, a clear; a retarget only during an
         /// animated height change, #816).
         var fullReloads = 0
+        /// The window shown again (#888), and what it found then: placeholders whose layout had landed, drawn cells
+        /// holding no drawing.
+        var wakes = 0, wakeStalePlaceholders = 0, wakeUndrawnCells = 0
     }
 }
 #endif

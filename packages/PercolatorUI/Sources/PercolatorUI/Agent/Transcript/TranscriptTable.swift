@@ -202,6 +202,12 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// Animated height changes not yet ended, whichever agent started them: the table settles their rows' geometry at
     /// the end, so a retarget meanwhile reloads (#816).
     var heightAnimationsRunning = 0
+    /// Whether a window shows now (its occlusion state; tests inject it), and whether the table's window did when last
+    /// told (#888, `TranscriptTable+Wake`).
+    var isWindowVisible: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) }
+    var windowVisible = false
+    /// The window whose occlusion the table follows.
+    weak var observedWindow: NSWindow?
 
     init(switchProbe: SessionSwitchProbe = .shared, layoutStore: TranscriptLayoutStore? = nil) {
         givenLayoutStore = layoutStore
@@ -273,6 +279,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             NSScrollView.willStartLiveScrollNotification, NSScrollView.didEndLiveScrollNotification,
         ]
         for name in names { center.removeObserver(self, name: name, object: nil) }
+        stopObservingWindow()
         endScrollAnimation()
         stopFollow()
         wheelRouter.stop()

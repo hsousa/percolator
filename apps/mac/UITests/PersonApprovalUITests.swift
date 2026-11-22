@@ -38,7 +38,7 @@ final class PersonApprovalUITests: PercolatorUITestCase {
         remote = try await startRemoteDaemon()
         _ = try await remote.seed(projectName: "remote", sessions: ["remote-main"])
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
 
         app.menuBars.menuBarItems["File"].click()
         let item = app.menuItems["Add Host…"]
@@ -55,7 +55,7 @@ final class PersonApprovalUITests: PercolatorUITestCase {
         XCTAssertTrue(element("add-host-code").waitForExistence(timeout: 20), "the sheet never showed a pairing code")
         try await remote.approveNextPairing()
         XCTAssertTrue(element("add-host-code").waitForNonExistence(timeout: 20), "the sheet didn't close once paired")
-        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader("remote").waitForExistence(timeout: 20))
 
         remote.kill()
         // The app noticed: it shows the host's state instead of its (stale) sessions.
@@ -63,7 +63,7 @@ final class PersonApprovalUITests: PercolatorUITestCase {
         try await remote.startWithPersonGate()
         try await remote.waitUntilListening()
         XCTAssertTrue(element("host-state").waitForNonExistence(timeout: 30), "the app never reconnected to the host")
-        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader("remote").waitForExistence(timeout: 20))
         // The sheet goes to the ACTIVE window only (else a notification): make sure the app is in front again (the
         // runner can take focus while the harness restarts the daemon).
         app.activate()

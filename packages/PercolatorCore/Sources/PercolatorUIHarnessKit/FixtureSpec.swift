@@ -3,7 +3,8 @@ import Foundation
 /// What a test asks the harness for (`POST /daemons` body): a project of that name with these sessions. `sessions[0]`
 /// is the project's home session (`project.add` makes it, named after the project); every later name is a new worktree
 /// session. `group` (#621): more projects (each with only its home) in one sidebar group, listed before `project`, which
-/// stays top-level. Missing keys take the defaults.
+/// stays top-level. `archived` (#892): later session names archived once made (a project page's history). Missing keys
+/// take the defaults.
 public struct FixtureSpec: Codable, Equatable, Sendable {
     public static let maxSessions = 8
     public static let maxGroupProjects = 4
@@ -21,11 +22,13 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     public var project: String
     public var sessions: [String]
     public var group: Group?
+    public var archived: [String]
 
-    public init(project: String = "demo", sessions: [String] = ["main"], group: Group? = nil) {
+    public init(project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = []) {
         self.project = project
         self.sessions = sessions
         self.group = group
+        self.archived = archived
     }
 
     public init(from decoder: any Decoder) throws {
@@ -33,11 +36,12 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         project = try container.decodeIfPresent(String.self, forKey: .project) ?? "demo"
         sessions = try container.decodeIfPresent([String].self, forKey: .sessions) ?? ["main"]
         group = try container.decodeIfPresent(Group.self, forKey: .group)
+        archived = try container.decodeIfPresent([String].self, forKey: .archived) ?? []
     }
 
     /// Why the spec can't be built, nil when it can: names become directory and branch names, so only `[A-Za-z0-9._-]`,
     /// 1-64 characters, not starting with `.` or `-`; 1...`maxSessions` sessions, no duplicates; a group's
-    /// 1...`maxGroupProjects` projects likewise, none named as `project`.
+    /// 1...`maxGroupProjects` projects likewise, none named as `project`; `archived` names later sessions, each once.
     public var problem: String? {
         if let reason = Self.nameProblem(project) { return "project: \(reason)" }
         guard (1...Self.maxSessions).contains(sessions.count) else { return "sessions: 1...\(Self.maxSessions) names" }
@@ -45,6 +49,9 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             if let reason = Self.nameProblem(name) { return "session \"\(name)\": \(reason)" }
         }
         guard Set(sessions).count == sessions.count else { return "sessions: duplicate names" }
+        guard Set(archived).count == archived.count, Set(archived).isSubset(of: sessions.dropFirst()) else {
+            return "archived: later session names, each once"
+        }
         if let group { return groupProblem(group) }
         return nil
     }

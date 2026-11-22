@@ -43,15 +43,17 @@ final class ProviderBadgeUITests: PercolatorUITestCase {
     /// The project header is the home's row once the home has been used: a home run by Codex in a Claude project is
     /// badged there ("Provider: Codex" in the header's label). No request makes a Codex home (`project.add` makes a
     /// Claude one), so the stopped daemon's state is edited to make it Codex's, with a conversation (used).
-    func testACodexHomeBadgesTheProjectHeader() async throws {
+    /// The home is its own row (#892): a Codex home badges that row; the project header stays name-only.
+    func testACodexHomeBadgesItsRow() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         daemon.kill()
         try setProvider("codex", of: seed.home, in: seed.project, conversationID: "c-home")
         try await daemon.start()
         launchApp()
-        let header = element("project-header-demo")
-        XCTAssertTrue(header.waitForExistence(timeout: 20), "no project header")
-        let badged = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Provider: Codex'"), object: header)
-        XCTAssertEqual(XCTWaiter().wait(for: [badged], timeout: 10), .completed, "the header of a Codex home has no badge: \(header.label)")
+        let row = homeRow()
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "no home row")
+        let badged = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Provider: Codex'"), object: row)
+        XCTAssertEqual(XCTWaiter().wait(for: [badged], timeout: 10), .completed, "the row of a Codex home has no badge: \(row.label)")
+        XCTAssertEqual(projectHeader().label, "demo", "the header took the home's badge")
     }
 }

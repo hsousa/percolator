@@ -344,11 +344,32 @@ private struct SelectionExpander: View {
         return SelectionAnchor(session: id, resolved: id.flatMap { host.store.session($0) } != nil)
     }
 
+    /// A selected project page's group (#892): changes when the project joins a group after it was selected (Add
+    /// Project into a group: the move lands after the selection), so that group opens then.
+    private struct ProjectAnchor: Equatable {
+        let project: ProjectID?
+        let group: GroupID?
+    }
+
+    private var projectAnchor: ProjectAnchor {
+        let id = scene.selectedProjectID
+        let group = id.flatMap { id in
+            host.store.sidebar.entries.lazy.compactMap { entry -> GroupID? in
+                if case .group(let group) = entry, group.projectIDs.contains(id) { group.id } else { nil }
+            }.first
+        }
+        return ProjectAnchor(project: id, group: group)
+    }
+
     var body: some View {
         Color.clear
             .onChange(of: selectionAnchor, initial: true) { _, anchor in
                 guard anchor.resolved, let id = anchor.session, let session = host.store.session(id) else { return }
                 scene.expandGroup(containing: session, in: host.store.sidebar, projects: host.store.projects)
+            }
+            .onChange(of: projectAnchor, initial: true) { _, anchor in
+                guard let project = anchor.project, anchor.group != nil else { return }
+                scene.expandGroup(containing: project, in: host.store.sidebar, projects: host.store.projects)
             }
     }
 }
@@ -375,6 +396,7 @@ private struct SceneSideEffects: View {
             // refreshes its trust, like a (re)connect does.
             .onChange(of: ShownStore(host.store), initial: true) { _, shown in
                 if case .connected = shown.connection {
+                    scene.reconcile(withProjects: host.store.projects)
                     scene.reconcile(with: host.store.sessions)
                     scene.reconcile(withGroups: host.store.sidebar.groupIDs)
                     Task { await host.trust.refreshAll() }

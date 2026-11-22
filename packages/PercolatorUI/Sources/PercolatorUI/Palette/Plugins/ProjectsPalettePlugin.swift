@@ -36,15 +36,14 @@ import PercolatorProtocol
         let newSession = PaletteAction(id: "new-session", title: paletteText("New Session…"), symbol: "plus.bubble") {
             actions.newSession(in: id, on: host)
         }
-        var list = [newSession]
+        // Project settings are on the project page (#892): every project has them; Open Home only while it has a home.
+        let settings = PaletteAction(id: "settings", title: paletteText("Project Settings"), symbol: "gearshape") {
+            actions.openProjectSettings(of: id, on: host)
+        }
+        var list = [newSession, settings]
         if project.homeSessionID != nil {
-            list = [
-                PaletteAction(id: "open-home", title: paletteText("Open Home"), symbol: "house") { actions.openHome(of: id, on: host) },
-                newSession,
-                PaletteAction(id: "settings", title: paletteText("Project Settings"), symbol: "gearshape") {
-                    actions.openProjectSettings(of: id, on: host)
-                },
-            ]
+            let home = PaletteAction(id: "open-home", title: paletteText("Open Home"), symbol: "house") { actions.openHome(of: id, on: host) }
+            list.insert(home, at: 0)
         }
         if host == .local {
             list.append(PaletteAction(id: "reveal", title: paletteText("Reveal in Finder"), symbol: "folder") { actions.revealInFinder(path) })

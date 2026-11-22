@@ -57,7 +57,9 @@ final class AddProjectUITests: PercolatorUITestCase {
         XCTAssertFalse(element("add-project-add").isEnabled, "Add is offered for an existing project")
         element("add-project-show-existing").click()
         waitUntilGone("add-project-list")
-        waitForHomeTitle("demo")
+        // Show It selects the project's page (#892).
+        waitForWindowTitle("demo")
+        XCTAssertTrue(element("project-page").waitForExistence(timeout: 10), "Show It didn't open the project page")
     }
 
     /// The chevron opens a folder; Back and Forward retrace it.

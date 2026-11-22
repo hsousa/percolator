@@ -31,7 +31,7 @@ final class TrustUITests: PercolatorUITestCase {
             to: seed.repo.appending(path: ".percolator.json"), atomically: true, encoding: .utf8
         )
         element("session-row-other").click()
-        homeHeader().click()
+        selectHome()
         XCTAssertTrue(element("trust-banner").waitForExistence(timeout: 10))
         element("trust-review-button").click()
         XCTAssertTrue(element("trust-changed-note").waitForExistence(timeout: 5))
@@ -66,7 +66,7 @@ final class TrustUITests: PercolatorUITestCase {
         // The file changes: the review shows the change against the approved copy.
         try #"{"hooks": {"SessionStart": []}}"#.write(to: settings, atomically: true, encoding: .utf8)
         element("session-row-other").click()
-        homeHeader().click()
+        selectHome()
         XCTAssertTrue(element("trust-banner").waitForExistence(timeout: 10))
         element("trust-review-button").click()
         XCTAssertTrue(element("trust-changed-note").waitForExistence(timeout: 5))

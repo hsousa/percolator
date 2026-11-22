@@ -15,7 +15,7 @@ final class SettingsWindowUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         // A frame AppKit saved earlier (the 900x492 the scene used to pin) must not be restored.
         launchApp(extraArguments: ["-NSWindow Frame com_apple_SwiftUI_Settings_window", "62 124 900 492 0 0 1024 768 "])
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
 
         // Control: the same corner drag on the (resizable) main window, proving the gesture resizes a window.
         let main = app.windows.element(boundBy: 0)

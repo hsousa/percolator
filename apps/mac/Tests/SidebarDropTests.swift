@@ -536,3 +536,34 @@ import Testing
         #expect(RenameProjectSheet.canSave("Demo App", current: "demo"))
     }
 }
+
+/// #892: the pinned home row is no drop slot, but the feedback draws around it.
+@Suite(.timeLimit(.minutes(1))) struct SidebarDropPinnedTests {
+    static let host = HostID(rawValue: "h")
+    static let p = ProjectID(host: host, local: "p")
+    static let q = ProjectID(host: host, local: "q")
+    static let home = SessionID(host: host, local: "home")
+    static let s1 = SessionID(host: host, local: "s1")
+    static let rows: [SidebarDrop.Slot] = [
+        .init(id: .project(p), project: p, group: nil), .init(id: .session(home), project: p, group: nil),
+        .init(id: .project(q), project: q, group: nil), .init(id: .session(s1), project: q, group: nil),
+    ]
+
+    @Test func aLineUnderAHeaderMovesBelowItsPinnedHome() {
+        let header = SidebarDrop.Indicator(row: .project(Self.p), edge: .bottom, fullWidth: true)
+        let shown = SidebarDrop.shown(header, rows: Self.rows, pinned: [.session(Self.home)])
+        #expect(shown == SidebarDrop.Indicator(row: .session(Self.home), edge: .bottom, fullWidth: true))
+    }
+
+    @Test func otherLinesStayWhereTheyAre() {
+        let pinned: Set<SidebarRowID> = [.session(Self.home)]
+        let top = SidebarDrop.Indicator(row: .project(Self.q), edge: .top, fullWidth: true)
+        #expect(SidebarDrop.shown(top, rows: Self.rows, pinned: pinned) == top)
+        // A header with no pinned row under it.
+        let plain = SidebarDrop.Indicator(row: .project(Self.q), edge: .bottom, fullWidth: true)
+        #expect(SidebarDrop.shown(plain, rows: Self.rows, pinned: pinned) == plain)
+        // Nothing pinned: unchanged.
+        let header = SidebarDrop.Indicator(row: .project(Self.p), edge: .bottom, fullWidth: true)
+        #expect(SidebarDrop.shown(header, rows: Self.rows, pinned: []) == header)
+    }
+}

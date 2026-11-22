@@ -237,7 +237,7 @@ final class TabMoveUITests: PercolatorUITestCase {
     func testADropOutsideTheWorkspaceMovesNothing() async throws {
         let home = try await launchWithDiff()
         let before = try await layout(of: home)
-        drag(tabTitle("diff"), to: center(homeHeader()))
+        drag(tabTitle("diff"), to: center(projectHeader()))
         assertNoOverlay("after a drag ended outside")
         try await Task.sleep(for: .seconds(1))
         let after = try await layout(of: home)

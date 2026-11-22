@@ -78,10 +78,10 @@ import SwiftUI
         Task { await actions.openHome(in: home) }
     }
 
+    /// The project page's Settings (#892).
     func openProjectSettings(of project: ProjectID, on host: HostRef) {
-        guard let (scene, actions) = workspace(on: host), let home = homeSession(of: project, on: host) else { return }
-        scene.selectedSessionID = home.id
-        Task { await actions.openSettings(in: home) }
+        guard let (scene, _) = workspace(on: host) else { return }
+        scene.showProjectPage(project, tab: .settings)
     }
 
     private func homeSession(of project: ProjectID, on host: HostRef) -> Session? {

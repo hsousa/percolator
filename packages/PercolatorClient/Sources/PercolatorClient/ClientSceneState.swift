@@ -95,7 +95,13 @@ private struct TolerantComposerAttachments: Decodable {
     init(from decoder: any Decoder) { value = try? ComposerAttachments(from: decoder) }
 }
 
-/// What one window restores on relaunch: selected host and session, per-session tab selection, composer drafts and
+/// What a window selects (#892, ADR 0020): a session, or a project (its page). Client-only.
+public enum SceneSelection: Hashable, Sendable {
+    case session(SessionID)
+    case project(ProjectID)
+}
+
+/// What one window restores on relaunch: selected host and session or project (#892), per-session tab selection, composer drafts and
 /// collapsed sidebar groups. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
 public struct ClientSceneState: Codable, Equatable, Sendable {
     /// The host the sidebar shows; nil is This Mac (`.local` is stored as nil, so This Mac has one form). A session's
@@ -103,7 +109,32 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public var selectedHost: HostRef? {
         didSet { if selectedHost == .local { selectedHost = nil } }
     }
-    public var selectedSession: SessionID?
+    /// The selected session; setting one clears `selectedProject` (a window selects one or the other, #892).
+    public var selectedSession: SessionID? {
+        didSet { if selectedSession != nil { selectedProject = nil } }
+    }
+    /// The project whose page the window shows (#892, ADR 0020); setting one clears `selectedSession`. Client-only.
+    public var selectedProject: ProjectID? {
+        didSet { if selectedProject != nil { selectedSession = nil } }
+    }
+
+    /// `selectedSession` or `selectedProject`, whichever is set (never both).
+    public var selection: SceneSelection? {
+        get {
+            if let selectedSession { return .session(selectedSession) }
+            return selectedProject.map(SceneSelection.project)
+        }
+        set {
+            switch newValue {
+            case .session(let id)?: selectedSession = id
+            case .project(let id)?: selectedProject = id
+            case nil:
+                selectedSession = nil
+                selectedProject = nil
+            }
+        }
+    }
+
     /// Keyed by `SessionID.description` (JSON object keys must be strings).
     public var selections: [String: SurfaceSelection]
     /// The focused surface per session, keyed like `selections`.
@@ -122,13 +153,14 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public var simulatorShowsFrame: Bool
 
     public init(
-        selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:],
+        selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selectedProject: ProjectID? = nil, selections: [String: SurfaceSelection] = [:],
         focus: [String: Surface] = [:], drafts: [String: String] = [:],
         draftAttachments: [String: ComposerAttachments] = [:], collapsedGroups: Set<String> = [],
         files: [String: FilesViewState] = [:], simulatorShowsFrame: Bool = true
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
+        self.selectedProject = selectedSession == nil ? selectedProject : nil
         self.selections = selections
         self.focus = focus
         self.drafts = drafts
@@ -139,7 +171,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case selectedHost, selectedSession, selections, focus, drafts, draftAttachments, collapsedGroups, files, simulatorShowsFrame
+        case selectedHost, selectedSession, selectedProject, selections, focus, drafts, draftAttachments, collapsedGroups, files, simulatorShowsFrame
     }
 
     /// Tolerant: any field may be missing (an older app version wrote the string); unknown keys (an older version's
@@ -150,6 +182,9 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         let host = (try? container.decodeIfPresent(HostRef.self, forKey: .selectedHost)) ?? nil
         selectedHost = host == .local ? nil : host
         selectedSession = try container.decodeIfPresent(SessionID.self, forKey: .selectedSession)
+        // Never both: a session stored with a project (hand-edited, a newer app's) keeps the session.
+        let project = (try? container.decodeIfPresent(ProjectID.self, forKey: .selectedProject)) ?? nil
+        selectedProject = selectedSession == nil ? project : nil
         selections = try container.decodeIfPresent([String: SurfaceSelection].self, forKey: .selections) ?? [:]
         focus = try container.decodeIfPresent([String: Surface].self, forKey: .focus) ?? [:]
         drafts = try container.decodeIfPresent([String: String].self, forKey: .drafts) ?? [:]
@@ -250,6 +285,13 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         return result
     }
 
+    /// Drops a selected project that is no longer in `projects` (removed): nothing is selected, as for a gone session.
+    public func reconciled(withProjects projects: [Project]) -> ClientSceneState {
+        var result = self
+        if let selected = result.selectedProject, !projects.contains(where: { $0.id == selected }) { result.selectedProject = nil }
+        return result
+    }
+
     // MARK: Collapsed groups (#304)
 
     private var groupKeyPrefix: String { "\((selectedHost ?? .local).rawValue)\n" }
@@ -282,9 +324,14 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     /// Expands the group `session`'s project is in (per `layout`), so a session being shown is never hidden inside a
     /// collapsed group. A project that is top-level or unknown changes nothing.
     public mutating func expandGroup(containing session: Session, in layout: SidebarLayout, projects: [Project]) {
+        expandGroup(containing: session.projectID, in: layout, projects: projects)
+    }
+
+    /// Expands the group `project` is in (a project page being shown, #892); top-level or unknown changes nothing.
+    public mutating func expandGroup(containing project: ProjectID, in layout: SidebarLayout, projects: [Project]) {
         let effective = layout.effective(projects: projects, sessions: [])
         for entry in effective.entries {
-            if case .group(let group) = entry, group.projectIDs.contains(session.projectID) {
+            if case .group(let group) = entry, group.projectIDs.contains(project) {
                 setGroup(group.id, collapsed: false)
                 return
             }
@@ -307,7 +354,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         var result = self
         if let selected = result.selectedHost, !hosts.contains(selected) {
             result.selectedHost = nil
-            result.selectedSession = nil
+            result.selection = nil
         }
         // A removed host's groups go with it.
         let known = Set(hosts.map { "\($0.rawValue)\n" } + ["local\n"])
@@ -321,7 +368,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         let target: HostRef? = ref == .local ? nil : ref
         guard target != selectedHost else { return }
         selectedHost = target
-        selectedSession = nil
+        selection = nil
     }
 
     /// A client without This Mac (iOS): keeps a selected host that is in `hosts`, else shows the first one (clearing the
@@ -331,7 +378,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         guard let first = hosts.first else { return }
         if let selectedHost, hosts.contains(selectedHost) { return }
         selectedHost = first
-        selectedSession = nil
+        selection = nil
     }
 
     public func encoded() -> String {

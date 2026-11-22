@@ -68,21 +68,18 @@ public struct SidebarModel: Equatable, Sendable {
         public let name: String
         /// The project's home session (`Project.homeSessionID`) when it names a live session of the project; it is not in `rows`.
         public let home: Row?
-        /// The project's live sessions; archived ones are listed only by the project's Home tab (`HomeModel`).
+        /// The project's live sessions but the home; archived ones are listed by the project page (`ProjectPageModel`).
         public let rows: [Row]
         /// The section's group, nil for a top-level project.
         public let group: GroupRef?
 
-        /// The header row's selection tag: the home's id, else an id no session has (its local part is not a UUID), so
-        /// the header always carries a plain `SessionID` tag. A `List(selection: Binding<SessionID?>)` matches only
-        /// `SessionID` tags; an `Optional` one (`home?.id`) never selects. Without a home the row is selection-disabled.
-        public var headerTag: SessionID {
-            home?.id ?? SessionID(host: id.host, local: "project-header/\(id.local)")
-        }
+        /// The session rows the apps list under the header (#892): the live home first, then `rows`. The home is no
+        /// drag source or drop slot (the daemon keeps it out of the session order until #893).
+        public var sessionRows: [Row] { [home].compactMap(\.self) + rows }
 
         /// The home (first) and the rows whose badge is `badge`: what an attention list (the menu bar) shows.
         public func rows(with badge: Badge) -> [Row] {
-            ([home].compactMap { $0 } + rows).filter { $0.badge == badge }
+            sessionRows.filter { $0.badge == badge }
         }
 
         /// "<project> · <session>" for an attention list; the home (named after the project) reads "<project> · Home".
@@ -186,7 +183,7 @@ public struct SidebarModel: Equatable, Sendable {
                     ))
                 }
                 let attention = members.reduce(0) { total, section in
-                    total + ([section.home].compactMap { $0 } + section.rows).count { $0.pending != nil }
+                    total + section.sessionRows.count { $0.pending != nil }
                 }
                 items.append(.group(GroupHeader(
                     id: group.id, name: group.name, projectCount: members.count, isCollapsed: collapsed, attentionCount: attention
@@ -200,7 +197,7 @@ public struct SidebarModel: Equatable, Sendable {
         runningCount = counts.running
         waitingCount = counts.waiting
         quickSwitch = sections
-            .flatMap { [$0.home].compactMap { $0 } + $0.rows }
+            .flatMap(\.sessionRows)
             .prefix(9)
             .map { QuickSwitchItem(id: $0.id, name: $0.name) }
     }

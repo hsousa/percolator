@@ -40,6 +40,20 @@ import Testing
         #expect(await fleet.stop(info.id))
     }
 
+    /// `archived` (#892): those sessions are made, then archived; the fixture still lists them (their ids name them).
+    @Test func archivedSessionsAreArchivedInTheDaemon() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", sessions: ["main", "feature", "fix"], archived: ["fix"]))
+        #expect(info.sessions.map(\.name) == ["app", "feature", "fix"])
+        let link = try PairingLink.parse(info.link)
+        let paired = try await Self.pairAsTheApp(link: link, in: temp.url)
+        // The archived one is not live: two sessions listed.
+        #expect(paired == .connected(sessions: 2))
+        #expect(await fleet.stop(info.id))
+    }
+
     /// A spec's group (#621): its projects (homes only) added and grouped first, the spec's project left top-level after it.
     @Test @MainActor func aGroupSpecAddsItsProjectsInOneGroupBeforeTheProject() async throws {
         let temp = try TempDir()

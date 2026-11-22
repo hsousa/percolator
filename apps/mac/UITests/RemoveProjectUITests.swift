@@ -10,7 +10,7 @@ final class RemoveProjectUITests: PercolatorUITestCase {
     }
 
     private func openRemoveFromHeaderMenu(_ project: String = "demo") {
-        let header = homeHeader(project)
+        let header = projectHeader(project)
         XCTAssertTrue(header.waitForExistence(timeout: 20), "no header for \(project)")
         header.rightClick()
         let item = element("project-remove-\(project)")
@@ -73,7 +73,7 @@ final class RemoveProjectUITests: PercolatorUITestCase {
         XCTAssertTrue(named.waitForExistence(timeout: 5), "the dialog doesn't name the working agent")
         element("remove-project-cancel").click()
         waitUntilGone("remove-project-confirm")
-        XCTAssertTrue(homeHeader().exists, "cancel removed the project")
+        XCTAssertTrue(projectHeader().exists, "cancel removed the project")
         let projects = try await daemonProjects()
         XCTAssertTrue(projects.contains { $0.id == seed.project.id }, "cancel removed the project in the daemon")
     }

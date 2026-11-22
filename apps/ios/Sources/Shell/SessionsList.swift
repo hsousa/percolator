@@ -40,7 +40,7 @@ struct SessionsList: View {
             row.git?.branch ?? store.session(row.id).flatMap(SidebarRowInputs.fallbackBranch(of:))
         }
         // One card per group (its members together under its header) or per top-level project (#621).
-        return List(selection: $scene.selectedSession) {
+        return List(selection: $scene.selection) {
             ForEach(SidebarModel.cards(items)) { card in
                 switch card {
                 case .group(let group, let members):
@@ -153,11 +153,13 @@ private struct ProjectRows: View {
     let endsBeforeAnotherProject: Bool
 
     var body: some View {
+        // The live home is the first session row (#892); the header opens the project page.
+        let rows = section.sessionRows
         ProjectHeaderRow(section: section, store: store)
-            .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && section.rows.isEmpty))
-        ForEach(section.rows) { row in
-            SessionRow(row: row, store: store).tag(row.id)
-                .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && row.id == section.rows.last?.id))
+            .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && rows.isEmpty))
+        ForEach(rows) { row in
+            SessionRow(row: row, store: store).tag(SceneSelection.session(row.id))
+                .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && row.id == rows.last?.id))
         }
     }
 }
@@ -177,25 +179,18 @@ private struct ProjectEndSeparator: ViewModifier {
     }
 }
 
-/// A project's header row, tagged with its home (selectable only when it has one).
+/// A project's header row: selecting it shows the project page (#892).
 private struct ProjectHeaderRow: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
 
     var body: some View {
-        let homeSession = section.home.flatMap { store.session($0.id) }
         let project = store.projects.first { $0.id == section.id }
         SidebarProjectHeaderView(
             projectName: section.name, icon: ProjectIcon(resolved: project?.settings?.effectiveIcon),
-            tint: ProjectTint.shown(project?.settings),
-            home: section.home.map {
-                SidebarRowInputs.content(for: $0, session: homeSession, account: homeSession.flatMap { rowAccount($0, store: store) })
-            },
-            providerBadge: rowProviderBadge(homeSession, store: store),
-            selected: false, hovering: false, onNewSession: nil
+            tint: ProjectTint.shown(project?.settings), home: nil, selected: false, hovering: false, onNewSession: nil
         )
-        .tag(section.headerTag)
-        .selectionDisabled(section.home == nil)
+        .tag(SceneSelection.project(section.id))
     }
 }
 

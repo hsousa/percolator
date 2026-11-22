@@ -38,7 +38,7 @@ private struct SidebarSessionRow: View {
     }
 }
 
-/// The account `session` names in its row or (for a home) its project header: nil when it is the effective default.
+/// The account `session` names in its row: nil when it is the effective default.
 @MainActor
 private func sidebarAccount(for session: Session, store: DaemonStore) -> SidebarAccountBadge? {
     SidebarRowInputs.account(
@@ -48,43 +48,32 @@ private func sidebarAccount(for session: Session, store: DaemonStore) -> Sidebar
 }
 
 /// A project header in its own view: it owns the hover state (so a pointer entering or leaving re-runs only this view,
-/// not the List body) and reads the home session, its account and provider badge itself. The menu, popover and
-/// responder are the sidebar's. The home's queue chip reads the host's `SlotQueue` here (#192).
+/// not the List body). Selecting it shows the project page (#892). The menu and popover are the sidebar's.
 private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
-    let slots: SlotQueue
     let icons: ProjectIconCache
     /// Read here (`isSelected`), never by the List body: a selection change re-runs only the two headers it touches.
     let scene: SceneModel
     let onNewSession: () -> Void
-    let respond: (SidebarModel.Row) -> ((PermissionDecision) -> Void)?
     let showsPopover: Binding<Bool>
     @ViewBuilder let menu: () -> Menu
     @ViewBuilder let popover: () -> PopoverContent
     @State private var hover = SidebarHover()
-    @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
 
     var body: some View {
-        let homeSession = section.home.flatMap { store.session($0.id) }
         let project = store.projects.first { $0.id == section.id }
         let icon = ProjectIcon(resolved: project?.settings?.effectiveIcon)
         let iconData: Data? = if case .image(let token) = icon { icons.image(for: section.id, token: token) } else { nil }
         SidebarProjectHeaderView(
             projectName: section.name, icon: icon, iconImage: iconData.map { ProjectTileImage(project: section.id, data: $0) },
             tint: ProjectTint.shown(project?.settings),
-            home: section.home.map {
-                SidebarRowInputs.content(
-                    for: $0, session: homeSession, account: homeSession.flatMap { sidebarAccount(for: $0, store: store) },
-                    slot: slots.status(for: $0.id)
-                )
-            },
-            providerBadge: providerBadge(for: homeSession, store: store, modeRaw: providerBadgeMode),
-            selected: section.home.map { scene.isSelected($0.id) } ?? false,
+            // The home is its own row (#892): the header is always the minimal one.
+            home: nil,
+            selected: scene.isSelected(project: section.id),
             hovering: hover.isHovering(section.id),
             leadingPadding: SidebarView.projectLeading(grouped: section.group != nil),
-            onNewSession: onNewSession,
-            respond: section.home.flatMap(respond)
+            onNewSession: onNewSession
         )
         .onHover { hovering in hover.set(section.id, hovering: hovering) }
         .contextMenu { menu() }
@@ -115,9 +104,13 @@ private struct SidebarDragSource: ViewModifier {
     /// Why this row can't be dragged now; nil = draggable.
     let disabledHelp: String?
     let tracking: SidebarDragTracking
+    /// False: never a drag source (the pinned home row, #892), with no help either.
+    var enabled = true
 
     func body(content: Content) -> some View {
-        if let disabledHelp {
+        if !enabled {
+            content
+        } else if let disabledHelp {
             content.help(disabledHelp)
         } else {
             content.draggable(payload())
@@ -149,14 +142,18 @@ private struct SidebarRowFrameReader: View {
 }
 
 /// A row's selection fill as its own view: it reads the row's selection flag (`SceneModel.isSelected`), so a selection
-/// change re-runs only the fills of the rows it touches and no row or List body (#633). Nil session: never selected.
+/// change re-runs only the fills of the rows it touches and no row or List body (#633).
 private struct SidebarSelectionFill: View {
     let scene: SceneModel
-    let session: SessionID?
+    let selection: SceneSelection
     var needsAttention = false
 
     var body: some View {
-        SidebarSelectionBackground(selected: session.map(scene.isSelected) ?? false, needsAttention: needsAttention)
+        let selected = switch selection {
+        case .session(let id): scene.isSelected(id)
+        case .project(let id): scene.isSelected(project: id)
+        }
+        SidebarSelectionBackground(selected: selected, needsAttention: needsAttention)
     }
 }
 
@@ -257,9 +254,13 @@ struct SidebarView: View {
             collapsedGroups: scene.collapsedGroupIDs
         )
         let rows = SidebarRow.rows(of: model)
-        let slots = rows.map(\.slot)
+        // The home row is pinned (#892): no drag lands on it or moves it (`slots`), but the feedback draws around it
+        // (`shownSlots`).
+        let slots = rows.filter(\.isDropSlot).map(\.slot)
+        let shownSlots = rows.map(\.slot)
+        let pinned = Set(rows.filter { !$0.isDropSlot }.map(\.id))
         return ScrollViewReader { proxy in
-        List(selection: $scene.selectedSessionID) {
+        List(selection: $scene.selection) {
             // One flat list (group headers, project headers, session rows), not nested `Section`s: a macOS sidebar List
             // puts ~16pt between sections. No `.reorderable()`/`reorderContainer`: inside `List(selection:)` it stops a
             // mouse click from selecting a row (VM-bisected, macOS 27). Rows are plain drag sources; the List is the one
@@ -314,9 +315,10 @@ struct SidebarView: View {
         // two rows, the outline around a group's extent (frames from `tracking`, read when the feedback changes).
         .overlay(alignment: .topLeading) {
             SidebarDragFeedback(
-                indicator: indicator, highlightedGroup: highlightedGroup, targetGroup: targetGroup,
+                indicator: indicator.map { SidebarDrop.shown($0, rows: shownSlots, pinned: pinned) },
+                highlightedGroup: highlightedGroup, targetGroup: targetGroup,
                 insetLeading: insetLineLeading(rows: slots),
-                frames: tracking.frames, list: tracking.list, rows: slots
+                frames: tracking.frames, list: tracking.list, rows: shownSlots
             )
         }
         .animation(
@@ -333,9 +335,11 @@ struct SidebarView: View {
         .onChange(of: footerHeight) {
             // The List shrinks from the bottom when the footer grows: keep the selected row in view (nil anchor =
             // minimal scroll, nothing when it is already visible).
-            guard let selected = scene.selectedSessionID else { return }
-            let target: SidebarRowID = model.sections.first { $0.home?.id == selected }.map { .project($0.id) } ?? .session(selected)
-            proxy.scrollTo(target)
+            switch scene.selection {
+            case .session(let id)?: proxy.scrollTo(SidebarRowID.session(id))
+            case .project(let id)?: proxy.scrollTo(SidebarRowID.project(id))
+            case nil: break
+            }
         }
         .toolbar {
             ToolbarItem {
@@ -360,7 +364,7 @@ struct SidebarView: View {
         .sheet(isPresented: $showsAddProject) {
             AddProjectSheet(host: host) { project in
                 if let group = addProjectGroup { moveAdded(project.id, into: group) }
-                scene.show(project: project, sessions: host.store.sessions, layout: host.store.sidebar, projects: host.store.projects)
+                scene.show(project: project, layout: host.store.sidebar, projects: host.store.projects)
             }
         }
         .sheet(item: newSessionProjectBinding(in: store)) { project in
@@ -408,7 +412,7 @@ struct SidebarView: View {
     /// A row as the List (or a stacked-header run) shows it: a plain drag source with its frame reader.
     private func placed(_ row: SidebarRow, store: DaemonStore, layout: SidebarLayout) -> some View {
         rowView(row, store: store, layout: layout)
-            .modifier(dragSource(row, layout: layout))
+            .modifier(dragSource(row, layout: layout, enabled: row.isDropSlot))
             .background { SidebarRowFrameReader(id: row.id, tracking: tracking) }
             // Its own accessibility container inside the drag source (#174): without it a drag row's frame can
             // swallow the rows after it for XCUITest and pointer-driven assistive tools.
@@ -426,7 +430,7 @@ struct SidebarView: View {
         case .project(let section):
             headerRow(section)
                 .opacity(dims(row.slot) ? 0.45 : 1)
-        case .session(let sessionRow, _, let group):
+        case .session(let sessionRow, _, let group), .home(let sessionRow, _, let group):
             SidebarSessionRow(
                 row: sessionRow, store: store, slots: host.slots, titles: host.titleReveals,
                 respond: respond(to: sessionRow, store: store),
@@ -435,9 +439,9 @@ struct SidebarView: View {
                 .listRowInsets(Self.rowInsets)
                 .background(NativeSelectionSuppressor().accessibilityHidden(true))
                 .listRowBackground(SidebarSelectionFill(
-                    scene: scene, session: sessionRow.id, needsAttention: SidebarRowStyle.needsAttention(sessionRow.glyph)
+                    scene: scene, selection: .session(sessionRow.id), needsAttention: SidebarRowStyle.needsAttention(sessionRow.glyph)
                 ))
-                .tag(sessionRow.id)
+                .tag(SceneSelection.session(sessionRow.id))
                 .contextMenu { rowMenu(sessionRow, store: store) }
                 .opacity(dims(row.slot) ? 0.45 : 1)
         }
@@ -454,8 +458,11 @@ struct SidebarView: View {
         }
     }
 
-    private func dragSource(_ row: SidebarRow, layout: SidebarLayout) -> SidebarDragSource {
-        SidebarDragSource(id: row.id, disabledHelp: SidebarDrop.disabledHelp(SidebarDragPayload(id: row.id).kind, in: layout), tracking: tracking)
+    private func dragSource(_ row: SidebarRow, layout: SidebarLayout, enabled: Bool = true) -> SidebarDragSource {
+        SidebarDragSource(
+            id: row.id, disabledHelp: SidebarDrop.disabledHelp(SidebarDragPayload(id: row.id).kind, in: layout), tracking: tracking,
+            enabled: enabled
+        )
     }
 
     private func groupHeader(_ header: SidebarModel.GroupHeader, layout: SidebarLayout, dragSource: SidebarDragSource) -> some View {
@@ -542,15 +549,11 @@ struct SidebarView: View {
         apply(SidebarDrop.ops(dragging: item.id, at: hover, rows: rows, layout: layout))
     }
 
-    /// Selects what a click on `row` would: a session, or a project header's home (none: nothing).
+    /// Selects what a click on `row` would: a session, or a project header's page (#892).
     private func select(_ row: SidebarRowID) {
         switch row {
         case .session(let id): scene.selectedSessionID = id
-        case .project(let id):
-            if let home = host.store.projects.first(where: { $0.id == id })?.homeSessionID,
-               host.store.session(home) != nil {
-                scene.selectedSessionID = home
-            }
+        case .project(let id): scene.selectedProjectID = id
         case .group: break
         }
     }
@@ -581,25 +584,21 @@ struct SidebarView: View {
 
     // MARK: Pieces
 
-    /// The project header: the project's home (selectable, tagged with its session id) when it has one, else a plain
-    /// header. One view chain either way, so its identity (popover, animations) survives a home appearing. The tag must be
-    /// a plain `SessionID` (`headerTag`): the List ignores an `Optional<SessionID>` tag, so the home would never select.
+    /// The project header: selecting it shows the project's page (#892). The tag is a plain `SceneSelection` (the List
+    /// ignores an `Optional` one).
     private func headerRow(_ section: SidebarModel.ProjectSection) -> some View {
         header(section)
             .listRowInsets(Self.headerInsets)
             .background(NativeSelectionSuppressor().accessibilityHidden(true))
-            .listRowBackground(SidebarSelectionFill(scene: scene, session: section.home?.id))
-            .tag(section.headerTag)
-            .selectionDisabled(section.home == nil)
+            .listRowBackground(SidebarSelectionFill(scene: scene, selection: .project(section.id)))
+            .tag(SceneSelection.project(section.id))
     }
 
-    /// Full (the home has been used) or minimal (tile and name) by the home's `isAlive`; it sets
-    /// `project-header-<name>` and `new-session-<name>` itself.
+    /// Tile and name (the home is its own row, #892); it sets `project-header-<name>` and `new-session-<name>` itself.
     private func header(_ section: SidebarModel.ProjectSection) -> some View {
         SidebarProjectHeader(
-            section: section, store: host.store, slots: host.slots, icons: host.projectIcons, scene: scene,
+            section: section, store: host.store, icons: host.projectIcons, scene: scene,
             onNewSession: { scene.newSessionProject = section.id },
-            respond: { respond(to: $0, store: host.store) },
             showsPopover: tintBinding(section.id),
             menu: { headerMenu(section) },
             popover: { headerPopover(section) }
@@ -643,14 +642,8 @@ struct SidebarView: View {
         }
         Divider()
         moveToGroupMenu(section.id, layout: store.sidebar)
-        if let home = section.home, let session = store.session(home.id) {
-            Button("Project Settings…") { openSettings(of: session, store: store) }
-                .accessibilityIdentifier("project-settings-\(section.name)")
-            // The home's own account (it isn't a row, so its row menu's Account isn't offered).
-            if offersAccountMenu(for: session, store: store) {
-                SessionAccountMenu(session: session, scene: scene, host: host)
-            }
-        }
+        Button("Project Settings…") { scene.showProjectPage(section.id, tab: .settings) }
+            .accessibilityIdentifier("project-settings-\(section.name)")
         Button("Tint…") { scene.tintProject = section.id }
         if let project, AccountPickerModel.offersChoice(
             accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: project), in: store.accounts),
@@ -718,9 +711,17 @@ struct SidebarView: View {
     @ViewBuilder
     private func rowMenu(_ row: SidebarModel.Row, store: DaemonStore) -> some View {
         if let session = store.session(row.id) {
-            Button("Rename…") { renaming = session }
-                .disabled(!RenameSessionModel.canRename(session))
-                .accessibilityIdentifier("session-menu-rename")
+            let project = store.projects.first { $0.id == session.projectID }
+            // The home (pinned row, #892) is named after its project: the daemon refuses renaming it, so it renames
+            // the project, as the header's menu does.
+            if let project, project.homeSessionID == session.id {
+                Button("Rename Project…") { renamingProject = project }
+                    .accessibilityIdentifier("session-menu-rename-project")
+            } else {
+                Button("Rename…") { renaming = session }
+                    .disabled(!RenameSessionModel.canRename(session))
+                    .accessibilityIdentifier("session-menu-rename")
+            }
             Button("New Session…") { scene.newSessionProject = session.projectID }
             if let agent = session.agents.first {
                 Button("Open Agent in Terminal") {
@@ -739,8 +740,8 @@ struct SidebarView: View {
                 SessionAccountMenu(session: session, scene: scene, host: host)
             }
             Divider()
-            // The project's home is never archived from here (it isn't a row, but be defensive).
-            if store.projects.first(where: { $0.id == session.projectID })?.homeSessionID != session.id {
+            // The project's home is never archived (the daemon keeps it until #893).
+            if project?.homeSessionID != session.id {
                 // Asks only when something still runs (#836): `WorkspaceActions.requestArchive`.
                 Button("Archive", role: .destructive) {
                     let actions = WorkspaceActions(store: store, scene: scene)
@@ -779,13 +780,6 @@ struct SidebarView: View {
                 }
             }
         }
-    }
-
-    /// Selects the home and opens its (project) Settings tab.
-    private func openSettings(of session: Session, store: DaemonStore) {
-        scene.selectedSessionID = session.id
-        let actions = WorkspaceActions(store: store, scene: scene)
-        Task { await actions.openSettings(in: session) }
     }
 
     private func tintBinding(_ id: ProjectID) -> Binding<Bool> {

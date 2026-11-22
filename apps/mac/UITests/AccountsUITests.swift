@@ -207,7 +207,7 @@ final class AccountsUITests: PercolatorUITestCase {
         launchApp()
         XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
         try await addAndPairRemote(remote, name: "Studio")
-        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader("remote").waitForExistence(timeout: 20))
 
         // The window shows Studio, so Settings opens on it: its account, not This Mac's.
         openSettings(tab: "Accounts", pane: "accounts-pane")

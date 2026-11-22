@@ -1,0 +1,111 @@
+import PercolatorClient
+import PercolatorProtocol
+import PercolatorUI
+import SwiftUI
+
+/// A project's page (#892, ADR 0020): what the detail shows while the project header is selected. Overview (details,
+/// counts, defaults, New Session, archived history) or Settings, chosen in the toolbar (per window, `projectPageTabs`).
+/// Client-side: no daemon layout, fed by the project and the store's sessions.
+struct ProjectPage: View {
+    let project: Project
+    let scene: SceneModel
+    let host: HostScope
+
+    var body: some View {
+        let tab = Binding(
+            get: { scene.projectPageTabs[project.id] ?? .overview },
+            set: { scene.projectPageTabs[project.id] = $0 }
+        )
+        Group {
+            switch tab.wrappedValue {
+            case .overview: ProjectOverview(project: project, scene: scene, host: host)
+            case .settings: ProjectSettingsForm(project: project, scene: scene, host: host)
+            }
+        }
+        .id(project.id)
+        // The window reads "<project> – Project", as a session's reads "<session> – <project · branch>".
+        .navigationTitle(project.name)
+        .navigationSubtitle(Text("Project"))
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                // Segments expose no accessibility ids (macOS 27): UI tests pick them by title under `project-page-tabs`.
+                Picker("Page", selection: tab) {
+                    ForEach(ProjectPageTab.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityIdentifier("project-page-tabs")
+            }
+        }
+    }
+}
+
+/// The Overview: header (tile, name, path · branch, New Session), counts and defaults, then the archived history.
+private struct ProjectOverview: View {
+    let project: Project
+    let scene: SceneModel
+    let host: HostScope
+
+    var body: some View {
+        let store = host.store
+        let model = ProjectPageModel(
+            project: project, sessions: store.sidebarSessions.filter { $0.status != .archived } + store.archivedSessions, accounts: store.accounts, globalDefaults: store.defaultAccountIDs,
+            providerName: { ProviderDisplay.name(for: store.providerInfo(for: $0)) }
+        )
+        Form {
+            Section {
+                header(model)
+                LabeledContent("Live sessions") { value(model.liveSummary, id: "project-live") }
+                if let worktrees = model.worktrees {
+                    LabeledContent("Worktrees") { value(worktrees, id: "project-worktrees") }
+                }
+                LabeledContent("Defaults") { value(model.defaults, id: "project-defaults") }
+            }
+            ArchivedHistorySection(rows: model.history, scene: scene, host: host, idPrefix: "project", title: "Archived Sessions")
+        }
+        .formStyle(.grouped)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("project-page")
+    }
+
+    private static let tileScale: CGFloat = 1.5
+
+    private func header(_ model: ProjectPageModel) -> some View {
+        let icon = ProjectIcon(resolved: project.settings?.effectiveIcon)
+        let iconData: Data? = if case .image(let token) = icon { host.projectIcons.image(for: project.id, token: token) } else { nil }
+        return HStack(spacing: Spacing.l) {
+            // The sidebar's tile at 1.5x (its size is fixed); `frame` gives the scaled size its room.
+            ProjectTile(
+                icon: icon, tint: ProjectTint.shown(project.settings),
+                image: iconData.map { ProjectTileImage(project: project.id, data: $0) }
+            )
+            .scaleEffect(Self.tileScale)
+            .frame(width: SidebarMetrics.tile * Self.tileScale, height: SidebarMetrics.tile * Self.tileScale)
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(verbatim: model.title)
+                    .font(.title2.weight(.semibold))
+                    .accessibilityIdentifier("project-page-title")
+                    .id(model.title)
+                Text(verbatim: model.location)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .help(model.location)
+                    .accessibilityIdentifier("project-location")
+                    .id(model.location)
+            }
+            Spacer()
+            Button("New Session", systemImage: "plus") { scene.newSessionProject = project.id }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .accessibilityIdentifier("project-new-session")
+        }
+        .padding(.vertical, Spacing.s)
+    }
+
+    /// Keyed by its text: a grouped Form's accessibility copy would otherwise keep the first value.
+    private func value(_ text: String, id: String) -> some View {
+        Text(verbatim: text).accessibilityIdentifier(id).id(text)
+    }
+}

@@ -34,8 +34,9 @@ import Testing
         #expect(actions.log == ["home mac:p", "new-session mac:p local", "project-settings mac:p", "finder /Users/me/Code/app"])
     }
 
-    @Test func withoutAHomeNewSessionLeadsAndFinderStays() throws {
-        #expect(try item("Notes").actions.map(\.id) == ["new-session", "reveal"])
+    /// Project settings are on the project page (#892): a project without a home has them too.
+    @Test func withoutAHomeNewSessionLeadsThenSettingsAndFinder() throws {
+        #expect(try item("Notes").actions.map(\.id) == ["new-session", "settings", "reveal"])
         #expect(try item("Notes").subtitle == "/tmp/notes")
     }
 

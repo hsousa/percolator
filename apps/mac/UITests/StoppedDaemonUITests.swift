@@ -6,7 +6,7 @@ final class StoppedDaemonUITests: PercolatorUITestCase {
     func testAQuitDaemonOffersStartDaemonAndComesBack() async throws {
         _ = try await daemon.seed()
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
 
         try await daemon.requestShutdown(restart: false)
         XCTAssertTrue(element("connection-banner").waitForExistence(timeout: 20), "no banner after a requested quit")
@@ -21,6 +21,6 @@ final class StoppedDaemonUITests: PercolatorUITestCase {
         start.click()
         waitUntilGone("connection-banner", timeout: 30)
         XCTAssertFalse(start.exists, "the app didn't reconnect after Start Daemon")
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 10))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 10))
     }
 }

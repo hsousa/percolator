@@ -69,6 +69,7 @@ struct ShellView: View {
         }
         .onChange(of: liveSessionIDs, initial: true) { reconcileLive() }
         .onChange(of: liveGroupIDs, initial: true) { reconcileLive() }
+        .onChange(of: liveProjectIDs, initial: true) { reconcileLive() }
         .onChange(of: scene) { _, state in
             guard restored else { return }
             storedScene = state.encoded()
@@ -104,7 +105,16 @@ struct ShellView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if let host = shown, let id = scene.selectedSession, let session = host.store.session(id) {
+        if let host = shown, let id = scene.selectedProject, let project = host.store.projects.first(where: { $0.id == id }) {
+            let state = HostStateModel(host)
+            if state.replacesContent {
+                ContentUnavailableView(state.title, systemImage: "bolt.horizontal.circle", description: Text(project.name))
+                    .accessibilityIdentifier("session.unavailable")
+            } else {
+                ProjectPageView(project: project, host: host, scene: $scene)
+                    .id(project.id)
+            }
+        } else if let host = shown, let id = scene.selectedSession, let session = host.store.session(id) {
             let state = HostStateModel(host)
             if state.replacesContent {
                 // Its host isn't connected: never the last-known session (the list shows the host's state).
@@ -126,6 +136,12 @@ struct ShellView: View {
         return Set(store.sidebarSessions.filter { $0.status != .archived }.map(\.id))
     }
 
+    /// The shown host's projects while it is connected (a removed project's page drops, #892).
+    private var liveProjectIDs: Set<ProjectID>? {
+        guard let store = shown?.store, case .connected = store.connection else { return nil }
+        return Set(store.projects.map(\.id))
+    }
+
     /// The shown host's groups while it is connected (collapse keys of deleted groups drop).
     private var liveGroupIDs: [GroupID]? {
         guard let store = shown?.store, case .connected = store.connection else { return nil }
@@ -141,10 +157,11 @@ struct ShellView: View {
         reconcileLive()
     }
 
-    /// Drops a selected session or collapse keys the connected host no longer has (never while it isn't connected).
+    /// Drops a selected session or project, or collapse keys, the connected host no longer has (never while it isn't connected).
     private func reconcileLive() {
         if let ids = liveSessionIDs, let selected = scene.selectedSession, !ids.contains(selected) { scene.selectedSession = nil }
         if let groups = liveGroupIDs { scene = scene.reconciled(withGroups: groups) }
+        if let store = shown?.store, case .connected = store.connection { scene = scene.reconciled(withProjects: store.projects) }
     }
 
     /// The pairing sheet, over anything else up (Settings closes).

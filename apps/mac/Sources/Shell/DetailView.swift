@@ -8,12 +8,16 @@ struct DetailView: View {
 
     var body: some View {
         let session = scene.selectedSession(in: host.store)
+        let project = scene.selectedProjectID.flatMap { id in host.store.projects.first { $0.id == id } }
         let detail = SceneModel.detail(
             selected: scene.selectedSessionID, found: session != nil, connection: host.store.connection,
-            hostState: HostStateModel(host.connection), keepsBrowserPage: scene.holdsShownBrowserPage(in: session)
+            hostState: HostStateModel(host.connection), keepsBrowserPage: scene.holdsShownBrowserPage(in: session),
+            project: scene.selectedProjectID, projectFound: project != nil
         )
         if detail == .hostUnavailable {
             HostStateView(connection: host.connection)
+        } else if let project, detail == .project {
+            ProjectPage(project: project, scene: scene, host: host)
         } else if let session, detail == .session {
             // Follows the whole session (this body re-runs on every upsert of it); the workspace gets only what it
             // shows, so an upsert that changes none of that skips it (#634).

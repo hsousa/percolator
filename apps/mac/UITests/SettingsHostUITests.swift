@@ -30,9 +30,9 @@ final class SettingsHostUITests: PercolatorUITestCase {
     /// pane, read-only (an open sheet survives a blip); a host picked while unreachable shows its state.
     func testPickerSwitchesHostAndOfflineHostShowsState() async throws {
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         try await addAndPairRemote(remote, name: Self.hostName)
-        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader("remote").waitForExistence(timeout: 20))
 
         // The window shows Studio, so the picker starts there.
         openSettings(tab: "Accounts", pane: "accounts-pane")

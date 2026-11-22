@@ -8,7 +8,7 @@ final class SessionURLUITests: PercolatorUITestCase {
     func testASessionLinkShowsThatSessionAndAForeignOneIsIgnored() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "other"])
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
 
         // Another host's session and a malformed id: ignored. Links reach the app in order, so the next one deciding
         // the title shows these were handled without opening Add Host or another window.

@@ -354,16 +354,18 @@ extension SidebarModelTests {
         #expect(model.sections[0].rows.map(\.name) == ["other"])
     }
 
-    @Test func theHeaderTagIsTheHomeElseAnIDNoSessionHas() {
+    /// #892: the apps show a live home as the first session row under its header (the header opens the project page).
+    @Test func sessionRowsPutALiveHomeFirst() {
         let home = Fixtures.session("alpha", in: Self.alpha)
         let other = Fixtures.session("other", in: Self.alpha)
-        let homed = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [home, other])
-        #expect(homed.sections[0].headerTag == home.id)
-        let plain = SidebarModel(projects: [Self.alpha, Self.beta], sessions: [home, other])
-        let tags = plain.sections.map(\.headerTag)
-        #expect(Set(tags).count == 2)
-        #expect(!tags.contains(home.id) && !tags.contains(other.id))
-        #expect(tags[0].host == Self.alpha.id.host)
+        let homed = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [other, home])
+        #expect(homed.sections[0].sessionRows.map(\.id) == [home.id, other.id])
+        let plain = SidebarModel(projects: [Self.alpha], sessions: [home, other])
+        #expect(plain.sections[0].sessionRows.map(\.id) == plain.sections[0].rows.map(\.id))
+        var archived = home
+        archived.status = .archived
+        let gone = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [other, archived])
+        #expect(gone.sections[0].sessionRows.map(\.id) == [other.id])
     }
 
     @Test func aNilArchivedOrUnknownHomeLeavesTheRowsUnchanged() {

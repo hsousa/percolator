@@ -5,10 +5,10 @@ final class SidebarUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
 
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         XCTAssertTrue(element("session-row-feature").exists)
-        // The home is the header, not a row of its own.
-        XCTAssertFalse(element("session-row-demo").exists)
+        // The home is a row of its own under the header (#892).
+        XCTAssertTrue(homeRow().exists, "the home has no row")
 
         element("session-row-feature").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
@@ -120,22 +120,23 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertFalse(element("session-row-feature").exists)
     }
 
-    /// A home never prompted (its agent unused) has the one-line header: tile and name, no state, no subtitle, so its
-    /// label is the project's name alone. Once a prompt runs there the header is the home's full row: its label gains
-    /// the state ("Working": the fake turn never ends).
-    func testProjectHeaderIsMinimalUntilHomeIsUsed() async throws {
+    /// The header is always tile and name (#892): its label is the project's name alone. The home is its own row, which
+    /// gains the state once a prompt runs there ("Working": the fake turn never ends).
+    func testTheHeaderStaysMinimalAndTheHomeRowShowsItsState() async throws {
         try installWorkingFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
 
-        let header = homeHeader()
+        let header = projectHeader()
         XCTAssertTrue(header.waitForExistence(timeout: 20))
-        XCTAssertEqual(header.label, "demo", "a fresh home's header isn't minimal")
+        XCTAssertEqual(header.label, "demo", "the header isn't minimal")
 
         selectHomeAgent()
         sendPrompt("hello")
-        let working = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'demo, Working'"), object: header)
-        XCTAssertEqual(XCTWaiter().wait(for: [working], timeout: 20), .completed, "the used home's header is not full: \"\(header.label)\"")
+        let row = homeRow()
+        let working = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'demo, Working'"), object: row)
+        XCTAssertEqual(XCTWaiter().wait(for: [working], timeout: 20), .completed, "the home row's label is \"\(row.label)\"")
+        XCTAssertEqual(header.label, "demo", "the header took the home's state (#892: the home is its own row)")
     }
 
     /// The sidebar footer: the host row, the providers card and the build queue card (only once the daemon reports

@@ -24,7 +24,38 @@ final class SessionsListUITests: PercolatorCompanionUITestCase {
         let app = try await launchListing()
         XCTAssertTrue(element(app, "project-header-demo").exists)
         XCTAssertTrue(element(app, "session-row-fix").exists)
-        XCTAssertFalse(element(app, "session-row-demo").exists, "the home is the project's header, not a row")
+        XCTAssertTrue(element(app, "session-row-demo").exists, "the home has no row of its own (#892)")
+    }
+
+    /// Tapping a project header pushes its page (#892): its archived sessions, Restore puts one back and opens it; the
+    /// page also shows beside the list at regular width. Restore is tapped at compact width: under `debug.sizeClass`
+    /// (a forced split on an iPhone) the detail column takes no taps.
+    func testTheHeaderOpensTheProjectPageAndRestoreWorksThere() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main", "feature", "fix"], archived: ["fix"]))
+        let fix = try XCTUnwrap(fixture.sessions.first { $0.name == "fix" })
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(element(app, "session-row-feature").waitForExistence(timeout: 30))
+        XCTAssertFalse(element(app, "session-row-fix").exists, "an archived session is listed")
+
+        element(app, "project-header-demo").tap()
+        XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 10), "the header didn't open the project page")
+        XCTAssertTrue(element(app, "project-defaults").exists)
+        let restore = app.buttons["project-restore-\(fix.id)"]
+        XCTAssertTrue(restore.waitForExistence(timeout: 10), "the archived session isn't on the page")
+
+        let toggle = app.buttons["debug.sizeClass"]
+        toggle.tap()
+        XCTAssertTrue(element(app, "project-header-demo").waitForExistence(timeout: 10), "the list didn't show beside the page")
+        XCTAssertTrue(element(app, "project-page").exists, "the page left at regular width")
+        toggle.tap()
+        XCTAssertTrue(restore.waitForExistence(timeout: 10), "the page left at compact width")
+
+        restore.tap()
+        let detail = element(app, "session.detail")
+        XCTAssertTrue(detail.waitForExistence(timeout: 10), "the restored session didn't open")
+        XCTAssertTrue(detail.label.contains("fix"), detail.label)
+        toggle.tap()
+        XCTAssertTrue(element(app, "session-row-fix").waitForExistence(timeout: 10), "the restored session isn't listed")
     }
 
     /// A group's projects share one card under its header; a top-level project gets a card of its own (#621).
@@ -39,7 +70,10 @@ final class SessionsListUITests: PercolatorCompanionUITestCase {
         func cell(_ id: String) -> XCUIElement { app.cells.containing(.any, identifier: id).firstMatch }
         let alpha = cell("project-header-alpha"), beta = cell("project-header-beta"), loose = cell("project-header-loose")
         XCTAssertTrue(alpha.exists && beta.exists && loose.exists)
-        XCTAssertLessThan(abs(beta.frame.minY - alpha.frame.maxY), 1.5, "the group's projects are in separate cards")
+        // Each project lists its home under its header (#892): beta follows alpha's home row in the same card.
+        let alphaHome = cell("session-row-alpha")
+        XCTAssertTrue(alphaHome.exists, "alpha's home has no row")
+        XCTAssertLessThan(abs(beta.frame.minY - alphaHome.frame.maxY), 1.5, "the group's projects are in separate cards")
         XCTAssertGreaterThan(loose.frame.minY - beta.frame.maxY, 10, "the top-level project shares the group's card")
 
         header.tap()

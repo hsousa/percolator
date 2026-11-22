@@ -98,15 +98,21 @@ class PercolatorUITestCase: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, "window title is \"\(window.title)\", not \"\(title) – …\"")
     }
 
-    /// The project's header in the sidebar, which is also its home session's row (`project.add` makes the home).
-    func homeHeader(_ project: String = "demo") -> XCUIElement {
+    /// The project's header in the sidebar: selecting it shows the project page (#892).
+    func projectHeader(_ project: String = "demo") -> XCUIElement {
         element("project-header-\(project)")
+    }
+
+    /// The project's home session's row, pinned first under the header (#892; `project.add` makes the home, named
+    /// after the project).
+    func homeRow(_ project: String = "demo") -> XCUIElement {
+        element("session-row-\(project)")
     }
 
     /// The project header's `+` (`new-session-<project>`), which shows only while the header is hovered or selected:
     /// hovers the header first (moving the pointer onto the `+` to click it keeps the header hovered).
     func newSessionButton(_ project: String = "demo", timeout: TimeInterval = 20) -> XCUIElement {
-        let header = homeHeader(project)
+        let header = projectHeader(project)
         XCTAssertTrue(header.waitForExistence(timeout: timeout), "no header for project \(project)")
         header.hover()
         let plus = element("new-session-\(project)")
@@ -176,11 +182,21 @@ class PercolatorUITestCase: XCTestCase {
         element("composer-send").click()
     }
 
-    /// Selects the project's home session by clicking its header, once the header exists.
+    /// Selects the project's home session by clicking its row, once the row exists.
     func selectHome(_ project: String = "demo", timeout: TimeInterval = 20) {
-        let header = homeHeader(project)
+        let row = homeRow(project)
+        XCTAssertTrue(row.waitForExistence(timeout: timeout), "no home row for project \(project)")
+        row.click()
+    }
+
+    /// Selects the project's header: its page (#892), on Overview unless the window last left it on Settings.
+    func openProjectPage(_ project: String = "demo", timeout: TimeInterval = 20) {
+        let header = projectHeader(project)
         XCTAssertTrue(header.waitForExistence(timeout: timeout), "no header for project \(project)")
         header.click()
+        XCTAssertTrue(
+            element("project-page").waitForExistence(timeout: 10) || element("settings-surface").exists, "the project page didn't open"
+        )
     }
 
     /// Selects the project's home and then its agent's tab, for tests that talk to the home's agent. The home shows its
@@ -197,13 +213,18 @@ class PercolatorUITestCase: XCTestCase {
         waitUntilGone("home-surface")
     }
 
-    /// Opens the project's Settings tab the way a person does: select the home (a fresh one shows Home), Edit in Settings.
+    /// Opens the project's settings the way a person does (#892): select the project header, then Settings on its page.
+    /// The page's segments expose no ids (macOS 27): Settings is taken by title under `project-page-tabs`.
     func openProjectSettings(_ project: String = "demo", timeout: TimeInterval = 20) {
-        selectHome(project, timeout: timeout)
-        let edit = element("home-edit-settings")
-        XCTAssertTrue(edit.waitForExistence(timeout: 10), "the home shows no Edit in Settings")
-        edit.click()
-        XCTAssertTrue(element("settings-surface").waitForExistence(timeout: 10), "the Settings tab didn't open")
+        openProjectPage(project, timeout: timeout)
+        if !element("settings-surface").exists {
+            let tabs = element("project-page-tabs")
+            XCTAssertTrue(tabs.waitForExistence(timeout: 10), "the project page has no Overview / Settings switch")
+            var segment = tabs.radioButtons["Settings"]
+            if !segment.exists { segment = tabs.buttons["Settings"] }
+            segment.click()
+        }
+        XCTAssertTrue(element("settings-surface").waitForExistence(timeout: 10), "the project's settings didn't open")
     }
 
     /// Waits until the window shows the project's home: its title is "<project> – Home".

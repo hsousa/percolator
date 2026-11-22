@@ -41,3 +41,38 @@ import PercolatorProtocol
         #expect(errors[Self.b] == "y")
     }
 }
+
+/// #892: restores in flight, shared by the Mac and iOS history views.
+@Suite(.timeLimit(.minutes(1))) struct HomeRestoreProgressTests {
+    static let a = SessionID(host: HostID(rawValue: "h"), local: "a")
+    static let b = SessionID(host: HostID(rawValue: "h"), local: "b")
+
+    @Test func startTakesOnlySessionsNotAlreadyRestoring() {
+        var errors = HomeRestoreErrors()
+        #expect(errors.start([Self.a]) == [Self.a])
+        #expect(errors.isRestoring(Self.a))
+        errors.finish(Self.b, failure: "y")
+        #expect(errors.start([Self.a, Self.b]) == [Self.b])
+        #expect(errors.isRestoring(Self.b))
+        #expect(errors[Self.b] == nil)
+    }
+
+    @Test func aRestoreInFlightKeepsItsErrorUntilItEnds() {
+        var errors = HomeRestoreErrors()
+        _ = errors.start([Self.a])
+        errors.finish(Self.a, failure: "x")
+        #expect(!errors.isRestoring(Self.a))
+        #expect(errors[Self.a] == "x")
+        // Starting it again while a second start is in flight changes nothing.
+        _ = errors.start([Self.a])
+        #expect(errors.start([Self.a]).isEmpty)
+        #expect(errors.isRestoring(Self.a))
+    }
+
+    @Test func noneRestoringIsDisjoint() {
+        var errors = HomeRestoreErrors()
+        _ = errors.start([Self.a])
+        #expect(!errors.isRestoring(any: [Self.b]))
+        #expect(errors.isRestoring(any: [Self.a, Self.b]))
+    }
+}

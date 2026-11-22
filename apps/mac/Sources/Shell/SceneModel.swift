@@ -36,11 +36,15 @@ final class SceneModel {
     private(set) var collapsedGroupIDs: Set<GroupID> = []
     /// `state.selectedSession` and `.selectedHost`, kept apart like `collapsedGroupIDs` (#632).
     private var shownSession: SessionID?
+    /// `state.selectedProject` (#892), kept apart like `shownSession`.
+    private var shownProject: ProjectID?
     private var shownHost: HostRef?
     /// The simulator tabs' "Show device frame" switch (`state.simulatorShowsFrame`), kept apart (#632).
     private(set) var simulatorShowsFrame = true
     /// One observable flag per session (#633): a selection change re-runs only the deselected and selected rows.
     @ObservationIgnored private let selectedFlags = ObservedCells<SessionID, Bool>(empty: false)
+    /// The same per project header (#892).
+    @ObservationIgnored private let selectedProjectFlags = ObservedCells<ProjectID, Bool>(empty: false)
     /// `state`'s per-session and per-agent entries, one cell per key (#632): a tab choice, focus change, draft edit or
     /// Files change wakes only readers of that session or agent. Keyed like `ClientSceneState`'s dictionaries.
     @ObservationIgnored private let tabSelections = ObservedCells<String, SurfaceSelection?>(empty: nil)
@@ -60,6 +64,11 @@ final class SceneModel {
         Self.update(drafts, from: old.drafts, to: stored.drafts)
         Self.update(attachments, from: old.draftAttachments, to: stored.draftAttachments)
         Self.update(files, from: old.files, to: stored.files)
+        if shownProject != stored.selectedProject {
+            if let previous = shownProject { selectedProjectFlags.set(previous, false) }
+            shownProject = stored.selectedProject
+            if let new = stored.selectedProject { selectedProjectFlags.set(new, true) }
+        }
         guard shownSession != stored.selectedSession else { return }
         if let previous = shownSession { selectedFlags.set(previous, false) }
         shownSession = stored.selectedSession
@@ -441,6 +450,11 @@ final class SceneModel {
             || forkingSession != nil || providerLoss != nil || personApprovalID != nil || diskReclaim != nil
     }
 
+    /// Whether `project`'s page is this window's selection (#892). Reads its own flag only, as `isSelected(_:)`.
+    func isSelected(project: ProjectID) -> Bool {
+        selectedProjectFlags[project]
+    }
+
     /// Whether this window can present the pairing prompt (`showingPairing`: it has it now): it shows it already, or
     /// nothing at all is up. Something that comes up over the prompt never takes it away.
     func canPresentPairing(showingPairing: Bool) -> Bool {
@@ -458,6 +472,32 @@ final class SceneModel {
             if newValue != nil, newValue != shownSession { SessionSwitchProbe.shared.begin() }
             state.selectedSession = newValue
         }
+    }
+
+    /// The project whose page this window shows (#892); setting one clears the selected session (and back).
+    var selectedProjectID: ProjectID? {
+        get { shownProject }
+        set { state.selectedProject = newValue }
+    }
+
+    /// The sidebar List's selection: a session row or a project header (#892).
+    var selection: SceneSelection? {
+        // `shownSession`/`shownProject` mirror `state` (#632), so this reads what `state.selection` would.
+        get { shownSession.map(SceneSelection.session) ?? shownProject.map(SceneSelection.project) }
+        set {
+            // Every switch to another session is timed (#626), as `selectedSessionID` does.
+            if case .session(let id)? = newValue, id != shownSession { SessionSwitchProbe.shared.begin() }
+            state.selection = newValue
+        }
+    }
+
+    /// The Overview / Settings choice of each project page in this window (#892); not restored (a page opens on Overview).
+    var projectPageTabs: [ProjectID: ProjectPageTab] = [:]
+
+    /// Shows `project`'s page on `tab` (Project Settings… opens it on Settings).
+    func showProjectPage(_ project: ProjectID, tab: ProjectPageTab = .overview) {
+        projectPageTabs[project] = tab
+        selectedProjectID = project
     }
 
     /// The sessions ⌘1–9 reach, in the order the sidebar shows them (collapsed groups' projects left out). Kept here, set only
@@ -496,6 +536,7 @@ final class SceneModel {
     /// kept-worktrees alert): never leave it up over another host.
     private func clearHostState() {
         tasksModels.removeAll()
+        projectPageTabs.removeAll()
         composerDrafts.removeAll()
         surfaceStates.removeAll()
         pendingStored.removeAll()
@@ -528,16 +569,12 @@ final class SceneModel {
         selectedSessionID = target.session
     }
 
-    /// Shows a project Add Project added or pointed at: its home selected. A known home's collapsed group expands here
-    /// (the home may be selected already, so the selection's side effect, `RootView`'s `selectionAnchor`, may not run);
-    /// a home whose session event hasn't arrived yet expands through that side effect when it resolves. `sessions`,
-    /// `layout` and `projects` are the shown host's.
-    func show(project: Project, sessions: [Session], layout: SidebarLayout, projects: [Project]) {
-        guard let homeID = project.homeSessionID else { return }
-        selectedSessionID = homeID
-        if let home = sessions.first(where: { $0.id == homeID }) {
-            expandGroup(containing: home, in: layout, projects: projects)
-        }
+    /// Shows a project Add Project added or pointed at: its page (#892), its collapsed group expanded. `layout` and
+    /// `projects` are the shown host's; a project not grouped yet (its move lands later) expands through `RootView`'s
+    /// project anchor when it is.
+    func show(project: Project, layout: SidebarLayout, projects: [Project]) {
+        selectedProjectID = project.id
+        expandGroup(containing: project.id, in: layout, projects: projects)
     }
 
     /// What a window reports to `AppModel.setViewing`: the shown host's selected session while the window is active,
@@ -559,6 +596,11 @@ final class SceneModel {
     func expandGroup(containing session: Session, in layout: SidebarLayout, projects: [Project]) {
         // The sidebar animates the change (`SidebarAnimationKey`).
         state.expandGroup(containing: session, in: layout, projects: projects)
+    }
+
+    /// Expands the sidebar group of `project` when it is collapsed (a project page shown, #892).
+    func expandGroup(containing project: ProjectID, in layout: SidebarLayout, projects: [Project]) {
+        state.expandGroup(containing: project, in: layout, projects: projects)
     }
 
     /// Drops the shown host's collapse keys of groups no longer in `groups` (the shown host's layout, while connected).
@@ -645,6 +687,8 @@ final class SceneModel {
 
     enum Detail: Equatable {
         case session, none, notFound, connecting
+        /// A selected project's page (#892).
+        case project
         /// The selected remote host isn't connected: `HostStateView` instead of any session.
         case hostUnavailable
     }
@@ -655,14 +699,27 @@ final class SceneModel {
     /// while one of its browser pages is on screen (`keepsBrowserPage`, `holdsShownBrowserPage`): the page shows the reconnecting state itself.
     static func detail(
         selected: SessionID?, found: Bool, connection: DaemonStore.Connection, hostState: HostStateModel = .none,
-        keepsBrowserPage: Bool = false
+        keepsBrowserPage: Bool = false, project: ProjectID? = nil, projectFound: Bool = false
     ) -> Detail {
         if hostState.isReconnecting, keepsBrowserPage, found, selected != nil { return .session }
         if hostState.replacesContent { return .hostUnavailable }
+        // A project page needs the project listed; a gone one is dropped by `reconcile(withProjects:)` once connected.
+        if project != nil {
+            if projectFound { return .project }
+            if case .connected = connection { return .none }
+            return .connecting
+        }
         guard selected != nil else { return .none }
         if found { return .session }
         if case .connected = connection { return .notFound }
         return .connecting
+    }
+
+    /// A selected project that is gone (removed) leaves nothing selected (#892).
+    func reconcile(withProjects projects: [Project]) {
+        state = state.reconciled(withProjects: projects)
+        let ids = Set(projects.map(\.id))
+        projectPageTabs = projectPageTabs.filter { ids.contains($0.key) }
     }
 
     func reconcile(with sessions: [Session]) {
@@ -707,6 +764,7 @@ final class SceneModel {
         pendingStored = pendingStored.filter { agentIDs.contains($0.key) }
         let terminalIDs = Set(sessions.flatMap(\.terminals).map(\.id))
         dismissedRestoreNotices = dismissedRestoreNotices.filter { terminalIDs.contains($0.key) }
+        reconcile(withProjects: projects)
         reconcile(with: sessions)
     }
 

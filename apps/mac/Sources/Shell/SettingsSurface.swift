@@ -3,35 +3,44 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The Settings tab: the project's settings, on the project's home only (opened from Home's Edit in Settings). Another
-/// session's Settings tab (stored before Settings became project-only) shows an empty state instead. Every change goes
-/// to the daemon and shows when its event or answer comes back; a refusal shows in the window's alert.
+/// A stored Settings tab (#892): project settings moved to the project page, so it points there.
 struct SettingsSurface: View {
     let session: Session
+    let scene: SceneModel
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Settings Moved", systemImage: "gearshape")
+        } description: {
+            Text("Project settings are on the project's page: select the project in the sidebar.")
+        } actions: {
+            Button("Open Project Settings") { scene.showProjectPage(session.projectID, tab: .settings) }
+                .accessibilityIdentifier("settings-open-project-page")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("settings-surface")
+    }
+}
+
+/// The project page's Settings (#892): the project's settings form. Every change goes to the daemon and shows when its
+/// event or answer comes back; a refusal shows in the window's alert.
+struct ProjectSettingsForm: View {
+    let project: Project
     let scene: SceneModel
     let host: HostScope
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if let project = host.store.projects.first(where: { $0.id == session.projectID }),
-           SettingsModel(session: session, project: project).isHome {
-            let trust = host.trust.status(for: project.id)?.state
-            // A grouped `Form` scrolls by itself on macOS.
-            Form {
-                ProjectSettingsSection(project: project, scene: scene, host: host)
-            }
-            .formStyle(.grouped)
-            .animation(Motion.toggle(reduceMotion: reduceMotion), value: trust)
-            .task(id: project.id) { await host.trust.refresh(project.id) }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("settings-surface")
-        } else {
-            ContentUnavailableView(
-                "No Settings Here", systemImage: "gearshape",
-                description: Text("Project settings are on the project's Home.")
-            )
-            .accessibilityIdentifier("settings-surface")
+        let trust = host.trust.status(for: project.id)?.state
+        // A grouped `Form` scrolls by itself on macOS.
+        Form {
+            ProjectSettingsSection(project: project, scene: scene, host: host)
         }
+        .formStyle(.grouped)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: trust)
+        .task(id: project.id) { await host.trust.refresh(project.id) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("settings-surface")
     }
 }
 
@@ -103,7 +112,7 @@ private struct PathValue: View {
     }
 }
 
-// MARK: - Project (the home only)
+// MARK: - Project
 
 private struct ProjectSettingsSection: View {
     let project: Project

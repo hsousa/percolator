@@ -103,7 +103,7 @@ final class InvitationUITests: PercolatorUITestCase {
         setName(Self.hostName)
         app.buttons["add-host-connect"].click()
         XCTAssertTrue(element("add-host-cancel").waitForNonExistence(timeout: 30), "the sheet didn't close once paired")
-        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader("remote").waitForExistence(timeout: 20))
     }
 
     /// An opened link never opens a window: one main window (one sidebar header for `demo`), at most one Add Host.
@@ -118,7 +118,7 @@ final class InvitationUITests: PercolatorUITestCase {
 
     private func launchShowingThisMac() {
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         assertOnlyThisMacInHostPopover("one host: the footer lists only This Mac")
     }
 
@@ -164,7 +164,7 @@ final class InvitationUITests: PercolatorUITestCase {
             try await Task.sleep(for: .milliseconds(200))
         }
         XCTAssertFalse(element("add-host-cancel").exists, "the sheet didn't close once paired")
-        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader("remote").waitForExistence(timeout: 20))
         XCTAssertTrue(waitForSavedRemoteHosts(1), "the paired host isn't saved")
         let devices = try await remote.pairedDevices()
         XCTAssertEqual(devices.count, 1)
@@ -305,7 +305,7 @@ final class InvitationUITests: PercolatorUITestCase {
         XCTAssertFalse(element("add-host-name").exists, "a re-invited host keeps its name")
         app.buttons["add-host-connect"].click()
         XCTAssertTrue(element("add-host-cancel").waitForNonExistence(timeout: 30), "the sheet didn't close once connected")
-        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader("remote").waitForExistence(timeout: 20))
 
         openSettings(tab: "Hosts", pane: "hosts-pane")
         let row = element("hosts-row-\(Self.hostName)")

@@ -57,7 +57,7 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         _ = try await createAccount("Work")
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
 
         // Settings > Accounts: pick Work as the default for new sessions.
         openSettings(tab: "Accounts", pane: "accounts-pane")

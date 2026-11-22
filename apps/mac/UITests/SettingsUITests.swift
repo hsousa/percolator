@@ -1,8 +1,8 @@
 import PercolatorProtocol
 import XCTest
 
-/// The project's home (the sidebar's project header, a session of its own) and its Settings tab (#115): project-only,
-/// opened from Home's Edit in Settings (or the header's Project Settings…); no other session has settings (#216).
+/// The project's settings (#115), on the project page since #892 (the header selects it; Home's Edit in Settings and
+/// the header's Project Settings… open its Settings); no session has settings (#216). The home is a row of its own.
 final class SettingsUITests: PercolatorUITestCase {
     static let config = #"{"terminals":[{"name":"build","command":"make"}]}"#
 
@@ -22,11 +22,11 @@ final class SettingsUITests: PercolatorUITestCase {
         waitForWindowTitle(name)
     }
 
-    func testEditInSettingsOpensTheProjectsSettings() async throws {
+    func testTheProjectPageShowsTheProjectsSettings() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         openProjectSettings()
-        XCTAssertTrue(element("tab-settings").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("tab-settings").exists, "the settings opened as a session tab")
         XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10))
         XCTAssertTrue(element("settings-tint").exists)
         XCTAssertTrue(element("settings-default-model").exists)
@@ -48,15 +48,14 @@ final class SettingsUITests: PercolatorUITestCase {
         app.typeKey(.escape, modifierFlags: [])
     }
 
-    func testTheHeaderSelectsTheHome() async throws {
+    func testTheHomesRowSelectsTheHome() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
         selectRow("feature")
         selectHome()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
         waitForHomeTitle()
-        // The home is the header, never a row of its own.
-        XCTAssertFalse(element("session-row-demo").exists)
+        XCTAssertFalse(element("project-page").exists, "selecting the home showed the project page")
     }
 
     func testRenamingTheProjectRenamesTheHeaderAndTheTitle() async throws {
@@ -69,9 +68,9 @@ final class SettingsUITests: PercolatorUITestCase {
         name.typeKey("a", modifierFlags: .command)
         name.typeText("renamed\r")
 
-        XCTAssertTrue(homeHeader("renamed").waitForExistence(timeout: 10))
+        XCTAssertTrue(projectHeader("renamed").waitForExistence(timeout: 10))
         waitUntilGone("project-header-demo")
-        waitForHomeTitle("renamed")
+        waitForWindowTitle("renamed")
         // The home is named after the project, so it follows.
         let stored = try await daemon.poll("the project and home renamed", timeout: .seconds(10)) { () -> (String?, String?)? in
             try await self.daemon.withConnection { _, welcome in
@@ -120,9 +119,10 @@ final class SettingsUITests: PercolatorUITestCase {
         launchApp()
         selectHome()
         waitForHomeTitle()
-        homeHeader().rightClick()
-        XCTAssertTrue(app.menuItems["Tint…"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.menuItems["Archive"].exists, "the header's menu offers Archive")
+        homeRow().rightClick()
+        XCTAssertTrue(element("session-menu-rename-project").waitForExistence(timeout: 5), "the home row renames its project")
+        XCTAssertFalse(element("session-menu-rename").exists, "the home row offers a session rename the daemon refuses")
+        XCTAssertFalse(app.menuItems["Archive"].exists, "the home row's menu offers Archive")
         app.typeKey(.escape, modifierFlags: [])
     }
 
@@ -141,15 +141,13 @@ final class SettingsUITests: PercolatorUITestCase {
         try await expectArchived(seed.sessions[1])
     }
 
-    // MARK: The header's own controls, now that it is a selectable row
+    // MARK: The header's own controls
 
     func testTheHeadersNewSessionButtonStillOpensTheSheet() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome()
-        waitForHomeTitle()
-        let plus = element("new-session-demo")
-        XCTAssertTrue(plus.waitForExistence(timeout: 10))
+        // The `+` shows while the header is hovered or selected (#892: selecting the home no longer selects it).
+        let plus = newSessionButton()
         plus.click()
         XCTAssertTrue(element("new-session-name").waitForExistence(timeout: 5), "the + didn't open the New Session sheet")
     }
@@ -159,22 +157,21 @@ final class SettingsUITests: PercolatorUITestCase {
         launchApp()
         selectHome()
         waitForHomeTitle()
-        homeHeader().rightClick()
+        projectHeader().rightClick()
         let tint = app.menuItems["Tint…"]
         XCTAssertTrue(tint.waitForExistence(timeout: 5))
         tint.click()
         XCTAssertTrue(element("tint-popover").waitForExistence(timeout: 10), "Tint… didn't open the popover")
     }
 
-    func testTheHeadersProjectSettingsItemOpensTheHomesSettings() async throws {
+    func testTheHeadersProjectSettingsItemOpensThePagesSettings() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
         selectRow("feature")
-        homeHeader().rightClick()
+        projectHeader().rightClick()
         let item = app.menuItems["Project Settings…"]
         XCTAssertTrue(item.waitForExistence(timeout: 5), "the header's menu has no Project Settings…")
         item.click()
-        waitForHomeTitle()
         XCTAssertTrue(element("settings-surface").waitForExistence(timeout: 10))
         XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10))
     }

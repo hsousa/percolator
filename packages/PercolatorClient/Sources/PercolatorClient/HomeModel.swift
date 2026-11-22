@@ -12,13 +12,7 @@ public struct HomeModel: Equatable, Sendable {
         public let value: String
     }
 
-    public struct HistoryRow: Equatable, Sendable, Identifiable {
-        public let id: SessionID
-        public let name: String
-        /// The worktree's branch; nil for a root session or a detached HEAD.
-        public let branch: String?
-        public let lastActivityAt: Date
-    }
+    public typealias HistoryRow = ProjectPageModel.HistoryRow
 
     /// The project's name.
     public let title: String
@@ -43,15 +37,6 @@ public struct HomeModel: Equatable, Sendable {
         details.append(Detail(key: .account, label: String(localized: "Account"), value: accountName(account)))
         details.append(Detail(key: .trust, label: String(localized: "Trust"), value: SettingsModel.trustLabel(trust)))
         self.details = details
-        history = mine
-            .filter { $0.status == .archived && $0.id != project.homeSessionID }
-            .sorted { lhs, rhs in
-                lhs.lastActivityAt != rhs.lastActivityAt ? lhs.lastActivityAt > rhs.lastActivityAt : lhs.id.description < rhs.id.description
-            }
-            .map { session in
-                HistoryRow(
-                    id: session.id, name: session.name, branch: SettingsModel.branch(of: session), lastActivityAt: session.lastActivityAt
-                )
-            }
+        history = ProjectPageModel.history(of: project.id, in: mine, excluding: project.homeSessionID)
     }
 }

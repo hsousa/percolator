@@ -165,7 +165,7 @@ final class RemoteAccessUITests: PercolatorUITestCase {
         launchApp()
         XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
         try await addAndPairRemote(remote, name: "Studio")
-        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader("remote").waitForExistence(timeout: 20))
 
         openSettings(tab: "Remote access", pane: "remote-access-pane")
         pickSettingsHost("Studio")

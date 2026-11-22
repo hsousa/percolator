@@ -35,7 +35,7 @@ final class BuildQueueSettingsUITests: PercolatorUITestCase {
         // The daemon reports a pool (and the pane its budget picker) once a job used it.
         _ = try daemon.enqueueSlot(worktree: path, label: "build", admitted: true)
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         openSettings(tab: "Build queue", pane: "build-queue-pane")
 
         // Shims are on by default; switching them off writes `xcslot.shims: false` to the host's config.json.
@@ -73,9 +73,9 @@ final class BuildQueueSettingsUITests: PercolatorUITestCase {
         _ = try remote.enqueueSlot(worktree: path, project: "remote", label: "build", admitted: true)
 
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         try await addAndPairRemote(remote, name: "Studio")
-        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader("remote").waitForExistence(timeout: 20))
 
         let queue = element("footer-queue")
         XCTAssertTrue(queue.waitForExistence(timeout: 20))

@@ -245,27 +245,6 @@ import Testing
         #expect(model.errorMessage != nil)
     }
 
-    @Test func openingSettingsFocusesAnOpenTabWithoutAskingTheDaemon() async {
-        var session = Self.session
-        session.layout = SessionLayout(main: [.diff, .settings])
-        let model = SceneModel()
-        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
-        await actions.openSettings(in: session)
-        #expect(model.state.selection(in: session).main == .settings)
-        #expect(model.errorMessage == nil)
-    }
-
-    @Test func openingSettingsThatAreNotOpenAsksTheDaemonToOpenOneTab() async {
-        let session = Self.session
-        #expect(TabOpening.ops(for: .settings, in: session.effectiveLayout) == [.openTab(.settings, in: .main, at: nil)])
-        let model = SceneModel()
-        // The store never connects, so the request fails: the error shows that it was sent, and nothing is selected.
-        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
-        await actions.openSettings(in: session)
-        #expect(model.errorMessage != nil)
-        #expect(model.state.selection(in: session).main != .settings)
-    }
-
     @Test func openingHomeFocusesTheOpenHomeTabWithoutAskingTheDaemon() async {
         var session = Self.session
         session.layout = SessionLayout(main: [.home, .diff, .settings])
@@ -702,37 +681,91 @@ import Testing
         id: session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true, homeSessionID: session.id
     )
 
-    @Test func showingAnAddedProjectSelectsItsHome() {
-        let model = SceneModel()
-        model.show(project: Self.addedProject, sessions: [Self.session], layout: .empty, projects: [Self.addedProject])
-        #expect(model.selectedSessionID == Self.session.id)
-    }
-
-    /// Show It on the home already selected: no selection change, so `show` itself expands the hand-collapsed group.
-    @Test func showingTheAlreadySelectedHomeExpandsItsCollapsedGroup() {
+    @Test func showingAnAddedProjectSelectsItsPage() {
         let model = SceneModel()
         model.selectedSessionID = Self.session.id
+        model.show(project: Self.addedProject, layout: .empty, projects: [Self.addedProject])
+        #expect(model.selection == .project(Self.addedProject.id))
+        #expect(model.selectedSessionID == nil)
+    }
+
+    /// Show It on the page already selected: no selection change, so `show` itself expands the hand-collapsed group.
+    @Test func showingAnAddedProjectExpandsItsCollapsedGroup() {
+        let model = SceneModel()
+        model.selectedProjectID = Self.addedProject.id
         model.state.setGroup(Self.group, collapsed: true)
-        model.show(project: Self.addedProject, sessions: [Self.session], layout: Self.groupedLayout, projects: [Self.addedProject])
-        #expect(model.selectedSessionID == Self.session.id)
+        model.show(project: Self.addedProject, layout: Self.groupedLayout, projects: [Self.addedProject])
+        #expect(model.selectedProjectID == Self.addedProject.id)
         #expect(!model.state.isCollapsed(group: Self.group))
     }
 
-    /// A home whose session event hasn't arrived is selected; its group expands later through the selection's side
-    /// effect, so nothing changes here.
-    @Test func anAddedProjectsUnknownHomeIsSelectedWithoutExpanding() {
+    /// A project the layout doesn't group yet (its move lands later) is selected without touching collapse state.
+    @Test func anAddedProjectOutsideAGroupExpandsNothing() {
         let model = SceneModel()
         model.state.setGroup(Self.group, collapsed: true)
-        model.show(project: Self.addedProject, sessions: [], layout: Self.groupedLayout, projects: [Self.addedProject])
-        #expect(model.selectedSessionID == Self.session.id)
+        let loose = Project(id: ProjectID(host: Self.host, local: "loose"), name: "loose", path: "/tmp/loose", isGitRepository: true)
+        model.show(project: loose, layout: Self.groupedLayout, projects: [Self.addedProject, loose])
+        #expect(model.selectedProjectID == loose.id)
         #expect(model.state.isCollapsed(group: Self.group))
     }
 
-    @Test func aProjectWithoutAHomeIsNotShown() {
+    // MARK: Project selection (#892)
+
+    @Test func aProjectSelectionFlagsOnlyItsHeaderAndClearsTheSession() {
         let model = SceneModel()
-        let homeless = Project(id: Self.session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
-        model.show(project: homeless, sessions: [Self.session], layout: .empty, projects: [homeless])
-        #expect(model.selectedSessionID == nil)
+        model.selectedSessionID = Self.session.id
+        model.selection = .project(Self.addedProject.id)
+        #expect(model.isSelected(project: Self.addedProject.id))
+        #expect(!model.isSelected(Self.session.id))
+        #expect(model.state.selectedSession == nil)
+        model.selection = .session(Self.session.id)
+        #expect(!model.isSelected(project: Self.addedProject.id))
+        #expect(model.isSelected(Self.session.id))
+        model.selection = nil
+        #expect(model.selection == nil)
+        #expect(!model.isSelected(Self.session.id))
+    }
+
+    @Test func aRemovedProjectDropsItsPageAndTab() {
+        let model = SceneModel()
+        model.showProjectPage(Self.addedProject.id, tab: .settings)
+        #expect(model.projectPageTabs[Self.addedProject.id] == .settings)
+        model.projectsChanged([], sessions: [])
+        #expect(model.selection == nil)
+        #expect(model.projectPageTabs.isEmpty)
+    }
+
+    @Test func aKeptProjectKeepsItsPage() {
+        let model = SceneModel()
+        model.showProjectPage(Self.addedProject.id)
+        model.projectsChanged([Self.addedProject], sessions: [])
+        #expect(model.selection == .project(Self.addedProject.id))
+        #expect(model.projectPageTabs[Self.addedProject.id] == .overview)
+    }
+
+    @Test func aHostSwitchClearsTheProjectPage() {
+        let model = SceneModel()
+        model.showProjectPage(Self.addedProject.id, tab: .settings)
+        model.selectHost(.remote("h-0a1b2c3d"))
+        #expect(model.selection == nil)
+        #expect(model.projectPageTabs.isEmpty)
+    }
+
+    @Test func aRestoredProjectSelectionIsShown() {
+        let model = SceneModel()
+        let stored = ClientSceneState(selectedProject: Self.addedProject.id).encoded()
+        model.restore(from: stored, knownHosts: [.local]) { _ in [] }
+        #expect(model.selection == .project(Self.addedProject.id))
+        #expect(model.isSelected(project: Self.addedProject.id))
+    }
+
+    @Test func theDetailShowsASelectedProjectsPage() {
+        #expect(SceneModel.detail(selected: nil, found: false, connection: .connected(daemonVersion: "1"), project: Self.addedProject.id, projectFound: true) == .project)
+        #expect(SceneModel.detail(selected: nil, found: false, connection: .connected(daemonVersion: "1"), project: Self.addedProject.id, projectFound: false) == .none)
+        #expect(SceneModel.detail(selected: nil, found: false, connection: .connecting, project: Self.addedProject.id, projectFound: false) == .connecting)
+        #expect(SceneModel.detail(
+            selected: nil, found: false, connection: .connected(daemonVersion: "1"), hostState: .notAuthorized(name: "Studio"), project: Self.addedProject.id, projectFound: true
+        ) == .hostUnavailable)
     }
 
     /// The selected session's project sits in a collapsed group: expanding by selection opens it; a top-level project

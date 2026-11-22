@@ -42,7 +42,7 @@ final class SidebarApprovalUITests: PercolatorUITestCase {
         XCTAssertEqual(row.descendants(matching: .button).count, 0, "the row's text element has controls inside it")
 
         // The header (a fresh home: minimal) hovered: `+` shows beside its text element, which keeps id, label, value.
-        let header = homeHeader()
+        let header = projectHeader()
         header.hover()
         let plus = element("new-session-demo")
         XCTAssertTrue(plus.waitForExistence(timeout: 5), "hovering the header shows no +")

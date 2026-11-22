@@ -25,7 +25,7 @@ final class HomeUITests: PercolatorUITestCase {
         XCTAssertTrue(shown.hasSuffix("repos/demo"), "the path reads \(shown), not \(seed.repo.path)")
         XCTAssertFalse(element("home-detail-branch").exists, "a root home lists a branch")
 
-        // Edit in Settings opens the project's Settings tab.
+        // Edit in Settings opens the project page's Settings (#892).
         element("home-edit-settings").click()
         XCTAssertTrue(element("settings-surface").waitForExistence(timeout: 10))
         XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10))
@@ -45,8 +45,8 @@ final class HomeUITests: PercolatorUITestCase {
         XCTAssertTrue(element("home-surface").exists)
     }
 
-    /// Selecting the header is like selecting a row: the home comes back on the tab it showed last, not Home. The menu's
-    /// Open Home is what goes to Home.
+    /// Selecting the home's row is like selecting any row: the home comes back on the tab it showed last, not Home. The
+    /// header menu's Open Home is what goes to Home.
     func testTheHeaderReturnsToTheHomesLastTabAndOpenHomeGoesHome() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
@@ -61,9 +61,9 @@ final class HomeUITests: PercolatorUITestCase {
         selectHome()
         waitForHomeTitle()
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10), "the home didn't come back on its agent tab")
-        XCTAssertFalse(element("home-surface").exists, "selecting the header forced the Home tab")
+        XCTAssertFalse(element("home-surface").exists, "selecting the home's row forced the Home tab")
 
-        homeHeader().rightClick()
+        projectHeader().rightClick()
         let openHome = element("project-home-demo")
         XCTAssertTrue(openHome.waitForExistence(timeout: 5))
         openHome.click()
@@ -187,10 +187,10 @@ final class HomeUITests: PercolatorUITestCase {
         XCTAssertEqual(stored?.status, .archived)
     }
 
-    /// Moving the sidebar's selection onto a project header with the keyboard selects that home, here on its Home tab
-    /// (a fresh home's first). Two projects with only their homes: no session's composer (which takes focus when it
-    /// appears) gets in the way of the list's keyboard focus.
-    func testArrowingOntoAFreshHomesHeaderShowsItsHome() async throws {
+    /// Moving the sidebar's selection with the keyboard (#892): from one project's home row onto the next project's
+    /// header shows that project's page, one more down its home (here on its Home tab, a fresh home's first). Two
+    /// projects with only their homes: no session's composer (which takes focus when it appears) gets in the way.
+    func testArrowingOntoAHeaderShowsItsPageThenItsHome() async throws {
         _ = try await daemon.seed(projectName: "alpha", sessions: ["main"])
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
@@ -199,8 +199,12 @@ final class HomeUITests: PercolatorUITestCase {
         XCTAssertTrue(element("home-surface").waitForExistence(timeout: 10))
 
         app.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(element("project-page").waitForExistence(timeout: 10), "arrowing onto the header didn't show its page")
+        waitForWindowTitle("demo")
+
+        app.typeKey(.downArrow, modifierFlags: [])
         waitForHomeTitle("demo")
-        XCTAssertTrue(element("home-surface").waitForExistence(timeout: 10), "arrowing onto the header didn't show Home")
+        XCTAssertTrue(element("home-surface").waitForExistence(timeout: 10), "arrowing onto the home row didn't show Home")
     }
 
     /// Each refused restore shows on its own row, all of them at once.

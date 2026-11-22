@@ -212,6 +212,12 @@ actor FixtureDaemon {
                 throw FixtureError.unexpectedResponse("session.create \(name)")
             }
             sessions.append(.init(id: created.session.id.description, name: created.session.name))
+            if spec.archived.contains(name) {
+                let archive = SessionArchiveParams(sessionID: created.session.id, removeWorktree: false, force: true)
+                guard case .session = try await client.request(.sessionArchive(archive)) else {
+                    throw FixtureError.unexpectedResponse("session.archive \(name)")
+                }
+            }
         }
         let invitation: Invitation
         switch try await client.request(.invitationCreate) {

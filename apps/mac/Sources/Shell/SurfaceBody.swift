@@ -47,7 +47,7 @@ struct SurfaceBody: View {
         case .home?:
             HomeSurface(session: session, scene: scene, host: host).id(session.id)
         case .settings?:
-            SettingsSurface(session: session, scene: scene, host: host).id(session.id)
+            SettingsSurface(session: session, scene: scene).id(session.id)
         case .tasks(let id)?:
             TasksTab(agentID: id, scene: scene, host: host).id(id)
         case .files?:

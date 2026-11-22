@@ -11,6 +11,8 @@ struct FixtureSpec: Encodable {
 
     var project = "demo"
     var sessions = ["main"]
+    /// Later session names archived once made (#892).
+    var archived: [String] = []
     var group: Group?
 }
 

@@ -181,12 +181,6 @@ struct WorkspaceActions {
         scene.select(surface, in: target)
     }
 
-    /// Opens the project's Settings tab, or focuses it when it is open already. Only for the project's home (Home's
-    /// Edit in Settings, the project header's Project Settings…): no other session has settings.
-    func openSettings(in session: Session) async {
-        await openSingleton(.settings, in: session)
-    }
-
     /// Selects the project's home session and opens its Home tab, or focuses it when it is open already. Only for the
     /// home session: the daemon would accept `.home` on any session, so callers offer it on the home alone.
     func openHome(in home: Session) async {

@@ -130,7 +130,7 @@ final class RestoreUITests: PercolatorUITestCase {
         try await daemon.start()
         launchApp()
 
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 30))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 30))
         waitForHomeTitle(timeout: 20)
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
         let (client, welcome) = try await daemon.connect()

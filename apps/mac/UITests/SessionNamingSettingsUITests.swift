@@ -32,7 +32,7 @@ final class SessionNamingSettingsUITests: PercolatorUITestCase {
     func testToggleAndAddingAModelWriteTheHostsConfig() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         openSettings(tab: "Session naming", pane: "session-naming-pane")
 
         // Naming is on by default; switching it off writes `sessions.autoName.enabled: false`.
@@ -87,7 +87,7 @@ final class SessionNamingSettingsUITests: PercolatorUITestCase {
     func testBuiltInTogglesWriteAndTheLastEnabledOneIsRefused() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         openSettings(tab: "Session naming", pane: "session-naming-pane")
         let apple = element("session-naming-builtin-apple")
         let cheapest = element("session-naming-builtin-cheapest")
@@ -127,7 +127,7 @@ final class SessionNamingSettingsUITests: PercolatorUITestCase {
     func testRemovingAModelWritesTheShorterList() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         openSettings(tab: "Session naming", pane: "session-naming-pane")
         let field = element("session-naming-model-add")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -152,7 +152,7 @@ final class SessionNamingSettingsUITests: PercolatorUITestCase {
     func testInstructionsPatternsAndReorderingWriteTheHostsConfig() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         openSettings(tab: "Session naming", pane: "session-naming-pane")
 
         // Instructions are committed when the editor loses focus (clicking the add-model field).
@@ -212,9 +212,9 @@ final class SessionNamingSettingsUITests: PercolatorUITestCase {
         let remote = try await startRemoteDaemon()
         _ = try await remote.seed(projectName: "remote", sessions: ["remote-main"])
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         try await addAndPairRemote(remote, name: "Studio")
-        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader("remote").waitForExistence(timeout: 20))
 
         openSettings(tab: "Session naming", pane: "session-naming-pane")
         pickSettingsHost("Studio")

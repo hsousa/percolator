@@ -59,6 +59,15 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(await fixtures.started == [FixtureSpec(project: "loose", group: .init(name: "Work", projects: ["alpha", "beta"]))])
     }
 
+    /// #892: worktree sessions to archive once made (the iOS project page's history).
+    @Test func archivedSessionsAreDecoded() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"project":"app","sessions":["main","feature","fix"],"archived":["fix"]}"#.utf8)
+        let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: "POST", path: "/daemons", body: body))
+        #expect(response.status == 200)
+        #expect(await fixtures.started == [FixtureSpec(project: "app", sessions: ["main", "feature", "fix"], archived: ["fix"])])
+    }
+
     @Test func emptyBodyAndMissingKeysTakeTheDefaults() async {
         let fixtures = FakeFixtures()
         let router = HarnessRouter(fixtures: fixtures)
@@ -74,6 +83,9 @@ private struct Boom: Error, CustomStringConvertible {
         #"{"group":{"name":"W","projects":[]}}"#, #"{"group":{"name":"","projects":["a"]}}"#,
         #"{"group":{"name":"W","projects":["a","a"]}}"#, #"{"group":{"name":"W","projects":["demo"]}}"#,
         #"{"group":{"name":"W","projects":["../x"]}}"#, #"{"group":{"name":"W","projects":["a","b","c","d","e"]}}"#,
+        // Only a later (worktree) session can be archived: not the home, not an unknown name, never twice.
+        #"{"sessions":["main","a"],"archived":["main"]}"#, #"{"sessions":["main","a"],"archived":["b"]}"#,
+        #"{"sessions":["main","a"],"archived":["a","a"]}"#,
     ])
     func badSpecsAreRefusedWithoutStarting(body: String) async {
         let fixtures = FakeFixtures()

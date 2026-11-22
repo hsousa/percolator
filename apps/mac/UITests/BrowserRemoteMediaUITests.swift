@@ -67,9 +67,9 @@ final class BrowserRemoteMediaUITests: PercolatorUITestCase {
     /// returns the input view (`browser-remote-surface`).
     private func openRemoteTab(on server: FixtureHTTPServer) async throws -> XCUIElement {
         launchApp()
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
         try await addAndPairRemote(remote, name: Self.hostName)
-        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+        XCTAssertTrue(projectHeader("remote").waitForExistence(timeout: 20))
         XCTAssertTrue(element("session-row-remote-main").waitForExistence(timeout: 20))
         element("session-row-remote-main").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))

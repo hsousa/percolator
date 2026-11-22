@@ -323,8 +323,9 @@ enum PaletteKeys {
         case (125, []): return .down
         case (36, []), (76, []): return .enter
         case (36, [.command]), (76, [.command]): return .commandEnter
-        // In a form, ⇥ moves between its fields and ⌫ edits them.
-        case (48, []): return showsForm ? nil : .tab
+        // In a form, ⇥ / ⇧⇥ move between its fields (the model keeps the focus) and ⌫ edits them.
+        case (48, []): return .tab
+        case (48, [.shift]): return showsForm ? .shiftTab : nil
         case (48, [.option]): return .optionTab
         case (51, []): return fieldEmpty && !showsForm ? .backspaceOnEmpty : nil
         case (53, []): return .escape

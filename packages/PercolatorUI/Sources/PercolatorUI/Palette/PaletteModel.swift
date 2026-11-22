@@ -24,7 +24,7 @@ private struct PaletteSearchJob: Sendable {
 
 /// The keys the palette handles; the renderer sends ⌫ only when the field is empty (`backspaceOnEmpty`).
 public enum PaletteKey: Sendable {
-    case up, down, enter, commandEnter, tab, optionTab, backspaceOnEmpty, escape, commandK
+    case up, down, enter, commandEnter, tab, shiftTab, optionTab, backspaceOnEmpty, escape, commandK
 }
 
 /// The ⌘K list of the selected row's actions (New Session: its options, #866), filtered by the field.
@@ -90,8 +90,12 @@ public struct PaletteFooter: Sendable {
     public var selectedID: String?
     public private(set) var actionList: PaletteActionList?
     /// The shown form's values by field id.
-    public var formValues: [String: String] = [:]
+    public var formValues: [String: String] = [:] { didSet { if formValues != oldValue { formError = nil } } }
+    /// The shown form's inline problems and whether it can be submitted, for the values now.
+    public var formValidation: PaletteFormValidation { form?.validate(formValues) ?? .valid }
     public private(set) var formError: String?
+    /// The shown form's focused field id (⇥ / ⇧⇥ move it; the view mirrors it).
+    public var formFocus: String?
     public private(set) var isSubmitting = false
     /// Async sections are being asked (debounce included).
     public private(set) var isSearching = false
@@ -207,10 +211,13 @@ public struct PaletteFooter: Sendable {
             perform(row.item.actions[1], of: row.item)
             return true
         case .tab:
+            if form != nil { return moveFormFocus(by: 1) }
             guard page == nil, scope == nil, let row = selectedRow,
                   let target = allScopes.first(where: { $0.sections.contains(row.item.section) }) else { return false }
             enter(target)
             return true
+        case .shiftTab:
+            return form != nil && moveFormFocus(by: -1)
         case .optionTab:
             return cycleHostScope()
         case .backspaceOnEmpty:
@@ -243,7 +250,7 @@ public struct PaletteFooter: Sendable {
             actionList = list.steppedBack
         case .commandK:
             actionList = nil
-        case .commandEnter, .tab, .optionTab:
+        case .commandEnter, .tab, .shiftTab, .optionTab:
             break
         }
         return true
@@ -347,10 +354,19 @@ public struct PaletteFooter: Sendable {
 
     private func loadForm() {
         formValues = Dictionary(uniqueKeysWithValues: (form?.fields ?? []).map { ($0.id, $0.initial) })
+        formFocus = form?.fields.first?.id
+    }
+
+    /// ⇥ / ⇧⇥ in a form: the next / previous field, wrapping. AppKit's key-view loop doesn't reach a panel's fields.
+    private func moveFormFocus(by step: Int) -> Bool {
+        guard let ids = form?.fields.map(\.id), !ids.isEmpty else { return false }
+        let current = formFocus.flatMap { ids.firstIndex(of: $0) } ?? (step > 0 ? -1 : 0)
+        formFocus = ids[((current + step) % ids.count + ids.count) % ids.count]
+        return true
     }
 
     private func submit(_ form: PaletteForm) -> Bool {
-        guard !isSubmitting else { return false }
+        guard !isSubmitting, form.validate(formValues).canSubmit else { return false }
         isSubmitting = true
         formError = nil
         let values = formValues, pageID = page?.id

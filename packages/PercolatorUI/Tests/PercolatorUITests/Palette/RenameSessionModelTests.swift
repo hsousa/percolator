@@ -1,8 +1,7 @@
 import Foundation
 import PercolatorProtocol
-import PercolatorUI
 import Testing
-@testable import Percolator_Dev
+@testable import PercolatorUI
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct RenameSessionModelTests {
     private static let host = HostID(rawValue: "h")

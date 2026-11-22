@@ -34,6 +34,11 @@ extension AppCommandRegistry {
             AppCommand(
                 id: "command-palette", title: text("Command Palette…"), shortcut: CommandShortcut("k"), menu: menu(0),
                 inPalette: false, accessibilityID: "menu-command-palette", isEnabled: window) { $0.toggleCommandPalette() },
+            // Not a palette row: "This Session" lists Rename Session… (the same step).
+            AppCommand(
+                id: "rename-session", title: text("Rename Session…"), keywords: ["name", "branch"], symbol: "pencil", menu: menu(1),
+                inPalette: false, accessibilityID: "menu-rename-session", isEnabled: { $0.canRenameSession },
+                run: { $0.renameSession() }),
             AppCommand(
                 id: "new-terminal", title: text("New Terminal"), keywords: ["shell"], symbol: "terminal",
                 shortcut: CommandShortcut("t"), shortcutScope: .notBrowserFocused, menu: menu(1), isEnabled: session

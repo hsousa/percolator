@@ -442,6 +442,11 @@ private struct SceneSideEffects: View {
                 guard request != nil, let request = scene.takeNewSessionRequest() else { return }
                 PaletteLauncher.openNewSession(request, app: app, scene: scene, window: nil) { openSettings() }
             }
+            // Rename Session (#867): the same palette, on the step.
+            .onChange(of: scene.renameRequest) { _, request in
+                guard request != nil, let id = scene.takeRenameRequest() else { return }
+                PaletteLauncher.openRename(id, app: app, scene: scene, window: nil)
+            }
             .onChange(of: app.detachedAddHostOpen) { consumePendingInvitation() }
             .onChange(of: viewed, initial: true) { _, shown in app.setViewing(scene.id, shown) }
             .onChange(of: shownOnScreen, initial: true) { _, shown in app.setOnScreen(scene.id, shown) }

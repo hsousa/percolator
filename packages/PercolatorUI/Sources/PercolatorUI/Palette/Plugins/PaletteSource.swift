@@ -56,6 +56,8 @@ public struct PaletteSettingsPane: Hashable, Sendable {
     func newTerminal(in session: SessionID, on host: HostRef)
     /// New Session's page on `project` (its host first), pushed in this palette (#866); nil = nothing to show.
     func newSession(in project: ProjectID, on host: HostRef) -> PalettePage?
+    /// Rename Session's page for `session` (its host first), pushed in this palette (#867); nil = nothing to show.
+    func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage?
     func openProjectSettings(of project: ProjectID, on host: HostRef)
     /// Archive, after the palette's confirm step (the app's own refusal dialogs still apply).
     func archive(session: SessionID, on host: HostRef)

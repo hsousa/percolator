@@ -1,23 +1,23 @@
+import Foundation
 import PercolatorProtocol
-import PercolatorUI
 
-/// The Rename Session sheet's rules (#209), pure. It diffs against the name and branch the session had when the sheet
+/// The Rename Session step's rules (#209, #867), pure. It diffs against the name and branch the session had when the step
 /// opened and never re-reads the session: if the daemon's namer renames it meanwhile, what is sent is what the person
 /// typed against what they saw (the daemon applies a manual rename over the namer's).
-struct RenameSessionModel: Equatable {
-    let sessionID: SessionID
+public struct RenameSessionModel: Equatable, Sendable {
+    public let sessionID: SessionID
     private let initialName: String
     private let initialBranch: String?
-    var name: String {
+    public var name: String {
         didSet { if name != oldValue { errorMessage = nil } }
     }
-    var branch: String {
+    public var branch: String {
         didSet { if branch != oldValue { errorMessage = nil } }
     }
-    private(set) var isSaving = false
-    private(set) var errorMessage: String?
+    public private(set) var isSaving = false
+    public private(set) var errorMessage: String?
 
-    init(session: Session) {
+    public init(session: Session) {
         sessionID = session.id
         initialName = session.name
         name = session.name
@@ -31,13 +31,13 @@ struct RenameSessionModel: Equatable {
     }
 
     /// An archived session has nothing to rename, and the daemon refuses one whose workspace is missing.
-    static func canRename(_ session: Session) -> Bool { session.status != .archived && session.status != .missing }
+    public static func canRename(_ session: Session) -> Bool { session.status != .archived && session.status != .missing }
 
     /// Only a worktree session on a branch (a root or detached one has none to rename).
-    var hasBranchField: Bool { initialBranch != nil }
+    public var hasBranchField: Bool { initialBranch != nil }
 
     /// Why the typed branch can't be used (an empty one included: a branch can't be cleared), nil without a branch field.
-    var branchProblem: String? {
+    public var branchProblem: String? {
         guard hasBranchField else { return nil }
         // The branch it already has is never a problem (it may predate or bend the rules); only an edit is checked.
         if branch.trimmingCharacters(in: .whitespacesAndNewlines) == initialBranch { return nil }
@@ -45,7 +45,7 @@ struct RenameSessionModel: Equatable {
     }
 
     /// The changed fields, trimmed; nil when nothing changed or what is typed is unusable (blank name, bad branch).
-    var params: SessionRenameParams? {
+    public var params: SessionRenameParams? {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, branchProblem == nil else { return nil }
         let newName = trimmedName == initialName ? nil : trimmedName
@@ -55,29 +55,29 @@ struct RenameSessionModel: Equatable {
         return SessionRenameParams(sessionID: sessionID, name: newName, branch: newBranch)
     }
 
-    var canSave: Bool { params != nil && !isSaving }
+    public var canSave: Bool { params != nil && !isSaving }
 
-    /// Starts a save: the params to send, or nil when Save is disabled (so a second ⌘↩ while saving is a no-op).
-    mutating func beginSave() -> SessionRenameParams? {
+    /// Starts a save: the params to send, or nil when there is nothing usable to send.
+    public mutating func beginSave() -> SessionRenameParams? {
         guard canSave, let params else { return nil }
         isSaving = true
         errorMessage = nil
         return params
     }
 
-    /// A failed save keeps the sheet open with the error and Save enabled again.
-    mutating func fail(_ error: any Error) {
+    /// A failed save keeps the step open with the error and Rename enabled again.
+    public mutating func fail(_ error: any Error) {
         isSaving = false
         errorMessage = (error as? ProtocolError).flatMap(Self.errorText(for:)) ?? ErrorMessage.text(for: error)
     }
 
-    /// Inline text for the refusals the person can fix in the sheet; nil falls back to `ErrorMessage` (which keeps the
+    /// Inline text for the refusals the person can fix in the step; nil falls back to `ErrorMessage` (which keeps the
     /// daemon's detail, so `invalidRequest` and the rest are not mapped here).
-    static func errorText(for error: ProtocolError) -> String? {
+    public static func errorText(for error: ProtocolError) -> String? {
         switch error.code {
-        case .branchExists: String(localized: "A branch with that name already exists.")
+        case .branchExists: String(localized: "A branch with that name already exists.", bundle: #bundle)
         case .invalidBranchName:
-            error.message.isEmpty ? String(localized: "That isn't a valid branch name.") : error.message
+            error.message.isEmpty ? String(localized: "That isn't a valid branch name.", bundle: #bundle) : error.message
         default: nil
         }
     }

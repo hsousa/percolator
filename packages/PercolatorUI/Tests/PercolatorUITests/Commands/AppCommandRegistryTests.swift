@@ -13,6 +13,7 @@ import Testing
     func newWindow() { entries.append("newWindow") }
     func addHost() { entries.append("addHost") }
     func toggleCommandPalette() { entries.append("toggleCommandPalette") }
+    func renameSession() { entries.append("renameSession") }
     func newTerminal() { entries.append("newTerminal") }
     func newBrowserTab() { entries.append("newBrowserTab") }
     func newSimulatorTab() { entries.append("newSimulatorTab") }
@@ -62,7 +63,7 @@ extension CommandContext {
         let groups = registry.menu(.session).map { $0.map { "\($0.title(.session)) \($0.shortcut?.displayText ?? "-")" } }
         #expect(groups == [
             ["Command Palette… ⌘K"],
-            ["New Terminal ⌘T", "New Browser Tab ⌘T", "New Simulator Tab -", "Open Agent in Terminal ⇧⌘T", "Show Diff ⌘D",
+            ["Rename Session… -", "New Terminal ⌘T", "New Browser Tab ⌘T", "New Simulator Tab -", "Open Agent in Terminal ⇧⌘T", "Show Diff ⌘D",
              "Show Files ⇧⌘E", "Show Tasks -"],
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
              "Show Web Inspector ⌥⌘I"],
@@ -75,6 +76,7 @@ extension CommandContext {
     @Test func menuItemsKeepTheirAccessibilityIDs() throws {
         #expect(try command("command-palette").accessibilityID == "menu-command-palette")
         #expect(try command("new-simulator-tab").accessibilityID == "menu-new-simulator-tab")
+        #expect(try command("rename-session").accessibilityID == "menu-rename-session")
         #expect(try command("toggle-web-inspector").accessibilityID == "menu-web-inspector")
     }
 
@@ -104,8 +106,9 @@ extension CommandContext {
         context.canOpenPageExternally = true
         context.canToggleWebInspector = true
         context.canOpenTasks = true
+        context.canRenameSession = true
         #expect(enabled(in: context).subtracting(enabled(in: .browser))
-            == ["open-agent-in-terminal", "open-page-in-default-browser", "toggle-web-inspector", "show-tasks"])
+            == ["open-agent-in-terminal", "open-page-in-default-browser", "toggle-web-inspector", "show-tasks", "rename-session"])
     }
 
     @Test func theWebInspectorTitleFollowsTheFocusedTab() throws {

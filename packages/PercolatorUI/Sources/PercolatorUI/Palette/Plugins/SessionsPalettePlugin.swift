@@ -96,6 +96,11 @@ import PercolatorProtocol
                 actions.newSession(in: projectID, on: host)
             }),
         ]
+        if RenameSessionModel.canRename(session) {
+            list.append(PaletteAction(id: "rename", title: paletteText("Rename Session…"), symbol: "pencil", effect: .pushPage {
+                actions.renameSession(id, on: host)
+            }))
+        }
         if let branch {
             list.append(PaletteAction(id: "copy-branch", title: paletteText("Copy Branch Name"), symbol: "doc.on.doc") {
                 actions.copy(branch)

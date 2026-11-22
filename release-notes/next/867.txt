@@ -1,0 +1,1 @@
+NEW mac: Rename a session from the command palette, with the branch checked as you type, replacing the Rename sheet. (#867)

@@ -161,17 +161,35 @@ public enum PaletteContent: Sendable {
     case newSession(NewSessionDraft)
 }
 
-/// A form page: its fields, and `submit` (the values by field id) returning an error to show, or nil to close.
+/// What a form's values say right now: the inline problem under each field (by field id) and whether they can be submitted.
+public struct PaletteFormValidation: Equatable, Sendable {
+    public var problems: [String: String]
+    public var canSubmit: Bool
+
+    public init(problems: [String: String] = [:], canSubmit: Bool = true) {
+        self.problems = problems
+        self.canSubmit = canSubmit
+    }
+
+    public static let valid = PaletteFormValidation()
+}
+
+/// A form page: its fields, `validate` (re-run on every edit: inline problems, and whether ↵ submits) and `submit` (the
+/// values by field id) returning an error to show, or nil to close.
 public struct PaletteForm: Sendable {
     public let fields: [PaletteFormField]
     public let submitTitle: String
+    public let validate: @MainActor @Sendable ([String: String]) -> PaletteFormValidation
     public let submit: @MainActor @Sendable ([String: String]) async -> String?
 
     public init(
-        fields: [PaletteFormField], submitTitle: String, submit: @escaping @MainActor @Sendable ([String: String]) async -> String?
+        fields: [PaletteFormField], submitTitle: String,
+        validate: @escaping @MainActor @Sendable ([String: String]) -> PaletteFormValidation = { _ in .valid },
+        submit: @escaping @MainActor @Sendable ([String: String]) async -> String?
     ) {
         self.fields = fields
         self.submitTitle = submitTitle
+        self.validate = validate
         self.submit = submit
     }
 }

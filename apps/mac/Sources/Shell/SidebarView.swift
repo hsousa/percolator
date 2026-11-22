@@ -184,7 +184,6 @@ struct SidebarView: View {
     @State private var showsAddProject = false
     /// The group Add Project was asked from (its header menu): the added project is moved into it.
     @State private var addProjectGroup: GroupID?
-    @State private var renaming: Session?
     @State private var renamingProject: Project?
     @State private var groupName: GroupNameRequest?
     @State private var sidebarHeight: CGFloat = 0
@@ -368,9 +367,6 @@ struct SidebarView: View {
                 if let group = addProjectGroup { moveAdded(project.id, into: group) }
                 scene.show(project: project, layout: host.store.sidebar, projects: host.store.projects)
             }
-        }
-        .sheet(item: $renaming) { session in
-            RenameSessionSheet(session: session, host: host)
         }
         .sheet(item: $renamingProject) { project in
             RenameProjectSheet(project: project, host: host)
@@ -707,7 +703,7 @@ struct SidebarView: View {
     @ViewBuilder
     private func rowMenu(_ row: SidebarModel.Row, store: DaemonStore) -> some View {
         if let session = store.session(row.id) {
-            Button("Rename…") { renaming = session }
+            Button("Rename…") { scene.requestRename(session.id) }
                 .disabled(!RenameSessionModel.canRename(session))
                 .accessibilityIdentifier("session-menu-rename")
             Button("New Session…") { scene.requestNewSession(in: session.projectID) }

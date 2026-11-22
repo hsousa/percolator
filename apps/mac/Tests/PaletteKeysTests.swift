@@ -27,8 +27,13 @@ import Testing
         #expect(key(51) == nil, "the field deletes its text")
     }
 
-    @Test func aFormKeepsTabAndBackspaceForItsFields() {
-        #expect(key(48, form: true) == nil)
+    @Test func aFormMovesBetweenItsFieldsWithTabAndShiftTab() {
+        #expect(key(48, form: true) == .tab, "the model moves the focus: AppKit's loop doesn't reach a panel's fields")
+        #expect(key(48, .shift, form: true) == .shiftTab)
+        #expect(key(48, .shift) == nil, "no ⇧⇥ outside a form")
+    }
+
+    @Test func aFormKeepsBackspaceForItsFields() {
         #expect(key(51, empty: true, form: true) == nil)
         #expect(key(36, form: true) == .enter, "Return still submits")
     }

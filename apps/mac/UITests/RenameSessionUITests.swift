@@ -1,9 +1,9 @@
 import XCTest
 
-/// Rename Session (#209) from the sidebar row's context menu: the name, and a worktree session's branch (a taken one is
-/// refused inline, the sheet stays open); Cancel changes nothing.
+/// Rename Session (#867) from the sidebar row's context menu, as a palette step: the name, and a worktree session's
+/// branch (a bad one shows its problem live, a taken one is refused inline, the palette stays open); Esc changes nothing.
 final class RenameSessionUITests: PercolatorUITestCase {
-    /// Opens the row's Rename… sheet and waits for its name field.
+    /// Opens the row's Rename… palette step and waits for its name field.
     private func openRename(_ row: String) {
         let session = element("session-row-\(row)")
         XCTAssertTrue(session.waitForExistence(timeout: 20))
@@ -13,7 +13,7 @@ final class RenameSessionUITests: PercolatorUITestCase {
         let rename = byID.waitForExistence(timeout: 5) ? byID : app.menuItems["Rename…"]
         XCTAssertTrue(rename.waitForExistence(timeout: 5), "the row's menu has no Rename…")
         rename.click()
-        XCTAssertTrue(element("rename-session-name").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("palette-form-field-name").waitForExistence(timeout: 5))
     }
 
     /// Replaces the field's text with `text`.
@@ -26,9 +26,9 @@ final class RenameSessionUITests: PercolatorUITestCase {
     }
 
     private func save() {
-        let save = element("rename-session-save")
+        let save = element("palette-form-submit")
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: save)
-        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed, "Save never enabled")
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed, "Rename never enabled")
         save.click()
     }
 
@@ -44,10 +44,10 @@ final class RenameSessionUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
         openRename("feature")
-        replace("rename-session-name", with: "Renamed")
+        replace("palette-form-field-name", with: "Renamed")
         save()
 
-        waitUntilGone("rename-session-name")
+        waitUntilGone("palette-form-field-name")
         XCTAssertTrue(element("session-row-Renamed").waitForExistence(timeout: 20), "the sidebar doesn't show the new name")
         waitUntilGone("session-row-feature")
     }
@@ -56,10 +56,10 @@ final class RenameSessionUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
         openRename("feature")
-        replace("rename-session-name", with: "Never Saved")
-        element("rename-session-cancel").click()
+        replace("palette-form-field-name", with: "Never Saved")
+        element("palette-form-field-name").typeKey(.escape, modifierFlags: [])
 
-        waitUntilGone("rename-session-name")
+        waitUntilGone("palette-form-field-name")
         XCTAssertTrue(element("session-row-feature").exists)
         XCTAssertFalse(element("session-row-Never Saved").exists)
     }
@@ -72,12 +72,33 @@ final class RenameSessionUITests: PercolatorUITestCase {
         row.click()
         waitForWindowTitle("feature")
         openRename("feature")
-        replace("rename-session-branch", with: "feature-renamed")
+        replace("palette-form-field-branch", with: "feature-renamed")
         save()
 
-        waitUntilGone("rename-session-name")
+        waitUntilGone("palette-form-field-name")
         waitForWindowTitle(containing: "· feature-renamed")
         XCTAssertTrue(element("session-row-feature").exists, "renaming the branch changed the name")
+    }
+
+    func testABadBranchShowsItsProblemAndDisablesRename() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        launchApp()
+        openRename("feature")
+        replace("palette-form-field-branch", with: "bad name")
+
+        XCTAssertTrue(element("palette-form-problem-branch").waitForExistence(timeout: 5), "no live branch problem")
+        XCTAssertFalse(element("palette-form-submit").isEnabled, "Rename was enabled with a bad branch")
+    }
+
+    func testTabMovesFromTheNameToTheBranch() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        launchApp()
+        openRename("feature")
+        element("palette-form-field-name").typeKey(.tab, modifierFlags: [])
+        app.typeText("-x")
+
+        let branch = element("palette-form-field-branch")
+        XCTAssertTrue((branch.value as? String)?.hasSuffix("-x") == true, "⇥ didn't move the focus to Branch: \(String(describing: branch.value))")
     }
 
     func testATakenBranchShowsAnError() async throws {
@@ -85,10 +106,10 @@ final class RenameSessionUITests: PercolatorUITestCase {
         try daemon.seedBranch("taken", in: seed.repo)
         launchApp()
         openRename("feature")
-        replace("rename-session-branch", with: "taken")
+        replace("palette-form-field-branch", with: "taken")
         save()
 
-        XCTAssertTrue(element("rename-session-error").waitForExistence(timeout: 10), "a taken branch wasn't refused")
-        XCTAssertTrue(element("rename-session-save").exists, "the sheet closed on a refusal")
+        XCTAssertTrue(element("palette-form-error").waitForExistence(timeout: 10), "a taken branch wasn't refused")
+        XCTAssertTrue(element("palette-form-submit").exists, "the palette closed on a refusal")
     }
 }

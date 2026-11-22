@@ -142,6 +142,17 @@ final class SceneModel {
         return newSessionRequest
     }
 
+    /// "Rename…" was picked (the sidebar's menu, the Session menu): the window opens its palette on the Rename Session step
+    /// (`RootView`), then clears it (#867).
+    private(set) var renameRequest: SessionID?
+
+    func requestRename(_ session: SessionID) { renameRequest = session }
+
+    func takeRenameRequest() -> SessionID? {
+        defer { renameRequest = nil }
+        return renameRequest
+    }
+
     /// This window's draft on `host` for the request, made on `source` when there is none (or its store was replaced):
     /// on the request's project, else the draft's, else `fallback`. Nil without any project.
     func newSessionDraft(
@@ -581,6 +592,7 @@ final class SceneModel {
         diskReclaim = nil
         personApprovalID = nil
         newSessionRequest = nil
+        renameRequest = nil
         forkingSession = nil
         tintProject = nil
         handoffConfirmation = nil
@@ -777,6 +789,7 @@ final class SceneModel {
         let sessionIDs = Set(sessions.map(\.id))
         let agentIDs = Set(sessions.flatMap(\.agents).map(\.id))
         if let request = newSessionRequest, let id = request.project, !projectIDs.contains(id) { newSessionRequest = nil }
+        if let id = renameRequest, !sessionIDs.contains(id) { renameRequest = nil }
         dropNewSessionDrafts(keeping: { $0.key != selectedHost || projectIDs.contains($0.value.projectID) })
         if let id = tintProject, !projectIDs.contains(id) { tintProject = nil }
         if let review = trustReview, !projectIDs.contains(review.id) { trustReview = nil }

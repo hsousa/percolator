@@ -36,7 +36,7 @@ import Testing
 
     @Test func eachSessionActionIsItsOwnRowInTheSessionSection() {
         let items = plugin.items(in: F.context(session: current))
-        #expect(items.map(\.title) == ["New Terminal", "New Session in Project…", "Copy Branch Name", "Copy Path", "Reveal in Finder", "Archive Session"])
+        #expect(items.map(\.title) == ["New Terminal", "New Session in Project…", "Rename Session…", "Copy Branch Name", "Copy Path", "Reveal in Finder", "Archive Session"])
         #expect(items.allSatisfy { $0.section == CurrentSessionPalettePlugin.section.id })
         #expect(Set(items.map(\.id)).count == items.count)
     }

@@ -81,6 +81,14 @@ struct SceneActions {
 
     var canOpenTasks: Bool { tasksAgent != nil }
 
+    var canRenameSession: Bool { current.map(RenameSessionModel.canRename) ?? false }
+
+    /// Opens the palette on the Rename Session step (#867).
+    func renameSession() {
+        guard let id = current?.id else { return }
+        scene.requestRename(id)
+    }
+
     func openTasks() {
         guard let session = current, let agent = tasksAgent else { return }
         Task { await workspace.openTasks(agent: agent, in: session) }
@@ -165,7 +173,8 @@ struct SceneActions {
             hasWindow: true, hasSession: hasSession, browserFocused: focusedBrowser != nil,
             canOpenAgentInTerminal: canOpenAgentInTerminal, canOpenPageExternally: canOpenPageExternally,
             canToggleWebInspector: canToggleWebInspector, webInspectorTitle: webInspectorTitle,
-            quickSwitchNames: scene.quickSwitch.map(\.name), canOpenTasks: canOpenTasks)
+            quickSwitchNames: scene.quickSwitch.map(\.name), canOpenTasks: canOpenTasks,
+            canRenameSession: canRenameSession)
     }
 }
 
@@ -208,6 +217,7 @@ struct SceneActions {
         PaletteLauncher.toggle(app: app, scene: actions.scene, window: NSApp.keyWindow, target: self)
     }
 
+    func renameSession() { actions?.renameSession() }
     func newTerminal() { actions?.newTerminal() }
     func newBrowserTab() { actions?.newBrowserTab() }
     func newSimulatorTab() { actions?.newSimulatorTab() }

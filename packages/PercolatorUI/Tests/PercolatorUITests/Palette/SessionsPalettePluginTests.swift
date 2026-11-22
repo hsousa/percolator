@@ -69,6 +69,18 @@ import Testing
         #expect(actions.log == ["terminal mac:s1", "new-session mac:p local", "copy fix-login"])
     }
 
+    @Test func renameBuildsTheRenameStepOnTheRowsHost() throws {
+        let row = try item("Fix login")
+        #expect(row.action("rename")?.title == "Rename Session…")
+        row.run("rename")
+        #expect(actions.log == ["rename mac:s1 local"])
+    }
+
+    @Test func aMissingSessionOffersNoRename() throws {
+        source.sessions[.local] = [F.session("m", name: "Gone", project: "p", status: .missing)]
+        #expect(try item("Gone").action("rename") == nil)
+    }
+
     @Test func noBranchNoCopyAction() throws {
         source.sessions[.local] = [F.session("d", name: "Detached", project: "p", git: GitSummary(branch: "x", detached: true))]
         #expect(try item("Detached").action("copy-branch") == nil)

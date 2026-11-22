@@ -57,6 +57,10 @@ enum PaletteFixtures {
         log.append("new-session \(project) \(host.rawValue)")
         return nil
     }
+    func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage? {
+        log.append("rename \(session) \(host.rawValue)")
+        return nil
+    }
     func openProjectSettings(of project: ProjectID, on host: HostRef) { log.append("project-settings \(project)") }
     func archive(session: SessionID, on host: HostRef) { log.append("archive \(session)") }
     func copy(_ text: String) { log.append("copy \(text)") }

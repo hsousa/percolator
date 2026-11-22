@@ -522,6 +522,102 @@ import Testing
         #expect(log.entries == ["submit ", "submit new", "used rename", "close"], "a form counts once it submitted")
     }
 
+    private func formModel(submitting log: PaletteLog) -> PaletteModel {
+        let stub = plugin()
+        let form = PaletteForm(
+            fields: [PaletteFormField(id: "name", label: "Name", initial: "old")], submitTitle: "Rename",
+            validate: { values in
+                let name = values["name"] ?? ""
+                return PaletteFormValidation(
+                    problems: name.contains(" ") ? ["name": "No spaces"] : [:], canSubmit: !name.isEmpty && !name.contains(" "))
+            }
+        ) { values in
+            log.entries.append("submit \(values["name"] ?? "-")")
+            return values["name"] == "taken" ? "Already taken" : nil
+        }
+        stub.instant = [PaletteItem(id: "rename", title: "Rename", section: Self.commands.id,
+                                    actions: [PaletteAction(id: "rename", title: "Rename…", effect: .push(
+                                        PalettePage(id: "rename-form", title: "Rename", content: .form(form))))])]
+        let model = model([stub])
+        model.query = "ren"
+        _ = model.handle(.enter)
+        return model
+    }
+
+    @Test func aFormRevalidatesOnEveryEdit() {
+        let model = formModel(submitting: log)
+        #expect(model.formValidation == PaletteFormValidation(problems: [:], canSubmit: true))
+        model.formValues["name"] = "a b"
+        #expect(model.formValidation == PaletteFormValidation(problems: ["name": "No spaces"], canSubmit: false))
+        model.formValues["name"] = "ab"
+        #expect(model.formValidation.problems.isEmpty)
+        #expect(model.formValidation.canSubmit)
+    }
+
+    private func twoFieldFormModel() -> PaletteModel {
+        let stub = plugin()
+        let form = PaletteForm(
+            fields: [PaletteFormField(id: "name", label: "Name"), PaletteFormField(id: "branch", label: "Branch")], submitTitle: "Go"
+        ) { _ in nil }
+        stub.instant = [PaletteItem(id: "f", title: "Form", section: Self.commands.id,
+                                    actions: [PaletteAction(id: "f", title: "Form…", effect: .push(
+                                        PalettePage(id: "f", title: "F", content: .form(form))))])]
+        let model = model([stub])
+        model.query = "for"
+        _ = model.handle(.enter)
+        return model
+    }
+
+    @Test func aFormOpensOnItsFirstField() {
+        #expect(twoFieldFormModel().formFocus == "name")
+    }
+
+    @Test func tabMovesThroughTheFieldsAndWraps() {
+        let model = twoFieldFormModel()
+        #expect(model.handle(.tab))
+        #expect(model.formFocus == "branch")
+        #expect(model.handle(.tab))
+        #expect(model.formFocus == "name")
+    }
+
+    @Test func shiftTabMovesBackAndWraps() {
+        let model = twoFieldFormModel()
+        #expect(model.handle(.shiftTab))
+        #expect(model.formFocus == "branch")
+        #expect(model.handle(.shiftTab))
+        #expect(model.formFocus == "name")
+    }
+
+    @Test func tabOnASingleFieldFormStaysPut() {
+        let model = formModel(submitting: log)
+        #expect(model.formFocus == "name")
+        #expect(model.handle(.tab))
+        #expect(model.formFocus == "name")
+    }
+
+    @Test func shiftTabOutsideAFormDoesNothing() {
+        let stub = plugin()
+        stub.instant = [item("a", "ab")]
+        #expect(!model([stub]).handle(.shiftTab))
+    }
+
+    @Test func aFormThatCannotSubmitRefusesReturn() {
+        let model = formModel(submitting: log)
+        model.formValues["name"] = "a b"
+        #expect(!model.handle(.enter))
+        #expect(!model.isSubmitting)
+        #expect(log.entries.isEmpty, "nothing was submitted")
+    }
+
+    @Test func editingAFormClearsTheSubmitError() async {
+        let model = formModel(submitting: log)
+        model.formValues["name"] = "taken"
+        #expect(model.handle(.enter))
+        #expect(await waitFor { model.formError == "Already taken" })
+        model.formValues["name"] = "taken2"
+        #expect(model.formError == nil)
+    }
+
     // MARK: Keys
 
     @Test func arrowsWrapAndSelectionFallsBackToTheFirstRow() {

@@ -1,5 +1,6 @@
 import AppKit
 import PercolatorClient
+import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
@@ -50,6 +51,18 @@ import SwiftUI
     ) {
         guard let window = paletteParent(window),
               let page = newSessionPage(request, app: app, scene: scene, window: window, openSettings: openSettings) else { return }
+        open(page, app: app, scene: scene, window: window)
+    }
+
+    /// Opens `window`'s palette on Rename Session (#867) for `session`; nothing opens when it is gone or can't be renamed.
+    static func openRename(_ session: SessionID, app: AppModel, scene: SceneModel, window: NSWindow?) {
+        let store = app.shownScope(for: scene.selectedHost).store
+        guard let window = paletteParent(window), let target = store.session(session), let page = MacPaletteActions.renamePage(for: target, store: store) else { return }
+        open(page, app: app, scene: scene, window: window)
+    }
+
+    /// A palette over `window` that starts on `page` (one already up closes first).
+    private static func open(_ page: PalettePage, app: AppModel, scene: SceneModel, window: NSWindow) {
         let host = app.shownScope(for: scene.selectedHost)
         PalettePresenter.shared.close(over: window)
         PalettePresenter.shared.toggle(over: window) {

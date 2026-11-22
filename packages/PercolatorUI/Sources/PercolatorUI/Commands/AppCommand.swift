@@ -66,6 +66,8 @@ public struct CommandContext: Hashable, Sendable {
     public var canToggleWebInspector: Bool
     /// The session has an agent whose provider runs background tasks (the Tasks tab, #865).
     public var canOpenTasks: Bool
+    /// The window's session can be renamed (not archived, workspace present).
+    public var canRenameSession: Bool
     /// "Show/Hide Web Inspector" for the focused tab; nil = the default title.
     public var webInspectorTitle: String?
     /// ⌘1–9's sessions, as the sidebar shows them.
@@ -74,7 +76,7 @@ public struct CommandContext: Hashable, Sendable {
     public init(
         hasWindow: Bool = false, hasSession: Bool = false, browserFocused: Bool = false, canOpenAgentInTerminal: Bool = false,
         canOpenPageExternally: Bool = false, canToggleWebInspector: Bool = false, webInspectorTitle: String? = nil,
-        quickSwitchNames: [String] = [], canOpenTasks: Bool = false
+        quickSwitchNames: [String] = [], canOpenTasks: Bool = false, canRenameSession: Bool = false
     ) {
         self.hasWindow = hasWindow
         self.hasSession = hasSession
@@ -83,6 +85,7 @@ public struct CommandContext: Hashable, Sendable {
         self.canOpenPageExternally = canOpenPageExternally
         self.canToggleWebInspector = canToggleWebInspector
         self.canOpenTasks = canOpenTasks
+        self.canRenameSession = canRenameSession
         self.webInspectorTitle = webInspectorTitle
         self.quickSwitchNames = quickSwitchNames
     }
@@ -96,6 +99,8 @@ public struct CommandContext: Hashable, Sendable {
     func newWindow()
     func addHost()
     func toggleCommandPalette()
+    /// Opens the palette on the Rename Session step for the window's session (#867).
+    func renameSession()
     func newTerminal()
     func newBrowserTab()
     func newSimulatorTab()

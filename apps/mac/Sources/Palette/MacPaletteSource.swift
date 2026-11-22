@@ -75,6 +75,19 @@ import SwiftUI
             NewSessionRequest(project: project, prompt: ""), app: app, scene: scene, window: nil, openSettings: openSettingsWindow)
     }
 
+    func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage? {
+        guard workspace(on: host) != nil, let store = app.scope(for: host)?.store, let target = store.session(session) else { return nil }
+        return Self.renamePage(for: target, store: store)
+    }
+
+    /// Rename Session's step (#867); nil for a session that can't be renamed (archived, workspace missing).
+    static func renamePage(for session: Session, store: DaemonStore) -> PalettePage? {
+        guard RenameSessionModel.canRename(session) else { return nil }
+        return RenameSessionPage.make(session: session) { params in
+            try await store.renameSession(params.sessionID, name: params.name, branch: params.branch)
+        }
+    }
+
     /// The project page's Settings (#892).
     func openProjectSettings(of project: ProjectID, on host: HostRef) {
         guard let (scene, _) = workspace(on: host) else { return }

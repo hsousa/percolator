@@ -223,8 +223,10 @@ private struct PaletteFormView: View {
     @Bindable var model: PaletteModel
     let form: PaletteForm
     @FocusState private var focused: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let validation = model.formValidation
         VStack(alignment: .leading, spacing: Spacing.l) {
             ForEach(form.fields) { field in
                 VStack(alignment: .leading, spacing: Spacing.xs) {
@@ -233,21 +235,33 @@ private struct PaletteFormView: View {
                         .textFieldStyle(.roundedBorder)
                         .focused($focused, equals: field.id)
                         .accessibilityIdentifier("palette-form-field-\(field.id)")
+                    if let problem = validation.problems[field.id] {
+                        Text(problem)
+                            .font(.caption)
+                            .foregroundStyle(.statusError)
+                            .transition(.opacity)
+                            .accessibilityIdentifier("palette-form-problem-\(field.id)")
+                    }
                 }
             }
             if let error = model.formError {
-                Text(error).foregroundStyle(.red).accessibilityIdentifier("palette-form-error")
+                Text(error).foregroundStyle(.statusError).transition(.opacity).accessibilityIdentifier("palette-form-error")
             }
             HStack {
                 Spacer()
                 Button(form.submitTitle) { model.handle(.enter) }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(model.isSubmitting)
+                    .disabled(model.isSubmitting || !validation.canSubmit)
                     .accessibilityIdentifier("palette-form-submit")
             }
         }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: validation.problems)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.formError)
         .padding(Spacing.xl)
-        .onAppear { Task { @MainActor in focused = form.fields.first?.id } }
+        // The model owns which field is focused (⇥ / ⇧⇥ come through the panel's keys); the view mirrors it.
+        .onAppear { Task { @MainActor in focused = model.formFocus } }
+        .onChange(of: model.formFocus) { _, id in focused = id }
+        .onChange(of: focused) { _, id in if let id { model.formFocus = id } }
     }
 
     private func binding(_ id: String) -> Binding<String> {

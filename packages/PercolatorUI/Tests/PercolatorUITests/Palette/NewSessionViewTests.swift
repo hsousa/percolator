@@ -29,5 +29,31 @@ import Testing
         #expect(hosting.fittingSize.height > 0)
         window.contentView = nil
     }
+
+    @Test func theComposerTakesFocusBackWhenTheOptionsListCloses() async {
+        let source = FakeNewSessionSource()
+        let project = PaletteFixtures.project("p1", name: "App")
+        source.projects = [project]
+        source.providers = [NewSessionDraftTests.claude]
+        source.branches[project.id] = ProjectBranches(branches: [], defaultBase: "main")
+        let draft = NewSessionDraft(host: .local, project: project.id, source: source)
+        let model = PaletteModel(plugins: [], context: PaletteContext(windowHost: .local, hosts: []), page: draft.page)
+        let hosting = NSHostingView(rootView: NewSessionView(model: model, draft: draft))
+        let window = TestWindow(width: 640, height: 420)
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        #expect(await waitFor { window.firstResponder is ComposerNSTextView }, "the composer never took focus")
+
+        #expect(model.handle(.commandK))
+        await runMainLoop(for: 0.2)
+        // The options list's own field takes the keyboard.
+        window.makeFirstResponder(nil)
+        #expect(!(window.firstResponder is ComposerNSTextView))
+        await runMainLoop(for: 0.2)
+        #expect(model.handle(.escape))
+        #expect(model.actionList == nil)
+        #expect(await waitFor { window.firstResponder is ComposerNSTextView }, "focus didn't return to the composer")
+        window.contentView = nil
+    }
 }
 #endif

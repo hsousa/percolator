@@ -55,6 +55,13 @@ public struct NewSessionView: View {
             guard !Task.isCancelled else { return }
             focused = true
         }
+        // The ⌘K options list took the keyboard (its own field); closing it without a step hands it back to the composer.
+        // Off then on: the binding may still read true while the field lost first responder.
+        .onChange(of: model.actionList == nil) { _, closed in
+            guard closed else { return }
+            focused = false
+            Task { @MainActor in focused = true }
+        }
         // Once per project (a project switch starts its own load; this joins it).
         .task { await draft.ensureBranches() }
     }

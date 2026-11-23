@@ -124,6 +124,8 @@ final class TranscriptDrawnCell: NSView {
     /// The shown row springs in (#856, `PromptSpring`) once the cell is in a window; `isSpringing` once it did.
     private var pendingSpring = false
     private(set) var isSpringing = false
+    /// The transform the last spring started from (tests read it: the animation itself is gone once it settles).
+    private(set) var springStart: CATransform3D?
     /// The rows the region elements were made for: layout passes update them in place (VoiceOver keeps its focus).
     var regionsFor: (id: String, version: Int)?
     var regionElements: [NSAccessibilityElement] = []
@@ -252,7 +254,12 @@ final class TranscriptDrawnCell: NSView {
         pendingSpring = false
         guard revealsStreaming, !reduceMotion else { return }
         isSpringing = true
-        layer.add(PromptSpring.animation(bounds: layer.bounds, flipped: layer.isGeometryFlipped), forKey: PromptSpring.animationKey)
+        // A layer's transform acts in its superlayer's orientation, never the view's `isFlipped` (the table's row view is
+        // flipped, its layer is not) nor the layer's own flip (that only maps its content in): the corner and the way
+        // down follow the superlayer (#925).
+        let flipped = layer.superlayer?.isGeometryFlipped ?? false
+        springStart = PromptSpring.start(bounds: layer.bounds, flipped: flipped)
+        layer.add(PromptSpring.animation(bounds: layer.bounds, flipped: flipped), forKey: PromptSpring.animationKey)
     }
 
     /// The fade waits for a window: a cell made for the table isn't in one yet (an animation there would end at once,

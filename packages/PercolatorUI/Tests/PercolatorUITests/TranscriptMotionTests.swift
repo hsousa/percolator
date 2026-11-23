@@ -136,6 +136,46 @@ import Testing
         #expect(CGPoint(x: 400, y: 0).applying(CATransform3DGetAffineTransform(upright)) == CGPoint(x: 400, y: -PromptSpring.offset))
     }
 
+    /// A superview that is flipped, like the table's row view the cells sit in.
+    private final class FlippedHost: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    /// #925: what the person sees, through the real cell layer's own geometry: the start transform moves the visually
+    /// bottom-trailing corner only down the screen by the offset (it is the scale's fixed point), so the bubble grows
+    /// from the bottom-right, whether the cell sits in a flipped row view (the table) or an unflipped one.
+    @Test(arguments: [true, false])
+    func theSpringStartsFromTheVisualBottomTrailingCornerInAnyHost(hostFlipped: Bool) throws {
+        let window = Self.window()
+        let host: NSView = hostFlipped ? FlippedHost(frame: NSRect(x: 0, y: 0, width: 764, height: 400)) : NSView(frame: NSRect(x: 0, y: 0, width: 764, height: 400))
+        host.wantsLayer = true
+        let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 100, width: 764, height: 80))
+        cell.entersLive = true
+        host.addSubview(cell)
+        // The table shows a row in a cell that isn't in a window yet: the spring starts when the host joins one.
+        cell.show(Self.promptLayout())
+        window.contentView?.addSubview(host)
+        let layer = try #require(cell.layer)
+        let root = try #require(window.contentView?.layer ?? { window.contentView?.wantsLayer = true; return window.contentView?.layer }())
+        let group = try #require(layer.animation(forKey: PromptSpring.animationKey) as? CAAnimationGroup)
+        let transform = try #require(group.animations?.compactMap { $0 as? CASpringAnimation }.first { $0.keyPath == "transform" })
+        let start = try #require((transform.fromValue as? NSValue)?.caTransform3DValue)
+        let bounds = layer.bounds
+        // Visual screen position (y up) of a layer-local point, with `transform` set.
+        func visual(_ point: CGPoint, _ transform: CATransform3D) -> CGPoint {
+            layer.removeAllAnimations()
+            layer.transform = transform
+            defer { layer.transform = CATransform3DIdentity }
+            return layer.convert(point, to: root)
+        }
+        let corners = [CGPoint(x: bounds.maxX, y: bounds.minY), CGPoint(x: bounds.maxX, y: bounds.maxY)]
+        let bottomTrailing = try #require(corners.min { visual($0, CATransform3DIdentity).y < visual($1, CATransform3DIdentity).y })
+        let rest = visual(bottomTrailing, CATransform3DIdentity)
+        let moved = visual(bottomTrailing, start)
+        #expect(abs(moved.x - rest.x) < 0.5, "the trailing edge stays put")
+        #expect(abs((rest.y - moved.y) - PromptSpring.offset) < 0.5, "the bottom edge starts \(PromptSpring.offset) pt lower")
+    }
+
     @Test func theSpringConstantsFollowResponseAndDamping() {
         #expect(abs(PromptSpring.stiffness - 223.8) < 0.5)
         #expect(abs(PromptSpring.damping - 21.54) < 0.1)
@@ -161,6 +201,32 @@ import Testing
         #expect(coordinator.enteringLive.isEmpty, "the entrance is spent")
         let history = try #require(Self.cell(probe, row: TranscriptFollowTests.base[11].id))
         #expect(!history.isSpringing)
+    }
+
+    /// #925 in the real table: the sent prompt's cell, with whatever flips the table's row view and layers really have,
+    /// starts with its visually bottom-trailing corner only moved down by the offset.
+    @Test func aPromptSentIntoTheRealTableGrowsFromTheVisualBottomTrailingCorner() async throws {
+        let (probe, _) = try await TranscriptFollowTests.pinnedProbe()
+        probe.model.replace(TranscriptFollowTests.base + [TranscriptFollowTests.streaming(1), Self.sent], hasMore: false)
+        await probe.settle()
+        let cell = try #require(Self.cell(probe, row: "sent"))
+        let layer = try #require(cell.layer)
+        let start = try #require(cell.springStart)
+        let root = try #require(cell.window?.contentView?.layer)
+        let bounds = layer.bounds
+        func visual(_ point: CGPoint, _ transform: CATransform3D) -> CGPoint {
+            layer.removeAllAnimations()
+            layer.transform = transform
+            defer { layer.transform = CATransform3DIdentity }
+            return layer.convert(point, to: root)
+        }
+        let corners = [CGPoint(x: bounds.maxX, y: bounds.minY), CGPoint(x: bounds.maxX, y: bounds.maxY)]
+        let bottomTrailing = try #require(corners.min { visual($0, CATransform3DIdentity).y < visual($1, CATransform3DIdentity).y })
+        let rest = visual(bottomTrailing, CATransform3DIdentity)
+        let moved = visual(bottomTrailing, start)
+        #expect(abs(moved.x - rest.x) < 0.5, "the trailing edge stays put: \(rest) \(moved)")
+        #expect(abs((rest.y - moved.y) - PromptSpring.offset) < 0.5,
+                "rest \(rest) moved \(moved) own \(layer.isGeometryFlipped) super \(layer.superlayer?.isGeometryFlipped ?? false) view \(cell.superview?.isFlipped ?? false) \(type(of: cell.superview))")
     }
 
     /// A new session shows its activity line before anything else; its first prompt arriving under it starts the

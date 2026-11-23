@@ -1,0 +1,1 @@
+FIXED mac: A prompt you send now springs in from its bottom-right corner, rising from the composer, instead of growing from the top-right. (#925)

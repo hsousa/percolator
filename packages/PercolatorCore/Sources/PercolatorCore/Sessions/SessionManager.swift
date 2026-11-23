@@ -566,6 +566,7 @@ public actor SessionManager {
         if archived.status == .archived {
             await namer?.cancel(session: archived.id)
             dropChildEvents(of: archived.id)
+            await detachChildren(of: archived.id)
             dropMessages(of: archived.id)
         }
         return archived

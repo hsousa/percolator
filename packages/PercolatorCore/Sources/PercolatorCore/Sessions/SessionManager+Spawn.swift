@@ -98,6 +98,23 @@ extension SessionManager {
         return detached
     }
 
+    /// `session.stop` (#702): interrupts the turn of every agent in the session (an idle one is untouched). `notFound` for an
+    /// unknown session. Scope (a tool's own attached children only) is `RequestHandler.allows`'s.
+    public func stopSession(_ sessionID: SessionID) async throws -> Session {
+        guard let session = await store.session(sessionID) else { throw ProtocolError(code: .notFound, message: "No such session \(sessionID)") }
+        for agent in session.agents { try await agents.interrupt(agent.id) }
+        return await store.session(sessionID) ?? session
+    }
+
+    /// The parent was archived (#702): its children stop being its own (`parentID` nil, saved at once, published as
+    /// `session.upserted`) and keep running. Nobody hears of it: the parent is archived, and its pending events and budget
+    /// went with it.
+    func detachChildren(of parent: SessionID) async {
+        for child in await store.children(of: parent) {
+            _ = try? await store.updateSession(child.id, durable: true) { $0.parentID = nil }
+        }
+    }
+
     /// `session.spawnApproval.answer`: `notFound` when no open approval has the id (answered, expired or gone).
     public func answerSpawnApproval(_ params: SpawnApprovalAnswerParams) async throws {
         guard try await spawnApprovals.answer(id: params.requestID, params.answer) else {

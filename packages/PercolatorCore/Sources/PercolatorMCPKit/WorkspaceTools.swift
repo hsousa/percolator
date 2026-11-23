@@ -7,7 +7,7 @@ import PercolatorProtocol
 /// answer first and send nothing. Tabs are named by references (`WorkspaceTab`): `diff`, `files`, `settings`,
 /// `agent:<id>`, `tasks:<id>`, `terminal:<id>`, `browser:<id>`, `simulator:<id>`, `preview:<id>`.
 public enum WorkspaceTools {
-    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact, report, create, list, send]
+    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact, report, create, list, send, stop, archive]
 
     /// The `tab` argument of close/move/reveal. Etiquette lives in `MCPServer.instructions`.
     static let tabProperty: JSONValue = .object([
@@ -345,6 +345,44 @@ public enum WorkspaceTools {
         case .held: return ToolResult(text: "Held for the person: \(sent.reason ?? "a limit on messages between sessions"). \(session) hears nothing unless they release it.")
         case .unknown: return ToolResult(text: "Sent to \(session).")
         }
+    }
+
+    /// `session_stop` (#702, ADR 0012): interrupts a child session's turn.
+    static let stop = ToolDefinition(
+        name: "session_stop",
+        description: "Interrupt the turn of a session you created (find ids with `session_list`); only your own children. It stays open and can be prompted again.",
+        inputSchema: SimulatorTools.schema([
+            "session": .object(["type": .string("string"), "description": .string("The child's id as session_list shows it (host:local).")]),
+        ], required: ["session"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["session"])
+        let session = try args.string("session").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SessionID(string: session) != nil else { throw ToolError("session must be a session id as session_list shows it (host:local)") }
+        try await context.stopSession(session)
+        return ToolResult(text: "Stopped \(session).")
+    }
+
+    /// `session_archive` (#702, ADR 0012): archives a child session.
+    static let archive = ToolDefinition(
+        name: "session_archive",
+        description: """
+            Archive a session you created (find ids with `session_list`); only your own children. Its worktree is removed only \
+            when it has no uncommitted changes and its branch is merged (or has no commits); otherwise the session is archived \
+            and the worktree kept, and the answer says why. Never forced: a running child must be stopped first with \
+            `session_stop`.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "session": .object(["type": .string("string"), "description": .string("The child's id as session_list shows it (host:local).")]),
+        ], required: ["session"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["session"])
+        let session = try args.string("session").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SessionID(string: session) != nil else { throw ToolError("session must be a session id as session_list shows it (host:local)") }
+        let archived = try await context.archiveSession(session)
+        if let kept = archived.worktreeKept {
+            return ToolResult(text: "Archived \(session). Its worktree was kept: \(SimulatorFormat.sanitized(kept, max: 400)).")
+        }
+        return ToolResult(text: "Archived \(session); its worktree (if it had one) was removed.")
     }
 
     /// Longest `session_compact` `focus` accepted, in characters.

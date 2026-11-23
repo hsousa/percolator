@@ -73,12 +73,12 @@ import PercolatorProtocol
         await expectCode(.invalidRequest) { try await rig.f.manager.detachSession(rig.child.id) }
     }
 
-    @Test func aChildOfAnArchivedParentCanStillBeDetached() async throws {
+    @Test func aChildOfAnArchivedParentIsAlreadyDetached() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
         _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: rig.parent.id, removeWorktree: false, force: true))
-        let detached = try await rig.f.manager.detachSession(rig.child.id)
-        #expect(detached.parentID == nil)
+        #expect(await rig.f.store.session(rig.child.id)?.parentID == nil, "archiving the parent detached it (#702)")
+        await expectCode(.invalidRequest) { try await rig.f.manager.detachSession(rig.child.id) }
     }
 
     @Test func theDetachSurvivesAReload() async throws {

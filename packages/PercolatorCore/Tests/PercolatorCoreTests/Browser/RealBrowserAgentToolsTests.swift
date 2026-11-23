@@ -34,6 +34,8 @@ actor HostToolContext: ToolContext {
     func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?) async throws -> SpawnedSession { throw Self.unused }
     func listSessions() async throws -> [SessionDigest] { throw Self.unused }
     func sendSession(to: String, text: String) async throws -> SessionSent { throw Self.unused }
+    func stopSession(_ id: String) async throws { throw Self.unused }
+    func archiveSession(_ id: String) async throws -> ArchivedSession { throw Self.unused }
     func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult { throw Self.unused }
     func diskUsage() async throws -> DiskUsage { throw Self.unused }
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult { throw Self.unused }

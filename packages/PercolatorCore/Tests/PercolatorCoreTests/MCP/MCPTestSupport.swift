@@ -48,6 +48,8 @@ actor FakeToolContext: ToolContext {
         case spawn(prompt: String, base: String?, projectRoot: Bool?, provider: String?)
         case list
         case send(to: String, text: String)
+        case stop(String)
+        case archive(String)
         case compact(focus: String?, minTokens: Int?)
     }
 
@@ -179,6 +181,22 @@ actor FakeToolContext: ToolContext {
         workspaceCalls.append(.send(to: to, text: text))
         if let failure { throw failure }
         return sendAnswer
+    }
+
+    /// What the daemon answers `session.archive` (#702).
+    var archiveAnswer = ArchivedSession()
+
+    func setArchiveAnswer(_ answer: ArchivedSession) { archiveAnswer = answer }
+
+    func stopSession(_ id: String) async throws {
+        workspaceCalls.append(.stop(id))
+        if let failure { throw failure }
+    }
+
+    func archiveSession(_ id: String) async throws -> ArchivedSession {
+        workspaceCalls.append(.archive(id))
+        if let failure { throw failure }
+        return archiveAnswer
     }
 
     /// What the daemon answers `agent.compact` (#905).

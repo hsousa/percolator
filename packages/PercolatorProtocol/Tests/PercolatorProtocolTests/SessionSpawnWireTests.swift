@@ -60,6 +60,13 @@ import Testing
         #expect(try decode(Envelope.self, text) == envelope)
     }
 
+    @Test func theStopRequestRoundTripsWithGoldenJSON() throws {
+        let envelope = Envelope.request(id: 7, .sessionStop(SessionTarget(sessionID: session)))
+        let text = try json(envelope)
+        #expect(text == #"{"id":7,"method":"session.stop","params":{"sessionID":"h:s"},"type":"req"}"#)
+        #expect(try decode(Envelope.self, text) == envelope)
+    }
+
     @Test func theApprovalEventsRoundTrip() throws {
         let request = SpawnApprovalRequest(
             id: "r", sessionID: session, sessionName: "epic", promptExcerpt: "do x", workspace: "a new worktree off main",

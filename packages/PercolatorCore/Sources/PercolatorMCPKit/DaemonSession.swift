@@ -144,6 +144,33 @@ public actor DaemonSession: ToolContext {
         return sent
     }
 
+    /// `session.stop` of a child (#702). Resent after a lost connection: a second stop of an idle session does nothing.
+    public func stopSession(_ id: String) async throws {
+        guard let target = SessionID(string: id) else { throw ToolError("session must be a session id as session_list shows it (host:local)") }
+        let response = try await send(.sessionStop(SessionTarget(sessionID: target)))
+        guard case .session = response else { throw Self.unexpected(response) }
+    }
+
+    /// `session.archive` of a child (#702), never forced. The worktree goes with it only when clean and merged; an unmerged
+    /// branch or uncommitted changes (`branchUnmerged`/`workspaceDirty`) archive it with the worktree kept, and the answer
+    /// says why. Never resent: a lost answer may hide an archive that already happened.
+    public func archiveSession(_ id: String) async throws -> ArchivedSession {
+        guard let target = SessionID(string: id) else { throw ToolError("session must be a session id as session_list shows it (host:local)") }
+        func archive(removeWorktree: Bool) async throws {
+            let params = SessionArchiveParams(sessionID: target, removeWorktree: removeWorktree, force: false)
+            let response = try await send(.sessionArchive(params), resend: false, what: "session_archive", lost: .archive)
+            guard case .session = response else { throw Self.unexpected(response) }
+        }
+        do {
+            try await archive(removeWorktree: true)
+            return ArchivedSession()
+        } catch let error as ToolError where error.code == .branchUnmerged || error.code == .workspaceDirty {
+            try await archive(removeWorktree: false)
+            let why = error.code == .branchUnmerged ? "its branch has commits not merged into the default branch" : "it has uncommitted changes"
+            return ArchivedSession(worktreeKept: "\(why) (\(BrowserPage.safeLine(error.message)))")
+        }
+    }
+
     /// `agent.compact` of the agent this server was launched for (#905); no agent id (launch without one) = a tool error.
     public func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult {
         guard let agentID else { throw ToolError("this server wasn't launched for an agent (no PERCOLATOR_MCP_AGENT), so it can't compact one") }
@@ -276,7 +303,7 @@ public actor DaemonSession: ToolContext {
         case .invalidRequest where refusal.message.hasPrefix("Too many pending approvals"):
             return ToolError(refusal.message, gate: .tooManyPending)
         default:
-            return ToolError(refusal.message)
+            return ToolError(refusal.message, code: refusal.code)
         }
     }
 
@@ -367,6 +394,8 @@ public actor DaemonSession: ToolContext {
         case disk
         /// A spawned child session.
         case session
+        /// An archive of a child session (#702).
+        case archive
 
         var name: String {
             switch self {
@@ -374,7 +403,7 @@ public actor DaemonSession: ToolContext {
             case .simulator: "simulator"
             case .workspace: "workspace"
             case .disk: "checkout"
-            case .session: "daemon"
+            case .session, .archive: "daemon"
             }
         }
 
@@ -385,6 +414,7 @@ public actor DaemonSession: ToolContext {
             case .workspace: "workspace_layout"
             case .disk: "disk_usage"
             case .session: "the sidebar (a created session appears there)"
+            case .archive: "session_list (an archived session is gone from it)"
             }
         }
     }

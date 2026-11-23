@@ -37,6 +37,12 @@ public protocol ToolContext: Sendable {
     /// `session.send` (#701): messages the live session `to` (`host:local`). Never resent after a lost connection: the first
     /// request may have been delivered.
     func sendSession(to: String, text: String) async throws -> SessionSent
+    /// `session.stop` (#702): interrupts the turn of a child session this one created. Resent after a lost connection
+    /// (stopping twice is the same as once).
+    func stopSession(_ id: String) async throws
+    /// `session.archive` (#702) of a child session this one created: removes its worktree only when clean and merged, else
+    /// archives it and keeps the worktree, naming why. Never forced; never resent after a lost connection.
+    func archiveSession(_ id: String) async throws -> ArchivedSession
     /// `agent.compact` (#905) of the agent this server was launched for: queues its compaction behind the running turn.
     /// Resent after a lost connection (a compaction already queued answers `alreadyQueued`).
     func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult
@@ -105,11 +111,17 @@ public struct ToolError: Error, Sendable, Equatable, CustomStringConvertible {
     public let message: String
     /// Set only for site-gate refusals; the navigation tools use it to tell "no mark" and "redirected to an unapproved site" from errors.
     public let gate: SiteGate?
+    /// The daemon's refusal code when the error is one (#702: `session_archive` tells "branch unmerged" from a failure); not
+    /// part of equality.
+    public let code: ProtocolError.Code?
 
-    public init(_ message: String, gate: SiteGate? = nil) {
+    public init(_ message: String, gate: SiteGate? = nil, code: ProtocolError.Code? = nil) {
         self.message = message
         self.gate = gate
+        self.code = code
     }
+
+    public static func == (lhs: ToolError, rhs: ToolError) -> Bool { lhs.message == rhs.message && lhs.gate == rhs.gate }
 
     public var description: String { message }
 }
@@ -122,6 +134,14 @@ public struct ToolImage: Sendable, Equatable {
     public init(data: Data, mimeType: String) {
         self.data = data
         self.mimeType = mimeType
+    }
+}
+
+/// What `session_archive` did (#702): the child is archived either way; `worktreeKept` says why its worktree stayed.
+public struct ArchivedSession: Sendable, Equatable {
+    public var worktreeKept: String?
+    public init(worktreeKept: String? = nil) {
+        self.worktreeKept = worktreeKept
     }
 }
 

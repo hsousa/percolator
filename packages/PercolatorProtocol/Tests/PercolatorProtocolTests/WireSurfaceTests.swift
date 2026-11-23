@@ -54,6 +54,7 @@ import Testing
         case .heldMessageAnswer: "session.heldMessage.answer"
         case .sessionRevokeSpawnBudget: "session.revokeSpawnBudget"
         case .sessionDetach: "session.detach"
+        case .sessionStop: "session.stop"
         case .layoutApply: "layout.apply"
         case .layoutReveal: "layout.reveal"
         case .sessionMarkSeen: "session.markSeen"
@@ -476,6 +477,7 @@ import Testing
         124: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         125: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         126: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        127: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -560,6 +562,7 @@ import Testing
         124: ["mac", "ios", "cli", "test", "tool"],
         125: ["mac", "ios", "cli", "test", "tool"],
         126: ["mac", "ios", "cli", "test", "tool"],
+        127: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -641,6 +644,7 @@ import Testing
         124: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         125: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         126: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
+        127: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -693,6 +697,7 @@ import Testing
             .heldMessageAnswer(HeldMessageAnswerParams(messageID: "m", release: true)),
             .sessionRevokeSpawnBudget(SessionTarget(sessionID: session.id)),
             .sessionDetach(SessionTarget(sessionID: session.id)),
+            .sessionStop(SessionTarget(sessionID: session.id)),
             .layoutApply(LayoutApplyParams(sessionID: session.id, op: .closeTab(.diff))),
             .layoutReveal(LayoutRevealParams(sessionID: session.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session.id)),
@@ -1116,6 +1121,7 @@ import Testing
         124: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         125: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         126: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        127: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1268,5 +1274,6 @@ extension WireSurfaceTests {
         124: [64, 96, 96],
         125: [64, 96, 96],
         126: [64, 96, 96],
+        127: [64, 96, 96],
     ]
 }

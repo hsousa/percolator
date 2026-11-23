@@ -49,6 +49,8 @@ public enum Request: Sendable, Equatable {
     case sessionRevokeSpawnBudget(SessionTarget)
     /// `session.detach`: the person detaches a child session from its parent -> `.session` (the child, `parentID` nil). Person-only. Added in 124 (#704).
     case sessionDetach(SessionTarget)
+    /// `session.stop`: interrupts the turn of every agent in a session -> `.session`. A tool may stop only its own attached children. Added in 127 (#702).
+    case sessionStop(SessionTarget)
     /// `session.list`: a tool's agent lists every live session on the host -> `.sessionDigests`. Tool only. Added in 126 (#701).
     case sessionList(SessionListParams)
     /// `session.send`: a tool's agent messages another live session on the host -> `.sessionSent`. Tool only. Added in 126 (#701).
@@ -289,6 +291,7 @@ public enum Request: Sendable, Equatable {
         case .heldMessageAnswer: "session.heldMessage.answer"
         case .sessionRevokeSpawnBudget: "session.revokeSpawnBudget"
         case .sessionDetach: "session.detach"
+        case .sessionStop: "session.stop"
         case .projectBranches: "project.branches"
         case .projectIconImage: "project.iconImage"
         case .projectImportIcon: "project.importIcon"
@@ -457,6 +460,7 @@ public enum Request: Sendable, Equatable {
         case .heldMessageAnswer(let params): try container.encode(params, forKey: key)
         case .sessionRevokeSpawnBudget(let target): try container.encode(target, forKey: key)
         case .sessionDetach(let target): try container.encode(target, forKey: key)
+        case .sessionStop(let target): try container.encode(target, forKey: key)
         case .projectBranches(let params): try container.encode(params, forKey: key)
         case .projectIconImage(let params): try container.encode(params, forKey: key)
         case .projectImportIcon(let params): try container.encode(params, forKey: key)
@@ -600,6 +604,7 @@ public enum Request: Sendable, Equatable {
         case "session.heldMessage.answer": .heldMessageAnswer(try container.decode(HeldMessageAnswerParams.self, forKey: key))
         case "session.revokeSpawnBudget": .sessionRevokeSpawnBudget(try container.decode(SessionTarget.self, forKey: key))
         case "session.detach": .sessionDetach(try container.decode(SessionTarget.self, forKey: key))
+        case "session.stop": .sessionStop(try container.decode(SessionTarget.self, forKey: key))
         case "project.branches": .projectBranches(try container.decode(ProjectBranchesParams.self, forKey: key))
         case "project.iconImage": .projectIconImage(try container.decode(ProjectIconImageParams.self, forKey: key))
         case "project.importIcon": .projectImportIcon(try container.decode(ImportProjectIconParams.self, forKey: key))

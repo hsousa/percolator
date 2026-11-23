@@ -222,6 +222,8 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.revokeSpawnBudget(target.sessionID))
             case .sessionDetach(let target):
                 return .session(try await manager.detachSession(target.sessionID))
+            case .sessionStop(let target):
+                return .session(try await manager.stopSession(target.sessionID))
             case .linkPreview(let params):
                 return .linkPreview(try await linkPreview(params.url))
             case .sessionPreviewWorkspace(let params):
@@ -437,6 +439,13 @@ public struct RequestHandler: RequestHandling {
         case .sessionSend(let params):
             // `session_send` (#701): sent from its own session; reaches any live session on the host.
             return params.sessionID == scope.sessionID
+        case .sessionStop(let target):
+            // `session_stop` (#702): a child this session created, still attached.
+            return await store.session(target.sessionID)?.parentID == scope.sessionID
+        case .sessionArchive(let params):
+            // `session_archive` (#702): the same children, never forced and never stopping work (`session_stop` first).
+            guard !params.force, params.stopWork != true else { return false }
+            return await store.session(params.sessionID)?.parentID == scope.sessionID
         case .sessionSpawn(let params):
             // `session_create` (#699): spawned from its own session only (the daemon refuses a child, asks the person).
             return params.sessionID == scope.sessionID

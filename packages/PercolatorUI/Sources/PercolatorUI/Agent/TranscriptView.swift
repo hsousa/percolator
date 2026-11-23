@@ -2,11 +2,13 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The document-style transcript: follows its newest output while pinned (`TranscriptPin`), keeps the reading position
-/// otherwise, and shows a Jump to latest pill while not pinned. On macOS the rows live in a table that measures only
+/// otherwise, and shows a Latest pill while not pinned. On macOS the rows live in a table that measures only
 /// what shows (`TranscriptTable`).
 public struct TranscriptView: View {
     let rows: TranscriptRows
     let isTurnActive: Bool
+    /// The agent waits on the person (a question or a permission): flags the pill while scrolled up (#850).
+    let hasPendingAsk: Bool
     let retry: (() -> Void)?
     let hasMore: Bool
     let isLoadingOlder: Bool
@@ -16,7 +18,7 @@ public struct TranscriptView: View {
     /// the pill's jump requests (ADR 0016). The caller's: this view is rebuilt per streamed publish and holds none.
     let requests: AgentSurfaceState
     /// Mirrors the table (same for every agent: the table sets it on its first update).
-    @State private var showsJumpToLatest = false
+    @State private var jumpPill = JumpPillState.Mirror()
     @Environment(\.messageActionContext) private var messageActionContext
     #if os(macOS)
     /// How far the table runs under a top bar (#886: the tab strip, the toolbar): its first row starts below it.
@@ -26,24 +28,25 @@ public struct TranscriptView: View {
     #endif
 
     public init(
-        rows: [TranscriptRow], isTurnActive: Bool, retry: (() -> Void)?,
+        rows: [TranscriptRow], isTurnActive: Bool, hasPendingAsk: Bool = false, retry: (() -> Void)?,
         hasMore: Bool = false, isLoadingOlder: Bool = false, loadOlder: (@MainActor @Sendable () async -> Bool)? = nil,
         state: AgentSurfaceState
     ) {
         self.init(
-            rows: TranscriptRows(rows), isTurnActive: isTurnActive, retry: retry, hasMore: hasMore, isLoadingOlder: isLoadingOlder,
+            rows: TranscriptRows(rows), isTurnActive: isTurnActive, hasPendingAsk: hasPendingAsk, retry: retry, hasMore: hasMore, isLoadingOlder: isLoadingOlder,
             loadOlder: loadOlder, state: state
         )
     }
 
     /// `rows` from an `IncrementalTranscript` carry what changed since its previous output: the table compares only that.
     public init(
-        rows: TranscriptRows, isTurnActive: Bool, retry: (() -> Void)?,
+        rows: TranscriptRows, isTurnActive: Bool, hasPendingAsk: Bool = false, retry: (() -> Void)?,
         hasMore: Bool = false, isLoadingOlder: Bool = false, loadOlder: (@MainActor @Sendable () async -> Bool)? = nil,
         state: AgentSurfaceState
     ) {
         self.rows = rows
         self.isTurnActive = isTurnActive
+        self.hasPendingAsk = hasPendingAsk
         self.retry = retry
         self.hasMore = hasMore
         self.isLoadingOlder = isLoadingOlder
@@ -54,10 +57,10 @@ public struct TranscriptView: View {
     public var body: some View {
         container
             .overlay(alignment: .bottom) {
-                if showsJumpToLatest {
-                    JumpToLatestPill { [requests] in requests.jump() }
-                        .padding(.bottom, Spacing.m)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                if jumpPill.isAway {
+                    JumpToLatestHost(
+                        mirror: jumpPill, rows: rows, isTurnActive: isTurnActive, hasPendingAsk: hasPendingAsk
+                    ) { [requests] in requests.jump() }
                 }
             }
             // Reading stops with its row: when a rewind, a clear or a replaced page drops it, or the transcript goes away.
@@ -74,7 +77,7 @@ public struct TranscriptView: View {
         TranscriptTable(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: hasMore, isLoadingOlder: isLoadingOlder,
             loadOlder: loadOlder, followRequest: requests.followRequest, jumpRequest: requests.jumpRequest,
-            memory: requests.transcript, obscuredTop: obscuredTop, showsJumpToLatest: $showsJumpToLatest
+            memory: requests.transcript, obscuredTop: obscuredTop, jumpPill: $jumpPill
         )
         // On the table's scroll view only: the pill above is a sibling, so a query for `transcript` never matches it.
         .accessibilityIdentifier("transcript")

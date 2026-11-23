@@ -156,4 +156,20 @@ final class AgentSwitchUITests: PercolatorUITestCase {
         wait(inView, "one came back elsewhere than where it was read")
         XCTAssertTrue(element("jump-to-latest").waitForExistence(timeout: 10), "one came back without Jump to latest")
     }
+
+    /// The pill (#850) reads "Latest" while nothing arrived since the person left the end, and goes once pressed.
+    func testTheLatestPillIsOfferedFarFromTheEndAndGoesWhenPressed() async throws {
+        try installLongReplyFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "one"])
+        launchApp()
+        show("one")
+        sendPrompt("read me first")
+        XCTAssertTrue(transcriptText("Line 80 of a long reply.").waitForExistence(timeout: 20), "the reply never arrived")
+        app.scrollViews["transcript"].firstMatch.scroll(byDeltaX: 0, deltaY: 20_000)
+        let pill = element("jump-to-latest")
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), "no pill far from the end")
+        XCTAssertTrue(pill.label.hasPrefix("Latest"), "unexpected pill label: \(pill.label)")
+        pill.click()
+        waitUntilGone("jump-to-latest")
+    }
 }

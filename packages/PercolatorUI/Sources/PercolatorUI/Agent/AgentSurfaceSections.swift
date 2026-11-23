@@ -33,6 +33,7 @@ struct AgentTranscriptSection: View {
         TranscriptView(
             rows: transcript.rows(for: session, activity: activity),
             isTurnActive: activity.isTurnActive,
+            hasPendingAsk: !session.pendingRequests.isEmpty,
             retry: AgentSurfaceRules.canRetry(mode: activity.mode, block: providerBlock) ? retry : nil,
             hasMore: session.hasMore,
             isLoadingOlder: session.isLoadingOlder,

@@ -21,8 +21,9 @@ struct TranscriptTable: NSViewRepresentable {
     let memory: TranscriptMemory?
     /// How far the scroll view runs under a top bar (#886): added to the top spacer, the scroller starts below it.
     var obscuredTop = 0.0
-    /// Mirrors "not pinned" for the pill; written on the next run-loop turn, never during an update.
-    @Binding var showsJumpToLatest: Bool
+    /// Mirrors "not pinned" and the pill's visibility for the pill (#850); written on the next run-loop turn, never
+    /// during an update.
+    @Binding var jumpPill: JumpPillState.Mirror
 
     func makeCoordinator() -> TranscriptTableCoordinator { TranscriptTableCoordinator() }
 
@@ -33,7 +34,7 @@ struct TranscriptTable: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         let coordinator = context.coordinator
         context.environment.composerTypeAheadLink?.transcript = scrollView
-        coordinator.showsJumpToLatest = $showsJumpToLatest
+        coordinator.jumpPill = $jumpPill
         coordinator.environmentReducesMotion = context.environment.accessibilityReduceMotion
         coordinator.textMotion = context.environment.textMotion
         coordinator.setObscuredTop(obscuredTop)
@@ -95,7 +96,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// The least a live resize lays out above and below the viewport per step.
     static let prefetchMargin = 240.0
 
-    var showsJumpToLatest: Binding<Bool>?
+    var jumpPill: Binding<JumpPillState.Mirror>?
     /// Reduce Motion as the environment says.
     var environmentReducesMotion = false
     var reduceMotion: Bool { reduceMotionOverride ?? environmentReducesMotion }
@@ -182,6 +183,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// `TranscriptBottomPadding`. Cleared by `retarget`.
     var bottomPadding = TranscriptBottomPadding()
     private(set) var publishedPinned = true
+    /// What the pill was last told (#850).
+    private(set) var publishedPill = JumpPillState.Mirror()
     private var lastWidth = 0.0
     private var lastViewportHeight = 0.0
     var pendingHeightChanges = Set<String>()
@@ -823,13 +826,29 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// Unpinned by the table itself (a tall reply, #856), the pill told.
     func stopFollowing() { scroller.stopFollowing(); publishPin() }
 
+    /// The newest row that counts for the pill's "N new" (#850).
+    private func lastCountedRowID() -> String? {
+        for item in items.reversed() {
+            if case .row(let row) = item, JumpPillState.counts(row) { return row.id }
+        }
+        return nil
+    }
+
     private func publishPin() {
         let pinned = scroller.pin.isPinned
-        guard pinned != publishedPinned else { return }
         publishedPinned = pinned
+        // Following (the hot path: every scroll tick and streamed chunk) with nothing to tell.
+        if pinned && !publishedPill.isAway { return }
+        let geometry = geometry()
+        let next = JumpPillState.next(
+            publishedPill, isPinned: pinned, distance: max(0, geometry.contentHeight - geometry.offset - geometry.containerHeight),
+            lastRowID: lastCountedRowID()
+        )
+        guard next != publishedPill else { return }
+        publishedPill = next
         onNextTurn { coordinator in
-            guard let binding = coordinator.showsJumpToLatest, binding.wrappedValue == pinned else { return }
-            withAnimation(Motion.toggle(reduceMotion: coordinator.reduceMotion)) { binding.wrappedValue = !pinned }
+            guard let binding = coordinator.jumpPill, binding.wrappedValue != next else { return }
+            withAnimation(Motion.toggle(reduceMotion: coordinator.reduceMotion)) { binding.wrappedValue = next }
         }
     }
 

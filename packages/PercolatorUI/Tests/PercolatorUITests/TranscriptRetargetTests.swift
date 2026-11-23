@@ -556,6 +556,7 @@ import Testing
         #expect(abs(try Self.offset(of: read.id, opened.probe) - read.offset) <= 0.5)
         #expect(!coordinator.scroller.pin.isPinned)
         #expect(!coordinator.publishedPinned, "Jump to latest is offered")
+        #expect(coordinator.publishedPill.isAway && coordinator.publishedPill.anchorID != nil, "the pill knows the last row seen")
         await opened.probe.settle()
         let now = try Self.reading(opened.probe)
         #expect(now.id == read.id && abs(now.offset - read.offset) <= 0.5, "\(now) vs \(read)")

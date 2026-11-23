@@ -14,7 +14,7 @@ public enum PersonOnly: Hashable, Sendable {
     public static func candidate(_ request: Request) -> PersonOnly? {
         switch request {
         case .agentRespond, .browserSitesAnswer, .personApprovalAnswer, .spawnApprovalAnswer, .sessionRevokeSpawnBudget,
-             .sessionDetach: .answer
+             .sessionDetach, .heldMessageAnswer: .answer
         case .pairingApprove: .approvable(summary: "Pair a new device with this Mac")
         case .invitationCreate: .approvable(summary: "Create an invitation to pair a device")
         case .remoteConfigure: .approvable(summary: "Change remote access")

@@ -50,7 +50,8 @@ struct ManagerFixture {
         mcp: (tokens: ToolTokenRegistry, command: URL?)? = nil,
         upsertWindow: Duration = StateStore.defaultUpsertWindow,
         worktreeReuse: Bool = false,
-        spawnClock: any Clock<Duration> = ContinuousClock()
+        spawnClock: any Clock<Duration> = ContinuousClock(),
+        messageClock: ManualClock? = nil
     ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -99,10 +100,12 @@ struct ManagerFixture {
             shell: shell.executable, registry: registry, paths: paths, flushInterval: flushInterval, flushMaxStaleness: flushMaxStaleness, flushClock: flushClock, subscriberPendingLimit: subscriberPendingLimit,
             now: { now }
         )
+        var messageElapsed: (@Sendable () -> Duration)?
+        if let messageClock { messageElapsed = { messageClock.now.offset } }
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
             terminals: terminals, accounts: accounts, paths: paths, hostID: host, cleaner: cleaner, now: { now },
-            spawnClock: spawnClock
+            spawnClock: spawnClock, messageElapsed: messageElapsed
         )
         await manager.installQueueHooks()
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")

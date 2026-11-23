@@ -57,6 +57,7 @@ extension SessionManager {
             await startHeldQueue(agentID)
         }
         await deliverAllChildEvents()
+        await deliverAllSessionMessages()
     }
 
     private func continueTurn(_ turn: InterruptedTurn) async {

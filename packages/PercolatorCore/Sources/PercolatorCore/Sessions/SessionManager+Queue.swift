@@ -140,9 +140,13 @@ extension SessionManager {
     /// being refused, but only when there is something to do, so an empty queue never holds a prompt off. (A prompt that joins
     /// the queue after this found it empty starts the head itself: `deliver` checks the turn again.)
     func turnSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool = false) async {
+        if !housekeeping { noteMessageTurnEnded(sessionID) }
         await settleQueue(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping)
         // Events that came in during the turn go out as one turn (#700), unless the queue just started the next one.
-        if succeeded { await deliverChildEvents(to: sessionID) }
+        if succeeded {
+            await deliverChildEvents(to: sessionID)
+            await deliverSessionMessages(to: sessionID)
+        }
     }
 
     private func settleQueue(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool) async {

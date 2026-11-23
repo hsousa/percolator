@@ -319,6 +319,11 @@ import PercolatorProtocol
             .sessionRevokeSpawnBudget(SessionTarget(sessionID: session)),
             // The person's (#704): a tool never detaches a child from its parent.
             .sessionDetach(SessionTarget(sessionID: session)),
+            // Allowed only from the caller's own session (`SessionMessageToolTests`): another's is denied.
+            .sessionList(SessionListParams(sessionID: rig.other.id)),
+            .sessionSend(SessionSendParams(sessionID: rig.other.id, to: session, text: "x")),
+            // The person's (#701): a tool never releases or drops a held message.
+            .heldMessageAnswer(HeldMessageAnswerParams(messageID: "m", release: true)),
             .layoutApply(LayoutApplyParams(sessionID: session, op: .closeTab(.agent(agent)))),
             .layoutReveal(LayoutRevealParams(sessionID: rig.other.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session)),
@@ -448,7 +453,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 159
+    static let kindCount = 162
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -644,6 +649,9 @@ import PercolatorProtocol
         case .spawnApprovalAnswer: 156
         case .sessionRevokeSpawnBudget: 157
         case .sessionDetach: 158
+        case .sessionList: 159
+        case .sessionSend: 160
+        case .heldMessageAnswer: 161
         }
     }
 }

@@ -138,6 +138,12 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     public internal(set) var pendingSpawnApprovals: [SpawnApprovalRequest] = []
     @ObservationIgnored var answeringSpawnApprovals: Set<String> = []
     @ObservationIgnored var spawnResolvedWhileAnswering: Set<String> = []
+    /// Messages between sessions the hop guard holds for the person (#701, ADR 0012), in arrival order: `session.messageHeld`
+    /// appends (by id), `.resolved` removes, `answerHeldMessage` removes at once (restored on failure). Reset on every
+    /// (re)connect: the daemon replays what is held after the Welcome.
+    public internal(set) var heldMessages: [HeldSessionMessage] = []
+    @ObservationIgnored var answeringHeldMessages: Set<String> = []
+    @ObservationIgnored var heldResolvedWhileAnswering: Set<String> = []
     /// Devices paired with this daemon (`device.list`, then `devices` events).
     public private(set) var devices: [Device] = [] {
         didSet { devicesRevision &+= 1 }
@@ -605,6 +611,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         pendingBrowserApprovals = []
         pendingPersonApprovals = []
         pendingSpawnApprovals = []
+        heldMessages = []
         pendingPairing = nil
         devices = []
         remoteStatus = nil
@@ -633,6 +640,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .personApprovalResolved(let id): notePersonApprovalResolved(id)
         case .spawnApprovalRequested(let request): noteSpawnApproval(request)
         case .spawnApprovalResolved(let id): noteSpawnApprovalResolved(id)
+        case .heldMessageHeld(let message): noteHeldMessage(message)
+        case .heldMessageResolved(let id): noteHeldMessageResolved(id)
         default: break
         }
         guard sequenced.seq > lastSeq else { return }
@@ -683,6 +692,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .browserApprovalRequested, .browserApprovalResolved: break  // applied above, before the seq guard
         case .personApprovalRequested, .personApprovalResolved: break  // applied above, before the seq guard
         case .spawnApprovalRequested, .spawnApprovalResolved: break  // applied above, before the seq guard
+        case .heldMessageHeld, .heldMessageResolved: break  // applied above, before the seq guard
         case .diskLowSpace(let report): lowSpaceReportFanOut.yield(report)  // one-shot; the menu bar helper notifies from it
         case .diskLowSpaceState(let state): lowSpaceVolumes = state.volumes
         case .diskUsageProgress(let progress): diskScanProgress[progress.projectID] = progress

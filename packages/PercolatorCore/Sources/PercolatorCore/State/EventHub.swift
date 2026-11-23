@@ -48,11 +48,12 @@ public final class EventHub: Sendable {
         case let .browserViewer(viewer): .keys([CoalescingKey.session(viewer.sessionID)])
         case let .browserApprovalRequested(request): .keys([CoalescingKey.session(request.sessionID)])
         case let .spawnApprovalRequested(request): .keys([CoalescingKey.session(request.sessionID)])
+        case let .heldMessageHeld(held): .keys([CoalescingKey.session(held.from), CoalescingKey.session(held.to)])
         case .projectRemoved, .sidebar, .personApprovalRequested: .all
         case .sessionUpserted, .projectUpserted, .accountsDefault, .accountsUpdated, .usageUpdated, .modelCatalogUpdated,
              .slashCommandsUpdated, .slashCommandUsageUpdated, .providersUpdated, .accountLoginNeedsCode, .accountLoginResult, .pairingRequested,
              .pairingResult, .devicesUpdated, .remoteStatusUpdated, .invitationResult, .daemonStopping, .daemonDrain,
-             .hostAccessUpdated, .hostSettingsUpdated, .browserApprovalResolved, .personApprovalResolved, .spawnApprovalResolved, .diskLowSpace, .diskLowSpaceState,
+             .hostAccessUpdated, .hostSettingsUpdated, .browserApprovalResolved, .personApprovalResolved, .spawnApprovalResolved, .heldMessageResolved, .diskLowSpace, .diskLowSpaceState,
              .diskUsageProgress:
             .none
         }

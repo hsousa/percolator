@@ -377,7 +377,10 @@ private struct AgentSurfaceHost: View, Equatable {
             state: scene.surfaceState(for: agentID),
             // Agents of this session asking to start a child session (#699): answered in the card, person-only.
             spawnApprovals: store.pendingSpawnApprovals.filter { $0.sessionID == sessionID },
-            onAnswerSpawn: { [weak store] id, answer in try await store?.answerSpawnApproval(id, answer) }
+            onAnswerSpawn: { [weak store] id, answer in try await store?.answerSpawnApproval(id, answer) },
+            // Messages this session's agents sent that the hop guard holds (#701): released or dropped in the card, person-only.
+            heldMessages: store.heldMessages.filter { $0.from == sessionID },
+            onAnswerHeld: { [weak store] id, release in try await store?.answerHeldMessage(id, release: release) }
         )
         // The agent's transcript layouts (ADR 0014), kept with its warm session: a switch back lays nothing out.
         .environment(\.transcriptLayouts, TranscriptLayoutSource(scope: actions.host, agent: agentID))

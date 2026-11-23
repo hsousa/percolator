@@ -149,6 +149,7 @@ public struct RequestHandler: RequestHandling {
     public func pendingNotices(scope: ToolScope?) async -> [Event] {
         guard scope == nil else { return [] }
         let spawns = await manager.pendingSpawnApprovals().map { Event.spawnApprovalRequested($0) }
+            + (await manager.pendingHeldMessages()).map { Event.heldMessageHeld($0) }
         guard let browser else { return spawns }
         return await browser.pendingApprovals().map { .browserApprovalRequested($0) } + spawns
     }
@@ -203,6 +204,16 @@ public struct RequestHandler: RequestHandling {
                 // Only a tool's agent spawns (`allows` pins its own session); the person and the apps never send it.
                 guard isTool else { return .failure(ProtocolError(code: .permissionDenied, message: "session.spawn is only for an agent's tool")) }
                 return .sessionCreated(try await manager.spawnSession(params, asker: connection))
+            case .sessionList(let params):
+                guard isTool else { return .failure(ProtocolError(code: .permissionDenied, message: "session.list is only for an agent's tool")) }
+                return .sessionDigests(try await manager.listSessions(for: params.sessionID))
+            case .sessionSend(let params):
+                guard isTool else { return .failure(ProtocolError(code: .permissionDenied, message: "session.send is only for an agent's tool")) }
+                return .sessionSent(try await manager.sendSessionMessage(params))
+            case .heldMessageAnswer(let params):
+                // Person-only (`PersonOnly.candidate`): the gate admitted it.
+                try await manager.answerHeldMessage(params)
+                return .accepted
             case .spawnApprovalAnswer(let params):
                 // Person-only (`PersonOnly.candidate`): the gate admitted it.
                 try await manager.answerSpawnApproval(params)
@@ -419,6 +430,12 @@ public struct RequestHandler: RequestHandling {
             return params.sessionID == scope.sessionID && params.branch == nil
         case .sessionReport(let params):
             // `session_report` (#698): its own session's outcome only.
+            return params.sessionID == scope.sessionID
+        case .sessionList(let params):
+            // `session_list` (#701): asked from its own session; the answer reaches the whole host (metadata only).
+            return params.sessionID == scope.sessionID
+        case .sessionSend(let params):
+            // `session_send` (#701): sent from its own session; reaches any live session on the host.
             return params.sessionID == scope.sessionID
         case .sessionSpawn(let params):
             // `session_create` (#699): spawned from its own session only (the daemon refuses a child, asks the person).

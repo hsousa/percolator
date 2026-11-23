@@ -47,6 +47,9 @@ public struct AgentSurfaceView: View {
     /// Open spawn requests of this session's agents (#699) and the answer path; nil `onAnswerSpawn` (a host without one) shows none.
     let spawnApprovals: [SpawnApprovalRequest]
     let onAnswerSpawn: (@MainActor (String, SpawnApprovalAnswer) async throws -> Void)?
+    /// Messages between sessions held for the person (#701) that this session sent, and the answer path (release or drop).
+    let heldMessages: [HeldSessionMessage]
+    let onAnswerHeld: (@MainActor (String, Bool) async throws -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The composer's field is first responder (both ways; a plain Bool: `ComposerTextView.focus`).
     @State private var composerFocused = false
@@ -118,10 +121,14 @@ public struct AgentSurfaceView: View {
         onNewSessionInstead: ((String) -> Void)? = nil, onArchiveInstead: (() -> Void)? = nil,
         providerRecovery: ProviderRecovery = ProviderRecovery(), state: AgentSurfaceState? = nil,
         spawnApprovals: [SpawnApprovalRequest] = [],
-        onAnswerSpawn: (@MainActor (String, SpawnApprovalAnswer) async throws -> Void)? = nil
+        onAnswerSpawn: (@MainActor (String, SpawnApprovalAnswer) async throws -> Void)? = nil,
+        heldMessages: [HeldSessionMessage] = [],
+        onAnswerHeld: (@MainActor (String, Bool) async throws -> Void)? = nil
     ) {
         self.spawnApprovals = spawnApprovals
         self.onAnswerSpawn = onAnswerSpawn
+        self.heldMessages = heldMessages
+        self.onAnswerHeld = onAnswerHeld
         self.state = state
         self.providerRecovery = providerRecovery
         self.providerBlock = providerBlock
@@ -200,6 +207,19 @@ public struct AgentSurfaceView: View {
                         answer: onAnswerSpawn
                     )
                     .id(request.id)
+                    .padding(.horizontal, AgentSurfaceRules.blockInset)
+                    .contentColumn()
+                }
+            }
+
+            if let onAnswerHeld {
+                // Messages this session's agents sent that the hop guard holds (#701): the person releases or drops them here.
+                ForEach(heldMessages) { message in
+                    HeldMessageRow(
+                        message: message, bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(surfaceHeight: surfaceHeight, requests: facts.pendingRequests.count + heldMessages.count),
+                        answer: onAnswerHeld
+                    )
+                    .id(message.id)
                     .padding(.horizontal, AgentSurfaceRules.blockInset)
                     .contentColumn()
                 }

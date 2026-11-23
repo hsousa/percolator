@@ -30,6 +30,19 @@ public actor SessionManager {
     var spawnReservations: [SessionID: Int] = [:]
     /// Child events waiting for their parent's next turn (#700, `+ChildEvents`).
     var childEvents: [SessionID: [ChildEvent]] = [:]
+    /// Messages waiting for their recipient's next turn (#701, `+Messages`).
+    var sessionMessages: [SessionID: [SessionMessage]] = [:]
+    /// Messages the hop guard holds for the person, by id, with their arrival order and reasons.
+    var heldMessages: [String: SessionMessage] = [:]
+    var heldOrder: [String] = []
+    var heldReasons: [String: String] = [:]
+    /// Hops of the message-triggered turn each session is running now; absent = the turn is not a message's.
+    var messageHops: [SessionID: Int] = [:]
+    var messageGuard = MessageGuard()
+    /// Time since an origin, for the hop guard's window (`ManualClock` in tests).
+    let messageElapsed: @Sendable () -> Duration
+    /// Message events go out in order through one serial chain.
+    var messageEventTail: Task<Void, Never>?
     let now: @Sendable () -> Date
     private var busySessions: Set<SessionID> = []
     private(set) var shuttingDown = false
@@ -153,8 +166,11 @@ public actor SessionManager {
         hostID: HostID,
         cleaner: (any WorktreeArtifactCleaning)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
-        spawnClock: any Clock<Duration> = ContinuousClock()
+        spawnClock: any Clock<Duration> = ContinuousClock(),
+        messageElapsed: (@Sendable () -> Duration)? = nil
     ) {
+        let origin = ContinuousClock.now
+        self.messageElapsed = messageElapsed ?? { origin.duration(to: .now) }
         self.spawnApprovals = SpawnApprovals(publish: { await store.publishNotice($0) }, clock: spawnClock, now: now)
         self.cleaner = cleaner
         self.store = store
@@ -550,6 +566,7 @@ public actor SessionManager {
         if archived.status == .archived {
             await namer?.cancel(session: archived.id)
             dropChildEvents(of: archived.id)
+            dropMessages(of: archived.id)
         }
         return archived
     }

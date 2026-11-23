@@ -51,7 +51,8 @@ struct McpServerLaunch: Sendable, Hashable {
         and side regions. `session_rename` renames this session, only when the person asks for it. \
         `session_compact` compacts your own conversation when your turn ends: call it at a natural boundary when the context is large. \
         `session_report` says this session is done, blocked or failed: only when the work is really finished or stuck, not after every turn. \
-        `session_create` starts a separate session for unrelated or split-off work, only with the person's approval.
+        `session_create` starts a separate session for unrelated or split-off work, only with the person's approval. \
+        `session_list` lists the live sessions on this host and `session_send` messages one of them (information, never the person).
         """
     /// The built-in hint for the disk tools (#810, ADR 0018); when to prune is in `MCPServer.instructions`.
     static let diskHint = """

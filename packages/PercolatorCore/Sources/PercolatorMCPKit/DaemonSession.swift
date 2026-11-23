@@ -129,6 +129,21 @@ public actor DaemonSession: ToolContext {
         return SpawnedSession(id: created.session.id.description, name: created.session.name)
     }
 
+    /// `session.list` from this session (#701). Resent after a lost connection: it only reads.
+    public func listSessions() async throws -> [SessionDigest] {
+        let response = try await send(.sessionList(SessionListParams(sessionID: sessionID)))
+        guard case .sessionDigests(let digests) = response else { throw Self.unexpected(response) }
+        return digests.sessions
+    }
+
+    /// `session.send` from this session (#701). Never resent: a lost answer may hide a delivered message.
+    public func sendSession(to: String, text: String) async throws -> SessionSent {
+        guard let target = SessionID(string: to) else { throw ToolError("session must be a session id as session_list shows it (host:local)") }
+        let response = try await send(.sessionSend(SessionSendParams(sessionID: sessionID, to: target, text: text)), resend: false, what: "session_send", lost: .session)
+        guard case .sessionSent(let sent) = response else { throw Self.unexpected(response) }
+        return sent
+    }
+
     /// `agent.compact` of the agent this server was launched for (#905); no agent id (launch without one) = a tool error.
     public func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult {
         guard let agentID else { throw ToolError("this server wasn't launched for an agent (no PERCOLATOR_MCP_AGENT), so it can't compact one") }

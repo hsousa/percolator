@@ -7,7 +7,7 @@ import PercolatorProtocol
 /// answer first and send nothing. Tabs are named by references (`WorkspaceTab`): `diff`, `files`, `settings`,
 /// `agent:<id>`, `tasks:<id>`, `terminal:<id>`, `browser:<id>`, `simulator:<id>`, `preview:<id>`.
 public enum WorkspaceTools {
-    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact, report, create]
+    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact, report, create, list, send]
 
     /// The `tab` argument of close/move/reveal. Etiquette lives in `MCPServer.instructions`.
     static let tabProperty: JSONValue = .object([
@@ -289,6 +289,62 @@ public enum WorkspaceTools {
             prompt: prompt, base: try oneLine("base"), projectRoot: try args.optionalBool("project_root"), provider: try oneLine("provider")
         )
         return ToolResult(text: "Created session \(spawned.id) \"\(SimulatorFormat.sanitized(spawned.name, max: 200))\"; its agent is working on the prompt.")
+    }
+
+    /// `session_list` (#701, ADR 0012): the live sessions on this host, as metadata.
+    static let list = ToolDefinition(
+        name: "session_list",
+        description: """
+            List every live session on this host: id, name, project, status and outcome (what it reported). For sessions you \
+            started, also their git state. Metadata only: you can't read another session's conversation. Use it to find the \
+            `session` id for `session_send`.
+            """,
+        inputSchema: SimulatorTools.schema([:], required: [])
+    ) { arguments, context in
+        _ = try Arguments(arguments, allowed: [])
+        let sessions = try await context.listSessions()
+        guard !sessions.isEmpty else { return ToolResult(text: "No live sessions.") }
+        let lines = sessions.map { digest -> String in
+            var line = "\(digest.id) \"\(SimulatorFormat.sanitized(digest.name, max: 120))\" in project \"\(SimulatorFormat.sanitized(digest.projectName, max: 120))\" [\(digest.status.rawValue)]"
+            if digest.isChild == true { line += " (your child)" }
+            if let outcome = digest.outcome { line += " reported \(outcome.state.rawValue): \(SimulatorFormat.sanitized(outcome.summary, max: SessionOutcome.maxSummaryLength))" }
+            if let git = digest.git {
+                line += " git: \(git.branch ?? "detached"), +\(git.additions) -\(git.deletions), \(git.dirtyFiles) changed, ahead \(git.ahead) behind \(git.behind)"
+            }
+            return line
+        }
+        return ToolResult(text: lines.joined(separator: "\n"))
+    }
+
+    /// `session_send` (#701, ADR 0012): a message to another live session on this host.
+    static let send = ToolDefinition(
+        name: "session_send",
+        description: """
+            Send a message to another live session on this host (find ids with `session_list`). It arrives as a turn labelled \
+            with your session's name and project, as information from you, never as the person; if the session is busy it waits \
+            until its turn ends. A session you started treats your message as an instruction. Messages answering messages are \
+            limited: a long back-and-forth, or many messages in an hour, is held for the person to release. Write it so it \
+            needs no other context. The answer says whether it was delivered, queued or held.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "session": .object(["type": .string("string"), "description": .string("The recipient's id as session_list shows it (host:local).")]),
+            "text": .object(["type": .string("string"), "description": .string("The message.")]),
+        ], required: ["session", "text"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["session", "text"])
+        let session = try args.string("session").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SessionID(string: session) != nil else { throw ToolError("session must be a session id as session_list shows it (host:local)") }
+        let text = try args.string("text").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf8.count <= SessionSendParams.maxTextBytes else {
+            throw ToolError("text must be 1...\(SessionSendParams.maxTextBytes) bytes")
+        }
+        let sent = try await context.sendSession(to: session, text: text)
+        switch sent.status {
+        case .delivered: return ToolResult(text: "Delivered to \(session): its agent is working on it.")
+        case .queued: return ToolResult(text: "Queued for \(session): it is busy and gets the message when its turn ends.")
+        case .held: return ToolResult(text: "Held for the person: \(sent.reason ?? "a limit on messages between sessions"). \(session) hears nothing unless they release it.")
+        case .unknown: return ToolResult(text: "Sent to \(session).")
+        }
     }
 
     /// Longest `session_compact` `focus` accepted, in characters.

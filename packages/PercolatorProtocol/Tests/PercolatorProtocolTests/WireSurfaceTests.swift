@@ -49,6 +49,9 @@ import Testing
         case .sessionReport: "session.report"
         case .sessionSpawn: "session.spawn"
         case .spawnApprovalAnswer: "session.spawnApproval.answer"
+        case .sessionList: "session.list"
+        case .sessionSend: "session.send"
+        case .heldMessageAnswer: "session.heldMessage.answer"
         case .sessionRevokeSpawnBudget: "session.revokeSpawnBudget"
         case .sessionDetach: "session.detach"
         case .layoutApply: "layout.apply"
@@ -195,6 +198,8 @@ import Testing
         case .trustFile: "trustFile"
         case .session: "session"
         case .sessionCreated: "sessionCreated"
+        case .sessionDigests: "sessionDigests"
+        case .sessionSent: "sessionSent"
         case .agent: "agent"
         case .workspacePreview: "workspacePreview"
         case .branches: "branches"
@@ -287,6 +292,8 @@ import Testing
         case .layoutRevealed: "layout.revealed"
         case .spawnApprovalRequested: "session.spawnApproval"
         case .spawnApprovalResolved: "session.spawnApproval.resolved"
+        case .heldMessageHeld: "session.messageHeld"
+        case .heldMessageResolved: "session.messageHeld.resolved"
         case .personApprovalRequested: "person.approval"
         case .personApprovalResolved: "person.approval.resolved"
         case .diskLowSpace: "disk.lowSpace"
@@ -468,6 +475,7 @@ import Testing
         123: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         124: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         125: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        126: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -551,6 +559,7 @@ import Testing
         123: ["mac", "ios", "cli", "test", "tool"],
         124: ["mac", "ios", "cli", "test", "tool"],
         125: ["mac", "ios", "cli", "test", "tool"],
+        126: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -631,6 +640,7 @@ import Testing
         123: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         124: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         125: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
+        126: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -678,6 +688,9 @@ import Testing
             .sessionReport(SessionReportParams(sessionID: session.id, state: .done, summary: "s")),
             .sessionSpawn(SessionSpawnParams(sessionID: session.id, prompt: "p")),
             .spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .deny)),
+            .sessionList(SessionListParams(sessionID: session.id)),
+            .sessionSend(SessionSendParams(sessionID: session.id, to: session.id, text: "t")),
+            .heldMessageAnswer(HeldMessageAnswerParams(messageID: "m", release: true)),
             .sessionRevokeSpawnBudget(SessionTarget(sessionID: session.id)),
             .sessionDetach(SessionTarget(sessionID: session.id)),
             .layoutApply(LayoutApplyParams(sessionID: session.id, op: .closeTab(.diff))),
@@ -819,6 +832,8 @@ import Testing
             .trustFile(TrustFile(file: ".mcp.json", current: .absent, approved: nil)),
             .session(session),
             .sessionCreated(SessionCreated(session: session, promptError: nil)),
+            .sessionDigests(SessionDigests(sessions: [])),
+            .sessionSent(SessionSent(status: .held, reason: "r")),
             .agent(Agent(id: agent, conversationID: nil, previousConversationIDs: [])),
             .workspacePreview(WorkspacePreview(kind: .worktree, branch: "b", directoryName: "d")),
             .branches(ProjectBranches(branches: [BranchInfo(name: "main")], defaultBase: "HEAD")),
@@ -900,6 +915,8 @@ import Testing
                 id: "r", sessionID: session.id, sessionName: "n", promptExcerpt: "p", workspace: "w", expiresAt: Date(timeIntervalSince1970: 0)
             )),
             .spawnApprovalResolved("r"),
+            .heldMessageHeld(HeldSessionMessage(id: "m", from: session.id, fromName: "a", to: session.id, toName: "b", excerpt: "e", reason: "r")),
+            .heldMessageResolved("m"),
             .personApprovalRequested(PersonApprovalRequest(id: "r", summary: "s", origin: "o", provenance: "p", expiresAt: Date(timeIntervalSince1970: 0))),
             .personApprovalResolved("r"),
             .diskLowSpace(DiskLowSpaceWireTests.report), .diskLowSpaceState(DiskLowSpaceStateWireTests.state),
@@ -1098,6 +1115,7 @@ import Testing
         123: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         124: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         125: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        126: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1249,5 +1267,6 @@ extension WireSurfaceTests {
         123: [64, 96, 96],
         124: [64, 96, 96],
         125: [64, 96, 96],
+        126: [64, 96, 96],
     ]
 }

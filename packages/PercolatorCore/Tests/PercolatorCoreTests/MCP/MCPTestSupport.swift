@@ -46,6 +46,8 @@ actor FakeToolContext: ToolContext {
         case rename(String)
         case report(SessionOutcomeState, String)
         case spawn(prompt: String, base: String?, projectRoot: Bool?, provider: String?)
+        case list
+        case send(to: String, text: String)
         case compact(focus: String?, minTokens: Int?)
     }
 
@@ -158,6 +160,25 @@ actor FakeToolContext: ToolContext {
         workspaceCalls.append(.spawn(prompt: prompt, base: base, projectRoot: projectRoot, provider: provider))
         if let failure { throw failure }
         return spawnAnswer
+    }
+
+    /// What the daemon answers `session.list` and `session.send` (#701).
+    var listAnswer: [SessionDigest] = []
+    var sendAnswer = SessionSent(status: .delivered)
+
+    func setListAnswer(_ answer: [SessionDigest]) { listAnswer = answer }
+    func setSendAnswer(_ answer: SessionSent) { sendAnswer = answer }
+
+    func listSessions() async throws -> [SessionDigest] {
+        workspaceCalls.append(.list)
+        if let failure { throw failure }
+        return listAnswer
+    }
+
+    func sendSession(to: String, text: String) async throws -> SessionSent {
+        workspaceCalls.append(.send(to: to, text: text))
+        if let failure { throw failure }
+        return sendAnswer
     }
 
     /// What the daemon answers `agent.compact` (#905).

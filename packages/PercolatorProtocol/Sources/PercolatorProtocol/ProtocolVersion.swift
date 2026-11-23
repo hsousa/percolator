@@ -150,6 +150,8 @@
 /// 124: `session.detach` (`SessionTarget`) -> `.session` (person-only; clears `Session.parentID`) (#704)
 /// 125: `ProjectSettingKey`/`HostSettingKey` `agent.autoResumeOnLimit` (bool, git only for projects),
 ///     `HostSettings.autoResumeOnLimit` (optional) (#912)
+/// 126: `session.list` (`SessionListParams`) -> `.sessionDigests`, `session.send` (`SessionSendParams`) -> `.sessionSent`,
+///     `session.heldMessage.answer` -> `.accepted`, events `session.messageHeld|.resolved` (#701)
 public enum ProtocolVersion {
-    public static let current = 125
+    public static let current = 126
 }

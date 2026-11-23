@@ -81,6 +81,8 @@ enum TurnKind: Sendable, Equatable {
     /// The daemon telling a parent session what its children did (#700): a turn like any other, except that its prompt
     /// row is an info notice with this text (never the person's message).
     case childEvent(notice: String)
+    /// The daemon relaying another session's message (#701): like `childEvent`, an info notice naming the sender.
+    case sessionMessage(notice: String)
 }
 
 extension PendingRequestSummary {
@@ -493,6 +495,8 @@ actor AgentRunner {
         if case let .continuation(notice) = kind {
             hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now())), for: agentID)
         } else if case let .childEvent(notice) = kind {
+            hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now())), for: agentID)
+        } else if case let .sessionMessage(notice) = kind {
             hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now())), for: agentID)
         } else if !silentTurn {
             let placed = PromptSegments.placed(text, attachments: attachments)

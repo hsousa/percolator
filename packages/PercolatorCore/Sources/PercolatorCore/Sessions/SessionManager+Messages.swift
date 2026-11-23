@@ -1,0 +1,190 @@
+import Foundation
+import os
+import PercolatorProtocol
+
+private let messageLogger = Logger(subsystem: "dev.percolator.daemon", category: "session-messages")
+
+/// Session messages (#701, ADR 0012): `session.list` shows every live session on the host as metadata; `session.send` hands
+/// text to another live session on the same host, delivered as a turn on its rendered agent (`TurnKind.sessionMessage`: an
+/// info-notice row naming the sender, framed as information, never the person's message). Messages wait in memory per
+/// recipient (lost with the daemon), batched while it runs and delivered once a turn settles successfully, like child events.
+/// The hop guard holds a message for the person (`session.messageHeld`) when its chain is too deep or its sender too chatty.
+extension SessionManager {
+    static let maxPendingMessages = 64
+    static let maxHeldMessages = 32
+
+    // MARK: List
+
+    /// `session.list` for `caller`: every live session on the host (not archived, missing or still being created), newest
+    /// activity first. Metadata only; the caller's own children also carry their git summary.
+    public func listSessions(for caller: SessionID) async throws -> SessionDigests {
+        guard await store.session(caller) != nil else { throw ProtocolError(code: .notFound, message: "No such session \(caller)") }
+        var names: [ProjectID: String] = [:]
+        var digests: [SessionDigest] = []
+        let live = await store.snapshot.sessions.filter { $0.status != .archived && $0.status != .missing && $0.status != .creating }
+        for session in live.sorted(by: { ($0.lastActivityAt, $0.id.local) > ($1.lastActivityAt, $1.id.local) }) {
+            if names[session.projectID] == nil { names[session.projectID] = await store.project(session.projectID)?.name ?? "" }
+            let own = session.parentID == caller
+            digests.append(SessionDigest(
+                id: session.id, name: session.name, projectID: session.projectID, projectName: names[session.projectID] ?? "",
+                status: session.status, outcome: session.outcome, isChild: own ? true : nil, git: own ? session.git : nil
+            ))
+        }
+        return SessionDigests(sessions: digests)
+    }
+
+    // MARK: Send
+
+    /// `session.send`: `sessionID` (the calling session) messages `to`. `invalidRequest` for another host, itself, an archived
+    /// or agentless recipient, or text that is blank or over `SessionSendParams.maxTextBytes`; `notFound` for an unknown
+    /// session. A parent's message to its own child is an instruction. Past the hop or rate limit it is held for the person.
+    public func sendSessionMessage(_ params: SessionSendParams) async throws -> SessionSent {
+        let text = params.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf8.count <= SessionSendParams.maxTextBytes else {
+            throw ProtocolError(code: .invalidRequest, message: "A message needs text of at most \(SessionSendParams.maxTextBytes) bytes")
+        }
+        guard params.to.host == hostID else {
+            throw ProtocolError(code: .invalidRequest, message: "A session can only message sessions on its own host")
+        }
+        guard params.to != params.sessionID else { throw ProtocolError(code: .invalidRequest, message: "A session can't message itself") }
+        guard let sender = await store.session(params.sessionID), sender.status != .archived else {
+            throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
+        }
+        guard let recipient = await store.session(params.to) else { throw ProtocolError(code: .notFound, message: "No such session \(params.to)") }
+        guard recipient.status != .archived, recipient.status != .missing, recipient.status != .creating,
+              recipient.agents.contains(where: { $0.mode == .rendered }) else {
+            throw ProtocolError(code: .invalidRequest, message: "Session \(PersonOnly.quoted(recipient.name, or: "that session")) can't take a message now")
+        }
+        let message = SessionMessage(
+            from: sender.id, fromName: sender.name, fromProject: await store.project(sender.projectID)?.name ?? "", to: recipient.id, text: text,
+            hops: (messageHops[sender.id] ?? -1) + 1, fromParent: recipient.parentID == sender.id
+        )
+        if let hold = messageGuard.admit(sender: sender.id, hops: message.hops, at: messageElapsed()) {
+            guard heldMessages.count < Self.maxHeldMessages else {
+                throw ProtocolError(code: .sessionBusy, message: "\(hold.reason) Too many messages already wait for the person.")
+            }
+            holdMessage(message, recipientName: recipient.name, reason: hold.reason)
+            return SessionSent(status: .held, reason: hold.reason)
+        }
+        await enqueueMessage(message)
+        return SessionSent(status: sessionMessages[recipient.id]?.contains(where: { $0.id == message.id }) == true ? .queued : .delivered)
+    }
+
+    private func enqueueMessage(_ message: SessionMessage) async {
+        var pending = sessionMessages[message.to, default: []]
+        if pending.count >= Self.maxPendingMessages { pending.removeFirst(pending.count - Self.maxPendingMessages + 1) }
+        pending.append(message)
+        sessionMessages[message.to] = pending
+        await deliverSessionMessages(to: message.to)
+    }
+
+    /// How many messages wait for `session`'s next turn.
+    func pendingSessionMessageCount(for session: SessionID) -> Int { sessionMessages[session]?.count ?? 0 }
+
+    // MARK: Held
+
+    private func holdMessage(_ message: SessionMessage, recipientName: String, reason: String) {
+        heldMessages[message.id] = message
+        heldReasons[message.id] = reason
+        heldOrder.append(message.id)
+        let excerpt = message.text.count > HeldSessionMessage.maxExcerptLength
+            ? String(message.text.prefix(HeldSessionMessage.maxExcerptLength - 1)) + "…" : message.text
+        let held = HeldSessionMessage(
+            id: message.id, from: message.from, fromName: message.fromName, to: message.to, toName: recipientName, excerpt: excerpt, reason: reason
+        )
+        publishMessageEvent(.heldMessageHeld(held))
+    }
+
+    /// `session.heldMessage.answer` (person-only): release delivers the held message, else it is dropped. `notFound` when no
+    /// held message has the id (answered, or its sender or recipient went away).
+    public func answerHeldMessage(_ params: HeldMessageAnswerParams) async throws {
+        guard let message = heldMessages[params.messageID] else { throw ProtocolError(code: .notFound, message: "No such held message") }
+        removeHeld(message.id)
+        guard params.release else { return }
+        // The sender or recipient may have been archived while it waited: then it goes nowhere.
+        guard let recipient = await store.session(message.to), recipient.status != .archived, recipient.status != .missing else {
+            throw ProtocolError(code: .notFound, message: "The session this message was for is gone")
+        }
+        await enqueueMessage(message)
+    }
+
+    /// Held messages in arrival order, replayed to a client that says hello later.
+    public func pendingHeldMessages() async -> [HeldSessionMessage] {
+        var held: [HeldSessionMessage] = []
+        for id in heldOrder {
+            guard let message = heldMessages[id], let recipient = await store.session(message.to) else { continue }
+            let excerpt = message.text.count > HeldSessionMessage.maxExcerptLength
+                ? String(message.text.prefix(HeldSessionMessage.maxExcerptLength - 1)) + "…" : message.text
+            held.append(HeldSessionMessage(
+                id: id, from: message.from, fromName: message.fromName, to: message.to, toName: recipient.name, excerpt: excerpt,
+                reason: heldReasons[id] ?? ""
+            ))
+        }
+        return held
+    }
+
+    private func removeHeld(_ id: String) {
+        guard heldMessages.removeValue(forKey: id) != nil else { return }
+        heldReasons.removeValue(forKey: id)
+        heldOrder.removeAll { $0 == id }
+        publishMessageEvent(.heldMessageResolved(id))
+    }
+
+    private func publishMessageEvent(_ event: Event) {
+        let store = store
+        let previous = messageEventTail
+        messageEventTail = Task {
+            await previous?.value
+            await store.publishNotice(event)
+        }
+    }
+
+    /// A session was archived: what waits for it, from it or for it to be released goes with it.
+    func dropMessages(of session: SessionID) {
+        sessionMessages.removeValue(forKey: session)
+        messageHops.removeValue(forKey: session)
+        messageGuard.forget(session)
+        for (id, message) in heldMessages where message.from == session || message.to == session { removeHeld(id) }
+    }
+
+    // MARK: Delivery
+
+    /// Starts one turn on `recipient`'s agent with every waiting message, unless a turn runs (its settle comes back here), the
+    /// daemon drains, or nothing can start. `turnSettled` calls it only after a successful end.
+    func deliverSessionMessages(to recipient: SessionID) async {
+        guard !shuttingDown, !draining, sessionMessages[recipient]?.isEmpty == false else { return }
+        guard let session = await store.session(recipient), session.status != .archived, session.status != .missing, let agent = session.agents.first(where: { $0.mode == .rendered }),
+              await !agents.isInTurn(agent.id) else { return }
+        await waitForOperation(on: recipient)
+        defer { endOperation(on: recipient) }
+        guard !shuttingDown, !draining, let current = await store.session(recipient), current.status != .archived, current.status != .missing,
+              let project = await store.project(current.projectID), let live = current.agents.first(where: { $0.id == agent.id }),
+              live.mode == .rendered, await !agents.isInTurn(agent.id) else { return }
+        let messages = sessionMessages.removeValue(forKey: recipient) ?? []
+        guard !messages.isEmpty, let prompt = await agents.continuationPrompt(SessionMessage.body(for: messages), for: live) else { return }
+        // The turn's own sends are one hop deeper than the deepest message that started it.
+        messageHops[recipient] = messages.map(\.hops).max() ?? 0
+        do {
+            try await agents.startTurn(prompt, agent: live.id, in: current, project: project, kind: .sessionMessage(notice: SessionMessage.notice(for: messages)))
+        } catch {
+            messageLogger.error("Couldn't deliver messages to \(recipient.local, privacy: .public): \(String(describing: error), privacy: .public)")
+            messageHops.removeValue(forKey: recipient)
+            // Kept for the next try (a message or a settle), ahead of anything that arrived meanwhile.
+            sessionMessages[recipient] = messages + (sessionMessages[recipient] ?? [])
+        }
+    }
+
+    /// Every recipient with messages waiting (a drain that ended, a cancelled one).
+    func deliverAllSessionMessages() async {
+        for recipient in Array(sessionMessages.keys) { await deliverSessionMessages(to: recipient) }
+    }
+
+    /// The hops of the message-triggered turn `session` runs now; nil = its turn isn't a message's.
+    func messageTurnHops(of session: SessionID) -> Int? { messageHops[session] }
+
+    /// Test seam: makes `session`'s turn a message-triggered one of `hops` hops (nil: not one).
+    func setMessageTurnHops(_ hops: Int?, for session: SessionID) { messageHops[session] = hops }
+
+    /// A turn of `session` ended, however it ended: sends from its next turn are a chain's start again unless a message starts it.
+    func noteMessageTurnEnded(_ session: SessionID) { messageHops.removeValue(forKey: session) }
+}

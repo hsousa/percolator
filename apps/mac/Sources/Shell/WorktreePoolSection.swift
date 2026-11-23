@@ -27,20 +27,32 @@ struct WorktreePoolSection: View {
                     .accessibilityIdentifier("settings-worktree-reuse")
             }
             ScopedSettingRow(title: "Free Worktrees Kept", key: .poolMaxFree, project: project, scene: scene, host: host) {
-                Stepper(value: Binding(get: { pool.maxFree }, set: { send(pool.write(.int($0), key: .poolMaxFree)) }),
-                        in: WorktreePoolSettings.maxFreeRange) {
+                // The row hides control labels, so the value is its own visible text beside the stepper.
+                HStack(spacing: Spacing.s) {
                     Text(verbatim: pool.maxFree.formatted())
+                        .monospacedDigit()
+                        .accessibilityIdentifier("settings-worktree-max-free-value")
+                    Stepper(value: Binding(get: { pool.maxFree }, set: { send(pool.write(.int($0), key: .poolMaxFree)) }),
+                            in: WorktreePoolSettings.maxFreeRange) {
+                        Text(verbatim: pool.maxFree.formatted())
+                    }
+                    .accessibilityIdentifier("settings-worktree-max-free")
+                    .accessibilityValue(Text(verbatim: pool.maxFree.formatted()))
                 }
-                .accessibilityIdentifier("settings-worktree-max-free")
-                .accessibilityValue(Text(verbatim: pool.maxFree.formatted()))
             }
             ScopedSettingRow(title: "Prune After Days Unused", key: .poolIdleDays, project: project, scene: scene, host: host) {
-                Stepper(value: Binding(get: { pool.idleDays }, set: { send(pool.write(.int($0), key: .poolIdleDays)) }),
-                        in: WorktreePoolSettings.idleDaysRange) {
+                // The row hides control labels, so the value is its own visible text beside the stepper.
+                HStack(spacing: Spacing.s) {
                     Text(verbatim: pool.idleDays.formatted())
+                        .monospacedDigit()
+                        .accessibilityIdentifier("settings-worktree-idle-days-value")
+                    Stepper(value: Binding(get: { pool.idleDays }, set: { send(pool.write(.int($0), key: .poolIdleDays)) }),
+                            in: WorktreePoolSettings.idleDaysRange) {
+                        Text(verbatim: pool.idleDays.formatted())
+                    }
+                    .accessibilityIdentifier("settings-worktree-idle-days")
+                    .accessibilityValue(Text(verbatim: pool.idleDays.formatted()))
                 }
-                .accessibilityIdentifier("settings-worktree-idle-days")
-                .accessibilityValue(Text(verbatim: pool.idleDays.formatted()))
             }
             ScopedSettingRow(title: "Wipe on Reuse", key: .poolWipe, project: project, scene: scene, host: host, fixedSize: false) {
                 TextField("Wipe on Reuse", text: $wipe, prompt: Text(verbatim: "*.profraw, build/*.log"))

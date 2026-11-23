@@ -48,6 +48,21 @@ final class WorktreePoolSettingsUITests: PercolatorUITestCase {
         XCTAssertFalse(element("settings-worktree-empty").isEnabled, "Empty Pool stays enabled with nothing free")
     }
 
+    /// The steppers show their value as visible text and follow a step (#875); `accessibilityValue` alone hid it.
+    func testTheSteppersShowTheirValue() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        openProjectSettings()
+        XCTAssertTrue(element("settings-worktree-max-free-value").waitForExistence(timeout: 5), "Free Worktrees Kept shows no value")
+        XCTAssertTrue(element("settings-worktree-idle-days-value").exists, "Prune After Days Unused shows no value")
+        let before = element("settings-worktree-max-free-value").value as? String ?? ""
+        XCTAssertFalse(before.isEmpty, "the visible value text is empty")
+        app.steppers["settings-worktree-max-free"].incrementArrows.firstMatch.click()
+        let changed = NSPredicate(format: "value != %@", before)
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: changed, object: element("settings-worktree-max-free-value"))], timeout: 10), .completed, "the shown value did not follow the stepper: was \"\(before)\", now \"\(element("settings-worktree-max-free-value").value as? String ?? "")\", stepper value \"\(app.steppers["settings-worktree-max-free"].value as? String ?? "")\"")
+
+    }
+
     func testANonGitProjectHasNoPoolSection() async throws {
         let folder = daemon.home.appending(path: "plain", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

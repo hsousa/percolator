@@ -24,6 +24,8 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     case autoCompactAfter = "agent.autoCompactAfter"
     /// `.bool`: compact an idle conversation before its prompt cache expires. Git projects only. Added in 121 (#911).
     case idleCompaction = "agent.idleCompaction"
+    /// `.bool`: queue one continue prompt when a usage limit with a known reset time passes. Git projects only. Added in 125 (#912).
+    case autoResumeOnLimit = "agent.autoResumeOnLimit"
 
     /// The worktree pool's keys (#750).
     public var isWorktreePoolKey: Bool {
@@ -33,8 +35,8 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
         }
     }
 
-    /// Keys that exist only in git projects: the pool's, `defaultWorkspace` and the compaction pair. Never in `ProjectUserSettings`.
-    public var isGitOnly: Bool { isWorktreePoolKey || self == .defaultWorkspace || self == .autoCompactAfter || self == .idleCompaction }
+    /// Keys that exist only in git projects: the pool's, `defaultWorkspace`, the compaction pair and `autoResumeOnLimit`. Never in `ProjectUserSettings`.
+    public var isGitOnly: Bool { isWorktreePoolKey || self == .defaultWorkspace || self == .autoCompactAfter || self == .idleCompaction || self == .autoResumeOnLimit }
 }
 
 /// `agent.autoCompactAfter`'s bounds (#911), shared by the daemon's validation and the clients' pickers.
@@ -466,7 +468,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .effort: effort.map { .string($0) }
             case .permissionMode: permissionMode.map { .string($0) }
             case .imageSize: imageSize.map { .string($0) }
-            case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction: nil
+            case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit: nil
             }
         }
         set {
@@ -483,7 +485,7 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .effort: effort = string
             case .permissionMode: permissionMode = string
             case .imageSize: imageSize = string
-            case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction: break
+            case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit: break
             }
         }
     }

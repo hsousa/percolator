@@ -15,6 +15,9 @@ extension SessionManager {
             await self?.turnSettled(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping)
         }
         await installChildEventHooks()
+        await agents.setLimitResetHandler { [weak self] agentID, sessionID in
+            await self?.resumeAfterLimit(agentID, session: sessionID)
+        }
         await agents.idleCompactor.setHandler { [weak self] agentID in
             await self?.idleCompact(agentID)
         }

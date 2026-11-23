@@ -8,6 +8,23 @@ extension SessionManager {
     /// The prompt that follows a requested compaction, so the agent carries on from its summary (#905).
     static let compactContinuePrompt = "The conversation was just compacted. Continue the work from the summary."
 
+    /// What `agent.autoResumeOnLimit` sends when a usage limit resets (#912).
+    static let limitResumePrompt = "The usage limit has reset. Continue where you left off."
+
+    /// A usage limit with a known reset time passed and was cleared (#912, `agent.autoResumeOnLimit`): queues one continue
+    /// prompt like any other. Not for a hand-off, a missing or archived session, a draining daemon, a newer limit, an agent
+    /// that has a turn or prompts queued (the person already went on), or with the setting off.
+    func resumeAfterLimit(_ agentID: AgentID, session sessionID: SessionID) async {
+        guard !draining, !shuttingDown, let session = await store.session(sessionID), session.status != .archived,
+              session.status != .missing, let agent = session.agents.first(where: { $0.id == agentID }),
+              agent.mode == .rendered, agent.limit == nil, let project = await store.project(session.projectID),
+              await configs.config(for: project).autoResumeOnLimit else { return }
+        guard await !agents.isInTurn(agentID), await agents.queue(of: agentID, in: session).isEmpty else { return }
+        // A refusal (archived meanwhile, queue full) just means no resume: the person carries on by hand.
+        let sent = (try? await prompt(AgentPromptParams(agentID: agentID, text: Self.limitResumePrompt))) != nil
+        compactLogger.log("resume of \(agentID.local, privacy: .public) after its usage limit reset: \(sent ? "sent" : "refused", privacy: .public)")
+    }
+
     /// How long after a threshold compaction the next may start: a compaction that leaves the context over the threshold
     /// must not make every following turn compact again.
     static let autoCompactCooldown: TimeInterval = 30 * 60

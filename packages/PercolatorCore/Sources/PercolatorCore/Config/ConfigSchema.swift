@@ -139,7 +139,7 @@ extension WorktreeReuseConfig: ConfigTable {
 extension AgentConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .model, .effort, .permissionMode, .appendSystemPrompt, .idleTimeoutSeconds, .idleCompaction, .autoCompactAfter: .value
+        case .model, .effort, .permissionMode, .appendSystemPrompt, .idleTimeoutSeconds, .idleCompaction, .autoCompactAfter, .autoResumeOnLimit: .value
         case .env: .userKeyed
         }
     }

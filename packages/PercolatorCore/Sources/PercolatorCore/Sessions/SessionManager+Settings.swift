@@ -163,6 +163,8 @@ extension SessionManager {
             "\(name) isn't a git repository, so its new sessions always use the project folder"
         case .autoCompactAfter, .idleCompaction:
             "\(name) isn't a git repository, so it has no project config to hold its compaction settings"
+        case .autoResumeOnLimit:
+            "\(name) isn't a git repository, so it has no project config to hold its resume setting"
         case .tint, .icon, .model, .effort, .permissionMode, .imageSize:
             nil
         }
@@ -212,7 +214,7 @@ extension SessionManager {
                     message: "\(key.rawValue) is 0 (off) or \(AutoCompactRules.range.lowerBound)...\(AutoCompactRules.range.upperBound), not \(tokens)")
             }
             return change
-        case .idleCompaction:
+        case .idleCompaction, .autoResumeOnLimit:
             guard value.boolValue != nil else { throw wrongKind() }
             return change
         case .defaultWorkspace:

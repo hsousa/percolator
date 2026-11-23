@@ -131,6 +131,7 @@ struct SettingScopeTests {
             .poolIdleDays: "settings-scope-worktrees-reuse-idleDays", .poolWipe: "settings-scope-worktrees-reuse-wipe",
             .defaultWorkspace: "settings-scope-sessions-defaultWorkspace",
             .autoCompactAfter: "settings-scope-agent-autoCompactAfter", .idleCompaction: "settings-scope-agent-idleCompaction",
+            .autoResumeOnLimit: "settings-scope-agent-autoResumeOnLimit",
         ]
         #expect(expected.count == ProjectSettingKey.allCases.count)
         for key in ProjectSettingKey.allCases {

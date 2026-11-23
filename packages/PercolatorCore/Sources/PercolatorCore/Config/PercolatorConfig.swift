@@ -130,9 +130,12 @@ public struct AgentConfig: Codable, Sendable, Equatable {
     /// Context tokens at which a turn's end queues a compaction (#905); nil is 200k, 0 is off, else clamped to
     /// `ResolvedConfig.autoCompactRange`.
     public var autoCompactAfter: Int?
+    /// Queue one "continue" prompt when a usage limit with a known reset time passes (#912); nil is off.
+    public var autoResumeOnLimit: Bool?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case model, effort, permissionMode, appendSystemPrompt, env, idleTimeoutSeconds, idleCompaction, autoCompactAfter
+        case autoResumeOnLimit
     }
 }
 
@@ -435,7 +438,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 env: (agent?.env ?? [:]).merging(overlay.agent?.env ?? [:]) { _, new in new },
                 idleTimeoutSeconds: overlay.agent?.idleTimeoutSeconds ?? agent?.idleTimeoutSeconds,
                 idleCompaction: overlay.agent?.idleCompaction ?? agent?.idleCompaction,
-                autoCompactAfter: overlay.agent?.autoCompactAfter ?? agent?.autoCompactAfter
+                autoCompactAfter: overlay.agent?.autoCompactAfter ?? agent?.autoCompactAfter,
+                autoResumeOnLimit: overlay.agent?.autoResumeOnLimit ?? agent?.autoResumeOnLimit
             ),
             terminals: overlay.terminals ?? terminals,
             env: (env ?? [:]).merging(overlay.env ?? [:]) { _, new in new },

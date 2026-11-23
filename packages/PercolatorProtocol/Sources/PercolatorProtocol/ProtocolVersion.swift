@@ -148,6 +148,8 @@
 ///     `session.revokeSpawnBudget` -> `.session`, events `session.spawnApproval|.resolved`, `Session.parentID|spawnBudget`
 ///     (optional) (#699)
 /// 124: `session.detach` (`SessionTarget`) -> `.session` (person-only; clears `Session.parentID`) (#704)
+/// 125: `ProjectSettingKey`/`HostSettingKey` `agent.autoResumeOnLimit` (bool, git only for projects),
+///     `HostSettings.autoResumeOnLimit` (optional) (#912)
 public enum ProtocolVersion {
-    public static let current = 124
+    public static let current = 125
 }

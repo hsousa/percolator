@@ -194,6 +194,7 @@ actor ProjectSettingsService {
         case .poolWipe: .strings([])
         case .autoCompactAfter: .int(ResolvedConfig.defaultAutoCompactAfter)
         case .idleCompaction: .bool(ResolvedConfig.defaultIdleCompaction)
+        case .autoResumeOnLimit: .bool(ResolvedConfig.defaultAutoResumeOnLimit)
         default: nil
         }
     }
@@ -231,6 +232,7 @@ extension PercolatorConfig {
         case .defaultWorkspace: sessions?.defaultWorkspace.map { .string($0.rawValue) }
         case .autoCompactAfter: agent?.autoCompactAfter.map { .int($0) }
         case .idleCompaction: agent?.idleCompaction.map { .bool($0) }
+        case .autoResumeOnLimit: agent?.autoResumeOnLimit.map { .bool($0) }
         }
     }
 }

@@ -1,0 +1,1 @@
+NEW: Agents can resume themselves when a usage limit resets: turn on agent.autoResumeOnLimit (globally or per project) and one "continue" is sent at the reset time. (#912)

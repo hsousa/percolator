@@ -104,6 +104,18 @@ final class HostSettingsPublished: Sendable {
         #expect(configText()?.contains("autoCompactAfter") != true)
     }
 
+    @Test func autoResumeOnLimitWritesPublishesAndRefusesNonBools() async throws {
+        #expect(await service.current().autoResumeOnLimit == false)
+        try await set(HostSettingKey.autoResumeOnLimit, .bool(true))
+        #expect(published.last?.autoResumeOnLimit == true)
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.autoResumeOnLimit == true)
+        try await set(HostSettingKey.autoResumeOnLimit, .unset)
+        #expect(published.last?.autoResumeOnLimit == false)
+        #expect(configText()?.contains("autoResumeOnLimit") != true)
+        for value: HostSettingValue in [.int(1), .string("true"), .strings(["1"])] { await expectInvalid(HostSettingKey.autoResumeOnLimit, value) }
+        #expect(configText()?.contains("autoResumeOnLimit") != true)
+    }
+
     @Test func autoNameEnabledWritesAndPublishes() async throws {
         try await set(HostSettingKey.autoNameEnabled, .bool(false))
         #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.autoName.enabled == false)

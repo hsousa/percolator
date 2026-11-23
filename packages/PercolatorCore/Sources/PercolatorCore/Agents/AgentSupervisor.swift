@@ -56,6 +56,8 @@ actor AgentSupervisor {
     var queues: [AgentID: PromptQueue] = [:]
     /// A drain held the queues for its restart (#494): every later write keeps them loading as stored.
     var holdsQueuesForRestart = false
+    /// Told when an agent's stored limit with a known reset time passed (timer, or startup past it) and was cleared (#912).
+    var limitResetHandler: (@Sendable (AgentID, SessionID) async -> Void)?
     /// Told when an agent's turn settles (`setTurnSettledHandler`): the queue's dispatcher (`SessionManager+Queue`).
     var turnSettledHandler: (@Sendable (AgentID, SessionID, _ succeeded: Bool, _ housekeeping: Bool) async -> Void)?
     /// Told when an agent needs the person or crashes (`setChildSignalHandler`): the parent's child events (#700).
@@ -901,6 +903,8 @@ actor AgentSupervisor {
         return AgentSettings(model: field(\.model), effort: field(\.effort), permissionMode: field(\.permissionMode))
     }
 
+    func setLimitResetHandler(_ handler: (@Sendable (AgentID, SessionID) async -> Void)?) { limitResetHandler = handler }
+
     /// Settings changes queued or in flight (for tests).
     var pendingSettingsCount: Int { settingsQueue.count }
 
@@ -950,7 +954,8 @@ actor AgentSupervisor {
         guard limitTimers[agentID]?.token == token else { return }
         limitTimers[agentID] = nil
         // The store retries a write that fails (#646): nothing to retry here.
-        await expireLimit(limit, agent: agentID, session: sessionID)
+        let cleared = await expireLimit(limit, agent: agentID, session: sessionID)
+        if cleared, !shuttingDown, limit.resetsAt != nil { await limitResetHandler?(agentID, sessionID) }
     }
 
     /// Clears the agent's stored limit if it is still `limit` (a newer one stays) and its session isn't archived. False
@@ -993,7 +998,12 @@ actor AgentSupervisor {
                 if limit.resetsAt != nil, limit.isActive(at: timestamp) {
                     armLimitTimer(agent: agent.id, session: session.id, limit: limit)
                 } else {
-                    await expireLimit(limit, agent: agent.id, session: session.id)
+                    let cleared = await expireLimit(limit, agent: agent.id, session: session.id)
+                    // Detached: a resume may launch a provider process, and startup must not wait for N of them.
+                    if cleared, limit.resetsAt != nil, let handler = limitResetHandler {
+                        let (agentID, sessionID) = (agent.id, session.id)
+                        Task { await handler(agentID, sessionID) }
+                    }
                 }
             }
         }

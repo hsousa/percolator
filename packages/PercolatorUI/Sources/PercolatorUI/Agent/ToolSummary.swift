@@ -46,30 +46,68 @@ public struct ToolSummary: Equatable, Sendable {
             self.trailing = notRun ?? (result?.isError == true ? String(localized: "failed", bundle: #bundle) : nil)
             return
         }
-        switch tool.name {
-        case "Bash":
+        let kind = tool.kind
+        switch kind {
+        case .command?:
             symbol = "terminal"
-            title = input["command"]?.stringValue?.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? "Bash"
+            // The parsed commands read better than Codex's shell wrapper (`/bin/zsh -lc '…'`).
+            let actions = input["commandActions"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            let command = actions.isEmpty ? ToolInput.command(input) : actions.joined(separator: " && ")
+            title = command?.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init)
+                ?? (tool.name == "commandExecution" ? "Command" : tool.name)
             trailing = result.map { $0.isError ? String(localized: "failed", bundle: #bundle) : Self.lines($0.content) }
-        case "Read":
+        case .read?:
             symbol = "doc.text"
-            title = "Read \(Self.fileName(input["file_path"]))"
+            title = "Read \(Self.fileName(ToolInput.path(input)))"
             trailing = result.map { $0.isError ? String(localized: "failed", bundle: #bundle) : Self.lines($0.content) }
-        case "Edit", "MultiEdit", "Write":
-            symbol = tool.name == "Write" ? "square.and.pencil" : "pencil"
-            title = "\(tool.name == "MultiEdit" ? "Edit" : tool.name) \(Self.fileName(input["file_path"]))"
+        case .edit?, .multiEdit?, .write?:
+            symbol = kind == .write ? "square.and.pencil" : "pencil"
+            title = "\(kind == .write ? "Write" : "Edit") \(Self.fileName(ToolInput.path(input)))"
             if let diff = EditDiff.lines(for: tool) {
                 (trailing, changeCounts) = Self.counted(added: diff.filter { $0.kind == .added }.count,
                                                         removed: diff.filter { $0.kind == .removed }.count, failed: result?.isError == true)
             }
-        case "Grep":
+        case .grep?:
             symbol = "magnifyingglass"
             title = "Grep \(input["pattern"]?.stringValue ?? "")"
             trailing = result.map { $0.isError ? String(localized: "failed", bundle: #bundle) : Self.lines($0.content) }
-        case "Glob":
+        case .glob?:
             symbol = "folder"
             title = "Glob \(input["pattern"]?.stringValue ?? "")"
             trailing = result.map { $0.isError ? String(localized: "failed", bundle: #bundle) : Self.lines($0.content) }
+        case .webFetch?:
+            symbol = "globe"
+            title = "WebFetch \(input["url"]?.stringValue ?? "")"
+        case .webSearch?:
+            symbol = "globe"
+            title = "Web search \(input["query"]?.stringValue ?? "")"
+        case .applyPatch?:
+            symbol = "pencil"
+            let files = ToolInput.patchFiles(input)
+            title = files.count == 1 ? "Edit \(Self.fileName(.string(files[0])))" : files.count > 1 ? "Edit \(files.count) files" : "Edit files"
+        case .imageView?:
+            symbol = "photo"
+            title = "View \(Self.fileName(.string(ToolInput.path(input) ?? "")))"
+        case .fileChange?:
+            (symbol, title, trailing, changeCounts) = Self.fileChangeSummary(tool)
+        case nil:
+            (symbol, title, trailing) = Self.otherSummary(tool)
+        }
+        self.symbol = symbol
+        self.title = title
+        self.lead = Self.lead(of: tool, title: title)
+        (self.trailing, expandsByDefault) = (notRun ?? trailing, notRun != nil)
+        self.changes = notRun == nil ? changeCounts : nil
+    }
+
+    /// Symbol, title and trailing of the tools no `ToolKind` covers: subagents, task lists, MCP calls; the generic tile
+    /// (the wrench, the raw name) otherwise.
+    private static func otherSummary(_ tool: ToolRow) -> (String, String, String?) {
+        let input = tool.input
+        var symbol = "wrench.and.screwdriver"
+        var title = tool.name
+        var trailing: String?
+        switch tool.name {
         case "Task", "Agent":
             symbol = "diamond"
             title = input["description"]?.stringValue ?? String(localized: "Subagent", bundle: #bundle)
@@ -95,57 +133,42 @@ public struct ToolSummary: Equatable, Sendable {
         case "TaskGet":
             symbol = "checklist"
             title = String(localized: "Read task #\(TodoState.taskID(in: input) ?? "?")", bundle: #bundle)
-        case "WebFetch", "WebSearch":
-            symbol = "globe"
-            title = "\(tool.name) \(input["url"]?.stringValue ?? input["query"]?.stringValue ?? "")"
-        // Codex's items (the provider names a row after its item type).
-        case "commandExecution":
-            symbol = "terminal"
-            // The parsed commands read better than the shell wrapper (`/bin/zsh -lc '…'`).
-            let actions = input["commandActions"]?.arrayValue?.compactMap(\.stringValue) ?? []
-            let command = actions.isEmpty ? input["command"]?.stringValue : actions.joined(separator: " && ")
-            title = command?.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? "Command"
-            trailing = result.map { $0.isError ? String(localized: "failed", bundle: #bundle) : Self.lines($0.content) }
-        case "fileChange":
-            let changes = input["changes"]?.arrayValue ?? []
-            symbol = changes.allSatisfy({ $0["kind"]?.stringValue == "add" }) && !changes.isEmpty ? "square.and.pencil" : "pencil"
-            if changes.isEmpty {
-                // Codex hasn't listed the changes (yet).
-                title = "Edit files"
-            } else if changes.count == 1 {
-                let verb = switch changes[0]["kind"]?.stringValue {
-                case "add": "Write"
-                case "delete": "Delete"
-                default: "Edit"
-                }
-                title = "\(verb) \(Self.fileName(changes[0]["path"]))"
-            } else {
-                title = "Edit \(changes.count) files"
-            }
-            let counts = changes.map(Self.changeCounts)
-            if !changes.isEmpty || result?.isError == true {
-                (trailing, changeCounts) = Self.counted(added: counts.map(\.added).reduce(0, +),
-                                                        removed: counts.map(\.removed).reduce(0, +), failed: result?.isError == true)
-            }
         case "mcpToolCall":
             symbol = "puzzlepiece.extension"
             title = [input["server"]?.stringValue, input["tool"]?.stringValue].compactMap { $0 }.joined(separator: ".")
             if title.isEmpty { title = tool.name }
-            trailing = result?.isError == true ? String(localized: "failed", bundle: #bundle) : nil
-        case "webSearch":
-            symbol = "globe"
-            title = "Web search \(input["query"]?.stringValue ?? "")"
-        case "imageView":
-            symbol = "photo"
-            title = "View \(Self.fileName(input["path"]))"
+            trailing = tool.result?.isError == true ? String(localized: "failed", bundle: #bundle) : nil
         default:
             break
         }
-        self.symbol = symbol
-        self.title = title
-        self.lead = Self.lead(of: tool.name, title: title)
-        (self.trailing, expandsByDefault) = (notRun ?? trailing, notRun != nil)
-        self.changes = notRun == nil ? changeCounts : nil
+        return (symbol, title, trailing)
+    }
+
+    /// Codex's `fileChange` item: symbol, title, "+N −M" and its counts. A change naming no file takes the input's path
+    /// when there is a single change (#852).
+    private static func fileChangeSummary(_ tool: ToolRow) -> (String, String, String?, ChangeCounts?) {
+        let changes = tool.input["changes"]?.arrayValue ?? []
+        let failed = tool.result?.isError == true
+        let symbol = changes.allSatisfy({ $0["kind"]?.stringValue == "add" }) && !changes.isEmpty ? "square.and.pencil" : "pencil"
+        let title: String
+        if changes.isEmpty {
+            // Codex hasn't listed the changes (yet).
+            title = "Edit files"
+        } else if changes.count == 1 {
+            let verb = switch changes[0]["kind"]?.stringValue {
+            case "add": "Write"
+            case "delete": "Delete"
+            default: "Edit"
+            }
+            let path = changes[0]["path"] ?? ToolInput.path(tool.input).map(JSONValue.string)
+            title = "\(verb) \(fileName(path))"
+        } else {
+            title = "Edit \(changes.count) files"
+        }
+        guard !changes.isEmpty || failed else { return (symbol, title, nil, nil) }
+        let counts = changes.map(changeCounts)
+        let (trailing, changeCounts) = counted(added: counts.map(\.added).reduce(0, +), removed: counts.map(\.removed).reduce(0, +), failed: failed)
+        return (symbol, title, trailing, changeCounts)
     }
 
     /// An edit's trailing: "failed", else "+N −M" with its counts (drawn green/red).
@@ -155,14 +178,18 @@ public struct ToolSummary: Equatable, Sendable {
     }
 
     /// The verb a tool's title starts with, if its title has one.
-    static func lead(of name: String, title: String) -> String? {
-        let verbs: [String] = switch name {
-        case "Read", "Grep", "Glob", "WebFetch", "WebSearch": [name]
-        case "Edit", "MultiEdit", "Write": ["Edit", "Write"]
-        case "fileChange": ["Write", "Delete", "Edit"]
-        case "webSearch": ["Web search"]
-        case "imageView": ["View"]
-        default: []
+    static func lead(of tool: ToolRow, title: String) -> String? {
+        let verbs: [String] = switch tool.kind {
+        case .read?: ["Read"]
+        case .grep?: ["Grep"]
+        case .glob?: ["Glob"]
+        case .webFetch?: ["WebFetch"]
+        case .edit?, .multiEdit?, .write?: ["Edit", "Write"]
+        case .fileChange?: ["Write", "Delete", "Edit"]
+        case .applyPatch?: ["Edit"]
+        case .webSearch?: ["Web search"]
+        case .imageView?: ["View"]
+        case .command?, nil: []
         }
         return verbs.first { title.hasPrefix($0 + " ") }
     }
@@ -288,8 +315,10 @@ public struct ToolSummary: Equatable, Sendable {
         }
     }
 
-    private static func fileName(_ path: JSONValue?) -> String {
-        guard let path = path?.stringValue else { return "" }
+    private static func fileName(_ path: JSONValue?) -> String { fileName(path?.stringValue) }
+
+    private static func fileName(_ path: String?) -> String {
+        guard let path else { return "" }
         return (path as NSString).lastPathComponent
     }
 

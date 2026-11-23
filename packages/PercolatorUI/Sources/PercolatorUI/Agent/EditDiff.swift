@@ -37,20 +37,22 @@ public enum EditDiff {
     }
 
     /// Whether a tool of this name makes a diff (`lines(for:)`).
-    static func isEdit(_ name: String) -> Bool { name == "Edit" || name == "MultiEdit" || name == "Write" }
+    static func isEdit(_ name: String) -> Bool { ToolKind(name: name)?.makesDiff == true }
 
     /// The diff an Edit, MultiEdit or Write call makes; nil for other tools or malformed input.
     public static func lines(for tool: ToolRow) -> [DiffLine]? {
-        switch tool.name {
-        case "Edit":
-            guard let old = tool.input["old_string"]?.stringValue, let new = tool.input["new_string"]?.stringValue else { return nil }
+        switch tool.kind {
+        case .edit:
+            // `old_str`/`new_str`: the str_replace editor's spelling.
+            guard let old = (tool.input["old_string"] ?? tool.input["old_str"])?.stringValue,
+                  let new = (tool.input["new_string"] ?? tool.input["new_str"])?.stringValue else { return nil }
             return lines(old: old, new: new)
-        case "MultiEdit":
+        case .multiEdit:
             guard let edits = tool.input["edits"]?.arrayValue else { return nil }
             return edits.flatMap { edit in
                 lines(old: edit["old_string"]?.stringValue ?? "", new: edit["new_string"]?.stringValue ?? "")
             }
-        case "Write":
+        case .write:
             guard let content = tool.input["content"]?.stringValue else { return nil }
             return lines(old: "", new: content)
         default:

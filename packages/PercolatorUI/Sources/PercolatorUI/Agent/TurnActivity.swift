@@ -95,11 +95,15 @@ enum TurnActivityRules {
     /// Codex `mcpToolCall`), Codex's item types read as their rows do, `MultiEdit` reads Edit. Never the command or
     /// path: the row above shows them.
     static func toolName(_ tool: ToolRow) -> String {
+        switch tool.kind {
+        case .edit?, .multiEdit?, .fileChange?, .applyPatch?: return "Edit"
+        case .write?: return "Write"
+        case .webSearch?: return "Web search"
+        case .imageView?: return "View"
+        default: break
+        }
+        if tool.name == "commandExecution" { return "Command" }
         switch tool.name {
-        case "MultiEdit", "fileChange": return "Edit"
-        case "commandExecution": return "Command"
-        case "webSearch": return "Web search"
-        case "imageView": return "View"
         case "mcpToolCall": return tool.input["tool"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? tool.name
         default:
             guard tool.name.hasPrefix("mcp__"), let separator = tool.name.range(of: "__", options: .backwards),

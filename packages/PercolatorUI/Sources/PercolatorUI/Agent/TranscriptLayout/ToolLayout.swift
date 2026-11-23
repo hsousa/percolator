@@ -689,12 +689,11 @@ enum DiffLayout {
 /// A tool call's `file_path` and its extension (`ToolBody`, `ToolLayout`).
 enum ToolFile {
     static func path(of tool: ToolRow) -> String? {
-        guard let path = tool.input["file_path"]?.stringValue, !path.isEmpty else { return nil }
-        return path
+        ToolInput.path(tool.input)
     }
 
     static func fileExtension(of tool: ToolRow) -> String? {
-        guard let path = tool.input["file_path"]?.stringValue else { return nil }
+        guard let path = ToolInput.path(tool.input) else { return nil }
         let ext = (path as NSString).pathExtension
         return ext.isEmpty ? nil : ext
     }

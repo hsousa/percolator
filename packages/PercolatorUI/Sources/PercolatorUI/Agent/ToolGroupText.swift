@@ -25,14 +25,17 @@ public enum ToolGroupText {
 
     static func kind(of tool: ToolRow) -> Kind {
         if let name = ToolSummary.percolatorTool(tool), ToolSummary.browserTools.contains(name) { return .browser }
+        switch tool.kind {
+        case .command?: return .command
+        case .read?: return .read
+        case .edit?, .multiEdit?, .write?, .fileChange?, .applyPatch?: return .edit
+        case .grep?, .glob?, .webSearch?: return .search
+        case .webFetch?: return .fetch
+        case .imageView?: return .image
+        case nil: break
+        }
         switch tool.name {
-        case "Bash", "commandExecution": return .command
-        case "Read": return .read
-        case "Edit", "MultiEdit", "Write", "fileChange": return .edit
-        case "Grep", "Glob", "WebSearch", "webSearch": return .search
-        case "WebFetch": return .fetch
         case "Skill": return .skill
-        case "imageView": return .image
         case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet": return .todos
         default: return .other
         }

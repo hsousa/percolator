@@ -4,7 +4,7 @@ import SwiftUI
 
 /// How a row's state glyph looks: shape, colour role and label. Shape and colour both differ between states (never
 /// colour alone). An idle session is a gray circle (#894: nothing is happening; where it runs is in the label and
-/// tooltip, `kind`); any other state replaces it. Idle without a kind (a project header's home) draws nothing. Pure, so the status
+/// tooltip, `kind`); any other state replaces it. Pure, so the status
 /// language is tested without drawing.
 struct StatusGlyphStyle: Equatable, Sendable {
     enum Shape: Equatable, Sendable { case none, spinner, ring, symbol(String) }

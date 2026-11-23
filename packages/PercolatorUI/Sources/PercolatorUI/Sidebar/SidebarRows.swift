@@ -258,7 +258,7 @@ private struct SessionTitleLine: View {
                 .sidebarAnchor(.title)
                 .modifier(leaf)
             Spacer(minLength: 0)
-            let items = SidebarRowStyle.trailingItems(content, header: false)
+            let items = SidebarRowStyle.trailingItems(content)
             if items.contains(.parentMarker) {
                 // From another project's session (#704): the parent's name is in the tooltip and label.
                 Image(systemName: "arrow.up.right")

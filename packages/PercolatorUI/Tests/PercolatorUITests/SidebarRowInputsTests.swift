@@ -55,7 +55,7 @@ import Testing
         let alone = try #require(Self.rows([Self.session("solo")]).first)
         #expect(!SidebarRowInputs.content(for: alone, session: nil).sharedWorkspace)
 
-        // A project header's home content takes the account like a session row's.
+        // A session row's content takes the account like a session row's.
         let badge = SidebarAccountBadge(label: "Work", needsAttention: false, providerName: "Claude")
         #expect(SidebarRowInputs.content(for: alone, session: nil, account: badge).account == badge)
     }

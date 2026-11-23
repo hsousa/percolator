@@ -155,20 +155,11 @@ import Testing
     /// #589: a session row's glyph is at the tree, so its trailing edge holds only the slot and tasks icons, both at once.
     @Test func aSessionRowTrailsWithItsSlotAndTasksIcons() throws {
         let busy = SidebarRowContent(name: "a", glyph: .waitingApproval, runningTasks: 3, slot: try Self.runningSlot())
-        #expect(SidebarRowStyle.trailingItems(busy, header: false) == [.slot, .tasks])
+        #expect(SidebarRowStyle.trailingItems(busy) == [.slot, .tasks])
         let tasksOnly = SidebarRowContent(name: "a", glyph: .working, runningTasks: 1)
-        #expect(SidebarRowStyle.trailingItems(tasksOnly, header: false) == [.tasks])
+        #expect(SidebarRowStyle.trailingItems(tasksOnly) == [.tasks])
         let idle = SidebarRowContent(name: "a", glyph: .idle)
-        #expect(SidebarRowStyle.trailingItems(idle, header: false).isEmpty)
-    }
-
-    /// #894: a project header is tile and name; its trailing edge holds only `+` (room always reserved, drawn while hovered
-    /// or selected), whatever the content.
-    @Test func aProjectHeaderTrailsWithNewSessionOnly() throws {
-        let busy = SidebarRowContent(name: "p", glyph: .working, runningTasks: 2, slot: try Self.runningSlot())
-        #expect(SidebarRowStyle.trailingItems(busy, header: true, newSession: true) == [.newSession])
-        // A header without a new-session action (iOS) reserves no room for `+`.
-        #expect(SidebarRowStyle.trailingItems(busy, header: true, newSession: false).isEmpty)
+        #expect(SidebarRowStyle.trailingItems(idle).isEmpty)
     }
 
     /// #894: the collapsed rollup's dot is colour AND words, and an empty project has no rollup.
@@ -206,6 +197,6 @@ import Testing
     /// #747: the background-work glyph is the tasks icon already, so the row doesn't draw it twice.
     @Test func theBackgroundGlyphReplacesTheTasksIcon() throws {
         let background = SidebarRowContent(name: "a", glyph: .background, runningTasks: 1, slot: try Self.runningSlot())
-        #expect(SidebarRowStyle.trailingItems(background, header: false) == [.slot])
+        #expect(SidebarRowStyle.trailingItems(background) == [.slot])
     }
 }

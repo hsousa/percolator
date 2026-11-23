@@ -3,7 +3,7 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// What a sidebar row (a session, or a project header that is its home) shows: the `SidebarModel.Row` fields the views
+/// What a sidebar row (a session) shows: the `SidebarModel.Row` fields the views
 /// read, so they never reach into `DaemonStore` and tests build one directly.
 public struct SidebarRowContent: Equatable, Sendable {
     public var name: String
@@ -21,7 +21,7 @@ public struct SidebarRowContent: Equatable, Sendable {
     public var sharedWorkspace: Bool
     /// The session's place in the machine-wide build/test queue (#192); nil when it has no job there.
     public var slot: SlotStatus?
-    /// Where the session runs (project root or a worktree); nil for a project header's home, which is always the root.
+    /// Where the session runs (project root or a worktree).
     public var kind: SidebarModel.Kind?
     /// The one-line summary the session's agent reported (#698), shown in the tooltip and label after the state.
     public var outcomeSummary: String?
@@ -74,9 +74,6 @@ public struct SidebarRowContent: Equatable, Sendable {
 
     /// The row has nested children (its disclosure shows).
     public var hasChildren: Bool { childrenRollup != nil }
-
-    /// Same rule as `SidebarModel.Row.isAlive`: a home that is alive gets the full two-line header.
-    public var isAlive: Bool { hasAgent && glyph != .missing }
 }
 
 /// A session's account in its row's subtitle: the account's label, whether it needs attention (signed out, or the

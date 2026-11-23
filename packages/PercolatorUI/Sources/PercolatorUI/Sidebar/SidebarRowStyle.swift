@@ -23,13 +23,11 @@ public struct SidebarRowStyle: Equatable {
     public static func showsSelectionRing(needsAttention: Bool, appearsActive: Bool) -> Bool { needsAttention && appearsActive }
 
     /// What a row's title line shows after the title, in order.
-    enum TrailingItem: Equatable { case newSession, slot, tasks, parentMarker, childrenRollup, childrenToggle }
+    enum TrailingItem: Equatable { case slot, tasks, parentMarker, childrenRollup, childrenToggle }
 
-    /// A project header: `+` when it has a new-session action (`newSession`; its room taken only while hovered or
-    /// selected), nothing else (#894: the header is tile and name). A session row: the slot and tasks icons only (its
-    /// glyph is at the tree, #589). Both icons show together; their details are in the tooltip.
-    static func trailingItems(_ content: SidebarRowContent, header: Bool, newSession: Bool = false) -> [TrailingItem] {
-        if header { return newSession ? [.newSession] : [] }
+    /// A session row: parent marker, slot and tasks icons, then the children rollup and disclosure (its glyph is at the
+    /// tree, #589). Slot and tasks show together; their details are in the tooltip.
+    static func trailingItems(_ content: SidebarRowContent) -> [TrailingItem] {
         var items: [TrailingItem] = []
         if content.crossProjectParent != nil { items.append(.parentMarker) }
         if content.slot != nil { items.append(.slot) }

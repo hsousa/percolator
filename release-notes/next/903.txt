@@ -1,0 +1,1 @@
+INTERNAL: Removed the sidebar project header's unused home mode. (#903)

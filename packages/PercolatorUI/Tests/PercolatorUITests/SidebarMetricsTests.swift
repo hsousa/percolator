@@ -99,7 +99,7 @@ import Testing
         #expect(!label.contains("files changed") && !label.contains("No changes"), "\(label)")
         #expect(!label.contains("Provider:"), "\(label)")
         let bare = SidebarRowText.accessibilityLabel(content(glyph: .idle, started: nil), provider: nil, now: now)
-        #expect(bare == "fix-login", "no kind (a project header's home): no workspace words: \(bare)")
+        #expect(bare == "fix-login", "no kind: no workspace words: \(bare)")
     }
 
     @Test func helpNamesRunningTasksAfterTheStateAndSlot() {

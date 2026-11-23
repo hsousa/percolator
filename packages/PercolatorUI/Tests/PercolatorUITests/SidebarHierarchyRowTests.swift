@@ -72,18 +72,18 @@ import Testing
 
     @Test func aParentShowsItsToggleAndACollapsedOneItsRollupToo() {
         let open = SidebarRowContent(name: "p", glyph: .idle, childrenRollup: Self.rollup, childrenCollapsed: false)
-        #expect(SidebarRowStyle.trailingItems(open, header: false) == [.childrenToggle])
+        #expect(SidebarRowStyle.trailingItems(open) == [.childrenToggle])
         let closed = SidebarRowContent(name: "p", glyph: .idle, childrenRollup: Self.rollup, childrenCollapsed: true)
-        #expect(SidebarRowStyle.trailingItems(closed, header: false) == [.childrenRollup, .childrenToggle])
+        #expect(SidebarRowStyle.trailingItems(closed) == [.childrenRollup, .childrenToggle])
     }
 
     @Test func aCrossProjectChildShowsTheMarkerBeforeTheOtherIcons() {
         let content = SidebarRowContent(name: "c", glyph: .working, runningTasks: 1, crossProjectParent: "p")
-        #expect(SidebarRowStyle.trailingItems(content, header: false) == [.parentMarker, .tasks])
+        #expect(SidebarRowStyle.trailingItems(content) == [.parentMarker, .tasks])
     }
 
     @Test func aPlainRowHasNoHierarchyItems() {
-        #expect(SidebarRowStyle.trailingItems(SidebarRowContent(name: "a", glyph: .idle), header: false).isEmpty)
+        #expect(SidebarRowStyle.trailingItems(SidebarRowContent(name: "a", glyph: .idle)).isEmpty)
     }
 
     // MARK: Geometry

@@ -1,0 +1,1 @@
+INTERNAL mac: Fixed the drop point of the last-side-tab drag UI test. (#887)

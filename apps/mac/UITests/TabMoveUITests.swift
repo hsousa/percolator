@@ -285,7 +285,9 @@ final class TabMoveUITests: PercolatorUITestCase {
     func testDraggingTheLastSideTabToMainClosesTheSide() async throws {
         let session = try await launchWithDiff(extra: [.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)])
         XCTAssertTrue(element("inspector-panel").waitForExistence(timeout: 10))
-        drag(tabTitle("files"), to: workspacePoint(0.25, 0.5))
+        // Below the main strip's Diff tab, inside the main column: the `workspace` element's frame is wider than the
+        // workspace row (a normalized x of 0.25 lands left of it, so the drop left the window's workspace: #887).
+        drag(tabTitle("files"), to: tabTitle("diff").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: 200)))
         let layout = try await waitForLayout("Files moved to main, side closed", of: session) {
             $0.main.contains(.files) && $0.side.isEmpty && $0.sideCollapsed
         }

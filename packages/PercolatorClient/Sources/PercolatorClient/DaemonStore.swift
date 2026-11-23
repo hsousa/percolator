@@ -254,6 +254,12 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// How long the connect-time `refreshRemote()` may take before it is abandoned (event consumption goes on).
     @ObservationIgnored private let remoteRefreshTimeout: Duration
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The loop's current backoff sleep (`reconnectNow()` cancels it to redial at once).
+    @ObservationIgnored private var backoffNap: Task<Void, any Error>?
+    /// `checkLink()` found the link dead: the redial after it skips its backoff (once; cleared by `adopt` and `stop()`).
+    @ObservationIgnored private var skipNextBackoff = false
+    /// A `checkLink()` is in flight (a second one returns at once).
+    @ObservationIgnored private var checkingLink = false
     /// The last `applySidebar` call, which the next one waits for.
     @ObservationIgnored var sidebarTail: Task<Void, Never>?
     /// The run loop returned on its own (blocked or stopped): `start()` may run a new one. Tracked so a loop's own end
@@ -433,10 +439,30 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         asksRestartWhenIdle = false
         drainSeen = false
         blockingError = nil
+        skipNextBackoff = false
         let current = link
         link = nil
         linkOwner = nil
         await current?.close()
+    }
+
+    /// Checks the current link answers (#842); a silently dead one is closed and the redial skips its backoff (cut short
+    /// if the loop already sleeps it: the failed check ends the transport, which ends the events first). One check at
+    /// a time; a link replaced or a store stopped while it ran is left alone.
+    public func checkLink() async {
+        guard isRunning, !checkingLink, let checked = link else { return }
+        checkingLink = true
+        defer { checkingLink = false }
+        let generation = linkGeneration
+        guard await !checked.checkAlive() else { return }
+        guard isRunning, linkGeneration == generation else { return }
+        if let nap = backoffNap { nap.cancel() } else { skipNextBackoff = true }
+        await checked.close()
+    }
+
+    /// Cuts a redial's backoff short (#842). Nothing else changes: a connected, blocked or stopped store is left alone.
+    public func reconnectNow() {
+        backoffNap?.cancel()
     }
 
     /// Drops any connection and connects again from the first attempt (after the person fixed what blocked it).
@@ -515,7 +541,19 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
                 attempt += 1
                 connection = .reconnecting(attempt: attempt)
             }
-            do { try await sleep(backoff.delay(forAttempt: attempt)) } catch { return }
+            if skipNextBackoff {
+                skipNextBackoff = false
+                continue
+            }
+            // Woken by `reconnectNow()` (the nap cancelled, not this loop): redial at once.
+            let nap = Task.immediate { [sleep, delay = backoff.delay(forAttempt: attempt)] in try await sleep(delay) }
+            backoffNap = nap
+            defer { backoffNap = nil }
+            do {
+                try await withTaskCancellationHandler { try await nap.value } onCancel: { nap.cancel() }
+            } catch {
+                if Task.isCancelled || !(error is CancellationError) { return }
+            }
         }
     }
 
@@ -589,6 +627,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         let welcome = cleansNames ? RemoteNames.clean(link.welcome) : link.welcome
         self.link = link
         linkGeneration += 1
+        skipNextBackoff = false
         notifications.link += 1
         stopAnnounced = false
         hostID = welcome.hostID

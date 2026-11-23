@@ -10,9 +10,14 @@ public protocol FrameTransport: Sendable {
     func cancel()
     /// Largest `Frame.payload` this transport can carry (an encrypted one loses its tag and header bytes).
     var maxPayloadLength: Int { get }
+    /// Whether the peer still answers (#842): pings it and waits `LinkLiveness.probeDeadline` for any sign of life. False
+    /// means the link is silently dead and the transport has ended. Local and test transports can't go silent: true.
+    func checkAlive() async -> Bool
 }
 
 extension FrameTransport {
+    public func checkAlive() async -> Bool { true }
+
     public var maxPayloadLength: Int { FrameCodec.maxFrameLength - 1 }
 }
 

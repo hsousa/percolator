@@ -11,6 +11,9 @@ public enum WebSocketTransportError: Error, Equatable, Sendable {
     /// Past the handshake but before `admit()`, the peer sent a message over
     /// `WebSocketTransport.maxUnadmittedMessageSize` bytes (the count read so far).
     case unadmittedMessageTooLarge(Int)
+    /// Nothing at all arrived from the peer for `LinkLiveness.silentTickLimit` ping intervals, or an explicit
+    /// `checkAlive()` got no answer in time (#842).
+    case silent
 }
 
 /// A WebSocket connection speaking Percolator frames: one frame per binary message (tag byte + payload).
@@ -50,6 +53,11 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
         var handshakeMessages: Int?
         var receivedMessages = 0
         var paused = false
+        var liveness = LinkLiveness()
+        /// Things heard from the peer so far (pongs, pings, messages).
+        var heard = 0
+        var probes: [(id: Int, continuation: CheckedContinuation<Bool, Never>)] = []
+        var nextProbeID = 0
     }
 
     /// Largest message an accepted connection takes before the handshake on top of it completes: a tag byte
@@ -69,21 +77,29 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
     private let continuation: AsyncThrowingStream<Frame, any Error>.Continuation
     private let frameCapacity: Int
     private let accepted: Bool
+    private let clock: any Clock<Duration>
+    private let watchdog = Mutex<Task<Void, Never>?>(nil)
     public let frames: AsyncThrowingStream<Frame, any Error>
     /// The peer's IP address (no port) for a connection a `WebSocketListener` accepted; nil for dialled ones.
     public let remoteAddress: String?
 
-    public convenience init(_ connection: NWConnection, frameCapacity: Int = FramedConnection.defaultFrameCapacity) {
-        self.init(connection, accepted: false, frameCapacity: frameCapacity)
+    public convenience init(
+        _ connection: NWConnection, frameCapacity: Int = FramedConnection.defaultFrameCapacity, clock: any Clock<Duration> = ContinuousClock()
+    ) {
+        self.init(connection, accepted: false, frameCapacity: frameCapacity, clock: clock)
     }
 
     /// `accepted`: the listener side, which records `remoteAddress` and caps messages until a handshake completes.
-    init(_ connection: NWConnection, accepted: Bool, frameCapacity: Int = FramedConnection.defaultFrameCapacity) {
+    init(
+        _ connection: NWConnection, accepted: Bool, frameCapacity: Int = FramedConnection.defaultFrameCapacity,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) {
         precondition(frameCapacity > 0, "frameCapacity must be positive")
         self.connection = connection
         self.remoteAddress = accepted ? Self.address(of: connection.endpoint) : nil
         self.frameCapacity = frameCapacity
         self.accepted = accepted
+        self.clock = clock
         if accepted { state.withLock { $0.cap = .handshake } }
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Frame.self, bufferingPolicy: .bufferingOldest(frameCapacity))
         self.frames = stream
@@ -128,12 +144,14 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
     }
 
     /// Dials `ws://` or `wss://`; `headers` are added to the upgrade request. Returns a started transport.
-    public static func connect(url: URL, headers: [String: String] = [:]) async throws -> WebSocketTransport {
+    public static func connect(
+        url: URL, headers: [String: String] = [:], clock: any Clock<Duration> = ContinuousClock()
+    ) async throws -> WebSocketTransport {
         guard let scheme = url.scheme?.lowercased(), scheme == "ws" || scheme == "wss" else {
             throw URLError(.unsupportedURL)
         }
         let connection = NWConnection(to: .url(url), using: dialParameters(url: url, headers: headers))
-        let transport = WebSocketTransport(connection)
+        let transport = WebSocketTransport(connection, clock: clock)
         try await transport.start()
         // Ready just as the dial was cancelled: nobody takes the transport, so close it here.
         if Task.isCancelled {
@@ -198,6 +216,119 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
         cancel(unlessReady: false)
     }
 
+    deinit {
+        watchdog.withLock { $0?.cancel() }
+    }
+
+    // MARK: Liveness (#842)
+
+    /// Anything heard from the peer so far (pongs, pings, messages); tests wait on it.
+    var heardCount: Int { state.withLock { $0.heard } }
+
+    /// Something arrived from the peer: the link is alive, and an explicit check waiting on it is answered.
+    func noteHeard() {
+        let probes = state.withLock { state -> [CheckedContinuation<Bool, Never>] in
+            state.liveness.heard()
+            state.heard += 1
+            defer { state.probes = [] }
+            return state.probes.map(\.continuation)
+        }
+        for probe in probes { probe.resume(returning: true) }
+    }
+
+    /// Pings the peer every `LinkLiveness.interval` and ends the transport once it has heard nothing for two of them.
+    /// Holds `self` weakly between ticks, so a dropped transport stops it.
+    private func startWatchdog() {
+        let task = Task { [weak self, clock] in
+            while !Task.isCancelled {
+                do { try await clock.sleep(for: LinkLiveness.interval) } catch { return }
+                guard let self, self.tick() else { return }
+            }
+        }
+        watchdog.withLock { $0 = task }
+    }
+
+    /// One interval: false once the link is dead (and ended).
+    private func tick() -> Bool {
+        let verdict = state.withLock { $0.liveness.tick(readerHeldUp: $0.paused) }
+        switch verdict {
+        case .dead:
+            end(throwing: WebSocketTransportError.silent)
+            return false
+        case .ping:
+            sendPing()
+            return true
+        }
+    }
+
+    private func sendPing() {
+        let metadata = NWProtocolWebSocket.Metadata(opcode: .ping)
+        metadata.setPongHandler(queue) { [weak self] _ in self?.noteHeard() }
+        let context = NWConnection.ContentContext(identifier: "percolator-ping", metadata: [metadata])
+        connection.send(content: Data(), contentContext: context, isComplete: true, completion: .idempotent)
+    }
+
+    /// Pings the peer and waits `LinkLiveness.probeDeadline` for any sign of life. False, with the transport ended by
+    /// `WebSocketTransportError.silent`, when nothing arrives (or the transport already ended). A cancelled caller
+    /// gets true: nothing was learned.
+    public func checkAlive() async -> Bool {
+        let before = state.withLock { state -> Int? in
+            if case .ready = state.phase { return state.heard }
+            return nil
+        }
+        guard let before else { return false }
+        sendPing()
+        let alive = await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await self.waitForHearing(after: before) }
+            group.addTask { [clock] in
+                do { try await clock.sleep(for: LinkLiveness.probeDeadline) } catch { return true }
+                return false
+            }
+            let first = await group.next() ?? true
+            group.cancelAll()
+            return first
+        }
+        // A caller that gave up learned nothing: the probe's own cancel path must not end a live link.
+        if Task.isCancelled { return true }
+        if !alive { end(throwing: WebSocketTransportError.silent) }
+        return alive
+    }
+
+    /// True once something is heard past `count`; false when the transport ends (or the wait is cancelled).
+    private func waitForHearing(after count: Int) async -> Bool {
+        let id = state.withLock { state -> Int in
+            state.nextProbeID += 1
+            return state.nextProbeID
+        }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                let outcome = state.withLock { state -> Bool? in
+                    if state.heard > count { return true }
+                    // Ended (or never ready) since `checkAlive` looked: nothing will flush this probe.
+                    guard case .ready = state.phase else { return false }
+                    state.probes.append((id, continuation))
+                    return nil
+                }
+                if let outcome { continuation.resume(returning: outcome) }
+            }
+        } onCancel: {
+            let probe = state.withLock { state -> CheckedContinuation<Bool, Never>? in
+                guard let index = state.probes.firstIndex(where: { $0.id == id }) else { return nil }
+                return state.probes.remove(at: index).continuation
+            }
+            probe?.resume(returning: false)
+        }
+    }
+
+    /// The transport ended: every explicit check still waiting is answered false.
+    private func failProbes() {
+        let probes = state.withLock { state -> [CheckedContinuation<Bool, Never>] in
+            defer { state.probes = [] }
+            return state.probes.map(\.continuation)
+        }
+        for probe in probes { probe.resume(returning: false) }
+    }
+
     /// `unlessReady`: leaves a ready connection alone (decided atomically with the phase change).
     private func cancel(unlessReady: Bool) {
         let waiters = state.withLock { state -> [CheckedContinuation<Void, any Error>]? in
@@ -208,6 +339,7 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
         }
         guard let waiters else { return }
         for waiter in waiters { waiter.resume(throwing: CancellationError()) }
+        stopWatchdog()
         continuation.finish()
         connection.cancel()
     }
@@ -235,7 +367,10 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
                 return false
             }
             settle(.success(()))
-            if first { receiveNext() }
+            if first {
+                startWatchdog()
+                receiveNext()
+            }
         case .waiting(let error):
             // Fail fast: an unreachable host throws instead of hanging (retry is the client's reconnect loop).
             end(throwing: error)
@@ -279,6 +414,7 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
             guard let self else { return }
             var buffer = buffer
             if let data { buffer.append(data) }
+            if data != nil { self.noteHeard() } // a long message is life too, even before it completes
             let cap = self.state.withLock { $0.cap }
             if let limit = cap.maxMessageSize, buffer.count > limit {
                 self.end(throwing: cap == .handshake
@@ -295,6 +431,7 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
     }
 
     private func handleMessage(_ data: Data?, context: NWConnection.ContentContext?, isComplete: Bool, error: NWError?) {
+        noteHeard()
         let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
         switch metadata?.opcode {
         case .binary:
@@ -343,8 +480,17 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
     /// started) throws it at once, never `.ready` nor whichever error the `.cancelled` callback brings later (#452).
     private func end(throwing error: (any Error)?) {
         settle(.failure(error ?? CancellationError()))
+        stopWatchdog()
         if let error { continuation.finish(throwing: error) } else { continuation.finish() }
         connection.cancel()
+    }
+
+    private func stopWatchdog() {
+        watchdog.withLock {
+            $0?.cancel()
+            $0 = nil
+        }
+        failProbes()
     }
 }
 

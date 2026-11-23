@@ -242,6 +242,11 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
         fail(SecureTransportError.cancelled)
     }
 
+    /// The base transport's answer: pings are WebSocket control frames below the encryption (#842).
+    public func checkAlive() async -> Bool {
+        await base.checkAlive()
+    }
+
     /// The device on top was admitted (#525): lifts the unread-byte cap here and the base's message and unread caps.
     /// A no-op over a base that never caps (a dialled or local connection).
     public func admit() {

@@ -16,6 +16,10 @@ public enum NetworkPath: Equatable, Sendable {
 /// - network: an interface the links may be bound to went away -> every remote reconnects at once (skipping backoff);
 ///   the network back after an outage -> every remote not connected reconnects at once. A host that is blocked or
 ///   showing a pairing code is never torn down by either. The first path seen is only the baseline.
+/// - silent links (#842): a link can look connected long after the network under it changed (a Wi-Fi switch, sleep, a
+///   NAT timeout). Any other path change (an interface appearing), the network back, and a wake check every connected
+///   remote's link (`DaemonStore.checkLink`: a dead one is redialled at once); a wake also cuts the backoff of every
+///   remote waiting to redial (`reconnectNow`).
 @MainActor @Observable
 public final class HostsLifecycle {
     public private(set) var inBackground = false
@@ -33,9 +37,18 @@ public final class HostsLifecycle {
     /// The hosts `enterBackground` stopped (the ones `enterForeground` starts).
     @ObservationIgnored private var parked: [HostRef] = []
     @ObservationIgnored private var pathTask: Task<Void, Never>?
+    @ObservationIgnored private var wakeTask: Task<Void, Never>?
 
-    public init(hosts: HostsStore, paths: AsyncStream<NetworkPath>) {
+    /// `wakes`: one element each time the machine woke from sleep (the Mac app; iOS has none, its foreground
+    /// reconnects instead).
+    public init(hosts: HostsStore, paths: AsyncStream<NetworkPath>, wakes: AsyncStream<Void> = AsyncStream { $0.finish() }) {
         self.hosts = hosts
+        wakeTask = Task { [weak self] in
+            for await _ in wakes {
+                guard let self, !Task.isCancelled else { return }
+                self.handleWake()
+            }
+        }
         pathTask = Task { [weak self] in
             for await path in paths {
                 guard let self, !Task.isCancelled else { return }
@@ -46,6 +59,7 @@ public final class HostsLifecycle {
 
     isolated deinit {
         pathTask?.cancel()
+        wakeTask?.cancel()
     }
 
     /// Starts every host (launch).
@@ -85,6 +99,36 @@ public final class HostsLifecycle {
     public func close() {
         pathTask?.cancel()
         pathTask = nil
+        wakeTask?.cancel()
+        wakeTask = nil
+    }
+
+    /// The machine woke: every link may have died under the sleep.
+    private func handleWake() {
+        guard !inBackground else { return }
+        for connection in hosts?.remotes ?? [] {
+            if Self.isBlocked(connection) { continue }
+            if case .awaitingPairing = connection.status { continue }
+            if case .connected = connection.store.connection {
+                Self.check(connection)
+            } else {
+                connection.store.reconnectNow()
+            }
+        }
+    }
+
+    /// Asks every connected remote's link whether it still answers.
+    private func checkConnectedRemotes() {
+        for connection in hosts?.remotes ?? [] {
+            if Self.isBlocked(connection) { continue }
+            if case .awaitingPairing = connection.status { continue }
+            if case .connected = connection.store.connection { Self.check(connection) }
+        }
+    }
+
+    private static func check(_ connection: HostConnection) {
+        let store = connection.store
+        Task { await store.checkLink() }
     }
 
     private func handle(_ path: NetworkPath) {
@@ -99,9 +143,16 @@ public final class HostsLifecycle {
         switch previous {
         case .nothing: return
         // Back after an outage: links that survived it stay; the rest skip their backoff.
-        case .unsatisfied: reconnectRemotes(includingConnected: false)
-        // Only an interface going away can strand a link; one appearing (cellular, a VPN) doesn't.
-        case .satisfied(let before): if !before.isSubset(of: interfaces) { reconnectRemotes(includingConnected: true) }
+        case .unsatisfied:
+            reconnectRemotes(includingConnected: false)
+            checkConnectedRemotes()
+        // An interface going away strands the links bound to it; one appearing (cellular, a VPN) only makes them worth a check.
+        case .satisfied(let before):
+            if !before.isSubset(of: interfaces) {
+                reconnectRemotes(includingConnected: true)
+            } else if before != interfaces {
+                checkConnectedRemotes()
+            }
         }
     }
 

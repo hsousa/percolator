@@ -781,6 +781,11 @@ public actor DaemonClient {
         finishAll(with: ClientError.connectionClosed)
     }
 
+    /// Whether the transport's peer still answers (#842); false = silently dead, and the transport ended (so `events` ends).
+    public nonisolated func checkAlive() async -> Bool {
+        await connection.checkAlive()
+    }
+
     /// A client dropped without `close()` must not leave its connection, tasks or streams open until the daemon hangs up.
     /// No task holds the client across a suspension (reader and sender hold it weakly; the sender parks in `inputQueue`), and
     /// a pending request or gate wait keeps its caller (hence the client) alive, so none is left here: only the transport,

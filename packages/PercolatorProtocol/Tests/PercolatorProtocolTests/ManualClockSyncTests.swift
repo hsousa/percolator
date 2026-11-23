@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// `ManualClock` lives as four copies (three packages, the Mac app tests) because test targets can't share files (AGENTS.md "Time-based
+/// `ManualClock` lives as five copies (four packages, the Mac app tests) because test targets can't share files (AGENTS.md "Time-based
 /// tests"). They must stay byte-identical; a missing copy fails.
 @Suite(.timeLimit(.minutes(1))) struct ManualClockSyncTests {
     private static let packages: URL = URL(fileURLWithPath: #filePath)
@@ -14,8 +14,9 @@ import Testing
     static let client = "PercolatorClient/Tests/PercolatorClientTests/Support/ManualClock.swift"
     static let ui = "PercolatorUI/Tests/PercolatorUITests/Support/ManualClock.swift"
     static let mac = "../apps/mac/Tests/Support/ManualClock.swift"
+    static let protocolTests = "PercolatorProtocol/Tests/PercolatorProtocolTests/Support/ManualClock.swift"
 
-    @Test(arguments: [client, ui, mac])
+    @Test(arguments: [client, ui, mac, protocolTests])
     func copiesAreIdentical(copy: String) throws {
         let corePath = Self.packages.appendingPathComponent(Self.core)
         let copyPath = Self.packages.appendingPathComponent(copy)

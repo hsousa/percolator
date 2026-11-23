@@ -261,6 +261,9 @@ final class AppModel {
     private(set) var hasStarted = false
     /// The start of a stopped daemon `start()` asked for (nil when it asked for none); tests wait on it.
     @ObservationIgnored private(set) var daemonStart: Task<Void, Never>?
+    /// Watches the network and wakes for the remote links (#842): a silent link is checked and redialled. Not started
+    /// under UI tests (no real network events there).
+    @ObservationIgnored private var networkWatch: HostsLifecycle?
 
     /// Registers the agent and connects every host, once per app launch (`launch(delegate:)` calls this).
     func start() {
@@ -270,7 +273,18 @@ final class AppModel {
         // A daemon the menu bar's Quit Daemon stopped stays loaded but stopped: opening the app starts it.
         if let launcher, launcher.state == .enabled { daemonStart = Task { await launcher.start() } }
         hosts.startAll()
+        if !options.isUITesting { networkWatch = HostsLifecycle(hosts: hosts, paths: NetworkPathMonitor.paths(), wakes: Self.systemWakes()) }
         for scope in scopes { scope.start() }
+    }
+
+    /// One element each time the Mac wakes from sleep.
+    static func systemWakes() -> AsyncStream<Void> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            nonisolated(unsafe) let observer = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+            ) { _ in continuation.yield() }
+            continuation.onTermination = { _ in NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        }
     }
 
     /// Starts the app and takes the URLs the system opens with it (the early ones first). Called once the app has

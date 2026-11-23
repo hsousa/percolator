@@ -9,6 +9,7 @@ import PercolatorProtocol
     @MainActor private final class Fixture {
         let harness = HostsStoreTests.Harness()
         let paths = AsyncStream.makeStream(of: NetworkPath.self)
+        let wakes = AsyncStream.makeStream(of: Void.self)
         let host: RemoteHost
         let hosts: HostsStore
         let lifecycle: HostsLifecycle
@@ -16,7 +17,7 @@ import PercolatorProtocol
         init() throws {
             host = try harness.registry.add(name: "A", url: HostFixtures.url("a"))
             hosts = HostsStore(local: nil, registry: harness.registry, sleep: harness.gate.sleeper, connectorFactory: harness.box.factory)
-            lifecycle = HostsLifecycle(hosts: hosts, paths: paths.stream)
+            lifecycle = HostsLifecycle(hosts: hosts, paths: paths.stream, wakes: wakes.stream)
         }
 
         var connector: WaitingConnector { harness.box.connector(host.id) }
@@ -138,6 +139,82 @@ import PercolatorProtocol
         await waitUntil { fixture.lifecycle.handledPaths == 2 }
         await fixture.hosts.connection(for: fixture.host.ref)?.idle()
         #expect(!first.closed)
+        #expect(fixture.connector.attempts == attempts)
+        await fixture.cleanUp()
+    }
+
+    /// An interface appearing strands nothing by itself, but the link may still be dead (a Wi-Fi switch that kept the
+    /// interface name): every connected link is checked, and a dead one is redialled at once (#842).
+    @Test(.timeLimit(.minutes(1)))
+    func aPathChangeChecksTheLinkAndRedialsADeadOneAtOnce() async throws {
+        let fixture = try Fixture()
+        let first = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 1))
+        first.answersChecks = false
+        fixture.connector.enqueue(first)
+        fixture.lifecycle.start()
+        await waitUntil { isConnected(fixture.store) }
+        fixture.paths.continuation.yield(Self.wifi)
+        await waitUntil { fixture.lifecycle.handledPaths == 1 }
+        #expect(first.checkCount == 0, "the baseline checks nothing")
+
+        fixture.connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 5)))
+        fixture.paths.continuation.yield(.satisfied(interfaces: ["en0", "utun3"]))
+        await waitUntil { fixture.store.lastSeq == 5 && isConnected(fixture.store) }
+        #expect(first.checkCount == 1)
+        #expect(first.closed) // the gate is never released: no backoff was waited out
+        await fixture.cleanUp()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLiveLinkSurvivesAPathChangeCheck() async throws {
+        let fixture = try Fixture()
+        let first = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 1))
+        fixture.connector.enqueue(first)
+        fixture.lifecycle.start()
+        await waitUntil { isConnected(fixture.store) }
+        fixture.paths.continuation.yield(Self.wifi)
+        fixture.paths.continuation.yield(.satisfied(interfaces: ["en0", "utun3"]))
+        #expect(await waitFor { first.checkCount == 1 })
+        await fixture.hosts.connection(for: fixture.host.ref)?.idle()
+        #expect(!first.closed)
+        #expect(isConnected(fixture.store))
+        await fixture.cleanUp()
+    }
+
+    /// Waking from sleep: a dead link is redialled at once, and a host waiting out its backoff skips it.
+    @Test(.timeLimit(.minutes(1)))
+    func aWakeChecksLinksAndCutsTheBackoff() async throws {
+        let fixture = try Fixture()
+        let first = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 1))
+        first.answersChecks = false
+        fixture.connector.enqueue(first)
+        fixture.lifecycle.start()
+        await waitUntil { isConnected(fixture.store) }
+        fixture.connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 2)))
+        fixture.wakes.continuation.yield()
+        await waitUntil { fixture.store.lastSeq == 2 && isConnected(fixture.store) }
+        #expect(first.closed)
+
+        // A link lost on its own: the gate is never released, so only the wake gets the host back.
+        let second = try #require(fixture.store.link as? ScriptedLink)
+        second.drop()
+        #expect(await waitFor { !fixture.harness.gate.durations.isEmpty })
+        fixture.connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 3)))
+        fixture.wakes.continuation.yield()
+        await waitUntil { fixture.store.lastSeq == 3 && isConnected(fixture.store) }
+        await fixture.cleanUp()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aWakeLeavesABlockedHostAlone() async throws {
+        let fixture = try Fixture()
+        fixture.connector.enqueue(failure: RemoteTrustError.pairingDenied)
+        fixture.lifecycle.start()
+        await waitUntil { isBlocked(fixture.store) }
+        let attempts = fixture.connector.attempts
+        fixture.wakes.continuation.yield()
+        await fixture.hosts.connection(for: fixture.host.ref)?.idle()
+        #expect(isBlocked(fixture.store))
         #expect(fixture.connector.attempts == attempts)
         await fixture.cleanUp()
     }

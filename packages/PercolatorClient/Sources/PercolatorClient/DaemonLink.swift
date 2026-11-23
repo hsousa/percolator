@@ -9,6 +9,9 @@ public protocol DaemonLink: Sendable {
     var events: AsyncStream<SequencedEvent> { get }
     func request(_ request: Request) async throws -> Response
     func close() async
+    /// Whether the connection still answers (#842): pings the peer and waits a few seconds for any sign of life. False
+    /// means it is silently dead (and the transport underneath has ended). Links that can't tell say true.
+    func checkAlive() async -> Bool
     /// Host notifications (`DaemonClient.follow(notifications:)`): stream registered before the subscribe, ends with the link.
     func follow(notifications params: NotificationsSubscribeParams) async throws -> AsyncStream<HostNotification>
     /// A new filter for the live subscription (`DaemonClient.updateNotifications`).
@@ -16,6 +19,8 @@ public protocol DaemonLink: Sendable {
 }
 
 extension DaemonLink {
+    public func checkAlive() async -> Bool { true }
+
     /// Links that carry no notifications (test fakes) refuse; the store logs it and carries on.
     public func follow(notifications params: NotificationsSubscribeParams) async throws -> AsyncStream<HostNotification> {
         throw ClientError.unexpectedResponse
@@ -51,6 +56,7 @@ public struct DaemonClientLink: DaemonLink {
     public var events: AsyncStream<SequencedEvent> { client.events }
     public func request(_ request: Request) async throws -> Response { try await client.request(request) }
     public func close() async { await client.close() }
+    public func checkAlive() async -> Bool { await client.checkAlive() }
 
     public func follow(notifications params: NotificationsSubscribeParams) async throws -> AsyncStream<HostNotification> {
         try await client.follow(notifications: params)

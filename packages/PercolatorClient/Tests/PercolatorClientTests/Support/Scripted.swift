@@ -16,6 +16,9 @@ final class ScriptedLink: DaemonLink, Sendable {
     private let closeHold: Hold?
     private let throwsAfterDrop: Bool
     private let droppedFlag = Mutex(false)
+    private let aliveFlag = Mutex(true)
+    private let checkCounter = Mutex(0)
+    private let checkHoldBox = Mutex<Hold?>(nil)
 
     /// `beforeAnswering` runs after the responder chose its answer and before it is returned (to let events overtake it).
     /// `closeHold` keeps `close()` suspended (after `closed` turns true) until the test releases it. `throwsAfterDrop`: a
@@ -32,6 +35,31 @@ final class ScriptedLink: DaemonLink, Sendable {
     }
 
     var closed: Bool { closedFlag.withLock { $0 } }
+    /// What `checkAlive()` answers (#842): false = the link is silently dead (it stays open until the store closes it).
+    var answersChecks: Bool {
+        get { aliveFlag.withLock { $0 } }
+        set { aliveFlag.withLock { $0 = newValue } }
+    }
+    var checkCount: Int { checkCounter.withLock { $0 } }
+
+    /// Keeps `checkAlive()` suspended (after counting it) until the test releases it.
+    var checkHold: Hold? {
+        get { checkHoldBox.withLock { $0 } }
+        set { checkHoldBox.withLock { $0 = newValue } }
+    }
+
+    /// A dead answer ends the link's events first (a real dead transport has ended), and lets the store's loop run
+    /// on to its backoff before the caller resumes.
+    func checkAlive() async -> Bool {
+        checkCounter.withLock { $0 += 1 }
+        await checkHold?.arrive()
+        let alive = answersChecks
+        if !alive {
+            drop()
+            for _ in 0..<10 { await Task.yield() }
+        }
+        return alive
+    }
     var requests: [Request] { recorded.withLock { $0 } }
     /// `requests` without the `device.list`/`remote.status` pair a store sends after every connect.
     var intents: [Request] { requests.filter { if case .deviceList = $0 { false } else if case .remoteStatus = $0 { false } else { true } } }

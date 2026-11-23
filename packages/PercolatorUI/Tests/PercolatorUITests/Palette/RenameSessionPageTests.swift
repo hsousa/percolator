@@ -41,7 +41,7 @@ private struct Refusal: Error {}
 
     @Test func untouchedValuesCannotSubmit() throws {
         let form = try form(session(), log: RenameLog())
-        let values = ["name": "Fix login", "branch": "claude/fix"]
+        let values: PaletteFormValues = ["name": "Fix login", "branch": "claude/fix"]
         #expect(form.validate(values) == PaletteFormValidation(problems: [:], canSubmit: false))
     }
 

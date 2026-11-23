@@ -101,6 +101,11 @@ import PercolatorProtocol
                 actions.renameSession(id, on: host)
             }))
         }
+        if actions.canFork(session, on: host) {
+            list.append(PaletteAction(id: "fork", title: paletteText("Fork Session…"), symbol: "arrow.triangle.branch", effect: .pushPage {
+                actions.forkSession(id, on: host)
+            }))
+        }
         if let branch {
             list.append(PaletteAction(id: "copy-branch", title: paletteText("Copy Branch Name"), symbol: "doc.on.doc") {
                 actions.copy(branch)

@@ -1,7 +1,7 @@
 import XCTest
 
-/// Fork from Here (#147): the last reply's Fork opens the sheet, Same workspace forks, the new session is selected and
-/// shows the conversation, and its first prompt resumes the forked conversation; Cancel closes the sheet.
+/// Fork from Here (#147, #917): the last reply's Fork opens the palette's Fork Session step, Same workspace forks, the new
+/// session is selected and shows the conversation, and its first prompt resumes the forked conversation; Esc closes it.
 final class ForkSessionUITests: PercolatorUITestCase {
     private func send(_ text: String) {
         let field = element("composer-field")
@@ -21,10 +21,10 @@ final class ForkSessionUITests: PercolatorUITestCase {
     }
 
     /// Seeds `demo`, sends one prompt to its home agent (the resume fake writes Claude's transcript under the test's own
-    /// config dir, so the daemon can fork it), then opens the fork sheet from the reply's Fork.
+    /// config dir, so the daemon can fork it), then opens the fork step from the reply's Fork.
     /// Returns how many text elements show the reply in the source transcript, so the fork can be held to the same count.
     @discardableResult
-    private func openForkSheet(seedBranches: [String] = []) async throws -> Int {
+    private func openForkStep(seedBranches: [String] = []) async throws -> Int {
         try installResumeFakeClaude()
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         for branch in seedBranches { try daemon.seedBranch(branch, in: seed.repo) }
@@ -42,18 +42,18 @@ final class ForkSessionUITests: PercolatorUITestCase {
         let fork = strip.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'message-action-fork-'")).firstMatch
         XCTAssertTrue(fork.waitForExistence(timeout: 10), "no Fork action on the last reply")
         fork.click()
-        XCTAssertTrue(element("fork-sheet").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("palette-form-field-name").waitForExistence(timeout: 10))
         return sourceCount
     }
 
     func testForkingTheLastReplyOpensANewSessionWithTheConversation() async throws {
-        let sourceCount = try await openForkSheet()
+        let sourceCount = try await openForkStep()
         XCTAssertGreaterThan(sourceCount, 0)
-        XCTAssertEqual(element("fork-name").value as? String, "demo fork")
-        element("fork-workspace-same").click()
-        element("fork-confirm").click()
+        XCTAssertEqual(element("palette-form-field-name").value as? String, "demo fork")
+        element("palette-form-choice-workspace-same").click()
+        element("palette-form-submit").click()
 
-        XCTAssertTrue(element("fork-sheet").waitForNonExistence(timeout: 20), "the sheet stayed: \(element("fork-error").label)")
+        XCTAssertTrue(element("palette-form-field-name").waitForNonExistence(timeout: 20), "the palette stayed: \(element("palette-form-error").label)")
         waitForWindowTitle("demo fork", timeout: 20)
         XCTAssertTrue(reply("First turn.").waitForExistence(timeout: 20), "the fork doesn't show the conversation")
         let sessions = try await daemon.sessions()
@@ -75,25 +75,25 @@ final class ForkSessionUITests: PercolatorUITestCase {
         )
     }
 
-    func testCancelClosesTheSheetWithoutForking() async throws {
-        try await openForkSheet()
-        element("fork-cancel").click()
-        XCTAssertTrue(element("fork-sheet").waitForNonExistence(timeout: 10))
+    func testEscapeClosesTheStepWithoutForking() async throws {
+        try await openForkStep()
+        element("palette-form-field-name").typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(element("palette-form-field-name").waitForNonExistence(timeout: 10))
         waitForWindowTitle("demo", timeout: 10)
         let sessions = try await daemon.sessions()
         XCTAssertTrue(sessions.allSatisfy { $0.name != "demo fork" })
     }
 
     func testForkingIntoANewWorktreeCreatesItsBranch() async throws {
-        let sourceCount = try await openForkSheet()
-        element("fork-workspace-worktree").click()
-        let branch = element("fork-branch")
+        let sourceCount = try await openForkStep()
+        element("palette-form-choice-workspace-newWorktree").click()
+        let branch = element("palette-form-field-branch")
         XCTAssertTrue(branch.waitForExistence(timeout: 10))
         branch.click()
         branch.typeText("forked-branch")
-        element("fork-confirm").click()
+        element("palette-form-submit").click()
 
-        XCTAssertTrue(element("fork-sheet").waitForNonExistence(timeout: 20), "the sheet stayed: \(element("fork-error").label)")
+        XCTAssertTrue(element("palette-form-field-name").waitForNonExistence(timeout: 20), "the palette stayed: \(element("palette-form-error").label)")
         waitForWindowTitle("demo fork", timeout: 20)
         XCTAssertTrue(reply("First turn.").waitForExistence(timeout: 20), "the fork doesn't show the conversation")
         XCTAssertEqual(replies("First turn.").count, sourceCount, "the fork shows the first reply a different number of times than the source")
@@ -106,17 +106,17 @@ final class ForkSessionUITests: PercolatorUITestCase {
         XCTAssertEqual(sessions.filter { $0.name == "demo fork" }.count, 1)
     }
 
-    func testAnExistingBranchShowsInlineAndKeepsTheSheet() async throws {
-        try await openForkSheet(seedBranches: ["taken"])
-        element("fork-workspace-worktree").click()
-        let branch = element("fork-branch")
+    func testAnExistingBranchShowsInlineAndKeepsTheStep() async throws {
+        try await openForkStep(seedBranches: ["taken"])
+        element("palette-form-choice-workspace-newWorktree").click()
+        let branch = element("palette-form-field-branch")
         XCTAssertTrue(branch.waitForExistence(timeout: 10))
         branch.click()
         branch.typeText("taken")
-        let inline = element("fork-branch-error")
+        let inline = element("palette-form-problem-branch")
         XCTAssertTrue(inline.waitForExistence(timeout: 10), "no inline error for an existing branch")
-        element("fork-confirm").click()
-        XCTAssertTrue(element("fork-sheet").exists)
+        element("palette-form-submit").click()
+        XCTAssertTrue(element("palette-form-field-name").exists)
         let sessions = try await daemon.sessions()
         XCTAssertTrue(sessions.allSatisfy { $0.name != "demo fork" })
     }

@@ -176,37 +176,104 @@ public struct PaletteFormValidation: Equatable, Sendable {
     public static let valid = PaletteFormValidation()
 }
 
+/// What a form holds: the typed values by field id, and the placeholders `PaletteForm.suggest` last filled in (cleared
+/// by every edit, so a stale one is never read). `values[id]` reads a value; a literal is a dictionary of values.
+public struct PaletteFormValues: Equatable, Sendable, ExpressibleByDictionaryLiteral {
+    public var values: [String: String]
+    public var placeholders: [String: String]
+
+    public init(values: [String: String] = [:], placeholders: [String: String] = [:]) {
+        self.values = values
+        self.placeholders = placeholders
+    }
+
+    public init(dictionaryLiteral elements: (String, String)...) {
+        self.init(values: Dictionary(elements) { _, last in last })
+    }
+
+    public subscript(id: String) -> String? { values[id] }
+}
+
 /// A form page: its fields, `validate` (re-run on every edit: inline problems, and whether ↵ submits) and `submit` (the
-/// values by field id) returning an error to show, or nil to close.
+/// values by field id) returning an error to show, or nil to close. `suggest` (optional) asks for placeholders after
+/// each edit settles (debounced, cancelled by the next edit): by field id, shown as that field's prompt.
 public struct PaletteForm: Sendable {
     public let fields: [PaletteFormField]
     public let submitTitle: String
-    public let validate: @MainActor @Sendable ([String: String]) -> PaletteFormValidation
-    public let submit: @MainActor @Sendable ([String: String]) async -> String?
+    public let validate: @MainActor @Sendable (PaletteFormValues) -> PaletteFormValidation
+    public let submit: @MainActor @Sendable (PaletteFormValues) async -> String?
+    public let suggest: (@MainActor @Sendable ([String: String]) async -> [String: String])?
 
     public init(
         fields: [PaletteFormField], submitTitle: String,
-        validate: @escaping @MainActor @Sendable ([String: String]) -> PaletteFormValidation = { _ in .valid },
-        submit: @escaping @MainActor @Sendable ([String: String]) async -> String?
+        validate: @escaping @MainActor @Sendable (PaletteFormValues) -> PaletteFormValidation = { _ in .valid },
+        suggest: (@MainActor @Sendable ([String: String]) async -> [String: String])? = nil,
+        submit: @escaping @MainActor @Sendable (PaletteFormValues) async -> String?
     ) {
         self.fields = fields
         self.submitTitle = submitTitle
         self.validate = validate
+        self.suggest = suggest
         self.submit = submit
+    }
+
+    /// The fields shown for `values` (a field with `shownWhen` follows another field's value).
+    public func visibleFields(for values: [String: String]) -> [PaletteFormField] {
+        fields.filter { $0.isShown(for: values) }
     }
 }
 
 public struct PaletteFormField: Identifiable, Hashable, Sendable {
+    public struct Option: Identifiable, Hashable, Sendable {
+        public let id: String
+        public let title: String
+
+        public init(id: String, title: String) {
+            self.id = id
+            self.title = title
+        }
+    }
+
+    public enum Kind: Hashable, Sendable {
+        case text
+        /// One of `options` (the value is the option's id); drawn as segments, never takes keyboard focus.
+        case choice([Option])
+    }
+
+    /// Shown only while field `id` holds `value`.
+    public struct Condition: Hashable, Sendable {
+        public let id: String
+        public let value: String
+
+        public init(id: String, equals value: String) {
+            self.id = id
+            self.value = value
+        }
+    }
+
     public let id: String
     public let label: String
     public let placeholder: String
     public let initial: String
+    public let kind: Kind
+    public let shownWhen: Condition?
 
-    public init(id: String, label: String, placeholder: String = "", initial: String = "") {
+    public init(
+        id: String, label: String, placeholder: String = "", initial: String = "", kind: Kind = .text, shownWhen: Condition? = nil
+    ) {
         self.id = id
         self.label = label
         self.placeholder = placeholder
         self.initial = initial
+        self.kind = kind
+        self.shownWhen = shownWhen
+    }
+
+    public var takesFocus: Bool { kind == .text }
+
+    public func isShown(for values: [String: String]) -> Bool {
+        guard let shownWhen else { return true }
+        return values[shownWhen.id] == shownWhen.value
     }
 }
 

@@ -1,34 +1,33 @@
 import Foundation
 import PercolatorProtocol
-import PercolatorUI
 
-/// Fork from Here was chosen on a reply (#147): what the fork sheet forks.
-struct ForkRequest: Identifiable, Hashable {
-    let sessionID: SessionID
-    let agentID: AgentID
+/// Fork from Here was chosen on a reply (#147): what the fork step forks.
+public struct ForkRequest: Identifiable, Hashable, Sendable {
+    public let sessionID: SessionID
+    public let agentID: AgentID
     /// The reply's provider message id (`SessionForkParams.messageID`).
-    let messageID: String
-    let projectID: ProjectID
+    public let messageID: String
+    public let projectID: ProjectID
     /// `"<source name> fork"`, the name field's starting text.
-    let defaultName: String
-    var id: String { messageID }
+    public let defaultName: String
+    public var id: String { messageID }
 
     /// Nil for a target without a message id (never a fork point).
-    init?(session: Session, agentID: AgentID, target: MessageTarget) {
+    public init?(session: Session, agentID: AgentID, target: MessageTarget) {
         guard let messageID = target.messageID, !messageID.isEmpty else { return nil }
         self.sessionID = session.id
         self.agentID = agentID
         self.messageID = messageID
         self.projectID = session.projectID
-        self.defaultName = String(localized: "\(session.name) fork")
+        self.defaultName = String(localized: "\(session.name) fork", bundle: #bundle)
     }
 }
 
-/// The fork sheet's rules, pure: the workspace choice, the name, and a new worktree's branch (typed, else the daemon's
+/// The fork step's rules, pure: the workspace choice, the name, and a new worktree's branch (typed, else the daemon's
 /// derived placeholder from `session.previewWorkspace`, the same derivation as New Session's), checked against
 /// `BranchNameRules` and the project's existing branches; a refusal shows inline (`errorMessage`).
 struct ForkSessionForm: Equatable {
-    enum Choice: Hashable, Sendable { case same, newWorktree }
+    enum Choice: String, Hashable, Sendable { case same, newWorktree }
 
     let isGitRepository: Bool
     var choice = Choice.same
@@ -74,7 +73,7 @@ struct ForkSessionForm: Equatable {
         let typed = branch.trimmingCharacters(in: .whitespacesAndNewlines)
         if !typed.isEmpty, let violation = BranchNameRules.violation(typed) { return violation.description }
         if let branch = branchToSend, existingBranches.contains(branch) {
-            return String(localized: "A branch named \(branch) already exists.")
+            return String(localized: "A branch named \(branch) already exists.", bundle: #bundle)
         }
         return nil
     }
@@ -101,7 +100,7 @@ struct ForkSessionForm: Equatable {
     /// `worktreeMissing` gets fork wording (the shared text speaks of restoring).
     mutating func failed(_ error: any Error) {
         if let error = error as? ProtocolError, error.code == .worktreeMissing {
-            errorMessage = String(localized: "This session's worktree was removed, so it can't be forked.")
+            errorMessage = String(localized: "This session's worktree was removed, so it can't be forked.", bundle: #bundle)
         } else {
             errorMessage = ErrorMessage.text(for: error)
         }

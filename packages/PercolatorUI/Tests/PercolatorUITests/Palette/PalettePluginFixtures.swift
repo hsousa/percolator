@@ -61,6 +61,12 @@ enum PaletteFixtures {
         log.append("rename \(session) \(host.rawValue)")
         return nil
     }
+    var forkable: Set<SessionID> = []
+    func canFork(_ session: Session, on host: HostRef) -> Bool { forkable.contains(session.id) }
+    func forkSession(_ session: SessionID, on host: HostRef) -> PalettePage? {
+        log.append("fork \(session) \(host.rawValue)")
+        return nil
+    }
     func addProject(on host: HostRef) -> PalettePage? {
         log.append("add-project \(host.rawValue)")
         return nil

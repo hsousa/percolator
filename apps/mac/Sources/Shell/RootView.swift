@@ -116,15 +116,6 @@ struct RootView: View {
         } message: { session in
             Text("\(session.name) is still running something. Archiving stops its agent and terminals.")
         }
-        // Fork from Here (#147) on a reply of the host the window shows; the new session opens like a created one.
-        .sheet(item: $scene.forkingSession) { request in
-            ForkSessionSheet(
-                request: request, host: host,
-                isGitRepository: host.store.projects.first { $0.id == request.projectID }?.isGitRepository ?? false
-            ) { created in
-                scene.didFork(created, request: request)
-            }
-        }
         .modifier(ArchiveRefusalAlert(scene: scene) { pending in
             archive(pending.session, force: true)
         })
@@ -446,6 +437,11 @@ private struct SceneSideEffects: View {
             .onChange(of: scene.renameRequest) { _, request in
                 guard request != nil, let id = scene.takeRenameRequest() else { return }
                 PaletteLauncher.openRename(id, app: app, scene: scene, window: nil)
+            }
+            // Fork from Here (#147, #917): the same palette, on the Fork Session step at that reply.
+            .onChange(of: scene.forkRequest) { _, request in
+                guard request != nil, let request = scene.takeForkRequest() else { return }
+                PaletteLauncher.openFork(request, app: app, scene: scene, window: nil)
             }
             // Add Project (#916): the same palette, on the step.
             .onChange(of: scene.addProjectRequest) { _, request in

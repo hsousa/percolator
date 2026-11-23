@@ -61,6 +61,13 @@ import SwiftUI
         open(page, app: app, scene: scene, window: window)
     }
 
+    /// Opens `window`'s palette on Fork Session (#917) at `request`'s reply; nothing opens when the session is gone.
+    static func openFork(_ request: ForkRequest, app: AppModel, scene: SceneModel, window: NSWindow?) {
+        let host = app.shownScope(for: scene.selectedHost)
+        guard let window = paletteParent(window), let page = MacPaletteActions.forkPage(for: request, host: host, scene: scene) else { return }
+        open(page, app: app, scene: scene, window: window)
+    }
+
     /// Opens `window`'s palette on Add Project (#916) for the shown host; nothing opens without a connected host.
     static func openAddProject(group: GroupID?, app: AppModel, scene: SceneModel, window: NSWindow?) {
         guard let window = paletteParent(window), let page = addProjectPage(group: group, host: app.shownScope(for: scene.selectedHost), scene: scene, window: window)

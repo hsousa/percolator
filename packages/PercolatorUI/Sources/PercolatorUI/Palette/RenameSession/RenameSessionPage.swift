@@ -20,7 +20,7 @@ public enum RenameSessionPage {
             fields.append(PaletteFormField(id: branchField, label: paletteText("Branch"), initial: opened.branch))
         }
         // The model diffs against what the page opened with, never the live session (the namer may rename it meanwhile).
-        let typed = { @Sendable (values: [String: String]) -> RenameSessionModel in
+        let typed = { @Sendable (values: PaletteFormValues) -> RenameSessionModel in
             var model = opened
             model.name = values[nameField] ?? ""
             if model.hasBranchField { model.branch = values[branchField] ?? "" }

@@ -94,6 +94,48 @@ import SwiftUI
         }
     }
 
+    /// The latest forkable reply of the session's focused (else first) agent, from the conversation already loaded
+    /// (a warm one: the window's own agent always is); nil when the provider can't fork or no reply ended a turn yet.
+    private func forkRequest(for session: Session, on host: HostRef) -> ForkRequest? {
+        guard let scope = app.scope(for: host), let scene else { return nil }
+        var agent = session.agents.first
+        if case .agent(let id)? = scene.focusedSurface(in: session) { agent = session.agents.first { $0.id == id } ?? agent }
+        guard let agent, let loaded = scope.agentSessions.existing(agent.id) else { return nil }
+        return ForkPoint.request(
+            session: session, agent: agent, conversation: loaded.conversation, provider: scope.store.providerInfo(for: agent.resolvedProvider))
+    }
+
+    func canFork(_ session: Session, on host: HostRef) -> Bool { forkRequest(for: session, on: host) != nil }
+
+    func forkSession(_ session: SessionID, on host: HostRef) -> PalettePage? {
+        guard let (scene, _) = workspace(on: host), let scope = app.scope(for: host), let target = scope.store.session(session),
+              let request = forkRequest(for: target, on: host) else { return nil }
+        return Self.forkPage(for: request, host: scope, scene: scene)
+    }
+
+    /// Fork Session's step (#917) at `request`'s reply; the fork opens like a created session while the window still shows
+    /// the host (#267). Nil when the session is gone.
+    static func forkPage(for request: ForkRequest, host: HostScope, scene: SceneModel) -> PalettePage? {
+        let store = host.store, ref = host.ref
+        guard store.session(request.sessionID) != nil else { return nil }
+        let isGit = store.projects.first { $0.id == request.projectID }?.isGitRepository ?? false
+        return ForkSessionPage.make(
+            request: request, isGitRepository: isGit,
+            backend: ForkSessionPage.Backend(
+                previewBranch: { [weak store] project, name in
+                    try? await store?.previewWorkspace(projectID: project, name: name, workspace: .newWorktree(branch: nil, baseRef: nil)).branch
+                },
+                branches: { [weak store] project in
+                    guard let list = try? await store?.projectBranches(project) else { return nil }
+                    return Set(list.branches.map(\.name))
+                },
+                fork: { [weak scene, weak store] params in
+                    guard let store else { return }
+                    let created = try await store.forkSession(params)
+                    scene?.didCreate(created, prompt: nil, on: ref)
+                }))
+    }
+
     /// The project page's Settings (#892).
     func openProjectSettings(of project: ProjectID, on host: HostRef) {
         guard let (scene, _) = workspace(on: host) else { return }

@@ -58,6 +58,10 @@ public struct PaletteSettingsPane: Hashable, Sendable {
     func newSession(in project: ProjectID, on host: HostRef) -> PalettePage?
     /// Rename Session's page for `session` (its host first), pushed in this palette (#867); nil = nothing to show.
     func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage?
+    /// Whether Fork Session… applies to `session`: its focused (else first) agent can fork and has a forkable reply (#917).
+    func canFork(_ session: Session, on host: HostRef) -> Bool
+    /// Fork Session's page for `session` at that reply (its host first), pushed in this palette (#917); nil = nothing to show.
+    func forkSession(_ session: SessionID, on host: HostRef) -> PalettePage?
     /// Add Project's page on `host` (its host first), pushed in this palette (#916); nil = nothing to show.
     func addProject(on host: HostRef) -> PalettePage?
     func openProjectSettings(of project: ProjectID, on host: HostRef)

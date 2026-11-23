@@ -76,6 +76,15 @@ import Testing
         #expect(actions.log == ["rename mac:s1 local"])
     }
 
+    @Test func forkIsOfferedOnlyWhereTheHostCanForkAndPushesItsStep() throws {
+        #expect(try item("Fix login").action("fork") == nil)
+        actions.forkable = [source.sessions[.local]![0].id]
+        let row = try item("Fix login")
+        #expect(row.action("fork")?.title == "Fork Session…")
+        row.run("fork")
+        #expect(actions.log == ["fork mac:s1 local"])
+    }
+
     @Test func aMissingSessionOffersNoRename() throws {
         source.sessions[.local] = [F.session("m", name: "Gone", project: "p", status: .missing)]
         #expect(try item("Gone").action("rename") == nil)

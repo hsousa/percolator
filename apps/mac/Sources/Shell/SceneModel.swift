@@ -149,6 +149,17 @@ final class SceneModel {
 
     func requestRename(_ session: SessionID) { renameRequest = session }
 
+    /// Fork from Here was chosen on a reply (#147): the window opens its palette on the Fork Session step at that reply
+    /// (`RootView`), then clears it (#917).
+    private(set) var forkRequest: ForkRequest?
+
+    func requestFork(_ request: ForkRequest) { forkRequest = request }
+
+    func takeForkRequest() -> ForkRequest? {
+        defer { forkRequest = nil }
+        return forkRequest
+    }
+
     func takeRenameRequest() -> SessionID? {
         defer { renameRequest = nil }
         return renameRequest
@@ -212,8 +223,6 @@ final class SceneModel {
         newSessionDrafts = newSessionDrafts.filter(keep)
     }
 
-    /// Fork from Here was chosen on a reply (#147): the fork sheet.
-    var forkingSession: ForkRequest?
     /// An Archive the daemon refused `workRunning` (#836: an agent works, a background task or a terminal's job runs):
     /// asks before stopping it.
     var confirmingArchive: Session?
@@ -521,7 +530,7 @@ final class SceneModel {
         !presentations.isEmpty || errorMessage != nil || handoffConfirmation != nil || returnConfirmation != nil
             || closeConfirmation != nil || confirmingArchive != nil || dirtyArchive != nil
             || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
-            || forkingSession != nil || providerLoss != nil || personApprovalID != nil || diskReclaim != nil
+            || providerLoss != nil || personApprovalID != nil || diskReclaim != nil
     }
 
     /// Whether `project`'s page is this window's selection (#892). Reads its own flag only, as `isSelected(_:)`.
@@ -627,7 +636,7 @@ final class SceneModel {
         newSessionRequest = nil
         renameRequest = nil
         addProjectRequest = nil
-        forkingSession = nil
+        forkRequest = nil
         tintProject = nil
         handoffConfirmation = nil
         returnConfirmation = nil
@@ -755,14 +764,6 @@ final class SceneModel {
         didCreate(created, prompt: prompt)
     }
 
-    /// The fork sheet for `request` made `created`: opened like a created session only while that sheet is still the one
-    /// up. A host switch (or the source going away) drops `forkingSession`, so a late answer never selects another host's
-    /// session in this window.
-    func didFork(_ created: CreatedSession, request: ForkRequest) {
-        guard forkingSession == request else { return }
-        didCreate(created, prompt: nil)
-    }
-
     enum Detail: Equatable {
         case session, none, notFound, connecting
         /// A selected project's page (#892).
@@ -833,9 +834,7 @@ final class SceneModel {
         if let pending = dirtyArchive, !sessionIDs.contains(pending.id) { dirtyArchive = nil }
         if let pending = confirmingAccountSwitch, !sessionIDs.contains(pending.sessionID) { confirmingAccountSwitch = nil }
         if let pending = closeConfirmation, !sessionIDs.contains(pending.sessionID) { closeConfirmation = nil }
-        if let fork = forkingSession, !sessionIDs.contains(fork.sessionID) || !agentIDs.contains(fork.agentID) {
-            forkingSession = nil
-        }
+        if let fork = forkRequest, !sessionIDs.contains(fork.sessionID) || !agentIDs.contains(fork.agentID) { forkRequest = nil }
         if let agent = handoffConfirmation, !agentIDs.contains(agent) { handoffConfirmation = nil }
         if let agent = returnConfirmation, !agentIDs.contains(agent) { returnConfirmation = nil }
         tasksModels = tasksModels.filter { agentIDs.contains($0.key) }

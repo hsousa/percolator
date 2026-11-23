@@ -1,0 +1,1 @@
+NEW mac: Fork a session from the command palette at its latest reply, replacing the Fork sheet. (#917)

@@ -239,13 +239,29 @@ private struct PaletteFormView: View {
     var body: some View {
         let validation = model.formValidation
         VStack(alignment: .leading, spacing: Spacing.l) {
-            ForEach(form.fields) { field in
+            ForEach(model.visibleFormFields) { field in
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text(field.label).font(.callout).foregroundStyle(.secondary)
-                    TextField(field.placeholder, text: binding(field.id))
-                        .textFieldStyle(.roundedBorder)
-                        .focused($focused, equals: field.id)
-                        .accessibilityIdentifier("palette-form-field-\(field.id)")
+                    switch field.kind {
+                    case .text:
+                        // The prompt: what the form suggested for this value (a new worktree's branch), else its own.
+                        TextField(field.placeholder, text: binding(field.id), prompt: Text(model.formPlaceholders[field.id] ?? field.placeholder))
+                            .textFieldStyle(.roundedBorder)
+                            .focused($focused, equals: field.id)
+                            .accessibilityIdentifier("palette-form-field-\(field.id)")
+                    case .choice(let options):
+                        // A button per option (each keeps its own id, which a segmented `Picker` doesn't).
+                        ControlGroup {
+                            ForEach(options) { option in
+                                let selected = model.formValues[field.id] == option.id
+                                Button { model.formValues[field.id] = option.id } label: { Text(option.title) }
+                                    .tint(selected ? .accentColor : nil)
+                                    .accessibilityAddTraits(selected ? .isSelected : [])
+                                    .accessibilityIdentifier("palette-form-choice-\(field.id)-\(option.id)")
+                            }
+                        }
+                        .fixedSize()
+                    }
                     if let problem = validation.problems[field.id] {
                         Text(problem)
                             .font(.caption)
@@ -254,6 +270,7 @@ private struct PaletteFormView: View {
                             .accessibilityIdentifier("palette-form-problem-\(field.id)")
                     }
                 }
+                .transition(.opacity)
             }
             if let error = model.formError {
                 Text(error).foregroundStyle(.statusError).transition(.opacity).accessibilityIdentifier("palette-form-error")
@@ -267,6 +284,7 @@ private struct PaletteFormView: View {
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: validation.problems)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.visibleFormFields.map(\.id))
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.formError)
         .padding(Spacing.xl)
         // The model owns which field is focused (⇥ / ⇧⇥ come through the panel's keys); the view mirrors it.

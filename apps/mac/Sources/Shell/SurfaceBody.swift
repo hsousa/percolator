@@ -351,13 +351,13 @@ private struct AgentSurfaceHost: View, Equatable {
             // One per tab, kept while it is shown: the transcript compares it by identity.
             linkPreviewer: linkPreviewer,
             files: transcriptFiles,
-            // Fork from Here (#147): the sheet asks for the workspace and name. The surface offers it only for a
-            // provider that can fork, outside terminal mode.
+            // Fork from Here (#147): the palette's Fork Session step asks for the workspace and name. The surface offers it
+            // only for a provider that can fork, outside terminal mode.
             onFork: { target in
-                // The session as it is when clicked (its current name pre-fills the sheet).
+                // The session as it is when clicked (its current name pre-fills the step).
                 guard let current = store.session(sessionID),
                       let request = ForkRequest(session: current, agentID: agentID, target: target) else { return }
-                scene.forkingSession = request
+                scene.requestFork(request)
             },
             attachments: attachmentsInput,
             providerBlock: inputs.providerBlock,

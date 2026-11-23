@@ -92,9 +92,23 @@ public struct PaletteFooter: Sendable {
     public var selectedID: String?
     public private(set) var actionList: PaletteActionList?
     /// The shown form's values by field id.
-    public var formValues: [String: String] = [:] { didSet { if formValues != oldValue { formError = nil } } }
+    public var formValues: [String: String] = [:] {
+        didSet {
+            guard formValues != oldValue else { return }
+            formError = nil
+            // A placeholder answers the values it was asked for: gone with the next edit, asked again once it settles.
+            formPlaceholders = [:]
+            suggestForm()
+        }
+    }
+    /// The shown form's placeholders by field id (`PaletteForm.suggest`), for the values now.
+    public private(set) var formPlaceholders: [String: String] = [:]
+    /// The values and placeholders the shown form's closures read.
+    public var formInput: PaletteFormValues { PaletteFormValues(values: formValues, placeholders: formPlaceholders) }
+    /// The shown form's fields for the values now (a conditional field follows another's value).
+    public var visibleFormFields: [PaletteFormField] { form?.visibleFields(for: formValues) ?? [] }
     /// The shown form's inline problems and whether it can be submitted, for the values now.
-    public var formValidation: PaletteFormValidation { form?.validate(formValues) ?? .valid }
+    public var formValidation: PaletteFormValidation { form?.validate(formInput) ?? .valid }
     public private(set) var formError: String?
     /// The shown form's focused field id (⇥ / ⇧⇥ move it; the view mirrors it).
     public var formFocus: String?
@@ -115,6 +129,7 @@ public struct PaletteFooter: Sendable {
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let debounce: Duration
     @ObservationIgnored private var search: Task<Void, Never>?
+    @ObservationIgnored private var suggestion: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     /// Async rows in arrival order (each batch in its plugin's order): later batches never go above shown rows.
     @ObservationIgnored private var asyncRows: [PaletteRow] = []
@@ -336,6 +351,7 @@ public struct PaletteFooter: Sendable {
     /// Closes the palette: cancels the pending search, then the host's `onClose`.
     public func close() {
         cancelSearch()
+        suggestion?.cancel()
         onClose?()
     }
 
@@ -386,22 +402,40 @@ public struct PaletteFooter: Sendable {
 
     private func loadForm() {
         formValues = Dictionary(uniqueKeysWithValues: (form?.fields ?? []).map { ($0.id, $0.initial) })
-        formFocus = form?.fields.first?.id
+        formPlaceholders = [:]
+        formFocus = form?.fields.first { $0.takesFocus && $0.isShown(for: formValues) }?.id
+        suggestForm()
+    }
+
+    /// Asks the shown form for placeholders once the values stop changing (the search's debounce); an answer for a page
+    /// or values since left is dropped.
+    private func suggestForm() {
+        suggestion?.cancel()
+        suggestion = nil
+        guard let suggest = form?.suggest else { return }
+        let values = formValues, pageID = page?.id, clock = clock, delay = debounce
+        suggestion = Task { [weak self] in
+            do { try await clock.sleep(for: delay) } catch { return }
+            let answer = await suggest(values)
+            guard !Task.isCancelled, let self, self.page?.id == pageID, self.formValues == values else { return }
+            self.formPlaceholders = answer
+        }
     }
 
     /// ⇥ / ⇧⇥ in a form: the next / previous field, wrapping. AppKit's key-view loop doesn't reach a panel's fields.
     private func moveFormFocus(by step: Int) -> Bool {
-        guard let ids = form?.fields.map(\.id), !ids.isEmpty else { return false }
+        let ids = visibleFormFields.filter(\.takesFocus).map(\.id)
+        guard !ids.isEmpty else { return false }
         let current = formFocus.flatMap { ids.firstIndex(of: $0) } ?? (step > 0 ? -1 : 0)
         formFocus = ids[((current + step) % ids.count + ids.count) % ids.count]
         return true
     }
 
     private func submit(_ form: PaletteForm) -> Bool {
-        guard !isSubmitting, form.validate(formValues).canSubmit else { return false }
+        guard !isSubmitting, form.validate(formInput).canSubmit else { return false }
         isSubmitting = true
         formError = nil
-        let values = formValues, pageID = page?.id
+        let values = formInput, pageID = page?.id
         Task { [weak self] in
             let error = await form.submit(values)
             guard let self, self.page?.id == pageID, self.isSubmitting else { return }

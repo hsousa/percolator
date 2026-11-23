@@ -14,8 +14,9 @@ public enum SidebarMetrics {
     public static let sessionTrailingPadding: CGFloat = Spacing.xxs
     /// Tile → name and glyph → title.
     public static let nameGap: CGFloat = 10
-    /// A group member's header leading padding (#304): the tile sits inset from the group header's folder glyph.
-    public static let memberProjectLeading: CGFloat = headerHorizontalPadding
+    /// A group member's header leading padding: none, as a top-level project's (a member is told apart by the group's
+    /// header above it, not by an indent).
+    public static let memberProjectLeading: CGFloat = 0
     /// A top-level (ungrouped) project header's leading padding (#304): its tile's left edge lines up with a group
     /// header's label, drawn at the group row's leading edge (#589; VM screenshot on macOS 27, `SidebarGroupsUITests`).
     public static let topLevelProjectLeading: CGFloat = 0
@@ -34,6 +35,18 @@ public enum SidebarMetrics {
     public static func gutterCentre(textInset: CGFloat) -> CGFloat { textInset - nameGap - glyph / 2 }
     /// The tree trunk's x: the middle of the project tile.
     public static func trunkX(projectLeading: CGFloat) -> CGFloat { projectLeading + tile / 2 }
+    /// A child row steps in under its parent by this much (#704, ADR 0012: one level only).
+    public static let childIndent: CGFloat = 22
+    /// Where a child row's text starts under a project header with `projectLeading` padding.
+    public static func childTextInset(projectLeading: CGFloat) -> CGFloat { sessionTextInset(projectLeading: projectLeading) + childIndent }
+    /// The x the children's trunk runs at: the middle of the parent's state glyph.
+    public static func childTrunkX(projectLeading: CGFloat) -> CGFloat {
+        gutterCentre(textInset: sessionTextInset(projectLeading: projectLeading))
+    }
+    /// Where a child's elbow stops: `treeElbowGap` short of the child's glyph.
+    public static func childElbowEnd(projectLeading: CGFloat) -> CGFloat {
+        gutterCentre(textInset: childTextInset(projectLeading: projectLeading)) - glyph / 2 - treeElbowGap
+    }
     /// The tree lines' stroke and the radius of the last elbow's corner.
     public static let treeLineWidth: CGFloat = 1
     public static let treeElbowRadius: CGFloat = 5

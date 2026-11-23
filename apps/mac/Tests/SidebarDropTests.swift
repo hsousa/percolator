@@ -367,6 +367,21 @@ import Testing
         #expect(ring.maxY < row.maxY + 4)
     }
 
+    @Test func aLooseProjectAfterAGroupGetsASpacerButOneAfterALooseProjectDoesNot() {
+        let projects = [
+            Project(id: Self.d, name: "dotfiles", path: "/d", isGitRepository: true),
+            Project(id: Self.p, name: "percolator", path: "/p", isGitRepository: true),
+            Project(id: Self.s, name: "snout", path: "/s", isGitRepository: true),
+            Project(id: Self.x, name: "x", path: "/x", isGitRepository: true),
+        ]
+        let layout = SidebarLayout(
+            entries: [.project(Self.x), .group(SidebarGroup(id: Self.work, name: "Work", projectIDs: [Self.p])), .project(Self.d), .project(Self.s)],
+            sessionOrder: [:]
+        )
+        let rows = SidebarRow.rows(of: SidebarModel(projects: projects, sessions: [], layout: layout))
+        #expect(SidebarListRow.separatedProjects(rows) == [.project(Self.d)])
+    }
+
     @Test func groupHeadersRightUnderOneAnotherShareAListRow() {
         let projects = [
             Project(id: Self.d, name: "dotfiles", path: "/d", isGitRepository: true),
@@ -391,6 +406,9 @@ import Testing
         let expanded = listRows(collapsed: [Self.play])
         #expect(runs(expanded) == [[Self.play, third]])
         #expect(expanded.map(\.id) == [.project(Self.d), .group(Self.work), .project(Self.p), .project(Self.s), .group(Self.play)])
+        // A lone header and a run both draw through `headers`, so a run growing to or shrinking from one keeps its view.
+        #expect(expanded.compactMap(\.headers).map { $0.map(\.id) } == [[Self.work], [Self.play, third]])
+        #expect(expanded.contains { $0.id == .project(Self.p) && $0.headers == nil })
         // Every row is shown exactly once, in order.
         let flattened = expanded.flatMap { row -> [SidebarRowID] in
             switch row {

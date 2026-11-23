@@ -37,6 +37,8 @@ final class SceneModel {
     private(set) var collapsedGroupIDs: Set<GroupID> = []
     /// `state.collapsedProjectIDs` (#894), kept apart like `collapsedGroupIDs`.
     private(set) var collapsedProjectIDs: Set<ProjectID> = []
+    /// `state.collapsedParentIDs` (#704), kept apart like `collapsedGroupIDs`.
+    private(set) var collapsedParentIDs: Set<SessionID> = []
     /// `state.selectedSession` and `.selectedHost`, kept apart like `collapsedGroupIDs` (#632).
     private var shownSession: SessionID?
     /// `state.selectedProject` (#892), kept apart like `shownSession`.
@@ -61,6 +63,7 @@ final class SceneModel {
     private func project(from old: ClientSceneState) {
         if collapsedGroupIDs != stored.collapsedGroupIDs { collapsedGroupIDs = stored.collapsedGroupIDs }
         if collapsedProjectIDs != stored.collapsedProjectIDs { collapsedProjectIDs = stored.collapsedProjectIDs }
+        if collapsedParentIDs != stored.collapsedParentIDs { collapsedParentIDs = stored.collapsedParentIDs }
         if shownHost != stored.selectedHost { shownHost = stored.selectedHost }
         if simulatorShowsFrame != stored.simulatorShowsFrame { simulatorShowsFrame = stored.simulatorShowsFrame }
         Self.update(tabSelections, from: old.selections, to: stored.selections)
@@ -226,6 +229,9 @@ final class SceneModel {
     /// An Archive the daemon refused `workRunning` (#836: an agent works, a background task or a terminal's job runs):
     /// asks before stopping it.
     var confirmingArchive: Session?
+    /// Detaching a child session from its parent, awaiting the person's answer (#704): from the row menu or a drag out of
+    /// the parent's run. Presented by `RootView`.
+    var confirmingDetach: DetachConfirmation?
     /// Sessions with an archive request in flight (`WorkspaceActions.archive`): a second click sends nothing.
     var archiving: Set<SessionID> = []
     /// A provider that went unavailable with something on it (#235), taken from `AppModel.providerLosses` by this window.
@@ -528,7 +534,7 @@ final class SceneModel {
     /// a person approval (#492: invitations, alerts and the pairing prompt wait for it).
     var hasOtherPresentation: Bool {
         !presentations.isEmpty || errorMessage != nil || handoffConfirmation != nil || returnConfirmation != nil
-            || closeConfirmation != nil || confirmingArchive != nil || dirtyArchive != nil
+            || closeConfirmation != nil || confirmingArchive != nil || confirmingDetach != nil || dirtyArchive != nil
             || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
             || providerLoss != nil || personApprovalID != nil || diskReclaim != nil
     }
@@ -628,6 +634,7 @@ final class SceneModel {
         confirmingRemoveProject = nil
         removeProjectKept = nil
         confirmingArchive = nil
+        confirmingDetach = nil
         confirmingAccountSwitch = nil
         dirtyArchive = nil
         trustReview = nil
@@ -802,7 +809,7 @@ final class SceneModel {
     }
 
     func reconcile(with sessions: [Session]) {
-        state = state.reconciled(with: sessions)
+        state = state.reconciled(with: sessions).reconciled(withParents: sessions.map(\.id))
         pruneStartErrors(keeping: sessions)
         pruneDiffSelections(keeping: sessions)
     }
@@ -831,6 +838,7 @@ final class SceneModel {
         if let reclaim = diskReclaim, !projectIDs.contains(reclaim.projectID) { diskReclaim = nil }
         if let pending = confirmingRemoveProject, !projectIDs.contains(pending.projectID) { confirmingRemoveProject = nil }
         if let session = confirmingArchive, !sessionIDs.contains(session.id) { confirmingArchive = nil }
+        if let pending = confirmingDetach, !sessionIDs.contains(pending.child) { confirmingDetach = nil }
         if let pending = dirtyArchive, !sessionIDs.contains(pending.id) { dirtyArchive = nil }
         if let pending = confirmingAccountSwitch, !sessionIDs.contains(pending.sessionID) { confirmingAccountSwitch = nil }
         if let pending = closeConfirmation, !sessionIDs.contains(pending.sessionID) { closeConfirmation = nil }

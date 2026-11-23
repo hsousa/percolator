@@ -1,0 +1,1 @@
+NEW mac: Sessions an agent started now sit nested under their parent in the sidebar, with a collapse control and a rollup when collapsed; Detach (always confirmed, from the row menu or by dragging the child out) makes one an ordinary row again. (#704)

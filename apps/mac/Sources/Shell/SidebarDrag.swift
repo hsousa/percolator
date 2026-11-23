@@ -3,6 +3,7 @@ import CoreTransferable
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import UniformTypeIdentifiers
 
 extension UTType {
@@ -42,14 +43,15 @@ struct SidebarDragPayload: Codable, Hashable, Identifiable, Sendable, Transferab
 enum SidebarRow: Identifiable, Equatable {
     case group(SidebarModel.GroupHeader)
     case project(SidebarModel.ProjectSection)
-    /// `isLast`: the project's last top-level session (the tree's └).
-    case session(SidebarModel.Row, project: ProjectID, group: GroupID?, isLast: Bool)
+    /// `isLast`: the project's last top-level session (the tree's └), or a child that is its parent's last. `nesting`:
+    /// what the row is in the hierarchy (#704).
+    case session(SidebarModel.Row, project: ProjectID, group: GroupID?, isLast: Bool, nesting: SidebarTreeNesting)
 
     var id: SidebarRowID {
         switch self {
         case .group(let header): .group(header.id)
         case .project(let section): .project(section.id)
-        case .session(let row, _, _, _): .session(row.id)
+        case .session(let row, _, _, _, _): .session(row.id)
         }
     }
 
@@ -57,8 +59,8 @@ enum SidebarRow: Identifiable, Equatable {
         switch self {
         case .group(let header): SidebarDrop.Slot(id: .group(header.id), project: nil, group: header.id)
         case .project(let section): SidebarDrop.Slot(id: .project(section.id), project: section.id, group: section.group?.id)
-        case .session(let row, let project, let group, _):
-            SidebarDrop.Slot(id: .session(row.id), project: project, group: group)
+        case .session(let row, let project, let group, _, _):
+            SidebarDrop.Slot(id: .session(row.id), project: project, group: group, parent: row.isNested ? row.parentID : nil)
         }
     }
 
@@ -69,8 +71,12 @@ enum SidebarRow: Identifiable, Equatable {
             case .project(let section):
                 // A collapsed project lists no session rows (its header carries the rollup, #894).
                 guard !section.isCollapsed else { return [.project(section)] }
-                return [.project(section)] + section.rows.map {
-                    .session($0, project: section.id, group: section.group?.id, isLast: section.isLast($0))
+                // A collapsed parent's children are not listed either (#704).
+                return [.project(section)] + section.visibleRows.map { row in
+                    .session(
+                        row, project: section.id, group: section.group?.id, isLast: section.isLast(row),
+                        nesting: SidebarTreeNesting(row: row, in: section)
+                    )
                 }
             }
         }
@@ -94,6 +100,26 @@ enum SidebarListRow: Identifiable, Equatable {
         case .row(let row): row.id
         case .groupRun(let headers): .group(headers[0].id)
         }
+    }
+
+    /// The headers a row draws: a lone header is a run of one, so a run growing or shrinking to one never swaps the
+    /// view the List row holds (that swap slid the first group's header while its neighbour collapsed).
+    var headers: [SidebarModel.GroupHeader]? {
+        switch self {
+        case .row(.group(let header)): [header]
+        case .row: nil
+        case .groupRun(let headers): headers
+        }
+    }
+
+    /// The loose projects drawn right after a group's last row: they get air above (a spacer row), so a project that
+    /// left the group doesn't read as its last member.
+    static func separatedProjects(_ rows: [SidebarRow]) -> Set<SidebarRowID> {
+        var result: Set<SidebarRowID> = []
+        for (previous, row) in zip(rows, rows.dropFirst()) {
+            if case .project(let section) = row, section.group == nil, previous.slot.group != nil { result.insert(row.id) }
+        }
+        return result
     }
 
     static func rows(_ rows: [SidebarRow]) -> [SidebarListRow] {
@@ -131,6 +157,8 @@ enum SidebarDrop {
         let id: SidebarRowID
         let project: ProjectID?
         let group: GroupID?
+        /// A nested child's parent (#704); nil for every other row.
+        var parent: SessionID?
     }
 
     /// Where a drop lands.
@@ -141,6 +169,14 @@ enum SidebarDrop {
         case group(GroupID, before: ProjectID?)
         /// Within `project`'s sessions, before `before` (nil: the end).
         case session(ProjectID, before: SessionID?)
+        /// A nested child dropped outside its parent's run (#704): the move `.session` would make, after the person
+        /// confirmed detaching it.
+        case detach(ProjectID, before: SessionID?)
+
+        /// The drop detaches a child from its parent: the drop asks first.
+        var detaches: Bool {
+            if case .detach = self { true } else { false }
+        }
     }
 
     /// The insertion line to draw: above or below `row`, inset (in a group or a project) or full width (top level).
@@ -180,7 +216,7 @@ enum SidebarDrop {
         case .group(let group):
             return groupTarget(group, before: index, rows: rows, layout: layout)
         case .session(let session):
-            return sessionTarget(session, before: index, rows: rows)
+            return sessionTarget(session, before: index, rows: rows, layout: layout)
         }
     }
 
@@ -193,7 +229,7 @@ enum SidebarDrop {
             SidebarReorder.ops(moveProject: id, toGroup: group, beforeInGroup: before, in: layout)
         case (.group(let id), .topLevel(let before)):
             SidebarReorder.ops(moveGroup: id, before: before, in: layout)
-        case (.session(let id), .session(let project, let before)):
+        case (.session(let id), .session(let project, let before)), (.session(let id), .detach(let project, let before)):
             SidebarReorder.ops(moveSession: id, in: project, before: before, layout: layout)
         default:
             []
@@ -288,7 +324,7 @@ enum SidebarDrop {
                 return Indicator(row: .project(before), edge: .top, fullWidth: false)
             }
             return rows.last { $0.group == group }.map { Indicator(row: $0.id, edge: .bottom, fullWidth: false) }
-        case .session(let project, let before):
+        case .session(let project, let before), .detach(let project, let before):
             if let before, rows.contains(where: { $0.id == .session(before) }) {
                 return Indicator(row: .session(before), edge: .top, fullWidth: false)
             }
@@ -309,7 +345,7 @@ enum SidebarDrop {
             switch target(dragging: dragged, before: before, rows: rows, layout: layout) {
             case .group(let group, _): return group
             case .topLevel: return nil
-            case .session, nil: return rows.first { $0.id == .project(project) }?.group
+            case .session, .detach, nil: return rows.first { $0.id == .project(project) }?.group
             }
         }
     }
@@ -411,17 +447,48 @@ enum SidebarDrop {
         return .topLevel(before: entry(after: group, in: layout))
     }
 
-    /// Session `dragged` dropped before `rows[index]` (nil: the end): within its own project only.
-    private static func sessionTarget(_ dragged: SessionID, before index: Int?, rows: [Slot]) -> Target? {
-        guard let project = rows.first(where: { $0.id == .session(dragged) })?.project else { return nil }
-        if let index, case .session(let session) = rows[index].id, rows[index].project == project {
-            return .session(project, before: session)
-        }
+    /// Session `dragged` dropped before `rows[index]` (nil: the end): within its own project only (#704: a nested child
+    /// dropped inside its parent's run only reorders, relative to its siblings; anywhere else it detaches; another row
+    /// dropped inside a run lands after the run).
+    private static func sessionTarget(_ dragged: SessionID, before index: Int?, rows: [Slot], layout: SidebarLayout) -> Target? {
+        guard let source = rows.first(where: { $0.id == .session(dragged) }), let project = source.project else { return nil }
+        let end = index ?? rows.count
         // Past the project's last session: the row above the slot (the dragged row aside) belongs to the project.
-        let above = rows[..<(index ?? rows.count)].last { $0.id != .session(dragged) }
-        // Group headers carry no project, so only the project's header or one of its sessions matches.
-        guard let above, above.project == project else { return nil }
-        return .session(project, before: nil)
+        let above = rows[..<end].last { $0.id != .session(dragged) }
+        if let parent = source.parent, let above, above.id == .session(parent) || above.parent == parent {
+            return reorderInRun(dragged, parent: parent, above: above, project: project, rows: rows, layout: layout)
+        }
+        // A drop inside someone else's run (or the dragged parent's own) lands after that run.
+        var index = index
+        while let current = index, current < rows.count, let owner = rows[current].parent, owner != source.parent {
+            index = rows[(current + 1)...].firstIndex { $0.parent != owner }
+        }
+        var before: SessionID?
+        if let index, case .session(let session) = rows[index].id, rows[index].project == project {
+            before = session
+        } else {
+            let above = rows[..<(index ?? rows.count)].last { $0.id != .session(dragged) }
+            // Group headers carry no project, so only the project's header or one of its sessions matches.
+            guard let above, above.project == project else { return nil }
+        }
+        if before == dragged { return nil }
+        return source.parent == nil ? .session(project, before: before) : .detach(project, before: before)
+    }
+
+    /// A child dropped below its parent or a sibling: before the sibling that follows in the run, else after the last
+    /// sibling in the flat order (the one following it there; nil: the end).
+    private static func reorderInRun(
+        _ dragged: SessionID, parent: SessionID, above: Slot, project: ProjectID, rows: [Slot], layout: SidebarLayout
+    ) -> Target? {
+        if above.id == .session(parent) {
+            let first = rows.first { $0.parent == parent && $0.id != .session(dragged) }
+            guard let first, case .session(let sibling) = first.id else { return nil }
+            return .session(project, before: sibling)
+        }
+        guard case .session(let sibling) = above.id, let order = layout.sessionOrder[project],
+              let position = order.firstIndex(of: sibling) else { return nil }
+        let following = order[(position + 1)...].first { $0 != dragged }
+        return .session(project, before: following)
     }
 
     /// The first header row (group or project) after `index`.

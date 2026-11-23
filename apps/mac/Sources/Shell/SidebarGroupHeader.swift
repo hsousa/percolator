@@ -3,7 +3,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A custom group's header row (#304, #894): a quiet small-caps label, no glyph and no background at rest. On hover a
+/// A custom group's header row (#304, #894): a quiet semibold label, no glyph and no background at rest. On hover a
 /// chevron follows the name and a trailing "＋" menu shows; a click anywhere on the name toggles
 /// collapse. While collapsed with something waiting (`GroupHeader.attentionCount`), an orange number badge sits in the
 /// trailing slot (none while expanded). Its own view: the hover state re-runs only this row.
@@ -47,8 +47,7 @@ struct SidebarGroupHeader<MenuContent: View, DragSource: ViewModifier>: View {
             Button(action: toggle) {
                 HStack(spacing: Spacing.xs) {
                     Text(header.name)
-                        .font(.system(size: 11, weight: .semibold).smallCaps())
-                        .tracking(0.4)
+                        .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     chevron
@@ -69,14 +68,6 @@ struct SidebarGroupHeader<MenuContent: View, DragSource: ViewModifier>: View {
         // left of a member's (VM screenshot: a leading padding shows, unlike the row's AX frame suggests).
         .padding(.trailing, SidebarMetrics.headerHorizontalPadding + Spacing.xs)
         .frame(minHeight: 22)
-        // The hover wash only: the drop target's "append" outline is drawn by the List-level `SidebarDragFeedback`
-        // (`outlineRect`), since a row can't draw past its own edges.
-        .background {
-            // Reaches past the glyph by the trailing padding, so the wash keeps even room on both sides.
-            RoundedRectangle(cornerRadius: 7)
-                .fill(hovering ? Color.primary.opacity(0.04) : .clear)
-                .padding(.leading, -(SidebarMetrics.headerHorizontalPadding + Spacing.xs))
-        }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .contextMenu { menu() }

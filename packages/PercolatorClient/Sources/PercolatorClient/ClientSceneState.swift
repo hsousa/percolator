@@ -150,6 +150,9 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     /// The sidebar's collapsed projects (#894), keyed like `collapsedGroups` (`<host>\n<ProjectID.description>`): per
     /// client and host. Use `isCollapsed(project:)`/`collapsedProjectIDs`; `reconciled(withProjects:)` drops gone ones.
     public var collapsedProjectKeys: Set<String>
+    /// The sidebar's parent sessions whose children are collapsed (#704), keyed like `collapsedGroups`
+    /// (`<host>\n<SessionID.description>`). Use `isCollapsed(parent:)`/`collapsedParentIDs`; `reconciled(withParents:)` drops gone ones.
+    public var collapsedParentKeys: Set<String>
     /// Each session's Files tab state in this window, keyed like `selections` (#226). Empty states are not stored.
     public var files: [String: FilesViewState]
     /// Whether simulator tabs draw the device's 2D frame (#351); one switch per window, default on.
@@ -159,7 +162,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selectedProject: ProjectID? = nil, selections: [String: SurfaceSelection] = [:],
         focus: [String: Surface] = [:], drafts: [String: String] = [:],
         draftAttachments: [String: ComposerAttachments] = [:], collapsedGroups: Set<String> = [],
-        collapsedProjectKeys: Set<String> = [], files: [String: FilesViewState] = [:], simulatorShowsFrame: Bool = true
+        collapsedProjectKeys: Set<String> = [], collapsedParentKeys: Set<String> = [], files: [String: FilesViewState] = [:], simulatorShowsFrame: Bool = true
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
@@ -170,12 +173,13 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.draftAttachments = draftAttachments.filter { !$0.value.isEmpty }
         self.collapsedGroups = collapsedGroups
         self.collapsedProjectKeys = collapsedProjectKeys
+        self.collapsedParentKeys = collapsedParentKeys
         self.files = files.filter { !$0.value.isEmpty }
         self.simulatorShowsFrame = simulatorShowsFrame
     }
 
     private enum CodingKeys: String, CodingKey {
-        case selectedHost, selectedSession, selectedProject, selections, focus, drafts, draftAttachments, collapsedGroups, collapsedProjectKeys, files, simulatorShowsFrame
+        case selectedHost, selectedSession, selectedProject, selections, focus, drafts, draftAttachments, collapsedGroups, collapsedProjectKeys, collapsedParentKeys, files, simulatorShowsFrame
     }
 
     /// Tolerant: any field may be missing (an older app version wrote the string); unknown keys (an older version's
@@ -196,6 +200,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         draftAttachments = (attachments ?? [:]).compactMapValues { $0.value.flatMap { $0.isEmpty ? nil : $0 } }
         collapsedGroups = (try? container.decodeIfPresent(Set<String>.self, forKey: .collapsedGroups)) ?? []
         collapsedProjectKeys = (try? container.decodeIfPresent(Set<String>.self, forKey: .collapsedProjectKeys)) ?? []
+        collapsedParentKeys = (try? container.decodeIfPresent(Set<String>.self, forKey: .collapsedParentKeys)) ?? []
         let files = (try? container.decodeIfPresent([String: TolerantFilesViewState].self, forKey: .files)) ?? nil
         self.files = (files ?? [:]).compactMapValues { entry in entry.state.flatMap { $0.isEmpty ? nil : $0 } }
         simulatorShowsFrame = (try? container.decodeIfPresent(Bool.self, forKey: .simulatorShowsFrame)) ?? true
@@ -320,6 +325,34 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         if collapsed { collapsedProjectKeys.insert(projectKey(id)) } else { collapsedProjectKeys.remove(projectKey(id)) }
     }
 
+    // MARK: Collapsed parents (#704)
+
+    private func parentKey(_ id: SessionID) -> String { groupKeyPrefix + id.description }
+
+    /// The shown host's collapsed parent sessions (what `SidebarModel` takes).
+    public var collapsedParentIDs: Set<SessionID> {
+        let prefix = groupKeyPrefix
+        return Set(collapsedParentKeys.compactMap { key in
+            key.hasPrefix(prefix) ? SessionID(string: String(key.dropFirst(prefix.count))) : nil
+        })
+    }
+
+    public func isCollapsed(parent id: SessionID) -> Bool { collapsedParentKeys.contains(parentKey(id)) }
+
+    /// Collapses or expands the children of the shown host's session `id`.
+    public mutating func setParent(_ id: SessionID, collapsed: Bool) {
+        if collapsed { collapsedParentKeys.insert(parentKey(id)) } else { collapsedParentKeys.remove(parentKey(id)) }
+    }
+
+    /// Drops the shown host's collapse keys of sessions not in `parents` (gone ones); other hosts' wait for when shown.
+    public func reconciled(withParents parents: [SessionID]) -> ClientSceneState {
+        var result = self
+        let prefix = groupKeyPrefix
+        let kept = Set(parents.map(parentKey))
+        result.collapsedParentKeys = collapsedParentKeys.filter { !$0.hasPrefix(prefix) || kept.contains($0) }
+        return result
+    }
+
     // MARK: Collapsed groups (#304)
 
     private var groupKeyPrefix: String { "\((selectedHost ?? .local).rawValue)\n" }
@@ -390,6 +423,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         let known = Set(hosts.map { "\($0.rawValue)\n" } + ["local\n"])
         result.collapsedGroups = result.collapsedGroups.filter { key in known.contains { key.hasPrefix($0) } }
         result.collapsedProjectKeys = result.collapsedProjectKeys.filter { key in known.contains { key.hasPrefix($0) } }
+        result.collapsedParentKeys = result.collapsedParentKeys.filter { key in known.contains { key.hasPrefix($0) } }
         return result
     }
 

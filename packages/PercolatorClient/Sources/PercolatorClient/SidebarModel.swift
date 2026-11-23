@@ -38,6 +38,21 @@ public struct SidebarModel: Equatable, Sendable {
         /// The session has an agent that has been used (`SidebarModel.hasUsedAgent`). Every session gets an agent when
         /// it is made, so one never prompted has one too: that one doesn't count.
         public let hasAgent: Bool
+        /// The session that spawned this one (`Session.parentID`, #704), as stored: it may be archived or gone.
+        public let parentID: SessionID?
+        /// What the person let this session's agent spawn unasked (`Session.spawnBudget`); shown in its row menu.
+        public let spawnBudget: SpawnBudget?
+        /// The live parent's name (nested or not): the detach item and the cross-project marker read it.
+        public fileprivate(set) var parentName: String?
+        /// The row sits one step in under its parent (`parentID`): the parent is live in the same project and is itself a
+        /// top-level row (depth 1, ADR 0012).
+        public fileprivate(set) var isNested = false
+        /// The parent's name when it lives in another project: the row is top-level in its own project with a ↗ marker.
+        public fileprivate(set) var crossProjectParent: String?
+        /// Count and worst state of the nested children; nil without any.
+        public fileprivate(set) var children: Rollup?
+        /// The window collapsed this parent's children (`ClientSceneState.collapsedParentIDs`); only set with `children`.
+        public fileprivate(set) var childrenCollapsed = false
         /// The session's activity time while the layout sorts sessions by `recentActivity`, else nil.
         fileprivate let orderingActivity: Date?
 
@@ -54,6 +69,9 @@ public struct SidebarModel: Equatable, Sendable {
                 && lhs.runningTasks == rhs.runningTasks && lhs.glyph == rhs.glyph
                 && lhs.outcome == rhs.outcome && lhs.turnStartedAt == rhs.turnStartedAt
                 && lhs.pending == rhs.pending && lhs.pendingAgentID == rhs.pendingAgentID && lhs.git == rhs.git && lhs.hasAgent == rhs.hasAgent
+                && lhs.parentID == rhs.parentID && lhs.spawnBudget == rhs.spawnBudget && lhs.parentName == rhs.parentName
+                && lhs.isNested == rhs.isNested && lhs.crossProjectParent == rhs.crossProjectParent
+                && lhs.children == rhs.children && lhs.childrenCollapsed == rhs.childrenCollapsed
         }
     }
 
@@ -90,10 +108,44 @@ public struct SidebarModel: Equatable, Sendable {
         /// The project's count and worst state (`Rollup`): the collapsed header's badge.
         public var rollup: Rollup { Rollup(rows: rows) }
 
-        /// A top-level session's tree line (#894): another row follows it in the project. The trunk runs on past it.
+        /// The rows the UI lists: `rows` without the children of a collapsed parent (#704). A collapsed project is the
+        /// UI's own call (`isCollapsed`).
+        public var visibleRows: [Row] {
+            let collapsed = Set(rows.filter(\.childrenCollapsed).map(\.id))
+            return rows.filter { !($0.isNested && $0.parentID.map(collapsed.contains) == true) }
+        }
+
+        /// A session's tree line (#894, #704): another sibling follows it, the trunk running on past it. A top-level row's
+        /// siblings are the top-level rows below it (its children don't count); a child's, the children of its parent.
         public func hasSiblingBelow(_ row: Row) -> Bool {
             guard let index = rows.firstIndex(where: { $0.id == row.id }) else { return false }
-            return index < rows.count - 1
+            let below = rows[(index + 1)...]
+            return row.isNested ? below.contains { $0.isNested && $0.parentID == row.parentID } : below.contains { !$0.isNested }
+        }
+
+        /// Where a dragged child is dropped, relative to a row of the section.
+        public enum DropPlacement: Equatable, Sendable {
+            case before(SessionID), after(SessionID), end
+        }
+
+        /// A drag of nested `child` ends in a detach unless the drop is inside its run (#704): next to a sibling or right
+        /// below its parent only reorders. Above the parent, among other rows or at the end detaches. A row that isn't a
+        /// nested child here never detaches.
+        public func dropDetaches(child: SessionID, at placement: DropPlacement) -> Bool {
+            guard let row = rows.first(where: { $0.id == child }), row.isNested, let parent = row.parentID else { return false }
+            func isSibling(_ id: SessionID) -> Bool { rows.contains { $0.id == id && $0.isNested && $0.parentID == parent } }
+            switch placement {
+            case .before(let target): return !isSibling(target)
+            case .after(let target): return !(target == parent || isSibling(target))
+            case .end: return true
+            }
+        }
+
+        /// The row a menu-detached child lands before: the first row after its parent's run; nil = the end of the section.
+        public func detachDestination(of child: SessionID) -> SessionID? {
+            guard let row = rows.first(where: { $0.id == child }), row.isNested, let parent = row.parentID,
+                  let start = rows.firstIndex(where: { $0.id == parent }) else { return nil }
+            return rows[(start + 1)...].first { !($0.isNested && $0.parentID == parent) }?.id
         }
 
         /// The row is the project's last: its elbow is the rounded └.
@@ -216,23 +268,26 @@ public struct SidebarModel: Equatable, Sendable {
     /// project's session order; projects it lacks are appended (`SidebarLayout.effective`). Archived sessions are not listed.
     public init(
         projects: [Project], sessions: [Session], layout: SidebarLayout = .empty, collapsedGroups: Set<GroupID> = [],
-        collapsedProjects: Set<ProjectID> = [], now: Date = Date()
+        collapsedProjects: Set<ProjectID> = [], collapsedParents: Set<SessionID> = [], now: Date = Date()
     ) {
         let effective = layout.effective(projects: projects, sessions: sessions)
         let byActivity = effective.sessionSort == .recentActivity
         let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let liveByProject = Dictionary(grouping: sessions.filter { $0.status != .archived }, by: \.projectID)
+        let live = sessions.filter { $0.status != .archived }
+        let liveByProject = Dictionary(grouping: live, by: \.projectID)
+        let liveByID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         func section(_ id: ProjectID, group: GroupRef?) -> ProjectSection? {
             guard let project = projectsByID[id] else { return nil }
-            let live = liveByProject[id] ?? []
-            let liveByID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let inProject = liveByProject[id] ?? []
+            let inProjectByID = Dictionary(inProject.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             // Sessions per folder, counted once: a folder two or more live sessions use is shared.
-            let perFolder = Dictionary(liveByID.values.map { (Self.workspaceKey($0), 1) }, uniquingKeysWith: +)
+            let perFolder = Dictionary(inProjectByID.values.map { (Self.workspaceKey($0), 1) }, uniquingKeysWith: +)
             func row(_ session: Session) -> Row {
                 Row(session: session, shared: perFolder[Self.workspaceKey(session), default: 0] > 1, byActivity: byActivity, now: now)
             }
-            let rows = (effective.sessionOrder[id] ?? []).compactMap { liveByID[$0] }.map(row)
+            let ordered = (effective.sessionOrder[id] ?? []).compactMap { inProjectByID[$0] }.map(row)
+            let rows = Self.nested(ordered, project: id, live: liveByID, collapsedParents: collapsedParents)
             return ProjectSection(id: id, name: project.name, rows: rows, group: group, isCollapsed: collapsedProjects.contains(id))
         }
 
@@ -265,7 +320,7 @@ public struct SidebarModel: Equatable, Sendable {
         waitingCount = counts.waiting
         quickSwitch = sections
             .filter { !$0.isCollapsed }
-            .flatMap(\.rows)
+            .flatMap(\.visibleRows)
             .prefix(9)
             .map { QuickSwitchItem(id: $0.id, name: $0.name) }
     }
@@ -306,6 +361,39 @@ public struct SidebarModel: Equatable, Sendable {
         case .done: .done
         case .blocked: .blocked
         case .failed: .failed
+        }
+    }
+
+    /// `ordered` (a project's live rows in sidebar order) with each child moved under its parent (#704): the parent is
+    /// live, in `project` and top-level itself. Children keep their relative order; a row without such a parent stays
+    /// top-level (a cross-project child gets its marker). Parents learn their children's rollup and collapse.
+    static func nested(_ ordered: [Row], project: ProjectID, live: [SessionID: Session], collapsedParents: Set<SessionID>) -> [Row] {
+        func parent(of row: Row) -> Session? {
+            guard let id = row.parentID, id != row.id else { return nil }
+            return live[id]
+        }
+        var tops: [Row] = []
+        var childrenByParent: [SessionID: [Row]] = [:]
+        let inProject = Set(ordered.map(\.id))
+        for var row in ordered {
+            if let parent = parent(of: row) {
+                row.parentName = parent.name
+                if parent.projectID != project {
+                    row.crossProjectParent = parent.name
+                } else if parent.parentID == nil, inProject.contains(parent.id) {
+                    row.isNested = true
+                    childrenByParent[parent.id, default: []].append(row)
+                    continue
+                }
+            }
+            tops.append(row)
+        }
+        return tops.flatMap { top -> [Row] in
+            guard let children = childrenByParent[top.id] else { return [top] }
+            var top = top
+            top.children = Rollup(rows: children)
+            top.childrenCollapsed = collapsedParents.contains(top.id)
+            return [top] + children
         }
     }
 
@@ -388,8 +476,15 @@ extension SidebarModel {
         func rowMatches(_ row: Row) -> Bool { matches(row.name) || matches(branch(row)) }
         func narrowed(_ section: ProjectSection) -> ProjectSection? {
             if matches(section.name) { return section }
-            let rows = section.rows.filter(rowMatches)
-            guard !rows.isEmpty else { return nil }
+            let kept = section.rows.filter(rowMatches)
+            guard !kept.isEmpty else { return nil }
+            // A kept child whose parent is filtered out is listed on its own (no tree line to a missing parent).
+            let keptIDs = Set(kept.map(\.id))
+            let rows = kept.map { row -> Row in
+                var row = row
+                if row.isNested, !row.parentID.map(keptIDs.contains)! { row.isNested = false }
+                return row
+            }
             return ProjectSection(
                 id: section.id, name: section.name, rows: rows, group: section.group, isCollapsed: section.isCollapsed
             )
@@ -441,6 +536,8 @@ extension SidebarModel.Row {
         badge = SidebarModel.badge(for: session.status, unread: session.unread, limit: session.activeLimit(at: now), now: now)
         runningTasks = session.runningTasks
         outcome = session.outcome
+        parentID = session.parentID
+        spawnBudget = session.spawnBudget
         sharedWorkspace = shared
         orderingActivity = byActivity ? session.lastActivityAt : nil
         hasAgent = SidebarModel.hasUsedAgent(session)

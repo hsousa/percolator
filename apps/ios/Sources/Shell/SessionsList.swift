@@ -13,6 +13,9 @@ struct SessionsList: View {
     let device: String
 
     @State private var query = ""
+    /// A detach awaiting the person's answer (#704), from a child row's long-press menu.
+    @State private var detaching: DetachConfirmation?
+    @State private var errorText: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -34,7 +37,7 @@ struct SessionsList: View {
         let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let model = SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions, layout: store.sidebar,
-            collapsedGroups: searching ? [] : scene.collapsedGroupIDs
+            collapsedGroups: searching ? [] : scene.collapsedGroupIDs, collapsedParents: searching ? [] : scene.collapsedParentIDs
         )
         let items = model.items(matching: query) { row in
             row.git?.branch ?? store.session(row.id).flatMap(SidebarRowInputs.fallbackBranch(of:))
@@ -58,7 +61,10 @@ struct SessionsList: View {
                 case .group(let group, let members):
                     Section {
                         ForEach(members) { section in
-                            ProjectRows(section: section, store: store, endsBeforeAnotherProject: section.id != members.last?.id)
+                            ProjectRows(
+                                section: section, store: store, endsBeforeAnotherProject: section.id != members.last?.id,
+                                actions: rowActions
+                            )
                         }
                     } header: {
                         // Search ignores collapse: a toggle then would change nothing visible.
@@ -67,7 +73,7 @@ struct SessionsList: View {
                     }
                 case .project(let section):
                     Section {
-                        ProjectRows(section: section, store: store, endsBeforeAnotherProject: false)
+                        ProjectRows(section: section, store: store, endsBeforeAnotherProject: false, actions: rowActions)
                     }
                 }
             }
@@ -98,6 +104,43 @@ struct SessionsList: View {
             }
         }
         .accessibilityIdentifier("sessions.list")
+        .confirmationDialog(
+            detaching?.title ?? "", isPresented: Binding(get: { detaching != nil }, set: { if !$0 { detaching = nil } }),
+            titleVisibility: .visible, presenting: detaching
+        ) { confirmation in
+            Button("Detach", role: .destructive) { detach(confirmation, store: store) }
+                .accessibilityIdentifier("detach-confirm")
+            Button("Cancel", role: .cancel) { detaching = nil }
+        } message: { confirmation in
+            Text(confirmation.message)
+        }
+        .alert("Couldn't Detach", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorText ?? "")
+        }
+    }
+
+    private var rowActions: SessionRowActions {
+        SessionRowActions(
+            toggleChildren: { id, collapsed in
+                withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { scene.setParent(id, collapsed: collapsed) }
+            },
+            requestDetach: { detaching = $0 },
+            revokeBudget: { id in
+                Task {
+                    do { try await host.store.revokeSpawnBudget(sessionID: id) } catch { errorText = ErrorMessage.text(for: error) }
+                }
+            }
+        )
+    }
+
+    /// Clears the question first (the dialog closes at once, can't be answered twice).
+    private func detach(_ confirmation: DetachConfirmation, store: DaemonStore) {
+        detaching = nil
+        Task {
+            do { try await store.detachSession(confirmation) } catch { errorText = ErrorMessage.text(for: error) }
+        }
     }
 
     private func conflictText(_ state: HostStateModel) -> String? {
@@ -164,15 +207,16 @@ private struct ProjectRows: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
     let endsBeforeAnotherProject: Bool
+    let actions: SessionRowActions
 
     var body: some View {
         // The header opens the project page (#892); the project's sessions follow it.
-        let rows = section.rows
+        let rows = section.visibleRows
         ProjectHeaderRow(section: section, store: store)
             .listRowInsets(ProjectTreeInsets.insets)
             .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && rows.isEmpty))
         ForEach(rows) { row in
-            SessionRow(row: row, store: store, isLast: section.isLast(row)).tag(SceneSelection.session(row.id))
+            SessionRow(row: row, section: section, store: store, actions: actions).tag(SceneSelection.session(row.id))
                 .listRowInsets(ProjectTreeInsets.insets)
                 .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && row.id == rows.last?.id))
         }
@@ -216,20 +260,54 @@ private struct ProjectHeaderRow: View {
     }
 }
 
-/// A session row: its own view so only it follows its session's account and provider.
+/// What a session row's controls do (#704): the list owns the state they change.
+private struct SessionRowActions {
+    let toggleChildren: (SessionID, Bool) -> Void
+    let requestDetach: (DetachConfirmation) -> Void
+    let revokeBudget: (SessionID) -> Void
+}
+
+/// A session row: its own view so only it follows its session's account and provider. The long-press menu holds the
+/// hierarchy's items (#704): a parent's Collapse/Expand Children and spawn budget, a child's Detach.
 private struct SessionRow: View {
     let row: SidebarModel.Row
+    let section: SidebarModel.ProjectSection
     let store: DaemonStore
-    let isLast: Bool
+    let actions: SessionRowActions
 
     var body: some View {
         let session = store.session(row.id)
+        let leading = SidebarMetrics.headerHorizontalPadding
         SidebarSessionRowView(
             content: SidebarRowInputs.content(for: row, session: session, account: session.flatMap { rowAccount($0, store: store) }),
             providerBadge: rowProviderBadge(session, store: store),
-            tree: SidebarTreePosition(projectLeading: SidebarMetrics.headerHorizontalPadding, isLast: isLast),
-            rowID: "session-row-\(row.name)"
+            leadingInset: row.isNested
+                ? SidebarMetrics.childTextInset(projectLeading: leading) : SidebarMetrics.sessionTextInset(projectLeading: leading),
+            tree: SidebarTreePosition(
+                projectLeading: leading, isLast: section.isLast(row), nesting: SidebarTreeNesting(row: row, in: section)
+            ),
+            rowID: "session-row-\(row.name)",
+            toggleChildren: { actions.toggleChildren(row.id, !row.childrenCollapsed) }
         )
+        .contextMenu {
+            if row.children != nil {
+                Button(row.childrenCollapsed ? "Expand Children" : "Collapse Children") {
+                    actions.toggleChildren(row.id, !row.childrenCollapsed)
+                }
+            }
+            if let budget = row.spawnBudget {
+                Text(budget.menuLabel)
+                Button("Revoke Spawn Budget") { actions.revokeBudget(row.id) }
+            }
+            if let parent = row.parentName {
+                Button(DetachConfirmation.menuTitle(parent: parent)) {
+                    let confirmation = DetachConfirmation.forMenu(row: row, in: section, layout: store.sidebar)
+                        ?? DetachConfirmation(child: row.id, childName: row.name, parentName: parent)
+                    actions.requestDetach(confirmation)
+                }
+                .accessibilityIdentifier("session-menu-detach")
+            }
+        }
     }
 }
 

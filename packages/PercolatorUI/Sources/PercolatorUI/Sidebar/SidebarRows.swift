@@ -7,11 +7,32 @@ import SwiftUI
 /// project's last top-level session (└) or another follows (├).
 public struct SidebarTreePosition: Equatable, Sendable {
     public var projectLeading: CGFloat
+    /// A top-level row: no other top-level row follows (└). A child: it is its parent's last child.
     public var isLast: Bool
+    public var nesting: SidebarTreeNesting
 
-    public init(projectLeading: CGFloat, isLast: Bool) {
+    public init(projectLeading: CGFloat, isLast: Bool, nesting: SidebarTreeNesting = .top) {
         self.projectLeading = projectLeading
         self.isLast = isLast
+        self.nesting = nesting
+    }
+}
+
+/// What a row is in the hierarchy (#704): an ordinary top-level row, a parent showing its children (a line leaves its
+/// glyph), or a child one step in (`trunkContinues`: the project's trunk runs on past its run).
+public enum SidebarTreeNesting: Equatable, Sendable {
+    case top, parent
+    case child(trunkContinues: Bool)
+
+    /// `row`'s place in `section`: a child's trunk runs on past its run while another top-level row follows its parent;
+    /// a parent draws a line to its children only while they are listed (not collapsed).
+    public init(row: SidebarModel.Row, in section: SidebarModel.ProjectSection) {
+        if row.isNested {
+            let parent = section.rows.first { $0.id == row.parentID }
+            self = .child(trunkContinues: parent.map(section.hasSiblingBelow) ?? false)
+        } else {
+            self = row.children != nil && !row.childrenCollapsed ? .parent : .top
+        }
     }
 }
 
@@ -35,11 +56,12 @@ public struct SidebarSessionRowView: View {
     private let tree: SidebarTreePosition?
     private let rowID: String?
     private let respond: ((PermissionDecision) -> Void)?
+    private let toggleChildren: (() -> Void)?
 
     public init(
         content: SidebarRowContent, title: String? = nil, providerBadge: ProviderBadge.Label? = nil,
         leadingInset: CGFloat = SidebarMetrics.sessionTextInset, tree: SidebarTreePosition? = nil, rowID: String? = nil,
-        respond: ((PermissionDecision) -> Void)? = nil
+        respond: ((PermissionDecision) -> Void)? = nil, toggleChildren: (() -> Void)? = nil
     ) {
         self.content = content
         self.title = title
@@ -48,6 +70,7 @@ public struct SidebarSessionRowView: View {
         self.tree = tree
         self.rowID = rowID
         self.respond = respond
+        self.toggleChildren = toggleChildren
     }
 
     public init(
@@ -73,7 +96,9 @@ public struct SidebarSessionRowView: View {
                     .modifier(GlyphHelp(content: content, provider: providerBadge?.name))
                     .sidebarAnchor(.glyph)
                     .padding(.leading, glyphLeading)
-                SessionTitleLine(content: content, title: title ?? content.name, weight: style.titleWeight, leaf: leaf)
+                SessionTitleLine(
+                    content: content, title: title ?? content.name, weight: style.titleWeight, leaf: leaf, toggleChildren: toggleChildren
+                )
                     .padding(.leading, max(0, leadingInset - glyphLeading - SidebarMetrics.glyph))
             }
             .frame(height: SidebarMetrics.sessionLineHeight)
@@ -91,7 +116,7 @@ public struct SidebarSessionRowView: View {
         .padding(.trailing, SidebarMetrics.sessionTrailingPadding)
         .frame(maxWidth: .infinity, minHeight: SidebarMetrics.sessionRowHeight, alignment: .topLeading)
         .background {
-            if let tree { SidebarTreeLine(projectLeading: tree.projectLeading, isLast: tree.isLast) }
+            if let tree { SidebarTreeLine(projectLeading: tree.projectLeading, isLast: tree.isLast, nesting: tree.nesting) }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: SidebarRowText.approvalTool(content.pending))
         .accessibilityElement(children: .contain)
@@ -221,6 +246,7 @@ private struct SessionTitleLine: View {
     let title: String
     let weight: Font.Weight
     let leaf: SidebarRowLeaf
+    var toggleChildren: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -233,6 +259,14 @@ private struct SessionTitleLine: View {
                 .modifier(leaf)
             Spacer(minLength: 0)
             let items = SidebarRowStyle.trailingItems(content, header: false)
+            if items.contains(.parentMarker) {
+                // From another project's session (#704): the parent's name is in the tooltip and label.
+                Image(systemName: "arrow.up.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, Spacing.s)
+                    .accessibilityHidden(true)
+            }
             if items.contains(.slot), let slot = content.slot {
                 SlotGlyph(status: slot)
                     .fixedSize()
@@ -247,9 +281,37 @@ private struct SessionTitleLine: View {
                     .sidebarAnchor(.tasks)
                     .transition(.opacity.combined(with: .scale))
             }
+            if items.contains(.childrenRollup), let style = content.childrenRollup.flatMap(SidebarRollupStyle.init) {
+                SidebarRollupBadge(style: style).padding(.leading, Spacing.s).transition(.opacity)
+            }
+            if items.contains(.childrenToggle) {
+                ChildrenToggle(name: content.name, collapsed: content.childrenCollapsed, action: toggleChildren)
+                    .padding(.leading, Spacing.xs)
+            }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: content.runningTasks > 0)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: content.slot)
+    }
+}
+
+/// A parent's disclosure (#704): collapses or expands its children, `session-children-toggle-<name>`.
+private struct ChildrenToggle: View {
+    let name: String
+    let collapsed: Bool
+    let action: (() -> Void)?
+
+    var body: some View {
+        Button { action?() } label: {
+            Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: SidebarMetrics.glyph, height: SidebarMetrics.sessionLineHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(collapsed ? Text("Expand children", bundle: #bundle) : Text("Collapse children", bundle: #bundle))
+        .accessibilityLabel(collapsed ? Text("Expand children", bundle: #bundle) : Text("Collapse children", bundle: #bundle))
+        .accessibilityIdentifier("session-children-toggle-\(name)")
     }
 }
 
@@ -437,3 +499,62 @@ private struct RowHelp: ViewModifier {
         }
     }
 }
+
+/// What follows the pointer while a session row is dragged: the state glyph and the title, nothing else (no tree
+/// lines, no tooltips; the AppKit-backed spinner and the timeline-driven leaf draw nothing or a placeholder in a drag
+/// preview, so the glyph stands still).
+public struct SidebarSessionDragPreview: View {
+    private let content: SidebarRowContent
+    private let title: String
+    @Environment(\.colorScheme) private var scheme
+
+    public init(content: SidebarRowContent, title: String) {
+        self.content = content
+        self.title = title
+    }
+
+    public var body: some View {
+        let style = SidebarRowStyle(content: content)
+        let glyph = StatusGlyphStyle(state: content.glyph, kind: content.kind)
+        HStack(spacing: SidebarMetrics.nameGap) {
+            if case .spinner = glyph.shape {
+                Circle().trim(from: 0, to: 0.75)
+                    .stroke(glyph.color(in: scheme), style: StrokeStyle(lineWidth: SidebarMetrics.spinnerLineWidth, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(SidebarMetrics.spinnerLineWidth / 2)
+                    .frame(width: SidebarMetrics.glyph, height: SidebarMetrics.glyph)
+            } else {
+                StatusGlyph(content.glyph, kind: content.kind, reservesSpace: true)
+            }
+            Text(verbatim: title)
+                .fontWeight(style.titleWeight)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, SidebarMetrics.sessionRowVerticalPadding)
+        // Its own size: a drag preview is proposed next to nothing, which squeezes a truncating title to zero width.
+        .fixedSize()
+    }
+}
+
+#if os(macOS)
+import AppKit
+
+/// A SwiftUI view drawn once into an image, for a drag preview: SwiftUI's own preview renderer dropped text and symbols
+/// (only plain shapes showed), so the preview is a bitmap of a hosted view, which draws as it does on screen.
+@MainActor public enum SidebarDragImage {
+    public static func render<V: View>(_ view: V, appearance: NSAppearance? = nil) -> NSImage? {
+        let host = NSHostingView(rootView: view)
+        host.appearance = appearance
+        let size = host.fittingSize
+        guard size.width > 0, size.height > 0 else { return nil }
+        host.frame = CGRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let image = NSImage(size: size)
+        image.addRepresentation(rep)
+        return image
+    }
+}
+#endif

@@ -117,4 +117,35 @@ import PercolatorProtocol
         #expect(link.intents == [.sessionRevokeSpawnBudget(SessionTarget(sessionID: Self.session))])
         await store.stop()
     }
+
+    @Test func detachingSendsTheRequestThenThePlacement() async throws {
+        let (store, link) = await connected { request in
+            switch request {
+            case .sessionDetach: .session(Session(
+                id: Self.session, projectID: ProjectID(host: Self.session.host, local: "p"), name: "c", workspace: .root, status: .idle,
+                agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)))
+            case .sidebarApply: .sidebarLayout(.empty)
+            default: .accepted
+            }
+        }
+        let project = ProjectID(host: Self.session.host, local: "p")
+        let placement: [SidebarOp] = [.moveSession(project, Self.session, index: 1)]
+        try await store.detachSession(DetachConfirmation(child: Self.session, childName: "c", parentName: "p", placement: placement))
+        #expect(link.intents == [
+            .sessionDetach(SessionTarget(sessionID: Self.session)), .sidebarApply(SidebarApplyParams(ops: placement)),
+        ])
+        await store.stop()
+    }
+
+    @Test func aRefusedDetachSendsNoPlacement() async {
+        let (store, link) = await connected { request in
+            if case .sessionDetach = request { .failure(ProtocolError(code: .invalidRequest, message: "No parent")) } else { .accepted }
+        }
+        let placement: [SidebarOp] = [.moveSession(ProjectID(host: Self.session.host, local: "p"), Self.session, index: 1)]
+        await #expect(throws: ProtocolError.self) {
+            try await store.detachSession(DetachConfirmation(child: Self.session, childName: "c", parentName: "p", placement: placement))
+        }
+        #expect(link.intents == [.sessionDetach(SessionTarget(sessionID: Self.session))])
+        await store.stop()
+    }
 }

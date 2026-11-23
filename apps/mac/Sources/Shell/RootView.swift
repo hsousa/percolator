@@ -116,6 +116,17 @@ struct RootView: View {
         } message: { session in
             Text("\(session.name) is still running something. Archiving stops its agent and terminals.")
         }
+        // Detach a child session from its parent (#704): always asked, from the row menu or a drag out of its run.
+        .confirmationDialog(
+            scene.confirmingDetach?.title ?? "", isPresented: detachBinding, titleVisibility: .visible, presenting: scene.confirmingDetach
+        ) { confirmation in
+            Button("Detach", role: .destructive) { detach(confirmation) }
+                .accessibilityIdentifier("detach-confirm")
+            Button("Cancel", role: .cancel) { scene.confirmingDetach = nil }
+                .accessibilityIdentifier("detach-cancel")
+        } message: { confirmation in
+            Text(confirmation.message)
+        }
         .modifier(ArchiveRefusalAlert(scene: scene) { pending in
             archive(pending.session, force: true)
         })
@@ -174,6 +185,21 @@ struct RootView: View {
     private var returnProviderName: String {
         let provider = scene.returnConfirmation.flatMap { host.store.provider(ofAgent: $0) }
         return ProviderDisplay.name(for: host.store.providerInfo(for: provider))
+    }
+
+    private var detachBinding: Binding<Bool> {
+        Binding(get: { scene.confirmingDetach != nil }, set: { if !$0 { scene.confirmingDetach = nil } })
+    }
+
+    /// Clears the question first (the dialog closes at once, can't be answered twice); a refusal shows in the alert.
+    private func detach(_ confirmation: DetachConfirmation) {
+        scene.confirmingDetach = nil
+        let store = host.store
+        Task {
+            do { try await store.detachSession(confirmation) } catch {
+                scene.errorMessage = ErrorMessage.text(for: error)
+            }
+        }
     }
 
     private func archive(_ session: Session, force: Bool, stopWork: Bool = false) {
@@ -300,7 +326,8 @@ private struct SidebarSideEffects: View {
         let store = host.store
         return SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions, layout: store.sidebar,
-            collapsedGroups: scene.collapsedGroupIDs, collapsedProjects: scene.collapsedProjectIDs
+            collapsedGroups: scene.collapsedGroupIDs, collapsedProjects: scene.collapsedProjectIDs,
+            collapsedParents: scene.collapsedParentIDs
         ).quickSwitch
     }
 

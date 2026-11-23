@@ -25,12 +25,22 @@ public struct SidebarRowContent: Equatable, Sendable {
     public var kind: SidebarModel.Kind?
     /// The one-line summary the session's agent reported (#698), shown in the tooltip and label after the state.
     public var outcomeSummary: String?
+    /// The nested children's rollup (#704); nil without children. Its wording shows in the tooltip and label only while
+    /// the children are collapsed.
+    public var childrenRollup: SidebarModel.Rollup?
+    public var childrenCollapsed: Bool
+    /// The parent's name when it lives in another project: the row is top-level here with a ↗ marker.
+    public var crossProjectParent: String?
+    /// What the person let this session's agent spawn unasked; its line is in the tooltip.
+    public var spawnBudget: SpawnBudget?
 
     public init(
         name: String, glyph: SidebarModel.GlyphState, runningTasks: Int = 0, turnStartedAt: Date? = nil,
         pending: PendingRequestSummary? = nil, git: GitSummary? = nil, hasAgent: Bool = true,
         fallbackBranch: String? = nil, account: SidebarAccountBadge? = nil,
-        sharedWorkspace: Bool = false, slot: SlotStatus? = nil, kind: SidebarModel.Kind? = nil, outcomeSummary: String? = nil
+        sharedWorkspace: Bool = false, slot: SlotStatus? = nil, kind: SidebarModel.Kind? = nil, outcomeSummary: String? = nil,
+        childrenRollup: SidebarModel.Rollup? = nil, childrenCollapsed: Bool = false, crossProjectParent: String? = nil,
+        spawnBudget: SpawnBudget? = nil
     ) {
         self.name = name
         self.glyph = glyph
@@ -44,6 +54,10 @@ public struct SidebarRowContent: Equatable, Sendable {
         self.slot = slot
         self.kind = kind
         self.outcomeSummary = outcomeSummary
+        self.childrenRollup = childrenRollup
+        self.childrenCollapsed = childrenCollapsed
+        self.crossProjectParent = crossProjectParent
+        self.spawnBudget = spawnBudget
     }
 
     public init(
@@ -53,9 +67,13 @@ public struct SidebarRowContent: Equatable, Sendable {
             name: row.name, glyph: row.glyph, runningTasks: row.runningTasks, turnStartedAt: row.turnStartedAt,
             pending: row.pending, git: row.git, hasAgent: row.hasAgent,
             fallbackBranch: fallbackBranch, account: account, sharedWorkspace: row.sharedWorkspace, slot: slot,
-            kind: row.kind, outcomeSummary: row.outcome?.summary
+            kind: row.kind, outcomeSummary: row.outcome?.summary, childrenRollup: row.children,
+            childrenCollapsed: row.childrenCollapsed, crossProjectParent: row.crossProjectParent, spawnBudget: row.spawnBudget
         )
     }
+
+    /// The row has nested children (its disclosure shows).
+    public var hasChildren: Bool { childrenRollup != nil }
 
     /// Same rule as `SidebarModel.Row.isAlive`: a home that is alive gets the full two-line header.
     public var isAlive: Bool { hasAgent && glyph != .missing }
@@ -133,12 +151,21 @@ enum SidebarRowText {
         }
         if let slot = content.slot { lines.append(SlotChipPresentation(status: slot, now: now).label) }
         if let tasks = RunningTasksPresentation(count: content.runningTasks) { lines.append(tasks.label) }
+        if let parent = content.crossProjectParent { lines.append(String(localized: "From \(parent)", bundle: #bundle)) }
+        if let children = childrenWords(content) { lines.append(children) }
+        if let budget = content.spawnBudget { lines.append(budget.menuLabel) }
         if let provider { lines.append(String(localized: "Provider: \(provider)", bundle: #bundle)) }
         if let account = content.account { lines.append(accountLabel(account)) }
         if let words = workspaceWords(content.kind) { lines.append(words) }
         if let branch = content.branch { lines.append(String(localized: "Branch \(branch)", bundle: #bundle)) }
         if content.sharedWorkspace { lines.append(sharedFolderText) }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    /// "Children: 3 · 1 needs you" while the parent's children are collapsed: the full rollup the row's badge abbreviates.
+    static func childrenWords(_ content: SidebarRowContent) -> String? {
+        guard content.childrenCollapsed, let label = content.childrenRollup?.label else { return nil }
+        return String(localized: "Children: \(label)", bundle: #bundle)
     }
 
     /// "Account: <label>", with ", needs attention" when it does.
@@ -168,6 +195,8 @@ enum SidebarRowText {
         }
         if let slot = content.slot { parts.append(SlotChipPresentation(status: slot, now: now).label) }
         if let tasks = RunningTasksPresentation(count: content.runningTasks) { parts.append(tasks.label) }
+        if let parent = content.crossProjectParent { parts.append(String(localized: "from \(parent)", bundle: #bundle)) }
+        if let children = childrenWords(content) { parts.append(children) }
         if let provider { parts.append(String(localized: "Provider: \(provider)", bundle: #bundle)) }
         if let account = content.account { parts.append(accountLabel(account)) }
         if content.sharedWorkspace { parts.append(sharedFolderText) }

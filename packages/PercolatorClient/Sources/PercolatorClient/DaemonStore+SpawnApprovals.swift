@@ -27,4 +27,12 @@ extension DaemonStore {
     public func revokeSpawnBudget(sessionID: SessionID) async throws {
         _ = try await send(.sessionRevokeSpawnBudget(SessionTarget(sessionID: sessionID)))
     }
+
+    /// Detaches `confirmation.child` from its parent (`session.detach`, person-only), then puts it where the person
+    /// dropped it (`confirmation.placement`, sidebar ops). A failed detach sends nothing more; a failed placement
+    /// leaves the child detached where it was (the error is thrown, the detach stands).
+    public func detachSession(_ confirmation: DetachConfirmation) async throws {
+        _ = try await send(.sessionDetach(SessionTarget(sessionID: confirmation.child)))
+        if !confirmation.placement.isEmpty { try await applySidebar(confirmation.placement) }
+    }
 }

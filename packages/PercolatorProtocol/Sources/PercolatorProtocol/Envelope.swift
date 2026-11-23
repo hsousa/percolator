@@ -47,6 +47,8 @@ public enum Request: Sendable, Equatable {
     case spawnApprovalAnswer(SpawnApprovalAnswerParams)
     /// `session.revokeSpawnBudget`: clears the session's spawn budget -> `.session`. Person-only. Added in 123 (#699).
     case sessionRevokeSpawnBudget(SessionTarget)
+    /// `session.detach`: the person detaches a child session from its parent -> `.session` (the child, `parentID` nil). Person-only. Added in 124 (#704).
+    case sessionDetach(SessionTarget)
     /// `project.branches`: the project's local branches; answered with `.branches`. Added in 37.
     case projectBranches(ProjectBranchesParams)
     /// `link.preview`: resolve a URL to a preview card; answered with `.linkPreview`. Added in 43 (#228).
@@ -277,6 +279,7 @@ public enum Request: Sendable, Equatable {
         case .sessionSpawn: "session.spawn"
         case .spawnApprovalAnswer: "session.spawnApproval.answer"
         case .sessionRevokeSpawnBudget: "session.revokeSpawnBudget"
+        case .sessionDetach: "session.detach"
         case .projectBranches: "project.branches"
         case .projectIconImage: "project.iconImage"
         case .projectImportIcon: "project.importIcon"
@@ -441,6 +444,7 @@ public enum Request: Sendable, Equatable {
         case .sessionSpawn(let params): try container.encode(params, forKey: key)
         case .spawnApprovalAnswer(let params): try container.encode(params, forKey: key)
         case .sessionRevokeSpawnBudget(let target): try container.encode(target, forKey: key)
+        case .sessionDetach(let target): try container.encode(target, forKey: key)
         case .projectBranches(let params): try container.encode(params, forKey: key)
         case .projectIconImage(let params): try container.encode(params, forKey: key)
         case .projectImportIcon(let params): try container.encode(params, forKey: key)
@@ -580,6 +584,7 @@ public enum Request: Sendable, Equatable {
         case "session.spawn": .sessionSpawn(try container.decode(SessionSpawnParams.self, forKey: key))
         case "session.spawnApproval.answer": .spawnApprovalAnswer(try container.decode(SpawnApprovalAnswerParams.self, forKey: key))
         case "session.revokeSpawnBudget": .sessionRevokeSpawnBudget(try container.decode(SessionTarget.self, forKey: key))
+        case "session.detach": .sessionDetach(try container.decode(SessionTarget.self, forKey: key))
         case "project.branches": .projectBranches(try container.decode(ProjectBranchesParams.self, forKey: key))
         case "project.iconImage": .projectIconImage(try container.decode(ProjectIconImageParams.self, forKey: key))
         case "project.importIcon": .projectImportIcon(try container.decode(ImportProjectIconParams.self, forKey: key))

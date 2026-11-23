@@ -317,6 +317,8 @@ import PercolatorProtocol
             // The person's (#699): a tool never answers a spawn approval or clears a budget.
             .spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .allowOnce)),
             .sessionRevokeSpawnBudget(SessionTarget(sessionID: session)),
+            // The person's (#704): a tool never detaches a child from its parent.
+            .sessionDetach(SessionTarget(sessionID: session)),
             .layoutApply(LayoutApplyParams(sessionID: session, op: .closeTab(.agent(agent)))),
             .layoutReveal(LayoutRevealParams(sessionID: rig.other.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session)),
@@ -446,7 +448,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage",
     ]
 
-    static let kindCount = 158
+    static let kindCount = 159
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -641,6 +643,7 @@ import PercolatorProtocol
         case .sessionSpawn: 155
         case .spawnApprovalAnswer: 156
         case .sessionRevokeSpawnBudget: 157
+        case .sessionDetach: 158
         }
     }
 }

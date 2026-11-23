@@ -62,6 +62,44 @@ import Testing
         }
     }
 
+    /// #704: a child's glyph sits one `childIndent` further in; the hierarchy's trailing items (↗ marker, collapsed rollup,
+    /// disclosure) and every tree-line variant leave the title line where it was.
+    @Test func hierarchyRowsKeepTheirTitleLineAndStepInByTheChildIndent() throws {
+        let rollup = SidebarModel.Rollup(count: 3, needYou: 1, worst: .failed)
+        let variants: [(SidebarRowContent, SidebarTreeNesting, Bool, Bool)] = [
+            (SidebarRowContent(name: "epic", glyph: .idle, childrenRollup: rollup, childrenCollapsed: true), .top, false, false),
+            (SidebarRowContent(name: "epic", glyph: .idle, childrenRollup: rollup), .parent, true, false),
+            (SidebarRowContent(name: "fix", glyph: .done), .child(trunkContinues: true), false, true),
+            (SidebarRowContent(name: "fix", glyph: .failed, crossProjectParent: "epic"), .child(trunkContinues: false), true, true),
+        ]
+        for (content, nesting, isLast, nested) in variants {
+            let leading = SidebarMetrics.topLevelProjectLeading
+            let inset = nested
+                ? SidebarMetrics.childTextInset(projectLeading: leading) : SidebarMetrics.sessionTextInset(projectLeading: leading)
+            let tree = SidebarTreePosition(projectLeading: leading, isLast: isLast, nesting: nesting)
+            let row = try frames(
+                SidebarSessionRowView(content: content, leadingInset: inset, tree: tree, toggleChildren: {}), width: 300
+            )
+            let glyph = try #require(row[.glyph])
+            let title = try #require(row[.title])
+            #expect(abs(glyph.midX - SidebarMetrics.gutterCentre(textInset: inset)) < 0.5, "\(content.name) glyph \(glyph)")
+            #expect(abs(title.midY - SidebarMetrics.sessionElbowY) < 1, "\(content.name) title \(title)")
+        }
+    }
+
+    /// The elbow shape draws every nesting (a child's rounded └ included) without changing the row's bounds.
+    @Test func everyNestingDrawsItsLines() {
+        let rect = CGRect(x: 0, y: 0, width: 300, height: SidebarMetrics.sessionRowHeight)
+        for nesting in [SidebarTreeNesting.top, .parent, .child(trunkContinues: true), .child(trunkContinues: false)] {
+            for isLast in [false, true] {
+                let path = SidebarTreeElbow(
+                    projectLeading: 0, isLast: isLast, elbowY: SidebarMetrics.sessionElbowY, nesting: nesting
+                ).path(in: rect)
+                #expect(!path.isEmpty, "\(nesting) \(isLast)")
+            }
+        }
+    }
+
     /// The tree line is a background: a row with one lays out exactly as one without, from the model's row.
     @Test func aTreeLineChangesNoFrame() throws {
         let host = HostID(rawValue: "h")
@@ -184,6 +222,30 @@ import Testing
 
     private func fittingSize<V: View>(_ view: V) -> CGSize {
         NSHostingController(rootView: view.fixedSize()).sizeThatFits(in: CGSize(width: 10_000, height: 10_000))
+    }
+
+    /// The drag preview is the glyph and the title only, for a working row (still arc) and a resting one.
+    @Test func theSessionDragPreviewLaysOutTheGlyphAndTheTitle() {
+        for glyph in [SidebarModel.GlyphState.working, .idle] {
+            let content = SidebarRowContent(name: "a session title", glyph: glyph)
+            let host = NSHostingView(rootView: SidebarSessionDragPreview(content: content, title: content.name))
+            host.layoutSubtreeIfNeeded()
+            #expect(host.fittingSize.width > SidebarMetrics.glyph + SidebarMetrics.nameGap)
+            #expect(host.fittingSize.height >= SidebarMetrics.sessionLineHeight)
+        }
+    }
+
+    /// The drag image holds the title's pixels, not only the glyph's: ink right of the glyph column.
+    @Test func theDragImageDrawsTheTitleToo() throws {
+        let content = SidebarRowContent(name: "a session title", glyph: .idle)
+        let image = try #require(SidebarDragImage.render(SidebarSessionDragPreview(content: content, title: content.name), appearance: NSAppearance(named: .aqua)))
+        let rep = try #require(image.representations.first as? NSBitmapImageRep)
+        let glyphEdge = Int((Spacing.m + SidebarMetrics.glyph + SidebarMetrics.nameGap + 2) * Double(rep.pixelsWide) / image.size.width)
+        var ink = 0
+        for x in glyphEdge..<rep.pixelsWide {
+            for y in 0..<rep.pixelsHigh where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 { ink += 1 }
+        }
+        #expect(ink > 50)
     }
 
     /// The parts' frames in the hosting view's coordinates after laying `view` out `width` wide.

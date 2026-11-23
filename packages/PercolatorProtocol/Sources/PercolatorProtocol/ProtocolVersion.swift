@@ -147,6 +147,7 @@
 /// 123: `session.spawn` (`SessionSpawnParams`) -> `.sessionCreated`, `session.spawnApproval.answer` -> `.accepted`,
 ///     `session.revokeSpawnBudget` -> `.session`, events `session.spawnApproval|.resolved`, `Session.parentID|spawnBudget`
 ///     (optional) (#699)
+/// 124: `session.detach` (`SessionTarget`) -> `.session` (person-only; clears `Session.parentID`) (#704)
 public enum ProtocolVersion {
-    public static let current = 123
+    public static let current = 124
 }

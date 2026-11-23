@@ -8,8 +8,45 @@ struct SidebarTreeElbow: Shape {
     let projectLeading: CGFloat
     let isLast: Bool
     let elbowY: CGFloat
+    var nesting: SidebarTreeNesting = .top
 
     func path(in rect: CGRect) -> Path {
+        if case .child(let trunkContinues) = nesting { return childPath(in: rect, trunkContinues: trunkContinues) }
+        var path = topPath(in: rect)
+        if nesting == .parent {
+            // The children's trunk leaves the parent's glyph `treeElbowGap` below it, as an elbow stops short of one.
+            let x = SidebarMetrics.childTrunkX(projectLeading: projectLeading)
+            path.move(to: CGPoint(x: x, y: elbowY + SidebarMetrics.glyph / 2 + SidebarMetrics.treeElbowGap))
+            path.addLine(to: CGPoint(x: x, y: rect.maxY))
+        }
+        return path
+    }
+
+    /// A child's lines (#704): the project trunk on past the run while another top-level row follows, then the children's
+    /// trunk with its ├ (another child follows) or rounded └ elbow to the child's glyph.
+    private func childPath(in rect: CGRect, trunkContinues: Bool) -> Path {
+        var path = Path()
+        if trunkContinues {
+            let outer = SidebarMetrics.trunkX(projectLeading: projectLeading)
+            path.move(to: CGPoint(x: outer, y: rect.minY))
+            path.addLine(to: CGPoint(x: outer, y: rect.maxY))
+        }
+        let x = SidebarMetrics.childTrunkX(projectLeading: projectLeading)
+        let end = SidebarMetrics.childElbowEnd(projectLeading: projectLeading)
+        let radius = SidebarMetrics.treeElbowRadius
+        path.move(to: CGPoint(x: x, y: rect.minY))
+        if isLast {
+            path.addLine(to: CGPoint(x: x, y: elbowY - radius))
+            path.addQuadCurve(to: CGPoint(x: x + radius, y: elbowY), control: CGPoint(x: x, y: elbowY))
+        } else {
+            path.addLine(to: CGPoint(x: x, y: rect.maxY))
+            path.move(to: CGPoint(x: x, y: elbowY))
+        }
+        path.addLine(to: CGPoint(x: end, y: elbowY))
+        return path
+    }
+
+    private func topPath(in rect: CGRect) -> Path {
         let x = SidebarMetrics.trunkX(projectLeading: projectLeading)
         let end = projectLeading + SidebarMetrics.sessionGlyphIndent - SidebarMetrics.treeElbowGap
         let radius = SidebarMetrics.treeElbowRadius
@@ -30,11 +67,13 @@ struct SidebarTreeElbow: Shape {
 
 /// The tree line drawn behind a session row.
 struct SidebarTreeLine: View {
+
     let projectLeading: CGFloat
     let isLast: Bool
+    let nesting: SidebarTreeNesting
 
     var body: some View {
-        SidebarTreeElbow(projectLeading: projectLeading, isLast: isLast, elbowY: SidebarMetrics.sessionElbowY)
+        SidebarTreeElbow(projectLeading: projectLeading, isLast: isLast, elbowY: SidebarMetrics.sessionElbowY, nesting: nesting)
             .stroke(Color.secondary.opacity(SidebarMetrics.treeLineOpacity), style: StrokeStyle(lineWidth: SidebarMetrics.treeLineWidth, lineCap: .round))
             .accessibilityHidden(true)
     }

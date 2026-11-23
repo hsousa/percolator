@@ -25,6 +25,9 @@ enum DemoSidebarSeed {
         var worktree = false
         /// Another session of the project uses this one's folder.
         var folder: String?
+        /// The id of the session that spawned this one (#704).
+        var parent: String?
+        var budget: SpawnBudget?
     }
 
     private struct ProjectSpec {
@@ -33,7 +36,7 @@ enum DemoSidebarSeed {
     }
 
     private static let everyState: [Spec] = [
-        Spec(name: "refactor the settings pane", status: .running),
+        Spec(name: "refactor the settings pane", status: .running, budget: SpawnBudget(max: 5, maxConcurrent: 2, spent: 3)),
         Spec(name: "approve the migration", status: .waiting, pending: .approval, worktree: true),
         Spec(name: "which database should it use?", status: .waiting, pending: .question),
         Spec(name: "fix flaky login test", unread: true, worktree: true),
@@ -47,13 +50,21 @@ enum DemoSidebarSeed {
         Spec(name: "tests still red after three tries", outcome: .failed),
         Spec(name: "idle in a worktree", worktree: true),
         Spec(name: "idle in the project root"),
+        // Children of "refactor the settings pane" (#704): a cross-project one is in "notes".
+        Spec(name: "port the toggles", status: .running, parent: "demo-percolator-0"),
+        Spec(name: "write the pane tests", status: .waiting, pending: .approval, parent: "demo-percolator-0"),
+        Spec(name: "update the screenshots", outcome: .done, parent: "demo-percolator-0"),
+        Spec(name: "check the accessibility labels", outcome: .blocked, parent: "demo-percolator-0"),
+        Spec(name: "migrate the old defaults", outcome: .failed, parent: "demo-percolator-0"),
     ]
 
     private static let projects: [ProjectSpec] = [
         // Top level: one of every shape.
         ProjectSpec(name: "percolator", sessions: everyState),
         ProjectSpec(name: "scratchpad", sessions: []),
-        ProjectSpec(name: "notes", sessions: [Spec(name: "which template should it use?", status: .waiting, pending: .question)]),
+        ProjectSpec(name: "notes", sessions: [Spec(name: "which template should it use?", status: .waiting, pending: .question),
+            Spec(name: "draft the release notes", status: .running, parent: "demo-percolator-0"),
+        ]),
         ProjectSpec(name: "a-project-with-a-name-that-is-far-too-long-to-fit", sessions: [
             Spec(name: "a session title that keeps going and going until it has to be truncated somewhere", unread: true),
             Spec(name: "short"),
@@ -127,7 +138,8 @@ enum DemoSidebarSeed {
         return Session(
             id: id, projectID: project.id, name: spec.name, workspace: workspace, status: spec.status, agents: [agent],
             createdAt: created, lastActivityAt: now.addingTimeInterval(-order * 60), unread: spec.unread,
-            outcome: spec.outcome.map { SessionOutcome(state: $0, summary: Self.summary(of: $0), at: now) }
+            outcome: spec.outcome.map { SessionOutcome(state: $0, summary: Self.summary(of: $0), at: now) },
+            parentID: spec.parent.map { SessionID(host: id.host, local: $0) }, spawnBudget: spec.budget
         )
     }
 

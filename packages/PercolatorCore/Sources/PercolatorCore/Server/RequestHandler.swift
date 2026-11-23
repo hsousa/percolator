@@ -209,6 +209,8 @@ public struct RequestHandler: RequestHandling {
                 return .accepted
             case .sessionRevokeSpawnBudget(let target):
                 return .session(try await manager.revokeSpawnBudget(target.sessionID))
+            case .sessionDetach(let target):
+                return .session(try await manager.detachSession(target.sessionID))
             case .linkPreview(let params):
                 return .linkPreview(try await linkPreview(params.url))
             case .sessionPreviewWorkspace(let params):

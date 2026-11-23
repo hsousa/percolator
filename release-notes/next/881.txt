@@ -1,0 +1,1 @@
+INTERNAL: The Mac test lane no longer crashes the test host after the hosted sidebar selection test. (#881)

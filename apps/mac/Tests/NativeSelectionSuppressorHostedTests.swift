@@ -28,7 +28,12 @@ import Testing
         let window = TestWindow(size: NSSize(width: 600, height: 400))
         window.contentView = NSHostingView(rootView: Harness())
         window.show()
-        defer { window.close() }
+        defer {
+            // Tear the hosting view down inside this test (#881): closing with it still attached left its List's
+            // AppKit objects to be released by a later suite's main-queue job (objc_release crash in the test host).
+            window.orderOut(nil)
+            window.contentView = nil
+        }
         var found: [NSTableView] = []
         _ = await waitFor {
             found = Self.tables(in: window.contentView!)
@@ -37,5 +42,10 @@ import Testing
         // If SwiftUI stops using a table, fail loudly rather than pass vacuously.
         #expect(!found.isEmpty)
         #expect(found.allSatisfy { $0.selectionHighlightStyle == .none })
+        found = []
+        window.orderOut(nil)
+        window.contentView = nil
+        // Let the main-queue jobs SwiftUI queued for the torn-down view run before the next suite starts.
+        for _ in 0..<20 { await Task.yield() }
     }
 }

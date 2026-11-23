@@ -115,6 +115,33 @@ private func scan(_ text: String) -> [TerminalAlert] { scan([bytes(text)]) }
         // C1 (as UTF-8) goes too.
         #expect(scan("\u{1B}]9;x\u{0085}y\u{009B}z\u{07}") == [TerminalAlert(title: nil, body: "xyz")])
     }
+
+    /// #843: invalid UTF-8 from a program decodes lossily, stays bounded, and the wire notification still round-trips.
+    @Test func invalidUTF8TitleAndBodyDecodeLossilyAndStillEncodeOnTheWire() throws {
+        let junk = Data([0xFF, 0xFE, 0xC0, 0x80, 0xED, 0xA0, 0x80, 0xF8])
+        var data = Data()
+        data.append(bytes("\u{1B}]777;notify;T"))
+        data.append(junk)
+        data.append(bytes(";B"))
+        data.append(junk)
+        data.append(Data(repeating: 0xFF, count: 1000))
+        data.append(bytes("\u{07}"))
+        let alert = try #require(scan([data]).first)
+        let title = try #require(alert.title)
+        #expect(title.hasPrefix("T") && title.contains("\u{FFFD}"))
+        #expect(title.count <= TerminalNotificationSanitizer.maxTitle)
+        #expect(alert.body.hasPrefix("B") && alert.body.contains("\u{FFFD}"))
+        #expect(alert.body.count <= TerminalNotificationSanitizer.maxBody)
+
+        let host = HostID(rawValue: "t")
+        let notification = HostNotification(
+            id: "n", sessionID: SessionID(host: host, local: "s"), kind: .terminal,
+            terminalID: TerminalID(host: host), title: alert.title, body: alert.body
+        )
+        let encoded = try PercolatorJSON.encoder().encode(notification)
+        #expect(try PercolatorJSON.decoder().decode(HostNotification.self, from: encoded) == notification)
+        #expect(String(data: encoded, encoding: .utf8) != nil)
+    }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct TerminalNotificationSanitizerTests {

@@ -36,6 +36,7 @@ struct EditorTabStrip: View {
         // Tabs are keyed by `TabDragID` (session + surface id) in the reorder, drag and drop containers alike, so a
         // drop from another session's strip never names this session's same-kind tab.
         let payloads = surfaces.map { TabDragPayload(session: facts.sessionID, surface: $0) }
+        ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Spacing.xs) {
                 // Over the payloads themselves: the reorder container matches its items by `TabDragPayload` identity.
@@ -118,9 +119,17 @@ struct EditorTabStrip: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { stripFrames.bar = $0 }
         .onAppear { frames.strips[region] = stripFrames }
         .onChange(of: surfaces, initial: true) { _, surfaces in stripFrames.keep(surfaces) }
+        // The selected tab scrolls into view like a browser's (a link opened a tab past the strip's edge); anchor nil
+        // moves the strip only as far as the tab needs. Next turn: a new tab has no frame yet when it is selected.
+        .onChange(of: selected, initial: true) { _, selected in
+            guard let selected else { return }
+            let id = TabDragID(session: facts.sessionID, surface: selected.id)
+            Task { @MainActor in withAnimation { proxy.scrollTo(id) } }
+        }
         .onDisappear { if frames.strips[region] === stripFrames { frames.strips[region] = nil } }
         // The insertion line reads the drag itself: pointer updates never re-run this body.
         .overlay { TabInsertionLine(scene: scene, region: region, surfaces: surfaces, frames: stripFrames) }
+        }
     }
 
     /// The bar's and tabs' frames, for the insertion line only.

@@ -10,17 +10,8 @@ final class DiskSettingsUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [wait], timeout: timeout), .completed, "\(id) never showed \(text)", file: file, line: line)
     }
 
-    /// Turns the daemon's low-space reclaim off (`disk.lowSpace: 0`, read at each check): on a VM disk below the default
-    /// threshold it trashes free worktrees right after an archive.
-    private func lowSpaceOff() throws {
-        let url = daemon.home.appending(path: "config.json")
-        var config = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] ?? [:]
-        config["disk"] = ["lowSpace": 0]
-        try JSONSerialization.data(withJSONObject: config).write(to: url, options: .atomic)
-    }
-
     func testOpeningTheSectionScansAndReclaimTrashesAFreeWorktree() async throws {
-        try lowSpaceOff()
+        try daemon.disableLowSpaceReclaim()
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "done"])
         try await daemon.withConnection { client, _ in
             _ = try await client.request(.sessionArchive(SessionArchiveParams(sessionID: seed.sessions[1].id, removeWorktree: false, force: false)))

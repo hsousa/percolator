@@ -520,6 +520,15 @@ final class TestDaemon: @unchecked Sendable {
         throw HarnessError.timedOut(what)
     }
 
+    /// Turns the daemon's low-space reclaim off (`disk.lowSpace: 0`, read at each check). On a VM disk below the default
+    /// threshold an archive trashes its free worktree right away: call before archiving in a test that counts free slots.
+    func disableLowSpaceReclaim() throws {
+        let url = home.appending(path: "config.json")
+        var config = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] ?? [:]
+        config["disk"] = ["lowSpace": 0]
+        try JSONSerialization.data(withJSONObject: config).write(to: url, options: .atomic)
+    }
+
     /// A git repo with one commit, registered as a project, with a root session named after the project (`root`, also
     /// `sessions[0]`, whatever `names[0]` says; `project.add` makes none, #893); the rest of `names` are new worktrees.
     /// `project` is read back after the sessions are made, so it is current. `committedConfig` is written to a committed

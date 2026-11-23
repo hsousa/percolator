@@ -1,0 +1,1 @@
+INTERNAL: Worktree pool settings UI test no longer loses its free slot to the low-space reclaim on small disks. (#884)

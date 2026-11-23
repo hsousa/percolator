@@ -1,0 +1,1 @@
+NEW: Diff blocks now show the file name, a Copy button, line numbers and Open in Diff Pane. (#851)

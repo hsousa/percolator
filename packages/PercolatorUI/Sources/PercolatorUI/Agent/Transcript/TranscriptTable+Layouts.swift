@@ -36,7 +36,7 @@ extension TranscriptTableCoordinator {
         TranscriptLayoutContext(
             width: TranscriptColumn.contentWidth(forColumn: width > 0 ? width : Double(ContentWidth.conversation)),
             bodySize: TranscriptType.defaultBodySize, linkingFiles: linksFiles, actionStrip: TranscriptColumn.messageStrip,
-            showsCost: ProviderInfo.showsCost(providerInfo)
+            showsCost: ProviderInfo.showsCost(providerInfo), diffRoot: diffOpener?.root
         )
     }
 
@@ -216,6 +216,7 @@ extension TranscriptTableCoordinator {
         cell.retry = retry == nil ? nil : { [weak self] in self?.retry?() }
         cell.openTask = openTask == nil ? nil : { [weak self] key in self?.openTask?(key) }
         cell.taskKeys = taskKeys
+        cell.openDiff = diffOpener == nil ? nil : { [weak self] path in self?.diffOpener?.open(path) }
         cell.pasteboard = messageActionContext.pasteboard
         cell.selectionController = textSelection
     }

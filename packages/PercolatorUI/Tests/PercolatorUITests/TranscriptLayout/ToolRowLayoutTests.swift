@@ -174,8 +174,10 @@ import UniformTypeIdentifiers
         #expect(tops == tops.sorted() && Set(tops).count == tops.count, "one row per line, top-down")
         let washes = diff.layout.decorations.compactMap { if case .fill(_, _, let style) = $0 { style } else { nil } }
         #expect(washes == lines.compactMap { $0.kind == .added ? .diffAdded : $0.kind == .removed ? .diffRemoved : nil })
-        #expect(row.backdrops.filter { $0.rect.minX == 0 } == [.init(rect: CGRect(x: 0, y: diff.origin.y, width: Self.width, height: diff.layout.height),
-                                        radius: ToolLayout.cornerRadius, kind: .border(.quaternary))])
+        let strip = try #require(row.pieces.first { $0.origin.y + $0.layout.height == diff.origin.y && $0.origin.x == 0 })
+        #expect(row.backdrops.filter { $0.rect.minX == 0 } == [.init(rect: CGRect(x: 0, y: strip.origin.y, width: Self.width,
+                                                                                   height: strip.layout.height + diff.layout.height),
+                                        radius: ToolLayout.cornerRadius, kind: .border(.quaternary))], "one border round header and lines")
     }
 
     /// A finished edit's header ends in "+N" in `.added` (green) then "−M" in `.removed` (red), and still says "+N −M".
@@ -197,7 +199,7 @@ import UniformTypeIdentifiers
         let long = String(repeating: "word ", count: 60)
         let row = try #require(Self.layout(Self.tool("Write", input: .object(["file_path": .string("/a.txt"),
                                                                               "content": .string(long)]))))
-        let diff = try #require(row.pieces.dropFirst().first)
+        let diff = try #require(row.pieces.dropFirst(2).first)
         let text = try #require(diff.layout.texts.last)
         #expect(text.layout.lines.count > 1)
         #expect(text.layout.lines.allSatisfy { $0.origin.x == 0 })
@@ -208,12 +210,12 @@ import UniformTypeIdentifiers
     @Test func aDiffIsHighlightedForItsLanguage() throws {
         let row = try #require(Self.layout(Self.tool("Write", input: .object(["file_path": .string("/a.swift"),
                                                                               "content": .string("let a = \"x\"")]))))
-        let diff = try #require(row.pieces.dropFirst().first)
+        let diff = try #require(row.pieces.dropFirst(2).first)
         let roles = Set(diff.layout.texts.flatMap { $0.layout.lines.flatMap { $0.runs.map(\.role) } })
         #expect(roles.contains(.keyword) && roles.contains(.string))
         let plain = try #require(Self.layout(Self.tool("Write", input: .object(["file_path": .string("/a.unknownext"),
                                                                                 "content": .string("let a = \"x\"")]))))
-        let plainRoles = Set(plain.pieces.dropFirst().first?.layout.texts.flatMap { $0.layout.lines.flatMap { $0.runs.map(\.role) } } ?? [])
+        let plainRoles = Set(plain.pieces.dropFirst(2).first?.layout.texts.flatMap { $0.layout.lines.flatMap { $0.runs.map(\.role) } } ?? [])
         #expect(plainRoles.isSubset(of: [.primary, .secondary]))
     }
 

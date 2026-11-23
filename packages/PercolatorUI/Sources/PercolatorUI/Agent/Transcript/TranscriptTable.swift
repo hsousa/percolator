@@ -42,6 +42,7 @@ struct TranscriptTable: NSViewRepresentable {
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
             memory: memory, openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse,
+            diffOpener: context.environment.diffOpener,
             messageActionContext: context.environment.messageActionContext, providerInfo: context.environment.providerInfo,
             linkPreviewer: context.environment.linkPreviewer,
             transcriptAttachments: context.environment.transcriptAttachments,
@@ -80,6 +81,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var memory: TranscriptMemory?
         var openTask: ((String) -> Void)?
         var taskKeys: [String: String]
+        /// Open in Diff Pane for a diff block (#851); nil: no button, and no root for the layout.
+        var diffOpener: DiffOpener?
         var messageActionContext: MessageActionContext
         var providerInfo: ProviderInfo?
         var linkPreviewer: LinkPreviewer?
@@ -117,6 +120,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var loadOlder: (@MainActor @Sendable () async -> Bool)?
     private(set) var openTask: ((String) -> Void)?
     private(set) var taskKeys: [String: String] = [:]
+    private(set) var diffOpener: DiffOpener?
     private(set) var messageActionContext = MessageActionContext()
     private(set) var providerInfo: ProviderInfo?
     private(set) var linkPreviewer: LinkPreviewer?
@@ -335,6 +339,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
         let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
             || (input.openTask == nil) != (openTask == nil) || input.taskKeys != taskKeys
+            || input.diffOpener?.root != diffOpener?.root
             || input.providerInfo != providerInfo
             || input.messageActionContext.reader !== messageActionContext.reader
             || input.linkPreviewer !== linkPreviewer || input.transcriptAttachments !== transcriptAttachments
@@ -345,6 +350,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         loadOlder = input.loadOlder
         openTask = input.openTask
         taskKeys = input.taskKeys
+        diffOpener = input.diffOpener
         providerInfo = input.providerInfo
         if input.linkPreviewer !== linkPreviewer { linkPreviewer?.hover.hover(nil, by: self) }  // its bubble: not ours now
         linkPreviewer = input.linkPreviewer

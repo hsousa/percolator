@@ -200,7 +200,7 @@ public struct ToolSummary: Equatable, Sendable {
     static func isExpandable(_ tool: ToolRow) -> Bool {
         if tool.denial != nil { return true }
         if TodoState.toolNames.contains(tool.name) { return tool.result?.isError == true }
-        if EditDiff.lines(for: tool) != nil { return true }
+        if EditDiff.lines(for: tool) != nil || !UnifiedDiff.blocks(for: tool).isEmpty { return true }
         guard let result = tool.result else { return tool.input != .null }
         if result.images?.isEmpty == false { return true }
         return !result.content.isEmpty

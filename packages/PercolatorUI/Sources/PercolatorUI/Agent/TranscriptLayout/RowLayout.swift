@@ -16,6 +16,8 @@ struct TranscriptLayoutContext: Hashable, Sendable {
     var showsCost = true
     /// A subagent's rows (inside its block): a prompt is plain secondary text, never a bubble (`SubagentPrompt`).
     var nested = false
+    /// The session's folder (Mac, with Open in Diff Pane wired): a diff block's file under it offers Open in Diff Pane.
+    var diffRoot: String?
 }
 
 /// A file image's place in a reply (#477): the cell fetches the thumbnail (`TranscriptFiles`) and draws it fitted in
@@ -77,6 +79,9 @@ struct PieceLayout: Sendable {
         case languageMark(CGRect, Languages.Mark)
         /// A code block's Copy button: the cell places a native button here that copies `code`.
         case copyCode(CGRect, code: String)
+        /// A diff block's Open in Diff Pane (#851): the cell places a native button here when the surface has an opener;
+        /// a press opens the Diff tab on `path`.
+        case openDiff(CGRect, path: String)
     }
 
     /// What a `.fill` (or a backdrop) paints with; the cell resolves each per appearance.

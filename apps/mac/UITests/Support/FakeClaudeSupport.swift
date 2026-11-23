@@ -351,12 +351,12 @@ extension PercolatorUITestCase {
 
     /// A fake `claude` whose first turn writes a 20-line file (a `Write`, id `toolu_edit`, row `tool-line-toolu_edit`,
     /// closed by default like every edit) and ends in `THE-END-MARKER`.
-    func installEditFakeClaude() throws {
+    func installEditFakeClaude(filePath: String = "/work/project/values.swift") throws {
         let content = (1...20).map { "let value\($0) = \($0)" }.joined(separator: "\\n")
         let turn = daemon.home.appending(path: "edit-turn.jsonl")
         try #"""
         {"type":"system","subtype":"init","cwd":"/work/project","session_id":"bcaaf952-1190-46ac-8fc4-cd91862b53be","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}
-        {"type":"assistant","message":{"id":"msg_edit","role":"assistant","content":[{"type":"tool_use","id":"toolu_edit","name":"Write","input":{"file_path":"/work/project/values.swift","content":"\#(content)"}}]},"parent_tool_use_id":null}
+        {"type":"assistant","message":{"id":"msg_edit","role":"assistant","content":[{"type":"tool_use","id":"toolu_edit","name":"Write","input":{"file_path":"\#(filePath)","content":"\#(content)"}}]},"parent_tool_use_id":null}
         {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_edit","content":"ok","is_error":false}]},"parent_tool_use_id":null}
         {"type":"assistant","message":{"id":"msg_end","role":"assistant","content":[{"type":"text","text":"THE-END-MARKER"}]},"parent_tool_use_id":null}
         {"type":"result","subtype":"success","is_error":false,"result":"Done.","duration_ms":1,"total_cost_usd":0}

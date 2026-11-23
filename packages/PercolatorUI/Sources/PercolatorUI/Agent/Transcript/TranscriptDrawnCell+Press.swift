@@ -17,6 +17,8 @@ extension TranscriptDrawnCell {
         /// Retry (with `retry`) and Open in Tasks (its task key): native buttons that take no mouse (#765).
         case retry
         case openTask(String)
+        /// A diff block's Open in Diff Pane, by its index among the shown ones (#851).
+        case openDiff(Int)
     }
 
     /// The loaded file images' fitted frames (cell coordinates), with their paths: what a click opens.
@@ -63,7 +65,7 @@ extension TranscriptDrawnCell {
             guard index < copyButtons.count, !copyButtons[index].isHidden else { return false }
             copyButtons[index].press()
             return true
-        case .retry, .openTask:
+        case .retry, .openTask, .openDiff:
             // The button's own action: one implementation for a click, VoiceOver and the keyboard. Sent, never
             // `performClick` (#825): the press already highlighted it, and `performClick` waits out a second flash in a
             // nested event loop whose leftover HIToolbox block stops the main run loop's next outer run.
@@ -82,6 +84,7 @@ extension TranscriptDrawnCell {
             return .openTask(openTaskKey)
         }
         let x = Self.contentX(width: Double(bounds.width))
+        if let index = openDiffButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .openDiff(index) }
         if let index = copyButtons.firstIndex(where: { !$0.isHidden && $0.frame.contains(point) }) { return .copy(index) }
         if let image = imageFrames.first(where: { $0.rect.contains(point) }) { return .image(image.path) }
         let point = CGPoint(x: point.x - x, y: point.y)
@@ -107,6 +110,7 @@ extension TranscriptDrawnCell {
         switch press {
         case .retry: retryButton
         case .openTask: openTaskButton
+        case .openDiff(let index): openDiffButtons.indices.contains(index) ? openDiffButtons[index] : nil
         default: nil
         }
     }

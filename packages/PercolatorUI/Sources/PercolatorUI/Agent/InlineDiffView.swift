@@ -48,7 +48,7 @@ public struct InlineDiffView: View {
         switch kind {
         case .added: "+"
         case .removed: "−"
-        case .context: " "
+        case .context, .hunk, .note: " "
         }
     }
 
@@ -56,7 +56,7 @@ public struct InlineDiffView: View {
         switch kind {
         case .added: .diffAdded.opacity(DiffLayout.washOpacity)
         case .removed: .diffRemoved.opacity(DiffLayout.washOpacity)
-        case .context: .clear
+        case .context, .hunk, .note: .clear
         }
     }
 }

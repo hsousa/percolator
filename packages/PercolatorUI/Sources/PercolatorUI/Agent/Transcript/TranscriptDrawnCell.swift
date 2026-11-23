@@ -42,6 +42,10 @@ final class TranscriptDrawnCell: NSView {
     var openTask: ((String) -> Void)? {
         didSet { placeSubviews() }
     }
+    /// Opens the Diff tab on a diff block's file (`TranscriptTable.Input.diffOpener`); nil: no Open in Diff Pane.
+    var openDiff: ((String) -> Void)? {
+        didSet { placeSubviews() }
+    }
     /// Task keys by tool call (`TranscriptTable.Input.taskKeys`).
     var taskKeys: [String: String] = [:] {
         didSet { if taskKeys != oldValue { placeSubviews() } }
@@ -303,7 +307,7 @@ final class TranscriptDrawnCell: NSView {
         let x = Self.contentX(width: Double(bounds.width))
         var retryRect: CGRect?, spinnerRects: [CGRect] = [], openRect: (CGRect, String)?
         var tiles: (AttachmentRowSlot, CGRect, Double)?
-        var clips: [(ClipSlot, CGRect)] = [], copies: [(CGRect, String)] = []
+        var clips: [(ClipSlot, CGRect)] = [], copies: [(CGRect, String)] = [], opens: [(CGRect, String)] = []
         for (decoration, placed) in shownDecorations() {
             let origin = CGPoint(x: x + placed.origin.x, y: placed.origin.y)
             switch decoration {
@@ -314,9 +318,12 @@ final class TranscriptDrawnCell: NSView {
                 if openTask != nil, let key = taskKeys[tool] { openRect = (rect.offsetBy(dx: origin.x, dy: origin.y), key) }
             case .clip(let slot): clips.append((slot, slot.rect.offsetBy(dx: origin.x, dy: origin.y)))
             case .copyCode(let rect, let code): copies.append((rect.offsetBy(dx: origin.x, dy: origin.y), code))
+            case .openDiff(let rect, let path):
+                if openDiff != nil { opens.append((rect.offsetBy(dx: origin.x, dy: origin.y), path)) }
             default: break
             }
         }
+        placeOpenDiffs(opens)
         placeOpenTask(openRect)
         if let retryRect, retry != nil {
             let button = retryButton ?? {
@@ -411,6 +418,43 @@ final class TranscriptDrawnCell: NSView {
             button.frame = copies[index].0
             button.code = copies[index].1
         }
+    }
+
+    /// The files each shown Open in Diff Pane button opens, by index.
+    private(set) var openDiffButtons: [TranscriptCellButton] = []
+    private var openDiffPaths: [String] = []
+
+    /// An Open in Diff Pane per diff block under the session's folder (#851), its file the block's.
+    private func placeOpenDiffs(_ opens: [(CGRect, String)]) {
+        while openDiffButtons.count < opens.count {
+            let title = String(localized: "Open in Diff Pane", bundle: .module)
+            let button = TranscriptCellButton(title: "", target: self, action: #selector(openDiffPressed(_:)))
+            button.isBordered = false
+            button.image = NSImage(systemSymbolName: "arrow.up.right.square", accessibilityDescription: title)
+            button.imagePosition = .imageOnly
+            button.contentTintColor = .secondaryLabelColor
+            button.toolTip = title
+            button.setAccessibilityRole(.button)  // an unbordered image button reads AXUnknown otherwise
+            button.setAccessibilityLabel(title)
+            button.setAccessibilityIdentifier("diff-block-open")
+            addSubview(button)
+            openDiffButtons.append(button)
+        }
+        openDiffPaths = opens.map(\.1)
+        for (index, button) in openDiffButtons.enumerated() {
+            guard index < opens.count else {
+                button.isHidden = true
+                continue
+            }
+            button.isHidden = false
+            button.tag = index
+            button.frame = opens[index].0
+        }
+    }
+
+    @objc private func openDiffPressed(_ sender: NSButton) {
+        guard openDiffPaths.indices.contains(sender.tag) else { return }
+        openDiff?(openDiffPaths[sender.tag])
     }
 
     @objc private func retryPressed() { retry?() }
@@ -798,7 +842,7 @@ final class TranscriptDrawnCell: NSView {
         case .languageMark(let rect, let mark):
             Self.drawMark(mark, in: rect.offsetBy(dx: origin.x, dy: origin.y))
         // The text pass applies the fade; native views (clip views, Copy) and the time draw the rest.
-        case .fade, .attachments, .retry, .spinner, .elapsed, .openInTasks, .clip, .copyCode:
+        case .fade, .attachments, .retry, .spinner, .elapsed, .openInTasks, .clip, .copyCode, .openDiff:
             break
         }
     }

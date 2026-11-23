@@ -502,17 +502,26 @@ enum ToolLayout {
                                                       text: denial.text))
                 y += text.height
             }
-            if let diff = EditDiff.lines(for: tool) {
-                next()
-                let language = Languages.canonical(ToolFile.fileExtension(of: tool))
-                let layout = DiffLayout.make(diff, language: language, width: context.width, bodySize: context.bodySize)
-                build.add(layout.piece, at: CGPoint(x: 0, y: y))
-                build.backdrops.append(.init(rect: CGRect(x: 0, y: y, width: context.width, height: layout.piece.height),
-                                             radius: ToolLayout.cornerRadius, kind: .border(.quaternary)))
-                build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: y, width: context.width,
-                                                                           height: layout.piece.height),
-                                                      text: layout.text))
-                y += layout.piece.height
+            let blocks = UnifiedDiff.blocks(for: tool)
+            if !blocks.isEmpty {
+                for block in blocks {
+                    next()
+                    let language = Languages.canonical(block.path.map { ($0 as NSString).pathExtension })
+                    let layout = DiffLayout.make(block, language: language, width: context.width, bodySize: context.bodySize,
+                                                 root: context.diffRoot)
+                    build.add(layout.header, at: CGPoint(x: 0, y: y))
+                    build.add(layout.lines, at: CGPoint(x: 0, y: y + layout.header.height))
+                    build.backdrops.append(.init(rect: CGRect(x: 0, y: y, width: context.width, height: layout.height),
+                                                 radius: ToolLayout.cornerRadius, kind: .border(.quaternary)))
+                    if !layout.title.isEmpty {
+                        build.regions.append(AccessibleRegion(id: nil, rect: layout.titleRect.offsetBy(dx: 0, dy: y),
+                                                              text: layout.title))
+                    }
+                    build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: y + layout.header.height,
+                                                                               width: context.width, height: layout.lines.height),
+                                                          text: layout.text))
+                    y += layout.height
+                }
             } else if let result = tool.result {
                 for slot in pictures(of: result, width: context.width) {
                     next()
@@ -627,50 +636,113 @@ enum ToolLayout {
     }
 }
 
-/// An Edit/Write diff (`InlineDiffView`): one row per line, its `+`/`−` gutter (secondary, `gutterWidth`) and text
-/// (code mono, wrapped, highlighted for the file's language up to `maxHighlightedLines`), `Spacing.m` in, added and
-/// removed lines on a wash; the border is the row's backdrop.
+/// An Edit/Write/fileChange diff (`DiffBlock`, #851): a header strip (the file, relative to the session's folder, with
+/// Open in Diff Pane when it is under it and Copy) over one row per line: an optional old/new line-number gutter (only
+/// for a diff from hunks), its `+`/`−` mark (secondary, `gutterWidth`) and text (code mono, wrapped, highlighted for the
+/// file's language up to `maxHighlightedLines`), `Spacing.m` in, added and removed lines on a wash. A hunk's `@@` range and
+/// the no-newline marker are dimmed rows. The border is the block's backdrop.
 enum DiffLayout {
     static let maxHighlightedLines = 2_000
     static let washOpacity = 0.18
 
     struct Result {
-        let piece: PieceLayout
-        /// What it reads as: each line behind its gutter mark.
+        let header: PieceLayout
+        let lines: PieceLayout
+        /// The header's file name as read, and where it sits (header-relative: it stops where the buttons start).
+        let title: String
+        let titleRect: CGRect
+        /// What the lines read as: each behind its gutter mark, never its numbers.
         let text: String
+        var height: Double { header.height + lines.height }
     }
 
-    static func make(_ lines: [DiffLine], language: String?, width: Double, bodySize: Double) -> Result {
+    static func make(_ block: DiffBlock, language: String?, width: Double, bodySize: Double, root: String?) -> Result {
         let font = TranscriptFonts.monospaced(size: TranscriptType.codeSize(bodySize: bodySize))
         let padding = Double(Spacing.m)
-        let textX = padding + ToolLayout.gutterWidth + Double(Spacing.s)
+        let gap = Double(Spacing.s)
+        let numbered = block.hasNumbers
+        let digits = block.lines.compactMap { [$0.oldNumber, $0.newNumber].compactMap { $0 }.max() }.max().map { String($0).count } ?? 1
+        let numberWidth = numbered
+            ? TextLayout(TranscriptText.plain(String(repeating: "9", count: digits), font: font, role: .secondary), x: 0,
+                         width: .greatestFiniteMagnitude, lineSpacing: 0).lines.first?.width ?? 0
+            : 0
+        let newX = padding + numberWidth + gap
+        let markX = numbered ? padding + 2 * numberWidth + 2 * gap : padding
+        let textX = markX + ToolLayout.gutterWidth + gap
         let textWidth = max(width - textX - padding, 1)
-        let highlights = language != nil && lines.count <= maxHighlightedLines
+        let highlights = language != nil && block.lines.count <= maxHighlightedLines
         var texts: [PieceLayout.PlacedText] = []
         var decorations: [PieceLayout.Decoration] = []
         var spoken: [String] = []
         var y = 0.0
-        for line in lines {
+        func number(_ value: Int?, rightEdge: Double) {
+            guard let value else { return }
+            let layout = TextLayout(TranscriptText.plain(String(value), font: font, role: .secondary), x: 0,
+                                    width: .greatestFiniteMagnitude, lineSpacing: 0)
+            texts.append(.init(layout: layout, origin: CGPoint(x: rightEdge - (layout.lines.first?.width ?? 0), y: y), role: .chrome))
+        }
+        for line in block.lines {
+            switch line.kind {
+            case .hunk, .note:
+                let layout = TextLayout(TranscriptText.plain(line.text, font: font, role: .secondary), x: 0, width: textWidth + (textX - padding),
+                                        lineSpacing: 0)
+                texts.append(.init(layout: layout, origin: CGPoint(x: padding, y: y), role: .body))
+                spoken.append(line.text)
+                y += layout.height
+                continue
+            case .added, .removed, .context: break
+            }
             let string = line.text.isEmpty ? " " : line.text
             let spans = highlights ? HighlightedText.highlighter.spans(for: line.text, language: language) : []
             let text = TextLayout(attributed(string, spans: spans, font: font), x: 0, width: textWidth, lineSpacing: 0)
             let mark = InlineDiffView.gutter(line.kind)
             let gutter = TextLayout(TranscriptText.plain(mark, font: font, role: .secondary), x: 0,
                                     width: .greatestFiniteMagnitude, lineSpacing: 0)
-            let gutterX = padding + (ToolLayout.gutterWidth - (gutter.lines.first?.width ?? 0)) / 2
+            if numbered {
+                number(line.oldNumber, rightEdge: padding + numberWidth)
+                number(line.newNumber, rightEdge: newX + numberWidth)
+            }
+            let gutterX = markX + (ToolLayout.gutterWidth - (gutter.lines.first?.width ?? 0)) / 2
             texts.append(.init(layout: gutter, origin: CGPoint(x: gutterX, y: y), role: .body))
             texts.append(.init(layout: text, origin: CGPoint(x: textX, y: y), role: .body))
             switch line.kind {
             case .added: decorations.append(.fill(CGRect(x: 0, y: y, width: width, height: text.height), radius: 0, .diffAdded))
             case .removed:
                 decorations.append(.fill(CGRect(x: 0, y: y, width: width, height: text.height), radius: 0, .diffRemoved))
-            case .context: break
+            case .context, .hunk, .note: break
             }
             spoken.append(mark + " " + line.text)
             y += text.height
         }
-        return Result(piece: PieceLayout(texts: texts, quoteBar: nil, height: y, decorations: decorations),
-                      text: spoken.joined(separator: "\n"))
+        let title = block.displayPath(root: root) ?? ""
+        let (strip, titleRect) = header(block, title: title, width: width, bodySize: bodySize, root: root)
+        return Result(header: strip, lines: PieceLayout(texts: texts, quoteBar: nil, height: y, decorations: decorations),
+                      title: title, titleRect: titleRect, text: spoken.joined(separator: "\n"))
+    }
+
+    /// The header strip: the file name (one line, chrome) and, trailing, Open in Diff Pane (a file under `root`) then Copy,
+    /// each a header-high square as a code block's.
+    private static func header(_ block: DiffBlock, title: String, width: Double, bodySize: Double,
+                               root: String?) -> (PieceLayout, titleRect: CGRect) {
+        let height = CodeBlockMetrics.headerHeight
+        let copy = CGRect(x: width - Double(Spacing.xs) - height, y: 0, width: height, height: height)
+        var decorations: [PieceLayout.Decoration] = [.fill(CGRect(x: 0, y: 0, width: width, height: height), radius: 0, .quaternaryHalf)]
+        var leftmost = copy.minX
+        if block.isUnder(root: root), let path = block.path {
+            let open = copy.offsetBy(dx: -height, dy: 0)
+            decorations.append(.openDiff(open, path: path))
+            leftmost = open.minX
+        }
+        decorations.append(.copyCode(copy, code: block.copyText))
+        var texts: [PieceLayout.PlacedText] = []
+        if !title.isEmpty {
+            let font = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: bodySize))
+            let layout = TextLayout(TranscriptText.plain(title, font: font, role: .secondary), x: 0,
+                                    width: max(leftmost - Double(Spacing.s) - Double(Spacing.m), 1), lineSpacing: 0, maxLines: 1)
+            texts.append(.init(layout: layout, origin: CGPoint(x: Double(Spacing.m), y: (height - layout.height) / 2), role: .chrome))
+        }
+        return (PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: decorations),
+                CGRect(x: 0, y: 0, width: leftmost, height: height))
     }
 
     /// `text` in `font`, each span's run in its syntax role (out-of-range spans skipped, as `HighlightedText`).

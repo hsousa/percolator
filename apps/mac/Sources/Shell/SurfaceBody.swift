@@ -204,6 +204,9 @@ struct AgentSurfaceInputs: Equatable, Sendable {
     let offersTerminal: Bool
     /// The provider banner's Switch offer (#457); nil while the agent isn't in the session (no recovery at all).
     let switchOffer: ProviderSwitchOffer?
+    /// The session's folder on its host (#851): a diff block's file under it offers Open in Diff Pane; nil while the
+    /// project is unknown.
+    let workspaceRoot: String?
 
     @MainActor
     init(
@@ -247,6 +250,7 @@ struct AgentSurfaceInputs: Equatable, Sendable {
         switchOffer = agent.map {
             ProviderSwitchOffer.offer(for: $0, in: session, providers: store.providers)
         }
+        workspaceRoot = FilesTab.workspaceRoot(of: session, projects: store.projects)
     }
 }
 
@@ -386,6 +390,14 @@ private struct AgentSurfaceHost: View, Equatable {
         .environment(\.transcriptLayouts, TranscriptLayoutSource(scope: actions.host, agent: agentID))
         // The usage popover re-reads its account's usage when it opens (#826); best effort (an older daemon refuses).
         .environment(\.usageRefresh, UsageRefreshAction { [weak store] key in Task { try? await store?.refreshUsage(key) } })
+        // A diff block's Open in Diff Pane (#851): the Diff tab on the file, the session as it is when clicked.
+        .environment(\.diffOpener, inputs.workspaceRoot.map { root in
+            DiffOpener(root: root) { [weak store] path in
+                guard let current = store?.session(sessionID), let store,
+                      let relative = DiffBlock(path: path, lines: []).displayPath(root: root) else { return }
+                Task { await WorkspaceActions(store: store, scene: scene).openDiff(in: current, selecting: relative) }
+            }
+        })
     }
 
     /// The composer's attachments (#130): the window's draft for the agent (kept in `SceneModel`, outliving this tab: a

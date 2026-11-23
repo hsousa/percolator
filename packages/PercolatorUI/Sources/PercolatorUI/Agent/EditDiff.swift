@@ -1,12 +1,18 @@
 import PercolatorProtocol
 
 public struct DiffLine: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable { case context, added, removed }
+    /// `hunk`: the dimmed `@@ -a +b @@` row between two hunks; `note`: `\ No newline at end of file` (unnumbered).
+    public enum Kind: Equatable, Sendable { case context, added, removed, hunk, note }
     public let kind: Kind
     public let text: String
-    public init(kind: Kind, text: String) {
+    /// File line numbers from a unified diff's hunks; nil for a computed (hunk-less) edit and for `hunk`/`note` rows.
+    public let oldNumber: Int?
+    public let newNumber: Int?
+    public init(kind: Kind, text: String, oldNumber: Int? = nil, newNumber: Int? = nil) {
         self.kind = kind
         self.text = text
+        self.oldNumber = oldNumber
+        self.newNumber = newNumber
     }
 }
 

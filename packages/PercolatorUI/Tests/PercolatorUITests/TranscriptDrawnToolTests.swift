@@ -286,6 +286,37 @@ import Testing
         #expect(button.isHidden, "folded away with the block")
     }
 
+    /// #851: Open in Diff Pane shows only with the surface's opener and a diff block's file under its folder; a press
+    /// opens that file; Copy is the block's too.
+    @Test func openInDiffPaneNeedsAnOpenerAndAFileUnderTheFolder() throws {
+        let edit = ToolRow(id: "e", name: "Edit", input: .object(["file_path": .string("/r/p/a.swift"),
+                                                                  "old_string": .string("a"), "new_string": .string("b")]),
+                           result: nil, children: [])
+        var context = Self.context
+        context.diffRoot = "/r/p"
+        let block = try Self.layout(.tool(edit), context: context)
+        let cell = Self.cell(block, expansion: ["e": true])
+        #expect(cell.openDiffButtons.allSatisfy { $0.isHidden }, "no opener: no button")
+        var opened: [String] = []
+        cell.openDiff = { opened.append($0) }
+        let button = try #require(cell.openDiffButtons.first { !$0.isHidden })
+        #expect(button.accessibilityIdentifier() == "diff-block-open")
+        #expect(cell.press(at: CGPoint(x: button.frame.midX, y: button.frame.midY)) == .openDiff(0))
+        button.sendAction(button.action, to: button.target)
+        #expect(opened == ["/r/p/a.swift"])
+        let copy = try #require(cell.copyButtons.first { !$0.isHidden })
+        #expect(copy.code == "-a\n+b")
+        let exposed = (cell.accessibilityChildren() ?? []).compactMap { $0 as? NSButton }
+        let open = try #require(exposed.first { $0.accessibilityLabel() == "Open in Diff Pane" })
+        #expect(open.accessibilityIdentifier() == "diff-block-open", "id: \(open.accessibilityIdentifier())")
+        #expect(open.accessibilityRole() == .button, "role: \(String(describing: open.accessibilityRole()))")
+        cell.openDiff = nil
+        #expect(cell.openDiffButtons.allSatisfy { $0.isHidden }, "the surface lost its opener: the button goes")
+        let outside = Self.cell(try Self.layout(.tool(edit), context: Self.context), expansion: ["e": true])
+        outside.openDiff = { _ in }
+        #expect(outside.openDiffButtons.allSatisfy { $0.isHidden }, "no folder: the layout offers none")
+    }
+
     /// #765: a drawn row's elements read as enabled (an element's default is disabled: VoiceOver said "dimmed", XCUITest
     /// "Disabled"), the header toggle and its links alike.
     @Test func aDrawnRowsElementsAreEnabled() throws {

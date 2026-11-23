@@ -118,6 +118,7 @@ extension TranscriptDrawnCell {
         if let retryButton, !retryButton.isHidden { views.append(retryButton) }
         if let openTaskButton, !openTaskButton.isHidden { views.append(openTaskButton) }
         if let attachmentRow, !attachmentRow.isHidden { views += attachmentRow.tiles }
+        views += openDiffButtons.filter { !$0.isHidden } as [NSView]
         views += copyButtons.filter { !$0.isHidden } as [NSView]
         views.forEach { $0.setAccessibilityParent(self) }
         setAccessibilityChildren(topLevel + views + (updateStripElement().map { [$0] } ?? []))
@@ -239,7 +240,7 @@ extension TranscriptDrawnCell {
         let inCell = convert(window.convertPoint(fromScreen: point), from: nil)
         if let hit = stripHit(inCell) { return hit }
         for view in [retryButton as NSView?, openTaskButton] + (attachmentRow?.tiles ?? []).map({ $0 as NSView? })
-            + copyButtons.map({ $0 as NSView? }) {
+            + copyButtons.map({ $0 as NSView? }) + openDiffButtons.map({ $0 as NSView? }) {
             guard let view, !view.isHidden, view.convert(view.bounds, to: self).contains(inCell) else { continue }
             return view
         }

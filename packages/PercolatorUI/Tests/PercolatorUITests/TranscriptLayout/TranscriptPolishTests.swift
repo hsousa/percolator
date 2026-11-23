@@ -44,8 +44,9 @@ import Testing
     }
 
     @Test func anInlineDiffDrawsAtTheCodeSize() throws {
-        let result = DiffLayout.make([DiffLine(kind: .added, text: "x")], language: nil, width: 600, bodySize: TranscriptType.designBodySize)
-        let text = try #require(result.piece.texts.last?.layout.string)
+        let result = DiffLayout.make(DiffBlock(path: nil, lines: [DiffLine(kind: .added, text: "x")]), language: nil, width: 600,
+                                     bodySize: TranscriptType.designBodySize, root: nil)
+        let text = try #require(result.lines.texts.last?.layout.string)
         #expect(Self.fontSize(text) == TranscriptType.codeSize(bodySize: TranscriptType.designBodySize))
     }
 

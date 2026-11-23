@@ -400,9 +400,12 @@ import Testing
         model.setQuickSwitch([.init(id: Self.session.id, name: "main")])
         let actions = SceneActions(scene: model, store: DaemonStore(connector: HostScopeFixtures.NeverConnects()))
         #expect(actions.commandContext == CommandContext(
-            hasWindow: true, webInspectorTitle: actions.webInspectorTitle, quickSwitchNames: ["main"]))
+            hasWindow: true, webInspectorTitle: actions.webInspectorTitle, quickSwitchNames: ["main"], canCycleSessions: true))
         model.selectedSessionID = Self.session.id
         #expect(actions.commandContext.hasSession)
+        // Only the shown session is listed: nowhere to cycle to. The visit is in the history already.
+        #expect(!actions.commandContext.canCycleSessions)
+        #expect(!actions.commandContext.canGoBack)
         #expect(!actions.commandContext.browserFocused, "no browser tab has focus")
     }
 
@@ -581,13 +584,52 @@ import Testing
         #expect(offline.state.selectedSession == Self.session.id)
     }
 
-    @Test func archivingTheSelectedSessionClearsTheSelection() {
+    @Test func archivingTheSelectedSessionLandsOnItsProjectPageWithNoHistory() {
         let model = SceneModel()
         model.state.selectedSession = Self.session.id
-        model.didArchive(SessionID(host: Self.host, local: "other"))
+        model.didArchive(SessionID(host: Self.host, local: "other"), project: Self.session.projectID) { _ in true }
         #expect(model.state.selectedSession == Self.session.id)
-        model.didArchive(Self.session.id)
-        #expect(model.state.selectedSession == nil)
+        model.didArchive(Self.session.id, project: Self.session.projectID) { _ in true }
+        #expect(model.state.selection == .project(Self.session.projectID))
+    }
+
+    @Test func archivingTheSelectedSessionLandsOnThePreviousOne() {
+        let model = SceneModel()
+        let earlier = SessionID(host: Self.host, local: "earlier")
+        model.selectedSessionID = earlier
+        model.selectedSessionID = Self.session.id
+        model.didArchive(Self.session.id, project: Self.session.projectID) { _ in true }
+        #expect(model.selectedSessionID == earlier)
+        #expect(!model.canGoForward)
+    }
+
+    @Test func backAndForwardFollowTheVisitedSelectionsAndTheirFlags() {
+        let model = SceneModel()
+        let earlier = SessionID(host: Self.host, local: "earlier")
+        #expect(!model.canGoBack && !model.canGoForward)
+        model.selectedSessionID = earlier
+        model.selectedSessionID = Self.session.id
+        #expect(model.canGoBack && !model.canGoForward)
+        model.goBack { _ in true }
+        #expect(model.selectedSessionID == earlier)
+        #expect(!model.canGoBack && model.canGoForward)
+        model.goForward { _ in true }
+        #expect(model.selectedSessionID == Self.session.id)
+    }
+
+    @Test func cyclingSessionsFollowsTheQuickSwitchOrder() {
+        let model = SceneModel()
+        let second = SessionID(host: Self.host, local: "second")
+        #expect(!model.canCycleSessions)
+        model.setQuickSwitch([.init(id: Self.session.id, name: "main"), .init(id: second, name: "second")])
+        model.cycleSession(1)
+        #expect(model.selectedSessionID == Self.session.id)
+        model.cycleSession(1)
+        #expect(model.selectedSessionID == second)
+        model.cycleSession(1)
+        #expect(model.selectedSessionID == Self.session.id)
+        model.cycleSession(-1)
+        #expect(model.selectedSessionID == second)
     }
 
     @Test func sessionNotFoundOnlyShowsOnceConnected() {
@@ -1259,7 +1301,7 @@ import Testing
         let other = AgentID(host: Self.host, local: "other")
         model.didCreate(created, prompt: "Fix it")
         model.startErrors[other] = "kept"
-        model.didArchive(created.session.id, agents: [agent])
+        model.didArchive(created.session.id, project: created.session.projectID, agents: [agent]) { _ in true }
         #expect(model.startErrors == [other: "kept"])
         #expect(model.state.draft(for: agent) == "Fix it")  // drafts follow their own rules
     }

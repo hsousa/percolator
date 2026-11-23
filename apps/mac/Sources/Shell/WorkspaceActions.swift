@@ -225,7 +225,14 @@ struct WorkspaceActions {
         defer { scene.archiving.remove(session.id) }
         do {
             _ = try await store.archiveSession(session.id, force: force, ifIdle: ifIdle, stopWork: stopWork)
-            scene.didArchive(session.id, agents: session.agents.map(\.id))
+            // The daemon's answer may precede its `session.upserted`: the archived one is never live, whatever the mirror says.
+            let sessions = store.sessionsByID, projects = Set(store.projects.map(\.id)), archived = session.id
+            scene.didArchive(session.id, project: session.projectID, agents: session.agents.map(\.id)) { selection in
+                switch selection {
+                case .session(let id): id != archived && sessions[id].map { $0.status != .archived } == true
+                case .project(let id): projects.contains(id)
+                }
+            }
         } catch {
             if (error as? ProtocolError)?.code == .workRunning {
                 scene.confirmingArchive = session

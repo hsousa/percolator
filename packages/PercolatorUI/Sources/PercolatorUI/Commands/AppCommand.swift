@@ -70,13 +70,19 @@ public struct CommandContext: Hashable, Sendable {
     public var canRenameSession: Bool
     /// "Show/Hide Web Inspector" for the focused tab; nil = the default title.
     public var webInspectorTitle: String?
+    /// Back / Forward have a visited selection to go to (#367).
+    public var canGoBack: Bool
+    public var canGoForward: Bool
+    /// ⇧⌘[ / ⇧⌘] have another session to show.
+    public var canCycleSessions: Bool
     /// ⌘1–9's sessions, as the sidebar shows them.
     public var quickSwitchNames: [String]
 
     public init(
         hasWindow: Bool = false, hasSession: Bool = false, browserFocused: Bool = false, canOpenAgentInTerminal: Bool = false,
         canOpenPageExternally: Bool = false, canToggleWebInspector: Bool = false, webInspectorTitle: String? = nil,
-        quickSwitchNames: [String] = [], canOpenTasks: Bool = false, canRenameSession: Bool = false
+        quickSwitchNames: [String] = [], canOpenTasks: Bool = false, canRenameSession: Bool = false,
+        canGoBack: Bool = false, canGoForward: Bool = false, canCycleSessions: Bool = false
     ) {
         self.hasWindow = hasWindow
         self.hasSession = hasSession
@@ -88,6 +94,9 @@ public struct CommandContext: Hashable, Sendable {
         self.canRenameSession = canRenameSession
         self.webInspectorTitle = webInspectorTitle
         self.quickSwitchNames = quickSwitchNames
+        self.canGoBack = canGoBack
+        self.canGoForward = canGoForward
+        self.canCycleSessions = canCycleSessions
     }
 }
 
@@ -116,6 +125,11 @@ public struct CommandContext: Hashable, Sendable {
     func toggleBottom()
     func toggleInspector()
     func cycleTab(_ step: Int)
+    /// Back / Forward through the sessions and project pages this window visited (#367).
+    func goBack()
+    func goForward()
+    /// The previous (-1) / next (1) session in the sidebar's order, wrapping.
+    func cycleSession(_ step: Int)
     func switchToSession(at index: Int)
 }
 

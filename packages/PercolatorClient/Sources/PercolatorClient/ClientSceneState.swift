@@ -96,7 +96,7 @@ private struct TolerantComposerAttachments: Decodable {
 }
 
 /// What a window selects (#892, ADR 0020): a session, or a project (its page). Client-only.
-public enum SceneSelection: Hashable, Sendable {
+public enum SceneSelection: Hashable, Codable, Sendable {
     case session(SessionID)
     case project(ProjectID)
 }
@@ -111,12 +111,23 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     }
     /// The selected session; setting one clears `selectedProject` (a window selects one or the other, #892).
     public var selectedSession: SessionID? {
-        didSet { if selectedSession != nil { selectedProject = nil } }
+        didSet {
+            guard let selectedSession else { return }
+            selectedProject = nil
+            history.visit(.session(selectedSession))
+        }
     }
     /// The project whose page the window shows (#892, ADR 0020); setting one clears `selectedSession`. Client-only.
     public var selectedProject: ProjectID? {
-        didSet { if selectedProject != nil { selectedSession = nil } }
+        didSet {
+            guard let selectedProject else { return }
+            selectedSession = nil
+            history.visit(.project(selectedProject))
+        }
     }
+
+    /// The sessions and project pages this window visited, for Back/Forward (#367). Client-only.
+    public private(set) var history: SelectionHistory
 
     /// `selectedSession` or `selectedProject`, whichever is set (never both).
     public var selection: SceneSelection? {
@@ -167,6 +178,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
         self.selectedProject = selectedSession == nil ? selectedProject : nil
+        history = SelectionHistory(entries: Self.seed(session: self.selectedSession, project: self.selectedProject))
         self.selections = selections
         self.focus = focus
         self.drafts = drafts
@@ -179,7 +191,8 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case selectedHost, selectedSession, selectedProject, selections, focus, drafts, draftAttachments, collapsedGroups, collapsedProjectKeys, collapsedParentKeys, files, simulatorShowsFrame
+        case selectedHost, selectedSession, selectedProject, selections, focus, drafts, draftAttachments, collapsedGroups, collapsedProjectKeys, collapsedParentKeys, files,
+             simulatorShowsFrame, history
     }
 
     /// Tolerant: any field may be missing (an older app version wrote the string); unknown keys (an older version's
@@ -193,6 +206,9 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         // Never both: a session stored with a project (hand-edited, a newer app's) keeps the session.
         let project = (try? container.decodeIfPresent(ProjectID.self, forKey: .selectedProject)) ?? nil
         selectedProject = selectedSession == nil ? project : nil
+        // A state without a history (an older app's) starts it at the restored selection.
+        let stored = (try? container.decodeIfPresent(SelectionHistory.self, forKey: .history)) ?? nil
+        history = stored ?? SelectionHistory(entries: Self.seed(session: selectedSession, project: selectedProject))
         selections = try container.decodeIfPresent([String: SurfaceSelection].self, forKey: .selections) ?? [:]
         focus = try container.decodeIfPresent([String: Surface].self, forKey: .focus) ?? [:]
         drafts = try container.decodeIfPresent([String: String].self, forKey: .drafts) ?? [:]
@@ -285,6 +301,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         var result = self
         let keptIDs = Set(sessions.map(\.id))
         if let selected = result.selectedSession, !keptIDs.contains(selected) { result.selectedSession = nil }
+        result.history.retain { if case .session(let id) = $0 { keptIDs.contains(id) } else { true } }
         let keptKeys = Set(keptIDs.map(\.description))
         result.selections = result.selections.filter { keptKeys.contains($0.key) }
         result.focus = result.focus.filter { keptKeys.contains($0.key) }
@@ -299,6 +316,8 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public func reconciled(withProjects projects: [Project]) -> ClientSceneState {
         var result = self
         if let selected = result.selectedProject, !projects.contains(where: { $0.id == selected }) { result.selectedProject = nil }
+        let keptProjects = Set(projects.map(\.id))
+        result.history.retain { if case .project(let id) = $0 { keptProjects.contains(id) } else { true } }
         // The shown host's collapse keys of projects that are gone; other hosts' wait for when they are shown.
         let prefix = groupKeyPrefix
         let kept = Set(projects.map { projectKey($0.id) })
@@ -418,6 +437,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         if let selected = result.selectedHost, !hosts.contains(selected) {
             result.selectedHost = nil
             result.selection = nil
+            result.history = SelectionHistory()
         }
         // A removed host's groups go with it.
         let known = Set(hosts.map { "\($0.rawValue)\n" } + ["local\n"])
@@ -434,6 +454,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         guard target != selectedHost else { return }
         selectedHost = target
         selection = nil
+        history = SelectionHistory()
     }
 
     /// A client without This Mac (iOS): keeps a selected host that is in `hosts`, else shows the first one (clearing the
@@ -444,6 +465,76 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         if let selectedHost, hosts.contains(selectedHost) { return }
         selectedHost = first
         selection = nil
+        history = SelectionHistory()
+    }
+
+    // MARK: Navigation history (#367)
+
+    private static func seed(session: SessionID?, project: ProjectID?) -> [SceneSelection] {
+        if let session { return [.session(session)] }
+        return project.map { [.project($0)] } ?? []
+    }
+
+    /// Back has somewhere to go: an earlier entry, or the shown entry itself when nothing is selected now.
+    public var canGoBack: Bool { history.canGoBack || (history.current.map { $0 != selection } ?? false) }
+    public var canGoForward: Bool { history.canGoForward }
+
+    /// Shows the previous visited entry `isLive` accepts (a gone or archived session is skipped); with nothing selected,
+    /// the shown entry itself. Records no visit. False when there is none.
+    @discardableResult
+    public mutating func goBack(isLive: (SceneSelection) -> Bool) -> Bool {
+        if let current = history.current, current != selection, isLive(current) {
+            selection = current
+            return true
+        }
+        return move(-1, isLive: isLive)
+    }
+
+    /// As `goBack`, towards newer entries.
+    @discardableResult
+    public mutating func goForward(isLive: (SceneSelection) -> Bool) -> Bool { move(1, isLive: isLive) }
+
+    private mutating func move(_ step: Int, isLive: (SceneSelection) -> Bool) -> Bool {
+        var index = history.cursor + step
+        while history.entries.indices.contains(index) {
+            let entry = history.entries[index]
+            if isLive(entry) {
+                history.show(at: index)
+                selection = entry
+                return true
+            }
+            index += step
+        }
+        return false
+    }
+
+    /// `id` was archived: forgets it in the history, and when it is the shown session lands on the nearest earlier visited
+    /// session `isLive` accepts, else on `project`'s page (the archived session's). True when the selection moved.
+    @discardableResult
+    public mutating func landAfterArchiving(_ id: SessionID, project: ProjectID, isLive: (SceneSelection) -> Bool) -> Bool {
+        let wasShown = selectedSession == id
+        history.retain { $0 != .session(id) }
+        guard wasShown else { return false }
+        var index = history.cursor
+        while history.entries.indices.contains(index) {
+            let entry = history.entries[index]
+            if case .session = entry, isLive(entry) {
+                history.show(at: index)
+                selection = entry
+                return true
+            }
+            index -= 1
+        }
+        selection = .project(project)
+        return true
+    }
+
+    /// The session ⇧⌘[ / ⇧⌘] shows: `step` places after `current` in `order` (the sidebar's), wrapping; from none (or one
+    /// the sidebar doesn't list) the first or last. Nil with nothing to move to.
+    public static func cycledSession(from current: SessionID?, in order: [SessionID], step: Int) -> SessionID? {
+        guard !order.isEmpty, order != [current].compactMap({ $0 }) else { return nil }
+        guard let current, let index = order.firstIndex(of: current) else { return step > 0 ? order.first : order.last }
+        return order[((index + step) % order.count + order.count) % order.count]
     }
 
     public func encoded() -> String {

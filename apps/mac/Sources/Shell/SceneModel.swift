@@ -46,6 +46,9 @@ final class SceneModel {
     private var shownHost: HostRef?
     /// The simulator tabs' "Show device frame" switch (`state.simulatorShowsFrame`), kept apart (#632).
     private(set) var simulatorShowsFrame = true
+    /// `state.canGoBack` / `.canGoForward` (#367), kept apart so the menu items follow these alone, not every `state` write.
+    private(set) var canGoBack = false
+    private(set) var canGoForward = false
     /// One observable flag per session (#633): a selection change re-runs only the deselected and selected rows.
     @ObservationIgnored private let selectedFlags = ObservedCells<SessionID, Bool>(empty: false)
     /// The same per project header (#892).
@@ -66,6 +69,8 @@ final class SceneModel {
         if collapsedParentIDs != stored.collapsedParentIDs { collapsedParentIDs = stored.collapsedParentIDs }
         if shownHost != stored.selectedHost { shownHost = stored.selectedHost }
         if simulatorShowsFrame != stored.simulatorShowsFrame { simulatorShowsFrame = stored.simulatorShowsFrame }
+        if canGoBack != stored.canGoBack { canGoBack = stored.canGoBack }
+        if canGoForward != stored.canGoForward { canGoForward = stored.canGoForward }
         Self.update(tabSelections, from: old.selections, to: stored.selections)
         Self.update(focuses, from: old.focus, to: stored.focus)
         Self.update(drafts, from: old.drafts, to: stored.drafts)
@@ -702,11 +707,40 @@ final class SceneModel {
         state = state.reconciled(withGroups: groups)
     }
 
-    /// The selected session was archived: nothing is selected any more.
+    /// `id` was archived (#367): when it was the selected session the window lands on the previous live session it
+    /// visited, else on `project`'s page (`ClientSceneState.landAfterArchiving`); it leaves the history either way.
+    /// `isLive` says which visited entries still exist and are not archived.
     /// `agents` are the archived session's: their start errors go with it.
-    func didArchive(_ id: SessionID, agents: [AgentID] = []) {
-        if selectedSessionID == id { selectedSessionID = nil }
+    func didArchive(_ id: SessionID, project: ProjectID, agents: [AgentID] = [], isLive: (SceneSelection) -> Bool) {
+        var next = state
+        let wasShown = next.selectedSession == id
+        next.landAfterArchiving(id, project: project, isLive: isLive)
+        if wasShown, case .session? = next.selection { SessionSwitchProbe.shared.begin() }
+        state = next
         for agent in agents { clearStartError(agent) }
+    }
+
+    /// Back / Forward (#367): the previous or next visited selection `isLive` accepts. No-op when there is none.
+    func goBack(isLive: (SceneSelection) -> Bool) { navigate { $0.goBack(isLive: isLive) } }
+    func goForward(isLive: (SceneSelection) -> Bool) { navigate { $0.goForward(isLive: isLive) } }
+
+    private func navigate(_ move: (inout ClientSceneState) -> Bool) {
+        var next = state
+        guard move(&next) else { return }
+        if case .session(let id)? = next.selection, id != shownSession { SessionSwitchProbe.shared.begin() }
+        state = next
+    }
+
+    /// ⇧⌘[ / ⇧⌘]: the session `step` places from the shown one in the sidebar's order (`quickSwitch`), wrapping.
+    func cycleSession(_ step: Int) {
+        let order = quickSwitch.map(\.id)
+        guard let next = ClientSceneState.cycledSession(from: shownSession, in: order, step: step) else { return }
+        selectedSessionID = next
+    }
+
+    /// Whether ⇧⌘[ / ⇧⌘] have a session to show.
+    var canCycleSessions: Bool {
+        ClientSceneState.cycledSession(from: shownSession, in: quickSwitch.map(\.id), step: 1) != nil
     }
 
     /// Keeps the agent's unsent composer text; restored with the window and when the agent's tab comes back.

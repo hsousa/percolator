@@ -29,6 +29,9 @@ import Testing
     func toggleBottom() { entries.append("toggleBottom") }
     func toggleInspector() { entries.append("toggleInspector") }
     func cycleTab(_ step: Int) { entries.append("cycleTab \(step)") }
+    func goBack() { entries.append("goBack") }
+    func goForward() { entries.append("goForward") }
+    func cycleSession(_ step: Int) { entries.append("cycleSession \(step)") }
     func switchToSession(at index: Int) { entries.append("switchToSession \(index)") }
 }
 
@@ -68,7 +71,8 @@ extension CommandContext {
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
              "Show Web Inspector ⌥⌘I"],
             ["Toggle Bottom Panel ⌘J", "Toggle Inspector ⌥⌘S"],
-            ["Next Tab ⇧⌘]", "Previous Tab ⇧⌘["],
+            ["Next Tab ⌥⌘]", "Previous Tab ⌥⌘["],
+            ["Back ⌘[", "Forward ⌘]", "Next Session ⇧⌘]", "Previous Session ⇧⌘["],
             (1 ... 9).map { "Session \($0) ⌘\($0)" },
         ])
     }
@@ -116,6 +120,22 @@ extension CommandContext {
         #expect(try command("toggle-web-inspector").title(context) == "Show Web Inspector")
         context.webInspectorTitle = "Hide Web Inspector"
         #expect(try command("toggle-web-inspector").title(context) == "Hide Web Inspector")
+    }
+
+    @Test func navigationCommandsFollowTheirFlags() {
+        let navigation: Set = ["go-back", "go-forward", "next-session", "previous-session"]
+        #expect(enabled(in: .session).isDisjoint(with: navigation))
+        var context = CommandContext.session
+        context.canGoBack = true
+        #expect(enabled(in: context).intersection(navigation) == ["go-back"])
+        context.canGoForward = true
+        #expect(enabled(in: context).intersection(navigation) == ["go-back", "go-forward"])
+        context.canCycleSessions = true
+        #expect(enabled(in: context).intersection(navigation) == navigation)
+        // Back and forward also work from a window showing nothing (an archive landed nowhere, a project page).
+        var bare = CommandContext.window
+        bare.canGoBack = true
+        #expect(enabled(in: bare).contains("go-back"))
     }
 
     @Test func quickSwitchNamesTheSidebarsSessionsAndDisablesTheRest() throws {
@@ -198,11 +218,12 @@ extension CommandContext {
 
     @Test func eachCommandRunsItsAction() throws {
         let log = CommandLog()
-        for id in ["new-session", "new-window", "add-host", "command-palette", "next-tab", "previous-tab", "switch-session-4"] {
+        for id in ["new-session", "new-window", "add-host", "command-palette", "next-tab", "previous-tab", "go-back", "go-forward",
+                   "next-session", "previous-session", "switch-session-4"] {
             try command(id).run(log)
         }
         #expect(log.entries == ["newSession", "newWindow", "addHost", "toggleCommandPalette", "cycleTab 1", "cycleTab -1",
-                                "switchToSession 3"])
+                                "goBack", "goForward", "cycleSession 1", "cycleSession -1", "switchToSession 3"])
     }
 
     @Test func everyCommandRunsSomething() {

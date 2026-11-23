@@ -167,6 +167,18 @@ struct SceneActions {
         if items.indices.contains(index) { scene.selectedSessionID = items[index].id }
     }
 
+    /// Whether a visited selection still exists: a session that is not archived, a project that is listed (#367).
+    func isLive(_ selection: SceneSelection) -> Bool {
+        switch selection {
+        case .session(let id): store.sessionsByID[id].map { $0.status != .archived } ?? false
+        case .project(let id): store.projects.contains { $0.id == id }
+        }
+    }
+
+    func goBack() { scene.goBack { isLive($0) } }
+    func goForward() { scene.goForward { isLive($0) } }
+    func cycleSession(_ step: Int) { scene.cycleSession(step) }
+
     /// What the registry's commands read in this window (enablement, titles, live shortcuts).
     var commandContext: CommandContext {
         CommandContext(
@@ -174,7 +186,8 @@ struct SceneActions {
             canOpenAgentInTerminal: canOpenAgentInTerminal, canOpenPageExternally: canOpenPageExternally,
             canToggleWebInspector: canToggleWebInspector, webInspectorTitle: webInspectorTitle,
             quickSwitchNames: scene.quickSwitch.map(\.name), canOpenTasks: canOpenTasks,
-            canRenameSession: canRenameSession)
+            canRenameSession: canRenameSession, canGoBack: scene.canGoBack, canGoForward: scene.canGoForward,
+            canCycleSessions: scene.canCycleSessions)
     }
 }
 
@@ -234,6 +247,9 @@ struct SceneActions {
     func toggleInspector() { actions?.toggleInspector() }
     func cycleTab(_ step: Int) { actions?.cycleTab(step) }
     func switchToSession(at index: Int) { actions?.switchToSession(at: index) }
+    func goBack() { actions?.goBack() }
+    func goForward() { actions?.goForward() }
+    func cycleSession(_ step: Int) { actions?.cycleSession(step) }
 }
 
 extension FocusedValues {

@@ -89,11 +89,25 @@ extension AppCommandRegistry {
                 symbol: "sidebar.right", shortcut: CommandShortcut("s", [.command, .option]), menu: menu(3), isEnabled: session
             ) { $0.toggleInspector() },
             AppCommand(
-                id: "next-tab", title: text("Next Tab"), symbol: "chevron.right", shortcut: CommandShortcut("]", [.command, .shift]),
+                id: "next-tab", title: text("Next Tab"), symbol: "chevron.right", shortcut: CommandShortcut("]", [.command, .option]),
                 menu: menu(4), isEnabled: session) { $0.cycleTab(1) },
             AppCommand(
                 id: "previous-tab", title: text("Previous Tab"), symbol: "chevron.left",
-                shortcut: CommandShortcut("[", [.command, .shift]), menu: menu(4), isEnabled: session) { $0.cycleTab(-1) },
+                shortcut: CommandShortcut("[", [.command, .option]), menu: menu(4), isEnabled: session) { $0.cycleTab(-1) },
+            AppCommand(
+                id: "go-back", title: text("Back"), keywords: ["history", "previous"], symbol: "chevron.backward",
+                shortcut: CommandShortcut("["), menu: menu(5), isEnabled: { $0.hasWindow && $0.canGoBack }, run: { $0.goBack() }),
+            AppCommand(
+                id: "go-forward", title: text("Forward"), keywords: ["history"], symbol: "chevron.forward",
+                shortcut: CommandShortcut("]"), menu: menu(5), isEnabled: { $0.hasWindow && $0.canGoForward }, run: { $0.goForward() }),
+            AppCommand(
+                id: "next-session", title: text("Next Session"), symbol: "arrow.down.circle",
+                shortcut: CommandShortcut("]", [.command, .shift]), menu: menu(5), isEnabled: { $0.hasWindow && $0.canCycleSessions },
+                run: { $0.cycleSession(1) }),
+            AppCommand(
+                id: "previous-session", title: text("Previous Session"), symbol: "arrow.up.circle",
+                shortcut: CommandShortcut("[", [.command, .shift]), menu: menu(5), isEnabled: { $0.hasWindow && $0.canCycleSessions },
+                run: { $0.cycleSession(-1) }),
         ] + (1 ... 9).map(quickSwitch)
     }
 
@@ -103,7 +117,7 @@ extension AppCommandRegistry {
         return AppCommand(
             id: "switch-session-\(number)",
             title: { $0.quickSwitchNames.indices.contains(index) ? $0.quickSwitchNames[index] : text("Session \(number)") },
-            shortcut: CommandShortcut(Character("\(number)")), menu: MenuPlacement(.session, group: 5), inPalette: false,
+            shortcut: CommandShortcut(Character("\(number)")), menu: MenuPlacement(.session, group: 6), inPalette: false,
             isEnabled: { $0.quickSwitchNames.indices.contains(index) }, run: { $0.switchToSession(at: index) })
     }
 }

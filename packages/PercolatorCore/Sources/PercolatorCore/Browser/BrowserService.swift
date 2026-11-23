@@ -35,6 +35,9 @@ actor BrowserService {
     private var creating: [BrowserTabID: Task<Void, any Error>] = [:]
     /// Host tabs being destroyed: a create of the same id waits for it (else the host could see create before destroy).
     private var destroying: [BrowserTabID: Task<Void, Never>] = [:]
+    /// Tabs an agent's `browser.open` made that have no host tab yet (#873): the viewer's first geometry creates the host tab
+    /// as `.agent`, so the URL meets the agent's gate, not the person's. Consumed by the create; in memory only.
+    private var agentOpened: Set<BrowserTabID> = []
     /// A person took these over from the agent since its last request.
     private var takenOver: Set<BrowserTabID> = []
     /// Each tab's latest takeover (a value from `nextTakeover`): an agent op sets `agentActive` only when no takeover of its
@@ -260,6 +263,11 @@ actor BrowserService {
     }
 
     // MARK: Requests
+
+    /// An agent's `browser.open` made `tab` (#873): until its host tab exists, a viewer or person request creates it as `.agent`.
+    func markAgentOpened(_ tab: BrowserTabID) {
+        if hostTabs[tab] == nil { agentOpened.insert(tab) }
+    }
 
     /// `caller` names who an `.agent` origin is (the site gate's prompt and grant scope, #547).
     func navigate(_ params: BrowserNavigateParams, origin: BrowserNavigationOrigin, caller: BrowserCaller = .agent) async throws {
@@ -651,6 +659,9 @@ actor BrowserService {
             try await pending.value
             return false
         }
+        // The agent's URL (no target of its own in this request) loads under the agent's rules whoever's request made the tab.
+        let opened = agentOpened.remove(tab.id) != nil
+        let origin = opened && url == nil ? .agent : origin
         let width = size?.0 ?? tab.viewport?.w ?? Self.defaultWidth
         let height = size?.1 ?? tab.viewport?.h ?? Self.defaultHeight
         let createURL = url ?? tab.url
@@ -929,6 +940,7 @@ actor BrowserService {
     /// cleared before the destroy finishes: a request making the host tab again waits for the destroy (`destroying`), so
     /// the clear never hits the new host tab's state.
     private func forget(_ id: BrowserTabID, destroy: Bool) async {
+        agentOpened.remove(id)
         guard let session = hostTabs.removeValue(forKey: id) else { return }
         if destroy { failCdpLane(id, with: Self.noSuchTab(id)) }
         // Open prompts died with the host tab (#344); published below, after the synchronous cleanup (no await before

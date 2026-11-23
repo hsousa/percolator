@@ -407,6 +407,24 @@ void TestOriginState() {
   pbh::OriginState e(Origin::Person);
   e.AgentControl();
   CHECK(e.current() == Origin::Agent);
+  // Reload of the committed page (#873): that one navigation classifies as Person (the page loaded under Person rules or
+  // the agent could not have loaded it); its redirects and the tab's current origin stay Agent.
+  pbh::OriginState r(Origin::Agent);
+  r.RequestReload(Origin::Agent);
+  CHECK(r.OnNavigationStart(false, true) == Origin::Person);
+  CHECK(r.OnNavigationStart(true, true) == Origin::Agent);
+  r.OnCommit();
+  CHECK(r.current() == Origin::Agent);
+  CHECK(r.OnNavigationStart(false, true) == Origin::Agent);  // consumed: a page-initiated navigation to the same URL
+  r.RequestReload(Origin::Agent);
+  CHECK(r.OnNavigationStart(false, false) == Origin::Agent);  // not the committed URL
+  CHECK(r.OnNavigationStart(false, true) == Origin::Agent);
+  pbh::OriginState h(Origin::Agent);
+  h.Request(Origin::Agent);  // back/forward/nav never get the allowance
+  CHECK(h.OnNavigationStart(false, true) == Origin::Agent);
+  pbh::OriginState q(Origin::Agent);
+  q.RequestReload(Origin::Person);  // a person's reload: the ordinary pending Person
+  CHECK(q.pending() && q.OnNavigationStart(false, false) == Origin::Person);
   for (const char* op : {"input", "nav", "back", "reload", "geometry", "screencast", "zoom", "tab.create", ""}) {
     CHECK_CTX(!pbh::GivesAgentControl(op), op);
   }

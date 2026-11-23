@@ -19,7 +19,7 @@ public enum BrowserTools {
             Open a web page in a browser tab of this Percolator session, where the person can see it next to the \
             conversation. Reuses the session's tab already showing that address; a new tab joins the session's other \
             browser tabs where the person put them. To show a change to a page you opened, browser_reload its tab instead \
-            of opening a new address and closing the old tab. Only http and https addresses. Shows the tab to the person \
+            of opening a new address and closing the old tab. Only http and https addresses; a loopback or local-network address is refused (local-network), as in browser_navigate. Shows the tab to the person \
             (reveal) unless reveal is false; close it with workspace_close.
             """,
         inputSchema: .object([

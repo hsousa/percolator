@@ -72,10 +72,18 @@ void OriginState::AgentControl() {
   pending_ = false;
 }
 
-Origin OriginState::OnNavigationStart(bool redirect) {
+void OriginState::RequestReload(Origin o) {
+  Request(o);
+  reload_ = o == Origin::Agent;
+}
+
+Origin OriginState::OnNavigationStart(bool redirect, bool same_page) {
   if (!redirect) {
     navigation_ = pending_ ? Origin::Person : current_;
     pending_ = false;
+    bool reload = reload_ && same_page && navigation_ == Origin::Agent;
+    reload_ = false;
+    if (reload) return Origin::Person;
   }
   return navigation_;
 }

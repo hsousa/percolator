@@ -187,7 +187,7 @@ bool PageClient::OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFram
     initial_blank_ = false;
     if (blank) return false;
     std::lock_guard<std::mutex> lock(origin_mutex_);
-    o = origin_.OnNavigationStart(is_redirect);  // a pending nav/history origin applies here
+    o = origin_.OnNavigationStart(is_redirect, !is_redirect && Str(frame->GetURL()) == url);  // a pending nav/history origin applies here
   } else {
     o = origin();
   }

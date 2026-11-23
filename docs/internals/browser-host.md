@@ -12,7 +12,7 @@ How the CEF host (`helpers/browser-host/src/`) works, per area. Read on demand; 
 - Never `_exit` inside `CefShutdown` to save time: the browser ThreadPool shutdown (Preferences, History, Web Data writes) runs only after Chromium's up-to-10 s wait for the network service. #453: under CPU load that process sits in its ThreadPool shutdown behind a starved background-QoS worker (seen after inspector sessions); 1 s after `LeaveLoop` the host SIGKILLs only the network service child (`shutdown_children.h`, argv match), the wait returns, `CefShutdown` finishes. Daemon `killAfter` 6 s > the 5 s hard exit.
 
 ## Page rules
-- Agent origin applies at once, Person only from the next main-frame `OnBeforeBrowse`; any `cdp` op (even refused) -> `AgentControl`. Url-less `tab.create` initial about:blank allowed once.
+- Agent origin applies at once, Person only from the next main-frame `OnBeforeBrowse`; any `cdp` op (even refused) -> `AgentControl`. Url-less `tab.create` initial about:blank allowed once. An Agent `reload` (`RequestReload`, #873) classifies its one main-frame navigation to the committed URL as Person (a loopback page the person loaded stays reloadable); its redirects and `current()` stay Agent.
 - KNOWN GAP (CEF 156): WebSocket handshakes never reach the resource handler, so agent `ws://` to loopback/LAN is not blocked; `Network.setBlockedURLs` neither.
 - Declined permission prompts are DISMISSED, never DENY (CEF stores a per-origin deny; later prompts never reach the host). Embargo: 3 dismissals of a kind per origin -> 4th ask never reaches the host, page sees denied (kept in profile).
 

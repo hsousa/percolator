@@ -150,6 +150,30 @@ import PercolatorProtocol
         }
     }
 
+    @Test func anAgentOpenedTabIsCreatedWithAgentOriginByTheViewersGeometry() async throws {
+        try await withRig(url: "http://127.0.0.1:8765/") { rig in
+            await rig.service.markAgentOpened(rig.tab)
+            _ = try await rig.service.geometry(BrowserGeometryParams(tabID: rig.tab, w: 800, h: 600))
+            let create = try #require(rig.fake.requests(op: BrowserHostOp.tabCreate).first)
+            #expect(create.args["url"] == "http://127.0.0.1:8765/" && create.args["origin"] == "agent")
+        }
+    }
+
+    @Test func aPersonOpenedTabIsStillCreatedWithPersonOrigin() async throws {
+        try await withRig(url: "http://127.0.0.1:8765/") { rig in
+            _ = try await rig.service.geometry(BrowserGeometryParams(tabID: rig.tab, w: 800, h: 600))
+            #expect(rig.fake.requests(op: BrowserHostOp.tabCreate).first?.args["origin"] == "person")
+        }
+    }
+
+    @Test func aPersonNavigationBeforeTheFirstCreateDropsTheAgentOpenedMark() async throws {
+        try await withRig(url: "http://127.0.0.1:8765/") { rig in
+            await rig.service.markAgentOpened(rig.tab)
+            try await rig.service.navigate(BrowserNavigateParams(tabID: rig.tab, url: "http://127.0.0.1:9/"), origin: .person)
+            #expect(rig.fake.requests(op: BrowserHostOp.tabCreate).first?.args["origin"] == "person")
+        }
+    }
+
     @Test func navigatingAnUncreatedTabCreatesItOnTheTargetURL() async throws {
         try await withRig(url: "") { rig in
             try await rig.service.navigate(BrowserNavigateParams(tabID: rig.tab, url: "https://b.test/"), origin: .agent)

@@ -1507,7 +1507,8 @@ class TabManagerImpl final : public TabManager {
     Origin origin;
     if (!OriginArg(a, t->client->origin(), &origin)) return reply(OpReply::Error(kCodeInvalidRequest, "bad origin"));
     if (!t->CanQueue()) return reply(OpReply::Error(kCodeBusy, "too many ops before the page exists"));
-    t->client->RequestOrigin(origin);
+    if (op == "reload") t->client->RequestReload(origin);
+    else t->client->RequestOrigin(origin);
     t->WhenReady(nullptr, [t, op] {
       if (op == "back") t->browser->GoBack();
       else if (op == "forward") t->browser->GoForward();

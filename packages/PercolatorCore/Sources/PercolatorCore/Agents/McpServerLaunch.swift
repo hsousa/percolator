@@ -28,8 +28,8 @@ struct McpServerLaunch: Sendable, Hashable {
         `browser_reload` reloads a page you changed (never open a new tab and close the old one: the person may have \
         moved it), `browser_wait_for` waits for text, an element or the load, and `browser_screenshot` captures what \
         it shows. Leave `region` out unless the person asked for a place. \
-        Navigating a tab to a loopback or local-network address works only for the dev-server ports this session \
-        has reported; other such addresses are refused. If a call says the tab was taken over, the person is using \
+        browser_open and browser_navigate refuse a loopback or local-network address alike (`local-network`); for a \
+        static file use `workspace_open` kind file. A page the person already loaded there can be reloaded. If a call says the tab was taken over, the person is using \
         it: snapshot again before acting.
         """
     /// The built-in hint for the simulator tools (#291).

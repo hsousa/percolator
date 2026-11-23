@@ -54,8 +54,12 @@ class OriginState {
   bool pending() const { return pending_; }
   void Request(Origin o);
   void AgentControl();
+  // Reload (#873): Request(o), and a reload by the Agent also lets the next main-frame navigation to the committed URL
+  // classify as Person (OnNavigationStart `same_page`): a loopback page the person loaded stays reloadable.
+  void RequestReload(Origin o);
   // Main-frame OnBeforeBrowse: returns the origin to classify this navigation (or redirect) with.
-  Origin OnNavigationStart(bool redirect);
+  // `same_page`: the URL is the page the tab shows. Only that navigation (not its redirects, not current()) gets Person.
+  Origin OnNavigationStart(bool redirect, bool same_page = false);
   // Main-frame load committed (OnLoadStart).
   void OnCommit() { current_ = navigation_; }
 
@@ -63,6 +67,7 @@ class OriginState {
   Origin current_;
   Origin navigation_;  // origin of the main-frame navigation in flight (or the last one)
   bool pending_ = false;
+  bool reload_ = false;  // an Agent reload requested, not yet started
 };
 
 // Ops that put an agent in control of the tab (origin Agent at once): `cdp`.

@@ -722,7 +722,9 @@ public struct RequestHandler: RequestHandling {
             // An agent's (or unverified caller's, #520) URL is gated like any navigation (the person's `browser.open` never is).
             let caller: BrowserCaller = if unverified, let connection { .unverified(connection) } else { .agent }
             if isTool || unverified { try await browser?.authorizeAgentOpen(session: params.sessionID, url: params.url, caller: caller) }
-            return .browserTab(try await manager.openBrowser(params))
+            let tab = try await manager.openBrowser(params)
+            if isTool || unverified { await browser?.markAgentOpened(tab) }
+            return .browserTab(tab)
         case .browserSetAppearance(let params):
             // Person-only (`ToolScope.admits`). Stored first; without a browser (tests) only the store changes.
             if let browser { try await browser.setAppearance(params) } else { try await manager.setBrowserAppearance(params) }

@@ -120,6 +120,10 @@ class PageClient : public CefClient,
     std::lock_guard<std::mutex> lock(origin_mutex_);
     origin_.Request(o);
   }
+  void RequestReload(Origin o) {  // RequestOrigin for a reload: an Agent one may re-load the committed page (#873)
+    std::lock_guard<std::mutex> lock(origin_mutex_);
+    origin_.RequestReload(o);
+  }
   void AgentControl() {
     std::lock_guard<std::mutex> lock(origin_mutex_);
     origin_.AgentControl();

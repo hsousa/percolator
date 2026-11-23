@@ -15,7 +15,7 @@ public struct SidebarRowStyle: Equatable {
     public static func needsAttention(_ glyph: SidebarModel.GlyphState) -> Bool {
         switch glyph {
         case .waitingApproval, .waitingQuestion, .unread, .blocked, .failed: true
-        case .idle, .working, .limited, .stopped, .missing, .creating, .background, .done: false
+        case .idle, .working, .limited, .stopped, .missing, .creating, .background, .building, .queued, .done: false
         }
     }
 
@@ -23,16 +23,13 @@ public struct SidebarRowStyle: Equatable {
     public static func showsSelectionRing(needsAttention: Bool, appearsActive: Bool) -> Bool { needsAttention && appearsActive }
 
     /// What a row's title line shows after the title, in order.
-    enum TrailingItem: Equatable { case slot, tasks, parentMarker, childrenRollup, childrenToggle }
+    enum TrailingItem: Equatable { case parentMarker, childrenRollup, childrenToggle }
 
-    /// A session row: parent marker, slot and tasks icons, then the children rollup and disclosure (its glyph is at the
-    /// tree, #589). Slot and tasks show together; their details are in the tooltip.
+    /// A session row: parent marker, then the children rollup and disclosure (its glyph is at the tree, #589). Build and
+    /// task activity is the leading glyph (`SidebarRowContent.displayGlyph`, #924), its details are in the tooltip.
     static func trailingItems(_ content: SidebarRowContent) -> [TrailingItem] {
         var items: [TrailingItem] = []
         if content.crossProjectParent != nil { items.append(.parentMarker) }
-        if content.slot != nil { items.append(.slot) }
-        // The background glyph is the tasks icon (#747): never twice.
-        if content.runningTasks > 0, content.glyph != .background { items.append(.tasks) }
         // A parent (#704): the collapsed rollup, then the disclosure.
         if content.childrenCollapsed, content.hasChildren { items.append(.childrenRollup) }
         if content.hasChildren { items.append(.childrenToggle) }

@@ -37,7 +37,7 @@ public enum SidebarTreeNesting: Equatable, Sendable {
 }
 
 /// A sidebar session row, always one line (#894): the state glyph at the tree's elbow, then the title (tail-truncated,
-/// bold when unread) with the build/test queue icon and running-tasks icon, and, while an approval waits, the tool with
+/// bold when unread) and, while an approval waits, the tool with
 /// Allow / Deny below. Provider, account, branch, where it runs and the shared-folder marker are in the tooltip and the
 /// accessibility label, no state wording or git changes in the row (#589).
 ///
@@ -92,7 +92,7 @@ public struct SidebarSessionRowView: View {
         let glyphLeading = max(0, SidebarMetrics.gutterCentre(textInset: leadingInset) - SidebarMetrics.glyph / 2)
         VStack(alignment: .leading, spacing: SidebarMetrics.lineSpacing) {
             HStack(spacing: 0) {
-                StatusGlyph(content.glyph, kind: content.kind, reservesSpace: true)
+                StatusGlyph(content.displayGlyph, kind: content.kind, reservesSpace: true)
                     .modifier(GlyphHelp(content: content, provider: providerBadge?.name))
                     .sidebarAnchor(.glyph)
                     .padding(.leading, glyphLeading)
@@ -247,7 +247,6 @@ private struct SessionTitleLine: View {
     let weight: Font.Weight
     let leaf: SidebarRowLeaf
     var toggleChildren: (() -> Void)?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 0) {
@@ -267,20 +266,6 @@ private struct SessionTitleLine: View {
                     .padding(.leading, Spacing.s)
                     .accessibilityHidden(true)
             }
-            if items.contains(.slot), let slot = content.slot {
-                SlotGlyph(status: slot)
-                    .fixedSize()
-                    .padding(.leading, Spacing.s)
-                    .sidebarAnchor(.slot)
-                    .transition(.opacity.combined(with: .scale))
-            }
-            if items.contains(.tasks) {
-                TasksGlyph()
-                    .fixedSize()
-                    .padding(.leading, Spacing.s)
-                    .sidebarAnchor(.tasks)
-                    .transition(.opacity.combined(with: .scale))
-            }
             if items.contains(.childrenRollup), let style = content.childrenRollup.flatMap(SidebarRollupStyle.init) {
                 SidebarRollupBadge(style: style).padding(.leading, Spacing.s).transition(.opacity)
             }
@@ -289,8 +274,6 @@ private struct SessionTitleLine: View {
                     .padding(.leading, Spacing.xs)
             }
         }
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: content.runningTasks > 0)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: content.slot)
     }
 }
 
@@ -353,17 +336,6 @@ private struct HeaderTitleLine<Accessory: View>: View {
                 }
             }
         }
-    }
-}
-
-/// The running-tasks icon at a row's trailing edge: plain and secondary, as the queue icon (#589); the count is in the
-/// row's tooltip and label.
-private struct TasksGlyph: View {
-    var body: some View {
-        Image(systemName: RunningTasksPresentation.symbol)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .accessibilityHidden(true)
     }
 }
 
@@ -515,7 +487,7 @@ public struct SidebarSessionDragPreview: View {
 
     public var body: some View {
         let style = SidebarRowStyle(content: content)
-        let glyph = StatusGlyphStyle(state: content.glyph, kind: content.kind)
+        let glyph = StatusGlyphStyle(state: content.displayGlyph, kind: content.kind)
         HStack(spacing: SidebarMetrics.nameGap) {
             if case .spinner = glyph.shape {
                 Circle().trim(from: 0, to: 0.75)
@@ -524,7 +496,7 @@ public struct SidebarSessionDragPreview: View {
                     .padding(SidebarMetrics.spinnerLineWidth / 2)
                     .frame(width: SidebarMetrics.glyph, height: SidebarMetrics.glyph)
             } else {
-                StatusGlyph(content.glyph, kind: content.kind, reservesSpace: true)
+                StatusGlyph(content.displayGlyph, kind: content.kind, reservesSpace: true)
             }
             Text(verbatim: title)
                 .fontWeight(style.titleWeight)

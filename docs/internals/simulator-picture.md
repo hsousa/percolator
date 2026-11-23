@@ -12,6 +12,10 @@ How `PercolatorUI/Simulator/` draws a foldable. Read on demand; rules for every 
 - Both halves tilt toward the viewer, half the bend each, unshaded (`bends`, Device Hub); closing, the stationary share flattens while the moving half swings to 180 (black back past 90). Moving half = the one DRAWN left (or top) from the group's turn (`Geometry(_:degrees:)`), like a book.
 - Area drag/pinch never take a gesture starting over the screen (`SimulatorZoom.areaGestureApplies`). Focus ring at the zoomed `screenRect` (clipped by the area), touch layer at the visible part. A lit-screen swap's turn snaps (`SimulatorPoseChange.turnDuration`).
 
+## Zoom (#292)
+
+- `SimulatorZoom`, applied outside the group. Zoom keys only while the picture has focus (⌘1-9 = session switch). Nothing in the surface wider than the pane (a fixed-size child widens the surface ZStack and pushes the bars out).
+
 ## RingRenderer (`Simulator/RingRenderer`)
 
 - Copies each frame into 4 reused IOSurfaces (the surface picks its own stride, copy row by row).

@@ -12,6 +12,9 @@ public struct SidebarModel: Equatable, Sendable {
     /// an idle session with nothing to read, its running tasks (`background`, #747).
     public enum GlyphState: Equatable, Sendable, CaseIterable {
         case idle, working, waitingApproval, waitingQuestion, unread, limited, stopped, missing, creating, background
+        /// The session's build/test job runs or waits in the machine-wide queue (#924). Never produced here: the UI
+        /// derives them from the row's slot (`SidebarRowContent.displayGlyph`).
+        case building, queued
         /// The session's agent reported its outcome while the session is idle (#698, `session_report`).
         case done, blocked, failed
     }
@@ -199,7 +202,7 @@ public struct SidebarModel: Equatable, Sendable {
             case .waitingQuestion: .question
             case .stopped, .missing, .failed: .failed
             case .limited, .blocked: .blocked
-            case .idle, .working, .unread, .creating, .background, .done: nil
+            case .idle, .working, .unread, .creating, .background, .building, .queued, .done: nil
             }
         }
 

@@ -55,6 +55,10 @@ struct StatusGlyphStyle: Equatable, Sendable {
             (shape, tone, label) = (.symbol("pause.circle.fill"), .orange, LocalizedStringResource("Blocked", bundle: #bundle))
         case .failed:
             (shape, tone, label) = (.symbol("xmark.circle.fill"), .red, LocalizedStringResource("Failed", bundle: #bundle))
+        case .building:
+            (shape, tone, label) = (.symbol("hammer"), .gray, LocalizedStringResource("Building", bundle: #bundle))
+        case .queued:
+            (shape, tone, label) = (.symbol("hourglass"), .gray, LocalizedStringResource("Queued", bundle: #bundle))
         case .background:
             (shape, tone, label) = (
                 .symbol(RunningTasksPresentation.symbol), .gray, LocalizedStringResource("Background work running", bundle: #bundle)

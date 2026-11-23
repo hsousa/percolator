@@ -13,7 +13,7 @@ import Testing
     @Test(arguments: [
         (SidebarModel.GlyphState.waitingApproval, true), (.waitingQuestion, true), (.unread, true),
         (.idle, false), (.working, false), (.limited, false), (.stopped, false), (.missing, false), (.creating, false),
-        (.background, false), (.done, false), (.blocked, true), (.failed, true),
+        (.background, false), (.done, false), (.blocked, true), (.failed, true), (.building, false), (.queued, false),
     ])
     func onlyWaitingUnreadBlockedAndFailedNeedAttention(glyph: SidebarModel.GlyphState, expected: Bool) {
         #expect(SidebarRowStyle.needsAttention(glyph) == expected)
@@ -152,14 +152,70 @@ import Testing
         return try #require(SlotStatus.of(SlotPresentationTests.mine, in: snapshot))
     }
 
-    /// #589: a session row's glyph is at the tree, so its trailing edge holds only the slot and tasks icons, both at once.
-    @Test func aSessionRowTrailsWithItsSlotAndTasksIcons() throws {
+    static func queuedSlot() throws -> SlotStatus {
+        let holder = SlotPresentationTests.job("xcode:1", state: .running, session: nil, admittedAgo: 60)
+        let mine = SlotPresentationTests.job("xcode:2", state: .waiting, position: 2)
+        let snapshot = SlotSnapshot(revision: 1, pools: [], jobs: [holder, mine])
+        return try #require(SlotStatus.of(SlotPresentationTests.mine, in: snapshot))
+    }
+
+    /// #924: a session row's trailing edge holds navigation only (parent marker, children rollup, toggle): build and task
+    /// activity is its leading glyph.
+    @Test func aSessionRowTrailsWithNavigationOnly() throws {
         let busy = SidebarRowContent(name: "a", glyph: .waitingApproval, runningTasks: 3, slot: try Self.runningSlot())
-        #expect(SidebarRowStyle.trailingItems(busy) == [.slot, .tasks])
+        #expect(SidebarRowStyle.trailingItems(busy).isEmpty)
         let tasksOnly = SidebarRowContent(name: "a", glyph: .working, runningTasks: 1)
-        #expect(SidebarRowStyle.trailingItems(tasksOnly) == [.tasks])
-        let idle = SidebarRowContent(name: "a", glyph: .idle)
-        #expect(SidebarRowStyle.trailingItems(idle).isEmpty)
+        #expect(SidebarRowStyle.trailingItems(tasksOnly).isEmpty)
+        let parent = SidebarRowContent(
+            name: "a", glyph: .idle, runningTasks: 1, slot: try Self.runningSlot(),
+            childrenRollup: SidebarModel.Rollup(count: 2, needYou: 0, worst: nil), childrenCollapsed: true,
+            crossProjectParent: "other"
+        )
+        #expect(SidebarRowStyle.trailingItems(parent) == [.parentMarker, .childrenRollup, .childrenToggle])
+    }
+
+    /// #924: the leading glyph's priority. News (waiting, limit, stop, outcome, unread) and a working turn beat build
+    /// activity; building beats queued beats background tasks beats idle.
+    @Test func theLeadingGlyphFollowsTheAgreedPriority() throws {
+        let running = try Self.runningSlot()
+        let queued = try Self.queuedSlot()
+        typealias State = SidebarModel.GlyphState
+        let held: [State] = [
+            .creating, .waitingApproval, .waitingQuestion, .stopped, .missing, .limited, .working, .failed, .blocked, .done,
+            .unread,
+        ]
+        for glyph in held {
+            for slot in [running, queued] {
+                let content = SidebarRowContent(name: "a", glyph: glyph, runningTasks: 2, slot: slot)
+                #expect(content.displayGlyph == glyph, "\(glyph) keeps its glyph over a slot")
+            }
+        }
+        for glyph in [State.idle, .background] {
+            let building = SidebarRowContent(name: "a", glyph: glyph, runningTasks: 2, slot: running)
+            #expect(building.displayGlyph == .building, "\(glyph)")
+            let waiting = SidebarRowContent(name: "a", glyph: glyph, runningTasks: 2, slot: queued)
+            #expect(waiting.displayGlyph == .queued, "\(glyph)")
+        }
+        #expect(SidebarRowContent(name: "a", glyph: .background, runningTasks: 1).displayGlyph == .background)
+        #expect(SidebarRowContent(name: "a", glyph: .idle).displayGlyph == .idle)
+    }
+
+    @Test func buildingAndQueuedAreQuietGlyphs() {
+        for glyph in [SidebarModel.GlyphState.building, .queued] {
+            #expect(!SidebarRowStyle.needsAttention(glyph))
+            #expect(SidebarRowStyle(content: SidebarRowContent(name: "a", glyph: glyph)).titleWeight == .regular)
+        }
+        let building = StatusGlyphStyle(state: .building)
+        #expect(building.shape == .symbol("hammer") && building.tone == .gray)
+        let queued = StatusGlyphStyle(state: .queued)
+        #expect(queued.shape == .symbol("hourglass") && queued.tone == .gray)
+    }
+
+    /// #924: the tooltip names the state once: the slot line carries it, so no separate "Building" line.
+    @Test func aBuildingRowsTooltipAndLabelNameTheBuildOnce() throws {
+        let content = SidebarRowContent(name: "a", glyph: .idle, slot: try Self.runningSlot())
+        let help = try #require(SidebarRowText.help(content, now: SlotPresentationTests.now))
+        #expect(help.components(separatedBy: "\n").filter { $0.contains("build") || $0.contains("Building") }.count == 1, "\(help)")
     }
 
     /// #894: the collapsed rollup's dot is colour AND words, and an empty project has no rollup.
@@ -192,11 +248,5 @@ import Testing
         let reach = leading + SidebarMetrics.sessionGlyphIndent - SidebarMetrics.treeElbowGap
         #expect(abs(middle.boundingRect.maxX - reach) < 0.01 && abs(last.boundingRect.maxX - reach) < 0.01)
         _ = below
-    }
-
-    /// #747: the background-work glyph is the tasks icon already, so the row doesn't draw it twice.
-    @Test func theBackgroundGlyphReplacesTheTasksIcon() throws {
-        let background = SidebarRowContent(name: "a", glyph: .background, runningTasks: 1, slot: try Self.runningSlot())
-        #expect(SidebarRowStyle.trailingItems(background) == [.slot])
     }
 }

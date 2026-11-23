@@ -123,15 +123,17 @@ import Testing
         #expect(size.height <= SidebarMetrics.sessionRowHeight + 0.5, "one line, nothing taller: \(size)")
     }
 
-    /// #589: a session row trails with its slot then its tasks icon at the edge.
-    @Test func aSessionRowTrailsSlotThenTasks() throws {
-        var row = content(tasks: 2)
-        row.slot = try SidebarRowStyleTests.runningSlot()
-        row.kind = .worktree
-        let parts = try frames(SidebarSessionRowView(content: row), width: 300)
-        let title = try #require(parts[.title]), slot = try #require(parts[.slot]), tasks = try #require(parts[.tasks])
-        #expect(title.maxX <= slot.minX && slot.maxX <= tasks.minX, "title \(title) slot \(slot) tasks \(tasks)")
-        #expect(abs(tasks.maxX - (300 - SidebarMetrics.sessionTrailingPadding)) < 0.5, "tasks \(tasks)")
+    /// #924: build and task activity is the leading glyph, so a busy row draws nothing at its trailing edge and the title
+    /// is as wide as an idle row's.
+    @Test func aBusyRowDrawsNoTrailingIcons() throws {
+        var busy = content(glyph: .idle, tasks: 2)
+        busy.slot = try SidebarRowStyleTests.runningSlot()
+        busy.kind = .worktree
+        var quiet = content(glyph: .idle)
+        quiet.kind = .worktree
+        let busyParts = try frames(SidebarSessionRowView(content: busy), width: 300)
+        let quietParts = try frames(SidebarSessionRowView(content: quiet), width: 300)
+        #expect(busyParts[.title] == quietParts[.title] && busyParts[.glyph] == quietParts[.glyph])
     }
 
     /// An idle session (its kind in the gutter, or no kind and nothing drawn) keeps its glyph's square: the title never

@@ -34,6 +34,16 @@ public struct SidebarRowContent: Equatable, Sendable {
     /// What the person let this session's agent spawn unasked; its line is in the tooltip.
     public var spawnBudget: SpawnBudget?
 
+    /// The leading glyph as drawn (#924): the row's `glyph`, except that build activity shows on a row with no news and no
+    /// running turn (idle or background-only): its running job as `building`, its waiting one as `queued`, both above
+    /// background work. News, a working turn and every other state keep their glyph; the slot's detail stays in the
+    /// tooltip and label.
+    public var displayGlyph: SidebarModel.GlyphState {
+        guard glyph == .idle || glyph == .background, let slot else { return glyph }
+        if case .running = slot.phase { return .building }
+        return .queued
+    }
+
     public init(
         name: String, glyph: SidebarModel.GlyphState, runningTasks: Int = 0, turnStartedAt: Date? = nil,
         pending: PendingRequestSummary? = nil, git: GitSummary? = nil, hasAgent: Bool = true,
@@ -123,7 +133,10 @@ enum SidebarRowText {
     }
 
     private static func stateWords(_ glyph: SidebarModel.GlyphState) -> String? {
-        glyph == .idle ? nil : String(localized: StatusGlyphStyle(state: glyph).label)
+        switch glyph {
+        case .idle, .building, .queued: nil  // building/queued: the slot's own line names them
+        default: String(localized: StatusGlyphStyle(state: glyph).label)
+        }
     }
 
     /// Only a working turn shows its elapsed time: it is the only state that re-reads it (`ElapsedSchedule.ticks`), so a
@@ -138,7 +151,7 @@ enum SidebarRowText {
     /// session runs ("Worktree"), branch and the shared-folder marker, each on its own line; nil when there is none.
     static func help(_ content: SidebarRowContent, provider: String? = nil, now: Date) -> String? {
         var lines: [String] = []
-        if let state = stateWords(content.glyph) {
+        if let state = stateWords(content.displayGlyph) {
             if let elapsed = elapsedText(content, now: now) {
                 lines.append(String(localized: "\(state) \(elapsed)", bundle: #bundle))
             } else {
@@ -179,7 +192,7 @@ enum SidebarRowText {
     /// <label>", "Another session uses this folder", "Project root"/"Worktree", branch. No change summary (#589).
     static func accessibilityLabel(_ content: SidebarRowContent, provider: String?, now: Date) -> String {
         var parts = [content.name]
-        if let state = stateWords(content.glyph) {
+        if let state = stateWords(content.displayGlyph) {
             parts.append(state)
             if let summary = content.outcomeSummary { parts.append(summary) }
         }

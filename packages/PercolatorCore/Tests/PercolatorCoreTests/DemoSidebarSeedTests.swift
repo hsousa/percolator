@@ -34,7 +34,9 @@ import PercolatorProtocol
         let (store, temp) = try await seeded()
         defer { temp.remove() }
         let glyphs = Set(await model(store).sections.flatMap(\.rows).map(\.glyph))
-        #expect(glyphs == Set(SidebarModel.GlyphState.allCases), "missing: \(Set(SidebarModel.GlyphState.allCases).subtracting(glyphs))")
+        // `building`/`queued` (#924) are drawn from a row's queue slot, never from the model.
+        let expected = Set(SidebarModel.GlyphState.allCases).subtracting([.building, .queued])
+        #expect(glyphs == expected, "missing: \(expected.subtracting(glyphs))")
     }
 
     @Test func theSampleShowsEveryRollupAndEveryShape() async throws {

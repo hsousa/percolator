@@ -91,8 +91,10 @@ import PercolatorProtocol
         #expect(rollup(.done).needYou == 0 && rollup(.done).worst == nil)
     }
 
-    @Test func everyGlyphStateIsCoveredByTheTable() {
-        #expect(Set(Self.cases.map { "\($0.expected)" }) == Set(SidebarModel.GlyphState.allCases.map { "\($0)" }))
+    /// `building`/`queued` (#924) are the UI's, drawn from a row's queue slot: this model never produces them.
+    @Test func everyGlyphStateTheModelProducesIsCoveredByTheTable() {
+        let produced = SidebarModel.GlyphState.allCases.filter { $0 != .building && $0 != .queued }
+        #expect(Set(Self.cases.map { "\($0.expected)" }) == Set(produced.map { "\($0)" }))
     }
 
     /// `Fixtures.session` with its agent used (a conversation), as after a first prompt.

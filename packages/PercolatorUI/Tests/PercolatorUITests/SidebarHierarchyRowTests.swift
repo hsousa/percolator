@@ -77,9 +77,9 @@ import Testing
         #expect(SidebarRowStyle.trailingItems(closed) == [.childrenRollup, .childrenToggle])
     }
 
-    @Test func aCrossProjectChildShowsTheMarkerBeforeTheOtherIcons() {
+    @Test func aCrossProjectChildShowsTheMarkerAlone() {
         let content = SidebarRowContent(name: "c", glyph: .working, runningTasks: 1, crossProjectParent: "p")
-        #expect(SidebarRowStyle.trailingItems(content) == [.parentMarker, .tasks])
+        #expect(SidebarRowStyle.trailingItems(content) == [.parentMarker])
     }
 
     @Test func aPlainRowHasNoHierarchyItems() {

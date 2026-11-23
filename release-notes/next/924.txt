@@ -1,0 +1,1 @@
+NEW: Sidebar rows show builds, queued builds and background tasks in the status icon instead of at the right edge. (#924)

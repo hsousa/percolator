@@ -12,6 +12,20 @@ import Testing
     @MainActor final class Record {
         var writes: [String] = []
         var clears = 0
+        var archives = 0
+        var diffs = 0
+        var renames: [String?] = []
+        var forks = 0
+
+        /// The session hooks of #923, each counting here; `/fork` throws while `forkFails`.
+        func hooks(forkFails: Bool = false) -> SessionSlashHooks {
+            SessionSlashHooks(
+                archive: { self.archives += 1 }, rename: { self.renames.append($0) }, openDiff: { self.diffs += 1 },
+                fork: {
+                    if forkFails { throw SessionSlashError.nothingToFork }
+                    self.forks += 1
+                })
+        }
     }
 
     @MainActor private struct Hosted {
@@ -28,7 +42,7 @@ import Testing
         }
     }
 
-    private func host(draft: ComposerDraft?, record: Record) async throws -> Hosted {
+    private func host(draft: ComposerDraft?, record: Record, hooks: SessionSlashHooks = SessionSlashHooks()) async throws -> Hosted {
         let source = IncrementalTranscriptTests.Source([.user(UserMessage(id: "u", text: "go", parentToolUseID: nil))])
         let session = AgentSession(agent: IncrementalTranscriptTests.Source.agent, source: { source }, flushInterval: .zero)
         session.start()
@@ -36,7 +50,7 @@ import Testing
         let state = AgentSurfaceState()
         let view = AgentSurfaceView(
             session: session, activity: AgentActivity(), onDraftChange: { record.writes.append($0) },
-            onClear: { record.clears += 1 },
+            onClear: { record.clears += 1 }, sessionHooks: hooks,
             attachments: draft.map { ComposerAttachmentsInput(draft: $0, previews: nil, previewFile: { _, _ in nil }) },
             state: state)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
@@ -103,6 +117,59 @@ import Testing
         #expect(await waitUntil { record.clears == 1 && !model.isSending })
         #expect(model.text(in: hosted.target) == "")
         #expect(await waitUntil { hosted.field.modelText == "" })
+        await hosted.close()
+    }
+
+    /// #923: Return on `/archive`, `/diff` and `/fork` runs the host's hook once and empties the field.
+    @Test(arguments: ["/archive", "/diff", "/fork"])
+    func aSessionCommandRunsItsHookAndEmptiesTheField(_ command: String) async throws {
+        let record = Record()
+        let hosted = try await host(draft: nil, record: record, hooks: record.hooks())
+        let model = hosted.state.composer
+        type(command, in: hosted)
+        hosted.field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(await waitUntil { record.archives + record.diffs + record.forks == 1 && !model.isSending })
+        #expect(record.archives == (command == "/archive" ? 1 : 0))
+        #expect(record.diffs == (command == "/diff" ? 1 : 0))
+        #expect(record.forks == (command == "/fork" ? 1 : 0))
+        #expect(await waitUntil { model.text(in: hosted.target) == "" })
+        await hosted.close()
+    }
+
+    /// `/rename <title>` hands the title to the host, a trimmed one.
+    @Test func renameWithATitleRunsItsHookWithTheTitle() async throws {
+        let record = Record()
+        let hosted = try await host(draft: nil, record: record, hooks: record.hooks())
+        let model = hosted.state.composer
+        type("/rename  Fix login ", in: hosted)
+        hosted.field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(await waitUntil { record.renames == ["Fix login"] && !model.isSending })
+        #expect(await waitUntil { model.text(in: hosted.target) == "" })
+        await hosted.close()
+    }
+
+    /// A refused session command keeps the draft and shows the reason inline.
+    @Test func aFailingForkKeepsTheDraftAndShowsTheReason() async throws {
+        let record = Record()
+        let hosted = try await host(draft: nil, record: record, hooks: record.hooks(forkFails: true))
+        let model = hosted.state.composer
+        type("/fork", in: hosted)
+        hosted.field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(await waitUntil {
+            if case .failure(let message)? = model.notice { message == SessionSlashError.nothingToFork.errorDescription } else { false }
+        })
+        #expect(model.text(in: hosted.target) == "/fork")
+        #expect(SessionSlashError.nothingToFork.errorDescription?.isEmpty == false)
+        await hosted.close()
+    }
+
+    /// Without a hook a session command is sent as the prompt it is typed as.
+    @Test func withoutAHookASessionCommandIsNotRun() async throws {
+        let record = Record()
+        let hosted = try await host(draft: nil, record: record)
+        type("/diff", in: hosted)
+        hosted.field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(record.diffs == 0)
         await hosted.close()
     }
 }

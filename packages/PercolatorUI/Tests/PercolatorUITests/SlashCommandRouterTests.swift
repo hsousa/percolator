@@ -12,6 +12,18 @@ import Testing
         #expect(route("/permissions") == .native(.permissions(nil)))
         #expect(route("/terminal") == .native(.terminal))
         #expect(route("/clear") == .native(.clear))
+        #expect(route("/archive") == .native(.archive))
+        #expect(route("/diff") == .native(.diff))
+        #expect(route("/fork") == .native(.fork))
+        #expect(route("/rename") == .native(.rename(nil)))
+    }
+
+    @Test func renameTakesTheRestAsTheTitleAndTheOthersIgnoreTrailingText() {
+        #expect(route("/rename  Fix the login  bug ") == .native(.rename("Fix the login  bug")))
+        #expect(route("/RENAME x") == .native(.rename("x")))
+        #expect(route("/archive now") == .native(.archive))
+        #expect(route("/diff src") == .native(.diff))
+        #expect(route("/fork here") == .native(.fork))
     }
 
     @Test func argumentsAreTrimmedAndKeepTheirInnerSpaces() {
@@ -74,5 +86,22 @@ import Testing
             == ["clear", "effort", "model", "permissions", "terminal"])
         #expect(SlashCommandRouter.availableNames(hasStatus: false, canOpenTerminal: true, canClear: false) == ["terminal"])
         #expect(SlashCommandRouter.availableNames(hasStatus: false, canOpenTerminal: false, canClear: false).isEmpty)
+    }
+
+    @Test func sessionCommandsAreListedOnlyWithTheirHooks() {
+        #expect(SlashCommandRouter.availableNames(
+            hasStatus: true, canOpenTerminal: true, canClear: true, sessionCommands: .all)
+            == ["archive", "clear", "diff", "effort", "fork", "model", "permissions", "rename", "terminal"])
+        #expect(SlashCommandRouter.availableNames(
+            hasStatus: false, canOpenTerminal: false, canClear: false, sessionCommands: [.diff, .rename]) == ["diff", "rename"])
+        #expect(SlashCommandRouter.availableNames(
+            hasStatus: false, canOpenTerminal: false, canClear: false, sessionCommands: [.archive]) == ["archive"])
+        #expect(SlashCommandRouter.availableNames(
+            hasStatus: false, canOpenTerminal: false, canClear: false, sessionCommands: [.fork]) == ["fork"])
+    }
+
+    @Test func builtInNamesStayAlphabetical() {
+        #expect(ComposerCommands.builtIn == ComposerCommands.builtIn.sorted())
+        #expect(Set(ComposerCommands.builtIn).isSuperset(of: ["archive", "diff", "fork", "rename"]))
     }
 }

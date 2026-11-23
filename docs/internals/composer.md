@@ -35,3 +35,9 @@ How the agent composer field works: undo, key routing, image size menu, slash po
 - The anchor (`ComposerAnchor`) must match the same offset AND the same text before it, else `.pending` (draw nothing).
 - The side depends on geometry only (preferred height = max possible), so typing never flips it.
 - Anchors are reported deferred (`anchorTask`), never in the update pass.
+
+## Session slash commands (#923)
+- `/archive`, `/rename [title]`, `/diff`, `/fork` run through one `SessionSlashHooks` param (`AgentSurfaceView` -> `Composer`); `SlashSessionCommands` (derived from the non-nil hooks) gates the popover and `SlashCommandPlan`, so a host without a hook sends the text as a prompt.
+- `/fork` is dropped where Fork from Here isn't offered (`SessionSlashHooks.offering(fork:)`, from `AgentSurfaceRules.offersFork`); with no finished reply the hook throws `SessionSlashError.nothingToFork`, shown inline.
+- A throw keeps the draft (`ComposerModel.run`); `/archive` and `/diff` clear it at once. Bare `/rename` opens the palette's rename form.
+- Every name in `ComposerCommands.builtIn` is refused in New Session (`NewSessionRules`).

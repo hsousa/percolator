@@ -67,6 +67,37 @@ import Testing
         #expect(plan("/clear", clear: false) == .send)
     }
 
+    @Test func sessionCommandsNeedTheirHooksElseTheyAreSentAsPrompts() {
+        func plan(_ text: String, _ commands: SlashSessionCommands) -> SlashAction {
+            SlashCommandPlan.action(
+                for: text, known: Self.known, status: nil, canOpenTerminal: false, canClear: false, sessionCommands: commands)
+        }
+        #expect(plan("/archive", .all) == .archive)
+        #expect(plan("/diff", .all) == .openDiff)
+        #expect(plan("/fork", .all) == .fork)
+        #expect(plan("/rename", .all) == .rename(nil))
+        #expect(plan("/rename New title", .all) == .rename("New title"))
+        #expect(plan("/archive", []) == .send)
+        #expect(plan("/diff", [.archive, .fork, .rename]) == .send)
+        #expect(plan("/fork", [.archive, .diff, .rename]) == .send)
+        #expect(plan("/rename x", [.archive, .diff, .fork]) == .send)
+    }
+
+    @Test func forkIsDroppedFromTheHooksWhereForkIsNotOffered() {
+        let hooks = SessionSlashHooks(archive: {}, rename: { _ in }, openDiff: {}, fork: {})
+        #expect(hooks.commands == .all)
+        #expect(hooks.offering(fork: true).commands == .all)
+        #expect(hooks.offering(fork: false).commands == [.archive, .rename, .diff])
+        #expect(SessionSlashHooks().commands.isEmpty)
+    }
+
+    @Test func sessionCommandsCountAsUsedUnlessTheyWereSentAsPrompts() {
+        let action = SlashCommandPlan.action(
+            for: "/archive", known: Self.known, status: nil, canOpenTerminal: false, canClear: false, sessionCommands: .all)
+        #expect(SlashCommandPlan.usedCommand(for: "/archive", known: Self.known, action: action) == "archive")
+        #expect(SlashCommandPlan.usedCommand(for: "/RENAME x", known: Self.known, action: .rename("x")) == "rename")
+    }
+
     @Test func settingsCommandsNeedAStatusBarElseTheyAreSentAsPrompts() {
         #expect(plan("/model opus", status: nil) == .send)
         #expect(plan("/effort high", status: nil) == .send)

@@ -103,6 +103,26 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         XCTAssertTrue(transcript().staticTexts["start"].exists, "the conversation is untouched")
     }
 
+    /// #923: `/archive` archives the shown session at once when nothing runs in it (as the sidebar's does, #836), and is never
+    /// sent as a prompt.
+    func testArchiveArchivesTheSessionWithoutAskingAndIsNeverSentAsAPrompt() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        launchApp()
+        let row = element("session-row-feature")
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.click()
+        XCTAssertTrue(element("composer-field").waitForExistence(timeout: 10))
+
+        submit("/archive")
+        waitUntilGone("session-row-feature")
+        XCTAssertFalse(app.sheets.firstMatch.exists || app.dialogs.firstMatch.exists, "the archive asked first")
+        _ = try await daemon.poll("feature archived", timeout: .seconds(10)) {
+            try await self.daemon.withConnection { _, welcome in
+                welcome.snapshot.sessions.first { $0.id == seed.sessions[1].id }?.status == .archived ? true : nil
+            }
+        }
+    }
+
     func testModelPicksThroughTheStatusBarAndABadArgumentKeepsTheDraft() async throws {
         try installControlFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])

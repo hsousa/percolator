@@ -7,7 +7,7 @@ import Testing
 @MainActor @Suite(.timeLimit(.minutes(1))) struct NewSessionRulesTests {
     typealias Rules = NewSessionRules
 
-    @Test(arguments: ["/model", "/effort", "/permissions", "/clear", "/terminal"])
+    @Test(arguments: ["/model", "/effort", "/permissions", "/clear", "/terminal", "/archive", "/rename", "/diff", "/fork"])
     func aBuiltInIsRefused(command: String) {
         let message = "\(command) only works in a running session."
         #expect(Rules.promptProblem(command) == message)

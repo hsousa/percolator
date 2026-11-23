@@ -26,6 +26,7 @@ public struct AgentSurfaceView: View {
     let onPick: ((AgentSettings) async -> Void)?
     let onOpenTerminal: (() -> Void)?
     let onClear: (() async throws -> Void)?
+    let sessionHooks: SessionSlashHooks
     let projectCommands: [String]?
     let hostCommands: [String]
     let providerID: String
@@ -83,7 +84,8 @@ public struct AgentSurfaceView: View {
     /// `slot` (read by the status bar itself, so a queue push re-runs only it) replaces `statusBar.slot` when given;
     /// `context` (#630, read the same way: an `agent.context` tick re-runs only the bar) replaces `statusBar.agent.context`.
     /// `onOpenTerminal` runs `/terminal` and the unknown-command notice's action; `onClear` runs `/clear` (a throw is shown
-    /// inline in the composer); nil hides/sends those commands as prompts. `projectCommands` (the project's last known slash
+    /// inline in the composer); `sessionHooks` run `/archive`, `/rename`, `/diff` and `/fork` (`fork` is dropped where Fork isn't
+    /// offered: `AgentSurfaceRules.offersFork`); nil hides/sends those commands as prompts. `projectCommands` (the project's last known slash
     /// commands, united with the agent's own) and `hostCommands` (used while both are empty) feed the composer's known
     /// list (`SlashCommandSource.known`, #197). `commandDetails` (the provider's descriptions and argument hints by name)
     /// fill the slash popover's footer and decide whether a pick runs or only completes. `commandUsage` (the host's run
@@ -111,6 +113,7 @@ public struct AgentSurfaceView: View {
         context: (@MainActor () -> ContextUsage?)? = nil,
         onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
+        sessionHooks: SessionSlashHooks = SessionSlashHooks(),
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         commandDetails: [String: SlashCommandDetail] = [:],
         commandUsage: [String: SlashCommandUse] = [:], onSlashCommandUsed: ((String) -> Void)? = nil,
@@ -154,6 +157,7 @@ public struct AgentSurfaceView: View {
         self.onPick = onPick
         self.onOpenTerminal = onOpenTerminal
         self.onClear = onClear
+        self.sessionHooks = sessionHooks
         self.limitAccountName = limitAccountName
         self.accountChoices = accountChoices
         self.onSwitchAccount = onSwitchAccount
@@ -248,7 +252,7 @@ public struct AgentSurfaceView: View {
                 disabled: AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock),
                 initialText: draft, onSend: { [surface] in surface.follow(); onSent() }, onDraftChange: onDraftChange,
                 statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear,
-                model: surface.composer,
+                sessionHooks: composerSessionHooks, model: surface.composer,
                 projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
                 providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
                 commandDetails: commandDetails,
@@ -361,6 +365,11 @@ public struct AgentSurfaceView: View {
     private var forkAction: ForkAction? {
         guard let onFork, AgentSurfaceRules.offersFork(mode: activity.mode, provider: provider, block: providerBlock) else { return nil }
         return ForkAction(perform: onFork, revision: AgentSurfaceRules.forkRevision(isTurnActive: activity.isTurnActive))
+    }
+
+    /// The session commands the composer runs: `/fork` only where Fork from Here is offered.
+    private var composerSessionHooks: SessionSlashHooks {
+        sessionHooks.offering(fork: AgentSurfaceRules.offersFork(mode: activity.mode, provider: provider, block: providerBlock))
     }
 
     /// Where this agent's composer text lives and is written (`ComposerModel.Target`).

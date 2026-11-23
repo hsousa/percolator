@@ -339,6 +339,7 @@ private struct AgentSurfaceHost: View, Equatable {
                 // A refusal (`turnActive`, `inTerminal`, …) throws into the composer, which shows it inline.
                 try await store.clearAgent(agentID)
             },
+            sessionHooks: sessionHooks(store: store, scene: scene, sessionID: sessionID, agentID: agentID),
             projectCommands: inputs.projectCommands,
             hostCommands: inputs.hostCommands,
             providerID: inputs.provider.rawValue,
@@ -398,6 +399,35 @@ private struct AgentSurfaceHost: View, Equatable {
                 Task { await WorkspaceActions(store: store, scene: scene).openDiff(in: current, selecting: relative) }
             }
         })
+    }
+
+    /// `/archive`, `/rename`, `/diff` and `/fork` (#923): each reads the session as it is when run, like the other surface
+    /// closures. Archive asks only when something still runs (#836); a bare `/rename` opens the palette's form; `/fork`
+    /// opens the fork step at the agent's latest forkable reply (the palette's Fork Session…).
+    private func sessionHooks(store: DaemonStore, scene: SceneModel, sessionID: SessionID, agentID: AgentID) -> SessionSlashHooks {
+        let scope = actions.host
+        return SessionSlashHooks(
+            archive: {
+                guard let current = store.session(sessionID) else { return }
+                Task { await WorkspaceActions(store: store, scene: scene).requestArchive(current) }
+            },
+            rename: { title in
+                guard let title else { scene.requestRename(sessionID); return }
+                _ = try await store.renameSession(sessionID, name: title, branch: nil)
+            },
+            openDiff: {
+                guard let current = store.session(sessionID) else { return }
+                Task { await WorkspaceActions(store: store, scene: scene).openDiff(in: current) }
+            },
+            fork: {
+                guard let current = store.session(sessionID), let agent = current.agents.first(where: { $0.id == agentID }),
+                      let loaded = scope.agentSessions.existing(agentID),
+                      let request = ForkPoint.request(
+                        session: current, agent: agent, conversation: loaded.conversation,
+                        provider: store.providerInfo(for: agent.resolvedProvider))
+                else { throw SessionSlashError.nothingToFork }
+                scene.requestFork(request)
+            })
     }
 
     /// The composer's attachments (#130): the window's draft for the agent (kept in `SceneModel`, outliving this tab: a

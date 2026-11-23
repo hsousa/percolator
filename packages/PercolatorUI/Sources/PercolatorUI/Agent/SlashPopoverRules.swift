@@ -260,8 +260,18 @@ struct SlashDismissal: Equatable {
 enum SlashNativeDetails {
     static func detail(for name: String) -> SlashCommandDetail {
         switch name {
+        case "archive":
+            .init(name: name, description: String(localized: "Archive this session", bundle: #bundle))
         case "clear":
             .init(name: name, description: String(localized: "Clear the conversation", bundle: #bundle))
+        case "diff":
+            .init(name: name, description: String(localized: "Open the diff", bundle: #bundle))
+        case "fork":
+            .init(name: name, description: String(localized: "Fork from the latest reply", bundle: #bundle))
+        case "rename":
+            .init(
+                name: name, description: String(localized: "Rename this session", bundle: #bundle),
+                argumentHint: String(localized: "[title]", bundle: #bundle, comment: "The argument hint of /rename: the new session title"))
         case "effort":
             .init(
                 name: name, description: String(localized: "Set the reasoning effort", bundle: #bundle),

@@ -8,6 +8,11 @@ enum NativeCommand: Equatable, Sendable {
     case permissions(String?)
     case terminal
     case clear
+    case archive
+    /// The new title (the rest of the line), nil to ask for one.
+    case rename(String?)
+    case diff
+    case fork
 
     /// The names, alphabetical.
     static let names = ComposerCommands.builtIn
@@ -17,7 +22,19 @@ enum NativeCommand: Equatable, Sendable {
 /// one: they act on a running session).
 public enum ComposerCommands {
     /// The names without the slash, alphabetical.
-    public static let builtIn = ["clear", "effort", "model", "permissions", "terminal"]
+    public static let builtIn = ["archive", "clear", "diff", "effort", "fork", "model", "permissions", "rename", "terminal"]
+}
+
+/// The session-level commands a composer can run (`/archive`, `/rename`, `/diff`, `/fork`): the ones whose host hook exists.
+/// Without a hook a command is sent as a prompt, like `/terminal` and `/clear`.
+struct SlashSessionCommands: OptionSet, Sendable {
+    let rawValue: Int
+
+    static let archive = SlashSessionCommands(rawValue: 1)
+    static let rename = SlashSessionCommands(rawValue: 2)
+    static let diff = SlashSessionCommands(rawValue: 4)
+    static let fork = SlashSessionCommands(rawValue: 8)
+    static let all: SlashSessionCommands = [.archive, .rename, .diff, .fork]
 }
 
 /// What a composer text is: one of the composer's own commands, a command claude lists (sent as a prompt), another
@@ -50,6 +67,10 @@ enum SlashCommandRouter {
         case "permissions": return .native(.permissions(argument))
         case "terminal": return .native(.terminal)
         case "clear": return .native(.clear)
+        case "archive": return .native(.archive)
+        case "rename": return .native(.rename(argument))
+        case "diff": return .native(.diff)
+        case "fork": return .native(.fork)
         default: break
         }
         if known.isEmpty { return .passThrough }
@@ -58,11 +79,17 @@ enum SlashCommandRouter {
 
     /// The native commands the composer can run now (the popover lists these): the settings commands need the status bar's
     /// data and pick hook, `/terminal` and `/clear` their closures.
-    static func availableNames(hasStatus: Bool, canOpenTerminal: Bool, canClear: Bool) -> [String] {
+    static func availableNames(
+        hasStatus: Bool, canOpenTerminal: Bool, canClear: Bool, sessionCommands: SlashSessionCommands = []
+    ) -> [String] {
         NativeCommand.names.filter { name in
             switch name {
             case "clear": canClear
             case "terminal": canOpenTerminal
+            case "archive": sessionCommands.contains(.archive)
+            case "rename": sessionCommands.contains(.rename)
+            case "diff": sessionCommands.contains(.diff)
+            case "fork": sessionCommands.contains(.fork)
             default: hasStatus
             }
         }
@@ -94,6 +121,12 @@ enum SlashAction: Equatable, Sendable {
     case reject(String)
     case openTerminal
     case clear
+    case archive
+    /// The new title, nil to open the rename form.
+    case rename(String?)
+    case openDiff
+    /// Fork from the latest reply.
+    case fork
 }
 
 /// Validates a settings command's argument against what the status bar offers (the same models, levels and modes as its menus).
@@ -125,7 +158,7 @@ enum SlashSettingsResolver {
                     value: $0, label: status.label(forMode: $0), aliases: status.isClaude && $0 == "manual" ? ["default"] : [],
                     settings: status.pickMode($0))
             })
-        case .terminal, .clear:
+        case .terminal, .clear, .archive, .rename, .diff, .fork:
             return nil
         }
     }
@@ -179,7 +212,10 @@ enum SlashCommandPlan {
 
     /// `status` is nil when the composer has no status bar data or pick hook: settings commands are then sent as prompts, as
     /// are `/terminal` and `/clear` without their closures.
-    static func action(for text: String, known: [String], status: StatusBarModel?, canOpenTerminal: Bool, canClear: Bool) -> SlashAction {
+    static func action(
+        for text: String, known: [String], status: StatusBarModel?, canOpenTerminal: Bool, canClear: Bool,
+        sessionCommands: SlashSessionCommands = []
+    ) -> SlashAction {
         switch SlashCommandRouter.route(text, known: known) {
         case .notACommand, .passThrough:
             return .send
@@ -189,10 +225,66 @@ enum SlashCommandPlan {
             switch command {
             case .terminal: return canOpenTerminal ? .openTerminal : .send
             case .clear: return canClear ? .clear : .send
+            case .archive: return sessionCommands.contains(.archive) ? .archive : .send
+            case .rename(let title): return sessionCommands.contains(.rename) ? .rename(title) : .send
+            case .diff: return sessionCommands.contains(.diff) ? .openDiff : .send
+            case .fork: return sessionCommands.contains(.fork) ? .fork : .send
             case .model, .effort, .permissions:
                 guard let status else { return .send }
                 return SlashSettingsResolver.resolve(command, status: status) ?? .send
             }
+        }
+    }
+}
+
+/// The host's hooks for the session-level commands (`/archive`, `/rename`, `/diff`, `/fork`); a nil hook sends its command as
+/// a prompt (and keeps it out of the popover). A throw is shown inline in the composer.
+public struct SessionSlashHooks {
+    /// `/archive`: the host asks first when something still runs.
+    public var archive: (() -> Void)?
+    /// `/rename <title>`; a nil title asks for one (the host's rename form).
+    public var rename: ((String?) async throws -> Void)?
+    /// `/diff`.
+    public var openDiff: (() -> Void)?
+    /// `/fork`: from the agent's latest forkable reply.
+    public var fork: (() async throws -> Void)?
+
+    public init(
+        archive: (() -> Void)? = nil, rename: ((String?) async throws -> Void)? = nil,
+        openDiff: (() -> Void)? = nil, fork: (() async throws -> Void)? = nil
+    ) {
+        self.archive = archive
+        self.rename = rename
+        self.openDiff = openDiff
+        self.fork = fork
+    }
+
+    /// These hooks without `/fork` unless Fork from Here is offered (`AgentSurfaceRules.offersFork`).
+    func offering(fork offered: Bool) -> SessionSlashHooks {
+        var hooks = self
+        if !offered { hooks.fork = nil }
+        return hooks
+    }
+
+    /// The commands whose hook exists.
+    var commands: SlashSessionCommands {
+        var commands: SlashSessionCommands = []
+        if archive != nil { commands.insert(.archive) }
+        if rename != nil { commands.insert(.rename) }
+        if openDiff != nil { commands.insert(.diff) }
+        if fork != nil { commands.insert(.fork) }
+        return commands
+    }
+}
+
+/// Why a session command can't run, shown inline in the composer.
+public enum SessionSlashError: LocalizedError, Equatable {
+    /// `/fork` with no finished reply to fork from.
+    case nothingToFork
+
+    public var errorDescription: String? {
+        switch self {
+        case .nothingToFork: String(localized: "There is no finished reply to fork from yet.", bundle: #bundle)
         }
     }
 }

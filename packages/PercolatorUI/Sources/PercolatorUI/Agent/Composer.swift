@@ -115,7 +115,7 @@ struct ComposerInsertion: Equatable {
 /// and mode live in the `StatusBar` below it.
 ///
 /// A `/word` first goes through `SlashCommandPlan`: `/model`, `/effort`, `/permissions` (validated against `statusBar`, sent to
-/// `onPick`), `/terminal` (`onOpenTerminal`) and `/clear` (`onClear`) run here; a command claude lists — the agent's united
+/// `onPick`), `/terminal` (`onOpenTerminal`), `/clear` (`onClear`) and `/archive`, `/rename`, `/diff`, `/fork` (`sessionHooks`) run here; a command claude lists — the agent's united
 /// with the caller's `projectCommands`, else its `hostCommands` — is a prompt; any other `/word` is sent after an inline notice. A capability whose hook
 /// is nil sends its command as a prompt.
 struct Composer: View {
@@ -139,6 +139,8 @@ struct Composer: View {
     var onOpenTerminal: (() -> Void)?
     /// `/clear`; a throw is shown inline.
     var onClear: (() async throws -> Void)?
+    /// `/archive`, `/rename`, `/diff` and `/fork`.
+    var sessionHooks = SessionSlashHooks()
     /// The agent's per-agent state (#792): text without a draft, selection, notice, sends, slash popover, draft write.
     let model: ComposerModel
     /// The host's stored text: the field's text until the model or the draft holds one.
@@ -185,7 +187,7 @@ struct Composer: View {
         initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in },
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
-        model: ComposerModel,
+        sessionHooks: SessionSlashHooks = SessionSlashHooks(), model: ComposerModel,
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         providerSlashCommands: Bool = true, attachments: ComposerAttachmentsInput? = nil,
         commandDetails: [String: SlashCommandDetail] = [:], typeAhead: Bool = false, surfaceHasFocus: Bool = false,
@@ -206,6 +208,7 @@ struct Composer: View {
         self.onPick = onPick
         self.onOpenTerminal = onOpenTerminal
         self.onClear = onClear
+        self.sessionHooks = sessionHooks
         self.model = model
         self.initialText = initialText
         self.projectCommands = projectCommands
@@ -265,7 +268,8 @@ struct Composer: View {
         let rows = SlashPopoverRules.rows(
             for: token.query, provider: providerID, commands: knownCommands,
             native: SlashCommandRouter.availableNames(
-                hasStatus: hasSettingsCommands, canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil),
+                hasStatus: hasSettingsCommands, canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil,
+                sessionCommands: sessionHooks.commands),
             details: commandDetails, usage: commandUsage.mapValues { $0.score(at: .now) })
         let key = SlashDismissal(text: text, range: token.range)
         return SlashPopoverRules.visible(rows, at: key, dismissed: model.slashDismissed).map { ($0, token) }
@@ -481,7 +485,7 @@ struct Composer: View {
         let action = SlashCommandPlan.action(
             for: prompt, known: known,
             status: hasSettingsCommands ? statusBar.map { StatusBarModel($0, now: .now) } : nil,
-            canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil)
+            canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil, sessionCommands: sessionHooks.commands)
         if let used = SlashCommandPlan.usedCommand(for: prompt, known: known, action: action) { onSlashCommandUsed?(used) }
         switch action {
         case .send:
@@ -502,6 +506,18 @@ struct Composer: View {
             model.clear(ifStill: prompt, in: target)
         case .clear:
             model.run(typed: prompt, in: target) { [onClear] in try await onClear?() }
+        case .archive:
+            model.notice = nil
+            sessionHooks.archive?()
+            model.clear(ifStill: prompt, in: target)
+        case .openDiff:
+            model.notice = nil
+            sessionHooks.openDiff?()
+            model.clear(ifStill: prompt, in: target)
+        case .rename(let title):
+            model.run(typed: prompt, in: target) { [rename = sessionHooks.rename] in try await rename?(title) }
+        case .fork:
+            model.run(typed: prompt, in: target) { [fork = sessionHooks.fork] in try await fork?() }
         }
     }
 

@@ -1,0 +1,1 @@
+FIXED mac: Sessions now fade in and out of the sidebar when added or archived. (#922)

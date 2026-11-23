@@ -58,6 +58,8 @@ actor AgentSupervisor {
     var holdsQueuesForRestart = false
     /// Told when an agent's turn settles (`setTurnSettledHandler`): the queue's dispatcher (`SessionManager+Queue`).
     var turnSettledHandler: (@Sendable (AgentID, SessionID, _ succeeded: Bool, _ housekeeping: Bool) async -> Void)?
+    /// Told when an agent needs the person or crashes (`setChildSignalHandler`): the parent's child events (#700).
+    var childSignalHandler: (@Sendable (SessionID, ChildSignal) async -> Void)?
     /// Agents whose `.turnStarted` was recorded and whose turn hasn't ended since, so an `.exited` can tell a turn ending
     /// (it settles, unsuccessfully) from an idle process going away or a launch failing (nothing settles).
     var agentsInTurn: Set<AgentID> = []
@@ -807,6 +809,7 @@ actor AgentSupervisor {
             } else {
                 await adjustHeldUnread(after: update, agent: agentID)
             }
+            announceChildSignal(for: update, session: stored)
             await armIdleCompaction(after: update, agent: agentID, at: timestamp, stored: stored)
         } catch {
             Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")

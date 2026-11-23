@@ -62,6 +62,24 @@ extension AgentSupervisor {
         }
     }
 
+    func setChildSignalHandler(_ handler: (@Sendable (SessionID, ChildSignal) async -> Void)?) {
+        childSignalHandler = handler
+    }
+
+    /// A stored `update` that says the session's agent needs the person (a new request) or crashed (not a stop or a restart)
+    /// is told to the handler off the update's path (#700); only for a session that has a parent.
+    func announceChildSignal(for update: AgentRunnerUpdate, session: Session) {
+        guard let handler = childSignalHandler, session.parentID != nil, session.status != .archived else { return }
+        let signal: ChildSignal
+        switch update {
+        case .pendingRequest(let summary?): signal = .needsYou(summary)
+        case .exited(let exit?) where exit.reason != .daemonRestart: signal = .crashed(exit)
+        default: return
+        }
+        let id = session.id
+        Task { await handler(id, signal) }
+    }
+
     func announceSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool = false) {
         guard let handler = turnSettledHandler else { return }
         Task { await handler(agentID, sessionID, succeeded, housekeeping) }

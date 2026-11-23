@@ -88,12 +88,14 @@ extension SessionManager {
 
     /// `session.detach` (person-only, #704): the child stops being its parent's (`parentID` nil), saved at once and published
     /// as `session.upserted`. `notFound` for an unknown session, `invalidRequest` when it has no parent (so a second detach
-    /// fails). The parent's budget `spent` is untouched: a detached child still counts. The parent is not told (no
-    /// parent-notification channel exists).
+    /// fails). The parent's budget `spent` is untouched: a detached child still counts. The parent hears it once
+    /// (`noteChildDetached`, #700).
     public func detachSession(_ sessionID: SessionID) async throws -> Session {
         guard let session = await store.session(sessionID) else { throw ProtocolError(code: .notFound, message: "No such session \(sessionID)") }
-        guard session.parentID != nil else { throw ProtocolError(code: .invalidRequest, message: "The session has no parent to detach from") }
-        return try await store.updateSession(sessionID, durable: true) { $0.parentID = nil }
+        guard let parent = session.parentID else { throw ProtocolError(code: .invalidRequest, message: "The session has no parent to detach from") }
+        let detached = try await store.updateSession(sessionID, durable: true) { $0.parentID = nil }
+        await noteChildDetached(sessionID, from: parent)
+        return detached
     }
 
     /// `session.spawnApproval.answer`: `notFound` when no open approval has the id (answered, expired or gone).

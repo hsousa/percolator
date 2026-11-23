@@ -14,6 +14,7 @@ extension SessionManager {
         await agents.setTurnSettledHandler { [weak self] agentID, sessionID, succeeded, housekeeping in
             await self?.turnSettled(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping)
         }
+        await installChildEventHooks()
         await agents.idleCompactor.setHandler { [weak self] agentID in
             await self?.idleCompact(agentID)
         }
@@ -136,6 +137,12 @@ extension SessionManager {
     /// being refused, but only when there is something to do, so an empty queue never holds a prompt off. (A prompt that joins
     /// the queue after this found it empty starts the head itself: `deliver` checks the turn again.)
     func turnSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool = false) async {
+        await settleQueue(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping)
+        // Events that came in during the turn go out as one turn (#700), unless the queue just started the next one.
+        if succeeded { await deliverChildEvents(to: sessionID) }
+    }
+
+    private func settleQueue(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool) async {
         // A continuation that ran to its end (#494) is never mistaken for one a restart cut short.
         if !housekeeping, !shuttingDown { await clearContinuationMark(agentID, session: sessionID) }
         guard !shuttingDown, let session = await store.session(sessionID), session.status != .archived else {

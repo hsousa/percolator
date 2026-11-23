@@ -14,10 +14,12 @@ extension SessionManager {
         }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "The session is archived") }
         let outcome = SessionOutcome(state: params.state, summary: summary, at: now())
-        return try await store.updateSession(params.sessionID) { session in
+        let stored = try await store.updateSession(params.sessionID) { session in
             guard session.status != .archived else { return }
             session.outcome = outcome
         }
+        await noteChildReported(stored)
+        return stored
     }
 
     /// Whitespace runs (newlines included) become one space; trimmed, cut at `SessionOutcome.maxSummaryLength`.

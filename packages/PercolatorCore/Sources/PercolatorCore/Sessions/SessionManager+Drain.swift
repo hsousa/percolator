@@ -56,6 +56,7 @@ extension SessionManager {
         for agentID in await agents.runningQueues(in: store.snapshot.sessions) {
             await startHeldQueue(agentID)
         }
+        await deliverAllChildEvents()
     }
 
     private func continueTurn(_ turn: InterruptedTurn) async {

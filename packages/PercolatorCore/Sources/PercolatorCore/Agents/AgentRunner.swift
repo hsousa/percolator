@@ -78,6 +78,9 @@ enum TurnKind: Sendable, Equatable {
     /// The daemon continuing a turn a restart cut short (#494): a turn like any other, except that its prompt row is an
     /// info notice with this text.
     case continuation(notice: String)
+    /// The daemon telling a parent session what its children did (#700): a turn like any other, except that its prompt
+    /// row is an info notice with this text (never the person's message).
+    case childEvent(notice: String)
 }
 
 extension PendingRequestSummary {
@@ -488,6 +491,8 @@ actor AgentRunner {
         // Queued, and delivered, before writing, so nothing the provider says in reply can be reported ahead of it.
         // A housekeeping turn has no prompt row.
         if case let .continuation(notice) = kind {
+            hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now())), for: agentID)
+        } else if case let .childEvent(notice) = kind {
             hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now())), for: agentID)
         } else if !silentTurn {
             let placed = PromptSegments.placed(text, attachments: attachments)

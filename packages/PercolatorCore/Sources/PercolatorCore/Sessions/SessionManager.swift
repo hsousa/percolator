@@ -28,6 +28,8 @@ public actor SessionManager {
     let spawnApprovals: SpawnApprovals
     /// Spawns past their budget/concurrency check whose child isn't stored yet, per parent: counted with the stored children.
     var spawnReservations: [SessionID: Int] = [:]
+    /// Child events waiting for their parent's next turn (#700, `+ChildEvents`).
+    var childEvents: [SessionID: [ChildEvent]] = [:]
     let now: @Sendable () -> Date
     private var busySessions: Set<SessionID> = []
     private(set) var shuttingDown = false
@@ -545,7 +547,10 @@ public actor SessionManager {
     public func archiveSession(_ params: SessionArchiveParams) async throws -> Session {
         let archived = try await archive(params)
         // A name still being generated would be dropped anyway (an archived session isn't renamed): stop spending on it.
-        if archived.status == .archived { await namer?.cancel(session: archived.id) }
+        if archived.status == .archived {
+            await namer?.cancel(session: archived.id)
+            dropChildEvents(of: archived.id)
+        }
         return archived
     }
 

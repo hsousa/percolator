@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookUI
 import PercolatorUI
 import SwiftUI
 
@@ -51,6 +52,7 @@ import SwiftUI
     private let shadow = PaletteShadowView()
     private var observers: [any NSObjectProtocol] = []
     private var closed = false
+    private var quickLookObserver: (any NSObjectProtocol)?
     /// The app is switching away (⌘Tab, a click in another app): the panel loses key with it, which is not a dismissal.
     private var appDeactivating = false
 
@@ -105,6 +107,11 @@ import SwiftUI
             center.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, !self.appDeactivating else { return }
+                    // An attachment's Quick Look panel takes key: not a dismissal; the palette is key again when it closes.
+                    if QLPreviewPanel.sharedPreviewPanelExists(), let ql = QLPreviewPanel.shared(), ql.isVisible {
+                        self.reclaimKey(after: ql)
+                        return
+                    }
                     self.model.close()
                 }
             },
@@ -115,6 +122,18 @@ import SwiftUI
                 MainActor.assumeIsolated { self?.model.close() }
             },
         ]
+    }
+
+    private func reclaimKey(after ql: QLPreviewPanel) {
+        guard quickLookObserver == nil else { return }
+        quickLookObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: ql, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let token = self.quickLookObserver { NotificationCenter.default.removeObserver(token) }
+                self.quickLookObserver = nil
+                if !self.closed { self.panel.makeKey() }
+            }
+        }
     }
 
     private func layout() {
@@ -169,6 +188,8 @@ import SwiftUI
         closed = true
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
+        if let token = quickLookObserver { NotificationCenter.default.removeObserver(token) }
+        quickLookObserver = nil
         panel.model = nil
         panel.ignoresMouseEvents = true
         if let parent, parent.isVisible { parent.makeKey() }

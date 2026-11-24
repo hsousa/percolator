@@ -50,7 +50,7 @@ public struct StatusBarModel: Equatable, Sendable {
         }
     }
 
-    /// The gauge's colour: warning at 80 %, critical at 95 % or while a limit is in force.
+    /// A usage level: warning at 80 %, critical at 95 %.
     public enum Level: Equatable, Sendable { case normal, warning, critical }
 
     /// One usage window row of the popover.
@@ -137,7 +137,12 @@ public struct StatusBarModel: Equatable, Sendable {
     public let gaugeText: String
     /// Context used over the window (0...1); nil when either is unknown.
     public let contextFraction: Double?
+    /// The gauge's level: context only (the plan limits have their own chip).
     public let level: Level
+    /// The gauge's text: "68k / 200k", "68k" while the window is unknown, a dash before the first reply.
+    public let gaugeFigure: String
+    /// The gauge's accessibility value: "68k of 200k used, 34%", plus ", warning" / ", critical" at those levels.
+    public let gaugeSpoken: String
     /// The popover's context detail: "86k of 1M", "86k" when the window is unknown, "No reply yet" before any.
     public let contextDetail: String
     /// The context percent's and bar's colour level (normal while the window is unknown).
@@ -230,13 +235,21 @@ public struct StatusBarModel: Equatable, Sendable {
         limitsHeader = Self.limitsHeader(plan: usage?.plan, stripClaude: isClaude)
         accountName = input.accountName
 
-        // A window past its reset no longer says anything about usage.
-        let fractions = [contextFraction] + [fiveHour, sevenDay].map { row in row.flatMap { $0.isPastReset ? nil : $0.fraction } }
-        let highest = fractions.compactMap(\.self).max() ?? 0
-        // `limitActive` was decided when the input was built; the agent's limit is re-checked at `now` so a reset that
-        // passes while the bar is on screen turns it back.
-        let limitInForce = input.limitActive && (input.agent.limit?.isActive(at: now) ?? true)
-        level = limitInForce ? .critical : Self.level(for: highest)
+        level = contextLevel
+        gaugeFigure = context.map { usage in
+            let used = Self.tokens(usage.usedTokens)
+            return usage.windowTokens.map { "\(used) / \(Self.tokens($0))" } ?? used
+        } ?? Self.dash
+        let levelWord: String? = switch level {
+        case .normal: nil
+        case .warning: String(localized: "warning", bundle: #bundle)
+        case .critical: String(localized: "critical", bundle: #bundle)
+        }
+        gaugeSpoken = context == nil ? contextDetail : [
+            context?.windowTokens == nil ? String(localized: "\(Self.tokens(context?.usedTokens ?? 0)) used", bundle: #bundle)
+                : String(localized: "\(contextDetail) used", bundle: #bundle),
+            contextFraction == nil ? nil : gaugeText, levelWord,
+        ].compactMap(\.self).joined(separator: ", ")
 
         // An entry with only a plan has no figures to date.
         footer = hasWindows ? usage.map { Self.updatedText($0.updatedAt, now: now, locale: locale) } : nil

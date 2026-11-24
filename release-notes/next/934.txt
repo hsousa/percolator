@@ -1,0 +1,1 @@
+IMPROVED: The context gauge is larger and shows used and total tokens (68k / 200k). It now reflects context only, and warns with an icon and a Compact hint instead of colour alone. (#934)

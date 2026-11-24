@@ -153,44 +153,39 @@ import Testing
 
     // MARK: Gauge level
 
-    @Test(arguments: [(0.79, StatusBarModel.Level.normal), (0.80, .warning), (0.95, .critical)])
-    func levelsFollowTheContextWindow(fraction: Double, level: StatusBarModel.Level) {
+    @Test(arguments: [(0.79, StatusBarModel.Level.normal), (0.80, .warning), (0.94, .warning), (0.95, .critical)])
+    func levelsFollowTheContextBoundaries(fraction: Double, level: StatusBarModel.Level) {
         let used = Int((fraction * 1_000_000).rounded())
         #expect(Self.model(Self.agent(context: ContextUsage(usedTokens: used, windowTokens: 1_000_000))).level == level)
     }
 
-    @Test(arguments: [(0.79, StatusBarModel.Level.normal), (0.80, .warning), (0.95, .critical)])
-    func levelsFollowTheFiveHourWindow(fraction: Double, level: StatusBarModel.Level) {
-        let usage = Self.usage(fiveHour: UsageWindow(utilization: fraction, resetsAt: Self.now.addingTimeInterval(3600)))
-        #expect(Self.model(usage: usage).level == level)
+    @Test func aPlanLimitNoLongerChangesTheGaugeLevel() {
+        let usage = Self.usage(fiveHour: UsageWindow(utilization: 0.99, resetsAt: Self.now.addingTimeInterval(3600)), sevenDay: UsageWindow(utilization: 0.99))
+        #expect(Self.model(usage: usage).level == .normal)
     }
 
-    @Test(arguments: [(0.79, StatusBarModel.Level.normal), (0.80, .warning), (0.95, .critical)])
-    func levelsFollowTheSevenDayWindow(fraction: Double, level: StatusBarModel.Level) {
-        let usage = Self.usage(sevenDay: UsageWindow(utilization: fraction))
-        #expect(Self.model(usage: usage).level == level)
-    }
-
-    @Test func theHighestOfTheThreeWins() {
-        let usage = Self.usage(fiveHour: UsageWindow(utilization: 0.5), sevenDay: UsageWindow(utilization: 0.96))
-        let model = Self.model(Self.agent(context: ContextUsage(usedTokens: 850, windowTokens: 1000)), usage: usage)
-        #expect(model.level == .critical)
-    }
-
-    @Test func aLimitInForceIsCritical() {
-        #expect(Self.model(limitActive: true).level == .critical)
-        #expect(Self.model(limitActive: false).level == .normal)
+    @Test func aLimitInForceNoLongerTurnsTheGaugeCritical() {
         var limited = Self.agent()
         limited.limit = AgentLimit(kind: .session, resetsAt: Self.now.addingTimeInterval(60))
-        #expect(Self.model(limited, limitActive: true).level == .critical)
-        // The reset passed since the input was built.
-        limited.limit = AgentLimit(kind: .session, resetsAt: Self.now.addingTimeInterval(-1))
         #expect(Self.model(limited, limitActive: true).level == .normal)
+        #expect(Self.model(limitActive: true).level == .normal)
     }
 
-    @Test func aWindowPastItsResetNoLongerRaisesTheLevel() {
-        let usage = Self.usage(fiveHour: UsageWindow(utilization: 0.99, resetsAt: Self.now.addingTimeInterval(-60)))
-        #expect(Self.model(usage: usage).level == .normal)
+    @Test func theGaugeFigureIsUsedOverWindow() {
+        #expect(Self.model(Self.agent(context: ContextUsage(usedTokens: 68_000, windowTokens: 200_000))).gaugeFigure == "68k / 200k")
+        #expect(Self.model(Self.agent(context: ContextUsage(usedTokens: 68_000))).gaugeFigure == "68k")
+        #expect(Self.model().gaugeFigure == "—")
+    }
+
+    @Test func theGaugeSpokenValueNamesTheLevelAtWarningAndCritical() {
+        func spoken(_ used: Int) -> String {
+            Self.model(Self.agent(context: ContextUsage(usedTokens: used, windowTokens: 200_000))).gaugeSpoken
+        }
+        #expect(spoken(68_000) == "68k of 200k used, 34%")
+        #expect(spoken(160_000) == "160k of 200k used, 80%, warning")
+        #expect(spoken(190_000) == "190k of 200k used, 95%, critical")
+        #expect(Self.model(Self.agent(context: ContextUsage(usedTokens: 68_000))).gaugeSpoken == "68k used")
+        #expect(Self.model().gaugeSpoken == "No reply yet")
     }
 
     // MARK: Gauge and context row

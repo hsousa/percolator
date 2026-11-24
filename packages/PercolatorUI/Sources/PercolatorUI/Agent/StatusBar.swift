@@ -167,13 +167,23 @@ struct StatusBar: View {
         return Button { state.showsUsage.toggle() } label: {
             HStack(spacing: Spacing.xs) {
                 UsageRing(fraction: model.contextFraction ?? 0, level: model.level)
-                Text(verbatim: model.gaugeText).monospacedDigit()
-                    .foregroundStyle(model.level == .normal ? AnyShapeStyle(.secondary) : model.level.style)
+                if model.level != .normal {
+                    Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).foregroundStyle(model.level.style)
+                        .accessibilityHidden(true)
+                }
+                Text(verbatim: model.gaugeFigure).monospacedDigit()
+                    .fontWeight(model.level == .normal ? .regular : .semibold)
+                    .foregroundStyle(model.level == .normal ? AnyShapeStyle(.primary) : model.level.style)
+                if model.level == .critical {
+                    Text("Compact", bundle: .module).font(.caption.weight(.semibold)).foregroundStyle(model.level.style)
+                }
             }
+            .padding(.horizontal, model.level == .critical ? Spacing.xs : 0)
+            .background(model.level == .critical ? AnyShapeStyle(model.level.style.opacity(0.15)) : AnyShapeStyle(.clear), in: .capsule)
         }
         .buttonStyle(.borderless)
-        .accessibilityLabel(Text("Usage", bundle: .module))
-        .accessibilityValue(Text(verbatim: model.gaugeText))
+        .accessibilityLabel(Text("Context", bundle: .module))
+        .accessibilityValue(Text(verbatim: model.gaugeSpoken))
         .accessibilityIdentifier("status-usage")
         .popover(isPresented: $state.showsUsage, arrowEdge: .top) { UsagePopover(model: model) }
     }
@@ -207,8 +217,8 @@ struct StatusBarStateIdentity: Equatable {
 
 /// The gauge's ring: context used, in the level's colour (the track takes it too once usage warns).
 struct UsageRing: View {
-    static let size: CGFloat = 12
-    static let lineWidth: CGFloat = 2
+    static let size: CGFloat = 14
+    static let lineWidth: CGFloat = 2.5
 
     let fraction: Double
     let level: StatusBarModel.Level
@@ -218,7 +228,7 @@ struct UsageRing: View {
             Circle().stroke(level == .normal ? AnyShapeStyle(.quaternary) : AnyShapeStyle(level.style.opacity(0.35)), lineWidth: Self.lineWidth)
             Circle()
                 .trim(from: 0, to: min(1, max(0, fraction)))
-                .stroke(level.style, style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round))
+                .stroke(level == .normal ? AnyShapeStyle(.primary) : AnyShapeStyle(level.style), style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: Self.size, height: Self.size)

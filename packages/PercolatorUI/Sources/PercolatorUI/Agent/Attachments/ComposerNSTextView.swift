@@ -48,7 +48,14 @@ final class ComposerNSTextView: NSTextView {
     /// Layouts run to measure (tests: a cache hit costs none).
     var heightMeasurements = 0
 
-    static var bodyFont: NSFont { .preferredFont(forTextStyle: .body) }
+    /// The transcript's prose size (#947): what you type matches the bubble it becomes.
+    static var bodyFont: NSFont { .systemFont(ofSize: ComposerMetrics.fieldSize) }
+    /// Above and below the text: one line is as tall as the + and Send buttons, so its text centres between them, and
+    /// with several lines the last one stays level with them (the row aligns bottoms).
+    static let verticalInset: CGFloat = {
+        let line = height(of: NSAttributedString(string: " ", attributes: baseAttributes), width: 100, maxLines: 1)
+        return max(0, ((ComposerMetrics.buttonSide - line) / 2).rounded(.down))
+    }()
     static var baseAttributes: [NSAttributedString.Key: Any] { [.font: bodyFont, .foregroundColor: NSColor.labelColor] }
     private static let markerUnit: unichar = 0xFFFC
 
@@ -57,7 +64,7 @@ final class ComposerNSTextView: NSTextView {
 
     /// Space left and right of each line: the field editor's 2 pt, so text and placeholder sit where the plain `TextField`'s
     /// did (the slash popover's rows line up with it: `SlashPopoverPlacement.textInset`). The view and the height
-    /// measuring (`height(of:)`) both use it; no container inset (vertically flush, as the `TextField`).
+    /// measuring (`height(of:)`) both use it; no horizontal container inset; the vertical one is `verticalInset`.
     static let lineFragmentPadding: CGFloat = 2
 
     /// The field in a transparent, scroller-less scroll view (`ComposerScrollView`: as tall as the text, up to `maxLines`).
@@ -70,7 +77,7 @@ final class ComposerNSTextView: NSTextView {
         field.font = bodyFont
         field.textColor = .labelColor
         field.typingAttributes = baseAttributes
-        field.textContainerInset = .zero
+        field.textContainerInset = NSSize(width: 0, height: verticalInset)
         field.textContainer?.lineFragmentPadding = lineFragmentPadding
         field.setAccessibilityIdentifier("composer-field")
         // No Writing Tools affordance bubble at the field's trailing edge: it covers the composer's `+`.

@@ -11,6 +11,8 @@ struct StatusBar: View {
 
     /// The gap between items, wide enough to hold a pick's spinner so it never moves the bar.
     static let itemSpacing = Spacing.l
+    /// Under the bar, to the window's edge (more than the composer's gap above it, #947).
+    static let bottomGap = ComposerMetrics.gapBelowBar
 
     let input: StatusBarModel.Input
     /// Read here, not by the host: replaces `input.slot`, so a machine-wide queue push re-runs only this view.
@@ -76,10 +78,11 @@ struct StatusBar: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModels)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsEffort)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.slotText == nil)
-        .font(.caption)
+        .font(ComposerMetrics.statusBarFont)
         .foregroundStyle(.secondary)
+        .frame(height: ComposerMetrics.statusBarRowHeight)
         .padding(.horizontal, Spacing.xl)
-        .padding(.bottom, Spacing.s)
+        .padding(.bottom, Self.bottomGap)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("status-bar")
     }
@@ -241,21 +244,7 @@ struct StatusBar: View {
             Button { state.showsUsage = true } label: { Text("Usage & limits…", bundle: .module) }
                 .accessibilityIdentifier("status-context-usage")
         } label: {
-            HStack(spacing: Spacing.xs) {
-                UsageRing(fraction: model.contextFraction ?? 0, level: model.level)
-                if model.level != .normal {
-                    Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).foregroundStyle(model.level.style)
-                        .accessibilityHidden(true)
-                }
-                Text(verbatim: short ? model.gaugeShortFigure : model.gaugeFigure).monospacedDigit()
-                    .fontWeight(model.level == .normal ? .regular : .semibold)
-                    .foregroundStyle(model.level == .normal ? AnyShapeStyle(.primary) : model.level.style)
-                if model.level == .critical {
-                    Text("Compact", bundle: .module).font(.caption.weight(.semibold)).foregroundStyle(model.level.style)
-                }
-            }
-            .padding(.horizontal, model.level == .critical ? Spacing.xs : 0)
-            .background(model.level == .critical ? AnyShapeStyle(model.level.style.opacity(0.15)) : AnyShapeStyle(.clear), in: .capsule)
+            GaugeMenuLabel(model: model, short: short)
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)
@@ -278,6 +267,62 @@ struct StatusBar: View {
             Text("The agent forgets the whole conversation so far.", bundle: .module)
         }
     }
+}
+
+/// The gauge's label: ring, level glyph, figure and (critical) the Compact capsule. A macOS `Menu` label keeps only text
+/// and SF Symbol images, so a drawn ring and a capsule background vanish (#947): `GaugeMenuLabel` hands the menu this
+/// view rendered as an image.
+struct GaugeLabel: View {
+    let model: StatusBarModel
+    let short: Bool
+
+    var body: some View {
+        HStack(spacing: Spacing.xs) {
+            UsageRing(fraction: model.contextFraction ?? 0, level: model.level)
+            if model.level != .normal {
+                Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).foregroundStyle(model.level.style)
+            }
+            Text(verbatim: short ? model.gaugeShortFigure : model.gaugeFigure).monospacedDigit()
+                .fontWeight(model.level == .normal ? .regular : .semibold)
+                .foregroundStyle(model.level == .normal ? AnyShapeStyle(.primary) : model.level.style)
+            if model.level == .critical {
+                Text("Compact", bundle: .module).fontWeight(.semibold).foregroundStyle(model.level.style)
+            }
+        }
+        .font(ComposerMetrics.statusBarFont)
+        .padding(.horizontal, model.level == .critical ? Spacing.s : 0)
+        .frame(height: ComposerMetrics.statusBarRowHeight - 2)
+        .background(model.level == .critical ? AnyShapeStyle(model.level.style.opacity(0.15)) : AnyShapeStyle(.clear), in: .capsule)
+    }
+}
+
+/// What the `Menu` shows for the gauge: the label itself on iOS, an image of it on macOS (see `GaugeLabel`).
+struct GaugeMenuLabel: View {
+    let model: StatusBarModel
+    let short: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        #if os(macOS)
+        if let image = Self.image(model: model, short: short, scheme: colorScheme, scale: displayScale) {
+            Image(nsImage: image)
+        } else {
+            GaugeLabel(model: model, short: short)
+        }
+        #else
+        GaugeLabel(model: model, short: short)
+        #endif
+    }
+
+    #if os(macOS)
+    /// The label drawn with `scheme`'s colours (nil: nothing to draw).
+    @MainActor static func image(model: StatusBarModel, short: Bool, scheme: ColorScheme, scale: CGFloat) -> NSImage? {
+        let renderer = ImageRenderer(content: GaugeLabel(model: model, short: short).environment(\.colorScheme, scheme))
+        renderer.scale = scale
+        return renderer.nsImage
+    }
+    #endif
 }
 
 /// What the gauge's menu needs from the surface (#935): the facts its rules read and the two commands. A failure of

@@ -1,0 +1,31 @@
+import SwiftUI
+
+/// The composer's and the status bar's sizes and gaps in one place (#947), shared by the Mac view and the iOS twin's logic.
+/// macOS has no Dynamic Type: the field matches the transcript's prose (what you type matches the bubble it becomes) and
+/// the bar its metadata; iOS keeps `.body` / `.caption`.
+enum ComposerMetrics {
+    /// + and Send/Stop: one square, so a single line centres between them and several sit level on the last line.
+    static let buttonSide: CGFloat = 26
+    /// Between the buttons and the field.
+    static let inputGap = Spacing.m
+    /// The capsule's padding on every side (the bottom one while no bar follows).
+    static let capsulePadding = Spacing.l
+    /// With a status bar under it: the gap between the bubble and the bar, smaller than the one below the bar so the bar
+    /// reads as part of the composer.
+    static let gapAboveBar = Spacing.xs
+    /// The gap under the bar, to the window's edge.
+    static let gapBelowBar = Spacing.l
+    /// The status bar's row height, whatever it shows: capsules draw past their text without taking space.
+    static let statusBarRowHeight: CGFloat = 20
+
+    #if os(macOS)
+    static let fieldSize: CGFloat = TranscriptType.defaultBodySize
+    static let statusBarSize: CGFloat = 12
+    static let statusBarFont = TranscriptType.metadata
+    #else
+    static let statusBarFont = Font.caption
+    #endif
+
+    /// The capsule's bottom padding: `gapAboveBar` while a bar follows, else the capsule's own.
+    static func bottomPadding(hasStatusBar: Bool) -> CGFloat { hasStatusBar ? gapAboveBar : capsulePadding }
+}

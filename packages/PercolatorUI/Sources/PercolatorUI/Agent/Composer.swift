@@ -300,7 +300,8 @@ struct Composer: View {
                     highlighted: SlashPopoverRules.highlightedIndex(model.slashHighlightID, in: state.rows),
                     onHover: { [model] in model.slashHighlightID = $0 }, onPick: { pickSlash($0, forceComplete: false) })
             })
-            .padding(Spacing.l)
+            .padding([.horizontal, .top], ComposerMetrics.capsulePadding)
+            .padding(.bottom, ComposerMetrics.bottomPadding(hasStatusBar: showsStatusBar))
             // A draft's sends run their after-send step from the draft (`ComposerDraft.Hooks.didSend`, #800), shown or not.
             // The draft changed its own text (a stored attach, a kept press's send): a text change for the notice and popover.
             .onChange(of: draft.map { ComposerDraftState(draft: $0, value: $0.text) }) { old, new in
@@ -344,7 +345,7 @@ struct Composer: View {
                     onResize: { number, preset in input.draft.resize(number, to: preset) })
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            HStack(alignment: .bottom, spacing: Spacing.m) {
+            HStack(alignment: .bottom, spacing: ComposerMetrics.inputGap) {
                 if attachmentsInput != nil { attachMenu }
                 field(slashAnchor: slashAnchor)
                 if showsInterrupt {
@@ -354,7 +355,7 @@ struct Composer: View {
                     Button(action: interrupt) {
                         Label { Text("Interrupt", bundle: .module) } icon: { Image(systemName: "stop.circle.fill") }
                     }
-                    .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2)
+                    .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2).composerSquare()
                     .keyboardShortcut(".", modifiers: .command)
                     .help(Text("Interrupt (Esc)", bundle: .module))
                     .accessibilityIdentifier("composer-interrupt")
@@ -386,6 +387,9 @@ struct Composer: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer")
     }
+
+    /// The status bar draws under the composer (the surface hides it in terminal mode): the capsule's bottom gap shrinks.
+    private var showsStatusBar: Bool { hasSettingsCommands && disabled != .terminal }
 
     private var showsInterrupt: Bool { ComposerState.showsInterrupt(isTurnActive: isTurnActive, disabled: disabled) }
 
@@ -437,7 +441,7 @@ struct Composer: View {
                 }
             }
         }
-        .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2)
+        .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2).composerSquare()
         .disabled(!ComposerState.canSend(text: text, attachments: attachments, isSending: isBusy, isDisabled: isDisabled))
         .accessibilityIdentifier("composer-send")
     }
@@ -556,4 +560,11 @@ struct ComposerModelIdentity: Equatable {
 struct ComposerEmptyReport: Equatable {
     let model: ComposerModelIdentity
     let empty: Bool
+}
+
+extension View {
+    /// One `ComposerMetrics.buttonSide` square for the composer's icon buttons (+, Send, Stop).
+    func composerSquare() -> some View {
+        frame(width: ComposerMetrics.buttonSide, height: ComposerMetrics.buttonSide)
+    }
 }

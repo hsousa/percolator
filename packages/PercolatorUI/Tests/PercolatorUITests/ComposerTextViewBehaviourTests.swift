@@ -237,7 +237,7 @@ import Testing
         let stand = ComposerBehaviourStand("")
         defer { stand.close() }
         let empty = stand.height
-        #expect(empty >= 14 && empty <= 20)
+        #expect(empty == ComposerMetrics.buttonSide, "one line is as tall as the + and Send buttons (#947)")
         stand.step { stand.field.setModelText("hello") }
         #expect(stand.height == empty)
     }
@@ -247,7 +247,7 @@ import Testing
         defer { stand.close() }
         let one = stand.height
         stand.step { stand.field.setModelText("a\nb\nc") }
-        #expect(abs(stand.height - 3 * one) <= 2)
+        #expect(abs((stand.height - 2 * ComposerNSTextView.verticalInset) - 3 * (one - 2 * ComposerNSTextView.verticalInset)) <= 2)
         stand.step { stand.field.setModelText("a\n") }
         #expect(stand.height > one)
     }
@@ -324,9 +324,9 @@ import Testing
         #expect(ComposerNSTextView.height(of: NSAttributedString(string: huge, attributes: attributes), width: 320, maxLines: 8) == clamp)
         let stand = ComposerBehaviourStand(huge)
         defer { stand.close() }
-        #expect(stand.height == clamp)
+        #expect(stand.height == clamp + 2 * ComposerNSTextView.verticalInset)
         stand.step { stand.field.setModelText(huge + "x") }
-        #expect(stand.height == clamp)
+        #expect(stand.height == clamp + 2 * ComposerNSTextView.verticalInset)
     }
 
     @Test func theClampBoundaryIsExact() {
@@ -343,7 +343,7 @@ import Testing
         #expect(height(3, maxLines: 2) == height(2))
         let stand = ComposerBehaviourStand(Array(repeating: "line", count: 8).joined(separator: "\n"))
         defer { stand.close() }
-        #expect(stand.height == eight)
+        #expect(stand.height == eight + 2 * ComposerNSTextView.verticalInset)
     }
 
     @Test func theLastTwoWidthsAreCached() {
@@ -642,11 +642,11 @@ import Testing
         defer { hosted.window.close() }
         let scroll = try #require(hosted.scroll)
         let one = scroll.frame.height
-        #expect(one >= 14 && one <= 20)
+        #expect(one == ComposerMetrics.buttonSide)
         hosted.window.makeFirstResponder(hosted.field)
         hosted.field.insertText("a\nb\nc", replacementRange: NSRange(location: NSNotFound, length: 0))
         try await Self.settle { scroll.frame.height > 2 * one }
-        #expect(abs(scroll.frame.height - 3 * one) <= 2)
+        #expect(abs((scroll.frame.height - 2 * ComposerNSTextView.verticalInset) - 3 * (one - 2 * ComposerNSTextView.verticalInset)) <= 2)
         model.text = Array(repeating: "word", count: 30).joined(separator: " ")
         try await Self.settle { hosted.field.modelText == model.text && scroll.frame.height == hosted.field.fittingHeight(forWidth: 300) }
         let wide = scroll.frame.height
@@ -656,8 +656,8 @@ import Testing
         #expect(scroll.frame.height > wide)
         model.text = Array(repeating: "line", count: 12).joined(separator: "\n")
         model.maxLines = 4
-        try await Self.settle { abs(scroll.frame.height - 4 * one) <= 2 }
-        #expect(abs(scroll.frame.height - 4 * one) <= 2)
+        try await Self.settle { abs((scroll.frame.height - 2 * ComposerNSTextView.verticalInset) - 4 * (one - 2 * ComposerNSTextView.verticalInset)) <= 2 }
+        #expect(abs((scroll.frame.height - 2 * ComposerNSTextView.verticalInset) - 4 * (one - 2 * ComposerNSTextView.verticalInset)) <= 2)
     }
 }
 #endif

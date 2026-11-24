@@ -63,7 +63,7 @@ extension ComposerNSTextView {
 
     // MARK: Height
 
-    /// The height that shows `width`-wide text: its lines (chips make theirs taller) up to `maxLines`, at least one line.
+    /// The height that shows `width`-wide text: its lines (chips make theirs taller) up to `maxLines`, at least one line, plus the vertical inset.
     /// Measured on a copy of the text by its own TextKit 2 layout, so any width can be asked; the last two answers (by
     /// width: SwiftUI proposes several per pass) are kept until the text, its chips or `maxLines` change.
     func fittingHeight(forWidth width: CGFloat) -> CGFloat {
@@ -73,7 +73,7 @@ extension ComposerNSTextView {
         } else {
             NSAttributedString(string: " ", attributes: Self.baseAttributes)
         }
-        let height = Self.height(of: text, width: width, maxLines: maxLines)
+        let height = Self.height(of: text, width: width, maxLines: maxLines) + 2 * Self.verticalInset
         heightMeasurements += 1
         measuredHeights = Array(([(width, height)] + measuredHeights).prefix(2))
         return height

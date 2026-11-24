@@ -33,7 +33,7 @@ enum ComposerChipImage {
         let label = "#\(token.number)"
         let isError = style.state == .missing || style.state == .failed
         let isDetached = style.state == .detached
-        let labelFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+        let labelFont = NSFont.systemFont(ofSize: 12, weight: .medium)
         let labelSize = (label as NSString).size(withAttributes: [.font: labelFont])
         let warningWidth = isDetached ? warningSide + 2 : 0
         let width = (leading + iconSide + gap + warningWidth + labelSize.width + trailing).rounded(.up)

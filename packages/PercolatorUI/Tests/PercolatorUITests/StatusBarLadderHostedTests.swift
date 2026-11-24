@@ -60,5 +60,30 @@ import Testing
         }
         #expect(width(true) < width(false))
     }
+
+    /// #947: the row's height never depends on what it shows (the limit chip, the critical gauge).
+    @Test func theBarIsAsTallWithAChipOrACriticalGaugeAsWithout() async {
+        func height(_ input: StatusBarModel.Input, showsUsage: Bool = false) async -> CGFloat {
+            let window = host(StatusBar(input: input, onPick: { _ in }, state: StatusBarState()), width: 1000)
+            await runMainLoop(for: 0.05)
+            defer { window.close() }
+            return window.contentView?.fittingSize.height ?? 0
+        }
+        let plain = await height(Self.input)
+        var limited = Self.input
+        limited.usage = AccountUsage(
+            fiveHour: UsageWindow(utilization: 0.97, resetsAt: Date().addingTimeInterval(3600), durationMinutes: 300),
+            updatedAt: Date(), plan: nil)
+        limited.limitActive = true
+        limited.limitResetsAt = Date().addingTimeInterval(1800)
+        var critical = Self.input
+        critical.agent = StatusBarModelTests.agent(
+            settings: AgentSettings(model: "opus", effort: "high"), effective: AgentSettings(model: "opus", effort: "high"),
+            context: ContextUsage(usedTokens: 195_000, windowTokens: 200_000))
+        #expect(plain > 0)
+        #expect(await height(limited) == plain)
+        #expect(await height(critical) == plain)
+        #expect(plain == ComposerMetrics.statusBarRowHeight + StatusBar.bottomGap)
+    }
 }
 #endif

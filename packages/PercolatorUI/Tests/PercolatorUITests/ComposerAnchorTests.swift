@@ -20,7 +20,7 @@ import Testing
         let first = try rect(alone, 0)
         let later = try rect(after, 12)
         #expect(abs(first.minX - ComposerNSTextView.lineFragmentPadding) < 1, "a leading `/` sits at the text's start")
-        #expect(first.minY == 0, "the first line's top is the field's top")
+        #expect(first.minY == ComposerNSTextView.verticalInset, "the first line's top is the field's top inset")
         #expect(first.height > 10)
         #expect(later.minX > first.minX + 40, "the `/` after `hello world ` is well right of the field's edge")
         #expect(later.minY == first.minY, "same line")

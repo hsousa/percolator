@@ -125,4 +125,19 @@ final class SidebarApprovalUITests: PercolatorUITestCase {
         button.click()
         assertAnswered(row)
     }
+
+    /// The card goes with the answer and the call's own row carries the mark (#941): Allowed, or Denied.
+    func testTheAnsweredCallCarriesItsMark() async throws {
+        let row = try await waitingRow()
+        row.click()
+        let allow = transcriptAllow()
+        XCTAssertTrue(allow.waitForExistence(timeout: 15), "the conversation shows no Allow")
+        XCTAssertTrue(element("approval-card").exists, "the approval is no card in the transcript")
+        allow.click()
+        assertAnswered(row)
+        XCTAssertTrue(element("approval-card").waitForNonExistence(timeout: 15), "the card stayed after the answer")
+        let marked = element("agent-surface").descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS 'Bash' AND label CONTAINS 'Allowed'")).firstMatch
+        XCTAssertTrue(marked.waitForExistence(timeout: 15), "the answered call shows no Allowed mark")
+    }
 }

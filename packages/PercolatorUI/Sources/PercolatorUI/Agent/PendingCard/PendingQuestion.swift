@@ -1,14 +1,36 @@
 import Foundation
 import PercolatorProtocol
 
-/// A pending `AskUserQuestion` request shown as the transcript's last row (#939).
+/// What waits on the person as the transcript's last row (#939, #941): a question (`AskUserQuestion`), a tool approval, a
+/// spawn approval or a held message. The type keeps its name from #939.
 public struct PendingQuestion: Equatable, Identifiable, Sendable {
-    public let request: PermissionRequest
+    public enum Payload: Hashable, Sendable {
+        case request(PermissionRequest)
+        case spawn(SpawnApprovalRequest)
+        case held(HeldSessionMessage)
+    }
 
-    public init(request: PermissionRequest) { self.request = request }
+    public let payload: Payload
 
-    public var id: String { Self.idPrefix + request.id }
+    public init(request: PermissionRequest) { payload = .request(request) }
+    public init(spawn: SpawnApprovalRequest) { payload = .spawn(spawn) }
+    public init(held: HeldSessionMessage) { payload = .held(held) }
+
+    /// The permission request behind a question or tool approval row; nil for a spawn approval or held message.
+    public var request: PermissionRequest? {
+        if case .request(let request) = payload { request } else { nil }
+    }
+
+    public var id: String {
+        switch payload {
+        case .request(let request): Self.idPrefix + request.id
+        case .spawn(let spawn): Self.spawnPrefix + spawn.id
+        case .held(let held): Self.heldPrefix + held.id
+        }
+    }
     static let idPrefix = "pending-question-"
+    static let spawnPrefix = "pending-spawn-"
+    static let heldPrefix = "pending-held-"
 }
 
 /// Puts pending questions at the end of an `IncrementalTranscript` output, after the task card (what needs the person is
@@ -27,18 +49,21 @@ final class PendingQuestionInsertion {
     private var output = TranscriptRows()
 
     /// The reference.
-    static func rows(_ rows: [TranscriptRow], pending: [PermissionRequest], isTurnActive: Bool) -> [TranscriptRow] {
+    static func rows(_ rows: [TranscriptRow], pending: [PermissionRequest], spawns: [SpawnApprovalRequest] = [],
+                     held: [HeldSessionMessage] = [], isTurnActive: Bool) -> [TranscriptRow] {
         let questions = questionRequests(pending)
         let hidden = Set(hiddenIndices(rows, pending: questions, isTurnActive: isTurnActive))
-        return rows.enumerated().filter { !hidden.contains($0.offset) }.map(\.element) + cards(questions)
+        return rows.enumerated().filter { !hidden.contains($0.offset) }.map(\.element)
+            + cards(pending, spawns: spawns, held: held)
     }
 
-    func rows(_ base: TranscriptRows, pending: [PermissionRequest], isTurnActive: Bool) -> TranscriptRows {
+    func rows(_ base: TranscriptRows, pending: [PermissionRequest], spawns: [SpawnApprovalRequest] = [],
+              held: [HeldSessionMessage] = [], isTurnActive: Bool) -> TranscriptRows {
         defer { baseGeneration = base.generation }
         let questions = Self.questionRequests(pending)
         let hidden = Self.hiddenIndices(base, pending: questions, isTurnActive: isTurnActive)
         let ids = hidden.map { base[$0].id }
-        let cards = Self.cards(questions)
+        let cards = Self.cards(pending, spawns: spawns, held: held)
         if base.generation == baseGeneration, outputGeneration != 0, ids == hiddenIDs, cards == trailing { return output }
         guard !hidden.isEmpty || !cards.isEmpty else {
             if cut == nil || outputGeneration == 0 {
@@ -82,8 +107,12 @@ final class PendingQuestionInsertion {
         pending.filter { $0.questions?.isEmpty == false }
     }
 
-    private static func cards(_ questions: [PermissionRequest]) -> [TranscriptRow] {
-        questions.map { .pendingQuestion(PendingQuestion(request: $0)) }
+    /// Requests (questions and tool approvals) first in their order, then spawn approvals, then held messages.
+    private static func cards(_ requests: [PermissionRequest], spawns: [SpawnApprovalRequest],
+                              held: [HeldSessionMessage]) -> [TranscriptRow] {
+        requests.map { .pendingQuestion(PendingQuestion(request: $0)) }
+            + spawns.map { .pendingQuestion(PendingQuestion(spawn: $0)) }
+            + held.map { .pendingQuestion(PendingQuestion(held: $0)) }
     }
 
     /// The current turn's unanswered question calls that hide, in order: a pending request's, or any while the turn runs

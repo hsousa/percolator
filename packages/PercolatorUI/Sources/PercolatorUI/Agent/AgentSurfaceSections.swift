@@ -28,6 +28,9 @@ struct AgentTranscriptSection: View {
     let linkPreviewer: LinkPreviewer?
     /// What the pending question rows need (#939).
     let pendingQuestionHost: PendingQuestionHost
+    /// This session's spawn approvals and held messages (#941), rows on the Mac.
+    var spawnApprovals: [SpawnApprovalRequest] = []
+    var heldMessages: [HeldSessionMessage] = []
     /// The transcript's rows, rebuilt per publish only where the conversation changed (#628).
     @State private var transcript = IncrementalTranscript(showingActivity: true, groupingToolCalls: IncrementalTranscript.groupsToolCallsHere)
     /// The task card (#363): its place from the conversation, re-scanned only when a publish touched a todo call
@@ -36,18 +39,26 @@ struct AgentTranscriptSection: View {
     @State private var todoCard = TodoCardInsertion()
     /// Pending questions as the last rows (#939, Mac), their calls hidden meanwhile.
     @State private var pendingQuestions = PendingQuestionInsertion()
+    /// The person's answers on the calls they answered (#941).
+    @State private var decisionMarks = DecisionMarkInsertion()
 
     var body: some View {
         TranscriptView(
             rows: pendingQuestions.rows(
-                todoCard.rows(
-                    transcript.rows(for: session, activity: activity), placement: todos.placement(for: session),
-                    isTurnActive: activity.isTurnActive
+                decisionMarks.rows(
+                    todoCard.rows(
+                        transcript.rows(for: session, activity: activity), placement: todos.placement(for: session),
+                        isTurnActive: activity.isTurnActive
+                    ),
+                    marks: session.decisions.tools
                 ),
-                pending: PendingQuestionInsertion.inRows(session.pendingRequests), isTurnActive: activity.isTurnActive
+                pending: PendingQuestionInsertion.inRows(session.pendingRequests),
+                spawns: PendingQuestionInsertion.inRows(spawnApprovals), held: PendingQuestionInsertion.inRows(heldMessages),
+                isTurnActive: activity.isTurnActive
             ),
             isTurnActive: activity.isTurnActive,
-            hasPendingAsk: !session.pendingRequests.isEmpty,
+            hasPendingAsk: !session.pendingRequests.isEmpty || !PendingQuestionInsertion.inRows(spawnApprovals).isEmpty
+                || !PendingQuestionInsertion.inRows(heldMessages).isEmpty,
             retry: AgentSurfaceRules.canRetry(mode: activity.mode, block: providerBlock) ? retry : nil,
             hasMore: session.hasMore,
             isLoadingOlder: session.isLoadingOlder,

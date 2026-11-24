@@ -290,6 +290,12 @@ enum ToolLayout {
                     spoken += ", " + text
                 }
             }
+            if let mark = tool.decision {
+                // The answer to the call's approval (#941), left of the result's words.
+                let gap = trailing.items.isEmpty ? 0 : Double(Spacing.s)
+                trailing.text(mark.label, size: meta, role: mark == .denied ? .error : .secondary, spacing: gap)
+                spoken += ", " + mark.label
+            }
             return trailing
         }
 

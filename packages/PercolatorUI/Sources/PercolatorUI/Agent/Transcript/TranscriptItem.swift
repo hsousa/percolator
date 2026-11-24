@@ -97,7 +97,7 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
             hasher.combine(card)
         case .pendingQuestion(let pending):
             hasher.combine(13)
-            hasher.combine(pending.request)
+            hasher.combine(pending.payload)
         }
     }
 
@@ -109,6 +109,7 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
         hasher.combine(tool.result)
         hasher.combine(tool.activity)
         hasher.combine(tool.denial)
+        hasher.combine(tool.decision)
         hasher.combine(tool.children.count)
         for child in tool.children { combine(child, into: &hasher) }
     }

@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 
 /// One line of the transcript, ready to render. Ids are stable while a message streams, so SwiftUI keeps view state.
@@ -90,11 +91,14 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     public let activity: ToolActivity?
     /// Why the agent didn't run the call (#812: Claude's auto mode denied it or gave no verdict), the newest notice naming it.
     public let denial: AgentNotice?
+    /// What the person answered to the call's approval (#941, `DecisionMarkInsertion`); nil = nothing to show.
+    public let decision: DecisionMark?
 
     public init(
         id: String, name: String, input: JSONValue, result: ToolResult?, children: [TranscriptRow], activity: ToolActivity? = nil,
-        denial: AgentNotice? = nil
+        denial: AgentNotice? = nil, decision: DecisionMark? = nil
     ) {
+        self.decision = decision
         self.id = id
         self.name = name
         self.input = input
@@ -102,6 +106,12 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
         self.children = children
         self.activity = activity
         self.denial = denial
+    }
+
+    /// The same call carrying `decision`.
+    func marked(_ decision: DecisionMark?) -> ToolRow {
+        ToolRow(id: id, name: name, input: input, result: result, children: children, activity: activity, denial: denial,
+                decision: decision)
     }
 
     /// Still running: no result and not denied (a denied call never runs, whether or not its result came).

@@ -57,6 +57,8 @@ public final class AgentSession {
     public private(set) var failure: String?
     /// Requests with a `respond` in flight: the UI disables their buttons, and a second respond is dropped.
     public private(set) var respondingTo: Set<String> = []
+    /// What the person answered in this session (#941), for the marks on the answered calls' rows. In memory only.
+    public private(set) var decisions = DecisionLog()
     /// The person's in-progress answers to pending `AskUserQuestion` requests, by request id (#594): shared by every view
     /// of the agent and kept while the card's view is torn down (a session switch, a tab move). A draft goes once its
     /// request leaves `conversation.pendingRequests` (answered, cancelled, missing from a reconnect's snapshot).
@@ -204,8 +206,17 @@ public final class AgentSession {
     public func respond(to requestID: String, decision: PermissionDecision) async -> Bool {
         guard respondingTo.insert(requestID).inserted else { return false }
         defer { respondingTo.remove(requestID) }
-        return await perform(ignoring: .notFound) { try await $0.respond(to: requestID, decision: decision, agent: self.agentID) }
+        let toolUseID = conversation.pendingRequests.first { $0.id == requestID }?.toolUseID
+        let sent = await perform(ignoring: .notFound) { try await $0.respond(to: requestID, decision: decision, agent: self.agentID) }
+        if sent { decisions.recordTool(toolUseID: toolUseID, decision: decision) }
+        return sent
     }
+
+    /// A spawn approval's answer, once the daemon took it (#941).
+    public func recordSpawnDecision(allowed: Bool) { decisions.recordSpawn(allowed: allowed, in: conversation) }
+
+    /// A held message's answer, once the daemon took it (#941).
+    public func recordHeldDecision(released: Bool) { decisions.recordHeld(released: released, in: conversation) }
 
     /// The person's answers to a question request so far: the kept draft, else a fresh one on question 1.
     public func questionDraft(for request: PermissionRequest) -> QuestionDraft {

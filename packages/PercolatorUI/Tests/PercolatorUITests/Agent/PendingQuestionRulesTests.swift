@@ -180,12 +180,12 @@ import Testing
         #expect(out.last?.id == "pending-question-p")
     }
 
-    /// What stays pinned over the composer: on the Mac approvals only (questions are rows); elsewhere everything.
-    @Test func onlyApprovalsStayPinnedOnTheMac() {
+    /// What stays pinned over the composer (#941): on the Mac nothing (approvals and questions are rows); elsewhere everything.
+    @Test func nothingStaysPinnedOnTheMac() {
         let question = Self.request("p", tool: "k")
         let pinned = PendingQuestionInsertion.pinned([question, Self.approval])
         #if os(macOS)
-        #expect(pinned == [Self.approval])
+        #expect(pinned.isEmpty)
         #else
         #expect(pinned == [question, Self.approval])
         #endif
@@ -211,10 +211,29 @@ import Testing
             == [C.prompt("u0"), C.reply("r0"), .pendingQuestion(PendingQuestion(request: request))])
     }
 
-    /// Approvals stay above the composer (the follow-up issue): only questions become rows.
-    @Test func approvalsAreNoRows() {
-        let rows = [C.prompt("u0"), C.reply("r0")]
-        #expect(PendingQuestionInsertion.rows(rows, pending: [Self.approval], isTurnActive: true) == rows)
+    /// An approval is a row like a question (#941), but its tool call stays: the call's own row carries the mark.
+    @Test func anApprovalIsARowAndItsCallStays() {
+        let call = TranscriptRow.tool(ToolRow(id: "b", name: "Bash", input: .object([:]), result: nil, children: []))
+        let rows = [C.prompt("u0"), call, Self.todos]
+        #expect(PendingQuestionInsertion.rows(rows, pending: [Self.approval], isTurnActive: true)
+            == rows + [.pendingQuestion(PendingQuestion(request: Self.approval))])
+        #expect(PendingQuestion(request: Self.approval).id == "pending-question-a")
+    }
+
+    /// Spawn approvals and held messages follow the requests, oldest first, each its own row (#941).
+    @Test func spawnApprovalsAndHeldMessagesAreRowsAfterTheRequests() {
+        let rows = [C.prompt("u0")]
+        let spawn = SpawnApprovalRequest(id: "s1", sessionID: SessionID(host: HostID(rawValue: "h"), local: "p"), sessionName: "epic", promptExcerpt: "go",
+                                         workspace: "a new worktree off main", expiresAt: Date(timeIntervalSince1970: 0))
+        let held = HeldSessionMessage(id: "m1", from: SessionID(host: HostID(rawValue: "h"), local: "p"), fromName: "epic", to: SessionID(host: HostID(rawValue: "h"), local: "c"),
+                                      toName: "fix", excerpt: "hi", reason: "hop limit")
+        let out = PendingQuestionInsertion.rows(rows, pending: [Self.approval], spawns: [spawn], held: [held], isTurnActive: true)
+        #expect(out == rows + [
+            .pendingQuestion(PendingQuestion(request: Self.approval)),
+            .pendingQuestion(PendingQuestion(spawn: spawn)),
+            .pendingQuestion(PendingQuestion(held: held)),
+        ])
+        #expect(out.dropFirst().map(\.id) == ["pending-question-a", "pending-spawn-s1", "pending-held-m1"])
     }
 
     /// Answered, the call shows again (its record), right where it was; while the answer is on its way (turn running, no

@@ -386,7 +386,9 @@ private struct AgentSurfaceHost: View, Equatable {
             onAnswerSpawn: { [weak store] id, answer in try await store?.answerSpawnApproval(id, answer) },
             // Messages this session's agents sent that the hop guard holds (#701): released or dropped in the card, person-only.
             heldMessages: store.heldMessages.filter { $0.from == sessionID },
-            onAnswerHeld: { [weak store] id, release in try await store?.answerHeldMessage(id, release: release) }
+            onAnswerHeld: { [weak store] id, release in try await store?.answerHeldMessage(id, release: release) },
+            // The host's spawn budget (ADR 0023), named on a spawn card (#941).
+            spawnBudget: SpawnBudgetSetting(host: store.hostSettings).total
         )
         // The agent's transcript layouts (ADR 0014), kept with its warm session: a switch back lays nothing out.
         .environment(\.transcriptLayouts, TranscriptLayoutSource(scope: actions.host, agent: agentID))

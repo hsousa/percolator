@@ -51,6 +51,9 @@ public struct AgentSurfaceView: View {
     /// Messages between sessions held for the person (#701) that this session sent, and the answer path (release or drop).
     let heldMessages: [HeldSessionMessage]
     let onAnswerHeld: (@MainActor (String, Bool) async throws -> Void)?
+    /// The host's spawn budget total (ADR 0023), named on a spawn card (#941), and a remote host's name for its cards.
+    let spawnBudget: Int
+    let hostName: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The composer's field is first responder (both ways; a plain Bool: `ComposerTextView.focus`).
     @State private var composerFocused = false
@@ -126,8 +129,11 @@ public struct AgentSurfaceView: View {
         spawnApprovals: [SpawnApprovalRequest] = [],
         onAnswerSpawn: (@MainActor (String, SpawnApprovalAnswer) async throws -> Void)? = nil,
         heldMessages: [HeldSessionMessage] = [],
-        onAnswerHeld: (@MainActor (String, Bool) async throws -> Void)? = nil
+        onAnswerHeld: (@MainActor (String, Bool) async throws -> Void)? = nil,
+        spawnBudget: Int = SpawnBudget.defaultMax, hostName: String? = nil
     ) {
+        self.spawnBudget = spawnBudget
+        self.hostName = hostName
         self.spawnApprovals = spawnApprovals
         self.onAnswerSpawn = onAnswerSpawn
         self.heldMessages = heldMessages
@@ -221,11 +227,17 @@ public struct AgentSurfaceView: View {
                     queue: queueActions, fork: forkAction, linkPreviewer: linkPreviewer,
                     pendingQuestionHost: PendingQuestionHost(
                         session: session, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus,
-                        onFocusGained: onFocusGained
-                    )
+                        onFocusGained: onFocusGained, spawnAnswer: onAnswerSpawn, heldAnswer: onAnswerHeld,
+                        spawnBudget: spawnBudget, hostName: hostName,
+                        shortcutOwner: PendingQuestionInsertion.shortcutOwner(
+                            requests: facts.pendingRequests, spawns: spawnApprovals, held: heldMessages)
+                    ),
+                    spawnApprovals: onAnswerSpawn == nil ? [] : spawnApprovals,
+                    heldMessages: onAnswerHeld == nil ? [] : heldMessages
                 )
             }
             Group { pendingRequests(facts.pendingRequests) }.id(session.agentID)
+            #if os(iOS)
             if let onAnswerSpawn {
                 // This session's agents asking to start a child (#699): the person answers here, oldest first.
                 ForEach(spawnApprovals) { request in
@@ -251,6 +263,7 @@ public struct AgentSurfaceView: View {
                     .contentColumn()
                 }
             }
+            #endif
             if let limit = LimitBannerModel.bannerLimit(for: activity) {
                 LimitBanner(
                     limit: limit, accountName: limitAccountName, accountChoices: accountChoices,

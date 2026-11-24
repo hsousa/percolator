@@ -141,6 +141,10 @@ public struct StatusBarModel: Equatable, Sendable {
     public let level: Level
     /// The gauge's text: "68k / 200k", "68k" while the window is unknown, a dash before the first reply.
     public let gaugeFigure: String
+    /// The gauge's text without the window (the narrow bar, #937): "68k", a dash before the first reply.
+    public let gaugeShortFigure: String
+    /// The merged model and effort menu's label (#937): "Opus · High"; just the model while the effort is unknown or absent.
+    public let mergedSettingsLabel: String
     /// The gauge's accessibility value: "68k of 200k used, 34%", plus ", warning" / ", critical" at those levels.
     public let gaugeSpoken: String
     /// The gauge menu's header (#935): `68k of 200k used · 34%`.
@@ -242,6 +246,8 @@ public struct StatusBarModel: Equatable, Sendable {
             let used = Self.tokens(usage.usedTokens)
             return usage.windowTokens.map { "\(used) / \(Self.tokens($0))" } ?? used
         } ?? Self.dash
+        gaugeShortFigure = context.map { Self.tokens($0.usedTokens) } ?? Self.dash
+        mergedSettingsLabel = showsEffort && checkedEffort != nil ? "\(modelLabel) · \(effortLabel)" : modelLabel
         let levelWord: String? = switch level {
         case .normal: nil
         case .warning: String(localized: "warning", bundle: #bundle)

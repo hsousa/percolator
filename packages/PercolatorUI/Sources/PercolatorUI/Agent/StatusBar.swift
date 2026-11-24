@@ -34,19 +34,29 @@ struct StatusBar: View {
         Perf.client.emitEvent(Perf.Name.viewBody, "statusbar")
         let input = input.reading(slot: slot.map { $0() }, context: context.map { $0() })
         return TimelineView(.periodic(from: .now, by: 30)) { [input] context in
-            content(StatusBarModel(input, now: context.date))
+            let model = StatusBarModel(input, now: context.date)
+            // The first step that fits the bar's own width (#937): `ViewThatFits` measures each, so a narrow Mac agent
+            // view and an iPhone shrink alike.
+            ViewThatFits(in: .horizontal) {
+                content(model, .full)
+                content(model, .shortGauge)
+                content(model, .tasksCount)
+                content(model, .mergedSettings)
+                content(model, .queueIcon)
+            }
         }
         .onChange(of: StatusBarStateIdentity(state: state)) { old, _ in old.state.endPresentations() }
         .onDisappear { state.endPresentations() }
     }
 
-    private func content(_ model: StatusBarModel) -> some View {
+    private func content(_ model: StatusBarModel, _ step: StatusBarLadder) -> some View {
         HStack(spacing: Self.itemSpacing) {
             if model.showsModels {
-                modelMenu(model).overlay(alignment: .leading) { spinner(.model) }
+                modelMenu(model, merged: step.mergesSettings && model.showsEffort)
+                    .overlay(alignment: .leading) { spinner(.model, alsoFor: step.mergesSettings ? .effort : nil) }
                     .transition(.opacity)
             }
-            if model.showsEffort {
+            if model.showsEffort && !step.mergesSettings {
                 effortMenu(model).overlay(alignment: .leading) { spinner(.effort) }
                     .transition(.opacity)
             }
@@ -56,17 +66,9 @@ struct StatusBar: View {
             }
             Spacer(minLength: Spacing.m)
             // Live status, outermost first: the ticking queue text never shifts the clickable chip or the gauge.
-            if let slot = model.slotText {
-                Text(verbatim: slot)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(slot)
-                    .accessibilityIdentifier("status-slot")
-                    .transition(.opacity)
-            }
-            if let tasksChip { tasksChip }
-            if model.showsUsage { usageButton(model).transition(.opacity) }
+            if let slot = model.slotText { slotItem(slot, asIcon: step.showsQueueAsIcon).transition(.opacity) }
+            if let tasksChip { tasksChip.compacted(step.showsTasksCountOnly) }
+            if model.showsUsage { usageButton(model, short: step.dropsGaugeWindow).transition(.opacity) }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModes)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsUsage)
@@ -81,10 +83,30 @@ struct StatusBar: View {
         .accessibilityIdentifier("status-bar")
     }
 
+    /// The queue text, or its icon on the narrowest bar: the time stays in the tooltip and the accessibility value.
+    @ViewBuilder
+    private func slotItem(_ slot: String, asIcon: Bool) -> some View {
+        if asIcon {
+            Image(systemName: "hourglass")
+                .help(slot)
+                .accessibilityElement()
+                .accessibilityLabel(Text("Queue", bundle: .module))
+                .accessibilityValue(Text(verbatim: slot))
+                .accessibilityIdentifier("status-slot")
+        } else {
+            Text(verbatim: slot)
+                .monospacedDigit()
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(slot)
+                .accessibilityIdentifier("status-slot")
+        }
+    }
+
     /// Overlaid in the gap before its menu (the mode menu's sits in the bar's inset), so it takes no layout space.
     @ViewBuilder
-    private func spinner(_ field: Field) -> some View {
-        if pending == field {
+    private func spinner(_ field: Field, alsoFor other: Field? = nil) -> some View {
+        if pending == field || (other != nil && pending == other) {
             ProgressView().controlSize(.mini)
                 .frame(width: Self.itemSpacing)
                 .offset(x: -Self.itemSpacing)
@@ -108,7 +130,8 @@ struct StatusBar: View {
         .accessibilityIdentifier("status-mode")
     }
 
-    private func modelMenu(_ model: StatusBarModel) -> some View {
+    /// `merged` (#937): effort joins the menu as a submenu and the label names both; the ids stay.
+    private func modelMenu(_ model: StatusBarModel, merged: Bool = false) -> some View {
         Menu {
             ForEach(model.primaryModels, id: \.value) { modelItem($0, model) }
             if !model.otherModels.isEmpty {
@@ -120,8 +143,17 @@ struct StatusBar: View {
                 }
                 .accessibilityIdentifier("status-model-other")
             }
+            if merged {
+                Divider()
+                Menu {
+                    effortItems(model)
+                } label: {
+                    Text("Effort", bundle: .module)
+                }
+                .accessibilityIdentifier("status-effort")
+            }
         } label: {
-            StatusMenuLabel(text: model.modelLabel)
+            StatusMenuLabel(text: merged ? model.mergedSettingsLabel : model.modelLabel)
         }
         .statusMenu(disabled: pending != nil)
         .help(source?(.model) ?? "")
@@ -140,17 +172,21 @@ struct StatusBar: View {
 
     private func effortMenu(_ model: StatusBarModel) -> some View {
         Menu {
-            ForEach(model.effortLevels, id: \.self) { level in
-                item(isOn: model.checkedEffort == level, id: "status-effort-\(level)", field: .effort, pick: model.pickEffort(level)) {
-                    Text(verbatim: StatusBarModel.effortLabel(level))
-                }
-            }
+            effortItems(model)
         } label: {
             StatusMenuLabel(text: model.effortLabel)
         }
         .statusMenu(disabled: pending != nil)
         .help(source?(.effort) ?? "")
         .accessibilityIdentifier("status-effort")
+    }
+
+    private func effortItems(_ model: StatusBarModel) -> some View {
+        ForEach(model.effortLevels, id: \.self) { level in
+            item(isOn: model.checkedEffort == level, id: "status-effort-\(level)", field: .effort, pick: model.pickEffort(level)) {
+                Text(verbatim: StatusBarModel.effortLabel(level))
+            }
+        }
     }
 
     /// A checkable menu item; choosing the checked one picks it again (the daemon treats it as a no-op).
@@ -165,7 +201,7 @@ struct StatusBar: View {
 
     // MARK: Usage
 
-    private func usageButton(_ model: StatusBarModel) -> some View {
+    private func usageButton(_ model: StatusBarModel, short: Bool) -> some View {
         @Bindable var state = state
         let menu = contextActions.map { $0.menu(header: model.gaugeHeader) }
         return Menu {
@@ -190,7 +226,7 @@ struct StatusBar: View {
                     Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).foregroundStyle(model.level.style)
                         .accessibilityHidden(true)
                 }
-                Text(verbatim: model.gaugeFigure).monospacedDigit()
+                Text(verbatim: short ? model.gaugeShortFigure : model.gaugeFigure).monospacedDigit()
                     .fontWeight(model.level == .normal ? .regular : .semibold)
                     .foregroundStyle(model.level == .normal ? AnyShapeStyle(.primary) : model.level.style)
                 if model.level == .critical {

@@ -76,6 +76,14 @@ struct AgentTasksChip: View {
     let onOpenTasks: ((String?) -> Void)?
     /// On a line of its own, trailing (no status bar under the composer).
     var standalone = false
+    /// Only the count (#937: the narrow status bar).
+    var compact = false
+
+    func compacted(_ compact: Bool) -> Self {
+        var copy = self
+        copy.compact = compact
+        return copy
+    }
 
     var body: some View {
         if let chip = TasksGating.gated(TasksChipModel(tasks: session.tasks), provider: provider),
@@ -88,7 +96,7 @@ struct AgentTasksChip: View {
                 .padding(.horizontal, Spacing.xl)
                 .padding(.bottom, Spacing.s)
             } else {
-                TasksChip(model: chip) { open(nil) }
+                TasksChip(model: chip, action: { open(nil) }, compact: compact)
             }
         }
     }

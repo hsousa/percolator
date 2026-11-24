@@ -177,6 +177,35 @@ import Testing
         #expect(Self.model().gaugeFigure == "—")
     }
 
+    @Test func theNarrowGaugeDropsTheWindow() {
+        #expect(Self.model(Self.agent(context: ContextUsage(usedTokens: 68_000, windowTokens: 200_000))).gaugeShortFigure == "68k")
+        #expect(Self.model(Self.agent(context: ContextUsage(usedTokens: 68_000))).gaugeShortFigure == "68k")
+        #expect(Self.model().gaugeShortFigure == "—")
+    }
+
+    @Test func theMergedMenuNamesModelAndEffortAndKeepsTheChecks() {
+        let settings = AgentSettings(model: "opus", effort: "high")
+        let merged = Self.model(Self.agent(settings: settings, effective: settings))
+        #expect(merged.mergedSettingsLabel == "\(merged.modelLabel) · High")
+        #expect(merged.checkedModel == "opus")
+        #expect(merged.checkedEffort == "high")
+        #expect(merged.effortLevels.contains("high"))
+    }
+
+    @Test func theMergedLabelIsJustTheModelWithoutAnEffort() {
+        let none = Self.model()
+        #expect(none.mergedSettingsLabel == none.modelLabel)
+    }
+
+    @Test func theLadderStepsAccumulateInOrder() {
+        #expect(StatusBarLadder.allCases == [.full, .shortGauge, .tasksCount, .mergedSettings, .queueIcon])
+        let flags: [(StatusBarLadder) -> Bool] = [\.dropsGaugeWindow, \.showsTasksCountOnly, \.mergesSettings, \.showsQueueAsIcon]
+        for step in StatusBarLadder.allCases {
+            // Step n turns on exactly the first n flags.
+            #expect(flags.map { $0(step) } == flags.indices.map { $0 < step.rawValue })
+        }
+    }
+
     @Test func theGaugeSpokenValueNamesTheLevelAtWarningAndCritical() {
         func spoken(_ used: Int) -> String {
             Self.model(Self.agent(context: ContextUsage(usedTokens: used, windowTokens: 200_000))).gaugeSpoken

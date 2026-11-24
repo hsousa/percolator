@@ -8,6 +8,12 @@ import Testing
         AgentTask(id: id, kind: .command, title: id, status: status, startedAt: Date(timeIntervalSince1970: 1))
     }
 
+    @Test func theNarrowChipShowsOnlyTheCount() {
+        let running = TasksChipModel(tasks: [Self.task("a", .running), Self.task("b", .running), Self.task("c", .completed)])
+        #expect(running?.shortLabel == "2 ›")
+        #expect(TasksChipModel(tasks: [Self.task("a", .completed)])?.shortLabel == "View tasks ›")
+    }
+
     @Test func noTaskEverMeansNoChip() {
         #expect(TasksChipModel(tasks: []) == nil)
     }

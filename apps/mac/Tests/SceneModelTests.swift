@@ -985,6 +985,21 @@ import Testing
         #expect(late.startErrors.isEmpty && late.state.drafts.isEmpty)
     }
 
+    /// #946: the row opens it; the create's later answer must not pull the window back, but still reports the prompt.
+    @Test func theAnswerForAnAlreadyListedSessionLeavesTheSelectionAlone() {
+        let error = ProtocolError(code: .accountUnavailable, message: "")
+        let (created, agent) = Self.created(promptError: error)
+        let model = SceneModel()
+        model.didList(created.session, on: .local)
+        #expect(model.selectedSessionID == created.session.id)
+        let other = SessionID(host: Self.host, local: "other")
+        model.selectedSessionID = other
+        model.didCreate(created, prompt: "Fix it", on: .local)
+        #expect(model.selectedSessionID == other)
+        #expect(model.state.draft(for: agent) == "Fix it")
+        #expect(model.startErrors[agent] == ErrorMessage.text(for: error))
+    }
+
     @Test func aForkRequestIsTakenOnce() throws {
         let request = try #require(ForkRequest(
             session: Self.session, agentID: AgentID(host: Self.host, local: "a"),

@@ -30,6 +30,17 @@ import Testing
         #expect(!follow.isSliding)
     }
 
+    /// The scroll view ignores moves under `snap` (`TranscriptTableCoordinator.scroll(to:)`): a frame whose step is that
+    /// small ends the slide at the target, else a view a point short never moved again and the slide never ended.
+    @Test func aStepTooSmallToScrollEndsTheSlide() {
+        var follow = ScrollFollow()
+        _ = follow.follow(to: 1961.43, from: 1960.26, at: .zero)
+        let (offset, done) = follow.frame(position: 1960.26, at: Self.frame)
+        #expect(done)
+        #expect(offset == 1961.43)
+        #expect(!follow.isSliding)
+    }
+
     @Test func aChunkMidSlideMovesTheTargetWithoutRestarting() {
         var follow = ScrollFollow()
         _ = follow.follow(to: 100, from: 0, at: .zero)

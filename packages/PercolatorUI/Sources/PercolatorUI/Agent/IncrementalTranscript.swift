@@ -603,7 +603,8 @@ public final class IncrementalTranscript {
 
     // MARK: Helpers
 
-    private static func nextGeneration() -> Int {
+    /// A generation no output had yet (`TodoCardInsertion` hands out outputs of its own too).
+    static func nextGeneration() -> Int {
         lastGeneration += 1
         return lastGeneration
     }

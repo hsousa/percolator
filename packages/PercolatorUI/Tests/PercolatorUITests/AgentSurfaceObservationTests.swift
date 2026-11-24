@@ -89,13 +89,13 @@ import Testing
     @Test func aStreamedReplyScansNoTodos() async {
         let (session, source) = await streaming()
         let todos = IncrementalTodos()
-        _ = todos.todos(for: session)
+        _ = todos.placement(for: session)
         let scans = todos.scans
         for offset in 0 ..< UInt64(5) {
             let before = session.conversationRevision
             source.feed.yield(Self.event(4 + offset, T.delta("m", 0, "x")))
             #expect(await waitUntil { session.conversationRevision > before })
-            #expect(todos.todos(for: session).isEmpty)
+            #expect(todos.placement(for: session) == nil)
         }
         #expect(todos.scans == scans)
         await session.stop()

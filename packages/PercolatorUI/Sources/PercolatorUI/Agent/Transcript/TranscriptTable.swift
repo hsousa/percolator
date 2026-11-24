@@ -164,8 +164,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var loadEarlierFinished = false
     /// Our own scrolling and height changes: bounds changes they cause are not the person's.
     var isAdjusting = false
-    private(set) var isAnimatingScroll = false
-    private var scrollAnimation: Timer?
+    var isAnimatingScroll = false
+    var scrollAnimation: Timer?
     /// The update under way may slide a pinned view to rows it adds (#233): not a first update.
     private var commitSlides = false
     /// Ids of rows inserted live into a following table, until their cell takes them (#856: a reply sweeps in, a sent
@@ -687,9 +687,11 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     /// Scrolls so the anchor keeps its place (or to the bottom without one). `eligible` limits which rows may stand in
     /// for an anchor row that is gone. `slides`: landed content, so a pinned view slides to the bottom (#233);
-    /// anything else that keeps the bottom snaps there (and ends a slide).
-    func restore(_ anchor: TranscriptScroller.Anchor?, eligible: ((String) -> Bool)?, slides: Bool = false) {
+    /// anything else that keeps the bottom snaps there (and ends a slide). Under the task card landings snap
+    /// (`TranscriptScroller.landingsSlide`); `revealing` (the card unfolded) slides anyway.
+    func restore(_ anchor: TranscriptScroller.Anchor?, eligible: ((String) -> Bool)?, slides: Bool = false, revealing: Bool = false) {
         guard let tableView, let scrollView else { return }
+        let slides = revealing || (slides && TranscriptScroller.landingsSlide(lastRow: rows.last))
         // Jump to latest is on its way to the bottom and tracks it each step: jumping there now would jitter.
         if isAnimatingScroll && anchor == nil { return }
         if anchor == nil, holdAtReply() { return }
@@ -772,7 +774,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     /// Stops a Jump to latest. Height changes that waited for it get their pass however it ended (finished, cut short by
     /// a plain scroll to the bottom, or by the person scrolling).
-    private func endScrollAnimation() {
+    func endScrollAnimation() {
         scrollAnimation?.invalidate()
         scrollAnimation = nil
         isAnimatingScroll = false

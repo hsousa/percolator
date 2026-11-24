@@ -25,7 +25,7 @@ import Testing
         #expect(!AgentSurfaceRules.showsEmptyState(phase: phase, hasItems: false, isTurnActive: false, mode: .rendered))
     }
 
-    @Test func theLimitBannerLinesUpWithThePendingRequestsAndTodoStrip() {
+    @Test func theLimitBannerLinesUpWithThePendingRequests() {
         #expect(LimitBanner.horizontalPadding == AgentSurfaceRules.blockInset)
         #expect(AgentSurfaceRules.blockInset == Spacing.xxl)
     }

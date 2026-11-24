@@ -31,10 +31,11 @@ enum JumpPillState {
         return next
     }
 
-    /// A row the person reads as new output: not the live activity line, not a prompt waiting in the queue.
+    /// A row the person reads as new output: not the live activity line, not a prompt waiting in the queue, not the task
+    /// card (it moves down as the list changes: no new output of its own).
     static func counts(_ row: TranscriptRow) -> Bool {
         switch row {
-        case .activity, .queued: false
+        case .activity, .queued, .todos: false
         default: true
         }
     }

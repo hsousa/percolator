@@ -92,6 +92,9 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
             // Not the time: the elapsed text ticks inside the row, at one height.
             hasher.combine(10)
             hasher.combine(activity)
+        case .todos(let card):
+            hasher.combine(12)
+            hasher.combine(card)
         }
     }
 

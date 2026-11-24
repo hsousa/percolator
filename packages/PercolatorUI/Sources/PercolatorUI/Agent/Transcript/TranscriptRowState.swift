@@ -16,7 +16,7 @@ public final class TranscriptRowState {
     /// The row a key belongs to: `<id>#subagent`, `<id>#output` (`ToolLayout.outputSuffix`) and `<id>#preview-<n>` live
     /// (and re-measure) with `<id>`.
     static func owner(ofKey key: String) -> String {
-        for suffix in [subagentSuffix, ToolLayout.outputSuffix] where key.hasSuffix(suffix) {
+        for suffix in [subagentSuffix, ToolLayout.outputSuffix, TodoCard.doneSuffix] where key.hasSuffix(suffix) {
             return String(key.dropLast(suffix.count))
         }
         if let range = key.range(of: previewInfix, options: .backwards), Int(key[range.upperBound...]) != nil {

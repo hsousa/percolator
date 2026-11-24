@@ -145,13 +145,24 @@ struct TranscriptScroller {
         for index in items.indices.reversed() {
             guard case .row(let row) = items[index] else { continue }
             switch row {
-            case .activity, .queued, .turn, .exit, .agentExit: continue
+            case .activity, .queued, .turn, .exit, .agentExit, .todos: continue
             case .text: return index
             default: return nil
             }
         }
         return nil
     }
+
+    /// Whether landed content slides a pinned view to the bottom (#233) with `lastRow` last: not under the task card
+    /// (#363), which would drop with each landing and slide back.
+    static func landingsSlide(lastRow: TranscriptRow?) -> Bool {
+        if case .todos = lastRow { return false }
+        return true
+    }
+
+    /// Whether a toggle of `ids` keeps a pinned view at the bottom (#363): only the task card's, the last row (an expand
+    /// reveals it); any other row's unpins or pads (#913).
+    static func togglesKeepBottom(_ ids: Set<String>) -> Bool { ids == [TodoCard.rowID] }
 
     /// Whether `items` show any of the conversation: a row other than the live activity line.
     static func hasContent(_ items: [TranscriptItem]) -> Bool {

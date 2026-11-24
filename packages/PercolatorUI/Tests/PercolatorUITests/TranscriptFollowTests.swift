@@ -217,6 +217,35 @@ import Testing
 
     // MARK: #856 a tall reply stops at its first line
 
+    /// #363: with the task card last, a landing snaps the pinned view to the bottom instead of sliding: a slide keeps the
+    /// view first, so the card (growing as tasks progress, or pushed by content above) dropped and slid back: it bobbed.
+    @Test func landingsUnderTheTaskCardSnapToTheBottom() async throws {
+        func card(_ done: Int) -> TranscriptRow {
+            .todos(TodoCard(items: (0 ..< 4).map {
+                TodoItem(content: "Task \($0)", activeForm: "Working on task \($0), which takes a much longer sentence to say what it does, long enough to wrap onto a second line in the card",
+                         status: $0 < done ? .completed : $0 == done ? .inProgress : .pending)
+            }, isLive: true))
+        }
+        let model = Model(Self.base + [Self.streaming(1), card(-1)], hasMore: false)
+        model.textMotion = true
+        let probe = await Probe(model)
+        let coordinator = try #require(probe.coordinator)
+        coordinator.reduceMotionOverride = false
+        coordinator.followClock = ManualClock()
+        try #require(coordinator.scroller.pin.isPinned)
+        try #require(Self.distanceToBottom(probe) < 0.5)
+        let short = coordinator.bottomOffset
+        for done in 0 ... 2 {
+            probe.model.replace(Self.base + [Self.streaming(1), card(done)], hasMore: false)
+            await probe.settle()
+            #expect(coordinator.counters.followSlides == 0, "task \(done): slid")
+            #expect(Self.distanceToBottom(probe) < 0.5, "task \(done): the card left the bottom")
+        }
+        #expect(coordinator.bottomOffset > short + 5, "the card never grew: \(short) -> \(coordinator.bottomOffset), card height \(probe.table.map { Double($0.rect(ofRow: $0.numberOfRows - 2).height) } ?? -1)")
+        #expect(!TranscriptScroller.landingsSlide(lastRow: card(0)))
+        #expect(TranscriptScroller.landingsSlide(lastRow: Self.streaming(1)))
+    }
+
     static func replyTop(_ probe: Probe) -> Double {
         guard let table = probe.table else { return .nan }
         return Double(table.rect(ofRow: table.numberOfRows - 2).minY)

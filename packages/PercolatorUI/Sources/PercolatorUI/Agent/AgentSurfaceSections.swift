@@ -3,7 +3,7 @@ import PercolatorProtocol
 import SwiftUI
 
 /// Everything `AgentSurfaceView`'s own body reads from its session (#638): values a streamed chunk never changes, so a
-/// publish re-runs only the sections below (transcript, todo strip), never the composer or the status bar.
+/// publish re-runs only the transcript section below (rows and task card), never the composer or the status bar.
 struct AgentSurfaceFacts {
     let phase: AgentSession.Phase
     let hasItems: Bool
@@ -28,10 +28,17 @@ struct AgentTranscriptSection: View {
     let linkPreviewer: LinkPreviewer?
     /// The transcript's rows, rebuilt per publish only where the conversation changed (#628).
     @State private var transcript = IncrementalTranscript(showingActivity: true, groupingToolCalls: IncrementalTranscript.groupsToolCallsHere)
+    /// The task card (#363): its place from the conversation, re-scanned only when a publish touched a todo call
+    /// (`IncrementalTodos`, #638), spliced into the rows keeping their change hint.
+    @State private var todos = IncrementalTodos()
+    @State private var todoCard = TodoCardInsertion()
 
     var body: some View {
         TranscriptView(
-            rows: transcript.rows(for: session, activity: activity),
+            rows: todoCard.rows(
+                transcript.rows(for: session, activity: activity), placement: todos.placement(for: session),
+                isTurnActive: activity.isTurnActive
+            ),
             isTurnActive: activity.isTurnActive,
             hasPendingAsk: !session.pendingRequests.isEmpty,
             retry: AgentSurfaceRules.canRetry(mode: activity.mode, block: providerBlock) ? retry : nil,
@@ -61,22 +68,28 @@ struct AgentTranscriptSection: View {
     }
 }
 
-/// The todo strip and tasks chip: the todo list comes from the conversation, re-scanned only when a publish touched a
-/// todo call (`IncrementalTodos`, #638); the chip reads `session.tasks`.
-struct AgentTodoSection: View {
+/// The background-tasks chip (#363: at the status bar's trailing end until #849): reads `session.tasks`, so a task change
+/// re-runs only it.
+struct AgentTasksChip: View {
     let session: AgentSession
     let provider: ProviderInfo?
     let onOpenTasks: ((String?) -> Void)?
-    @State private var todos = IncrementalTodos()
+    /// On a line of its own, trailing (no status bar under the composer).
+    var standalone = false
 
     var body: some View {
-        TodoStrip(
-            items: todos.todos(for: session),
-            chip: TasksGating.gated(TasksChipModel(tasks: session.tasks), provider: provider),
-            onOpenTasks: TasksGating.gated(onOpenTasks.map { open in { open(nil) } }, provider: provider)
-        )
-        // A throwaway per-agent leaf (ADR 0016): its expansion is the agent's.
-        .id(session.agentID)
-        .contentColumn()
+        if let chip = TasksGating.gated(TasksChipModel(tasks: session.tasks), provider: provider),
+           let open = TasksGating.gated(onOpenTasks, provider: provider) {
+            if standalone {
+                HStack {
+                    Spacer()
+                    TasksChip(model: chip) { open(nil) }
+                }
+                .padding(.horizontal, Spacing.xl)
+                .padding(.bottom, Spacing.s)
+            } else {
+                TasksChip(model: chip) { open(nil) }
+            }
+        }
     }
 }

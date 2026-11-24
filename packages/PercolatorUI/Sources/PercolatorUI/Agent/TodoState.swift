@@ -1,7 +1,7 @@
 import PercolatorProtocol
 
-public struct TodoItem: Equatable, Sendable {
-    public enum Status: String, Equatable, Sendable {
+public struct TodoItem: Hashable, Sendable {
+    public enum Status: String, Hashable, Sendable {
         case pending, inProgress = "in_progress", completed
     }
     public var content: String
@@ -9,6 +9,29 @@ public struct TodoItem: Equatable, Sendable {
     public var status: Status
     /// The task's id for a `TaskCreate` task; nil for a `TodoWrite` item.
     public var id: String?
+
+    public init(content: String, activeForm: String, status: Status, id: String? = nil) {
+        self.content = content
+        self.activeForm = activeForm
+        self.status = status
+        self.id = id
+    }
+}
+
+/// What the task card shows (#363): one card, the transcript's last row while the list has tasks. Once every task is
+/// done, the next prompt sent dismisses it.
+public struct TodoPlacement: Hashable, Sendable {
+    public var items: [TodoItem]
+
+    public init(items: [TodoItem]) { self.items = items }
+
+    /// The card for `items`; nil when there is none to show (no tasks, or all done and a prompt sent since the list's
+    /// last change: `promptSince`).
+    static func make(items: [TodoItem], promptSince: Bool) -> TodoPlacement? {
+        guard !items.isEmpty else { return nil }
+        if promptSince, items.allSatisfy({ $0.status == .completed }) { return nil }
+        return TodoPlacement(items: items)
+    }
 }
 
 /// The main agent's task list, folded in order from `TodoWrite` (replaces the whole list) and
@@ -16,12 +39,29 @@ public struct TodoItem: Equatable, Sendable {
 public enum TodoState {
     public static func current(in conversation: Conversation) -> [TodoItem] { scan(conversation).todos }
 
-    /// The list, and the `TaskCreate` calls it read the results of (a later result can change it: `IncrementalTodos`).
-    static func scan(_ conversation: Conversation) -> (todos: [TodoItem], createIDs: Set<String>) {
+    /// The task card in `conversation` (`TodoPlacement`), scanning every item: the reference `IncrementalTodos` keeps.
+    static func placement(in conversation: Conversation) -> TodoPlacement? {
+        let scanned = scan(conversation)
+        let promptSince = scanned.lastCall.map { firstPrompt(in: conversation.items[($0 + 1)...]) != nil } ?? false
+        return TodoPlacement.make(items: scanned.todos, promptSince: promptSince)
+    }
+
+    /// The first top-level prompt in `items` (a subagent's prompt has a parent call): its message id.
+    static func firstPrompt(in items: some Collection<ConversationItem>) -> String? {
+        for case .user(let message) in items where message.parentToolUseID == nil { return message.id }
+        return nil
+    }
+
+    /// The list, the `TaskCreate` calls it read the results of (a later result can change it: `IncrementalTodos`) and
+    /// the offset of the last item holding a list call (where the card's turn is).
+    static func scan(_ conversation: Conversation) -> (todos: [TodoItem], createIDs: Set<String>, lastCall: Int?) {
         var todos: [TodoItem] = []
         var createIDs = Set<String>()
-        for item in conversation.items {
-            for use in calls(in: item) {
+        var lastCall: Int?
+        for (offset, item) in conversation.items.enumerated() {
+            let uses = calls(in: item)
+            if !uses.isEmpty { lastCall = offset }
+            for use in uses {
                 switch use.name {
                 case "TodoWrite":
                     todos = items(in: use.input)
@@ -33,7 +73,7 @@ public enum TodoState {
                 }
             }
         }
-        return (todos, createIDs)
+        return (todos, createIDs, lastCall)
     }
 
     /// The main agent's list calls in `item`, in order. A subagent's own calls (they have a parent tool call) are not the

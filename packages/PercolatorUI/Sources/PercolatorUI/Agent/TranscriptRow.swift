@@ -27,10 +27,13 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
     /// The live line while the agent works (#579): after the running turn's rows, before queued prompts; top level
     /// only, gone while the turn waits on the person. One fixed height (`TurnActivityMetrics`).
     case activity(TurnActivity)
+    /// The agent's task list (#363): one card, the last row (after the tail), added by `TodoCardInsertion`.
+    case todos(TodoCard)
 
     public var id: String {
         switch self {
         case .activity: TurnActivity.rowID
+        case .todos: TodoCard.rowID
         case .prompt(let message): message.id
         case .text(let id, _, _, _, _), .thinking(let id, _, _), .turn(let id, _, _, _), .exit(let id, _), .notice(let id, _),
              .agentNotice(let id, _): id

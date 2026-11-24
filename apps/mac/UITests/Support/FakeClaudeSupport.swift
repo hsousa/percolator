@@ -303,25 +303,41 @@ extension PercolatorUITestCase {
             .split(separator: "\u{1E}").map(String.init)
     }
 
-    /// A fake `claude` whose first turn writes a todo list and a long answer ending in `THE-END-MARKER`, so the transcript
-    /// overflows its pane and the todo strip sits under it.
+    /// A fake `claude` for the task card (#363), one turn per prompt: 1 writes two open tasks (`FIRST-REPLY`), 2 only
+    /// answers (`SECOND-REPLY`), 3 marks both done (`THIRD-REPLY`), 4 only answers (`FOURTH-REPLY`).
     func installTodoFakeClaude() throws {
-        let filler = (1...40).map { "Paragraph \($0) of the answer." }.joined(separator: "\\n\\n")
-        let turn = daemon.home.appending(path: "todo-turn.jsonl")
-        // One JSON event per line (the TodoWrite line can't wrap).
         // swiftlint:disable line_length
-        try #"""
-        {"type":"system","subtype":"init","cwd":"/work/project","session_id":"bcaaf952-1190-46ac-8fc4-cd91862b53be","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}
-        {"type":"assistant","message":{"id":"msg_todo","role":"assistant","content":[{"type":"tool_use","id":"toolu_todo","name":"TodoWrite","input":{"todos":[{"content":"First step","status":"completed","activeForm":"Doing the first step"},{"content":"Second step","status":"completed","activeForm":"Doing the second step"},{"content":"Third step","status":"completed","activeForm":"Doing the third step"}]}}]},"parent_tool_use_id":null}
-        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_todo","content":"ok","is_error":false}]},"parent_tool_use_id":null}
-        {"type":"assistant","message":{"id":"msg_long","role":"assistant","content":[{"type":"text","text":"\#(filler)"}]},"parent_tool_use_id":null}
-        {"type":"assistant","message":{"id":"msg_end","role":"assistant","content":[{"type":"text","text":"THE-END-MARKER"}]},"parent_tool_use_id":null}
-        {"type":"result","subtype":"success","is_error":false,"result":"Done.","duration_ms":1,"total_cost_usd":0}
-
-        """#.write(to: turn, atomically: true, encoding: .utf8)
+        func todos(_ status: String) -> String {
+            #"{"todos":[{"content":"First step","status":"\#(status == "done" ? "completed" : "in_progress")","activeForm":"Doing the first step"},{"content":"Second step","status":"\#(status == "done" ? "completed" : "pending")","activeForm":"Doing the second step"}]}"#
+        }
+        func write(_ id: String, _ status: String) -> String {
+            #"""
+            {"type":"assistant","message":{"id":"msg_\#(id)","role":"assistant","content":[{"type":"tool_use","id":"toolu_\#(id)","name":"TodoWrite","input":\#(todos(status))}]},"parent_tool_use_id":null}
+            {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_\#(id)","content":"ok","is_error":false}]},"parent_tool_use_id":null}
+            """#
+        }
+        func reply(_ text: String) -> String {
+            #"""
+            {"type":"assistant","message":{"id":"msg_\#(text)","role":"assistant","content":[{"type":"text","text":"\#(text)"}]},"parent_tool_use_id":null}
+            {"type":"result","subtype":"success","is_error":false,"result":"Done.","duration_ms":1,"total_cost_usd":0}
+            """#
+        }
+        let initLine = #"{"type":"system","subtype":"init","cwd":"/work/project","session_id":"bcaaf952-1190-46ac-8fc4-cd91862b53be","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}"#
         // swiftlint:enable line_length
+        let turns = [
+            [initLine, write("open", "open"), reply("FIRST-REPLY")], [reply("SECOND-REPLY")],
+            [write("done", "done"), reply("THIRD-REPLY")], [reply("FOURTH-REPLY")],
+        ]
+        var paths: [String] = []
+        for (index, lines) in turns.enumerated() {
+            let turn = daemon.home.appending(path: "todo-turn-\(index).jsonl")
+            try (lines.joined(separator: "\n") + "\n").write(to: turn, atomically: true, encoding: .utf8)
+            paths.append(turn.path)
+        }
         let script = daemon.home.appending(path: "fake-claude-todo")
-        try "#!/bin/zsh -f\nIFS= read -r input || exit 0\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
+        // Each turn waits for a prompt line (control requests aren't prompts).
+        let turnsScript = paths.map { "\(Self.awaitPrompt)\ncat \($0)\n" }.joined()
+        try "#!/bin/zsh -f\n\(turnsScript)while IFS= read -r input; do :; done\n"
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.hostToolsOff)}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)

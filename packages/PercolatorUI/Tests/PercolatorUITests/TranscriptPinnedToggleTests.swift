@@ -43,6 +43,53 @@ import Testing
         #expect(!coordinator.bottomPadding.isActive)
     }
 
+    /// #363: the task card is the last row: folded or unfolded while pinned, the view keeps the bottom, so an expand
+    /// reveals it (no unpin, no padding).
+    @Test func togglingTheTaskCardWhilePinnedKeepsTheBottom() async throws {
+        let items = (0 ..< 4).map { TodoItem(content: "Task \($0)", activeForm: "Task \($0)", status: .pending) }
+        let model = Model(TranscriptTableBehaviourTests.rows() + [.todos(TodoCard(items: items, isLive: false))], hasMore: false)
+        let probe = await Probe(model)
+        let coordinator = try #require(probe.coordinator)
+        coordinator.reduceMotionOverride = true
+        try #require(coordinator.scroller.pin.isPinned)
+        let open = coordinator.bottomOffset
+        coordinator.rowState.toggle(TodoCard.rowID, default: true)
+        coordinator.runHeightPass()
+        #expect(coordinator.scroller.pin.isPinned)
+        #expect(coordinator.bottomOffset < open - 20, "the card didn't fold")
+        #expect(abs(coordinator.visibleTop - coordinator.bottomOffset) < 0.5)
+        #expect(!coordinator.bottomPadding.isActive)
+        coordinator.rowState.toggle(TodoCard.rowID, default: true)
+        coordinator.runHeightPass()
+        #expect(coordinator.scroller.pin.isPinned)
+        #expect(abs(coordinator.bottomOffset - open) < 0.5)
+        #expect(abs(coordinator.visibleTop - coordinator.bottomOffset) < 0.5, "the expanded card isn't revealed")
+        #expect(TranscriptScroller.togglesKeepBottom([TodoCard.rowID]))
+        #expect(!TranscriptScroller.togglesKeepBottom([TodoCard.rowID, "other"]))
+    }
+
+    /// #363: folding the card at the bottom animates: nothing snaps (the view stays, padded below), then the view scrolls
+    /// to the new bottom over the fold's duration, the padding consumed, still pinned.
+    @Test func collapsingTheTaskCardAtTheBottomAnimates() async throws {
+        let items = (0 ..< 4).map { TodoItem(content: "Task \($0)", activeForm: "Task \($0)", status: .pending) }
+        let model = Model(TranscriptTableBehaviourTests.rows() + [.todos(TodoCard(items: items, isLive: false))], hasMore: false)
+        let probe = await Probe(model)
+        let coordinator = try #require(probe.coordinator)
+        coordinator.reduceMotionOverride = false
+        try #require(coordinator.scroller.pin.isPinned)
+        let before = coordinator.visibleTop
+        coordinator.rowState.toggle(TodoCard.rowID, default: true)
+        coordinator.runHeightPass()
+        #expect(abs(coordinator.visibleTop - before) < 0.5, "the fold snapped the view")
+        #expect(coordinator.bottomPadding.isActive)
+        #expect(coordinator.isAnimatingScroll)
+        #expect(await waitFor { !coordinator.isAnimatingScroll })
+        #expect(coordinator.visibleTop < before - 20)
+        #expect(!coordinator.bottomPadding.isActive)
+        #expect(abs(coordinator.visibleTop - coordinator.bottomOffset) < 0.5)
+        #expect(coordinator.scroller.pin.isPinned)
+    }
+
     @Test func collapsingWhilePinnedPadsBelowAndKeepsTheRowInPlace() async throws {
         let probe = try await Self.pinnedProbe()
         let coordinator = try #require(probe.coordinator)

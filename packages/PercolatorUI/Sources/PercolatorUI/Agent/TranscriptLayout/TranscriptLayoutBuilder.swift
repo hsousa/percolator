@@ -132,6 +132,7 @@ enum TranscriptLayoutBuilder {
         case .notice(let id, let value): CardRowLayout.notice(id: id, value: value, version: version, context: context)
         case .tool(let tool): ToolLayout.make(tool, version: version, context: context, pieces: pieces, markdown: markdown)
         case .toolGroup(let group): ToolLayout.group(group, version: version, context: context)
+        case .todos(let card): TodoCardLayout.make(card, version: version, context: context)
         }
     }
 

@@ -22,6 +22,8 @@ struct StatusBar: View {
     let state: StatusBarState
     /// Where each menu's value comes from, as its hover text (New Session, #866); nil: no hover text.
     var source: ((Field) -> String?)?
+    /// The background-tasks chip (#363), at the trailing end; its final place is #849's.
+    var tasksChip: AgentTasksChip?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var pending: Field? { state.pending }
@@ -61,6 +63,7 @@ struct StatusBar: View {
                 effortMenu(model).overlay(alignment: .leading) { spinner(.effort) }
                     .transition(.opacity)
             }
+            if let tasksChip { tasksChip }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModes)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsUsage)

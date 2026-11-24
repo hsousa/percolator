@@ -50,7 +50,8 @@ struct ScrollFollow: Equatable {
         lastFrame = now
         let share = 1 - exp(-(elapsed / Self.timeConstant))
         let next = min(target, max(position, position + (target - position) * share))
-        if target - next <= Self.snap || position > target {
+        // A step under `snap` is one the scroll view ignores (`scroll(to:)`): the view would never move again.
+        if target - next <= Self.snap || (next > position && next - position < Self.snap) || position > target {
             stop()
             return (target, true)
         }

@@ -173,7 +173,7 @@ public struct AgentSurfaceView: View {
     }
 
     /// Reads no `session.conversation` (#638): a streamed publish re-runs only `AgentTranscriptSection` and
-    /// `AgentTodoSection`, never this body, so the composer and status bar stay put.
+    /// its task card (#363), never this body, so the composer and status bar stay put.
     public var body: some View {
         let facts = bodyFacts()
         let showsEmptyState = AgentSurfaceRules.showsEmptyState(
@@ -201,7 +201,6 @@ public struct AgentSurfaceView: View {
                     queue: queueActions, fork: forkAction, linkPreviewer: linkPreviewer
                 )
             }
-            AgentTodoSection(session: session, provider: provider, onOpenTasks: onOpenTasks)
             Group { pendingRequests(facts.pendingRequests) }.id(session.agentID)
             if let onAnswerSpawn {
                 // This session's agents asking to start a child (#699): the person answers here, oldest first.
@@ -265,8 +264,12 @@ public struct AgentSurfaceView: View {
             .contentColumn()
             if activity.mode != .terminal, let statusBar, let onPick {
                 // Kept across agents (its menus are AppKit pop-ups): per-agent state in `surface.statusBar` (#794).
-                StatusBar(input: statusBar, slot: slot, context: context, onPick: onPick, state: surface.statusBar)
+                StatusBar(input: statusBar, slot: slot, context: context, onPick: onPick, state: surface.statusBar,
+                          tasksChip: AgentTasksChip(session: session, provider: provider, onOpenTasks: onOpenTasks))
                     .contentColumn()
+            } else {
+                // No status bar: the chip keeps its own trailing line (none without a chip).
+                AgentTasksChip(session: session, provider: provider, onOpenTasks: onOpenTasks, standalone: true).contentColumn()
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: startError)

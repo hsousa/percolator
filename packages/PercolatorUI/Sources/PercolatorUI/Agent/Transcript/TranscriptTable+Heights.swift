@@ -2,7 +2,8 @@
 import AppKit
 
 /// Rows changing height (an expansion toggled, a landing, a resize): the table told in one pass, the anchor or the
-/// bottom kept; an expansion toggled while pinned unpins (grows downward) or pads below on a collapse (#913).
+/// bottom kept; an expansion toggled while pinned unpins (grows downward) or pads below on a collapse (#913), except the
+/// task card's (#363): it is the last row, so a pinned view keeps the bottom and an expand reveals it.
 extension TranscriptTableCoordinator {
     /// The rows' animation timing: ease-out.
     static var heightTiming: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0, 0, 0.58, 1) }
@@ -12,15 +13,18 @@ extension TranscriptTableCoordinator {
     /// geometry, which the anchor and the bottom are kept against, is the new one at once.
     /// `collapses` (id → height lost) are rows an expansion toggle shrank: one holding the anchor keeps its bottom.
     /// `slides` (landed content): a pinned view slides to the new bottom (`slideToBottom`) instead of snapping.
+    /// `keepsBottom`: the toggle was the bottom-pinned task card's (`TranscriptScroller.togglesKeepBottom`).
     func changeHeights(_ tableRows: IndexSet, duration: Double = 0, toggled: Bool = false, collapses: [String: Double] = [:],
-                       slides: Bool = false) {
+                       slides: Bool = false, keepsBottom: Bool = false) {
         guard let tableView, !tableRows.isEmpty else { return }
         counters.heightChanges += 1
         // #913: an expansion toggled while pinned never keeps the bottom: it unpins so the rows above stay (it grows
-        // downward), and a collapse pads below instead of letting the view clamp.
-        let padsCollapse = toggled && scroller.pin.isPinned && !collapses.isEmpty
-        if toggled, scroller.pin.isPinned { stopFollowing() }
+        // downward), and a collapse pads below instead of letting the view clamp. The task card (#363) keeps it.
+        let keepsPin = toggled && keepsBottom && scroller.pin.isPinned
+        let padsCollapse = toggled && !keepsPin && scroller.pin.isPinned && !collapses.isEmpty
+        if toggled, !keepsPin, scroller.pin.isPinned { stopFollowing() }
         let anchor = scroller.anchor(currentAnchor(), keepingBottomOf: collapses)
+        let keptTop = keepsPin ? visibleTop : nil
         isAdjusting = true
         if duration > 0 {
             counters.heightAnimations += 1
@@ -38,10 +42,46 @@ extension TranscriptTableCoordinator {
         }
         fitDocument()
         if padsCollapse, let anchor { padCollapse(keeping: anchor) }
-        restore(anchor, eligible: nil, slides: slides && duration == 0)
+        if keepsPin, !collapses.isEmpty, duration > 0, let top = keptTop {
+            // The card folding at the bottom (#363): padded so nothing snaps, then the view scrolls up to the new
+            // bottom with the fold, the padding consumed as it goes.
+            bottomPadding.grant(offset: top, realMax: realBottomOffset)
+            applyBottomPadding()
+            scroll(to: top)
+            animateScroll(to: { [weak self] in self?.realBottomOffset ?? 0 }, duration: duration)
+        } else {
+            restore(anchor, eligible: nil, slides: slides && duration == 0, revealing: keepsPin)
+        }
         isAdjusting = false
         observeGeometry()
         chromeHeightsChanged(animating: duration > 0)
+    }
+
+    /// Scrolls to `target` (asked each step: it may move) over `duration`, ease-out, through `scroll(to:)` like the jump,
+    /// consuming bottom padding as it goes (#363: the task card folding at the bottom). Landings wait as for the jump.
+    func animateScroll(to target: @escaping @MainActor () -> Double, duration: Double) {
+        stopFollow()
+        scrollAnimation?.invalidate()
+        isAnimatingScroll = true
+        let start = visibleTop
+        let began = Date()
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated {
+                let progress = min(1, Date().timeIntervalSince(began) / duration)
+                let eased = 1 - pow(1 - progress, 3)
+                self.scroll(to: start + (target() - start) * eased)
+                self.shrinkBottomPadding()
+                guard progress >= 1 else { return }
+                self.endScrollAnimation()
+                self.scroll(to: target())
+                self.shrinkBottomPadding()
+                self.observeGeometry()
+                self.runHeightPass()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        scrollAnimation = timer
     }
 
     /// A collapse shortened the document under a view that keeps `anchor` in place: pads the bottom by what the
@@ -116,7 +156,8 @@ extension TranscriptTableCoordinator {
             changed.insert(index + 1)
         }
         changeHeights(
-            changed, duration: animates ? Motion.toggleDuration(reduceMotion: reduceMotion) : 0, toggled: animates, collapses: collapses
+            changed, duration: animates ? Motion.toggleDuration(reduceMotion: reduceMotion) : 0, toggled: animates, collapses: collapses,
+            keepsBottom: TranscriptScroller.togglesKeepBottom(ids)
         )
     }
 

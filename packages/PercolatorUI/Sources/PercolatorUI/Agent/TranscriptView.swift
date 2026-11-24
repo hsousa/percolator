@@ -158,6 +158,8 @@ struct TranscriptRowView: View {
         case .agentNotice(_, let notice): AgentNoticeRow(notice: notice)
         case .queued(let prompt, let paused): QueuedPromptView(prompt: prompt, paused: paused, rowID: row.id)
         case .activity(let activity): TurnActivityRow(activity: activity)
+        // The Mac draws it (`TodoCardLayout`); the iOS card is #926.
+        case .todos: EmptyView()
         }
     }
 }

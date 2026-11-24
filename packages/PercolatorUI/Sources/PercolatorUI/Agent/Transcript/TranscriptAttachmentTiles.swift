@@ -218,6 +218,7 @@ final class TranscriptAttachmentTileView: NSView, QLPreviewPanelDataSource {
         switch face {
         case .thumbnail, .placeholder:
             drawImageFace(in: context)
+            drawImageEdge(in: context)
             drawBadge(at: CGPoint(x: 4, y: bounds.maxY - 4), alignBottom: true)
         case .file(let symbol):
             drawFileChip(symbol: symbol)
@@ -249,6 +250,18 @@ final class TranscriptAttachmentTileView: NSView, QLPreviewPanelDataSource {
         }
         Self.drawSymbol(symbol, size: NSFont.preferredFont(forTextStyle: .title2).pointSize, color: .secondaryLabelColor,
                         centredIn: bounds)
+    }
+
+    /// The hairline separator edge over the picture (`AttachmentTile`'s `strokeBorder(.separator, lineWidth: 1)`), so a
+    /// light image doesn't melt into the background (#948).
+    private func drawImageEdge(in context: CGContext) {
+        let width = AttachmentTile.imageEdgeWidth
+        let inset = bounds.insetBy(dx: width / 2, dy: width / 2)
+        let radius = Self.imageCornerRadius - width / 2
+        context.addPath(CGPath(roundedRect: inset, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.setStrokeColor(NSColor.separatorColor.cgColor)
+        context.setLineWidth(width)
+        context.strokePath()
     }
 
     private func drawFileChip(symbol: String) {

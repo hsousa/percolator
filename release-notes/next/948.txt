@@ -1,0 +1,1 @@
+FIXED: A light or white image attached to a prompt now has a visible edge, so it no longer blends into the background. (#948)

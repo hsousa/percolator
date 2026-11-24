@@ -570,6 +570,51 @@ import Testing
         _ = try ink(missingFile, at: CGPoint(x: 25, y: side / 2))
     }
 
+    /// An image tile draws a hairline separator edge (#948): a white picture in light mode and a placeholder in dark mode
+    /// both differ at the rim from just inside it.
+    @Test func anImageTileDrawsItsEdge() async throws {
+        func white(_ size: Int) throws -> Data {
+            let context = try #require(CGContext(
+                data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: size, height: size))
+            let data = NSMutableData()
+            let destination = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+            #expect(CGImageDestinationFinalize(destination))
+            return data as Data
+        }
+        func rim(_ tile: TranscriptAttachmentTileView, _ name: NSAppearance.Name) throws -> (edge: NSColor, inside: NSColor) {
+            let appearance = try #require(NSAppearance(named: name))
+            tile.appearance = appearance
+            let rep = try #require(tile.bitmapImageRepForCachingDisplay(in: tile.bounds))
+            appearance.performAsCurrentDrawingAppearance { tile.cacheDisplay(in: tile.bounds, to: rep) }
+            let scale = Double(rep.pixelsWide) / Double(tile.bounds.width)
+            let mid = Int(tile.bounds.width / 2 * scale)
+            let edge = try #require(rep.colorAt(x: mid, y: 0))
+            let inside = try #require(rep.colorAt(x: mid, y: Int(4 * scale)))
+            return (edge.usingColorSpace(.deviceRGB) ?? edge, inside.usingColorSpace(.deviceRGB) ?? inside)
+        }
+        let side = PromptBubbleMetrics.attachmentRowHeight
+        let image = Prompts.attachment(1)
+        let info = try #require(image.info)
+        let data = try white(64)
+        let tile = TranscriptAttachmentTileView(attachment: image, rowID: "p")
+        tile.frame = CGRect(x: 0, y: 0, width: side, height: side)
+        tile.source = Self.attachments { _ in AttachmentData(info: info, data: data) }
+        #expect(await waitUntil { tile.thumbnail != nil })
+        let light = try rim(tile, .aqua)
+        #expect(light.inside.redComponent > 0.99, "the picture is white inside")
+        #expect(light.edge.alphaComponent > 0.99 && light.edge.redComponent > 0.5, "the rim is opaque ink, not a hole")
+        #expect(light.edge.redComponent < light.inside.redComponent - 0.02, "a white picture is outlined in light mode")
+
+        let placeholder = TranscriptAttachmentTileView(attachment: Prompts.attachment(2), rowID: "p")
+        placeholder.frame = tile.frame
+        let dark = try rim(placeholder, .darkAqua)
+        #expect(dark.edge.alphaComponent > dark.inside.alphaComponent + 0.05, "the dark-mode edge sits over the fill: \(dark)")
+    }
+
     /// A click resolves the file, makes the tile the first responder and shows Quick Look with it as the controller,
     /// which hands the panel its one item; ending control forgets it.
     @Test func aTileControlsQuickLook() async throws {

@@ -65,8 +65,18 @@ struct AttachmentTile: View {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Color.statusError, lineWidth: 2)
             }
         }
+        .overlay {
+            // A light picture would melt into the background without an edge (#948); the drawn tile strokes the same.
+            if case .file = face { EmptyView() } else {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(.separator, lineWidth: Self.imageEdgeWidth)
+            }
+        }
         .contentShape(.rect(cornerRadius: cornerRadius, style: .continuous))
     }
+
+    /// The image tiles' separator edge, shared with the drawn tile (`TranscriptAttachmentTileView`).
+    static let imageEdgeWidth: CGFloat = 1
 
     private var opacity: Double {
         if badgeStyle == .detached { return 0.45 }

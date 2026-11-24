@@ -42,9 +42,9 @@ import Testing
     }
 
     @Test func aParentsTooltipHasItsBudgetLine() {
-        let budget = SpawnBudget(max: 5, maxConcurrent: 2, spent: 3)
+        let budget = SpawnBudget(max: 5, spent: 3)
         let content = SidebarRowContent(name: "epic", glyph: .idle, spawnBudget: budget)
-        #expect(SidebarRowText.help(content, now: Self.now) == "Spawn budget: 2 of 5 left · 2 concurrent")
+        #expect(SidebarRowText.help(content, now: Self.now) == "Spawn budget: 2 of 5 left")
         #expect(!SidebarRowText.accessibilityLabel(content, provider: nil, now: Self.now).contains("Spawn budget"))
     }
 
@@ -55,7 +55,7 @@ import Testing
 
     @Test func contentFromARowCarriesTheHierarchyFields() {
         var parent = Self.session("p")
-        parent.spawnBudget = SpawnBudget(max: 5, maxConcurrent: 2)
+        parent.spawnBudget = SpawnBudget(max: 5)
         var child = Self.session("c")
         child.parentID = parent.id
         let model = SidebarModel(projects: [Self.project], sessions: [parent, child], collapsedParents: [parent.id])

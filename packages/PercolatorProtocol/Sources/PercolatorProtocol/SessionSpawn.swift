@@ -1,38 +1,33 @@
 import Foundation
 
-/// `Session.spawnBudget` (123, #699, ADR 0012): what the person let this session's agent spawn without asking each time.
-/// Person-granted only (the answer to a spawn approval), revoked with `session.revokeSpawnBudget`. `spent` counts every
-/// child created under it, detached ones included.
+/// `Session.spawnBudget` (123, #699; one total since 131, #940, ADR 0023): how many sessions the person let this session's
+/// agent start without asking again, all of them allowed to run at once. Person-granted only (the answer to a spawn
+/// approval), revoked with `session.revokeSpawnBudget`. `spent` counts every child created under it, detached ones included.
+/// A stored budget that still carries `maxConcurrent` decodes; the field is ignored and never written.
 public struct SpawnBudget: Codable, Hashable, Sendable {
     public static let defaultMax = 5
-    public static let defaultMaxConcurrent = 2
-    /// Upper bound the daemon accepts for either figure (a person typing a number can't open an unbounded budget).
+    /// Upper bound the daemon accepts (a typed number can't open an unbounded budget).
     public static let ceiling = 50
 
     public var max: Int
-    public var maxConcurrent: Int
     public var spent: Int
 
-    public init(max: Int, maxConcurrent: Int, spent: Int = 0) {
+    public init(max: Int, spent: Int = 0) {
         self.max = max
-        self.maxConcurrent = maxConcurrent
         self.spent = spent
     }
 
-    /// Both figures in `1...ceiling`, `maxConcurrent <= max`.
-    public var isValid: Bool {
-        (1...Self.ceiling).contains(max) && (1...Self.ceiling).contains(maxConcurrent) && maxConcurrent <= max && spent >= 0
-    }
+    /// `max` in `1...ceiling`.
+    public var isValid: Bool { (1...Self.ceiling).contains(max) && spent >= 0 }
 
     public var isExhausted: Bool { spent >= max }
 
-    private enum CodingKeys: String, CodingKey { case max, maxConcurrent, spent }
+    private enum CodingKeys: String, CodingKey { case max, spent }
 
     /// Tolerant: `spent` missing reads 0; a malformed budget is dropped by `Session`.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         max = try container.decode(Int.self, forKey: .max)
-        maxConcurrent = try container.decode(Int.self, forKey: .maxConcurrent)
         spent = (try? container.decodeIfPresent(Int.self, forKey: .spent)) ?? 0
     }
 }
@@ -63,9 +58,8 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
 
 /// The person's answer to a spawn approval.
 public enum SpawnApprovalAnswer: Codable, Hashable, Sendable {
-    case allowOnce
-    /// Allow this spawn and up to `max` in all, `maxConcurrent` at a time, for this session.
-    case allowBudget(max: Int, maxConcurrent: Int)
+    /// Allow this spawn and, for this session, as many in all as the host's spawn budget setting says (`HostSettings.spawnBudget`).
+    case allow
     case deny
 }
 
@@ -82,12 +76,9 @@ public struct SpawnApprovalRequest: Codable, Hashable, Sendable, Identifiable {
     /// Where the child would work: "a new worktree off main", "the project root".
     public var workspace: String
     public var expiresAt: Date
-    public var suggestedMax: Int
-    public var suggestedMaxConcurrent: Int
 
     public init(
-        id: String, sessionID: SessionID, sessionName: String, promptExcerpt: String, workspace: String, expiresAt: Date,
-        suggestedMax: Int = SpawnBudget.defaultMax, suggestedMaxConcurrent: Int = SpawnBudget.defaultMaxConcurrent
+        id: String, sessionID: SessionID, sessionName: String, promptExcerpt: String, workspace: String, expiresAt: Date
     ) {
         self.id = id
         self.sessionID = sessionID
@@ -95,8 +86,6 @@ public struct SpawnApprovalRequest: Codable, Hashable, Sendable, Identifiable {
         self.promptExcerpt = promptExcerpt
         self.workspace = workspace
         self.expiresAt = expiresAt
-        self.suggestedMax = suggestedMax
-        self.suggestedMaxConcurrent = suggestedMaxConcurrent
     }
 }
 

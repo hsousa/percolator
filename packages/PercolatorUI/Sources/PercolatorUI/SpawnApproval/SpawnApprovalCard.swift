@@ -2,11 +2,11 @@ import PercolatorProtocol
 import SwiftUI
 
 /// An agent's request for a child session (#699, ADR 0012): who asks, where the child would work, what it would be told,
-/// then Allow once / Allow up to N, M at a time (steppers) / Deny. Full width between hairlines like the other pending
+/// then Allow / Deny. Full width between hairlines like the other pending
 /// cards; text never truncates, the prompt scrolls past `PendingRequestLayout.approvalMaxHeight(bodyMaxHeight:)`. Ids:
-/// `spawn-approval`, `spawn-approval-once|budget|deny`, `spawn-approval-max|concurrent`.
+/// `spawn-approval`, `spawn-approval-allow|deny`.
 public struct SpawnApprovalCard: View {
-    @Bindable var model: SpawnApprovalModel
+    let model: SpawnApprovalModel
     var bodyMaxHeight: Double?
 
     public init(model: SpawnApprovalModel, bodyMaxHeight: Double? = nil) {
@@ -33,7 +33,6 @@ public struct SpawnApprovalCard: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                budget
                 if model.notThePerson {
                     Text(SpawnApprovalModel.notThePersonLine).font(.callout).foregroundStyle(.statusError)
                 } else if model.answerFailed {
@@ -43,10 +42,8 @@ public struct SpawnApprovalCard: View {
                     Button { Task { await model.answer(.deny) } } label: { Text("Deny", bundle: .module) }
                         .accessibilityIdentifier("spawn-approval-deny")
                     Spacer(minLength: 0)
-                    Button { Task { await model.answer(.once) } } label: { Text("Allow once", bundle: .module) }
-                        .accessibilityIdentifier("spawn-approval-once")
-                    Button { Task { await model.answer(.budget) } } label: { Text(model.budgetLabel) }
-                        .accessibilityIdentifier("spawn-approval-budget")
+                    Button { Task { await model.answer(.allow) } } label: { Text("Allow", bundle: .module) }
+                        .accessibilityIdentifier("spawn-approval-allow")
                 }
                 .disabled(!model.canAct)
             }
@@ -59,19 +56,5 @@ public struct SpawnApprovalCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("spawn-approval")
-    }
-
-    private var budget: some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
-            Stepper(value: $model.max, in: 1...SpawnBudget.ceiling) {
-                Text("Up to \(model.max) sessions", bundle: .module)
-            }
-            .accessibilityIdentifier("spawn-approval-max")
-            Stepper(value: $model.maxConcurrent, in: 1...model.max) {
-                Text("\(model.maxConcurrent) at a time", bundle: .module)
-            }
-            .accessibilityIdentifier("spawn-approval-concurrent")
-        }
-        .font(.callout)
     }
 }

@@ -159,6 +159,9 @@
 /// 129: `browser.open` optional `path`: a local file opened as a file:// page (ADR 0022, #929)
 /// 130: `SessionCreateParams.sessionID` (optional): the client mints the new session's id, so it can select it as soon as the
 ///     `.creating` event lists it
+/// 131: spawn budget = one total (ADR 0023, #940): `SpawnBudget.maxConcurrent` gone (an older stored one decodes, ignored),
+///     `SpawnApprovalAnswer` `allowOnce|allowBudget` -> `allow`, `SpawnApprovalRequest.suggestedMax|suggestedMaxConcurrent`
+///     gone, `HostSettingKey.spawnBudget` (`sessions.spawnBudget`), `HostSettings.spawnBudget` (optional)
 public enum ProtocolVersion {
-    public static let current = 130
+    public static let current = 131
 }

@@ -2,7 +2,7 @@ import Foundation
 import PercolatorProtocol
 
 /// Open spawn approvals (#699, ADR 0012): an agent's `session.spawn` without a usable budget waits here for the person's
-/// Allow once / Allow up to N / Deny. One asking session per approval; the first answer wins; it ends unanswered after
+/// Allow / Deny. One asking session per approval; the first answer wins; it ends unanswered after
 /// `lifetime` (injected clock) or when the asking task is cancelled (the tool connection went away). Every announced
 /// approval gets exactly one `session.spawnApproval.resolved`; events go out in order through one serial chain.
 actor SpawnApprovals {
@@ -14,8 +14,7 @@ actor SpawnApprovals {
     typealias Publish = @Sendable (Event) async -> Void
 
     enum Outcome: Equatable, Sendable {
-        case once
-        case budget(max: Int, maxConcurrent: Int)
+        case allowed
         case denied, expired, askerGone, tooMany
     }
 
@@ -77,17 +76,11 @@ actor SpawnApprovals {
         for id in order where pending[id]?.asker == asker { resolve(id, .askerGone) }
     }
 
-    /// The person's answer; false when no approval has `id` (unknown, answered, expired or dropped). A budget answer must be
-    /// valid (`SpawnBudget.isValid`), else `invalidRequest` and the approval stays open.
-    func answer(id: String, _ answer: SpawnApprovalAnswer) throws -> Bool {
+    /// The person's answer; false when no approval has `id` (unknown, answered, expired or dropped).
+    func answer(id: String, _ answer: SpawnApprovalAnswer) -> Bool {
         switch answer {
-        case .allowOnce: return resolve(id, .once)
-        case .deny: return resolve(id, .denied)
-        case .allowBudget(let max, let maxConcurrent):
-            guard SpawnBudget(max: max, maxConcurrent: maxConcurrent).isValid else {
-                throw ProtocolError(code: .invalidRequest, message: "A spawn budget needs 1...\(SpawnBudget.ceiling) sessions, no more concurrent than that")
-            }
-            return resolve(id, .budget(max: max, maxConcurrent: maxConcurrent))
+        case .allow: resolve(id, .allowed)
+        case .deny: resolve(id, .denied)
         }
     }
 

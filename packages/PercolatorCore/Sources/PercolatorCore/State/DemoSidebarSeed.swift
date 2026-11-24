@@ -36,7 +36,7 @@ enum DemoSidebarSeed {
     }
 
     private static let everyState: [Spec] = [
-        Spec(name: "refactor the settings pane", status: .running, budget: SpawnBudget(max: 5, maxConcurrent: 2, spent: 3)),
+        Spec(name: "refactor the settings pane", status: .running, budget: SpawnBudget(max: 5, spent: 3)),
         Spec(name: "approve the migration", status: .waiting, pending: .approval, worktree: true),
         Spec(name: "which database should it use?", status: .waiting, pending: .question),
         Spec(name: "fix flaky login test", unread: true, worktree: true),

@@ -315,7 +315,7 @@ import PercolatorProtocol
             // Allowed only from the caller's own session (`SessionCreateToolTests`): another's is denied.
             .sessionSpawn(SessionSpawnParams(sessionID: rig.other.id, prompt: "x")),
             // The person's (#699): a tool never answers a spawn approval or clears a budget.
-            .spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .allowOnce)),
+            .spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .allow)),
             .sessionRevokeSpawnBudget(SessionTarget(sessionID: session)),
             // The person's (#704): a tool never detaches a child from its parent.
             .sessionDetach(SessionTarget(sessionID: session)),

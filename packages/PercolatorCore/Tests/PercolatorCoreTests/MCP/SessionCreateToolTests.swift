@@ -92,7 +92,7 @@ import PercolatorProtocol
         defer { Task { await client.close() } }
         guard case .welcome = response else { Issue.record("expected welcome, got \(response)"); return }
         for request in [
-            Request.spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .allowBudget(max: 50, maxConcurrent: 50))),
+            Request.spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .allow)),
             .sessionRevokeSpawnBudget(SessionTarget(sessionID: rig.mine.id)),
         ] {
             guard case .failure(let error) = try await client.request(request) else { Issue.record("\(request) passed"); continue }
@@ -108,7 +108,7 @@ import PercolatorProtocol
         _ = await waitFor { await !rig.f.manager.pendingSpawnApprovals().isEmpty }
         let request = try #require(await rig.f.manager.pendingSpawnApprovals().first)
         #expect(request.sessionID == rig.mine.id)
-        try await rig.f.manager.answerSpawnApproval(SpawnApprovalAnswerParams(requestID: request.id, answer: .allowOnce))
+        try await rig.f.manager.answerSpawnApproval(SpawnApprovalAnswerParams(requestID: request.id, answer: .allow))
         let result = await call.value
         await harness.finish()
         #expect(result.isError == false, "\(result.text ?? "")")

@@ -197,16 +197,16 @@ import PercolatorProtocol
     // MARK: Budget
 
     @Test func theParentRowCarriesItsBudgetAndTheChildDoesNot() {
-        let budget = SpawnBudget(max: 5, maxConcurrent: 2, spent: 3)
+        let budget = SpawnBudget(max: 5, spent: 3)
         let section = Self.alphaSection([Self.session("p", budget: budget), Self.session("c", parent: "p", created: 1)])
         #expect(section.rows[0].spawnBudget == budget)
         #expect(section.rows[1].spawnBudget == nil)
     }
 
     @Test func budgetLabelReadsLeftOfMaxAndConcurrent() {
-        #expect(SpawnBudget(max: 5, maxConcurrent: 2, spent: 3).menuLabel == "Spawn budget: 2 of 5 left · 2 concurrent")
-        #expect(SpawnBudget(max: 5, maxConcurrent: 2, spent: 5).menuLabel == "Spawn budget: 0 of 5 left · 2 concurrent")
-        #expect(SpawnBudget(max: 3, maxConcurrent: 1, spent: 9).menuLabel == "Spawn budget: 0 of 3 left · 1 concurrent")
+        #expect(SpawnBudget(max: 5, spent: 3).menuLabel == "Spawn budget: 2 of 5 left")
+        #expect(SpawnBudget(max: 5, spent: 5).menuLabel == "Spawn budget: 0 of 5 left")
+        #expect(SpawnBudget(max: 3, spent: 9).menuLabel == "Spawn budget: 0 of 3 left")
     }
 
     // MARK: Detach

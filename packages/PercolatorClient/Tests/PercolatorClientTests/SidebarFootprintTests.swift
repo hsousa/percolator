@@ -30,7 +30,7 @@ import PercolatorProtocol
         ("account", { $0.accountID = "work" }),
         ("outcome", { $0.outcome = SessionOutcome(state: .done, summary: "ok", at: Date(timeIntervalSince1970: 5)) }),
         ("parent", { $0.parentID = SessionID(host: Fixtures.host, local: "s-o") }),
-        ("budget", { $0.spawnBudget = SpawnBudget(max: 5, maxConcurrent: 2) }),
+        ("budget", { $0.spawnBudget = SpawnBudget(max: 5) }),
         ("tabs", { $0.browserTabs = [BrowserTab(id: BrowserTabID(host: Fixtures.host, local: "t"), url: "u")] }),
     ]
 

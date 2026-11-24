@@ -59,9 +59,12 @@ public struct AutoNameConfig: Codable, Sendable, Equatable {
 public struct SessionsConfig: Codable, Sendable, Equatable {
     /// Protocol's type, so `project.updateSetting` validates exactly what this decodes (#874).
     public var defaultWorkspace: DefaultWorkspace?
+    /// Global only (#940, ADR 0023): sessions an agent may start without asking again; nil is `SpawnBudget.defaultMax`,
+    /// clamped to `1...SpawnBudget.ceiling` on resolve.
+    public var spawnBudget: Int?
     public var autoName: AutoNameConfig?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case defaultWorkspace, autoName }
+    enum CodingKeys: String, CodingKey, CaseIterable { case defaultWorkspace, autoName, spawnBudget }
 }
 
 public struct WorktreesConfig: Codable, Sendable, Equatable {
@@ -416,6 +419,7 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             version: overlay.version ?? version,
             sessions: SessionsConfig(
                 defaultWorkspace: overlay.sessions?.defaultWorkspace ?? sessions?.defaultWorkspace,
+                spawnBudget: overlay.sessions?.spawnBudget ?? sessions?.spawnBudget,
                 autoName: AutoNameConfig(
                     enabled: overlay.sessions?.autoName?.enabled ?? sessions?.autoName?.enabled,
                     model: overlay.sessions?.autoName?.model ?? sessions?.autoName?.model,
@@ -517,6 +521,10 @@ extension PercolatorConfig {
         if sessions?.autoName?.instructions != nil {
             report("sessions.autoName.instructions")
             copy.sessions?.autoName?.instructions = nil
+        }
+        if sessions?.spawnBudget != nil {
+            report("sessions.spawnBudget")
+            copy.sessions?.spawnBudget = nil
         }
         if disk?.lowSpace != nil {
             report("disk.lowSpace")

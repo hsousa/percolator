@@ -116,6 +116,22 @@ final class HostSettingsPublished: Sendable {
         #expect(configText()?.contains("autoResumeOnLimit") != true)
     }
 
+    @Test func spawnBudgetWritesPublishesAndRefusesOutOfRange() async throws {
+        #expect(await service.current().spawnBudget == SpawnBudget.defaultMax)
+        try await set(HostSettingKey.spawnBudget, .int(8))
+        #expect(published.last?.spawnBudget == 8)
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.spawnBudget == 8)
+        try await set(HostSettingKey.spawnBudget, .int(SpawnBudget.ceiling))
+        #expect(published.last?.spawnBudget == SpawnBudget.ceiling)
+        try await set(HostSettingKey.spawnBudget, .unset)
+        #expect(published.last?.spawnBudget == SpawnBudget.defaultMax)
+        #expect(configText()?.contains("spawnBudget") != true)
+        for value: HostSettingValue in [.int(0), .int(-1), .int(SpawnBudget.ceiling + 1), .bool(true), .string("5")] {
+            await expectInvalid(HostSettingKey.spawnBudget, value)
+        }
+        #expect(configText()?.contains("spawnBudget") != true)
+    }
+
     @Test func autoNameEnabledWritesAndPublishes() async throws {
         try await set(HostSettingKey.autoNameEnabled, .bool(false))
         #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.autoName.enabled == false)

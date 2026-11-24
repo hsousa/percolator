@@ -96,7 +96,7 @@ extension DisposableRule: ConfigTable {
 extension SessionsConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .defaultWorkspace: .value
+        case .defaultWorkspace, .spawnBudget: .value
         case .autoName: AutoNameConfig.schema
         }
     }

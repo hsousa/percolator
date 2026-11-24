@@ -27,7 +27,7 @@ final class SessionHierarchyUITests: PercolatorUITestCase {
         addTeardownBlock { await tool.close() }
         let spawn = Request.sessionSpawn(SessionSpawnParams(sessionID: seed.root.id, prompt: "fix the flaky test", projectRoot: true))
         let answer = Task.detached { try await tool.send(spawn) }
-        let once = app.buttons["spawn-approval-once"]
+        let once = app.buttons["spawn-approval-allow"]
         XCTAssertTrue(once.waitForExistence(timeout: 15), "the approval card never appeared")
         let armed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: once)
         XCTAssertEqual(XCTWaiter().wait(for: [armed], timeout: 15), .completed, "the buttons never armed")

@@ -43,7 +43,7 @@ import Testing
 
     @Test func aSessionWithASpawnBudgetOffersToRevokeIt() throws {
         #expect(plugin.items(in: F.context(session: current)).allSatisfy { $0.title != "Revoke Session Creation Budget" })
-        source.sessions[.local]?[0].spawnBudget = SpawnBudget(max: 5, maxConcurrent: 2, spent: 1)
+        source.sessions[.local]?[0].spawnBudget = SpawnBudget(max: 5, spent: 1)
         let revoke = try row("Revoke Session Creation Budget")
         revoke.run("revoke-spawn-budget")
         #expect(actions.log == ["revokeSpawnBudget mac:s1"])

@@ -6,11 +6,9 @@ extension SessionManager {
     /// (`permissionDenied`). Child defaults: the parent's project, a new worktree off `base` (else the configured default
     /// branch) or the project root, the parent's provider (unless `provider`) and account, named from the prompt.
     ///
-    /// Consent: a live budget with room covers it silently, unless `maxConcurrent` children are running (refused
-    /// `sessionBusy` with the reason, no queue). No budget, or an exhausted one, raises a spawn approval; the person's
-    /// Allow once spawns this child alone, Allow up to N stores a budget (this spawn counted). Deny, expiry or the tool going
-    /// away refuse it (`personDenied`). A child counts as running until its agent reports done/failed or it is archived or
-    /// detached (`parentID` cleared); a detached child still counts against `spent`.
+    /// Consent: a live budget covers it silently; every child may run at once (ADR 0023). No budget, or an exhausted one,
+    /// raises a spawn approval; Allow stores a budget of the host's `sessions.spawnBudget` (this spawn counted, a live one
+    /// kept). Deny, expiry or the tool going away refuse it (`personDenied`). A detached child still counts against `spent`.
     public func spawnSession(_ params: SessionSpawnParams, asker: UUID? = nil) async throws -> SessionCreated {
         let prompt = params.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, prompt.utf8.count <= SessionSpawnParams.maxPromptBytes else {
@@ -18,17 +16,11 @@ extension SessionManager {
         }
         let parent = try await spawningParent(params.sessionID)
         // A project that vanished meanwhile makes the create itself fail `notFound`.
-        let isGit = await store.project(parent.projectID)?.isGitRepository == true
-        let root = params.projectRoot == true || !isGit
+        let project = await store.project(parent.projectID)
+        let root = params.projectRoot == true || project?.isGitRepository != true
         let base = params.base.flatMap { $0.isEmpty ? nil : $0 }
 
-        var reserved = false
-        var counts = true
-        defer { if reserved { releaseSpawnReservation(parent.id) } }
-        if let budget = parent.spawnBudget, !budget.isExhausted {
-            try await reserveSpawn(parent.id, budget: budget)
-            reserved = true
-        } else {
+        if parent.spawnBudget?.isExhausted ?? true {
             var workspace = root ? "the project root" : "a new worktree off \(base.map { PersonOnly.quoted($0, or: "the default branch") } ?? "the default branch")"
             if let provider = params.provider, !provider.rawValue.isEmpty {
                 workspace += ", with \(PersonOnly.quoted(provider.rawValue, or: "another provider"))"
@@ -37,10 +29,16 @@ extension SessionManager {
                 session: parent.id, sessionName: parent.name, promptExcerpt: Self.spawnExcerpt(prompt), workspace: workspace, asker: asker
             )
             switch outcome {
-            case .once:
-                counts = false
-            case .budget(let max, let maxConcurrent):
-                _ = try await store.updateSession(parent.id) { $0.spawnBudget = SpawnBudget(max: max, maxConcurrent: maxConcurrent) }
+            case .allowed:
+                // The person took their time: the parent may be gone, and a concurrent approval may have stored a budget already.
+                let current = try await spawningParent(parent.id)
+                let total: Int
+                if let project { total = await configs.config(for: project).spawnBudget } else { total = SpawnBudget.defaultMax }
+                if current.spawnBudget?.isExhausted ?? true {
+                    _ = try await store.updateSession(parent.id) { session in
+                        if session.spawnBudget?.isExhausted ?? true { session.spawnBudget = SpawnBudget(max: total) }
+                    }
+                }
             case .denied:
                 throw ProtocolError(code: .personDenied, message: "The person didn't allow this session to create a session")
             case .expired:
@@ -50,15 +48,9 @@ extension SessionManager {
             case .tooMany:
                 throw ProtocolError(code: .personDenied, message: "Too many requests to create a session are waiting for the person")
             }
-            // The person took their time: the parent may be gone, or a child may have taken the slot of a fresh budget.
-            let current = try await spawningParent(parent.id)
-            if let budget = current.spawnBudget, outcome != .once {
-                try await reserveSpawn(parent.id, budget: budget)
-                reserved = true
-            }
         }
         // Counted before the create, undone if it fails: a failed create never uses up the person's budget.
-        let counted = counts ? try await countSpawn(parent.id) : false
+        let counted = try await countSpawn(parent.id)
         do {
             let created = try await createSession(
                 SessionCreateParams(
@@ -117,7 +109,7 @@ extension SessionManager {
 
     /// `session.spawnApproval.answer`: `notFound` when no open approval has the id (answered, expired or gone).
     public func answerSpawnApproval(_ params: SpawnApprovalAnswerParams) async throws {
-        guard try await spawnApprovals.answer(id: params.requestID, params.answer) else {
+        guard await spawnApprovals.answer(id: params.requestID, params.answer) else {
             throw ProtocolError(code: .notFound, message: "No such spawn approval")
         }
     }
@@ -135,33 +127,6 @@ extension SessionManager {
             throw ProtocolError(code: .permissionDenied, message: "A session created by another session can't create sessions itself")
         }
         return parent
-    }
-
-    /// Children of `parent` that still count as running: attached, not archived, and not reported done/failed.
-    func runningChildren(of parent: SessionID) async -> Int {
-        await store.children(of: parent).filter { child in
-            child.status != .archived && child.outcome?.state != .done && child.outcome?.state != .failed
-        }.count
-    }
-
-    /// Refuses (`sessionBusy`, with the reason) when `maxConcurrent` children already run, counting spawns still being made;
-    /// else holds a place for this one until `releaseSpawnReservation`.
-    private func reserveSpawn(_ parent: SessionID, budget: SpawnBudget) async throws {
-        spawnReservations[parent, default: 0] += 1
-        let others = spawnReservations[parent, default: 1] - 1
-        let running = await runningChildren(of: parent)
-        guard running + others < budget.maxConcurrent else {
-            releaseSpawnReservation(parent)
-            throw ProtocolError(
-                code: .sessionBusy,
-                message: "\(running + others) sessions created by this session are still running (the limit is \(budget.maxConcurrent)); wait for one to finish"
-            )
-        }
-    }
-
-    private func releaseSpawnReservation(_ parent: SessionID) {
-        let left = spawnReservations[parent, default: 1] - 1
-        spawnReservations[parent] = left > 0 ? left : nil
     }
 
     /// `spent` + 1 on a live budget, decided inside the store's actor turn: a concurrent spawn that already used the last

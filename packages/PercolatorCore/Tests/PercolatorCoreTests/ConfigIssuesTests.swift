@@ -145,6 +145,7 @@ import Testing
         version: 1,
         sessions: SessionsConfig(
             defaultWorkspace: .worktree,
+            spawnBudget: 5,
             autoName: AutoNameConfig(
                 enabled: true, model: "haiku", instructions: "short",
                 references: [ReferenceConfig(pattern: "#(?<id>\\d+)", label: "issue", resolve: ["gh", "issue", "view", "{id}"])],

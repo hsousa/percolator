@@ -26,8 +26,6 @@ public actor SessionManager {
     let hostID: HostID
     /// Open `session.spawn` approvals (#699, `+Spawn`).
     let spawnApprovals: SpawnApprovals
-    /// Spawns past their budget/concurrency check whose child isn't stored yet, per parent: counted with the stored children.
-    var spawnReservations: [SessionID: Int] = [:]
     /// Child events waiting for their parent's next turn (#700, `+ChildEvents`).
     var childEvents: [SessionID: [ChildEvent]] = [:]
     /// Messages waiting for their recipient's next turn (#701, `+Messages`).

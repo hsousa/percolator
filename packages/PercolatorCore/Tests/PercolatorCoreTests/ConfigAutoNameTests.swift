@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
@@ -113,6 +114,27 @@ import Testing
         #expect(config.autoName.instructions == "global")
         let messages = issues.map(\.message).filter { $0.contains(#""sessions.autoName.instructions" is only allowed in the global config"#) }
         #expect(messages.count == 2)
+    }
+
+    @Test func repoSpawnBudgetIsDroppedWithAnIssue() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"sessions": {"spawnBudget": 3}}"#, to: f.global)
+        try f.write(#"{"sessions": {"spawnBudget": 50}}"#, to: f.repoFile)
+        try f.write(#"{"sessions": {"spawnBudget": 40}}"#, to: f.localFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).loadApprovingLocal(repositoryRoot: f.repo)
+        #expect(config.spawnBudget == 3, "a repo can't raise the sessions its agent may start unasked")
+        #expect(issues.map(\.message).filter { $0.contains(#""sessions.spawnBudget" is only allowed in the global config"#) }.count == 2)
+    }
+
+    @Test func spawnBudgetDefaultsAndClamps() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.spawnBudget == SpawnBudget.defaultMax)
+        for (written, resolved) in [(0, 1), (-4, 1), (999, SpawnBudget.ceiling), (7, 7)] {
+            try f.write(#"{"sessions": {"spawnBudget": \#(written)}}"#, to: f.global)
+            #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.spawnBudget == resolved)
+        }
     }
 
     @Test func repoInstructionsDoNotChangeTheTrustHash() throws {

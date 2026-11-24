@@ -80,9 +80,9 @@ import PercolatorProtocol
         let (store, link) = await connected()
         store.noteSpawnApproval(Self.request("a"))
         store.noteSpawnApproval(Self.request("b"))
-        try await store.answerSpawnApproval("a", .allowBudget(max: 4, maxConcurrent: 2))
+        try await store.answerSpawnApproval("a", .allow)
         #expect(ids(store) == ["b"])
-        #expect(link.intents == [.spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "a", answer: .allowBudget(max: 4, maxConcurrent: 2)))])
+        #expect(link.intents == [.spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "a", answer: .allow))])
         await store.stop()
     }
 
@@ -102,7 +102,7 @@ import PercolatorProtocol
         }
         store.noteSpawnApproval(Self.request("a"))
         store.noteSpawnApproval(Self.request("b"))
-        await #expect(throws: ProtocolError.self) { try await store.answerSpawnApproval("a", .allowOnce) }
+        await #expect(throws: ProtocolError.self) { try await store.answerSpawnApproval("a", .allow) }
         #expect(ids(store) == ["b"])
         await store.stop()
     }

@@ -40,7 +40,7 @@ import PercolatorProtocol
     }
 
     /// A spawn answered with `answer`, for tests that only need the child it makes.
-    private func spawn(_ rig: Rig, answer given: SpawnApprovalAnswer = .allowOnce, from session: SessionID? = nil) async throws -> Session {
+    private func spawn(_ rig: Rig, answer given: SpawnApprovalAnswer = .allow, from session: SessionID? = nil) async throws -> Session {
         let (task, request) = try await startSpawn(rig, params(rig, from: session))
         try await answer(rig, request, given)
         return try await task.value.session
@@ -73,14 +73,13 @@ import PercolatorProtocol
         #expect(request.sessionName == "epic")
         #expect(request.promptExcerpt == "fix the flaky test")
         #expect(request.workspace == "the project root")
-        #expect(request.suggestedMax == 5 && request.suggestedMaxConcurrent == 2)
-        try await answer(rig, request, .allowOnce)
+        try await answer(rig, request, .allow)
         let child = try await task.value.session
         #expect(child.parentID == rig.parent.id)
         #expect(child.projectID == rig.project.id)
         #expect(!child.name.isEmpty)
         #expect(child.agents.first?.provider == rig.parent.agents.first?.provider)
-        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget == nil)
+        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget == SpawnBudget(max: 5, spent: 1))
         #expect(await rig.f.manager.pendingSpawnApprovals().isEmpty)
     }
 
@@ -129,7 +128,7 @@ import PercolatorProtocol
         let (task, request) = try await startSpawn(rig, params(rig))
         try await answer(rig, request, .deny)
         _ = try? await task.value
-        await expectCode(.notFound) { try await answer(rig, request, .allowOnce) }
+        await expectCode(.notFound) { try await answer(rig, request, .allow) }
     }
 
     @Test func aCancelledSpawnEndsItsApproval() async throws {
@@ -146,7 +145,7 @@ import PercolatorProtocol
         defer { Task { await stop(rig) } }
         let (task, request) = try await startSpawn(rig, params(rig))
         _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: rig.parent.id, removeWorktree: false, force: false))
-        try await answer(rig, request, .allowOnce)
+        try await answer(rig, request, .allow)
         await expectCode(.invalidRequest) { try await task.value }
         #expect(await rig.f.allSessions().count == 1)
     }
@@ -193,12 +192,19 @@ import PercolatorProtocol
 
     // MARK: Budget path
 
-    @Test func aBudgetAnswerSpawnsThisChildAndLaterOnesAskNothing() async throws {
+    /// Sets the host's `sessions.spawnBudget` in the global config the rig loads.
+    private func setHostBudget(_ rig: Rig, _ total: Int) throws {
+        let text = try String(contentsOf: rig.f.paths.configFile, encoding: .utf8)
+        try text.replacingOccurrences(of: "{", with: #"{"sessions": {"spawnBudget": \#(total)}, "#, options: [], range: text.range(of: "{"))
+            .write(to: rig.f.paths.configFile, atomically: true, encoding: .utf8)
+    }
+
+    @Test func anAllowSpawnsThisChildAndLaterOnesAskNothing() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        let first = try await spawn(rig, answer: .allowBudget(max: 3, maxConcurrent: 2))
+        let first = try await spawn(rig)
         #expect(first.parentID == rig.parent.id)
-        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget == SpawnBudget(max: 3, maxConcurrent: 2, spent: 1))
+        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget == SpawnBudget(max: 5, spent: 1))
         // No approval is raised from here: the call itself returns.
         let second = try await rig.f.manager.spawnSession(params(rig)).session
         #expect(second.parentID == rig.parent.id)
@@ -206,98 +212,104 @@ import PercolatorProtocol
         #expect(await rig.f.manager.pendingSpawnApprovals().isEmpty)
     }
 
-    @Test func anInvalidBudgetAnswerIsRefusedAndTheApprovalStaysOpen() async throws {
+    @Test func theBudgetIsTheHostSetting() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        let (task, request) = try await startSpawn(rig, params(rig))
-        await expectCode(.invalidRequest) { try await answer(rig, request, .allowBudget(max: 2, maxConcurrent: 3)) }
-        await expectCode(.invalidRequest) { try await answer(rig, request, .allowBudget(max: 0, maxConcurrent: 0)) }
-        await expectCode(.invalidRequest) { try await answer(rig, request, .allowBudget(max: SpawnBudget.ceiling + 1, maxConcurrent: 1)) }
-        #expect(await rig.f.manager.pendingSpawnApprovals().map(\.id) == [request.id])
-        try await answer(rig, request, .deny)
-        _ = try? await task.value
+        try setHostBudget(rig, 2)
+        _ = try await spawn(rig)
+        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget == SpawnBudget(max: 2, spent: 1))
     }
 
-    @Test func overTheConcurrencyLimitIsRefusedWithAReasonAndNoApproval() async throws {
+    @Test(arguments: [(0, 1), (500, SpawnBudget.ceiling)])
+    func aHostSettingOutOfRangeIsClamped(written: Int, stored: Int) async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        _ = try await spawn(rig, answer: .allowBudget(max: 5, maxConcurrent: 1))
-        await expectCode(.sessionBusy) { try await rig.f.manager.spawnSession(params(rig)) }
+        try setHostBudget(rig, written)
+        _ = try await spawn(rig)
+        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget?.max == stored)
+    }
+
+    @Test func everyChildMayRunAtOnceUnderOneBudget() async throws {
+        let rig = try await rig()
+        defer { Task { await stop(rig) } }
+        try setHostBudget(rig, 3)
+        _ = try await spawn(rig)
+        for _ in 0..<2 { _ = try await rig.f.manager.spawnSession(params(rig)) }
+        #expect(await rig.f.store.children(of: rig.parent.id).count == 3)
+        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget?.isExhausted == true)
         #expect(await rig.f.manager.pendingSpawnApprovals().isEmpty)
-        #expect(await rig.f.allSessions().count == 2)
-        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget?.spent == 1)
     }
 
-    @Test(arguments: [SessionOutcomeState.done, .failed])
-    func aFinishedChildFreesItsConcurrencySlot(state: SessionOutcomeState) async throws {
+    @Test func theSpawnPastTheBudgetAsksAgainAndAnAllowStartsAFreshOne() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        let child = try await spawn(rig, answer: .allowBudget(max: 5, maxConcurrent: 1))
-        _ = try await rig.f.manager.reportSession(SessionReportParams(sessionID: child.id, state: state, summary: "over"))
-        let next = try await rig.f.manager.spawnSession(params(rig)).session
+        try setHostBudget(rig, 1)
+        _ = try await spawn(rig)
+        let (task, request) = try await startSpawn(rig, params(rig))
+        #expect(await rig.f.store.children(of: rig.parent.id).count == 1)
+        try await answer(rig, request, .allow)
+        let next = try await task.value.session
         #expect(next.parentID == rig.parent.id)
+        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget == SpawnBudget(max: 1, spent: 1))
+        #expect(await rig.f.store.children(of: rig.parent.id).count == 2)
     }
 
-    @Test func aBlockedChildStillCounts() async throws {
+    @Test func aDeniedAskPastTheBudgetCreatesNothing() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        let child = try await spawn(rig, answer: .allowBudget(max: 5, maxConcurrent: 1))
-        _ = try await rig.f.manager.reportSession(SessionReportParams(sessionID: child.id, state: .blocked, summary: "stuck"))
-        await expectCode(.sessionBusy) { try await rig.f.manager.spawnSession(params(rig)) }
+        try setHostBudget(rig, 1)
+        _ = try await spawn(rig)
+        let (task, request) = try await startSpawn(rig, params(rig))
+        try await answer(rig, request, .deny)
+        await expectCode(.personDenied) { try await task.value }
+        #expect(await rig.f.store.children(of: rig.parent.id).count == 1)
     }
 
-    @Test func anArchivedChildFreesItsSlot() async throws {
+    @Test func aDetachedChildStillCountsAgainstTheBudget() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        let child = try await spawn(rig, answer: .allowBudget(max: 5, maxConcurrent: 1))
-        _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: child.id, removeWorktree: false, force: true))
-        _ = try await rig.f.manager.spawnSession(params(rig))
-    }
-
-    @Test func aDetachedChildFreesItsSlotButStillCountsAgainstTheBudget() async throws {
-        let rig = try await rig()
-        defer { Task { await stop(rig) } }
-        let child = try await spawn(rig, answer: .allowBudget(max: 5, maxConcurrent: 1))
+        let child = try await spawn(rig)
         _ = try await rig.f.store.updateSession(child.id) { $0.parentID = nil }
         let next = try await rig.f.manager.spawnSession(params(rig)).session
         #expect(next.parentID == rig.parent.id)
         #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget?.spent == 2)
     }
 
-    @Test func racingSpawnsNeverExceedTheConcurrencyLimit() async throws {
+    @Test func aStoredBudgetWithMaxConcurrentStillEnforcesMax() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        _ = try await spawn(rig, answer: .allowBudget(max: 10, maxConcurrent: 2))
-        let results = await withTaskGroup(of: Bool.self) { group in
-            for _ in 0..<4 { group.addTask { (try? await rig.f.manager.spawnSession(params(rig))) != nil } }
-            return await group.reduce(into: []) { $0.append($1) }
-        }
-        #expect(results.filter { $0 }.count <= 1)
-        #expect(await rig.f.store.children(of: rig.parent.id).count <= 2)
-        #expect(await rig.f.manager.spawnReservations.isEmpty)
+        let old = try JSONDecoder().decode(SpawnBudget.self, from: Data(#"{"max":2,"maxConcurrent":1,"spent":0}"#.utf8))
+        _ = try await rig.f.store.updateSession(rig.parent.id) { $0.spawnBudget = old }
+        _ = try await rig.f.manager.spawnSession(params(rig))
+        _ = try await rig.f.manager.spawnSession(params(rig))
+        #expect(await rig.f.store.children(of: rig.parent.id).count == 2, "the old concurrency limit of 1 no longer applies")
+        let (task, request) = try await startSpawn(rig, params(rig))
+        try await answer(rig, request, .deny)
+        await expectCode(.personDenied) { try await task.value }
     }
 
-    @Test func anExhaustedBudgetAsksAgain() async throws {
+    @Test func twoApprovalsAnsweredTogetherStoreOneBudget() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        let child = try await spawn(rig, answer: .allowBudget(max: 1, maxConcurrent: 1))
-        _ = try await rig.f.manager.reportSession(SessionReportParams(sessionID: child.id, state: .done, summary: "over"))
-        let (task, request) = try await startSpawn(rig, params(rig))
-        try await answer(rig, request, .allowBudget(max: 2, maxConcurrent: 1))
-        let next = try await task.value.session
-        #expect(next.parentID == rig.parent.id)
-        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget == SpawnBudget(max: 2, maxConcurrent: 1, spent: 1))
+        let (first, firstRequest) = try await startSpawn(rig, params(rig))
+        let second = Task { try await rig.f.manager.spawnSession(params(rig)) }
+        _ = await waitFor { await rig.f.manager.pendingSpawnApprovals().count == 2 }
+        let secondRequest = try #require(await rig.f.manager.pendingSpawnApprovals().last)
+        try await answer(rig, firstRequest, .allow)
+        try await answer(rig, secondRequest, .allow)
+        _ = try await first.value
+        _ = try await second.value
+        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget == SpawnBudget(max: 5, spent: 2))
     }
 
     @Test func aFailedCreateDoesNotSpendTheBudget() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        _ = try await spawn(rig, answer: .allowBudget(max: 5, maxConcurrent: 3))
+        _ = try await spawn(rig)
         await expectCode(.providerUnavailable) {
             try await rig.f.manager.spawnSession(params(rig, provider: ProviderID(rawValue: "no-such-provider")))
         }
         #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget?.spent == 1)
-        #expect(await rig.f.manager.spawnReservations.isEmpty)
         #expect(await rig.f.store.children(of: rig.parent.id).count == 1)
     }
 
@@ -306,7 +318,7 @@ import PercolatorProtocol
     @Test func aRevokedBudgetAsksAgain() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        _ = try await spawn(rig, answer: .allowBudget(max: 5, maxConcurrent: 3))
+        _ = try await spawn(rig)
         let revoked = try await rig.f.manager.revokeSpawnBudget(rig.parent.id)
         #expect(revoked.spawnBudget == nil)
         #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget == nil)
@@ -327,7 +339,8 @@ import PercolatorProtocol
     @Test func twoConcurrentSpawnsNeverSpendMoreThanTheBudget() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        _ = try await spawn(rig, answer: .allowBudget(max: 2, maxConcurrent: 2))
+        try setHostBudget(rig, 2)
+        _ = try await spawn(rig)
         let results = await withTaskGroup(of: Bool.self) { group in
             for _ in 0..<2 { group.addTask { (try? await rig.f.manager.spawnSession(params(rig))) != nil } }
             var made = 0
@@ -337,15 +350,6 @@ import PercolatorProtocol
         #expect(results == 1)
         #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget?.spent == 2)
         #expect(await rig.f.store.children(of: rig.parent.id).count == 2)
-    }
-
-    @Test func allowOnceOnAnExhaustedBudgetSpawnsWithoutSpendingMore() async throws {
-        let rig = try await rig()
-        defer { Task { await stop(rig) } }
-        _ = try await spawn(rig, answer: .allowBudget(max: 1, maxConcurrent: 1))
-        let once = try await spawn(rig, answer: .allowOnce)
-        #expect(once.parentID == rig.parent.id)
-        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget?.spent == 1)
     }
 
     @Test func aToolConnectionThatEndsRefusesItsOpenApproval() async throws {
@@ -371,7 +375,7 @@ import PercolatorProtocol
         let rig = try await rig()
         defer { Task { await stop(rig) } }
         let child = try await spawn(rig)
-        _ = try await rig.f.store.updateSession(child.id) { $0.spawnBudget = SpawnBudget(max: 5, maxConcurrent: 2) }
+        _ = try await rig.f.store.updateSession(child.id) { $0.spawnBudget = SpawnBudget(max: 5) }
         await expectCode(.permissionDenied) { try await rig.f.manager.spawnSession(params(rig, from: child.id)) }
         #expect(await rig.f.manager.pendingSpawnApprovals().isEmpty)
         #expect(await rig.f.store.children(of: child.id).isEmpty)
@@ -380,7 +384,7 @@ import PercolatorProtocol
     // MARK: Person-only and replay
 
     @Test func answeringASpawnApprovalIsPersonOnly() {
-        let answer = Request.spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .allowBudget(max: 5, maxConcurrent: 2)))
+        let answer = Request.spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .allow))
         #expect(PersonOnly.candidate(answer) == .answer)
     }
 
@@ -405,7 +409,7 @@ import PercolatorProtocol
         defer { Task { await stop(rig) } }
         let handler = handler(rig)
         let (task, request) = try await startSpawn(rig, params(rig))
-        let answered = await handler.handle(.spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: request.id, answer: .allowBudget(max: 3, maxConcurrent: 1))))
+        let answered = await handler.handle(.spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: request.id, answer: .allow)))
         #expect(answered == .accepted)
         _ = try await task.value
         #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget != nil)

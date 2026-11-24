@@ -22,13 +22,6 @@ import Testing
         return hosting.fittingSize.height
     }
 
-    @Test func theBudgetLabelNamesBothFigures() {
-        let model = SpawnApprovalModel(request: request, hostName: nil) { _, _ in }
-        #expect(model.budgetLabel.contains("5") && model.budgetLabel.contains("2"))
-        model.max = 8
-        #expect(model.budgetLabel.contains("8"))
-    }
-
     @Test func aRowDrawsTheCardAndItsButtonsArmAfterTheDelay() async {
         let model = SpawnApprovalModel(request: request, hostName: "Studio") { _, _ in }
         #expect(height(of: SpawnApprovalCard(model: model)) > 100)
@@ -40,7 +33,7 @@ import Testing
         let model = SpawnApprovalModel(request: request, hostName: nil) { _, _ in throw ProtocolError(code: .internalError, message: "x") }
         model.arm()
         let plain = height(of: SpawnApprovalCard(model: model))
-        await model.answer(.once)
+        await model.answer(.allow)
         #expect(height(of: SpawnApprovalCard(model: model)) > plain)
     }
 

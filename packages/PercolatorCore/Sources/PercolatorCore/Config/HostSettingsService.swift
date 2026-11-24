@@ -99,7 +99,7 @@ actor HostSettingsService {
             binaryPaths: Self.binaryPaths(config), agentDefaults: config.hostAgentDefaults.filter { HostSettingKey.agentDefaultProviders.contains($0.key) },
             cliDefaults: cliDefaults, legacyAgentDefaults: Self.legacyAgentDefaults(config),
             autoCompactAfter: config.autoCompactAfter, idleCompaction: config.idleCompaction,
-            autoResumeOnLimit: config.autoResumeOnLimit
+            autoResumeOnLimit: config.autoResumeOnLimit, spawnBudget: config.spawnBudget
         )
     }
 
@@ -257,6 +257,11 @@ actor HostSettingsService {
             return .config(["agent", "autoResumeOnLimit"], .bool(value))
         case (HostSettingKey.autoResumeOnLimit, .unset):
             return .config(["agent", "autoResumeOnLimit"], nil)
+        case (HostSettingKey.spawnBudget, .int(let budget)):
+            guard (1...SpawnBudget.ceiling).contains(budget) else { throw invalid("\(key) is 1...\(SpawnBudget.ceiling)") }
+            return .config(["sessions", "spawnBudget"], .int(budget))
+        case (HostSettingKey.spawnBudget, .unset):
+            return .config(["sessions", "spawnBudget"], nil)
         case (HostSettingKey.xcslotShims, .bool(let value)):
             return .config(["xcslot", "shims"], .bool(value))
         case (_, .string(let path)) where binaryPathProvider(of: key) != nil:
@@ -309,7 +314,7 @@ actor HostSettingsService {
     private static let knownKeys: Set<String> = Set([
         HostSettingKey.autoNameEnabled, HostSettingKey.autoNameModel, HostSettingKey.autoNameInstructions,
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.autoCompactAfter,
-        HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit,
+        HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.spawnBudget,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))
 
     /// The provider whose binary path `key` names (`HostSettingKey.binaryPathProviders`), else nil.

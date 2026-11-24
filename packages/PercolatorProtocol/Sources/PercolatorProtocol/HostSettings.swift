@@ -62,12 +62,17 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// The global config's `agent.autoResumeOnLimit` as resolved (default off). Nil from an older daemon or when malformed.
     /// Added in 125 (#912).
     public var autoResumeOnLimit: Bool?
+    /// The global config's `sessions.spawnBudget` as resolved (default `SpawnBudget.defaultMax`, clamped to
+    /// `1...SpawnBudget.ceiling`): the sessions an agent may start without asking again. Nil from an older daemon or when
+    /// malformed. Added in 131 (#940).
+    public var spawnBudget: Int?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
         binaryPaths: [ProviderID: String]? = nil, agentDefaults: [ProviderID: AgentSettings]? = nil,
         cliDefaults: [ProviderID: AgentSettings]? = nil, legacyAgentDefaults: AgentSettings? = nil,
-        autoCompactAfter: Int? = nil, idleCompaction: Bool? = nil, autoResumeOnLimit: Bool? = nil
+        autoCompactAfter: Int? = nil, idleCompaction: Bool? = nil, autoResumeOnLimit: Bool? = nil,
+        spawnBudget: Int? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -80,11 +85,12 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.autoCompactAfter = autoCompactAfter
         self.idleCompaction = idleCompaction
         self.autoResumeOnLimit = autoResumeOnLimit
+        self.spawnBudget = spawnBudget
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
-        case autoCompactAfter, idleCompaction, autoResumeOnLimit
+        case autoCompactAfter, idleCompaction, autoResumeOnLimit, spawnBudget
     }
 
     public init(from decoder: any Decoder) throws {
@@ -100,6 +106,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         autoCompactAfter = (try? container.decodeIfPresent(Int.self, forKey: .autoCompactAfter)) ?? nil
         idleCompaction = (try? container.decodeIfPresent(Bool.self, forKey: .idleCompaction)) ?? nil
         autoResumeOnLimit = (try? container.decodeIfPresent(Bool.self, forKey: .autoResumeOnLimit)) ?? nil
+        spawnBudget = (try? container.decodeIfPresent(Int.self, forKey: .spawnBudget)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -115,6 +122,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(autoCompactAfter, forKey: .autoCompactAfter)
         try container.encodeIfPresent(idleCompaction, forKey: .idleCompaction)
         try container.encodeIfPresent(autoResumeOnLimit, forKey: .autoResumeOnLimit)
+        try container.encodeIfPresent(spawnBudget, forKey: .spawnBudget)
     }
 }
 
@@ -185,6 +193,8 @@ public enum HostSettingKey {
     public static let idleCompaction = "agent.idleCompaction"
     /// `agent.autoResumeOnLimit`: a bool, or unset (off). Added in 125 (#912).
     public static let autoResumeOnLimit = "agent.autoResumeOnLimit"
+    /// `sessions.spawnBudget`: an int in `1...SpawnBudget.ceiling`, or unset (`SpawnBudget.defaultMax`). Added in 131 (#940).
+    public static let spawnBudget = "sessions.spawnBudget"
     /// `<provider>.binaryPath` (`claude.binaryPath`, `codex.binaryPath`): a string (absolute or `~`) or unset. Added in 85 (#457).
     public static func binaryPath(_ provider: ProviderID) -> String { "\(provider.rawValue).binaryPath" }
     /// The providers whose binary path `host.setSetting` edits (a new provider with a `binaryPath` config key joins here).

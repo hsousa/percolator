@@ -3,7 +3,7 @@ import PercolatorProtocol
 import XCTest
 
 /// `session.spawn` from an agent (#699): the agent's `.tool` connection asks for a child session, the card appears in the
-/// asking session's surface, and Allow once makes the child (the tool's request then answers `.sessionCreated`).
+/// asking session's surface, and Allow makes the child (the tool's request then answers `.sessionCreated`).
 final class SpawnApprovalUITests: PercolatorUITestCase {
     private var sessionRows: XCUIElementQuery {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "session-row-"))
@@ -31,7 +31,7 @@ final class SpawnApprovalUITests: PercolatorUITestCase {
         let first = Task.detached { try await tool.send(spawn) }
         let card = app.descendants(matching: .any)["spawn-approval"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 15), "the approval card never appeared")
-        let once = app.buttons["spawn-approval-once"]
+        let once = app.buttons["spawn-approval-allow"]
         waitUntilEnabled(once, "the buttons never armed")
         once.click()
         guard case .sessionCreated(let created) = try await first.value else { return XCTFail("the spawn wasn't answered with a created session") }

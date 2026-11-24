@@ -26,3 +26,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0020](0020-projects-have-no-home-session.md) Projects have no home session; project UI is a client-side project page (#703)
 - [0021](0021-client-minted-pending-agent-attachments.md) New Session stages attachments under a client-minted core agent id (#901)
 - [0022](0022-local-files-in-browser-tabs.md) Local files open in browser tabs as file:// pages (#929)
+- [0023](0023-spawn-budget-is-one-total.md) The spawn budget is one total, set in Settings; supersedes the budget shape of 0012 (#940)

@@ -85,6 +85,7 @@ final class ProviderUnavailableUITests: PercolatorUITestCase {
         let status = element("agents-status-codex")
         XCTAssertTrue(status.waitForExistence(timeout: 10), "the Agents pane has no Codex status")
         XCTAssertTrue(element("agents-binary-path-codex").exists, "the Agents pane has no Codex binary path field")
+        XCTAssertTrue(element("agents-spawn-budget").exists, "the Agents pane has no spawn budget row")
     }
 
     /// An agent that never sent anything switches to Claude in place: the banner goes and the daemon stores the switch.

@@ -94,7 +94,7 @@ import PercolatorProtocol
     @Test func aDetachedChildStillCountsAgainstTheParentsBudget() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        _ = try await rig.f.store.updateSession(rig.parent.id) { $0.spawnBudget = SpawnBudget(max: 3, maxConcurrent: 2, spent: 1) }
+        _ = try await rig.f.store.updateSession(rig.parent.id) { $0.spawnBudget = SpawnBudget(max: 3, spent: 1) }
         _ = try await rig.f.manager.detachSession(rig.child.id)
         #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget?.spent == 1)
     }

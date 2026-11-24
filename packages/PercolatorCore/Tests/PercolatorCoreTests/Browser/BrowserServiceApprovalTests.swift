@@ -372,6 +372,32 @@ final class Outcome: @unchecked Sendable {
         }
     }
 
+    // MARK: Local files (ADR 0022)
+
+    @Test func anAgentOpeningALocalFileNeverPrompts() async throws {
+        try await withGate { gate in
+            try await gate.rig.service.authorizeAgentOpen(session: gate.rig.session.id, url: "file:///tmp/mock/index.html")
+            #expect(gate.requested.isEmpty)
+        }
+    }
+
+    @Test func agentOpsOnALocalFilePageNeverPromptAndCdpNamesTheFilePageToTheHost() async throws {
+        try await withGate(url: "file:///tmp/mock/index.html") { gate in
+            let rig = gate.rig
+            try await rig.service.reload(rig.target, origin: .agent)
+            rig.fake.reply(for: BrowserHostOp.cdp, ok: true, result: ["m": #"{"result":{}}"#])
+            _ = try await rig.service.cdp(BrowserCdpParams(tabID: rig.tab, method: "Page.getLayoutMetrics"))
+            #expect(gate.requested.isEmpty)
+            #expect(rig.fake.requests(op: BrowserHostOp.reload).count == 1)
+            #expect(rig.fake.requests(op: BrowserHostOp.cdp).first?.args["site"] == "file:///tmp/mock/index.html")
+        }
+    }
+
+    @Test func everyLocalFilePageSharesOneOriginAndAWebPageIsAnother() {
+        #expect(BrowserService.origin(of: "file:///tmp/a/index.html") == BrowserService.origin(of: "file:///Users/x/b.html"))
+        #expect(BrowserService.origin(of: "file:///tmp/a/index.html") != BrowserService.origin(of: "https://a.test/"))
+    }
+
     // MARK: Allow once, revoke, bad sessions
 
     @Test func allowOnceCoversTheSessionsNextOpsButAnotherSessionOfTheProjectPrompts() async throws {

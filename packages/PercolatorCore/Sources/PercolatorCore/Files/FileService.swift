@@ -18,6 +18,8 @@ protocol FilesServing: Sendable {
     /// `preview.open` (#475): `path` if `read` may read it, in the form a preview tab stores (its dedup key).
     /// `touchedByCaller`: an agent's own tool call (#478), which touches `path` itself (ADR 0004).
     func previewPath(_ session: SessionID, path: String, touchedByCaller: Bool) async throws -> String
+    /// `browser.open` `path` (ADR 0022): the `file://` URL of an existing regular file, no read scope.
+    func browserFileURL(_ session: SessionID, path: String) async throws -> String
 }
 
 extension FilesServing {
@@ -31,6 +33,10 @@ extension FilesServing {
 
     func previewPath(_ session: SessionID, path: String, touchedByCaller: Bool) async throws -> String {
         throw ProtocolError(code: .invalidRequest, message: "File previews aren't available")
+    }
+
+    func browserFileURL(_ session: SessionID, path: String) async throws -> String {
+        throw ProtocolError(code: .invalidRequest, message: "Local files aren't available")
     }
 }
 
@@ -340,6 +346,43 @@ actor FileService: FilesServing {
                 throw ProtocolError(code: .invalidRequest, message: "Only a file can be previewed")
             }
             return stored
+        }
+    }
+
+    /// `browser.open` `path` (ADR 0022): the `file://` URL of an existing regular file. Workspace-relative paths are confined
+    /// (`Confinement`); absolute and `~/…` paths are taken as written, with no read scope: a browser tab shows any local
+    /// file its session's agents or the person name. Missing `notFound`; not a regular file, empty or NUL `invalidRequest`.
+    func browserFileURL(_ sessionID: SessionID, path: String) async throws -> String {
+        guard !path.isEmpty, !path.contains("\0") else {
+            throw ProtocolError(code: .invalidRequest, message: "A browser tab needs a file path")
+        }
+        let root = try await resolve(sessionID).root
+        let home = self.home
+        return try await explaining(path) {
+            try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) {
+                let url: URL
+                if path.hasPrefix("/") {
+                    url = URL(filePath: path)
+                } else if path.hasPrefix("~/") {
+                    url = URL(filePath: home + path.dropFirst())
+                } else {
+                    url = try Confinement.resolve(relative: path, in: root)
+                }
+                var info = stat()
+                guard stat(url.path(percentEncoded: false), &info) == 0 else {
+                    if errno == ENOENT || errno == ENOTDIR || errno == ELOOP {
+                        throw ProtocolError(code: .notFound, message: "No file at \(path)")
+                    }
+                    if errno == EACCES || errno == EPERM {
+                        throw ProtocolError(code: .permissionDenied, message: "Can't open \(path)")
+                    }
+                    throw ProtocolError(code: .internalError, message: "Can't open \(path): \(String(cString: strerror(errno)))")
+                }
+                guard info.st_mode & S_IFMT == S_IFREG else {
+                    throw ProtocolError(code: .invalidRequest, message: "Only a file opens in a browser tab")
+                }
+                return url.absoluteString
+            }
         }
     }
 

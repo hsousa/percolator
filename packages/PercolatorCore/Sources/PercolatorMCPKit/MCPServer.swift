@@ -97,7 +97,8 @@ public struct MCPServer: Sendable {
         hand-off, can't be closed or moved. \
         workspace_layout lists the tabs with the references the other tools take. \
         To show the person a file (a document, PDF or picture you wrote, in the workspace or outside it), open it with \
-        workspace_open kind file and its path. To show a picture inline in your reply, write ![caption](path) with its \
+        workspace_open kind file and its path; an HTML page shows there as source, so open it rendered with \
+        browser_open with its path. To show a picture inline in your reply, write ![caption](path) with its \
         absolute or workspace-relative path. \
         A folder of long-running output (a test, VM or perf run still writing) holding a `.running` file whose first \
         line is its pid is never pruned while that process lives. After a heavy run left big output, disk_usage shows \

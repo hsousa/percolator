@@ -527,6 +527,7 @@ import PercolatorProtocol
         await #expect(throws: ToolError.self) { try await context.reveal(.diff) }
         await #expect(throws: ToolError.self) { try await context.closeTerminal(Self.terminal) }
         await #expect(throws: ToolError.self) { try await context.openPreview(path: "a.md", region: nil) }
+        await #expect(throws: ToolError.self) { try await context.openBrowser(url: "", path: "a.html", region: nil) }
         await harness.finish()
     }
 }

@@ -39,7 +39,7 @@ import PercolatorProtocol
         await harness.finish()
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: ["file:///etc/passwd", "javascript:alert(1)", "ftp://example.com/"])
+    @Test(.timeLimit(.minutes(1)), arguments: ["file://server/share/x.html", "javascript:alert(1)", "ftp://example.com/"])
     func nonWebAddressesAreToolErrorsWithTheDaemonsMessage(url: String) async throws {
         let rig = try await ToolConnectionTests.rig()
         defer { Task { await rig.teardown() } }
@@ -47,7 +47,7 @@ import PercolatorProtocol
         let harness = Self.harness(rig, token: token, session: rig.mine.id)
         let result = await harness.callTool(id: 1, "browser_open", arguments: #"{"url": "\#(url)"}"#)
         #expect(result.isError == true)
-        #expect(result.text == "Only http and https addresses open in a browser tab")
+        #expect(result.text == "Only http, https and local file addresses open in a browser tab")
         #expect(await rig.f.store.session(rig.mine.id)?.browserTabs == nil)
         await harness.finish()
     }
@@ -117,7 +117,7 @@ import PercolatorProtocol
         let session = DaemonSession(socket: rig.socket, token: token, sessionID: rig.mine.id)
         #expect(try await session.browserTabs().isEmpty)
         await session.dropConnection()
-        let tab = try await session.openBrowser(url: "https://example.com/", region: nil)
+        let tab = try await session.openBrowser(url: "https://example.com/", path: nil, region: nil)
         #expect(await rig.f.store.session(rig.mine.id)?.browserTabs?.map(\.id) == [tab.id])
     }
 

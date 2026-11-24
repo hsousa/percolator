@@ -1,0 +1,1 @@
+FIXED: HTML mockups an agent shows you open as rendered pages in a browser tab instead of their source. (#929)

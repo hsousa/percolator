@@ -449,6 +449,9 @@ Verdict ClassifyUrl(const std::string& url, Origin origin) {
   if (scheme == "about") {
     return rest == "blank" && origin == Origin::Person ? Verdict::Allow : Verdict::BlockScheme;
   }
+  // Local files (ADR 0022): only Chromium's canonical form (empty host, no backslash). Http(s) pages reaching
+  // file:// is Chromium's own block; the agent's cdp Page.navigate stays http(s)-only (CheckNavigation).
+  if (scheme == "file") return IsLocalFileUrl(url) ? Verdict::Allow : Verdict::BlockScheme;
   if (scheme != "http" && scheme != "https") return Verdict::BlockScheme;
   // Special-scheme authority: any run of / and \ is skipped; the authority ends at / \ ? #.
   size_t start = rest.find_first_not_of("/\\");
@@ -458,6 +461,14 @@ Verdict ClassifyUrl(const std::string& url, Origin origin) {
   Verdict verdict = ClassifyAuthority(authority);
   if (verdict == Verdict::BlockLocalNetwork && origin == Origin::Person) return Verdict::Allow;
   return verdict;
+}
+
+bool IsLocalFileUrl(std::string_view url) {
+  if (url.size() < 8) return false;
+  for (size_t i = 0; i < 5; ++i) {
+    if (Lower(url[i]) != "file:"[i]) return false;
+  }
+  return url.substr(5, 3) == "///" && url.find('\\') == std::string_view::npos;
 }
 
 const char* VerdictReason(Verdict v) {

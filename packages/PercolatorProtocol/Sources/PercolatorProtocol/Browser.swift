@@ -212,15 +212,20 @@ public struct BrowserZoomParams: Codable, Hashable, Sendable {
 
 /// `browser.open`: a new tab (`url` empty), or the session's tab already showing `url`, placed in `region` (nil: `side`)
 /// and shown. Answered `.browserTab` with the tab's id; the tab arrives with the session's `session.upserted`.
+/// `path` (v129, ADR 0022): a local file to open as a `file://` page instead of `url` (send `url` empty); workspace-relative,
+/// absolute or `~/`; the daemon resolves it.
 public struct BrowserOpenParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var url: String
     public var region: LayoutRegion?
+    /// A local file to open as its `file://` page (129, #929, ADR 0022); `url` must be "" with it.
+    public var path: String?
 
-    public init(sessionID: SessionID, url: String, region: LayoutRegion? = nil) {
+    public init(sessionID: SessionID, url: String, region: LayoutRegion? = nil, path: String? = nil) {
         self.sessionID = sessionID
         self.url = url
         self.region = region
+        self.path = path
     }
 }
 

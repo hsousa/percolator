@@ -83,9 +83,41 @@ import PercolatorProtocol
 
     @Test func onlyWebAddressesOpen() {
         let long = "https://example.com/" + String(repeating: "a", count: BrowserTabs.maxURLBytes)
-        for url in ["file:///etc/passwd", "javascript:alert(1)", "ftp://example.com", "localhost:5173", "http://", "about:blank", long] {
+        let refused = [
+            "javascript:alert(1)", "ftp://example.com", "localhost:5173", "http://", "about:blank", long,
+            // ADR 0022: only Chromium's canonical local-file form (empty host, absolute path) is a file page.
+            "file://server/share/x.html", "file://localhost/tmp/a.html", "file:/tmp/a.html", "file:tmp/a.html", "file://",
+        ]
+        for url in refused {
             #expect(code { _ = try BrowserTabs.open(url: url, region: .side, in: Self.session(), newID: Self.fresh) } == .invalidRequest, "\(url)")
         }
+    }
+
+    /// ADR 0022 (#929): a local file is a browser page; reopening the same file reuses its tab; the host's commits of file
+    /// pages (a link to a sibling page) are stored; a file page has no origin, so no favicon carries over.
+    @Test func aLocalFilePageOpensReusesItsTabAndCommits() throws {
+        let page = "file:///tmp/mock%20dir/index.html"
+        let (opened, id) = try BrowserTabs.open(url: page, region: nil, in: Self.session(), newID: Self.fresh)
+        #expect(id == Self.fresh)
+        #expect(opened.browserTabs == [BrowserTab(id: Self.fresh, url: page)])
+        let (again, reused) = try BrowserTabs.open(url: page, region: nil, in: opened, newID: Self.first)
+        #expect(reused == Self.fresh)
+        #expect(again == opened)
+        let moved = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.fresh, url: "file:///tmp/mock%20dir/about.html"), in: opened)
+        #expect(moved.browserTabs?.first?.url == "file:///tmp/mock%20dir/about.html")
+        #expect(BrowserTabs.origin(of: page) == nil)
+    }
+
+    /// The daemon builds a file URL with Foundation, the host commits Chromium's spelling of it: one file, one tab.
+    @Test func aLocalFileReopensItsTabHoweverItsURLIsEscaped() throws {
+        let chromium = BrowserTab(id: Self.first, url: "file:///tmp/a%20[x].html")
+        let foundation = URL(filePath: "/tmp/a [x].html").absoluteString
+        #expect(foundation != chromium.url)
+        let (_, reused) = try BrowserTabs.open(url: foundation, region: nil, in: Self.session(tabs: [chromium]), newID: Self.fresh)
+        #expect(reused == Self.first)
+        let other = BrowserTab(id: Self.first, url: "file:///tmp/a%20[y].html")
+        let (_, fresh) = try BrowserTabs.open(url: foundation, region: nil, in: Self.session(tabs: [other]), newID: Self.fresh)
+        #expect(fresh == Self.fresh)
     }
 
     @Test func aSessionHoldsAtMostMaxTabs() {

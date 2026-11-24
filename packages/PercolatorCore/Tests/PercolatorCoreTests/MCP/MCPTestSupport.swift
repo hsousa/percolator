@@ -10,20 +10,21 @@ actor FakeToolContext: ToolContext {
     static let host = HostID(rawValue: "mac")
     var tabs: [BrowserTab] = []
     var failure: (any Error)?
-    var opened: [(url: String, region: LayoutRegion?)] = []
+    var opened: [(url: String, path: String?, region: LayoutRegion?)] = []
     var listed = 0
     private let openWaitsForList: Bool
     private var listWaiters: [CheckedContinuation<Void, Never>] = []
 
     func fail(with error: (any Error)?) { failure = error }
 
-    func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab {
+    /// A `path` opens as `file:///ws/<path>` (the daemon resolves it; this stands in for the answer).
+    func openBrowser(url: String, path: String?, region: LayoutRegion?) async throws -> BrowserTab {
         if openWaitsForList && listed == 0 {
             await withCheckedContinuation { listWaiters.append($0) }
         }
         if let failure { throw failure }
-        opened.append((url, region))
-        let tab = BrowserTab(id: BrowserTabID(host: Self.host, local: "t\(opened.count)"), url: url)
+        opened.append((url, path, region))
+        let tab = BrowserTab(id: BrowserTabID(host: Self.host, local: "t\(opened.count)"), url: path.map { "file:///ws/\($0)" } ?? url)
         tabs.append(tab)
         return tab
     }

@@ -2,7 +2,7 @@ import Foundation
 import PercolatorProtocol
 
 /// The browser tools (#258): open and list the session's browser tabs (`workspace_close` closes one, #67); page tools in BrowserPageTools/BrowserNavigationTools (#318). Arguments are
-/// checked here (a bad one never reaches the daemon); the daemon still validates addresses (http/https only) and tab
+/// checked here (a bad one never reaches the daemon); the daemon still validates addresses (http/https, local files) and tab
 /// ownership, and its refusal comes back as the tool's error text.
 public enum BrowserTools {
     public static let all: [ToolDefinition] = [open, list] + BrowserPageTools.all + BrowserNavigationTools.all
@@ -17,15 +17,22 @@ public enum BrowserTools {
         name: "browser_open",
         description: """
             Open a web page in a browser tab of this Percolator session, where the person can see it next to the \
-            conversation. Reuses the session's tab already showing that address; a new tab joins the session's other \
-            browser tabs where the person put them. To show a change to a page you opened, browser_reload its tab instead \
-            of opening a new address and closing the old tab. Only http and https addresses; a loopback or local-network address is refused (local-network), as in browser_navigate. Shows the tab to the person \
-            (reveal) unless reveal is false; close it with workspace_close.
+            conversation. Give url (http or https; a loopback or local-network address is refused (local-network), as in \
+            browser_navigate) or path: a local HTML file (a mockup or page you wrote) opens rendered as a file:// page. \
+            In such a page ES modules and fetch() don't load: bundle or inline its scripts; relative CSS, scripts and \
+            images beside it load. Reuses the session's tab already showing that address; a new tab joins the session's \
+            other browser tabs where the person put them. To show a change to a page you opened, browser_reload its tab \
+            instead of opening a new address and closing the old tab. Shows the tab to the person (reveal) unless reveal \
+            is false; close it with workspace_close.
             """,
         inputSchema: .object([
             "type": .string("object"),
             "properties": .object([
-                "url": .object(["type": .string("string"), "description": .string("The http or https address to open.")]),
+                "url": .object(["type": .string("string"), "description": .string("The http or https address to open. Leave it out with path.")]),
+                "path": .object([
+                    "type": .string("string"),
+                    "description": .string("A local file to open as a page instead of url: absolute, ~/…, or relative to the workspace."),
+                ]),
                 "region": .object([
                     "type": .string("string"),
                     "enum": .array(LayoutRegion.allCases.map { .string($0.rawValue) }),
@@ -37,12 +44,29 @@ public enum BrowserTools {
                 ]),
                 "reveal": WorkspaceTools.revealProperty,
             ]),
-            "required": .array([.string("url")]),
             "additionalProperties": .bool(false),
         ])
     ) { arguments, context in
-        let url = try string("url", in: arguments)
-        guard !url.allSatisfy(\.isWhitespace) else { throw ToolError("url must be an http or https address") }
+        guard arguments.objectValue != nil else { throw ToolError("Arguments must be an object with url or path") }
+        let given = { (name: String) in arguments[name].map { $0 != .null } ?? false }
+        var url = ""
+        var path: String?
+        switch (given("url"), given("path")) {
+        case (true, true):
+            throw ToolError("Give url or path, not both")
+        case (false, false):
+            throw ToolError("url (an http or https address) or path (a local file) is required")
+        case (true, false):
+            url = try string("url", in: arguments)
+            guard !url.allSatisfy(\.isWhitespace) else { throw ToolError("url must be an http or https address") }
+        case (false, true):
+            let value = try string("path", in: arguments)
+            guard !value.isEmpty, value.utf8.count <= WorkspaceTools.maxPathBytes,
+                  !value.contains(where: { $0 == "\0" || $0.isNewline }) else {
+                throw ToolError("path must be one line of at most \(WorkspaceTools.maxPathBytes) bytes")
+            }
+            path = value
+        }
         var region: LayoutRegion?
         if let value = arguments["region"], value != .null {
             guard let raw = value.stringValue, let parsed = LayoutRegion(rawValue: raw) else {
@@ -60,7 +84,7 @@ public enum BrowserTools {
         if let session = try? await context.session() {
             region = session.effectiveLayout.region(forAgentOpening: .browser(BrowserTabID(host: session.id.host, local: "")), named: region)
         }
-        let tab = try await context.openBrowser(url: url, region: region)
+        let tab = try await context.openBrowser(url: url, path: path, region: region)
         let note = reveal ? await WorkspaceTools.revealNote(.browser(tab.id), context: context) : ""
         return ToolResult(text: "Opened \(WorkspaceTab.reference(.browser(tab.id))) \(tab.url)\(note)")
     }

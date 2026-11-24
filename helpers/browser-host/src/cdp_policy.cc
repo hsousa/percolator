@@ -150,6 +150,11 @@ std::optional<std::string> UrlOrigin(std::string_view url) {
 
 std::optional<CdpError> CdpSiteRefusal(std::string_view site, std::string_view committed) {
   auto blank = [](std::string_view u) { return u.empty() || u == "about:blank"; };
+  // Every canonical local file page is one site (ADR 0022).
+  if (IsLocalFileUrl(site) || IsLocalFileUrl(committed)) {
+    if (IsLocalFileUrl(site) && IsLocalFileUrl(committed)) return std::nullopt;
+    return CdpError{-32000, "page not on the authorized site"};
+  }
   if (blank(site)) {
     if (blank(committed)) return std::nullopt;
   } else if (std::optional<std::string> want = UrlOrigin(site)) {

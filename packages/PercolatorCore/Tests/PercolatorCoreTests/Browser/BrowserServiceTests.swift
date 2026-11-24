@@ -339,7 +339,7 @@ import PercolatorProtocol
 
     @Test func hostileRequestsAreRefusedWithoutAHostTab() async throws {
         try await withRig { rig in
-            await expectCode(.invalidRequest) { try await rig.service.navigate(BrowserNavigateParams(tabID: rig.tab, url: "file:///etc/passwd"), origin: .person) }
+            await expectCode(.invalidRequest) { try await rig.service.navigate(BrowserNavigateParams(tabID: rig.tab, url: "file://server/etc/passwd"), origin: .person) }
             await expectCode(.invalidRequest) { try await rig.service.navigate(BrowserNavigateParams(tabID: rig.tab, url: ""), origin: .person) }
             await expectCode(.invalidRequest) { _ = try await rig.service.geometry(BrowserGeometryParams(tabID: rig.tab, w: 0, h: 10)) }
             await expectCode(.invalidRequest) { _ = try await rig.service.geometry(BrowserGeometryParams(tabID: rig.tab, w: 10, h: 16385)) }

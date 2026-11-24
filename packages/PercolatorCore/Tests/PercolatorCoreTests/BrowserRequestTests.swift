@@ -60,7 +60,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let (h, session) = try await seeded(f)
-        guard case let .failure(bad) = await h.handle(.browserOpen(BrowserOpenParams(sessionID: session.id, url: "file:///etc/hosts"))) else {
+        guard case let .failure(bad) = await h.handle(.browserOpen(BrowserOpenParams(sessionID: session.id, url: "file://server/etc/hosts"))) else {
             Issue.record("expected failure"); return
         }
         #expect(bad.code == .invalidRequest)

@@ -84,6 +84,11 @@ import Testing
         #expect(TabPresentation(surface: .browser(id), session: session).title == "localhost:5173")
         session.browserTabs = [BrowserTab(id: id, url: "")]
         #expect(TabPresentation(surface: .browser(id), session: session).title == "New Tab")
+        // A local file page without a <title> (ADR 0022) is named by its file.
+        session.browserTabs = [BrowserTab(id: id, url: "file:///tmp/mock%20dir/index%20page.html")]
+        #expect(TabPresentation(surface: .browser(id), session: session).title == "index page.html")
+        session.browserTabs = [BrowserTab(id: id, url: "file:///")]
+        #expect(TabPresentation(surface: .browser(id), session: session).title == "New Tab")
         session.browserTabs = nil
         #expect(TabPresentation(surface: .browser(id), session: session).title == "New Tab")
     }

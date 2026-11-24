@@ -291,7 +291,10 @@ public struct ToolSummary: Equatable, Sendable {
         // Codex's `mcpToolCall` nests the tool's arguments under `arguments`; Claude's input is the arguments.
         let arguments = input["arguments"] ?? input
         let ref = arguments["ref"]?.stringValue.map { oneLine($0, limit: browserTitleLimit) }
-        let place = arguments["url"]?.stringValue.map { oneLine(BrowserURL.hostAndPort($0) ?? $0, limit: browserPlaceLimit) }
+        // A local file (ADR 0022: `browser_open` `path`, or a file:// address) is named by its file.
+        let place = (arguments["url"]?.stringValue.map { BrowserURL.hostAndPort($0) ?? TabPresentation.localFileName($0) ?? $0 }
+            ?? arguments["path"]?.stringValue.map { fileName($0) })
+            .map { oneLine($0, limit: browserPlaceLimit) }
         switch tool {
         case "browser_open":
             return place.map { String(localized: "Opened \($0)", bundle: #bundle) } ?? String(localized: "Opened page", bundle: #bundle)

@@ -178,6 +178,15 @@ import Testing
         #expect(title("https://example.com/a") == "Opened example.com")
     }
 
+    /// ADR 0022 (#929): a local HTML file opened by path names the file; a file:// address its file too.
+    @Test func aBrowserOpenOfALocalFileNamesTheFile() {
+        let open = { (arguments: [String: JSONValue]) in ToolSummary(Self.tool("mcp__percolator__browser_open", arguments)).title }
+        #expect(open(["path": .string("/tmp/mock dir/index.html")]) == "Opened index.html")
+        #expect(open(["path": .string("site/about.html")]) == "Opened about.html")
+        #expect(open(["url": .string("file:///tmp/mock%20dir/page.html")]) == "Opened page.html")
+        #expect(ToolSummary(Self.tool("mcp__percolator__browser_navigate", ["url": .string("file:///tmp/b.html")])).title == "Went to b.html")
+    }
+
     @Test func aBrowserOpenFallsBackWhenTheURLIsMissingOrUnusable() {
         #expect(ToolSummary(Self.tool("mcp__percolator__browser_open", [:])).title == "Opened page")
         #expect(ToolSummary(Self.tool("mcp__percolator__browser_open", ["url": .number(3)])).title == "Opened page")

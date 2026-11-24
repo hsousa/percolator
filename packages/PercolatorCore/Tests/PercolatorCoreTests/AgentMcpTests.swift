@@ -68,6 +68,14 @@ import Testing
         #expect(WorkspaceTools.all.contains { $0.name == McpServerLaunch.workspaceOpenTool })
     }
 
+    /// #929 (ADR 0022): agents kept showing an HTML mockup through the file preview, which shows its source, because the
+    /// hint sent static files there. The hint and the server instructions now send HTML to `browser_open` `path`.
+    @Test func theHintsSendAnHTMLFileToBrowserOpenPathNotTheFilePreview() {
+        #expect(McpServerLaunch.browserHint.contains("`browser_open` with its `path`"))
+        #expect(!McpServerLaunch.browserHint.contains("for a static file use `workspace_open` kind file"))
+        #expect(MCPServer.instructions.contains("browser_open with its path"))
+    }
+
     /// The launch hint names every tool `percolator-mcp` serves (#291), browser first, and a grant carries it.
     @Test func theHintNamesEveryToolTheKitServes() async throws {
         for tool in MCPLaunch.registry.tools {

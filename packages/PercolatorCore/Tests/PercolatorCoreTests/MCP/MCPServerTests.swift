@@ -115,7 +115,7 @@ import PercolatorMCPKit
 
     /// Each browser tool's properties and their JSON schema types: string unless noted.
     static let browserPropertyTypes: [String: [String: String]] = [
-        "browser_open": ["url": "string", "region": "string", "reveal": "boolean"],
+        "browser_open": ["url": "string", "path": "string", "region": "string", "reveal": "boolean"],
         "browser_list": [:],
         "browser_snapshot": ["tab": "string"],
         "browser_click": ["tab": "string", "ref": "string"],
@@ -151,7 +151,7 @@ import PercolatorMCPKit
             #expect(Set(required).isSubset(of: properties.keys), "\(name)")
         }
         let open = try #require(tools.first { $0["name"] == .string("browser_open") })
-        #expect(open["inputSchema"]?["required"] == .array([.string("url")]))
+        #expect(open["inputSchema"]?["required"] == nil, "url or path: exactly one, checked by the tool")
         #expect(open["inputSchema"]?["properties"]?["region"]?["enum"] == .array([.string("main"), .string("bottom"), .string("side")]))
         await harness.finish()
     }
@@ -170,6 +170,35 @@ import PercolatorMCPKit
         let opened = await context.opened
         #expect(opened.map(\.url) == ["https://example.com/", "http://localhost:3000/"])
         #expect(opened.map(\.region) == [nil, .main])
+        #expect(opened.map(\.path) == [nil, nil])
+        await harness.finish()
+    }
+
+    /// ADR 0022 (#929): an HTML file the agent wrote opens as a rendered page; the daemon resolves the path.
+    @Test(.timeLimit(.minutes(1)))
+    func browserOpenWithAPathOpensTheLocalFileAsAPage() async {
+        let context = FakeToolContext()
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "browser_open", arguments: #"{"path": "mock/index.html"}"#)
+        #expect(result.isError == false)
+        #expect(result.text == "Opened browser:t1 file:///ws/mock/index.html")
+        let opened = await context.opened
+        #expect(opened.map(\.url) == [""])
+        #expect(opened.map(\.path) == ["mock/index.html"])
+        await harness.finish()
+    }
+
+    /// The hint and the tool descriptions send an HTML file to `browser_open` `path`, never to the file preview (which
+    /// shows its source).
+    @Test(.timeLimit(.minutes(1)))
+    func theBrowserToolDescriptionsSendLocalHTMLToBrowserOpenPath() async throws {
+        let harness = MCPHarness(registry: .browser(), context: FakeToolContext())
+        let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
+        let description = { (name: String) in tools.first { $0["name"] == .string(name) }?["description"]?.stringValue ?? "" }
+        #expect(description("browser_open").contains("path"))
+        #expect(description("browser_open").contains("HTML"))
+        #expect(description("browser_navigate").contains("browser_open"))
+        #expect(!description("browser_open").contains("workspace_open"))
         await harness.finish()
     }
 
@@ -230,6 +259,9 @@ import PercolatorMCPKit
         ("browser_open", #"{"url": "https://a.b/", "region": "MAIN"}"#),
         ("browser_open", #"{"url": ""}"#), ("browser_open", #"{"url": " \t\n "}"#),
         ("browser_open", #"{"url": "https://a.b/", "reveal": "yes"}"#),
+        ("browser_open", #"{"url": "https://a.b/", "path": "a.html"}"#), ("browser_open", #"{"path": ""}"#),
+        ("browser_open", #"{"path": 5}"#), ("browser_open", #"{"path": "a\u0000b.html"}"#), ("browser_open", #"{"path": "a\nb.html"}"#),
+        ("browser_open", "{\"path\": \"\(String(repeating: "a", count: 4097))\"}"),
         ("browser_snapshot", "{}"), ("browser_snapshot", #"{"tab": 1}"#), ("browser_snapshot", #"{"tab": "nocolon"}"#),
         ("browser_snapshot", #"{"tab": "mac:a\nb"}"#), ("browser_snapshot", #"{"tab": "mac:a b"}"#), ("browser_snapshot", #"{"tab": ":a"}"#),
         ("browser_snapshot", #"{"tab": "mac:\u0000"}"#), ("browser_snapshot", "{\"tab\": \"mac:\(String(repeating: "a", count: 300))\"}"),

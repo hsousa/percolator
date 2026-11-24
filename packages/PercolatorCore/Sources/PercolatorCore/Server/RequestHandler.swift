@@ -744,7 +744,16 @@ public struct RequestHandler: RequestHandling {
         // #547: an unverified caller's prompts and answers are its connection's; without one it can't have any.
         if unverified, connection == nil { return .failure(Self.personRequired(request)) }
         switch request {
-        case .browserOpen(let params):
+        case .browserOpen(var params):
+            // `path` (ADR 0022): a local file opens as its `file://` page, for agents and the person on any client alike.
+            if let path = params.path {
+                guard params.url.isEmpty else {
+                    return .failure(ProtocolError(code: .invalidRequest, message: "Give a browser tab a url or a path, not both"))
+                }
+                guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "Local files aren't available")) }
+                params.url = try await files.browserFileURL(params.sessionID, path: path)
+                params.path = nil
+            }
             // An agent's (or unverified caller's, #520) URL is gated like any navigation (the person's `browser.open` never is).
             let caller: BrowserCaller = if unverified, let connection { .unverified(connection) } else { .agent }
             if isTool || unverified { try await browser?.authorizeAgentOpen(session: params.sessionID, url: params.url, caller: caller) }

@@ -24,7 +24,7 @@ import PercolatorProtocol
         let rig = try await ToolConnectionTests.rig(browserHost: fake, agentPacing: .zero)
         let token = await rig.tokens.mint(scope: try rig.scope(of: rig.mine))
         let opener = DaemonSession(socket: rig.socket, token: token, sessionID: rig.mine.id)
-        let tab = try await opener.openBrowser(url: "https://example.com/", region: nil).id
+        let tab = try await opener.openBrowser(url: "https://example.com/", path: nil, region: nil).id
         return Setup(rig: rig, fake: fake, token: token, tab: tab)
     }
 

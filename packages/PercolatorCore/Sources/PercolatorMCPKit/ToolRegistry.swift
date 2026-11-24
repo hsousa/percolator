@@ -3,7 +3,7 @@ import PercolatorProtocol
 
 /// The daemon, as the tools see it: everything is scoped to the session the token was minted for.
 public protocol ToolContext: Sendable {
-    func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab
+    func openBrowser(url: String, path: String?, region: LayoutRegion?) async throws -> BrowserTab
     func browserTabs() async throws -> [BrowserTab]
 
     // Workspace tools (#67, ADR 0001): this session's layout. The daemon allows only its own session, never closing or

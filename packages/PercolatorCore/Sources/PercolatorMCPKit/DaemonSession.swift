@@ -65,8 +65,8 @@ public actor DaemonSession: ToolContext {
         self.bootPoll = bootPoll
     }
 
-    public func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab {
-        let response = try await send(.browserOpen(BrowserOpenParams(sessionID: sessionID, url: url, region: region)))
+    public func openBrowser(url: String, path: String?, region: LayoutRegion?) async throws -> BrowserTab {
+        let response = try await send(.browserOpen(BrowserOpenParams(sessionID: sessionID, url: url, region: region, path: path)))
         guard case .browserTab(let id) = response else { throw Self.unexpected(response) }
         let deadline = ContinuousClock.now + tabWait
         while ContinuousClock.now < deadline {

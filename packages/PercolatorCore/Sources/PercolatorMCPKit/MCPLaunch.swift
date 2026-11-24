@@ -36,7 +36,7 @@ public enum MCPLaunch {
 struct UnavailableContext: ToolContext {
     let message: String
 
-    func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab { throw ToolError(message) }
+    func openBrowser(url: String, path: String?, region: LayoutRegion?) async throws -> BrowserTab { throw ToolError(message) }
     func browserTabs() async throws -> [BrowserTab] { throw ToolError(message) }
     var agentID: AgentID? { nil }
     func session() async throws -> Session { throw ToolError(message) }

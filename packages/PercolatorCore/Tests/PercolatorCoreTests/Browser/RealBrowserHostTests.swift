@@ -52,7 +52,7 @@ struct RealBrowserHostTests {
             let agentLoopback = await hostError { try await client.navigate(tab: "t1", url: host.url("/index.html?agent"), origin: .agent) }
             #expect(agentLoopback == .blocked("local-network"))
             for origin in [BrowserNavigationOrigin.agent, .person] {
-                let file = await hostError { try await client.navigate(tab: "t1", url: "file:///etc/hosts", origin: origin) }
+                let file = await hostError { try await client.navigate(tab: "t1", url: "file://server/etc/hosts", origin: origin) }
                 #expect(file == .blocked("scheme"), "file: for \(origin)")
                 let linkLocal = await hostError { try await client.navigate(tab: "t1", url: "http://169.254.169.254/", origin: origin) }
                 #expect(linkLocal == .blocked("link-local"), "link-local for \(origin)")

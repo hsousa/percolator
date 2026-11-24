@@ -26,6 +26,8 @@ extension BrowserService {
         let (session, stored) = try await liveTab(tab)
         let url = targetURL ?? stored.url
         guard !Self.isBlank(url) else { return nil }
+        // A local file page never prompts (ADR 0022); returned so the host's cdp still checks the page stayed a file page.
+        if BrowserTabs.isLocalFile(url) { return url }
         let project = try await projectPath(of: session)
         try await approvals.authorize(session: session.id, tab: tab, project: project, url: url, caller: caller)
         return url
@@ -39,15 +41,17 @@ extension BrowserService {
         return Self.isBlank(stored.url) ? nil : Self.origin(of: stored.url)
     }
 
-    /// `scheme://host:port` (lowercased; the URL itself when unparsable, so any change still differs).
+    /// `scheme://host:port` (lowercased; the URL itself when unparsable, so any change still differs); every local file
+    /// page is one origin, `file://` (ADR 0022).
     static func origin(of url: String) -> String {
+        if BrowserTabs.isLocalFile(url) { return "file://" }
         guard let parts = URLComponents(string: url), let scheme = parts.scheme?.lowercased(), let host = parts.host?.lowercased() else { return url }
         return "\(scheme)://\(host):\(parts.port ?? (scheme == "https" ? 443 : 80))"
     }
 
     /// `browser.open` by an agent: the tab doesn't exist yet, so the gate names the session.
     func authorizeAgentOpen(session id: SessionID, url: String, caller: BrowserCaller = .agent) async throws {
-        guard let approvals, !Self.isBlank(url) else { return }
+        guard let approvals, !Self.isBlank(url), !BrowserTabs.isLocalFile(url) else { return }
         guard let session = await store.session(id), session.status != .archived else {
             throw ProtocolError(code: .notFound, message: "No such session \(id)")
         }

@@ -156,6 +156,7 @@
 ///     archive (`session.archive`, never forced) only its own attached children (#702)
 /// 128: agent event `compaction` (`CompactionActivity`: active + start), `Conversation.compaction` (optional, omitted
 ///     while nil): the live "compacting" state of an agent (#910)
+/// 129: `browser.open` optional `path`: a local file opened as a file:// page (ADR 0022, #929)
 public enum ProtocolVersion {
-    public static let current = 128
+    public static let current = 129
 }

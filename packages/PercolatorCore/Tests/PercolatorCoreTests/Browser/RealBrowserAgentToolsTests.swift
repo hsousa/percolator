@@ -19,7 +19,7 @@ actor HostToolContext: ToolContext {
     }
     func navigateBrowser(tab: BrowserTabID, url: String) async throws { try await client.navigate(tab: tab.local, url: url, origin: .agent) }
     func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws { throw Self.unused }
-    func openBrowser(url: String, region: LayoutRegion?) async throws -> BrowserTab { throw Self.unused }
+    func openBrowser(url: String, path: String?, region: LayoutRegion?) async throws -> BrowserTab { throw Self.unused }
     func browserTabs() async throws -> [BrowserTab] { [] }
     nonisolated var agentID: AgentID? { nil }
     func session() async throws -> Session { throw Self.unused }

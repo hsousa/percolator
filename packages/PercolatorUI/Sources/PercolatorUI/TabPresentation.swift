@@ -10,11 +10,19 @@ public struct TabPresentation: Equatable, Sendable {
     /// A browser tab's favicon (#398, PNG); the strip shows it in place of `symbol` when it decodes. Nil elsewhere.
     public private(set) var favicon: Data?
 
-    /// A browser tab's title: the page's, else the URL's host:port, else "New Tab" (nothing loaded yet).
+    /// A browser tab's title: the page's, else the URL's host:port (a local file page's file name), else "New Tab"
+    /// (nothing loaded yet).
     public static func browserTitle(_ tab: BrowserTab?) -> String {
         if let title = tab?.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
-        if let url = tab?.url, let place = BrowserURL.hostAndPort(url) { return place }
+        if let url = tab?.url, let place = BrowserURL.hostAndPort(url) ?? localFileName(url) { return place }
         return String(localized: "New Tab", bundle: #bundle)
+    }
+
+    /// The file name a `file://` address names (ADR 0022), decoded; nil for anything else or a bare folder.
+    static func localFileName(_ url: String) -> String? {
+        guard url.prefix(7).lowercased() == "file://", let parsed = URL(string: url) else { return nil }
+        let name = parsed.lastPathComponent
+        return name.isEmpty || name == "/" ? nil : name
     }
 
     public init(surface: Surface, session: Session) {

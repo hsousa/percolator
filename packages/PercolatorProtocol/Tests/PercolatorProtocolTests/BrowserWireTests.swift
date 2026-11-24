@@ -88,6 +88,22 @@ import Testing
         #expect(try roundTrip(answer) == answer)
     }
 
+    @Test func openWithAPathEncodesItAndRoundTrips() throws {
+        let params = BrowserOpenParams(sessionID: Self.sessionID, url: "", path: "site/index.html")
+        let json = String(decoding: try PercolatorJSON.encoder().encode(params), as: UTF8.self)
+        #expect(json.contains(#""path":"site/index.html""#))
+        #expect(try roundTrip(params) == params)
+    }
+
+    @Test func openWithoutAPathOmitsItAndAV127PayloadDecodesNil() throws {
+        let json = String(decoding: try PercolatorJSON.encoder().encode(BrowserOpenParams(sessionID: Self.sessionID, url: "")), as: UTF8.self)
+        #expect(!json.contains("path"))
+        let old = Data(#"{"region":"side","sessionID":"h:s","url":"http://localhost:5173"}"#.utf8)
+        let params = try PercolatorJSON.decoder().decode(BrowserOpenParams.self, from: old)
+        #expect(params.path == nil)
+        #expect(params.url == "http://localhost:5173")
+    }
+
     @Test func openWithoutARegionDecodesNil() throws {
         let data = Data(#"{"sessionID":"h:s","url":""}"#.utf8)
         let params = try PercolatorJSON.decoder().decode(BrowserOpenParams.self, from: data)

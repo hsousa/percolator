@@ -245,6 +245,43 @@ import PercolatorClient
         #expect(await rig.f.store.session(rig.other.id)?.browserTabs?.map(\.id) == [otherTab])
     }
 
+    /// ADR 0022 (#929): a tool's `browser.open` `path` opens the file as a `file://` page tab (any file the user can read,
+    /// not only the read scope), as the person's does; `path` with an address, a missing file or a folder is refused.
+    @Test(.timeLimit(.minutes(1)))
+    func browserOpenWithAPathOpensALocalFilePageForAToolAndThePerson() async throws {
+        let rig = try await Self.rig(files: true)
+        defer { Task { await rig.teardown() } }
+        let outside = try TempDir()
+        defer { outside.remove() }
+        let page = outside.url.appending(path: "index.html")
+        try Data("<p>mock</p>".utf8).write(to: page)
+        let pagePath = page.path(percentEncoded: false)
+        let (client, hello) = try await Self.hello(rig, kind: .tool, token: await rig.tokens.mint(scope: try rig.scope(of: rig.mine)))
+        defer { Task { await client.close() } }
+        guard case .welcome = hello,
+              case .browserTab(let tab) = try await client.request(.browserOpen(BrowserOpenParams(sessionID: rig.mine.id, url: "", path: pagePath))) else {
+            throw SetupFailed()
+        }
+        let fileURL = URL(filePath: pagePath).absoluteString
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs?.first { $0.id == tab }?.url == fileURL)
+        guard case .browserTab(let personTab) = await rig.handler.handle(.browserOpen(BrowserOpenParams(sessionID: rig.other.id, url: "", path: pagePath))) else {
+            throw SetupFailed()
+        }
+        #expect(await rig.f.store.session(rig.other.id)?.browserTabs?.first { $0.id == personTab }?.url == fileURL)
+        let refused: [BrowserOpenParams] = [
+            BrowserOpenParams(sessionID: rig.mine.id, url: "https://example.com/", path: pagePath),
+            BrowserOpenParams(sessionID: rig.mine.id, url: "", path: outside.url.appending(path: "gone.html").path(percentEncoded: false)),
+            BrowserOpenParams(sessionID: rig.mine.id, url: "", path: outside.url.path(percentEncoded: false)),
+        ]
+        var codes: [ProtocolError.Code] = []
+        for params in refused {
+            guard case .failure(let error) = try await client.request(.browserOpen(params)) else { Issue.record("opened \(params)"); continue }
+            codes.append(error.code)
+        }
+        #expect(codes == [.invalidRequest, .notFound, .invalidRequest])
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs?.count == 1)
+    }
+
     /// #319: a tool sees its own session's tab state, never another session's, and never a `contextID` (welcome, tab
     /// state, session upsert).
     @Test(.timeLimit(.minutes(1)))

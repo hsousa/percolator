@@ -606,7 +606,8 @@ void TestCheckNavigation() {
     for (Origin o : {Origin::Agent, Origin::Person}) {
       rows.push_back({"https://example.com/", o, e, Verdict::Allow});
       rows.push_back({"http://example.com/x?y#z", o, e, Verdict::Allow});
-      rows.push_back({"file:///etc/hosts", o, e, Verdict::BlockScheme});
+      // ADR 0022: the daemon's nav/create may open a local file; an agent's cdp Page.navigate never.
+      rows.push_back({"file:///etc/hosts", o, e, e == NavEntry::Nav ? Verdict::Allow : Verdict::BlockScheme});
       rows.push_back({"javascript:alert(1)", o, e, Verdict::BlockScheme});
       rows.push_back({"data:text/html,x", o, e, Verdict::BlockScheme});
       rows.push_back({"http://169.254.169.254/", o, e, Verdict::BlockLinkLocal});
@@ -755,7 +756,18 @@ void TestCdpSite() {
            {"", "https://example.com/", false},
            {"about:blank", "https://example.com/", false},
            {"not a url", "not a url", false},  // unparsable never matches, even itself
-           {"file:///a", "file:///a", false},
+           // ADR 0022: every canonical local-file page is one site; a file site never covers a web page or the reverse.
+           {"file:///a", "file:///a", true},
+           {"file:///tmp/mock/index.html", "file:///tmp/mock/about.html", true},
+           {"FILE:///a", "file:///b", true},
+           {"file:///a", "https://example.com/", false},
+           {"file:///a", "about:blank", false},
+           {"file:///a", "", false},
+           {"https://example.com/", "file:///a", false},
+           {"", "file:///a", false},
+           {"file://server/a", "file://server/a", false},
+           {"file:/a", "file:///a", false},
+           {"file:///a\\b", "file:///a", false},
        }) {
     std::optional<pbh::CdpError> err = pbh::CdpSiteRefusal(r.site, r.committed);
     std::string ctx = std::string(r.site) + " vs " + r.committed;

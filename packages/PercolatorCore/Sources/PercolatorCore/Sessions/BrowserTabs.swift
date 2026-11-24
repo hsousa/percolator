@@ -8,19 +8,39 @@ enum BrowserTabs {
     static let maxURLBytes = 8192
     static let maxTitleCharacters = 512
 
-    /// An http(s) URL with a host, at most `maxURLBytes`; empty only for a new tab (`allowEmpty`). Clients normalise
-    /// what the person typed before sending it.
+    /// An http(s) URL with a host or a canonical `file:///` URL (ADR 0022), at most `maxURLBytes`; empty only for a new
+    /// tab (`allowEmpty`). Clients normalise what the person typed before sending it.
     static func validate(url: String, allowEmpty: Bool) throws {
         if url.isEmpty {
             guard allowEmpty else { throw ProtocolError(code: .invalidRequest, message: "A browser tab needs an address") }
             return
         }
-        guard url.utf8.count <= maxURLBytes, let parsed = URL(string: url),
-              let scheme = parsed.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = parsed.host(), !host.isEmpty else {
-            throw ProtocolError(code: .invalidRequest, message: "Only http and https addresses open in a browser tab")
+        guard url.utf8.count <= maxURLBytes, let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased() else {
+            throw refused
         }
+        if scheme == "file" {
+            guard isLocalFile(url), (parsed.host() ?? "").isEmpty, !url.contains("\\") else { throw refused }
+            return
+        }
+        guard scheme == "http" || scheme == "https", let host = parsed.host(), !host.isEmpty else { throw refused }
     }
+
+    /// Chromium's canonical local file form: `file:///…` (scheme case-insensitive, empty host).
+    static func isLocalFile(_ url: String) -> Bool {
+        url.utf8.count > 7 && url.prefix(5).lowercased() == "file:" && url.dropFirst(5).hasPrefix("///")
+    }
+
+    /// Two local file URLs naming one file however each escapes its path (Foundation builds `browser.open` `path`'s,
+    /// the host commits Chromium's).
+    static func sameLocalFile(_ a: String, _ b: String) -> Bool {
+        // Not `URL(string:)`: it refuses characters Chromium leaves unescaped (`[`, `]`).
+        func path(_ url: String) -> String? { String(url.dropFirst(7).prefix { $0 != "?" && $0 != "#" }).removingPercentEncoding }
+        guard isLocalFile(a), isLocalFile(b), let left = path(a) else { return false }
+        return left == path(b)
+    }
+
+    private static let refused = ProtocolError(
+        code: .invalidRequest, message: "Only http, https and local file addresses open in a browser tab")
 
     /// Trimmed, at most `maxTitleCharacters`; blank is nil.
     static func cleanTitle(_ title: String?) -> String? {
@@ -37,7 +57,7 @@ enum BrowserTabs {
         var result = session
         var tabs = session.browserTabs ?? []
         let id: BrowserTabID
-        if !url.isEmpty, let existing = tabs.first(where: { $0.url == url }) {
+        if !url.isEmpty, let existing = tabs.first(where: { $0.url == url || sameLocalFile($0.url, url) }) {
             id = existing.id
         } else {
             guard tabs.count < maxTabs else {

@@ -80,7 +80,7 @@
 ## Browser tabs
 - `Session.browserTabs` daemon-owned (`BrowserTabs` rules; one save, one `session.upserted`). Live fields (`loading`, `canGoBack/Forward`, `contextID`, `viewport`, `agentActive`) memory only: `save` strips (`withoutLive`), only `setBrowserLive` sets them (publishes `browser.tabState`, no `upserted`). `contextID` stripped for remote/tool connections. Writer: `BrowserService` (`../Browser/AGENTS.md`).
 - Gate (`DaemonServer+Browser`): `browser.*` must name a `BrowserTarget` (else `invalidRequest`); remote needs `sub session:<owner>` (`notSubscribed`).
-- `browser.open`: "" = new tab; else reuse same-URL tab. Max 32 tabs; URL http(s) with host <=8 KiB. Host url/title reports (`StateStore.updateBrowserTab`, internal): no `title` = commit (stores URL, clears title); with `title` applied only if URL == stored URL. `appearance` persisted (`browser.setAppearance`: one save + one `upserted`, same value no-op, unknown tab `notFound`). Favicon: `../Browser/AGENTS.md`.
+- `browser.open`: "" = new tab; else reuse same-URL tab. Max 32 tabs; URL http(s) with host or `file:///` (ADR 0022) <=8 KiB; `path` -> `FileService.browserFileURL`. Host url/title reports (`StateStore.updateBrowserTab`, internal): no `title` = commit (stores URL, clears title); with `title` applied only if URL == stored URL. `appearance` persisted (`browser.setAppearance`: one save + one `upserted`, same value no-op, unknown tab `notFound`). Favicon: `../Browser/AGENTS.md`.
 ## Layout reveal (#67)
 - `layout.reveal` -> `StateStore.revealTab` (one actor turn): unknown session/tab not in layout `notFound`, archived `invalidRequest`; collapsed region holding it un-collapsed via `applyLayout` (saved, `session.upserted` first), then `layout.revealed`. Nothing else stored.
 

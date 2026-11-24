@@ -29,11 +29,15 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
     case activity(TurnActivity)
     /// The agent's task list (#363): one card, the last row (after the tail), added by `TodoCardInsertion`.
     case todos(TodoCard)
+    /// A question the agent waits on (#939): the very last row, after the task card, added by `PendingQuestionInsertion`
+    /// (Mac); its tool call hides meanwhile. A live hosted card, never drawn.
+    case pendingQuestion(PendingQuestion)
 
     public var id: String {
         switch self {
         case .activity: TurnActivity.rowID
         case .todos: TodoCard.rowID
+        case .pendingQuestion(let pending): pending.id
         case .prompt(let message): message.id
         case .text(let id, _, _, _, _), .thinking(let id, _, _), .turn(let id, _, _, _), .exit(let id, _), .notice(let id, _),
              .agentNotice(let id, _): id

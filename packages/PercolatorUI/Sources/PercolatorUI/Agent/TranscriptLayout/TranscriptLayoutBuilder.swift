@@ -133,6 +133,9 @@ enum TranscriptLayoutBuilder {
         case .tool(let tool): ToolLayout.make(tool, version: version, context: context, pieces: pieces, markdown: markdown)
         case .toolGroup(let group): ToolLayout.group(group, version: version, context: context)
         case .todos(let card): TodoCardLayout.make(card, version: version, context: context)
+        // A live hosted card (`TranscriptHostedCell`): nothing drawn, its height is the card's.
+        case .pendingQuestion(let pending):
+            ToolLayout.Build(top: 0).row(id: pending.id, version: version, context: context, height: 0)
         }
     }
 

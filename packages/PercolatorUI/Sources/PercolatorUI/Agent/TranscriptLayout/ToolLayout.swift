@@ -36,8 +36,8 @@ enum ToolLayout {
 
     static func make(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
                      markdown: MarkdownBlockCache) -> RowLayout {
-        if let entries = AnsweredQuestions.entries(for: tool) {
-            return CardRowLayout.answered(tool, entries: entries, version: version, context: context)
+        if let record = QuestionRecord.make(for: tool) {
+            return CardRowLayout.record(tool, record: record, version: version, context: context)
         }
         if ToolSummary.isSubagent(tool.name) {
             return subagent(tool, version: version, context: context, pieces: pieces, markdown: markdown)
@@ -190,9 +190,10 @@ enum ToolLayout {
 
         init(top: Double) { y = top }
 
-        mutating func add(_ piece: PieceLayout, at origin: CGPoint, shownWhen: FoldCondition? = nil) {
+        mutating func add(_ piece: PieceLayout, at origin: CGPoint, opacity: Double = 1, shownWhen: FoldCondition? = nil) {
             var placed = RowLayout.PlacedPiece(layout: piece, origin: origin, quoteBarAbove: 0)
             placed.shownWhen = shownWhen
+            placed.opacity = opacity
             pieces.append(placed)
         }
 

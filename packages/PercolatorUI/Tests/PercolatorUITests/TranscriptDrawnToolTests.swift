@@ -121,22 +121,22 @@ import Testing
         return children.compactMap { $0 as? NSAccessibilityElement }.flatMap { [$0] + descendants(of: $0) }
     }
 
-    /// #766: an answered card is one group holding its entries (as `AnsweredQuestionsBlock`'s), its own text at the
-    /// "Answered" title: no element but the toggle's ancestors covers a Preview toggle, so XCUITest clicks its centre
-    /// (a group text over the whole card left it the toggle's bottom edge, a miss). The click opens the preview.
-    @Test func anAnsweredCardNestsItsEntriesAndItsPreviewToggleOpens() async throws {
+    /// #766, #939: a question record is one group holding its entries, its own text at the title: no element but the
+    /// toggle's ancestors covers the Show questions toggle, so XCUITest clicks its centre. The click expands the record
+    /// into its read-only cards.
+    @Test func aRecordNestsItsEntriesAndItsToggleExpandsIt() async throws {
         let answered = TranscriptRow.tool(CardRowLayoutTests.answered)
         let (probe, store) = await Prose.probe(Rows.proseRows(2) + [answered])
         let coordinator = try #require(probe.coordinator)
         let layout = try #require(store.layout(for: answered, in: coordinator.layoutContext))
-        let key = TranscriptRowState.previewKey("k", entry: 0)
         let cell = try #require(Rows.drawnCells(probe)["k"])
         let top = (cell.accessibilityChildren() ?? []).compactMap { ($0 as? NSAccessibilityElement)?.accessibilityIdentifier() }
-        #expect(top == ["answered-questions-k"], "the card's group only: \(top)")
+        #expect(top == ["question-record-k"], "the record's group only: \(top)")
         let all = Self.descendants(of: cell)
-        let toggle = try #require(all.first { $0.accessibilityIdentifier() == "answered-preview-toggle-k-0" })
-        let card = try #require(all.first { $0.accessibilityIdentifier() == "answered-questions-k" })
+        let toggle = try #require(all.first { $0.accessibilityIdentifier() == "question-record-toggle-k" })
+        let card = try #require(all.first { $0.accessibilityIdentifier() == "question-record-k" })
         #expect((toggle.accessibilityParent() as AnyObject?) === card)
+        #expect(toggle.accessibilityValue() as? String == "Collapsed")
         var ancestors: [AnyObject] = []
         var parent = toggle.accessibilityParent() as AnyObject?
         while let current = parent as? NSAccessibilityElement {
@@ -148,16 +148,20 @@ import Testing
             element !== toggle && !ancestors.contains { $0 === element } && element.accessibilityFrame().intersects(frame)
         }
         #expect(covering.isEmpty, "over the toggle: \(covering.map { $0.accessibilityIdentifier() ?? "\($0.accessibilityRole()?.rawValue ?? "")" })")
-        #expect(all.contains { $0.accessibilityValue() as? String == "Answered" && $0.accessibilityFrame().height < 30 },
-                "the group's text reads Answered at its title")
+        #expect(all.contains { $0.accessibilityValue() as? String == "Answered · 2 questions" && $0.accessibilityFrame().height < 30 },
+                "the group's text reads its title")
+        #expect(!all.contains { $0.accessibilityIdentifier() == "record-question-k-0" }, "collapsed: no cards")
 
-        let point = Self.point(cell.geometry.rect(try #require(layout.folds.first { $0.key == key }).toggle), in: cell)
+        let fold = try #require(layout.folds.first { $0.key == "k" && !$0.inverted })
+        let point = Self.point(cell.geometry.rect(fold.toggle), in: cell)
         #expect(cell.click(at: point))
         await probe.settle()
-        #expect(coordinator.rowState.isExpanded(key, default: false))
-        #expect(abs(try Prose.rowHeight(probe, "k") - layout.height([key: true])) < 0.5)
-        let shown = try #require(Rows.drawnCells(probe)["k"])
-        #expect(Self.descendants(of: shown).contains { $0.accessibilityIdentifier() == "answered-preview-k-0" })
+        #expect(coordinator.rowState.isExpanded("k", default: false))
+        #expect(abs(try Prose.rowHeight(probe, "k") - layout.height(["k": true])) < 0.5)
+        let shown = Self.descendants(of: try #require(Rows.drawnCells(probe)["k"]))
+        #expect(shown.contains { $0.accessibilityIdentifier() == "record-question-k-0" })
+        #expect(shown.contains { $0.accessibilityIdentifier() == "answered-preview-k-0" })
+        #expect(!shown.contains { $0.accessibilityIdentifier() == "answered-answer-k-0" }, "expanded: the compact lines go")
     }
 
     /// #766: a link in an answered card's answer is that answer's child, not the card group's (the innermost region).

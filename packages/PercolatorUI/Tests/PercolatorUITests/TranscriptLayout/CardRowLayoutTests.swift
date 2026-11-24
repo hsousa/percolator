@@ -5,8 +5,8 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-/// #742: the last hosted row kinds on the layout core: unrecognized output (`RawJSONTile`) and an answered question card
-/// (`AnsweredQuestionsBlock`), so no transcript row keeps a SwiftUI cell.
+/// #742: the last hosted row kinds on the layout core: unrecognized output (`RawJSONTile`) and a question record
+/// (`QuestionRecordBlock`, #939), so no transcript row keeps a SwiftUI cell (the pending question card is hosted).
 @Suite(.timeLimit(.minutes(1))) struct CardRowLayoutTests {
     static let context = TranscriptLayoutContext(width: 600, bodySize: TranscriptType.designBodySize, linkingFiles: false)
     static let inset = TranscriptRowInsets.standard
@@ -66,62 +66,113 @@ import Testing
         #expect(value.prettyPrinted.hasPrefix(String(json.dropLast(2))))
     }
 
-    // MARK: Answered questions
+    // MARK: Question records (#939)
+
+    static let input: JSONValue = .object(["questions": .array([
+        .object([
+            "question": .string("Layout?"), "header": .string("Card layout"),
+            "options": .array([
+                .object(["label": .string("Stacked (Recommended)"), "description": .string("One column."), "preview": .string("[A]\n[B]")]),
+                .object(["label": .string("Side by side")]),
+            ]),
+        ]),
+        .object([
+            "question": .string("Color?"), "multiSelect": .bool(true),
+            "options": .array([.object(["label": .string("Red")]), .object(["label": .string("Blue")])]),
+        ]),
+    ])])
 
     static let answered: ToolRow = {
-        let input: JSONValue = .object(["questions": .array([
-            .object(["question": .string("Layout?"), "header": .string("Card layout")]),
-            .object(["question": .string("Color?")]),
-        ])])
         let answers = [
-            QuestionAnswer(question: "Layout?", answer: "Stacked", notes: "tight", preview: "[A]\n[B]"),
-            QuestionAnswer(question: "Color?", answer: "Blue"),
+            QuestionAnswer(question: "Layout?", answer: "Stacked (Recommended)", notes: "tight", preview: "[A]\n[B]"),
+            QuestionAnswer(question: "Color?", answer: "Blue, Teal"),
         ]
         let result = ToolResult(toolUseID: "k", content: "answered", isError: false, truncated: false,
                                 questionAnswers: answers)
         return ToolRow(id: "k", name: AnsweredQuestions.toolName, input: input, result: result, children: [])
     }()
 
-    /// The card: a checkmark tile, "Answered", then per entry its header, question, arrow + answer, notes and a Preview
-    /// toggle; ids as `AnsweredQuestionsBlock`'s.
-    @Test func anAnsweredQuestionIsACard() throws {
+    static func symbols(_ row: RowLayout) -> [SymbolSlot] {
+        row.pieces.flatMap(\.layout.decorations).compactMap { if case .symbol(let s) = $0 { s } else { nil } }
+    }
+
+    static func piece(_ row: RowLayout, text: String) throws -> RowLayout.PlacedPiece {
+        try #require(row.pieces.first { $0.layout.texts.contains { $0.layout.string.string == text } })
+    }
+
+    /// Collapsed: a tile with ✓ "Answered · 2 questions" and Show questions, then per entry its question, ↳ the shown
+    /// answer and the note; the group (`question-record-<id>`) reads its title only (#766).
+    @Test func anAnsweredQuestionIsACompactRecord() throws {
         let row = try Self.layout(.tool(Self.answered))
         let texts = Self.texts(row)
-        for text in ["Answered", "Card layout", "Layout?", "Stacked", "Notes: tight", "Preview", "Color?", "Blue"] {
+        for text in ["Answered · 2 questions", "Show questions", "Hide questions", "Layout?", "Stacked", "Note: tight",
+                     "Color?", "Blue, Teal"] {
             #expect(texts.contains(text), "missing \(text)")
         }
-        let card = try Self.region(row, "answered-questions-k")
-        #expect(card.kind == .container)
-        // #766: the group spans the card, its own text only the "Answered" title (a text over the whole card would
-        // cover the entries for XCUITest, which then clicks a toggle's edge).
+        let card = try Self.region(row, "question-record-k")
+        #expect(card.kind == .container && card.text == "Answered · 2 questions")
         let title = try #require(card.textRect)
-        #expect(title.minY == card.rect.minY && title.height > 0 && title.height < 30, "title \(title) in \(card.rect)")
+        #expect(title.minY > card.rect.minY && title.height > 0 && title.height < 30, "title \(title) in \(card.rect)")
         #expect(row.regions.dropFirst().allSatisfy { !$0.rect.intersects(title) }, "nothing else on the title")
         #expect(try Self.region(row, "answered-question-k-0").text == "Layout?")
         #expect(try Self.region(row, "answered-answer-k-0").text == "Stacked")
-        #expect(try Self.region(row, "answered-notes-k-0").text == "Notes: tight")
-        #expect(try Self.region(row, "answered-answer-k-1").text == "Blue")
+        #expect(try Self.region(row, "answered-notes-k-0").text == "Note: tight")
+        #expect(try Self.region(row, "answered-answer-k-1").text == "Blue, Teal")
         #expect(row.regions.first { $0.id == "answered-notes-k-1" } == nil)
-        let symbols = row.pieces.flatMap(\.layout.decorations).compactMap { if case .symbol(let s) = $0 { s.name } else { nil } }
-        #expect(symbols.contains("checkmark.bubble") && symbols.contains("arrow.turn.down.right"))
-        #expect(row.pieces.first.map { Double($0.origin.y) } == Self.inset)
+        let check = try #require(Self.symbols(row).first { $0.name == "checkmark.circle.fill" })
+        #expect(check.tint == .success)
+        #expect(row.backdrops.contains { $0.kind == .fill(.quaternaryHalf) && $0.rect.minY == Self.inset })
     }
 
-    /// Each preview opens on its own fold (`TranscriptRowState.previewKey`, collapsed by default) under its toggle, with
-    /// a chevron; the preview text (`QuestionDraft.previewText`) reads as `answered-preview-<id>-<n>`.
-    @Test func aPreviewFoldsUnderItsToggle() throws {
+    /// The toggle expands the record (the row's own key, collapsed by default) into the full cards read-only: the compact
+    /// entries are an inverted band of the same key, the cards a normal one; the toggle reads Show/Hide.
+    @Test func theRecordExpandsToTheReadOnlyCards() throws {
         let row = try Self.layout(.tool(Self.answered))
-        let key = TranscriptRowState.previewKey("k", entry: 0)
-        let fold = try #require(row.folds.first { $0.key == key })
-        #expect(!fold.expandsByDefault && fold.chevron != nil)
-        #expect(row.folds.count == 1, "only the entry with a preview")
-        let toggle = try Self.region(row, "answered-preview-toggle-k-0")
-        #expect(toggle.kind == .toggle && toggle.key == key)
+        let folds = row.folds.filter { $0.key == "k" }
+        let compact = try #require(folds.first { $0.inverted })
+        let cards = try #require(folds.first { !$0.inverted })
+        #expect(folds.count == 2 && !compact.expandsByDefault && !cards.expandsByDefault)
+        #expect(compact.end <= cards.start)
+        #expect(row.height(["k": false]) == row.height - cards.height)
+        #expect(row.height(["k": true]) == row.height - compact.height)
+        let toggle = try Self.region(row, "question-record-toggle-k")
+        #expect(toggle.kind == .toggle && toggle.text == "Hide questions" && toggle.collapsedText == "Show questions")
+        #expect(toggle.key == nil || toggle.key == "k")
+        // The cards: eyebrow, question, every option (the chosen one ticked, the others dimmed), the typed answer, the note.
+        for text in ["CARD LAYOUT", "Side by side", "Recommended", "One column.", "Red", "Teal", "tight"] {
+            #expect(Self.texts(row).contains(text), "missing \(text)")
+        }
+        let question = try Self.region(row, "record-question-k-0")
+        #expect(question.text == "Layout?" && question.rect.minY >= cards.start && question.rect.maxY <= cards.end)
+        #expect(try Self.region(row, "record-option-k-0-0").text == "Stacked")
+        #expect(try Self.region(row, "record-other-k-1").text == "Teal")
+        #expect(try Self.region(row, "record-notes-k-0").text == "tight")
+        #expect(try Self.piece(row, text: "Side by side").opacity < 1)
+        #expect(try Self.piece(row, text: "Red").opacity < 1)
+        let marks = Self.symbols(row).map(\.name)
+        #expect(marks.contains("largecircle.fill.circle") && marks.contains("circle"))
+        #expect(marks.contains("checkmark.square.fill") && marks.contains("square"))
         let preview = try Self.region(row, "answered-preview-k-0")
         #expect(preview.text == QuestionDraft.previewText("[A]\n[B]"))
-        #expect(preview.rect.minY >= fold.start && preview.rect.maxY <= fold.end)
-        #expect(row.height([key: true]) - row.height([key: false]) == fold.height)
-        #expect(row.backdrops.contains { $0.kind == .fill(.quaternaryHalf) })
+        #expect(preview.rect.minY >= cards.start && preview.rect.maxY <= cards.end)
+    }
+
+    /// Skipped and not answered: the same record, grey, no answer lines; expanded, nothing is ticked or dimmed.
+    @Test(arguments: [
+        (ToolResult(toolUseID: "s", content: "The user skipped this question", isError: true, truncated: false), "Skipped"),
+        (ToolResult(toolUseID: "s", content: "[Request interrupted by user for tool use]", isError: true, truncated: false),
+         "Not answered · turn stopped"),
+        (nil, "Not answered · turn stopped"),
+    ])
+    func unansweredRecordsAreGrey(result: ToolResult?, title: String) throws {
+        let tool = ToolRow(id: "s", name: AnsweredQuestions.toolName, input: Self.input, result: result, children: [])
+        let row = try Self.layout(.tool(tool))
+        #expect(try Self.region(row, "question-record-s").text == title)
+        #expect(try Self.region(row, "answered-question-s-0").text == "Layout?")
+        #expect(row.regions.allSatisfy { !($0.id ?? "").hasPrefix("answered-answer-") })
+        #expect(!Self.symbols(row).contains { $0.tint == .success })
+        #expect(try Self.piece(row, text: "Side by side").opacity == 1)
+        #expect(!Self.symbols(row).map(\.name).contains("largecircle.fill.circle"))
     }
 
     /// A preview wider than the card scrolls sideways in a clip slot instead of wrapping (`QuestionPreviewBox` is
@@ -138,6 +189,13 @@ import Testing
         #expect(clip.text == wide)
     }
 
+    /// A success without answers (a daemon before #407) stays a tool line.
+    @Test func aSuccessWithoutAnswersIsAToolLine() throws {
+        let result = ToolResult(toolUseID: "o", content: "ok", isError: false, truncated: false)
+        let row = try Self.layout(.tool(ToolRow(id: "o", name: AnsweredQuestions.toolName, input: Self.input, result: result, children: [])))
+        #expect(row.regions.allSatisfy { $0.id != "question-record-o" })
+    }
+
     // MARK: In a subagent
 
     /// A subagent holding unrecognized output or an answered question is drawn whole (no row keeps it hosted).
@@ -146,7 +204,7 @@ import Testing
         let subagent = ToolRow(id: "s", name: "Task", input: .object(["description": .string("Look")]), result: nil,
                                children: children)
         let row = try Self.layout(.tool(subagent))
-        #expect(row.regions.contains { $0.id == "answered-questions-k" })
+        #expect(row.regions.contains { $0.id == "question-record-k" })
         #expect(Self.texts(row).contains("Unrecognized output"))
     }
 }

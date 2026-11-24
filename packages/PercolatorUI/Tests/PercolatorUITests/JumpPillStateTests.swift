@@ -81,8 +81,16 @@ import Testing
     // MARK: spoken
 
     @Test func voiceOverSpeaksTheCountAndTheDot() {
-        #expect(JumpPillText.accessibilityLabel(unseen: 0, flagged: false, flagReason: "why") == "Latest")
-        #expect(JumpPillText.accessibilityLabel(unseen: 1, flagged: false, flagReason: "why") == "Latest, 1 new row")
-        #expect(JumpPillText.accessibilityLabel(unseen: 3, flagged: true, flagReason: "why") == "Latest, 3 new rows, why")
+        #expect(JumpPillText.accessibilityLabel(.latest, flagged: false, flagReason: "why") == "Latest")
+        #expect(JumpPillText.accessibilityLabel(.unseen(1), flagged: false, flagReason: "why") == "Latest, 1 new row")
+        #expect(JumpPillText.accessibilityLabel(.unseen(3), flagged: true, flagReason: "why") == "Latest, 3 new rows, why")
+    }
+
+    /// #939: a pending question card at the end: the pill says so (the dot is about the same thing: not repeated).
+    @Test func voiceOverSpeaksNeedsYourInput() {
+        #expect(JumpPillText.accessibilityLabel(.needsInput, flagged: true, flagReason: "why") == "Needs your input")
+        #expect(JumpPillText.title(.needsInput) == "Needs your input")
+        #expect(JumpPillText.title(.unseen(2)) == "2 new")
+        #expect(JumpPillText.title(.latest) == "Latest")
     }
 }

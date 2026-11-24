@@ -119,6 +119,7 @@ struct TranscriptRowView: View {
     let row: TranscriptRow
     let retry: (() -> Void)?
     @Environment(\.messageActionsEnabled) private var messageActionsEnabled
+    @Environment(\.pendingQuestionHost) private var pendingQuestionHost
 
     var body: some View {
         if messageActionsEnabled, let target = MessageTarget(row: row) {
@@ -140,8 +141,8 @@ struct TranscriptRowView: View {
         case .tool(let tool):
             if ToolSummary.isSubagent(tool.name) {
                 SubagentBlock(tool: tool)
-            } else if let entries = AnsweredQuestions.entries(for: tool) {
-                AnsweredQuestionsBlock(tool: tool, entries: entries)
+            } else if let record = QuestionRecord.make(for: tool) {
+                QuestionRecordBlock(tool: tool, record: record)
             } else {
                 ToolLine(tool: tool)
             }
@@ -160,6 +161,8 @@ struct TranscriptRowView: View {
         case .activity(let activity): TurnActivityRow(activity: activity)
         // The Mac draws it (`TodoCardLayout`); the iOS card is #926.
         case .todos: EmptyView()
+        case .pendingQuestion(let pending):
+            if let pendingQuestionHost { PendingQuestionRow(pending: pending, host: pendingQuestionHost) }
         }
     }
 }

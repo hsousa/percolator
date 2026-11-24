@@ -48,7 +48,8 @@ struct TranscriptTable: NSViewRepresentable {
             transcriptAttachments: context.environment.transcriptAttachments,
             transcriptFiles: context.environment.transcriptFiles,
             transcriptLayouts: context.environment.transcriptLayouts,
-            catchesUp: context.environment.transcriptCatchesUp
+            catchesUp: context.environment.transcriptCatchesUp,
+            pendingQuestionHost: context.environment.pendingQuestionHost
         ))
     }
 
@@ -91,6 +92,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var transcriptLayouts: TranscriptLayoutSource?
         /// The rows catch up on what a warm agent got while no view showed it (#637): shown as a first fill would.
         var catchesUp = false
+        /// What the hosted pending question rows need (#939); nil: they show nothing.
+        var pendingQuestionHost: PendingQuestionHost?
     }
 
     /// The top spacer's height and the bottom item's: with a message row's own `TranscriptRowInsets.standard` above and
@@ -125,6 +128,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private(set) var providerInfo: ProviderInfo?
     private(set) var linkPreviewer: LinkPreviewer?
     private(set) var transcriptAttachments: TranscriptAttachments?, transcriptFiles: TranscriptFiles?
+    /// The pending question rows' hosted cells (#939, `TranscriptPendingQuestionCell`).
+    var pendingQuestions = PendingQuestionCells()
     /// Drawn rows' chrome (#739, `TranscriptTable+Chrome.swift`); their text selection (#740), outliving the cells.
     var chrome = ChromeState()
     private(set) lazy var textSelection = makeTextSelection()
@@ -362,7 +367,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         rows = input.rows
 
         let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
+        pendingQuestions.host = input.pendingQuestionHost  // before the rows: a cell made for them shows it
         let diff = applyRows(input.rows, leading: leading, replacing: retargets, resuming: resumed)
+        updatePendingQuestions()
         if !hasFilled { hasFilled = TranscriptScroller.hasContent(items) }
         if loadEarlierFinished {
             // The page has landed (this update or the one that prepended it): the anchor waits for nothing else.
@@ -407,6 +414,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         loadEarlierAnchor = nil
         loadEarlierFinished = false
         needsFullHeightNote = false
+        for cell in pendingQuestions.cells.values { cell.removeFromSuperview() }
+        pendingQuestions.cells.removeAll()
         rowState.reset()
         textSelection.select(nil)
         resetChrome()
@@ -600,6 +609,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         switch items[index] {
         case .bottom: return nil
         case .loadEarlier: return loadEarlierCell(tableView)
+        case .row(.pendingQuestion(let pending)): return pendingQuestionCell(pending)
         case .row: break
         }
         switch kind(ofItem: index) {
@@ -625,6 +635,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         switch items[index] {
         case .bottom: return Self.edgeInset + bottomPadding.height
         case .loadEarlier: return TranscriptLoadEarlierCell.height
+        case .row(.pendingQuestion(let pending)): return pendingQuestionHeight(pending)
         case .row: break
         }
         switch kind(ofItem: index) {

@@ -125,7 +125,7 @@ extension TranscriptDrawnCell {
     }
 
     /// A container's later regions laid out inside it (an answered card's entries) become its children, as
-    /// `AnsweredQuestionsBlock`'s group holds them (#766): as the cell's, they were siblings under the group's frame and
+    /// `QuestionRecordBlock`'s group holds them (#766): as the cell's, they were siblings under the group's frame and
     /// XCUITest found only a toggle's edge uncovered. Returns the cell's own region elements.
     private func nestInContainers() -> [NSAccessibilityElement] {
         let regions = regionElements.compactMap { $0 as? RegionElement }

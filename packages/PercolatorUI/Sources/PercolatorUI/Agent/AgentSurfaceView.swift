@@ -218,7 +218,11 @@ public struct AgentSurfaceView: View {
             } else {
                 AgentTranscriptSection(
                     session: session, activity: activity, providerBlock: providerBlock, state: surface,
-                    queue: queueActions, fork: forkAction, linkPreviewer: linkPreviewer
+                    queue: queueActions, fork: forkAction, linkPreviewer: linkPreviewer,
+                    pendingQuestionHost: PendingQuestionHost(
+                        session: session, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus,
+                        onFocusGained: onFocusGained
+                    )
                 )
             }
             Group { pendingRequests(facts.pendingRequests) }.id(session.agentID)
@@ -351,17 +355,20 @@ public struct AgentSurfaceView: View {
         .accessibilityIdentifier("agent-surface")
     }
 
-    /// The pending-request cards: throwaway per-agent leaves (ADR 0016, `.id` by the caller).
+    /// The pending-request cards pinned over the composer (`PendingQuestionInsertion.pinned`: on the Mac questions are
+    /// transcript rows, #939): throwaway per-agent leaves (ADR 0016, `.id` by the caller). `index` counts every pending
+    /// request, so only the oldest binds keys wherever it shows.
     @ViewBuilder
     private func pendingRequests(_ requests: [PermissionRequest]) -> some View {
-        ForEach(Array(requests.enumerated()), id: \.element.id) { index, request in
+        let pinned = Set(PendingQuestionInsertion.pinned(requests).map(\.id))
+        ForEach(Array(requests.enumerated()).filter { pinned.contains($0.element.id) }, id: \.element.id) { index, request in
             PendingRequestView(
                 request: request,
                 draft: session.questionDraftBinding(for: request),
                 isResponding: session.respondingTo.contains(request.id),
                 // Only the oldest request answers to ⏎ / ⌘⌫, and not while the person is typing in the composer.
                 bindsShortcuts: PendingShortcuts.binds(index: index, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus),
-                bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(surfaceHeight: surfaceHeight, requests: requests.count + (onAnswerSpawn == nil ? 0 : spawnApprovals.count))
+                bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(surfaceHeight: surfaceHeight, requests: pinned.count + (onAnswerSpawn == nil ? 0 : spawnApprovals.count))
             ) { decision in
                 Task { await session.respond(to: request.id, decision: decision) }
             }
@@ -511,6 +518,12 @@ enum PendingShortcuts {
     /// (bare keys are window shortcuts: a terminal or another agent in the same window must keep them).
     static func binds(index: Int, composerFocused: Bool, surfaceHasFocus: Bool) -> Bool {
         index == 0 && !composerFocused && surfaceHasFocus
+    }
+
+    /// A request's card by id: only while it is still the oldest pending one (a card whose request was just answered,
+    /// its row about to go, never binds).
+    static func binds(requestID: String, pending: [PermissionRequest], composerFocused: Bool, surfaceHasFocus: Bool) -> Bool {
+        pending.first?.id == requestID && binds(index: 0, composerFocused: composerFocused, surfaceHasFocus: surfaceHasFocus)
     }
 
     /// Type-ahead into the composer (#600) is off while the oldest request's bare keys (digits, ⏎) are bound: only on the

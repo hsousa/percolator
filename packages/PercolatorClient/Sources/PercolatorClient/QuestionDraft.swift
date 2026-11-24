@@ -11,6 +11,8 @@ public struct QuestionDraft: Equatable, Sendable {
     private(set) var selections: [Int: Set<Int>] = [:]
     private(set) var other: [Int: String] = [:]
     private(set) var notes: [Int: String] = [:]
+    private(set) var otherChosen: Set<Int> = []
+    private(set) var notesOpen: Set<Int> = []
 
     public init(questions: [UserQuestion]) { self.questions = questions }
 
@@ -23,6 +25,37 @@ public struct QuestionDraft: Equatable, Sendable {
 
     public mutating func next() { if !isLast { page += 1 } }
     public mutating func previous() { if !isFirst { page -= 1 } }
+    /// A tab chosen directly (#939); out of range changes nothing.
+    public mutating func show(page: Int) { if questions.indices.contains(page) { self.page = page } }
+
+    // MARK: Other and notes (#939)
+
+    /// Other is chosen: its row is a text field. On a single-select question it stands for the answer; on multi-select it
+    /// is one more box (its text counts only while ticked).
+    public func isOtherChosen(question: Int) -> Bool { otherChosen.contains(question) }
+
+    /// Picks Other (a click or its digit): a single choice drops the chosen option; multi-select toggles it.
+    public mutating func pickOther(question: Int) {
+        guard questions.indices.contains(question) else { return }
+        if questions[question].multiSelect {
+            if otherChosen.remove(question) == nil { otherChosen.insert(question) }
+        } else {
+            otherChosen.insert(question)
+            selections[question] = []
+        }
+    }
+
+    /// The note's section shows: opened by "Add note", or holding text (a draft from another window).
+    public func showsNotes(question: Int) -> Bool { notesOpen.contains(question) || !(notes[question] ?? "").isEmpty }
+    public mutating func openNotes(question: Int) {
+        if questions.indices.contains(question) { notesOpen.insert(question) }
+    }
+
+    /// The note's ×: closed, its text gone.
+    public mutating func removeNotes(question: Int) {
+        notesOpen.remove(question)
+        notes[question] = nil
+    }
 
     // MARK: Answers
 
@@ -33,7 +66,7 @@ public struct QuestionDraft: Equatable, Sendable {
     public func notesText(question: Int) -> String { notes[question] ?? "" }
 
     public func isAnswered(question: Int) -> Bool {
-        !(selections[question] ?? []).isEmpty || !trimmedOther(question).isEmpty
+        !(selections[question] ?? []).isEmpty || (otherChosen.contains(question) && !trimmedOther(question).isEmpty)
     }
 
     public var currentAnswered: Bool { isAnswered(question: page) }
@@ -49,7 +82,10 @@ public struct QuestionDraft: Equatable, Sendable {
         } else {
             let wasChosen = chosen.contains(option)
             chosen = wasChosen ? [] : [option]
-            if !wasChosen { other[question] = nil }
+            if !wasChosen {
+                other[question] = nil
+                otherChosen.remove(question)
+            }
         }
         selections[question] = chosen
     }
@@ -63,7 +99,11 @@ public struct QuestionDraft: Equatable, Sendable {
     /// Sets the "Other" text. On a single-select question a non-blank text replaces the chosen option.
     public mutating func setOther(_ text: String, question: Int) {
         guard questions.indices.contains(question) else { return }
+        let changed = (other[question] ?? "") != text
         other[question] = text.isEmpty ? nil : text
+        // Typing in Other chooses it (the field is its row); its unchanged text written back (the field going away after
+        // the mark unticked it) is no typing.
+        if changed, !text.isEmpty { otherChosen.insert(question) }
         if !questions[question].multiSelect, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             selections[question] = []
         }
@@ -81,7 +121,7 @@ public struct QuestionDraft: Equatable, Sendable {
         guard isComplete else { return nil }
         return .answers(questions.enumerated().map { index, question in
             var parts = (selections[index] ?? []).sorted().compactMap { question.options.indices.contains($0) ? question.options[$0].label : nil }
-            let extra = trimmed(other[index])
+            let extra = otherChosen.contains(index) ? trimmed(other[index]) : ""
             if !extra.isEmpty { parts.append(extra) }
             let note = trimmed(notes[index])
             return QuestionAnswer(

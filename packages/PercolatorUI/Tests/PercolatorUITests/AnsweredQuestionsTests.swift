@@ -3,8 +3,8 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-/// The answered `AskUserQuestion` card (#407): entries pair the tool call's questions (headers) with
-/// `ToolResult.questionAnswers`; any other row, or one without answers, keeps the plain tool line.
+/// A finished `AskUserQuestion` row (#407, #939): its record pairs the call's questions with
+/// `ToolResult.questionAnswers`; any other tool, or a success without answers, keeps the plain tool line.
 @Suite(.timeLimit(.minutes(1))) struct AnsweredQuestionsTests {
     static let input: JSONValue = .object(["questions": .array([
         .object(["question": .string("Layout?"), "header": .string("Card layout")]),
@@ -16,33 +16,31 @@ import Testing
         return ToolRow(id: "k", name: name, input: input, result: result, children: [])
     }
 
-    @Test func entriesPairAnswersWithTheirQuestionsHeaders() {
+    /// Answers the call never asked, or an odd input, still show: just without a header or options.
+    @Test func answersPairWithTheirQuestionsHeaders() throws {
         let answers = [
             QuestionAnswer(question: "Layout?", answer: "Stacked", notes: "tight", preview: "[A]"),
-            QuestionAnswer(question: "Color?", answer: "Blue"),
             QuestionAnswer(question: "Unasked?", answer: "x"),
         ]
-        #expect(AnsweredQuestions.entries(for: Self.row(answers: answers)) == [
-            AnsweredQuestions.Entry(header: "Card layout", answer: answers[0]),
-            AnsweredQuestions.Entry(header: nil, answer: answers[1]),
-            AnsweredQuestions.Entry(header: nil, answer: answers[2]),
-        ])
+        let record = try #require(QuestionRecord.make(for: Self.row(answers: answers)))
+        #expect(record.entries.map(\.header) == ["Card layout", nil])
+        #expect(record.entries.map(\.shownAnswer) == ["Stacked", "x"])
+        let odd = try #require(QuestionRecord.make(for: Self.row(input: .string("x"), answers: answers)))
+        #expect(odd.entries.first?.header == nil && odd.entries.first?.options.isEmpty == true)
     }
 
-    @Test func otherRowsHaveNoEntries() {
+    @Test func otherRowsHaveNoRecord() {
         let answers = [QuestionAnswer(question: "Layout?", answer: "Stacked")]
-        #expect(AnsweredQuestions.entries(for: Self.row(name: "Bash", answers: answers)) == nil)
-        #expect(AnsweredQuestions.entries(for: Self.row(answers: nil)) == nil)
-        #expect(AnsweredQuestions.entries(for: ToolRow(id: "k", name: "AskUserQuestion", input: Self.input, result: nil, children: [])) == nil)
-        // An odd input still shows the answers, just without headers.
-        #expect(AnsweredQuestions.entries(for: Self.row(input: .string("x"), answers: answers))?.first?.header == nil)
+        #expect(QuestionRecord.make(for: Self.row(name: "Bash", answers: answers)) == nil)
+        #expect(QuestionRecord.make(for: Self.row(answers: nil)) == nil)
     }
 
-    /// A card keeps a message's insets; the question row before it is answered is a compact tool line (#660).
-    @Test func theCardSitsOnTheStandardInsets() {
+    /// A record keeps a message's insets; a success without answers is a compact tool line (#660).
+    @Test func theRecordSitsOnTheStandardInsets() {
         let answered = TranscriptItem.row(.tool(Self.row(answers: [QuestionAnswer(question: "Layout?", answer: "Stacked")])))
         #expect(TranscriptRowInsets.vertical(for: answered) == TranscriptRowInsets.standard)
+        let open = TranscriptItem.row(.tool(ToolRow(id: "k", name: "AskUserQuestion", input: Self.input, result: nil, children: [])))
+        #expect(TranscriptRowInsets.vertical(for: open) == TranscriptRowInsets.standard)
         #expect(TranscriptRowInsets.vertical(for: .row(.tool(Self.row(answers: nil)))) == TranscriptRowInsets.compact)
     }
-
 }

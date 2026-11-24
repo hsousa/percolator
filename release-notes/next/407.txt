@@ -1,1 +1,1 @@
-NEW mac: Agent questions show each option's preview, take your own answer and notes, pick with number keys, and the answered card keeps your answer, notes and preview. (#407)
+NEW mac: Agent questions appear as the transcript's last row, with option previews, your own answer, notes and number keys; answered, skipped or stopped ones leave a record you can expand. (#407, #939)

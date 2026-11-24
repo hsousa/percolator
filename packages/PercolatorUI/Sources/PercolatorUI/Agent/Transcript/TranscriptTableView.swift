@@ -9,14 +9,16 @@ final class TranscriptTableView: NSTableView {
     /// focus from the Composer.
     override var acceptsFirstResponder: Bool { false }
 
-    /// Lets what lives inside a row (a drawn cell and its toggles, Retry, tiles, Load earlier) take a click; never the
-    /// table or a row view itself. Refused, the table keeps the mouse-down and the view never sees it.
+    /// Lets what lives inside a row (a drawn cell and its toggles, Retry, tiles, Load earlier, the pending question card)
+    /// take a click; never the table or a row view itself. Refused, the table keeps the mouse-down and the view never sees it.
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
         guard let view = responder as? NSView else { return false }
-        if view is TranscriptDrawnCell { return true }
+        if view is TranscriptDrawnCell || view is TranscriptPendingQuestionCell { return true }
         var ancestor = view.superview
         while let current = ancestor, current !== self {
-            if current is TranscriptDrawnCell || current is TranscriptLoadEarlierCell { return true }
+            if current is TranscriptDrawnCell || current is TranscriptLoadEarlierCell || current is TranscriptPendingQuestionCell {
+                return true
+            }
             ancestor = current.superview
         }
         return false

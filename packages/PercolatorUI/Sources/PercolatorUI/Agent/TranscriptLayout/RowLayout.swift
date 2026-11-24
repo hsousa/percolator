@@ -323,6 +323,8 @@ struct AccessibleRegion: Equatable, Sendable {
 struct SymbolSlot: Equatable, Sendable {
     enum Tint: Equatable, Sendable {
         case primary, secondary, tertiary, error, waiting
+        /// `Color.statusSuccess`: an answered question's check.
+        case success
         /// The accent colour: a code block's toggle that is on.
         case accent
     }

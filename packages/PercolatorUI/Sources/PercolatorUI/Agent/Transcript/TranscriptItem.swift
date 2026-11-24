@@ -95,6 +95,9 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
         case .todos(let card):
             hasher.combine(12)
             hasher.combine(card)
+        case .pendingQuestion(let pending):
+            hasher.combine(13)
+            hasher.combine(pending.request)
         }
     }
 

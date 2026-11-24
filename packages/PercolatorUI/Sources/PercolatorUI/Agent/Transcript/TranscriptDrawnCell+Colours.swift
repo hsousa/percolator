@@ -23,9 +23,10 @@ extension TranscriptDrawnCell {
         case .primary: .labelColor
         case .secondary: .secondaryLabelColor
         case .tertiary: .tertiaryLabelColor
-        // `Color.statusError` / `.statusWaiting`.
+        // `Color.statusError` / `.statusWaiting` / `.statusSuccess`.
         case .error: .systemRed
         case .waiting: .systemOrange
+        case .success: .systemGreen
         case .accent: .controlAccentColor
         }
     }

@@ -18,6 +18,8 @@ extension PercolatorUITestCase {
     /// colour?" (Blue / Orange) to the request, for tests that page (#594); don't submit it (the transcript has one).
     /// `question` replaces the recorded question's text in the live turn (#583; plain text: no quotes or backslashes, it
     /// goes into the JSON as is).
+    /// A deny (Skip, #939) gets Claude's error result for it ("The user skipped this question") and the turn's end, no
+    /// transcript; an interrupt while it waits gets the interrupted tool result and a failed `result`.
     @discardableResult
     func installQuestionFakeClaude(secondQuestion: Bool = false, question: String? = nil) throws -> String {
         let recordedQuestion = "Which card layout do you prefer?"
@@ -30,7 +32,7 @@ extension PercolatorUITestCase {
             let end = #""multiSelect":false}]}"#
             XCTAssertTrue(lines[requestIndex].contains(end), "the fixture's question list changed shape")
             let accent = #"{"question":"Which accent colour?","header":"Accent","options":[{"label":"Blue","description":"Calm"},"#
-                + #"{"label":"Orange","description":"Warm"}],"multiSelect":false}"#
+                + #"{"label":"Orange","description":"Warm"}],"multiSelect":true}"#
             lines[requestIndex] = lines[requestIndex].replacingOccurrences(of: end, with: #""multiSelect":false},"# + accent + "]}")
         }
         let request = try JSONSerialization.jsonObject(with: Data(lines[requestIndex].utf8)) as? [String: Any]
@@ -41,8 +43,18 @@ extension PercolatorUITestCase {
         let first = daemon.home.appending(path: "question-turn.jsonl")
         let rest = daemon.home.appending(path: "question-turn-after.jsonl")
         let transcript = daemon.home.appending(path: "question-transcript.jsonl")
+        let skipped = daemon.home.appending(path: "question-turn-skipped.jsonl")
+        let interrupted = daemon.home.appending(path: "question-turn-interrupted.jsonl")
         try (lines[...requestIndex].joined(separator: "\n") + "\n").write(to: first, atomically: true, encoding: .utf8)
         try (lines[(requestIndex + 1)...].joined(separator: "\n") + "\n").write(to: rest, atomically: true, encoding: .utf8)
+        func toolError(_ text: String) -> String {
+            #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"\#(text)","is_error":true,"tool_use_id":"\#(toolUseID)"}]},"parent_tool_use_id":null,"session_id":"\#(recordedID)"}"#
+        }
+        let result = try XCTUnwrap(lines.last { $0.contains(#""type":"result""#) }, "no result in the fixture")
+        try (toolError("Error: The user skipped this question") + "\n" + result + "\n").write(to: skipped, atomically: true, encoding: .utf8)
+        try (toolError("[Request interrupted by user for tool use]") + "\n"
+             + #"{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":5,"total_cost_usd":0,"session_id":"\#(recordedID)"}"#
+             + "\n").write(to: interrupted, atomically: true, encoding: .utf8)
         try FileManager.default.copyItem(at: Self.claudeFixtures.appending(path: "transcript-ask-question-preview.jsonl"), to: transcript)
 
         let home = daemon.home.path
@@ -62,8 +74,16 @@ extension PercolatorUITestCase {
         esac
         sed "s/\(recordedID)/$id/g" \(first.path)
         while IFS= read -r input || exit 0; do
+          if [[ $input == *'"subtype":"interrupt"'* ]]; then
+            sed "s/\(recordedID)/$id/g" \(interrupted.path)
+            while IFS= read -r input; do :; done
+          fi
           if [[ $input == *'"type":"control_response"'* ]]; then print -r -- "$input" > '\(questionAnswerFile.path)'; break; fi
         done
+        if [[ $input == *'"behavior":"deny"'* ]]; then
+          sed "s/\(recordedID)/$id/g" \(skipped.path)
+          while IFS= read -r input; do :; done
+        fi
         cwd=${PWD:A}
         folder=$dir/projects/${cwd//[^A-Za-z0-9]/-}
         mkdir -p $folder

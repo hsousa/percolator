@@ -35,7 +35,7 @@ enum JumpPillState {
     /// card (it moves down as the list changes: no new output of its own).
     static func counts(_ row: TranscriptRow) -> Bool {
         switch row {
-        case .activity, .queued, .todos: false
+        case .activity, .queued, .todos, .pendingQuestion: false
         default: true
         }
     }
@@ -49,6 +49,25 @@ enum JumpPillState {
             if counts(row) { count += 1 }
         }
         return anchorID == nil ? count : 0
+    }
+
+    /// What the pill says (#939).
+    enum Content: Equatable {
+        case latest
+        case unseen(Int)
+        case needsInput
+    }
+
+    /// A pending question wins over the count: it is why the person should come back.
+    static func content(unseen: Int, needsInput: Bool) -> Content {
+        if needsInput { return .needsInput }
+        return unseen > 0 ? .unseen(unseen) : .latest
+    }
+
+    /// A pending question card is the last row (`PendingQuestionInsertion`): one look at the end.
+    static func needsInput(in rows: some BidirectionalCollection<TranscriptRow>) -> Bool {
+        if case .pendingQuestion = rows.last { return true }
+        return false
     }
 
     /// The accent dot: set when the turn ends or the agent starts asking, kept until the view is back at the end (the

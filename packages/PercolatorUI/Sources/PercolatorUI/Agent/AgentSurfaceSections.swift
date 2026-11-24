@@ -26,18 +26,25 @@ struct AgentTranscriptSection: View {
     let queue: QueueActions
     let fork: ForkAction?
     let linkPreviewer: LinkPreviewer?
+    /// What the pending question rows need (#939).
+    let pendingQuestionHost: PendingQuestionHost
     /// The transcript's rows, rebuilt per publish only where the conversation changed (#628).
     @State private var transcript = IncrementalTranscript(showingActivity: true, groupingToolCalls: IncrementalTranscript.groupsToolCallsHere)
     /// The task card (#363): its place from the conversation, re-scanned only when a publish touched a todo call
     /// (`IncrementalTodos`, #638), spliced into the rows keeping their change hint.
     @State private var todos = IncrementalTodos()
     @State private var todoCard = TodoCardInsertion()
+    /// Pending questions as the last rows (#939, Mac), their calls hidden meanwhile.
+    @State private var pendingQuestions = PendingQuestionInsertion()
 
     var body: some View {
         TranscriptView(
-            rows: todoCard.rows(
-                transcript.rows(for: session, activity: activity), placement: todos.placement(for: session),
-                isTurnActive: activity.isTurnActive
+            rows: pendingQuestions.rows(
+                todoCard.rows(
+                    transcript.rows(for: session, activity: activity), placement: todos.placement(for: session),
+                    isTurnActive: activity.isTurnActive
+                ),
+                pending: PendingQuestionInsertion.inRows(session.pendingRequests), isTurnActive: activity.isTurnActive
             ),
             isTurnActive: activity.isTurnActive,
             hasPendingAsk: !session.pendingRequests.isEmpty,
@@ -52,6 +59,7 @@ struct AgentTranscriptSection: View {
             context.fork = fork
         }
         .overlay { LinkHoverBubbleLayer(hover: linkPreviewer?.hover) }
+        .environment(\.pendingQuestionHost, pendingQuestionHost)
         .environment(\.transcriptCatchesUp, session.isCatchingUp)
         .environment(\.taskKeysByToolUse, Dictionary(
             session.tasks.compactMap { task in task.toolUseID.map { ($0, task.key) } }, uniquingKeysWith: { _, newer in newer }

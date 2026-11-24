@@ -1,10 +1,11 @@
 import AppKit
 import XCTest
 
-/// `AskUserQuestion` with option previews and notes (#407), over the recorded `ask-question-preview` turn
-/// (`installQuestionFakeClaude`): the card's preview pane follows the hovered option, a digit picks, ↩ in Notes submits,
-/// Claude receives `answers` + `annotations`, and the answered card (answer, notes, preview) shows live and again after
-/// the daemon rebuilt the conversation from Claude's transcript (daemon restart + app relaunch).
+/// `AskUserQuestion` inline in the transcript (#407, #939), over the recorded `ask-question-preview` turn
+/// (`installQuestionFakeClaude`): the card is the transcript's last row (a hosted cell), its preview pane follows the
+/// hovered option, a digit picks, "Add note" opens the note and ↩ in it submits, Claude receives `answers` +
+/// `annotations`, and the card becomes its record (answer, note; expanded, the read-only card with the preview), live and
+/// again after the daemon rebuilt the conversation from Claude's transcript (daemon restart + app relaunch).
 final class AgentQuestionUITests: PercolatorUITestCase {
     private static let notes = "Keep the spacing tight"
 
@@ -15,6 +16,13 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         return sysctlbyname("kern.hv_vmm_present", &present, &size, nil, 0) == 0 && present == 1
     }()
 
+    private var transcript: XCUIElement { app.scrollViews["transcript"].firstMatch }
+
+    /// An element inside the transcript.
+    private func inTranscript(_ identifier: String) -> XCUIElement {
+        transcript.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
     private func send(_ text: String) {
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -23,7 +31,8 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         element("composer-send").click()
     }
 
-    /// A drawn transcript region (#742: the answered card) reads its text as its value, a SwiftUI one as its label.
+    /// A drawn transcript region (#742: the answered card) reads its text as its value, a SwiftUI one as its label. A drawn
+    /// container (the record) holds its text in its first static text.
     private func waitForText(_ element: XCUIElement, containing text: String, timeout: TimeInterval = 10) {
         let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text),
                                               object: element)
@@ -45,20 +54,33 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         XCTFail("1 didn't pick Stacked: pane \"\(pane.label)\", card focused \(String(describing: cardFocused))")
     }
 
-    private func assertAnsweredCard(_ toolUseID: String, timeout: TimeInterval = 20) {
-        let card = element("answered-questions-\(toolUseID)")
-        XCTAssertTrue(card.waitForExistence(timeout: timeout), "no answered card")
+    /// The answered record: ✓ Answered, ↳ Stacked, the note; Show question expands it to the read-only card holding the
+    /// sent preview.
+    private func assertAnsweredRecord(_ toolUseID: String, timeout: TimeInterval = 20) {
+        let record = inTranscript("question-record-\(toolUseID)")
+        XCTAssertTrue(record.waitForExistence(timeout: timeout), "no answered record")
+        waitForText(record.staticTexts.firstMatch, containing: "Answered")
         waitForText(element("answered-answer-\(toolUseID)-0"), containing: "Stacked")
         waitForText(element("answered-notes-\(toolUseID)-0"), containing: Self.notes)
-        let toggle = element("answered-preview-toggle-\(toolUseID)-0")
-        XCTAssertTrue(toggle.exists, "no preview disclosure")
+        let toggle = element("question-record-toggle-\(toolUseID)")
+        XCTAssertTrue(toggle.exists, "no Show question")
         toggle.click()
+        XCTAssertTrue(element("record-question-\(toolUseID)-0").waitForExistence(timeout: 5), "the record didn't expand")
+        waitForText(element("record-option-\(toolUseID)-0-0"), containing: "Stacked")
         let preview = element("answered-preview-\(toolUseID)-0")
-        XCTAssertTrue(preview.waitForExistence(timeout: 5), "the preview didn't open")
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), "the expanded record has no preview")
         waitForText(preview, containing: "Body text and details")
     }
 
-    func testAQuestionWithPreviewsAndNotesRoundTripsAndItsAnsweredCardSurvivesARebuild() async throws {
+    /// The answer file the fake writes once the daemon answered its `can_use_tool`.
+    private func waitForAnswerFile(_ what: String) async {
+        let arrived = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in FileManager.default.fileExists(atPath: self.questionAnswerFile.path) }, object: nil)
+        let result = await XCTWaiter().fulfillment(of: [arrived], timeout: 20)
+        XCTAssertEqual(result, .completed, "\(what) sent no answer")
+    }
+
+    func testAQuestionAnsweredInlineRoundTripsAndItsRecordSurvivesARebuild() async throws {
         let toolUseID = try installQuestionFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
@@ -66,8 +88,11 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         send("ask me")
 
-        let stacked = element("question-option-0-0")
-        XCTAssertTrue(stacked.waitForExistence(timeout: 20), "no question card")
+        // The card is a transcript row now, not pinned over the composer.
+        let stacked = inTranscript("question-option-0-0")
+        XCTAssertTrue(stacked.waitForExistence(timeout: 20), "no question card in the transcript")
+        XCTAssertTrue(inTranscript("pending-chip").exists, "no Needs your input chip")
+        waitForText(inTranscript("question-text-0"), containing: "Which card layout")
         let pane = element("question-preview")
         XCTAssertTrue(pane.exists, "no preview pane")
         waitForLabel(pane, containing: "Hover or pick")
@@ -79,18 +104,20 @@ final class AgentQuestionUITests: PercolatorUITestCase {
 
         // A digit picks with no click (the composer let go of the keys); with the pointer off the options the pane shows
         // the chosen option's preview.
-        element("question-notes-0").hover()
+        element("question-text-0").hover()
         app.typeKey("1", modifierFlags: [])
         assertPicked(pane: pane)
 
+        // The note hides behind Add note; ↩ in it submits.
+        XCTAssertFalse(element("question-notes-0").exists, "the note shows before Add note")
+        element("question-add-note").click()
         let notes = element("question-notes-0")
+        XCTAssertTrue(notes.waitForExistence(timeout: 5), "Add note opened no note")
         notes.click()
         notes.typeText(Self.notes)
         notes.typeKey(.return, modifierFlags: [])
 
-        let arrived = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in FileManager.default.fileExists(atPath: self.questionAnswerFile.path) }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [arrived], timeout: 20), .completed, "↩ in Notes sent no answer")
+        await waitForAnswerFile("↩ in the note")
         let sent = try JSONSerialization.jsonObject(with: Data(contentsOf: questionAnswerFile)) as? [String: Any]
         let updated = ((sent?["response"] as? [String: Any])?["response"] as? [String: Any])?["updatedInput"] as? [String: Any]
         let question = "Which card layout do you prefer?"
@@ -98,9 +125,9 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         let annotation = (updated?["annotations"] as? [String: Any])?[question] as? [String: String]
         XCTAssertEqual(annotation?["notes"], Self.notes)
         XCTAssertTrue(annotation?["preview"]?.contains("Body text and details") == true, "annotation: \(String(describing: annotation))")
-        waitUntilGone("question-option-0-0")
+        waitUntilGone("question-card")
 
-        assertAnsweredCard(toolUseID)
+        assertAnsweredRecord(toolUseID)
 
         // Rebuilt from Claude's transcript: the daemon restarts (forgetting the live conversation) and the app relaunches.
         app.terminate()
@@ -108,19 +135,13 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         try await daemon.start()
         launchApp()
         selectRootAgent(timeout: 20)
-        assertAnsweredCard(toolUseID, timeout: 30)
+        assertAnsweredRecord(toolUseID, timeout: 30)
     }
 
-    /// #594: answers in progress outlive the card's view. Question 1 answered, on question 2 with notes typed, another
-    /// session shown and this one again: still question 2, the notes, and question 1's pick.
-    /// The card's "N of M" (a static text: XCUITest may give its text as the value, the label empty).
-    private func waitForProgress(_ text: String) {
-        let progress = element("question-progress")
-        let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text), object: progress)
-        XCTAssertEqual(XCTWaiter().wait(for: [match], timeout: 10), .completed, "progress is \"\(progress.label)\" / \(String(describing: progress.value))")
-    }
-
-    func testAPartialAnswerSurvivesSwitchingSessions() async throws {
+    /// Several questions are tabs (✓ once answered); Other turns into a field in place; answers in progress outlive the
+    /// card's view (#594): another session shown and this one again, still question 2 with its typed answer, and
+    /// question 1's pick.
+    func testTabsOtherAndAPartialAnswerSurviveSwitchingSessions() async throws {
         try installQuestionFakeClaude(secondQuestion: true)
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "work"])
         launchApp()
@@ -130,14 +151,29 @@ final class AgentQuestionUITests: PercolatorUITestCase {
 
         let stacked = element("question-option-0-0")
         XCTAssertTrue(stacked.waitForExistence(timeout: 20), "no question card")
-        waitForProgress("1 of 2")
+        let first = element("question-tab-0"), second = element("question-tab-1")
+        XCTAssertTrue(first.exists && second.exists, "no tabs")
+        XCTAssertTrue(first.isSelected, "the first tab isn't current")
         stacked.click()
+        waitForText(first, containing: "Answered")
         element("question-next").click()
-        waitForProgress("2 of 2")
-        let notes = element("question-notes-1")
-        XCTAssertTrue(notes.waitForExistence(timeout: 5), "question 2 has no notes field")
-        notes.click()
-        notes.typeText("half done")
+        XCTAssertTrue(element("question-option-1-0").waitForExistence(timeout: 5), "Next didn't show question 2")
+        XCTAssertTrue(second.isSelected, "the second tab isn't current")
+
+        // Other: a row until picked, then a field in its place.
+        XCTAssertFalse(element("question-other-1").exists, "Other is a field before it is picked")
+        element("question-other-row-1").click()
+        let other = element("question-other-1")
+        XCTAssertTrue(other.waitForExistence(timeout: 5), "Other didn't turn into a field")
+        other.click()
+        other.typeText("Teal")
+        XCTAssertTrue(element("question-submit").isEnabled, "a typed Other doesn't answer")
+        // Multi-select: its mark unticks Other (the field goes, the text kept) and ticks it again.
+        element("question-other-row-1").click()
+        waitUntilGone("question-other-1")
+        element("question-other-row-1").click()
+        XCTAssertTrue(other.waitForExistence(timeout: 5), "Other didn't tick again")
+        XCTAssertEqual(other.value as? String, "Teal", "unticking lost the typed answer")
 
         let work = element("session-row-work")
         XCTAssertTrue(work.waitForExistence(timeout: 10), "no row for work")
@@ -146,25 +182,23 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         selectRootAgent(timeout: 20)
 
         XCTAssertTrue(element("question-card").waitForExistence(timeout: 10), "the question card didn't come back")
-        waitForProgress("2 of 2")
-        let kept = element("question-notes-1")
+        let kept = element("question-other-1")
         XCTAssertTrue(kept.waitForExistence(timeout: 5), "not on question 2")
-        XCTAssertEqual(kept.value as? String, "half done", "the notes were lost")
-        element("question-previous").click()
-        waitForProgress("1 of 2")
-        element("question-notes-0").hover()
+        XCTAssertEqual(kept.value as? String, "Teal", "the typed answer was lost")
+        element("question-tab-0").click()
+        XCTAssertTrue(element("question-option-0-0").waitForExistence(timeout: 5), "the tab didn't show question 1")
+        element("question-text-0").hover()
         assertPicked(pane: element("question-preview"))
     }
 
     /// A ~600-character question (#583) is never cut to "…": its text is as tall as the whole question laid out at its
-    /// width, the card stays inside its window (scrolling its body when too tall), and Skip, Submit and the composer stay
-    /// reachable: Skip answers.
-    func testALongQuestionShowsInFullAndKeepsTheCardsButtonsReachable() async throws {
+    /// width, and the card stays inside the transcript's column. Skip answers and leaves a Skipped record.
+    func testALongQuestionShowsInFullAndSkipLeavesASkippedRecord() async throws {
         let sentence = "The JSON project can express everything the YAML one does, and a full Debug build from a hand-edited "
             + "project with a synchronized Sources folder succeeds. "
         let question = String(repeating: sentence, count: 4) + "Adopt it?"
         XCTAssertGreaterThanOrEqual(question.count, 600)
-        try installQuestionFakeClaude(question: question)
+        let toolUseID = try installQuestionFakeClaude(question: question)
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         selectRootAgent(timeout: 20)
@@ -173,29 +207,64 @@ final class AgentQuestionUITests: PercolatorUITestCase {
 
         let text = element("question-text-0")
         XCTAssertTrue(text.waitForExistence(timeout: 20), "no question text")
-        let frames = [
-            "agent-surface", "question-card", "question-text-0", "question-preview", "question-notes-0", "question-skip",
-            "question-submit", "composer-field",
-        ]
+        let frames = ["agent-surface", "question-card", "question-text-0", "question-skip", "question-submit", "composer-field"]
             .map { "\($0) \(element($0).exists ? "\(element($0).frame)" : "missing")" }.joined(separator: ", ")
             + ", window \(app.windows.firstMatch.frame)"
-        // A long question must not widen the card past its window (a scroll view's ideal width is its content's).
-        XCTAssertLessThanOrEqual(element("question-card").frame.maxX, app.windows.firstMatch.frame.maxX + 1, "card overflows: \(frames)")
+        XCTAssertLessThanOrEqual(element("question-card").frame.maxX, transcript.frame.maxX + 1, "card overflows: \(frames)")
         let needed = (question as NSString).boundingRect(
             with: NSSize(width: text.frame.width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin],
-            // The card's question font (`TranscriptType.prose` semibold, 14 pt since #660); `.headline` is another size
-            // in the VM and asked for more height than the text needs (#766).
-            attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold)]
+            // The card's question font (`TranscriptType.prose`, 15 pt regular since #939).
+            attributes: [.font: NSFont.systemFont(ofSize: 15)]
         ).height
         XCTAssertGreaterThanOrEqual(text.frame.height, needed * 0.9, "question is shorter than its text (\(needed)): \(frames)")
-        XCTAssertTrue(element("question-submit").isHittable, "Submit is out of reach: \(frames)")
-        XCTAssertTrue(element("composer-field").isHittable, "the composer is out of reach: \(frames)")
         let skip = element("question-skip")
-        XCTAssertTrue(skip.isHittable, "Skip is out of reach: \(frames)")
+        // The transcript may still be sliding to the new card (`ScrollFollow`).
+        let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: skip)
+        XCTAssertEqual(XCTWaiter().wait(for: [reachable], timeout: 5), .completed, "Skip is out of reach: \(frames)")
         skip.click()
-        let skipped = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in FileManager.default.fileExists(atPath: self.questionAnswerFile.path) }, object: nil)
-        let result = await XCTWaiter().fulfillment(of: [skipped], timeout: 20)
-        XCTAssertEqual(result, .completed, "Skip sent no answer")
+        await waitForAnswerFile("Skip")
+        let record = inTranscript("question-record-\(toolUseID)")
+        XCTAssertTrue(record.waitForExistence(timeout: 20), "no record after Skip")
+        waitForText(record.staticTexts.firstMatch, containing: "Skipped")
+        waitUntilGone("question-card")
+    }
+
+    /// Interrupted while it waits: the card goes and the call reads "Not answered · turn stopped".
+    func testAnInterruptedQuestionIsNotAnswered() async throws {
+        let toolUseID = try installQuestionFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectRootAgent(timeout: 20)
+        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
+        send("ask me")
+        XCTAssertTrue(element("question-card").waitForExistence(timeout: 20), "no question card")
+        let interrupt = element("composer-interrupt")
+        XCTAssertTrue(interrupt.waitForExistence(timeout: 5), "no Interrupt")
+        interrupt.click()
+        let record = inTranscript("question-record-\(toolUseID)")
+        XCTAssertTrue(record.waitForExistence(timeout: 20), "no record after the interrupt")
+        waitForText(record.staticTexts.firstMatch, containing: "Not answered")
+        waitUntilGone("question-card")
+    }
+
+    /// Scrolled away from a waiting card, the Latest pill reads "Needs your input"; a click lands on the card.
+    func testScrolledAwayThePillSaysNeedsYourInputAndLandsOnTheCard() async throws {
+        let sentence = "The JSON project can express everything the YAML one does, and a full Debug build from a hand-edited "
+            + "project with a synchronized Sources folder succeeds. "
+        try installQuestionFakeClaude(question: String(repeating: sentence, count: 16) + "Adopt it?")
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectRootAgent(timeout: 20)
+        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
+        send("ask me")
+        XCTAssertTrue(element("question-skip").waitForExistence(timeout: 20), "no question card")
+
+        transcript.scroll(byDeltaX: 0, deltaY: 4000)
+        let pill = element("jump-to-latest")
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), "no pill when scrolled away")
+        waitForLabel(pill, containing: "Needs your input")
+        pill.click()
+        waitUntilGone("jump-to-latest")
+        XCTAssertTrue(element("question-skip").isHittable, "the pill didn't land on the card")
     }
 }

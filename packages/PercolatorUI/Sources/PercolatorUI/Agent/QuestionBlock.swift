@@ -2,20 +2,21 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// `AskUserQuestion`: one card, one question at a time ("1 of N" with prev/next), options with their descriptions,
-/// the recommended one marked, a preview pane when options carry previews (beside the options in a wide column, below
-/// them otherwise; the last hovered option's preview, else the chosen one's), a typed-answer field, a notes field and Skip.
-/// Answers are kept while paging and while the card is rebuilt (the draft is the session's, #594).
-/// Keys: digits pick, ↩ = Next/Submit everywhere (⌥↩ is a newline in Notes), ⌘↩ too.
-/// Card keys are window shortcuts (`keyboardShortcut`, like `ApprovalBlock`), not `onKeyPress` on a focusable card: in
-/// the agent surface the card never took focus, not even from a click (VM runs, #407).
+/// `AskUserQuestion` (#939): the waiting chip over a card (`PendingCard`): tabs when there are several questions (✓ once
+/// answered), a header band with the question in full, option rows (radio or check, "Recommended" pill, description),
+/// Other as the last row (a text field once picked), a preview pane when options carry previews (beside the options in a
+/// wide column, below them otherwise; the hovered option's, else the chosen one's), a note behind "Add note", and a footer
+/// with Skip and Next/Submit. Answers outlive the view (the draft is the session's, #594).
+/// Keys: digits pick (Other's digit too), ↩ = Next/Submit outside the fields, ⌘↩ everywhere. Digit keycaps show on the
+/// hovered row only while the card has the keys (#848). Card keys are window shortcuts (`keyboardShortcut`), not
+/// `onKeyPress` on a focusable card: in the agent surface the card never took focus, not even from a click (VM runs, #407).
 struct QuestionBlock: View {
     private enum Field: Hashable { case other, notes }
 
     let request: PermissionRequest
     let isResponding: Bool
     let bindsShortcuts: Bool
-    /// The tallest the question body (text, options, preview, fields) may be before it scrolls; header and footer stay put.
+    /// The tallest the question body (options, preview, fields) may be before it scrolls; nil = never (in the transcript).
     let bodyMaxHeight: Double?
     let respond: (PermissionDecision) -> Void
     /// The answers so far: the agent's `AgentSession.questionDrafts` entry, so they outlive this view (#594).
@@ -23,8 +24,11 @@ struct QuestionBlock: View {
     /// The option last under the pointer, whose preview the pane shows. Kept while the pointer moves on inside the card
     /// (into the pane to scroll or copy it); cleared when it leaves the card or an option is picked.
     @State private var hovered: Int?
+    /// The row under the pointer right now (its keycap shows); Other = the options' count.
+    @State private var pointer: Int?
     @State private var width = 0.0
     @FocusState private var focus: Field?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         request: PermissionRequest, draft: Binding<QuestionDraft>, isResponding: Bool, bindsShortcuts: Bool,
@@ -39,26 +43,29 @@ struct QuestionBlock: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Divider()
-            HStack(alignment: .top, spacing: Spacing.l) {
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.statusWaiting).font(.title3)
-                    .accessibilityLabel(Text("Needs your input", bundle: .module))
-                VStack(alignment: .leading, spacing: Spacing.m) {
-                    header
-                    if draft.questions.indices.contains(draft.page) {
-                        CappedScroll(maxHeight: bodyMaxHeight) {
-                            questionView(draft.questions[draft.page], index: draft.page)
-                                // The width inside the scroller (less an always-shown scroll bar), whatever the content asks.
-                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                                .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
-                        }
+        VStack(alignment: .leading, spacing: 10) {
+            PendingChip()
+            PendingCard {
+                if draft.questions.indices.contains(draft.page) {
+                    let question = draft.questions[draft.page]
+                    if draft.questions.count > 1 {
+                        QuestionTabs(questions: draft.questions, current: draft.page,
+                                     isAnswered: { draft.isAnswered(question: $0) },
+                                     choose: { index in page { $0.show(page: index) } })
+                        PendingCardHeader(eyebrow: nil, text: question.question, textID: "question-text-\(draft.page)", filled: false)
+                    } else {
+                        PendingCardHeader(eyebrow: question.header, text: question.question, textID: "question-text-\(draft.page)")
                     }
-                    footer
+                    PendingCardHairline()
+                    CappedScroll(maxHeight: bodyMaxHeight) {
+                        questionBody(question, index: draft.page)
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                            .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
+                    }
                 }
+                footer
             }
-            .padding(.vertical, Spacing.l)
-            Divider()
+            .background(.background, in: .rect(cornerRadius: PendingCardStyle.cornerRadius))
         }
         .onHover { inside in if !inside { hovered = nil } }
         .accessibilityElement(children: .contain)
@@ -69,121 +76,31 @@ struct QuestionBlock: View {
     /// (there ↩ submits through `onSubmit` and digits are text).
     private var cardKeys: Bool { bindsShortcuts && focus == nil && !isResponding }
 
-    private var header: some View {
-        HStack {
-            Text("Needs your input", bundle: .module).font(TranscriptType.metadata).foregroundStyle(.secondary)
-            Spacer()
-            if let progress = draft.progress {
-                Button { page { $0.previous() } } label: { Image(systemName: "chevron.left") }
-                    .disabled(draft.isFirst).accessibilityLabel(Text("Previous question", bundle: .module))
-                    .help(Text("Previous question", bundle: .module))
-                    .accessibilityIdentifier("question-previous")
-                Text(verbatim: progress).font(TranscriptType.metadata).monospacedDigit().foregroundStyle(.secondary)
-                    .accessibilityIdentifier("question-progress")
-                Button { page { $0.next() } } label: { Image(systemName: "chevron.right") }
-                    .disabled(draft.isLast || !draft.currentAnswered).accessibilityLabel(Text("Next question", bundle: .module))
-                    .help(Text("Next question", bundle: .module))
-                    .accessibilityIdentifier("question-forward")
-            }
-        }
-        .buttonStyle(.borderless)
-    }
-
-    private func questionView(_ question: UserQuestion, index: Int) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            // Never truncated (#583): a long question wraps in full and the body scrolls instead.
-            if let header = question.header {
-                InlineMarkdownText(header).font(TranscriptType.metadata).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            }
-            InlineMarkdownText(question.question).font(TranscriptType.prose.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("question-text-\(index)")
-            if draft.hasPreviews(question: index) {
-                if QuestionDraft.previewBeside(width: width) {
-                    // Two fixed halves: a wide preview must not squeeze the options (their text would truncate).
-                    let column = max((width - Spacing.l) / 2, 0)
-                    HStack(alignment: .top, spacing: Spacing.l) {
-                        options(question, index: index).frame(width: column, alignment: .leading)
-                        previewPane(question, index: index).frame(width: column, alignment: .leading)
-                    }
-                } else {
-                    options(question, index: index)
-                    previewPane(question, index: index)
+    private func questionBody(_ question: UserQuestion, index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            QuestionOptionsLayout(
+                width: width, hasPreviews: draft.hasPreviews(question: index), options: question.options,
+                shownPreview: draft.shownPreviewOption(question: index, highlighted: hovered)
+            ) {
+                ForEach(Array(question.options.enumerated()), id: \.offset) { optionIndex, option in
+                    if optionIndex > 0 { PendingCardHairline() }
+                    optionRow(option, question: index, option: optionIndex, multi: question.multiSelect)
                 }
-            } else {
-                options(question, index: index)
+                if !question.options.isEmpty { PendingCardHairline() }
+                otherRow(question, index: index)
             }
-            fields(index)
+            if draft.showsNotes(question: index) {
+                notesSection(index)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
-        // A fresh view per question so the text fields, hover and focus don't carry over between pages.
+        // A fresh view per question so the fields, hover and focus don't carry over between tabs.
         .id(index)
     }
 
-    private func options(_ question: UserQuestion, index: Int) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            ForEach(Array(question.options.enumerated()), id: \.offset) { optionIndex, option in
-                optionRow(option, question: index, option: optionIndex, multi: question.multiSelect)
-            }
-        }
-    }
-
-    /// Every option's preview is laid out, stacked, and only the shown one is visible: the pane is always as big as the
-    /// largest preview, so hovering from option to option never resizes the card (nor moves what is around it).
-    private func previewPane(_ question: UserQuestion, index: Int) -> some View {
-        let preview = draft.preview(question: index, highlighted: hovered)
-        let shown = draft.shownPreviewOption(question: index, highlighted: hovered)
-        let placeholder = Text("Hover or pick an option to see its preview", bundle: .module)
-        return ZStack(alignment: .topLeading) {
-            placeholder
-                .font(TranscriptType.metadata).foregroundStyle(.secondary)
-                .padding(Spacing.m)
-                .opacity(shown == nil ? 1 : 0)
-            ForEach(Array(question.options.enumerated()), id: \.offset) { optionIndex, option in
-                if let text = option.preview {
-                    QuestionPreviewBox(preview: text, framed: false)
-                        .opacity(optionIndex == shown ? 1 : 0)
-                        .allowsHitTesting(optionIndex == shown)
-                        .zIndex(optionIndex == shown ? 1 : 0)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
-        // One element whose label is what the pane shows (selectable preview text would expose it as a value instead).
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(preview.map { Text(verbatim: QuestionDraft.previewText($0)) } ?? placeholder)
-        .accessibilityIdentifier("question-preview")
-    }
-
-    private func fields(_ index: Int) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            HStack(spacing: Spacing.s) {
-                Image(systemName: "pencil").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField(text: otherBinding(index), prompt: Text("Type your own answer", bundle: .module)) {
-                    Text("Your own answer", bundle: .module)
-                }
-                .textFieldStyle(.roundedBorder)
-                .focused($focus, equals: .other)
-                .onSubmit { advance() }
-                .accessibilityIdentifier("question-other-\(index)")
-            }
-            HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-                Image(systemName: "note.text").foregroundStyle(.secondary).accessibilityHidden(true)
-                // Vertical: ↩ submits (`onSubmit`), ⌥↩ inserts a newline (the field editor's own behaviour).
-                TextField(text: notesBinding(index), prompt: Text("Notes (optional)", bundle: .module), axis: .vertical) {
-                    Text("Notes", bundle: .module)
-                }
-                .lineLimit(1...4)
-                .textFieldStyle(.roundedBorder)
-                .focused($focus, equals: .notes)
-                .onSubmit { advance() }
-                .accessibilityIdentifier("question-notes-\(index)")
-            }
-        }
+    private func keycap(row: Int) -> String? {
+        guard cardKeys, pointer == row, let key = QuestionDraft.digitKey(option: row) else { return nil }
+        return String(key)
     }
 
     private func optionRow(_ option: QuestionOption, question: Int, option optionIndex: Int, multi: Bool) -> some View {
@@ -192,52 +109,142 @@ struct QuestionBlock: View {
         return Button {
             draft.pick(option: optionIndex, question: question)
             hovered = nil
+            if !multi { focus = nil }
         } label: {
-            HStack(alignment: .top, spacing: Spacing.s) {
-                Image(systemName: symbol(selected: selected, multi: multi))
-                    .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: Spacing.s) {
-                        InlineMarkdownText(QuestionDraft.displayLabel(option.label)).font(TranscriptType.prose)
-                        if QuestionDraft.isRecommended(option.label) {
-                            Text("Recommended", bundle: .module).font(TranscriptType.metadata).foregroundStyle(.tint)
-                        }
-                    }
-                    if let detail = option.description, !detail.isEmpty {
-                        InlineMarkdownText(detail).font(TranscriptType.metadata).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
+            QuestionOptionRowContent(option: option, selected: selected, multi: multi, keycap: keycap(row: optionIndex))
+                .background(pointer == optionIndex ? PendingCardStyle.hover : .clear)
         }
         .buttonStyle(.plain)
         .keyboardShortcut(cardKeys ? QuestionDraft.digitKey(option: optionIndex).map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
-        .onHover { inside in if inside { hovered = optionIndex } }
+        .onHover { inside in
+            if inside { hovered = optionIndex }
+            if inside { pointer = optionIndex } else if pointer == optionIndex { pointer = nil }
+        }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("question-option-\(question)-\(optionIndex)")
     }
 
-    private var footer: some View {
-        HStack {
-            Button { respond(QuestionDraft.skipDecision) } label: { Text("Skip", bundle: .module) }
-                .accessibilityIdentifier("question-skip")
-            Spacer()
-            Button { advance() } label: { Text(draft.isLast ? "Submit" : "Next", bundle: .module) }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(bindsShortcuts ? KeyboardShortcut(.return, modifiers: .command) : nil)
-                .disabled(!canAdvance)
-                .accessibilityIdentifier(draft.isLast ? "question-submit" : "question-next")
-                // A button takes one shortcut: bare ↩ (outside the fields) rides on an invisible twin.
-                .background {
-                    Button { advance() } label: { EmptyView() }
-                        .keyboardShortcut(cardKeys ? KeyboardShortcut(.return, modifiers: []) : nil)
-                        .disabled(!canAdvance)
-                        .opacity(0)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+    /// Other, the last row: its label until picked, then a text field in place (picked by a click, its digit, or typing).
+    @ViewBuilder
+    private func otherRow(_ question: UserQuestion, index: Int) -> some View {
+        let row = question.options.count
+        let chosen = draft.isOtherChosen(question: index)
+        if chosen {
+            QuestionOptionRowContent(selected: true, multi: question.multiSelect) {
+                TextField(text: otherBinding(index), prompt: Text("Type your answer…", bundle: .module)) {
+                    Text("Your own answer", bundle: .module)
                 }
+                .textFieldStyle(.roundedBorder)
+                .focused($focus, equals: .other)
+                .onSubmit { advance() }
+                .accessibilityIdentifier("question-other-\(index)")
+            }
+            .overlay(alignment: .topLeading) {
+                // The mark stays a control: on multi-select it unticks Other, keeping the text for later.
+                if question.multiSelect {
+                    Button { withToggle { draft.pickOther(question: index) } } label: { Color.clear.frame(width: 20, height: 20).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(cardKeys ? QuestionDraft.digitKey(option: row).map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
+                        // The element is the mark itself (its frame is where a click lands), then placed over it.
+                        .accessibilityLabel(Text("Other", bundle: .module))
+                        .accessibilityIdentifier("question-other-row-\(index)")
+                        .padding(.leading, PendingCardStyle.horizontalPadding)
+                        .padding(.top, PendingCardStyle.rowVerticalPadding + 1)
+                }
+            }
+            .transition(.opacity)
+        } else {
+            Button { pickOther(index) } label: {
+                QuestionOptionRowContent(selected: false, multi: question.multiSelect, keycap: keycap(row: row)) {
+                    Text("Other", bundle: .module).font(TranscriptType.prose)
+                }
+                .background(pointer == row ? PendingCardStyle.hover : .clear)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(cardKeys ? QuestionDraft.digitKey(option: row).map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
+            .onHover { inside in if inside { pointer = row } else if pointer == row { pointer = nil } }
+            .accessibilityIdentifier("question-other-row-\(index)")
+        }
+    }
+
+    private func pickOther(_ index: Int) {
+        withToggle { draft.pickOther(question: index) }
+        hovered = nil
+        if draft.isOtherChosen(question: index) { focusSoon(.other) }
+    }
+
+    private func notesSection(_ index: Int) -> some View {
+        VStack(spacing: 0) {
+            PendingCardHairline()
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: "note.text").foregroundStyle(.tertiary).frame(width: 20).padding(.top, 2)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    HStack {
+                        Text("Note", bundle: .module).textCase(.uppercase)
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        Spacer()
+                        Button { withToggle { draft.removeNotes(question: index) }; focus = nil } label: {
+                            Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(Text("Remove note", bundle: .module))
+                        .accessibilityLabel(Text("Remove note", bundle: .module))
+                        .accessibilityIdentifier("question-remove-note-\(index)")
+                    }
+                    // Vertical: ↩ submits (`onSubmit`), ⌥↩ inserts a newline (the field editor's own behaviour).
+                    TextField(text: notesBinding(index), prompt: Text("A note for the agent", bundle: .module), axis: .vertical) {
+                        Text("Note", bundle: .module)
+                    }
+                    .lineLimit(1...4)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focus, equals: .notes)
+                    .onSubmit { advance() }
+                    .accessibilityIdentifier("question-notes-\(index)")
+                }
+            }
+            .padding(.horizontal, PendingCardStyle.horizontalPadding)
+            .padding(.vertical, PendingCardStyle.rowVerticalPadding)
+        }
+    }
+
+    private var footer: some View {
+        PendingCardFooter {
+            if !draft.showsNotes(question: draft.page) {
+                Button {
+                    withToggle { draft.openNotes(question: draft.page) }
+                    focusSoon(.notes)
+                } label: {
+                    Label { Text("Add note", bundle: .module) } icon: { Image(systemName: "plus") }
+                        .font(.body)
+                        .foregroundStyle(.tint)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("question-add-note")
+            }
+        } trailing: {
+            Button { respond(QuestionDraft.skipDecision) } label: {
+                PendingCardButtonLabel(title: Text("Skip", bundle: .module))
+            }
+            .buttonStyle(PendingCardButtonStyle())
+            .accessibilityIdentifier("question-skip")
+            Button { advance() } label: {
+                PendingCardButtonLabel(title: Text(draft.isLast ? "Submit" : "Next", bundle: .module),
+                                       keys: bindsShortcuts ? ["⌘", "↩"] : [], onAccent: true)
+            }
+            .buttonStyle(PendingCardButtonStyle(prominent: true))
+            .keyboardShortcut(bindsShortcuts ? KeyboardShortcut(.return, modifiers: .command) : nil)
+            .disabled(!canAdvance)
+            .accessibilityIdentifier(draft.isLast ? "question-submit" : "question-next")
+            // A button takes one shortcut: bare ↩ (outside the fields) rides on an invisible twin.
+            .background {
+                Button { advance() } label: { EmptyView() }
+                    .keyboardShortcut(cardKeys ? KeyboardShortcut(.return, modifiers: []) : nil)
+                    .disabled(!canAdvance)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .disabled(isResponding)
     }
@@ -259,7 +266,17 @@ struct QuestionBlock: View {
     private func page(_ move: (inout QuestionDraft) -> Void) {
         move(&draft)
         hovered = nil
+        pointer = nil
         focus = nil
+    }
+
+    private func withToggle(_ change: () -> Void) {
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { change() }
+    }
+
+    /// Focuses a field that this change shows: it exists only on the next pass.
+    private func focusSoon(_ field: Field) {
+        Task { @MainActor in focus = field }
     }
 
     private func otherBinding(_ question: Int) -> Binding<String> {
@@ -268,14 +285,5 @@ struct QuestionBlock: View {
 
     private func notesBinding(_ question: Int) -> Binding<String> {
         Binding(get: { draft.notesText(question: question) }, set: { draft.setNotes($0, question: question) })
-    }
-
-    private func symbol(selected: Bool, multi: Bool) -> String {
-        switch (multi, selected) {
-        case (true, true): "checkmark.square.fill"
-        case (true, false): "square"
-        case (false, true): "largecircle.fill.circle"
-        case (false, false): "circle"
-        }
     }
 }

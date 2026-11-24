@@ -8,19 +8,12 @@ import SwiftUI
 public final class TranscriptRowState {
     /// Suffix of the key a subagent block uses beside its tool call's own (`ToolLine`) key.
     nonisolated static let subagentSuffix = "#subagent"
-    /// Infix of an answered question's preview key (`previewKey`), one per entry of an `AnsweredQuestionsBlock` row.
-    nonisolated static let previewInfix = "#preview-"
 
-    nonisolated static func previewKey(_ id: String, entry: Int) -> String { id + previewInfix + String(entry) }
-
-    /// The row a key belongs to: `<id>#subagent`, `<id>#output` (`ToolLayout.outputSuffix`) and `<id>#preview-<n>` live
-    /// (and re-measure) with `<id>`.
+    /// The row a key belongs to: `<id>#subagent` and `<id>#output` (`ToolLayout.outputSuffix`) live (and re-measure)
+    /// with `<id>`.
     static func owner(ofKey key: String) -> String {
         for suffix in [subagentSuffix, ToolLayout.outputSuffix, TodoCard.doneSuffix] where key.hasSuffix(suffix) {
             return String(key.dropLast(suffix.count))
-        }
-        if let range = key.range(of: previewInfix, options: .backwards), Int(key[range.upperBound...]) != nil {
-            return String(key[..<range.lowerBound])
         }
         if let row = CodeBlockOptions.row(ofKey: key) { return row }
         return key

@@ -42,6 +42,16 @@ import Testing
 
     /// #578: a thought with no text (a signature only) gets no row, streaming or not; the rows after it keep their
     /// block-index ids.
+    @Test func theInterruptMarkerIsNotAPromptBubble() {
+        let conversation = Conversation(items: [
+            Self.user("u1", "hi"),
+            Self.user("u2", "[Request interrupted by user]"),
+            Self.user("u3", "[Request interrupted by user for tool use]"),
+            Self.user("u4", "[not a marker]"),
+        ])
+        #expect(TranscriptBuilder.rows(from: conversation).map(\.id) == ["u1", "u4"])
+    }
+
     @Test func anEmptyThoughtHasNoRow() {
         let conversation = Conversation(items: [
             Self.user("u", "go"),

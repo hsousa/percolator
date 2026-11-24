@@ -53,6 +53,15 @@ extension Session {
     public var runningTasks: Int { agents.reduce(0) { $0 + ($1.runningTasks ?? 0) } }
 }
 
+extension UserMessage {
+    /// Claude Code's own interrupt marker, written into the transcript as a user line. The turn's "Interrupted" row says
+    /// the same, so it draws no prompt bubble (it was not typed by the person).
+    public var isInterruptMarker: Bool {
+        guard attachments?.isEmpty ?? true else { return false }
+        return text == "[Request interrupted by user]" || text == "[Request interrupted by user for tool use]"
+    }
+}
+
 extension Conversation {
     /// The agent is blocked on the person (an approval or a question).
     public var isWaiting: Bool { !pendingRequests.isEmpty }

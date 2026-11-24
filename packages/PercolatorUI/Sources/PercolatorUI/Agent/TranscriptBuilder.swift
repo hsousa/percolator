@@ -235,6 +235,7 @@ public enum TranscriptBuilder {
         for offset in offsets {
             switch context.items[offset] {
             case .user(let message):
+                if message.parentToolUseID == nil, message.isInterruptMarker { continue }
                 rows.append(.prompt(message))
             case .assistant(let message):
                 for (index, block) in message.blocks.enumerated() {

@@ -130,6 +130,7 @@ import Testing
         .queueChanged(PromptQueue()),
         .notice(AgentNotice(level: .info, text: "n")),
         .toolActivity(ToolActivity(toolUseID: "running", elapsedSeconds: 9)),
+        .compaction(CompactionActivity(active: true, startedAt: .distantPast)),
     ]
 
     /// Exhaustive on purpose: a new `AgentEvent` case fails to compile here until it is added to `everyEvent` (and,
@@ -156,6 +157,7 @@ import Testing
         case .queueChanged: 17
         case .notice: 18
         case .toolActivity: 19
+        case .compaction: 20
         }
     }
 
@@ -169,7 +171,7 @@ import Testing
     }
 
     @Test func everyEventNotesWhatItChanged() {
-        #expect(Set(Self.everyEvent.map(Self.kind)).count == 20)
+        #expect(Set(Self.everyEvent.map(Self.kind)).count == 21)
         for event in Self.everyEvent {
             var conversation = Self.populated
             let before = conversation

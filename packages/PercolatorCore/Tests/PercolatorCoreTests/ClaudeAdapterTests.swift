@@ -1053,6 +1053,91 @@ import PercolatorProtocol
         #expect(adapter.transcriptContextUsage == 11479)
     }
 
+    // MARK: Compacting status (#910)
+
+    private static let compactStart = Date(timeIntervalSince1970: 1_700_000_000)
+
+    private func compactionEvents(_ outputs: [ProviderOutput]) -> [CompactionActivity] {
+        events(outputs).compactMap { if case let .compaction(activity) = $0 { activity } else { nil } }
+    }
+
+    private func status(_ body: String) -> Data {
+        Data(#"{"type":"system","subtype":"status",\#(body),"session_id":"s","uuid":"u"}"#.utf8)
+    }
+
+    @Test func aRecordedCompactShowsTheCompactingStateFromItsStatusToItsEnd() throws {
+        let lines = try ClaudeFixtures.lines("compact-manual")
+        var adapter = ClaudeAdapter(mode: .stream)
+        adapter.now = { Self.compactStart }
+        let outputs = lines.flatMap { adapter.decode($0) }
+        #expect(compactionEvents(outputs) == [CompactionActivity(active: true, startedAt: Self.compactStart), CompactionActivity(active: false)])
+        // The row ends before the "Conversation compacted · 27k → 8.1k tokens" notice it makes way for.
+        let kinds = events(outputs).compactMap { event -> String? in
+            switch event {
+            case .compaction(let activity): activity.active ? "start" : "end"
+            case .notice: "notice"
+            default: nil
+            }
+        }
+        #expect(kinds == ["start", "end", "notice"])
+        #expect(!events(outputs).contains { if case .unrecognized = $0 { true } else { false } })
+        #expect(folded(outputs).compaction == nil)
+    }
+
+    @Test func otherStatusesStaySilent() {
+        var adapter = ClaudeAdapter()
+        #expect(adapter.decode(status(#""status":"requesting""#)).isEmpty)
+        #expect(adapter.decode(status(#""status":null"#)).isEmpty)
+    }
+
+    @Test func aFailedCompactionEndsTheState() {
+        var adapter = ClaudeAdapter()
+        adapter.now = { Self.compactStart }
+        #expect(compactionEvents(adapter.decode(status(#""status":"compacting""#))) == [CompactionActivity(active: true, startedAt: Self.compactStart)])
+        #expect(compactionEvents(adapter.decode(status(#""status":null,"compact_result":"failed""#))) == [CompactionActivity(active: false)])
+        // A second end has nothing to end.
+        #expect(compactionEvents(adapter.decode(status(#""status":null,"compact_result":"failed""#))).isEmpty)
+    }
+
+    @Test func aBoundaryWithoutAnEndStatusStillEndsTheState() {
+        var adapter = ClaudeAdapter()
+        _ = adapter.decode(status(#""status":"compacting""#))
+        let outputs = adapter.decode(boundary(#"{"trigger":"manual","pre_tokens":9000,"post_tokens":100}"#))
+        #expect(compactionEvents(outputs) == [CompactionActivity(active: false)])
+        #expect(compactionEvents(adapter.decode(boundary("{}"))).isEmpty)
+    }
+
+    @Test func aRepeatedCompactingStatusKeepsTheFirstStart() {
+        var adapter = ClaudeAdapter()
+        adapter.now = { Self.compactStart }
+        _ = adapter.decode(status(#""status":"compacting""#))
+        adapter.now = { Self.compactStart.addingTimeInterval(5) }
+        #expect(compactionEvents(adapter.decode(status(#""status":"compacting""#))).isEmpty)
+    }
+
+    @Test func aNewTurnForgetsACompactionThatNeverEnded() {
+        var connection = ClaudeConnection()
+        connection.beginTurn(idleCompaction: false)
+        #expect(compactionEvents(connection.decode(line: status(#""status":"compacting""#))).map(\.active) == [true])
+        // The turn ended (interrupt, exit) with no end status; the next compaction starts afresh.
+        connection.beginTurn(idleCompaction: false)
+        #expect(compactionEvents(connection.decode(line: status(#""status":"compacting""#))).map(\.active) == [true])
+    }
+
+    @Test func anIdleCompactionStaysSilent() throws {
+        let lines = try ClaudeFixtures.lines("compact-manual")
+        var connection = ClaudeConnection()
+        connection.beginTurn(idleCompaction: true)
+        let outputs = lines.flatMap { connection.decode(line: $0) }
+        #expect(compactionEvents(outputs).isEmpty)
+        #expect(notices(outputs).map(\.text) == ["Compacted while idle · 27k → 8.1k tokens"])
+    }
+
+    @Test func aTranscriptNeverShowsTheState() throws {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        #expect(compactionEvents(adapter.decode(status(#""status":"compacting""#))).isEmpty)
+    }
+
     // MARK: Idle compaction (#449)
 
     @Test func anIdleCompactionTurnSaysCompactedWhileIdle() throws {

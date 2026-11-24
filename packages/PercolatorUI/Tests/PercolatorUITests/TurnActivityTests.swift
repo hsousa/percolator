@@ -59,6 +59,38 @@ import Testing
         #expect(Self.rows(Conversation(items: [Builder.user("u", "go")]), activity).last?.id == TurnActivity.rowID)
     }
 
+    // MARK: Compaction (#910)
+
+    @Test func aRunningCompactionReplacesWorkingWithTheCompactingStatusAndItsOwnStart() {
+        let began = Self.started.addingTimeInterval(40)
+        var conversation = Conversation(items: [Builder.user("u", "/compact")])
+        conversation.compaction = CompactionActivity(active: true, startedAt: began)
+        #expect(Self.rows(conversation).last == .activity(TurnActivity(status: .compacting, startedAt: began)))
+        // Without a start of its own the card uses the turn's.
+        conversation.compaction = CompactionActivity(active: true)
+        #expect(Self.rows(conversation).last == .activity(TurnActivity(status: .compacting, startedAt: Self.started)))
+    }
+
+    @Test func compactingBeatsWhateverTheTurnWasDoing() {
+        var conversation = Conversation(items: [Builder.user("u", "go"), Builder.assistant("m", [Self.use("t", "Bash")])])
+        conversation.compaction = CompactionActivity(active: true, startedAt: Self.started)
+        #expect(Self.rows(conversation).last == .activity(TurnActivity(status: .compacting, startedAt: Self.started)))
+        conversation.compaction = nil
+        #expect(Self.rows(conversation).last == .activity(TurnActivity(status: .tool("Bash"), startedAt: Self.started)))
+    }
+
+    /// A stale state never draws a card: only a running turn shows the row, and the fold clears it at the turn's end.
+    @Test func noCardWhenTheTurnIsOverOrWaitingOnThePerson() {
+        var conversation = Conversation(items: [Builder.user("u", "/compact")])
+        conversation.compaction = CompactionActivity(active: true, startedAt: Self.started)
+        #expect(Self.rows(conversation, AgentActivity()).map(\.id) == ["u"])
+        #expect(Self.rows(conversation, AgentActivity(isTurnActive: true, isWaiting: true)).map(\.id) == ["u"])
+    }
+
+    @Test func theCompactingWordsAreTheCardsTitle() {
+        #expect(TurnActivityRules.text(.compacting) == "Compacting conversation…")
+    }
+
     // MARK: Order
 
     @Test func theIndicatorSitsAfterTheTurnsRowsAndBeforeQueuedPrompts() {

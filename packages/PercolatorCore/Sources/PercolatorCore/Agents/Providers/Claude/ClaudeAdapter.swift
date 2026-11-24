@@ -14,7 +14,7 @@ struct ClaudeAdapter {
     /// System subtypes that carry nothing a conversation renders (the `task_*` lines and `background_tasks_changed` are
     /// parsed by `taskOutput`).
     static let ignoredSystemSubtypes: Set<String> = [
-        "status", "thinking_tokens", "hook_started", "hook_progress", "hook_response", "commands_changed",
+        "thinking_tokens", "hook_started", "hook_progress", "hook_response", "commands_changed",
         "dev_intent", "ui_invalidate",
         // Git state (rebase, merge, …) is already live via `Session.git`.
         "vcs_state_changed",
@@ -69,6 +69,17 @@ struct ClaudeAdapter {
     /// The turn being decoded is the daemon's idle compaction (#449, `ClaudeConnection.beginTurn`): its compaction notice
     /// says "Compacted while idle".
     var idleCompaction = false
+
+    /// The time a compacting state begins at (`AgentEvent.compaction`); tests fix it.
+    var now: @Sendable () -> Date = { Date() }
+    /// A visible compaction is running (its `compacting` status seen, no end yet): the end is sent once.
+    private var compacting = false
+
+    /// A turn starts: a compaction an interrupted or exited turn never ended is forgotten.
+    mutating func beginTurn(idleCompaction: Bool) {
+        self.idleCompaction = idleCompaction
+        compacting = false
+    }
 
     /// Tokens the context held after the last top-level assistant line of the thread (transcript mode).
     var transcriptContextUsage: Int? { mode == .transcript ? seen.contextUsage : nil }
@@ -176,7 +187,8 @@ struct ClaudeAdapter {
             if subtype == "init" { return [.event(.sessionStarted(sessionInfo(json)))] }
             if let output = Self.taskOutput(subtype: subtype, json) { return [output] }
             if subtype == "informational", let notice = Self.informationalNotice(json, sentAt: sentAt()) { return [.event(.notice(notice))] }
-            if subtype == "compact_boundary" { return compactBoundary(json, parent: parent, sentAt: sentAt()) }
+            if subtype == "compact_boundary" { return compactionEnd(parent: parent) + compactBoundary(json, parent: parent, sentAt: sentAt()) }
+            if subtype == "status" { return compactionStatus(json) }
             if subtype == "permission_check_status" { return Self.permissionCheck(json).map { [.event(.toolActivity($0))] } ?? [] }
             if subtype == "permission_denied" { return [.event(.notice(Self.permissionDenial(json)))] }
             return Self.ignoredSystemSubtypes.contains(subtype) ? [] : [.event(.unrecognized(Self.capped(json)))]
@@ -655,6 +667,26 @@ struct ClaudeAdapter {
             if mode == .stream { outputs.append(.contextUsage(usedTokens: after)) } else { seen.contextUsage = after }
         }
         return [.event(.notice(AgentNotice(id: json["uuid"]?.stringValue, level: .info, text: text, sentAt: sentAt)))] + outputs
+    }
+
+    /// `system`/`status` (#910): `compacting` starts the live compaction state, the status that carries `compact_result`
+    /// (success or not) ends it; other statuses (`requesting`, a bare null) carry nothing a conversation shows. Stream
+    /// only, and never for the daemon's idle compaction (a housekeeping turn with no rows). Claude gives no progress.
+    private mutating func compactionStatus(_ json: JSONValue) -> [ProviderOutput] {
+        guard mode == .stream, !idleCompaction else { return [] }
+        if json["status"]?.stringValue == "compacting" {
+            guard !compacting else { return [] }
+            compacting = true
+            return [.event(.compaction(CompactionActivity(active: true, startedAt: now())))]
+        }
+        return json["compact_result"] == nil ? [] : compactionEnd(parent: nil)
+    }
+
+    /// The end of a running compaction state, once.
+    private mutating func compactionEnd(parent: String?) -> [ProviderOutput] {
+        guard parent == nil, compacting else { return [] }
+        compacting = false
+        return [.event(.compaction(CompactionActivity(active: false)))]
     }
 
     static let idleCompactionLabel = "Compacted while idle"

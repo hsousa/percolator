@@ -66,7 +66,11 @@ final class TranscriptDrawnCell: NSView {
     var onEnter: ((String) -> Bool)?
     /// Reduce Motion (the table's): no fade-in, a still spinner, streamed text at once.
     var reduceMotion = false {
-        didSet { if reduceMotion { stopReveal() } }
+        didSet {
+            if reduceMotion { stopReveal() }
+            // The spinners and the compacting bar follow the setting at once, not at the next layout.
+            if oldValue != reduceMotion, rowLayout != nil { placeSubviews() }
+        }
     }
     /// Streamed chunks fade in (#233; the table's `Input.revealsStreaming`, off under `-UITesting`).
     var revealsStreaming = true {
@@ -114,6 +118,9 @@ final class TranscriptDrawnCell: NSView {
     /// Spinners: the activity row's, a running tool's (several in a subagent).
     private(set) var spinners: [GlyphSpinnerNSView] = []
     var spinner: GlyphSpinnerNSView? { spinners.first { !$0.isHidden } }
+    /// The compacting card's indeterminate bar (#910), the cell's own view like the spinners.
+    private(set) var progressBars: [CompactionBarNSView] = []
+    var progressBar: CompactionBarNSView? { progressBars.first { !$0.isHidden } }
     private(set) var openTaskButton: NSButton?
     private(set) var attachmentRow: TranscriptAttachmentRowView?
     private var elapsedTimer: Timer?
@@ -312,7 +319,7 @@ final class TranscriptDrawnCell: NSView {
     /// without `retry`, Open in Tasks without `openTask` or a task for the call).
     func placeSubviews() {
         let x = Self.contentX(width: Double(bounds.width))
-        var retryRect: CGRect?, spinnerRects: [CGRect] = [], openRect: (CGRect, String)?
+        var retryRect: CGRect?, spinnerRects: [CGRect] = [], barRects: [CGRect] = [], openRect: (CGRect, String)?
         var tiles: (AttachmentRowSlot, CGRect, Double)?
         var clips: [(ClipSlot, CGRect)] = [], copies: [(CGRect, String)] = [], opens: [(CGRect, String)] = []
         for (decoration, placed) in shownDecorations() {
@@ -320,6 +327,7 @@ final class TranscriptDrawnCell: NSView {
             switch decoration {
             case .retry(let rect): retryRect = rect.offsetBy(dx: origin.x, dy: origin.y)
             case .spinner(let rect): spinnerRects.append(rect.offsetBy(dx: origin.x, dy: origin.y))
+            case .indeterminateBar(let rect): barRects.append(rect.offsetBy(dx: origin.x, dy: origin.y))
             case .attachments(let slot): tiles = (slot, slot.rect.offsetBy(dx: origin.x, dy: origin.y), placed.opacity)
             case .openInTasks(let rect, let tool):
                 if openTask != nil, let key = taskKeys[tool] { openRect = (rect.offsetBy(dx: origin.x, dy: origin.y), key) }
@@ -366,6 +374,21 @@ final class TranscriptDrawnCell: NSView {
             view.isHidden = false
             view.frame = spinnerRects[index]
             view.arc.update(color: color, reduceMotion: reduceMotion)
+        }
+        while progressBars.count < barRects.count {
+            let view = CompactionBarNSView()
+            view.setAccessibilityElement(false)
+            addSubview(view)
+            progressBars.append(view)
+        }
+        for (index, view) in progressBars.enumerated() {
+            guard index < barRects.count else {
+                view.isHidden = true
+                continue
+            }
+            view.isHidden = false
+            view.frame = barRects[index]
+            view.update(reduceMotion: reduceMotion)
         }
         if let (slot, rect, opacity) = tiles {
             let row = attachmentRow ?? {
@@ -849,7 +872,7 @@ final class TranscriptDrawnCell: NSView {
         case .languageMark(let rect, let mark):
             Self.drawMark(mark, in: rect.offsetBy(dx: origin.x, dy: origin.y))
         // The text pass applies the fade; native views (clip views, Copy) and the time draw the rest.
-        case .fade, .attachments, .retry, .spinner, .elapsed, .openInTasks, .clip, .copyCode, .openDiff:
+        case .fade, .attachments, .retry, .spinner, .indeterminateBar, .elapsed, .openInTasks, .clip, .copyCode, .openDiff:
             break
         }
     }

@@ -7,6 +7,53 @@ struct TurnActivityRow: View {
     let activity: TurnActivity
 
     var body: some View {
+        if activity.status == .compacting {
+            compactingCard
+        } else {
+            line
+        }
+    }
+
+    /// The compacting card (#910), the SwiftUI twin of `StatusRowLayout.compacting`: title, the indeterminate bar (Claude
+    /// reports no progress) and what happens with the time. The words are one element, the time never read.
+    private var compactingCard: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            Text(verbatim: TurnActivityRules.text(.compacting))
+                .font(.callout)
+                .lineLimit(1)
+            CompactionBar()
+                .frame(height: TurnActivityMetrics.barHeight)
+                .accessibilityHidden(true)
+            HStack(spacing: Spacing.s) {
+                Text("Summarizing earlier messages", bundle: #bundle)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let start = activity.startedAt {
+                    TimelineView(.periodic(from: start, by: 1)) { context in
+                        if let elapsed = TurnActivityRules.elapsed(since: start, now: context.date) {
+                            Text(verbatim: elapsed)
+                                .monospacedDigit()
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                }
+            }
+            .font(.callout)
+        }
+        .padding(Spacing.m)
+        .frame(maxWidth: TodoCardLayout.minWidth, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: ToolLayout.cornerRadius))
+        .overlay(RoundedRectangle(cornerRadius: ToolLayout.cornerRadius).strokeBorder(.quaternary))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: TurnActivityRules.text(.compacting)))
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityIdentifier(TurnActivity.rowID)
+    }
+
+    private var line: some View {
         HStack(spacing: Spacing.s) {
             GlyphSpinner(color: .secondary)
                 .frame(width: TurnActivityMetrics.markSize, height: TurnActivityMetrics.markSize)

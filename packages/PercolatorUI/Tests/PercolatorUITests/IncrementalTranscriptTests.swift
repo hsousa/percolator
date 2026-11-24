@@ -145,6 +145,9 @@ import Testing
         // The activity row (#579) goes while the turn waits on the person and comes back, with no item changing.
         step(activity: AgentActivity(isTurnActive: true, isWaiting: true))
         step(activity: AgentActivity(isTurnActive: true, turnStartedAt: driver.now))
+        // The compacting card (#910) takes the activity row's place and gives it back, with no item changing.
+        step(.compaction(CompactionActivity(active: true, startedAt: driver.now)))
+        step(.compaction(CompactionActivity(active: false)))
         step(Self.result("t1"))
         step(Self.final("m1", [.text("Hello"), Self.tool("t1"), .text("done")]))
         // A subagent: its messages nest under the Task call and stream there.

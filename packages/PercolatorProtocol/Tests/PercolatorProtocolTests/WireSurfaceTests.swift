@@ -345,6 +345,7 @@ import Testing
         case .queueChanged: "queueChanged"
         case .notice: "notice"
         case .toolActivity: "toolActivity"
+        case .compaction: "compaction"
         }
     }
 
@@ -370,6 +371,7 @@ import Testing
             .queueChanged(PromptQueue()),
             .notice(AgentNotice(level: .info, text: "")),
             .toolActivity(ToolActivity(toolUseID: "t")),
+            .compaction(CompactionActivity(active: true)),
         ]
     }
 
@@ -478,6 +480,7 @@ import Testing
         125: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         126: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         127: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        128: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -563,6 +566,7 @@ import Testing
         125: ["mac", "ios", "cli", "test", "tool"],
         126: ["mac", "ios", "cli", "test", "tool"],
         127: ["mac", "ios", "cli", "test", "tool"],
+        128: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -645,6 +649,7 @@ import Testing
         125: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         126: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         127: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
+        128: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -1122,6 +1127,7 @@ import Testing
         125: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         126: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         127: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        128: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1275,5 +1281,6 @@ extension WireSurfaceTests {
         125: [64, 96, 96],
         126: [64, 96, 96],
         127: [64, 96, 96],
+        128: [64, 96, 96],
     ]
 }

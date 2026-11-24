@@ -38,6 +38,7 @@ enum ConversationWindow {
             tasks: newestTasks(conversation.tasks, budget: taskBudget),
             queue: conversation.queue,
             toolActivity: conversation.toolActivity,
+            compaction: conversation.compaction,
             baseIndex: conversation.baseIndex + cut.start
         )
         return (window, cut.start > 0 || context.hasOlder)

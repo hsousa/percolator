@@ -1,0 +1,1 @@
+NEW: A running /compact now shows a card with a progress bar and the elapsed time until it finishes. (#910)

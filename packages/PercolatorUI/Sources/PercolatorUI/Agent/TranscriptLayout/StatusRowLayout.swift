@@ -125,6 +125,7 @@ enum StatusRowLayout {
     /// truncated in the middle) and, from `TurnActivityRules.elapsedThreshold` on, the turn's time (tertiary, drawn by the
     /// cell each second in its slot, so a tick lays nothing out). At least `TurnActivityMetrics.contentHeight` tall.
     static func activity(_ activity: TurnActivity, version: Int, context: TranscriptLayoutContext) -> RowLayout {
+        if activity.status == .compacting { return compacting(activity, version: version, context: context) }
         let inset = TranscriptRowInsets.standard
         let size = TranscriptType.size(.callout, bodySize: context.bodySize)
         let font = TranscriptFonts.system(size: size)
@@ -160,5 +161,55 @@ enum StatusRowLayout {
                          regions: [AccessibleRegion(id: TurnActivity.rowID,
                                                     rect: CGRect(x: 0, y: inset, width: context.width, height: height),
                                                     text: words)])
+    }
+
+    // MARK: Compacting
+
+    /// The compacting card (#910), in the activity row's place while the agent compacts: a bordered card (the task card's
+    /// fill and border) with the title (callout), the indeterminate bar (no percentage: Claude gives none) and, under it,
+    /// what happens (secondary) with the time from `TurnActivityRules.elapsedThreshold` on, drawn by the cell each second.
+    private static func compacting(_ activity: TurnActivity, version: Int, context: TranscriptLayoutContext) -> RowLayout {
+        let inset = TranscriptRowInsets.standard
+        let padding = Double(Spacing.m)
+        let gap = Double(Spacing.s)
+        let size = TranscriptType.size(.callout, bodySize: context.bodySize)
+        let font = TranscriptFonts.system(size: size)
+        let width = min(context.width, TodoCardLayout.minWidth)
+        let inner = max(width - 2 * padding, 1)
+        let words = TurnActivityRules.text(.compacting)
+        let title = TextLayout(TranscriptText.plain(words, font: font, role: .primary), x: 0, width: inner, lineSpacing: 0,
+                               maxLines: 1, truncation: .end)
+        let detailWords = String(localized: "Summarizing earlier messages", bundle: .module)
+        let sample = TextLayout(TranscriptText.plain(elapsedSample, font: TranscriptFonts.monospacedDigits(font), role: .secondary),
+                                x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
+        let elapsedReserve = activity.startedAt == nil ? 0 : gap + (sample.lines.first?.width ?? 0)
+        let detail = TextLayout(TranscriptText.plain(detailWords, font: font, role: .secondary), x: 0,
+                                width: max(inner - elapsedReserve, 1), lineSpacing: 0, maxLines: 1, truncation: .end)
+        let barHeight = TurnActivityMetrics.barHeight
+        let titleY = inset + padding
+        let barY = titleY + title.height + gap
+        let detailY = barY + barHeight + gap
+        let bottom = detailY + detail.height + padding
+        // The time follows the detail on its baseline (relative to the detail's piece).
+        var detailDecorations: [PieceLayout.Decoration] = []
+        if let start = activity.startedAt, let line = detail.lines.first {
+            detailDecorations.append(.elapsed(ElapsedSlot(x: PromptLayout.inkWidth(detail) + gap, baseline: line.origin.y,
+                                                          fontSize: size, start: start)))
+        }
+        // One piece placed at the card's content origin: the title and detail text, the bar and the time over them.
+        var build = ToolLayout.Build(top: inset)
+        let titlePiece = PieceLayout(texts: [.init(layout: title, origin: .zero, role: .body)], quoteBar: nil, height: title.height)
+        build.add(titlePiece, at: CGPoint(x: padding, y: titleY))
+        let barPiece = PieceLayout(texts: [], quoteBar: nil, height: barHeight,
+                                   decorations: [.indeterminateBar(CGRect(x: 0, y: 0, width: inner, height: barHeight))])
+        build.add(barPiece, at: CGPoint(x: padding, y: barY))
+        let detailPiece = PieceLayout(texts: [.init(layout: detail, origin: .zero, role: .body)], quoteBar: nil,
+                                      height: detail.height, decorations: detailDecorations)
+        build.add(detailPiece, at: CGPoint(x: padding, y: detailY))
+        let box = CGRect(x: 0, y: inset, width: width, height: bottom - inset)
+        build.backdrops.append(.init(rect: box, radius: ToolLayout.cornerRadius, kind: .fill(.quaternaryHalf)))
+        build.backdrops.append(.init(rect: box, radius: ToolLayout.cornerRadius, kind: .border(.quaternary)))
+        build.regions.append(AccessibleRegion(id: TurnActivity.rowID, rect: box, text: words))
+        return build.row(id: TurnActivity.rowID, version: version, context: context, height: bottom + inset)
     }
 }

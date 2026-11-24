@@ -42,6 +42,11 @@ Trust (#518, ADR 0007): `claude -p` has no folder-trust dialog, so a workspace's
 - Token-free `claude -p`: `initialize`, then `get_usage {skip_behaviors:true}` (`rate_limits.five_hour|seven_day` + `model_scoped[]`; `modelWeekly` nil = unknown, list <=16 replaces stored; null/error = no usage), then `get_settings` (CLI default). Endpoint 429s readily, Claude caches that ~1 h: no retries.
 - Schedule: startup pass (default, then <=16 stored accounts not `needsReauth`), once per sign-in, then `usageRefreshInterval` loop (`DaemonProbers`, on the injected `clock`) with `usageOnly: true`, which never records the catalog.
 
+## Compacting state (#910)
+
+- Claude (stream-json 2.1.331) sends `system`/`status` `status:"compacting"`, then `status:null` + `compact_result` (`success`; the failure value is unverified, so any value ends it), then `compact_boundary`. No progress or percentage anywhere. Fixture `compact-manual`.
+- `ClaudeAdapter`: `compacting` starts once (`startedAt` = `now()`), the end is sent once by whichever of `compact_result` or the boundary comes first; `beginTurn` clears a stale flag (interrupt/exit). `ConversationWindow.latest` carries `Conversation.compaction` so a late subscriber sees the card. Idle compaction (`idleCompaction`) and transcript mode send nothing.
+
 ## Idle compaction (#449)
 
 - `IdleCompactor`: a turn on the 1 h cache (`ProviderOutput.cacheTTL`) ending at >= 200k context fires `SessionManager.idleCompact` at 90% TTL (re-armed at startup); unless `IdleCompactionRules` skip, `startTurn(kind: .idleCompaction)` sends `idleCompactionPrompt` (Claude `/compact`).

@@ -22,11 +22,14 @@ public struct Conversation: Codable, Hashable, Sendable {
     public var toolActivity: [String: ToolActivity]
     /// Tool calls tracked at once; reports for more are dropped (a turn runs a handful in parallel).
     public static let maxToolActivity = 64
+    /// Set while the agent compacts the conversation (`AgentEvent.compaction`); nil otherwise. Live state, never an item.
+    /// Cleared by the end event, turn end, exit and clear. Added in 128 (#910).
+    public var compaction: CompactionActivity?
 
     public init(
         info: AgentSessionInfo? = nil, items: [ConversationItem] = [], toolResults: [String: ToolResult] = [:],
         pendingRequests: [PermissionRequest] = [], tasks: [AgentTask] = [], queue: PromptQueue? = nil,
-        toolActivity: [String: ToolActivity] = [:], baseIndex: Int = 0
+        toolActivity: [String: ToolActivity] = [:], compaction: CompactionActivity? = nil, baseIndex: Int = 0
     ) {
         self.info = info
         self.items = items
@@ -35,11 +38,12 @@ public struct Conversation: Codable, Hashable, Sendable {
         self.tasks = tasks
         self.queue = queue
         self.toolActivity = toolActivity
+        self.compaction = compaction
         self.baseIndex = baseIndex
     }
 
     private enum CodingKeys: String, CodingKey {
-        case info, items, toolResults, pendingRequests, tasks, queue, toolActivity
+        case info, items, toolResults, pendingRequests, tasks, queue, toolActivity, compaction
     }
 
     /// Tolerant: an older peer's snapshot may lack the maps and lists added since.
@@ -52,6 +56,7 @@ public struct Conversation: Codable, Hashable, Sendable {
         tasks = (try? container.decodeIfPresent([LossyTask].self, forKey: .tasks))?.compactMap(\.task) ?? []
         queue = (try? container.decodeIfPresent(PromptQueue.self, forKey: .queue)).flatMap { $0.isEmpty ? nil : $0 }
         toolActivity = (try? container.decodeIfPresent([String: ToolActivity].self, forKey: .toolActivity)) ?? [:]
+        compaction = (try? container.decodeIfPresent(CompactionActivity.self, forKey: .compaction)).flatMap { $0.active ? $0 : nil }
         baseIndex = 0
     }
 
@@ -65,6 +70,7 @@ public struct Conversation: Codable, Hashable, Sendable {
         try container.encode(tasks, forKey: .tasks)
         try container.encodeIfPresent(queue, forKey: .queue)
         if !toolActivity.isEmpty { try container.encode(toolActivity, forKey: .toolActivity) }
+        try container.encodeIfPresent(compaction, forKey: .compaction)
     }
 
     /// Puts an older page in front of the items. `toolResults` only fills in results this conversation doesn't have.
@@ -112,16 +118,20 @@ public struct Conversation: Codable, Hashable, Sendable {
             items.append(.turnResult(result))
             pendingRequests.removeAll()
             toolActivity.removeAll()
+            compaction = nil
         case .processExited(let exit):
             items.append(.processExit(exit))
             pendingRequests.removeAll()
             toolActivity.removeAll()
+            compaction = nil
         case .unrecognized(let value):
             items.append(.unrecognized(value))
         case .notice(let notice):
             items.append(.notice(notice))
         case .toolActivity(let activity):
             noteActivity(activity)
+        case .compaction(let activity):
+            compaction = activity.active ? activity : nil
         case .truncated(let notice):
             // The daemon couldn't send this event; keep a visible marker where it would have gone. A resubscribe
             // (fresh snapshot) shows the real content.

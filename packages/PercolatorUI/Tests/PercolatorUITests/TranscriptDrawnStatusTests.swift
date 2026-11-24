@@ -416,6 +416,43 @@ import Testing
         #expect(spinner.isHidden && cell.elapsedSlot == nil)
     }
 
+    /// The compacting card (#910): a bordered card (fill + border backdrops) with the title, an indeterminate bar (the
+    /// cell's own view, no percentage: Claude gives none), the subtitle and the elapsed time; one `turn-activity`
+    /// element reading the title; taller than the working line.
+    @Test func theCompactingCardDrawsTitleBarAndTime() throws {
+        let start = Date(timeIntervalSince1970: 1000)
+        let card = try Self.layout(.activity(TurnActivity(status: .compacting, startedAt: start)))
+        let working = try Self.layout(.activity(TurnActivity(status: .working, startedAt: start)))
+        #expect(card.height > working.height)
+        #expect(card.backdrops.count == 2)
+        let decorations = card.pieces.flatMap(\.layout.decorations)
+        #expect(decorations.contains { if case .indeterminateBar = $0 { true } else { false } })
+        #expect(!decorations.contains { if case .spinner = $0 { true } else { false } })
+        #expect(decorations.contains { if case .elapsed = $0 { true } else { false } })
+        let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: Self.width, height: card.height))
+        cell.now = { start.addingTimeInterval(75) }
+        cell.show(card)
+        let bar = try #require(cell.progressBar)
+        #expect(!bar.isHidden && bar.frame.height > 0)
+        #expect(cell.elapsedText == "1m 15s")
+        #expect(Self.element(cell, TurnActivity.rowID)?.accessibilityValue() as? String == TurnActivityRules.text(.compacting))
+        // The next row takes the bar away.
+        cell.show(try Self.layout(Prompts.prompt("hi")))
+        #expect(bar.isHidden && cell.progressBar == nil)
+    }
+
+    /// Reduce Motion: the bar stands still (a part of the track), never slides.
+    @Test func theBarStandsStillUnderReduceMotion() throws {
+        let layout = try Self.layout(.activity(TurnActivity(status: .compacting, startedAt: nil)))
+        let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: Self.width, height: layout.height))
+        cell.reduceMotion = true
+        cell.show(layout)
+        #expect(try #require(cell.progressBar).isSliding == false)
+        cell.reduceMotion = false
+        cell.show(layout)
+        #expect(try #require(cell.progressBar).isSliding)
+    }
+
     /// The time ticks only while the cell is in a window; leaving it (or another row) stops the timer.
     @Test func theTimeTicksOnlyInAWindow() throws {
         let row = TranscriptRow.activity(TurnActivity(status: .working, startedAt: Date()))

@@ -52,6 +52,15 @@ import PercolatorProtocol
         #expect(window.conversation.toolActivity == full.toolActivity)
     }
 
+    /// #910: a client subscribing mid-compaction sees the compacting card at once.
+    @Test func aRunningCompactionIsCarriedWhateverTheBudgetCutsOff() {
+        var full = Self.conversation(10)
+        full.compaction = CompactionActivity(active: true, startedAt: Date(timeIntervalSince1970: 5))
+        let window = ConversationWindow.latest(of: full, budget: 1)
+        #expect(window.hasMore)
+        #expect(window.conversation.compaction == full.compaction)
+    }
+
     @Test func theWindowKeepsTheNewestItemsThatFitWithTheirResults() throws {
         let full = Self.conversation(10)
         // Room for the last three items (an assistant message, a prompt, an assistant message) and not a fourth.

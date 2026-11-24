@@ -62,6 +62,8 @@ struct PieceLayout: Sendable {
         case retry(CGRect)
         /// The activity row's spinner (the cell's own view).
         case spinner(CGRect)
+        /// The compacting card's indeterminate bar (#910): the cell's own view sliding a thumb along its track.
+        case indeterminateBar(CGRect)
         /// The activity row's elapsed time: the cell draws it each second from `start` (never laid out per tick).
         case elapsed(ElapsedSlot)
         /// A filled (rounded) rect: a tool's symbol tile, a diff line's wash.

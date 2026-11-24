@@ -51,6 +51,30 @@ public enum AgentEvent: Hashable, Sendable {
     case notice(AgentNotice)
     /// What a running tool call is doing: an update folded into `Conversation.toolActivity`, never a transcript item. Added in 97.
     case toolActivity(ToolActivity)
+    /// The agent started or finished compacting its conversation: folded into `Conversation.compaction`, never a transcript
+    /// item. Added in 128 (#910).
+    case compaction(CompactionActivity)
+}
+
+/// Whether the agent is compacting its conversation now, and since when. Live only, never persisted. Added in 128 (#910).
+public struct CompactionActivity: Codable, Hashable, Sendable {
+    /// True from the agent's "compacting" status until it ends (boundary, failure, turn end).
+    public var active: Bool
+    /// When it began; nil shows no elapsed time. Malformed decodes as nil.
+    public var startedAt: Date?
+
+    public init(active: Bool, startedAt: Date? = nil) {
+        self.active = active
+        self.startedAt = startedAt
+    }
+
+    private enum CodingKeys: String, CodingKey { case active, startedAt }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        active = try container.decode(Bool.self, forKey: .active)
+        startedAt = try? container.decodeIfPresent(Date.self, forKey: .startedAt)
+    }
 }
 
 /// What a running tool call is doing, by the agent's own reports (Claude's `tool_progress` heartbeats and
@@ -506,6 +530,7 @@ extension AgentEvent {
         case .queueChanged: "queueChanged"
         case .notice: "notice"
         case .toolActivity: "toolActivity"
+        case .compaction: "compaction"
         }
     }
 }
@@ -560,6 +585,7 @@ extension AgentEvent: Codable {
         case "queueChanged": .queueChanged(try container.decode(PromptQueue.self, forKey: .value))
         case "notice": .notice(try container.decode(AgentNotice.self, forKey: .value))
         case "toolActivity": .toolActivity(try container.decode(ToolActivity.self, forKey: .value))
+        case "compaction": .compaction(try container.decode(CompactionActivity.self, forKey: .value))
         case "unrecognized": .unrecognized(try container.decode(JSONValue.self, forKey: .value))
         default: throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown agent event \(type)")
         }
@@ -589,6 +615,7 @@ extension AgentEvent: Codable {
         case .queueChanged(let value): try container.encode(value, forKey: .value)
         case .notice(let value): try container.encode(value, forKey: .value)
         case .toolActivity(let value): try container.encode(value, forKey: .value)
+        case .compaction(let value): try container.encode(value, forKey: .value)
         }
     }
 }

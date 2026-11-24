@@ -59,8 +59,13 @@ public enum TranscriptBuilder {
     ) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
         if showingActivity, TurnActivityRules.shows(activity: activity, conversation: conversation), !TurnActivityRules.endsFinished(body) {
-            let status = TurnActivityRules.status(for: body, streamingEmptyThought: streamsEmptyThought(conversation, activity: activity))
-            rows.append(.activity(TurnActivity(status: status, startedAt: activity.turnStartedAt)))
+            if let compaction = conversation.compaction, compaction.active {
+                // The agent compacts (#910): the card, from the compaction's own start (the turn's when it has none).
+                rows.append(.activity(TurnActivity(status: .compacting, startedAt: compaction.startedAt ?? activity.turnStartedAt)))
+            } else {
+                let status = TurnActivityRules.status(for: body, streamingEmptyThought: streamsEmptyThought(conversation, activity: activity))
+                rows.append(.activity(TurnActivity(status: status, startedAt: activity.turnStartedAt)))
+            }
         }
         if let queue = conversation.queue {
             rows.append(contentsOf: queue.items.map { .queued($0, paused: queue.paused) })

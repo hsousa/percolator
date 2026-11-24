@@ -154,6 +154,8 @@
 ///     `session.heldMessage.answer` -> `.accepted`, events `session.messageHeld|.resolved` (#701)
 /// 127: `session.stop` (`SessionTarget`) -> `.session`: interrupts every agent's turn in a session; a tool may stop and
 ///     archive (`session.archive`, never forced) only its own attached children (#702)
+/// 128: agent event `compaction` (`CompactionActivity`: active + start), `Conversation.compaction` (optional, omitted
+///     while nil): the live "compacting" state of an agent (#910)
 public enum ProtocolVersion {
-    public static let current = 127
+    public static let current = 128
 }

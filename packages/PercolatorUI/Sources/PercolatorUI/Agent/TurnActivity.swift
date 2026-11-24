@@ -17,6 +17,8 @@ public struct TurnActivity: Equatable, Hashable, Sendable {
         case subagents(Int)
         /// The agent is checking whether a tool may run (`ToolActivity.checkingPermission`).
         case checkingPermission
+        /// The agent compacts its conversation (#910): shown as a card, in place of every other status.
+        case compacting
     }
 
     public static let rowID = "turn-activity"
@@ -35,6 +37,8 @@ public struct TurnActivity: Equatable, Hashable, Sendable {
 enum TurnActivityMetrics {
     static let contentHeight = 16.0
     static let markSize = 12.0
+    /// The compacting card's indeterminate bar (#910).
+    static let barHeight = 4.0
 }
 
 enum TurnActivityRules {
@@ -123,6 +127,7 @@ enum TurnActivityRules {
         case .subagents(1): String(localized: "Waiting on subagent…", bundle: #bundle)
         case .subagents(let count): String(localized: "Waiting on \(count) subagents…", bundle: #bundle)
         case .checkingPermission: String(localized: "Checking permission…", bundle: #bundle)
+        case .compacting: String(localized: "Compacting conversation…", bundle: #bundle)
         }
     }
 

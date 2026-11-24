@@ -148,7 +148,17 @@ enum AgentMarkdown {
             text += run
         }
         switch markup {
-        case let leaf as Markdown.Text: run(leaf.string, intent)
+        case let leaf as Markdown.Text:
+            if link == nil, leaf.string.contains("://") {
+                for piece in bareURLPieces(leaf.string) {
+                    var part = AttributedString(piece.text)
+                    if !intent.isEmpty { part.inlinePresentationIntent = intent }
+                    if let url = piece.url { part.link = url }
+                    text += part
+                }
+            } else {
+                run(leaf.string, intent)
+            }
         case let code as InlineCode:
             switch codeSpans {
             case .intent: run(code.code, intent.union(.code))
@@ -182,6 +192,27 @@ enum AgentMarkdown {
                 text += label
             }
         }
+    }
+
+    private static let urlDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    /// `string` split into plain pieces and bare `http(s)://` URLs the author left unlinked (pure, so streamed and
+    /// finished parses agree). Only an explicit scheme links: no `www.` guesses, no emails.
+    static func bareURLPieces(_ string: String) -> [(text: String, url: URL?)] {
+        guard let detector = urlDetector else { return [(string, nil)] }
+        let whole = NSRange(string.startIndex..., in: string)
+        var pieces: [(text: String, url: URL?)] = []
+        var cursor = string.startIndex
+        for match in detector.matches(in: string, range: whole) {
+            guard let range = Range(match.range, in: string), let url = match.url,
+                  let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                  string[range].lowercased().hasPrefix(scheme + "://"), url.host() != nil else { continue }
+            if range.lowerBound > cursor { pieces.append((String(string[cursor..<range.lowerBound]), nil)) }
+            pieces.append((String(string[range]), url))
+            cursor = range.upperBound
+        }
+        if cursor < string.endIndex { pieces.append((String(string[cursor...]), nil)) }
+        return pieces
     }
 
     /// `source` as an http(s) URL with a host, the only images that would fetch from the network. The host stays

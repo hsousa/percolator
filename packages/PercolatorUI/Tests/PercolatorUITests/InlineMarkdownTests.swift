@@ -30,6 +30,12 @@ import Testing
         #expect(links.map(\.1) == [URL(string: "https://example.com")])
     }
 
+    @Test func bareHTTPURLsLinkWithoutTrailingPunctuation() {
+        let prose = InlineMarkdown.parse("Gist: https://gist.github.com/hsousa/8017d5094a. Also www.example.com and a@b.com `https://code.test`")
+        let links = prose.runs[\.link].compactMap { link, range in link.map { (String(prose[range].characters), $0) } }
+        #expect(links.map(\.0) == ["https://gist.github.com/hsousa/8017d5094a"])
+    }
+
     @Test func lineBreaksAreKept() {
         let prose = InlineMarkdown.parse("First `a`\nSecond *b*\n\nFourth")
         #expect(String(prose.characters) == "First \(thin)a\(thin)\nSecond b\n\nFourth")

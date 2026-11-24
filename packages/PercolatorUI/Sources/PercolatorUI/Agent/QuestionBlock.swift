@@ -99,9 +99,10 @@ struct QuestionBlock: View {
     }
 
     private func keycap(row: Int) -> String? {
-        guard cardKeys, pointer == row, let key = QuestionDraft.digitKey(option: row) else { return nil }
-        return String(key)
+        QuestionDraft.digitKey(option: row).map { String($0) }
     }
+
+    private func showsKeycap(row: Int) -> Bool { cardKeys && pointer == row }
 
     private func optionRow(_ option: QuestionOption, question: Int, option optionIndex: Int, multi: Bool) -> some View {
         let selected = draft.isSelected(option: optionIndex, question: question)
@@ -111,7 +112,8 @@ struct QuestionBlock: View {
             hovered = nil
             if !multi { focus = nil }
         } label: {
-            QuestionOptionRowContent(option: option, selected: selected, multi: multi, keycap: keycap(row: optionIndex))
+            QuestionOptionRowContent(option: option, selected: selected, multi: multi, keycap: keycap(row: optionIndex),
+                                     showsKeycap: showsKeycap(row: optionIndex))
                 .background(pointer == optionIndex ? PendingCardStyle.hover : .clear)
         }
         .buttonStyle(.plain)
@@ -155,7 +157,8 @@ struct QuestionBlock: View {
             .transition(.opacity)
         } else {
             Button { pickOther(index) } label: {
-                QuestionOptionRowContent(selected: false, multi: question.multiSelect, keycap: keycap(row: row)) {
+                QuestionOptionRowContent(selected: false, multi: question.multiSelect, keycap: keycap(row: row),
+                                         showsKeycap: showsKeycap(row: row)) {
                     Text("Other", bundle: .module).font(TranscriptType.prose)
                 }
                 .background(pointer == row ? PendingCardStyle.hover : .clear)

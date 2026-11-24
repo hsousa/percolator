@@ -3,13 +3,15 @@ import PercolatorProtocol
 import SwiftUI
 
 /// One option row's look (#939), shared by the live card and the read-only record card: the radio or check, the label with
-/// its "Recommended" pill, the description under it, and a digit keycap at the trailing edge when given.
+/// its "Recommended" pill and digit keycap, and the description under it.
 struct QuestionOptionRowContent<Label: View>: View {
     let selected: Bool
     let multi: Bool
     var description: String?
     var recommended = false
+    /// The row's digit: its space is always held, so showing it never re-wraps the row's text.
     var keycap: String?
+    var showsKeycap = false
     @ViewBuilder let label: Label
 
     var body: some View {
@@ -19,6 +21,7 @@ struct QuestionOptionRowContent<Label: View>: View {
                 HStack(spacing: Spacing.m) {
                     label
                     if recommended { RecommendedPill() }
+                    if let keycap { Keycap(key: keycap).opacity(showsKeycap ? 1 : 0) }
                 }
                 if let description, !description.isEmpty {
                     InlineMarkdownText(description).font(.body).foregroundStyle(.secondary)
@@ -27,7 +30,6 @@ struct QuestionOptionRowContent<Label: View>: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let keycap { Keycap(key: keycap) }
         }
         .padding(.horizontal, PendingCardStyle.horizontalPadding)
         .padding(.vertical, PendingCardStyle.rowVerticalPadding)
@@ -37,10 +39,11 @@ struct QuestionOptionRowContent<Label: View>: View {
 
 extension QuestionOptionRowContent where Label == AnyView {
     /// An option's own row: its label without the "(Recommended)" suffix, which becomes the pill.
-    init(option: QuestionOption, selected: Bool, multi: Bool, keycap: String? = nil) {
+    init(option: QuestionOption, selected: Bool, multi: Bool, keycap: String? = nil, showsKeycap: Bool = false) {
         self.init(
             selected: selected, multi: multi, description: option.description,
-            recommended: QuestionDraft.isRecommended(option.label), keycap: keycap
+            recommended: QuestionDraft.isRecommended(option.label), keycap: keycap,
+            showsKeycap: showsKeycap
         ) {
             AnyView(InlineMarkdownText(QuestionDraft.displayLabel(option.label)).font(TranscriptType.prose)
                 .fixedSize(horizontal: false, vertical: true))

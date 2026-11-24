@@ -33,6 +33,24 @@ import Testing
         window.close()
     }
 
+    /// #936: the limit chip is in every step (it never drops), so a bar with one draws at every width, popover anchor included.
+    @Test(arguments: [1000.0, 420, 260, 120] as [CGFloat])
+    func theBarWithALimitChipDrawsAtEveryWidth(width: CGFloat) async {
+        var input = Self.input
+        input.usage = AccountUsage(
+            fiveHour: UsageWindow(utilization: 0.97, resetsAt: Date().addingTimeInterval(3600), durationMinutes: 300),
+            updatedAt: Date(), plan: nil)
+        input.limitActive = true
+        input.limitResetsAt = Date().addingTimeInterval(1800)
+        let state = StatusBarState()
+        state.showsUsage = true
+        let bar = StatusBar(input: input, onPick: { _ in }, state: state)
+        let window = host(bar, width: width)
+        await runMainLoop(for: 0.05)
+        #expect((window.contentView?.fittingSize.height ?? 0) > 0)
+        window.close()
+    }
+
     @Test func theCountOnlyChipIsNarrowerThanTheFullOne() async throws {
         let model = try #require(TasksChipModel(tasks: [
             TasksChipModelTests.task("a", .running), TasksChipModelTests.task("b", .running)]))

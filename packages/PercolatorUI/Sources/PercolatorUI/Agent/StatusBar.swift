@@ -68,6 +68,7 @@ struct StatusBar: View {
             // Live status, outermost first: the ticking queue text never shifts the clickable chip or the gauge.
             if let slot = model.slotText { slotItem(slot, asIcon: step.showsQueueAsIcon).transition(.opacity) }
             if let tasksChip { tasksChip.compacted(step.showsTasksCountOnly) }
+            if let chip = model.limitChip { limitChipButton(chip, model).transition(.opacity) }
             if model.showsUsage { usageButton(model, short: step.dropsGaugeWindow).transition(.opacity) }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModes)
@@ -201,6 +202,26 @@ struct StatusBar: View {
 
     // MARK: Usage
 
+    /// The plan-limit chip (#936): glyph + capsule carry the level without colour; a click opens Usage & limits.
+    private func limitChipButton(_ chip: StatusBarModel.LimitChip, _ model: StatusBarModel) -> some View {
+        @Bindable var state = state
+        return Button { state.showsUsage = true } label: {
+            HStack(spacing: Spacing.xs) {
+                Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).accessibilityHidden(true)
+                Text(verbatim: chip.text).monospacedDigit().lineLimit(1)
+            }
+            .fontWeight(.semibold)
+            .foregroundStyle(chip.level.style)
+            .padding(.horizontal, Spacing.xs)
+            .background(chip.level.style.opacity(chip.level == .critical ? 0.15 : 0.1), in: .capsule)
+        }
+        .buttonStyle(.borderless)
+        .fixedSize()
+        .accessibilityLabel(Text(verbatim: chip.spoken))
+        .accessibilityIdentifier("status-limit")
+        .popover(isPresented: $state.showsUsage, arrowEdge: .top) { UsagePopover(model: model) }
+    }
+
     private func usageButton(_ model: StatusBarModel, short: Bool) -> some View {
         @Bindable var state = state
         let menu = contextActions.map { $0.menu(header: model.gaugeHeader) }
@@ -243,7 +264,10 @@ struct StatusBar: View {
         .accessibilityLabel(Text("Context", bundle: .module))
         .accessibilityValue(Text(verbatim: model.gaugeSpoken))
         .accessibilityIdentifier("status-usage")
-        .popover(isPresented: $state.showsUsage, arrowEdge: .top) { UsagePopover(model: model) }
+        // With the limit chip showing, the popover anchors on the chip (the click that opens it).
+        .popover(isPresented: model.limitChip == nil ? $state.showsUsage : .constant(false), arrowEdge: .top) {
+            UsagePopover(model: model)
+        }
         .confirmationDialog(
             Text("Clear this conversation?", bundle: .module), isPresented: $state.confirmsClear, titleVisibility: .visible
         ) {

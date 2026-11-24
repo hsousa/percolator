@@ -236,7 +236,8 @@ struct AgentSurfaceInputs: Equatable, Sendable {
                 accountName: AccountDisplay.label(for: session.accountID, in: store.accounts),
                 limitActive: agent.limit?.isActive(at: .now) ?? false,
                 provider: store.providerInfo(for: agent.resolvedProvider),
-                usageAccount: usageKey)
+                usageAccount: usageKey,
+                limitResetsAt: agent.limit?.resetsAt)
         }
         projectCommands = providerInfo.slashCommands ? project?.slashCommands?[provider] : nil
         hostCommands = providerInfo.slashCommands ? store.slashCommands(for: provider) : []

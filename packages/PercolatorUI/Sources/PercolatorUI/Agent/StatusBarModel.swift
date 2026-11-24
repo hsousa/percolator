@@ -24,11 +24,15 @@ public struct StatusBarModel: Equatable, Sendable {
         public var slot: SlotStatus?
         /// `usage`'s key (`Account.usageKey`), refreshed when the popover opens (#826); nil refreshes nothing.
         public var usageAccount: AccountID?
+        /// When the limit in force ends (#936); re-checked against `now`, so the chip drops while the bar is on screen.
+        public var limitResetsAt: Date?
 
         public init(
             agent: Agent, projectDefaults: AgentSettings?, catalog: [ModelInfo], usage: AccountUsage?, accountName: String,
-            limitActive: Bool, provider: ProviderInfo? = nil, slot: SlotStatus? = nil, usageAccount: AccountID? = nil
+            limitActive: Bool, provider: ProviderInfo? = nil, slot: SlotStatus? = nil, usageAccount: AccountID? = nil,
+            limitResetsAt: Date? = nil
         ) {
+            self.limitResetsAt = limitResetsAt
             self.usageAccount = usageAccount
             self.slot = slot
             self.provider = provider
@@ -173,6 +177,8 @@ public struct StatusBarModel: Equatable, Sendable {
     public let pace: UsagePace
     /// The usage key the popover refreshes when it opens (`Input.usageAccount`).
     public let usageAccount: AccountID?
+    /// The plan-limit chip (#936); nil when no window is at 80 %+ and no limit is in force.
+    public let limitChip: LimitChip?
 
     private let agentSettings: AgentSettings
 
@@ -240,6 +246,12 @@ public struct StatusBarModel: Equatable, Sendable {
         hasWindows = fiveHour != nil || sevenDay != nil || !modelWeekly.isEmpty
         limitsHeader = Self.limitsHeader(plan: usage?.plan, stripClaude: isClaude)
         accountName = input.accountName
+        let limitInForce = input.limitActive && (input.limitResetsAt.map { now < $0 } ?? true)
+        limitChip = choices.usageWindows
+            ? Self.limitChip(
+                inForce: limitInForce, endsAt: input.limitResetsAt, rows: [fiveHour, sevenDay].compactMap(\.self) + modelWeekly,
+                now: now, locale: locale, timeZone: timeZone)
+            : nil
 
         level = contextLevel
         gaugeFigure = context.map { usage in
@@ -371,6 +383,38 @@ public struct StatusBarModel: Equatable, Sendable {
         let prefix = "Claude "
         let name = (stripClaude && plan.hasPrefix(prefix) ? String(plan.dropFirst(prefix.count)) : plan).trimmingCharacters(in: .whitespaces)
         return name.isEmpty ? nil : name
+    }
+
+    /// The plan-limit chip (#936): a limit in force (critical), else the highest window at 80 %+ not past its reset.
+    public struct LimitChip: Equatable, Sendable {
+        /// "⚠︎ 5-hour 91%" without the glyph: "5-hour 91%", "Limit until 2:20 PM", "Limit reached".
+        public var text: String
+        public var level: Level
+        /// "5-hour limit, 91%, warning"; "Limit until …, critical".
+        public var spoken: String
+    }
+
+    static func limitChip(inForce: Bool, endsAt: Date?, rows: [WindowRow], now: Date, locale: Locale, timeZone: TimeZone) -> LimitChip? {
+        if inForce {
+            let text: String
+            if let endsAt {
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.locale = locale
+                calendar.timeZone = timeZone
+                var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour().minute()
+                if endsAt.timeIntervalSince(now) >= 86400 { style = style.weekday(.abbreviated) }
+                text = String(localized: "Limit until \(endsAt.formatted(style))", bundle: #bundle)
+            } else {
+                text = String(localized: "Limit reached", bundle: #bundle)
+            }
+            return LimitChip(text: text, level: .critical, spoken: "\(text), \(String(localized: "critical", bundle: #bundle))")
+        }
+        guard let top = rows.filter({ !$0.isPastReset && $0.level != .normal }).max(by: { $0.fraction < $1.fraction }) else { return nil }
+        let suffix = " " + String(localized: "limit", bundle: #bundle)
+        let name = top.title.hasSuffix(suffix) ? String(top.title.dropLast(suffix.count)) : top.title
+        let word = top.level == .critical ? String(localized: "critical", bundle: #bundle) : String(localized: "warning", bundle: #bundle)
+        return LimitChip(
+            text: "\(name) \(top.percentText)", level: top.level, spoken: "\(top.title), \(top.percentText), \(word)")
     }
 
     /// The model menu item's accessibility id, `status-model-<value>`; the Default alias is `status-model-alias-default`.

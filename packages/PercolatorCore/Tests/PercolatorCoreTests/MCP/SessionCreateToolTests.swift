@@ -23,23 +23,42 @@ import PercolatorProtocol
         #expect(result.isError == false)
         #expect(result.text?.contains("test:child-1") == true)
         #expect(result.text?.contains("Fix the flaky test") == true)
-        #expect(await context.workspaceCalls == [.spawn(prompt: "fix the flaky test", base: "dev", projectRoot: false, provider: "codex")])
+        #expect(await context.workspaceCalls == [.spawn(prompt: "fix the flaky test", base: "dev", projectRoot: false, provider: "codex", model: nil, effort: nil)])
     }
 
     @Test func onlyThePromptIsRequired() async throws {
         let context = FakeToolContext()
         #expect(await Self.run(context, #"{"prompt": "do it"}"#).isError == false)
-        #expect(await context.workspaceCalls == [.spawn(prompt: "do it", base: nil, projectRoot: nil, provider: nil)])
+        #expect(await context.workspaceCalls == [.spawn(prompt: "do it", base: nil, projectRoot: nil, provider: nil, model: nil, effort: nil)])
     }
 
     @Test(arguments: [
         #"{}"#, #"{"prompt": ""}"#, #"{"prompt": "   "}"#, #"{"prompt": 4}"#, #"{"prompt": "x", "base": 1}"#, #"{"prompt": "x", "project_root": "yes"}"#,
         #"{"prompt": "x", "provider": 3}"#, #"{"prompt": "x", "extra": true}"#, #"{"prompt": "x", "base": "a\nb"}"#,
+        #"{"prompt": "x", "model": 3}"#, #"{"prompt": "x", "effort": true}"#, #"{"prompt": "x", "model": "a\nb"}"#,
+        #"{"prompt": "x", "effort": "a\nb"}"#,
     ])
     func aBadArgumentSendsNothing(arguments: String) async throws {
         let context = FakeToolContext()
         #expect(await Self.run(context, arguments).isError == true, "\(arguments)")
         #expect(await context.workspaceCalls.isEmpty)
+    }
+
+    @Test func modelAndEffortAreSentTrimmedAndBlankOnesAreOmitted() async throws {
+        let context = FakeToolContext()
+        #expect(await Self.run(context, #"{"prompt": "x", "model": " haiku ", "effort": "low"}"#).isError == false)
+        #expect(await Self.run(context, #"{"prompt": "y", "model": "  ", "effort": ""}"#).isError == false)
+        #expect(await context.workspaceCalls == [
+            .spawn(prompt: "x", base: nil, projectRoot: nil, provider: nil, model: "haiku", effort: "low"),
+            .spawn(prompt: "y", base: nil, projectRoot: nil, provider: nil, model: nil, effort: nil),
+        ])
+    }
+
+    @Test func theDescriptionSaysTheChildGetsTheHostDefaultNotTheParentsModel() throws {
+        let tool = try #require(WorkspaceTools.all.first { $0.name == "session_create" })
+        #expect(tool.description.contains("host default") && tool.description.contains("not this session's"))
+        let schema = String(decoding: try JSONEncoder().encode(tool.inputSchema), as: UTF8.self)
+        #expect(schema.contains(#""model""#) && schema.contains(#""effort""#))
     }
 
     @Test func aTooLongPromptSendsNothing() async throws {
@@ -104,7 +123,7 @@ import PercolatorProtocol
         let rig = try await ToolConnectionTests.rig()
         defer { Task { await rig.teardown() } }
         let harness = MCPHarness(context: try await Self.session(rig))
-        let call = Task { await harness.callTool(id: 1, "session_create", arguments: #"{"prompt": "fix it", "project_root": true}"#) }
+        let call = Task { await harness.callTool(id: 1, "session_create", arguments: #"{"prompt": "fix it", "project_root": true, "model": "haiku", "effort": "low"}"#) }
         _ = await waitFor { await !rig.f.manager.pendingSpawnApprovals().isEmpty }
         let request = try #require(await rig.f.manager.pendingSpawnApprovals().first)
         #expect(request.sessionID == rig.mine.id)
@@ -114,6 +133,7 @@ import PercolatorProtocol
         #expect(result.isError == false, "\(result.text ?? "")")
         let children = await rig.f.store.children(of: rig.mine.id)
         let child = try #require(children.first)
+        #expect(child.agents.first?.settings == AgentSettings(model: "haiku", effort: "low"))
         #expect(result.text?.contains(child.id.description) == true, "\(result.text ?? "")")
         #expect(await rig.f.store.children(of: rig.other.id).isEmpty)
     }

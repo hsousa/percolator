@@ -827,6 +827,17 @@ import Testing
             "SlotPrioritizeParams": ["minutes", "sessionID"],
             "SlotCancelParams": ["jobID"],
         ],
+        132: [
+            "SlotPool": ["budget", "name", "used"],
+            "SlotJob": [
+                "admittedAt", "command", "enqueuedAt", "folderWait", "id", "label", "memoryWait", "pool", "position", "project", "sessionID",
+                "state", "weight", "worktree",
+            ],
+            "SlotFolderWait": ["folder", "holderID"],
+            "SlotSnapshot": ["jobs", "pools", "revision"],
+            "SlotPrioritizeParams": ["minutes", "sessionID"],
+            "SlotCancelParams": ["jobID"],
+        ],
     ]
 
     private func keys(_ value: some Encodable) throws -> [String] {

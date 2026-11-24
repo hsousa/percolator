@@ -31,7 +31,7 @@ actor HostToolContext: ToolContext {
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab { throw Self.unused }
     func renameSession(title: String) async throws { throw Self.unused }
     func reportSession(state: SessionOutcomeState, summary: String) async throws { throw Self.unused }
-    func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?) async throws -> SpawnedSession { throw Self.unused }
+    func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?) async throws -> SpawnedSession { throw Self.unused }
     func listSessions() async throws -> [SessionDigest] { throw Self.unused }
     func sendSession(to: String, text: String) async throws -> SessionSent { throw Self.unused }
     func stopSession(_ id: String) async throws { throw Self.unused }

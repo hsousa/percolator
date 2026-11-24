@@ -19,11 +19,16 @@ public struct SessionDigest: Codable, Hashable, Sendable, Identifiable {
     /// The caller started this session (attached child).
     public var isChild: Bool?
     public var git: GitSummary?
+    /// The session's first agent's own model/effort pick (132, #938); nil = none picked (the host/project default applies).
+    public var model: String?
+    public var effort: String?
 
     public init(
         id: SessionID, name: String, projectID: ProjectID, projectName: String, status: SessionStatus, outcome: SessionOutcome? = nil,
-        isChild: Bool? = nil, git: GitSummary? = nil
+        isChild: Bool? = nil, git: GitSummary? = nil, model: String? = nil, effort: String? = nil
     ) {
+        self.model = model
+        self.effort = effort
         self.id = id
         self.name = name
         self.projectID = projectID
@@ -34,7 +39,7 @@ public struct SessionDigest: Codable, Hashable, Sendable, Identifiable {
         self.git = git
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, projectID, projectName, status, outcome, isChild, git }
+    private enum CodingKeys: String, CodingKey { case id, name, projectID, projectName, status, outcome, isChild, git, model, effort }
 
     /// Tolerant: the optional extras read nil when malformed.
     public init(from decoder: any Decoder) throws {
@@ -47,6 +52,8 @@ public struct SessionDigest: Codable, Hashable, Sendable, Identifiable {
         outcome = (try? container.decodeIfPresent(SessionOutcome.self, forKey: .outcome)) ?? nil
         isChild = (try? container.decodeIfPresent(Bool.self, forKey: .isChild)) ?? nil
         git = (try? container.decodeIfPresent(GitSummary.self, forKey: .git)) ?? nil
+        model = (try? container.decodeIfPresent(String.self, forKey: .model)) ?? nil
+        effort = (try? container.decodeIfPresent(String.self, forKey: .effort)) ?? nil
     }
 }
 

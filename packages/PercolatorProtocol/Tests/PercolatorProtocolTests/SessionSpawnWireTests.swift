@@ -28,6 +28,27 @@ import Testing
         #expect(try decode(Envelope.self, text) == envelope)
     }
 
+    @Test func theSpawnModelAndEffortArePinnedByGoldenJSONAndOptional() throws {
+        let params = SessionSpawnParams(sessionID: session, prompt: "x", model: "sonnet", effort: "low")
+        let text = try json(Envelope.request(id: 9, .sessionSpawn(params)))
+        #expect(text == #"{"id":9,"method":"session.spawn","params":{"effort":"low","model":"sonnet","prompt":"x","sessionID":"h:s"},"type":"req"}"#)
+        #expect(try decode(Envelope.self, text) == .request(id: 9, .sessionSpawn(params)))
+        let older = try decode(SessionSpawnParams.self, #"{"sessionID":"h:s","prompt":"x"}"#)
+        #expect(older.model == nil && older.effort == nil)
+    }
+
+    @Test func aSessionDigestCarriesModelAndEffortTolerantly() throws {
+        let project = ProjectID(host: HostID(rawValue: "h"), local: "p")
+        let digest = SessionDigest(id: session, name: "n", projectID: project, projectName: "P", status: .idle, model: "opus", effort: "high")
+        let text = try json(digest)
+        #expect(text.contains(#""model":"opus""#) && text.contains(#""effort":"high""#))
+        #expect(try decode(SessionDigest.self, text) == digest)
+        let bad = text.replacingOccurrences(of: #""model":"opus""#, with: #""model":7"#)
+        #expect(try decode(SessionDigest.self, bad).model == nil)
+        let plain = try json(SessionDigest(id: session, name: "n", projectID: project, projectName: "P", status: .idle))
+        #expect(!plain.contains("model") && !plain.contains("effort"))
+    }
+
     @Test func aSpawnRequestWithoutAPromptFails() {
         #expect(throws: DecodingError.self) { try decode(SessionSpawnParams.self, #"{"sessionID":"h:s"}"#) }
     }

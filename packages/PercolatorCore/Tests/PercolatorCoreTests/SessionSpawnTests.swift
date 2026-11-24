@@ -20,8 +20,8 @@ import PercolatorProtocol
         return Rig(f: f, clock: clock, project: project, parent: parent)
     }
 
-    private func params(_ rig: Rig, from session: SessionID? = nil, prompt: String = "fix the flaky test", provider: ProviderID? = nil) -> SessionSpawnParams {
-        SessionSpawnParams(sessionID: session ?? rig.parent.id, prompt: prompt, projectRoot: true, provider: provider)
+    private func params(_ rig: Rig, from session: SessionID? = nil, prompt: String = "fix the flaky test", provider: ProviderID? = nil, model: String? = nil, effort: String? = nil) -> SessionSpawnParams {
+        SessionSpawnParams(sessionID: session ?? rig.parent.id, prompt: prompt, projectRoot: true, provider: provider, model: model, effort: effort)
     }
 
     /// Starts a spawn and waits until its approval is open.
@@ -311,6 +311,55 @@ import PercolatorProtocol
         }
         #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget?.spent == 1)
         #expect(await rig.f.store.children(of: rig.parent.id).count == 1)
+    }
+
+    // MARK: Model and effort (#938)
+
+    @Test func aSpawnWithModelAndEffortStartsTheChildWithThem() async throws {
+        let rig = try await rig()
+        defer { Task { await stop(rig) } }
+        let (task, request) = try await startSpawn(rig, params(rig, model: "haiku", effort: "low"))
+        #expect(request.workspace.contains("haiku") && request.workspace.contains("low"))
+        try await answer(rig, request, .allow)
+        let child = try await task.value.session
+        #expect(child.agents.first?.settings == AgentSettings(model: "haiku", effort: "low"))
+    }
+
+    @Test func aSpawnWithoutModelOrEffortKeepsTheHostDefault() async throws {
+        let rig = try await rig()
+        defer { Task { await stop(rig) } }
+        let child = try await spawn(rig)
+        #expect(child.agents.first?.settings == nil)
+    }
+
+    @Test func anUnknownEffortIsRefusedBeforeAnyApprovalOrChild() async throws {
+        let rig = try await rig()
+        defer { Task { await stop(rig) } }
+        await expectCode(.invalidRequest) { try await rig.f.manager.spawnSession(params(rig, effort: "turbo")) }
+        #expect(await rig.f.manager.pendingSpawnApprovals().isEmpty)
+        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget == nil)
+        #expect(await rig.f.store.children(of: rig.parent.id).isEmpty)
+    }
+
+    @Test func aBlankModelIsRefusedWithoutSpendingTheBudget() async throws {
+        let rig = try await rig()
+        defer { Task { await stop(rig) } }
+        _ = try await spawn(rig)
+        await expectCode(.invalidRequest) { try await rig.f.manager.spawnSession(params(rig, model: "  ")) }
+        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget?.spent == 1)
+        #expect(await rig.f.store.children(of: rig.parent.id).count == 1)
+    }
+
+    @Test func theSessionListShowsTheChildsModelAndEffort() async throws {
+        let rig = try await rig()
+        defer { Task { await stop(rig) } }
+        let (task, request) = try await startSpawn(rig, params(rig, model: "haiku", effort: "low"))
+        try await answer(rig, request, .allow)
+        let child = try await task.value.session
+        let digests = try await rig.f.manager.listSessions(for: rig.parent.id).sessions
+        let digest = try #require(digests.first { $0.id == child.id })
+        #expect(digest.model == "haiku" && digest.effort == "low")
+        #expect(try #require(digests.first { $0.id == rig.parent.id }).model == nil)
     }
 
     // MARK: Revoke

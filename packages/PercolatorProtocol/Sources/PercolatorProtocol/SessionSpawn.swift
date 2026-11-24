@@ -46,13 +46,22 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
     public var projectRoot: Bool?
     /// Provider for the child; nil = the parent's.
     public var provider: ProviderID?
+    /// Model and effort for the child (132, #938), validated against the child's provider like the status bar's picks;
+    /// nil = the host default (never the parent's).
+    public var model: String?
+    public var effort: String?
 
-    public init(sessionID: SessionID, prompt: String, base: String? = nil, projectRoot: Bool? = nil, provider: ProviderID? = nil) {
+    public init(
+        sessionID: SessionID, prompt: String, base: String? = nil, projectRoot: Bool? = nil, provider: ProviderID? = nil,
+        model: String? = nil, effort: String? = nil
+    ) {
         self.sessionID = sessionID
         self.prompt = prompt
         self.base = base
         self.projectRoot = projectRoot
         self.provider = provider
+        self.model = model
+        self.effort = effort
     }
 }
 

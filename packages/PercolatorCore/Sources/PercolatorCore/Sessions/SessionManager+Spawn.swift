@@ -19,12 +19,22 @@ extension SessionManager {
         let project = await store.project(parent.projectID)
         let root = params.projectRoot == true || project?.isGitRepository != true
         let base = params.base.flatMap { $0.isEmpty ? nil : $0 }
+        // The child's own pick (#938), checked like the status bar's before the person is asked or the budget touched.
+        let provider = params.provider ?? parent.agents.first?.provider
+        let settings = AgentSettings(model: params.model, effort: params.effort)
+        if !settings.isEmpty {
+            let effective: ProviderID
+            if let provider { effective = provider } else if let project { effective = await usableDefaultProvider(of: project) ?? .claude } else { effective = .claude }
+            try await validateSettings(settings, provider: effective, project: project)
+        }
 
         if parent.spawnBudget?.isExhausted ?? true {
             var workspace = root ? "the project root" : "a new worktree off \(base.map { PersonOnly.quoted($0, or: "the default branch") } ?? "the default branch")"
             if let provider = params.provider, !provider.rawValue.isEmpty {
                 workspace += ", with \(PersonOnly.quoted(provider.rawValue, or: "another provider"))"
             }
+            if let model = settings.model { workspace += ", model \(PersonOnly.quoted(model, or: "another model"))" }
+            if let effort = settings.effort { workspace += ", effort \(PersonOnly.quoted(effort, or: "another effort"))" }
             let outcome = await spawnApprovals.ask(
                 session: parent.id, sessionName: parent.name, promptExcerpt: Self.spawnExcerpt(prompt), workspace: workspace, asker: asker
             )
@@ -56,7 +66,7 @@ extension SessionManager {
                 SessionCreateParams(
                     projectID: parent.projectID, name: "", workspace: root ? .root : .newWorktree(branch: nil, baseRef: base),
                     accountID: parent.accountID, prompt: prompt, autoName: true,
-                    provider: params.provider ?? parent.agents.first?.provider
+                    provider: provider, settings: settings.isEmpty ? nil : settings
                 ),
                 parentID: parent.id
             )

@@ -27,7 +27,8 @@ extension SessionManager {
             let own = session.parentID == caller
             digests.append(SessionDigest(
                 id: session.id, name: session.name, projectID: session.projectID, projectName: names[session.projectID] ?? "",
-                status: session.status, outcome: session.outcome, isChild: own ? true : nil, git: own ? session.git : nil
+                status: session.status, outcome: session.outcome, isChild: own ? true : nil, git: own ? session.git : nil,
+                model: session.agents.first?.settings?.model, effort: session.agents.first?.settings?.effort
             ))
         }
         return SessionDigests(sessions: digests)

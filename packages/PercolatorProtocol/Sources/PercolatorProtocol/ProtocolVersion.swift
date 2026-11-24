@@ -162,6 +162,8 @@
 /// 131: spawn budget = one total (ADR 0023, #940): `SpawnBudget.maxConcurrent` gone (an older stored one decodes, ignored),
 ///     `SpawnApprovalAnswer` `allowOnce|allowBudget` -> `allow`, `SpawnApprovalRequest.suggestedMax|suggestedMaxConcurrent`
 ///     gone, `HostSettingKey.spawnBudget` (`sessions.spawnBudget`), `HostSettings.spawnBudget` (optional)
+/// 132: `SessionSpawnParams.model|effort` (optional, #938): the child's own model/effort pick; `SessionDigest.model|effort`
+///     (optional): what a session's first agent was given
 public enum ProtocolVersion {
-    public static let current = 131
+    public static let current = 132
 }

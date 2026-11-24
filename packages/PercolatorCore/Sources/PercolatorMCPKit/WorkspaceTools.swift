@@ -263,16 +263,20 @@ public enum WorkspaceTools {
             belongs in this session. `prompt` is the new agent's whole task, written so it needs no other context. A session \
             made this way can't create sessions itself, and only a limited number run at once. `base` is the branch to start \
             from (default: the project's default branch), `project_root: true` works in the project folder instead of a new \
-            worktree, `provider` picks another agent (default: this session's). The answer names the new session.
+            worktree, `provider` picks another agent (default: this session's). `model` and `effort` choose the new agent's model and \
+            effort (e.g. a cheaper model for routine work, a stronger one for design); omitted, the child starts on the host \
+            default, not this session's model. An unknown value is refused. The answer names the new session.
             """,
         inputSchema: SimulatorTools.schema([
             "prompt": .object(["type": .string("string"), "description": .string("The task for the new session's agent.")]),
             "base": .object(["type": .string("string"), "description": .string("Branch to start the worktree from.")]),
             "project_root": .object(["type": .string("boolean"), "description": .string("Work in the project root, no new worktree.")]),
             "provider": .object(["type": .string("string"), "description": .string("Agent provider id, e.g. claude or codex.")]),
+            "model": .object(["type": .string("string"), "description": .string("Model for the new agent (default: the host default, not this session's).")]),
+            "effort": .object(["type": .string("string"), "description": .string("Effort level for the new agent, as the provider lists them, e.g. low, medium, high.")]),
         ], required: ["prompt"])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["prompt", "base", "project_root", "provider"])
+        let args = try Arguments(arguments, allowed: ["prompt", "base", "project_root", "provider", "model", "effort"])
         let prompt = try args.string("prompt").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, prompt.utf8.count <= SessionSpawnParams.maxPromptBytes else {
             throw ToolError("prompt must be 1...\(SessionSpawnParams.maxPromptBytes) bytes")
@@ -286,7 +290,8 @@ public enum WorkspaceTools {
             return trimmed.isEmpty ? nil : trimmed
         }
         let spawned = try await context.spawnSession(
-            prompt: prompt, base: try oneLine("base"), projectRoot: try args.optionalBool("project_root"), provider: try oneLine("provider")
+            prompt: prompt, base: try oneLine("base"), projectRoot: try args.optionalBool("project_root"), provider: try oneLine("provider"),
+            model: try oneLine("model"), effort: try oneLine("effort")
         )
         return ToolResult(text: "Created session \(spawned.id) \"\(SimulatorFormat.sanitized(spawned.name, max: 200))\"; its agent is working on the prompt.")
     }
@@ -307,6 +312,10 @@ public enum WorkspaceTools {
         let lines = sessions.map { digest -> String in
             var line = "\(digest.id) \"\(SimulatorFormat.sanitized(digest.name, max: 120))\" in project \"\(SimulatorFormat.sanitized(digest.projectName, max: 120))\" [\(digest.status.rawValue)]"
             if digest.isChild == true { line += " (your child)" }
+            if digest.model != nil || digest.effort != nil {
+                line += " (" + [digest.model.map { "model \(SimulatorFormat.sanitized($0, max: 128))" }, digest.effort.map { "effort \(SimulatorFormat.sanitized($0, max: 32))" }]
+                    .compactMap { $0 }.joined(separator: ", ") + ")"
+            }
             if let outcome = digest.outcome { line += " reported \(outcome.state.rawValue): \(SimulatorFormat.sanitized(outcome.summary, max: SessionOutcome.maxSummaryLength))" }
             if let git = digest.git {
                 line += " git: \(git.branch ?? "detached"), +\(git.additions) -\(git.deletions), \(git.dirtyFiles) changed, ahead \(git.ahead) behind \(git.behind)"

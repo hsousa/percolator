@@ -71,13 +71,16 @@ import PercolatorProtocol
             SessionDigest(id: SessionID(host: HostID(rawValue: "test"), local: "s-1"), name: "epic", projectID: project, projectName: "snout", status: .idle),
             SessionDigest(
                 id: SessionID(host: HostID(rawValue: "test"), local: "s-2"), name: "fix-a", projectID: project, projectName: "snout", status: .running,
-                outcome: SessionOutcome(state: .blocked, summary: "needs a key", at: .distantPast), isChild: true, git: GitSummary(branch: "fix-a", additions: 3, ahead: 1)
+                outcome: SessionOutcome(state: .blocked, summary: "needs a key", at: .distantPast), isChild: true, git: GitSummary(branch: "fix-a", additions: 3, ahead: 1),
+                model: "haiku", effort: "low"
             ),
         ])
         let result = await Self.run(context, "session_list", "{}")
         let text = try #require(result.text)
         #expect(text.contains("test:s-1 \"epic\" in project \"snout\" [idle]"))
         #expect(text.contains("(your child)") && text.contains("reported blocked: needs a key") && text.contains("git: fix-a, +3"))
+        #expect(text.contains("model haiku, effort low"))
+        #expect(!(text.components(separatedBy: "\n").first { $0.contains("test:s-1") } ?? "").contains("model"))
         #expect(await context.workspaceCalls == [.list])
     }
 

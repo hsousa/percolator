@@ -120,9 +120,10 @@ public actor DaemonSession: ToolContext {
 
     /// `session.spawn` from this session (#699). Waits for the person's answer (the daemon bounds it at 45 s); never resent
     /// (a lost answer may hide a created child: the sidebar shows it). Daemon refusals are the tool error.
-    public func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?) async throws -> SpawnedSession {
+    public func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?) async throws -> SpawnedSession {
         let params = SessionSpawnParams(
-            sessionID: sessionID, prompt: prompt, base: base, projectRoot: projectRoot, provider: provider.map { ProviderID(rawValue: $0) }
+            sessionID: sessionID, prompt: prompt, base: base, projectRoot: projectRoot, provider: provider.map { ProviderID(rawValue: $0) },
+            model: model, effort: effort
         )
         let response = try await send(.sessionSpawn(params), resend: false, what: "session_create", lost: .session)
         guard case .sessionCreated(let created) = response else { throw Self.unexpected(response) }

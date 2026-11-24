@@ -69,4 +69,10 @@ import Testing
         #expect(SlotQueueListMetrics.listHeight(content: cap + 400) == cap)
         #expect(SlotQueueListMetrics.listHeight(content: 0) == 0)
     }
+
+    @Test func moreThanSevenRowsCutTheLastVisibleRowInHalf() {
+        #expect(SlotQueueListMetrics.listHeight(content: 700, rowCount: 7) == 700)
+        #expect(SlotQueueListMetrics.listHeight(content: 800, rowCount: 8) == 650)
+        #expect(SlotQueueListMetrics.listHeight(content: 0, rowCount: 0) == 0)
+    }
 }

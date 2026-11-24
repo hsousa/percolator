@@ -159,19 +159,4 @@ final class SlotQueueUITests: PercolatorUITestCase {
         XCTAssertLessThanOrEqual(lastRow.frame.maxY, footer.frame.minY + 0.5,
                                  "\(lastRow.identifier) \(lastRow.frame) sits under the footer \(footer.frame)")
     }
-
-    /// The expanded card's "Slot settings…" link opens Settings on Build queue for the footer's host (#285).
-    func testSlotSettingsLinkOpensTheBuildQueuePane() async throws {
-        // `sessions[0]` is the project's home (its root, not a worktree).
-        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
-        _ = try daemon.enqueueSlot(worktree: try worktreePath(seed.sessions[1]), label: "build", admitted: true)
-        launchApp()
-        let queue = element("footer-queue")
-        XCTAssertTrue(queue.waitForExistence(timeout: 20))
-        XCTAssertFalse(element("build-queue-settings").exists, "the link shows while the card is collapsed")
-        expandQueue(queue)
-        clickInFooter("build-queue-settings")
-        XCTAssertTrue(element("build-queue-pane").waitForExistence(timeout: 10), "the link didn't open Settings > Build queue")
-        XCTAssertTrue(element("build-queue-shims").waitForExistence(timeout: 10))
-    }
 }

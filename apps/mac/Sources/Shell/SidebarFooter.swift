@@ -35,8 +35,6 @@ struct SidebarFooter: View {
     /// Called with the scroll area's height whenever it changes (0 without cards).
     var onHeightChange: (CGFloat) -> Void = { _ in }
     @State private var contentHeight: CGFloat = 0
-    @Environment(AppModel.self) private var app
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -53,14 +51,7 @@ struct SidebarFooter: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         FooterProvidersCard(store: host.store)
-                        FooterBuildQueue(
-                            host: host, scene: scene, topSpacing: rows.isEmpty ? 0 : Spacing.s,
-                            onOpenSettings: {
-                                app.settingsHost = host.ref
-                                app.settingsTab = .buildQueue
-                                openSettings()
-                            }
-                        )
+                        FooterBuildQueue(host: host, scene: scene, topSpacing: rows.isEmpty ? 0 : Spacing.s)
                             .id(SidebarFooterModel.queueIdentity(host.slots))
                     }
                     .padding(.horizontal, Spacing.m)

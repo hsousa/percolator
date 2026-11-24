@@ -26,6 +26,7 @@ public struct SlotQueueList<Detail: View>: View {
     private let maxListHeight: CGFloat?
     @State private var openJob: String?
     @State private var rowsHeight: CGFloat = 0
+    @State private var moreBelow = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `sessionName` titles each row by its session (nil: unknown, the row falls back to the folder name);
@@ -88,7 +89,19 @@ public struct SlotQueueList<Detail: View>: View {
                 rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(height: SlotQueueListMetrics.listHeight(content: rowsHeight, maxHeight: maxListHeight))
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height < $0.contentSize.height - 1 } action: { _, new in
+                moreBelow = new
+            }
+            // A cut-off last row plus a fade says there is more below.
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: moreBelow ? SlotQueueListMetrics.fadeHeight : 0)
+                }
+            }
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: moreBelow)
+            .frame(height: SlotQueueListMetrics.listHeight(content: rowsHeight, rowCount: entries.count))
         } else {
             rows
         }
@@ -160,6 +173,14 @@ extension SlotQueueList where Detail == EmptyView {
 enum SlotQueueListMetrics {
     /// Past this the rows scroll, so the session list keeps the sidebar.
     static let listMaxHeight: CGFloat = 260
+    /// Up to this many rows show whole; more cut the last visible one in half and scroll.
+    static let fullRows = 7
+    static let fadeHeight: CGFloat = 24
+    /// All rows up to `fullRows`, else `fullRows - 0.5` rows' height (rows are uniform).
+    static func listHeight(content: CGFloat, rowCount: Int) -> CGFloat {
+        guard rowCount > fullRows else { return max(content, 0) }
+        return max(content, 0) / CGFloat(rowCount) * (CGFloat(fullRows) - 0.5)
+    }
     /// Fits the rows up to `maxHeight`, then scrolls.
     static func listHeight(content: CGFloat, maxHeight: CGFloat = listMaxHeight) -> CGFloat {
         min(max(content, 0), maxHeight)
@@ -175,6 +196,8 @@ private struct SlotQueueRow: View {
     private enum Action: Hashable { case runNext, cancel }
     /// The project tile's size on line 1.
     static let tileSize: CGFloat = 14
+    /// Space the Run next button takes while revealed; none otherwise.
+    static let runNextWidth: CGFloat = 20
 
     let job: SlotJob
     let presentation: SlotJobPresentation
@@ -279,6 +302,8 @@ private struct SlotQueueRow: View {
             .disabled(!presentation.canRunNext)
             .opacity(revealed ? 1 : 0)
             .allowsHitTesting(revealed)
+            .frame(width: revealed ? Self.runNextWidth : 0)
+            .clipped()
             .focused($focus, equals: .runNext)
             .help(presentation.canRunNext
                 ? Text("Run this session's jobs next", bundle: #bundle)

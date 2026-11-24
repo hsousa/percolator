@@ -16,18 +16,15 @@ public struct BuildQueueCard: View {
     private let detail: ((SlotJob) -> AnyView)?
     private let onDetailShown: (String) -> Void
     private let onDetailHidden: (String) -> Void
-    private let onOpenSettings: (() -> Void)?
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// `onOpenSettings` adds a "Slot settings…" link under the expanded list; `sessionName` titles the rows,
-    /// `projectTile` gives each its project's tile; `onDetailShown`/`onDetailHidden` report the job whose popover shows.
+    /// `sessionName` titles the rows, `projectTile` gives each its project's tile; `onDetailShown`/`onDetailHidden` report the job whose popover shows.
     public init(
         snapshot: SlotSnapshot, entries: [SlotQueueEntry], sessionName: @escaping (SessionID) -> String?,
         projectTile: @escaping (SlotJob) -> SlotProjectTile, onRunNext: @escaping (SlotJob) -> Void,
         onCancel: @escaping (SlotJob) -> Void, detail: ((SlotJob) -> AnyView)? = nil,
-        onDetailShown: @escaping (String) -> Void = { _ in }, onDetailHidden: @escaping (String) -> Void = { _ in },
-        onOpenSettings: (() -> Void)? = nil
+        onDetailShown: @escaping (String) -> Void = { _ in }, onDetailHidden: @escaping (String) -> Void = { _ in }
     ) {
         self.snapshot = snapshot
         self.entries = entries
@@ -38,7 +35,6 @@ public struct BuildQueueCard: View {
         self.detail = detail
         self.onDetailShown = onDetailShown
         self.onDetailHidden = onDetailHidden
-        self.onOpenSettings = onOpenSettings
     }
 
     /// The card shows once there is a pool to meter.
@@ -78,14 +74,6 @@ public struct BuildQueueCard: View {
                 .accessibilityIdentifier("footer-queue")
                 if expanded {
                     list.transition(.opacity)
-                    if let onOpenSettings {
-                        Button(action: onOpenSettings) {
-                            Text("Slot settings…", bundle: #bundle).font(.caption)
-                        }
-                        .linkButtonStyle()
-                        .accessibilityIdentifier("build-queue-settings")
-                        .transition(.opacity)
-                    }
                 }
             }
             .padding(.horizontal, Spacing.m)

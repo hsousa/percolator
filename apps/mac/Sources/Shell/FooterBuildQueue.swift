@@ -60,14 +60,11 @@ struct FooterBuildQueue: View {
     @State private var model: FooterQueueModel
     /// Space above the card while it shows (0 when it is the first card or hidden).
     private let topSpacing: CGFloat
-    /// Opens Settings > Build queue (the card's "Slot settings…" link).
-    private let onOpenSettings: (() -> Void)?
     private let host: HostScope
     @Environment(AppModel.self) private var app
 
-    init(host: HostScope, scene: SceneModel, topSpacing: CGFloat = 0, onOpenSettings: (() -> Void)? = nil) {
+    init(host: HostScope, scene: SceneModel, topSpacing: CGFloat = 0) {
         self.topSpacing = topSpacing
-        self.onOpenSettings = onOpenSettings
         self.host = host
         _model = State(initialValue: FooterQueueModel(slots: host.slots, scene: scene))
     }
@@ -89,8 +86,7 @@ struct FooterBuildQueue: View {
                 onCancel: { job in Task { await model.requestCancel(job) } },
                 detail: { job in AnyView(popover(job)) },
                 onDetailShown: { [linger = host.slotLinger] in linger.retain($0) },
-                onDetailHidden: { [linger = host.slotLinger] in linger.release($0) },
-                onOpenSettings: onOpenSettings
+                onDetailHidden: { [linger = host.slotLinger] in linger.release($0) }
             )
             .padding(.top, SidebarFooterModel.showsQueue(model.slots.snapshot) ? topSpacing : 0)
         }

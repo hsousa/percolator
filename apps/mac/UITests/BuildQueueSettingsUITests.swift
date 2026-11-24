@@ -61,7 +61,7 @@ final class BuildQueueSettingsUITests: PercolatorUITestCase {
         }
     }
 
-    /// A remote host's footer link opens Build queue for that host; when it drops the pane stays, read-only.
+    /// A remote host's Build queue pane (picked in Settings); when it drops the pane stays, read-only.
     func testRemoteHostFooterLinkOpensItsPaneAndADroppedHostIsReadOnly() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let remote = try await startRemoteDaemon()
@@ -77,11 +77,13 @@ final class BuildQueueSettingsUITests: PercolatorUITestCase {
         try await addAndPairRemote(remote, name: "Studio")
         XCTAssertTrue(projectHeader("remote").waitForExistence(timeout: 20))
 
-        let queue = element("footer-queue")
-        XCTAssertTrue(queue.waitForExistence(timeout: 20))
-        if (queue.value as? String) != "Expanded" { queue.click() }
-        clickInFooter("build-queue-settings")
-        XCTAssertTrue(element("build-queue-pane").waitForExistence(timeout: 10))
+        openSettings(tab: "Build queue", pane: "build-queue-pane")
+        let hostPicker = element("settings-host-picker")
+        XCTAssertTrue(hostPicker.waitForExistence(timeout: 10))
+        hostPicker.click()
+        let studio = app.menuItems["Studio"].firstMatch
+        XCTAssertTrue(studio.waitForExistence(timeout: 5), "the host picker lists no Studio")
+        studio.click()
         XCTAssertEqual(element("settings-host-picker").value as? String, "Studio")
         let shims = app.windows["com_apple_SwiftUI_Settings_window"].descendants(matching: .any)["build-queue-shims"]
         XCTAssertTrue(shims.waitForExistence(timeout: 10))

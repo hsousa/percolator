@@ -157,6 +157,8 @@
 /// 128: agent event `compaction` (`CompactionActivity`: active + start), `Conversation.compaction` (optional, omitted
 ///     while nil): the live "compacting" state of an agent (#910)
 /// 129: `browser.open` optional `path`: a local file opened as a file:// page (ADR 0022, #929)
+/// 130: `SessionCreateParams.sessionID` (optional): the client mints the new session's id, so it can select it as soon as the
+///     `.creating` event lists it
 public enum ProtocolVersion {
-    public static let current = 129
+    public static let current = 130
 }

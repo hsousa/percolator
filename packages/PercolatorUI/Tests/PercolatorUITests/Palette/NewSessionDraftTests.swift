@@ -41,11 +41,12 @@ import Testing
 
     func createSession(
         projectID: ProjectID, name: String, prompt: String?, workspace: WorkspaceRequest?, accountID: AccountID?, autoName: Bool?,
-        provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?
+        provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?,
+        sessionID: SessionID?, onListed: (@MainActor (Session) -> Void)?
     ) async throws -> CreatedSession {
         created.append(SessionCreateParams(
             projectID: projectID, name: name, workspace: workspace, accountID: accountID, prompt: prompt, autoName: autoName, provider: provider,
-            settings: settings, agentID: agentID, attachments: attachments))
+            settings: settings, agentID: agentID, attachments: attachments, sessionID: sessionID))
         if holdsCreate { await withCheckedContinuation { held = $0 } }
         if let refusal {
             self.refusal = nil
@@ -81,6 +82,13 @@ import Testing
     }
 
     // MARK: Create
+
+    @Test func aCreateMintsTheSessionIdAndHandsOverTheListedCallback() async throws {
+        let draft = draft()
+        #expect(await draft.create(prompt: "Fix the login"))
+        let sent = try #require(source.created.first)
+        #expect(sent.sessionID?.host == app.id.host)
+    }
 
     @Test func aPromptCreatesWithTheEffectiveDefaultsAndNothingPicked() async throws {
         let draft = draft()

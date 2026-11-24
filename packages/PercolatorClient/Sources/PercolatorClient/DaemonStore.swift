@@ -318,7 +318,13 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         setSession(session)
     }
 
-    private func setSession(_ session: Session) { applySessions([session.id: session]) }
+    private func setSession(_ session: Session) {
+        applySessions([session.id: session])
+        if let listed = listWaiters.removeValue(forKey: session.id) { listed(session) }
+    }
+
+    /// Called once when the session a create minted the id of is first listed (its event, or the answer if that came first).
+    private var listWaiters: [SessionID: @MainActor (Session) -> Void] = [:]
 
     /// Replaces every session (a Welcome, a project's removal): only the ids that differ reach `applySessions`.
     private func setSessions(_ updated: [SessionID: Session]) {
@@ -811,14 +817,18 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// arrived, so a newer event is never overwritten. `provider` nil is the project's default (else Claude); one the host
     /// can't run is refused (`providerUnavailable`, thrown). `settings` = the core agent's own model/effort/mode (#866).
     /// `agentID` + `attachments` (#908): the pending core agent id files were uploaded under, and the first prompt's attachments.
+    /// `sessionID` (128): the client-minted id; `onListed` runs once when that session first appears, before the answer.
     @discardableResult
     public func createSession(
         projectID: ProjectID, name: String, prompt: String? = nil, workspace: WorkspaceRequest?, accountID: AccountID? = nil, autoName: Bool? = nil,
-        provider: ProviderID? = nil, settings: AgentSettings? = nil, agentID: AgentID? = nil, attachments: [PromptAttachment]? = nil
+        provider: ProviderID? = nil, settings: AgentSettings? = nil, agentID: AgentID? = nil, attachments: [PromptAttachment]? = nil,
+        sessionID: SessionID? = nil, onListed: (@MainActor (Session) -> Void)? = nil
     ) async throws -> CreatedSession {
         let params = SessionCreateParams(
             projectID: projectID, name: name, workspace: workspace, accountID: accountID, prompt: prompt, autoName: autoName, provider: provider,
-            settings: settings, agentID: agentID, attachments: attachments)
+            settings: settings, agentID: agentID, attachments: attachments, sessionID: sessionID)
+        if let sessionID, let onListed { listWaiters[sessionID] = onListed }
+        defer { if let sessionID { listWaiters[sessionID] = nil } }
         guard case .sessionCreated(let created) = try await send(.sessionCreate(params)) else { throw ClientError.unexpectedResponse }
         if sessionStore[created.session.id] == nil { setSession(created.session) }
         return CreatedSession(session: created.session, promptError: created.promptError)

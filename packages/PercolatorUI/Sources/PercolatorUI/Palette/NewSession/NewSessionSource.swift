@@ -22,7 +22,8 @@ import PercolatorProtocol
     // swiftlint:disable:next function_parameter_count
     func createSession(
         projectID: ProjectID, name: String, prompt: String?, workspace: WorkspaceRequest?, accountID: AccountID?, autoName: Bool?,
-        provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?
+        provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?,
+        sessionID: SessionID?, onListed: (@MainActor (Session) -> Void)?
     ) async throws -> CreatedSession
     /// The connection staged attachments go over (#908): uploads, `attachment.movePending`, `attachment.discardPending`; nil = none.
     var attachmentTransport: (any AttachmentTransport)? { get }

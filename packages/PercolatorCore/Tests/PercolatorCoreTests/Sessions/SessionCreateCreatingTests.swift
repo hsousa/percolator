@@ -45,6 +45,20 @@ import PercolatorProtocol
         return (statuses, removed)
     }
 
+    @Test func aClientMintedSessionIdIsUsedAndAReusedOrForeignOneRefused() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let id = SessionID(host: ManagerFixture.host)
+        let created = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Mine", workspace: .root, sessionID: id))
+        #expect(created.session.id == id)
+        for bad in [id, SessionID(host: HostID(rawValue: "elsewhere")), SessionID(host: ManagerFixture.host, local: "not-a-uuid")] {
+            await #expect(throws: ProtocolError.self) {
+                try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Other", workspace: .root, sessionID: bad))
+            }
+        }
+    }
+
     @Test func aWorktreeSessionIsPublishedAsCreatingBeforeTheCheckoutThenIdle() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

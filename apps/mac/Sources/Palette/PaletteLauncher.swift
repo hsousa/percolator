@@ -130,6 +130,11 @@ import SwiftUI
             committed.value = true
             model.close()
         }
+        // The session's row is in the sidebar: open it now, not after the answer (the prompt start and naming follow).
+        draft.onListed = { [weak scene] session in
+            guard committed.value || showing() != nil else { return }
+            scene?.didCreate(CreatedSession(session: session, promptError: nil), prompt: nil, on: ref)
+        }
         draft.onCreated = { [weak scene] created, prompt in
             let wasCommitted = committed.value
             committed.value = false

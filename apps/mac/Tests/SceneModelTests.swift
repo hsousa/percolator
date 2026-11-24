@@ -1366,7 +1366,8 @@ import Testing
     func projectBranches(_ projectID: ProjectID) async throws -> ProjectBranches { ProjectBranches(branches: [], defaultBase: "main") }
     func createSession(
         projectID: ProjectID, name: String, prompt: String?, workspace: WorkspaceRequest?, accountID: AccountID?, autoName: Bool?,
-        provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?
+        provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?,
+        sessionID: SessionID?, onListed: (@MainActor (Session) -> Void)?
     ) async throws -> CreatedSession {
         throw ProtocolError(code: .internalError, message: "not in these tests")
     }

@@ -1,1 +1,1 @@
-NEW mac: New Session opens in the command palette (⌘N) with the full composer: slash commands, the project and workspace to start in, and the session's own provider, account, model, effort and mode under it. Your draft stays until you create it. (#866, #920)
+NEW mac: New Session opens in the command palette (⌘N) with the full composer: slash commands, the project and workspace to start in, and the session's own provider, account, model, effort and mode under it. Your draft stays until you create it. (#866, #920, #946)

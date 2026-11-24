@@ -1,3 +1,4 @@
+// swiftlint:disable file_length - the wire models stay in one file; each request type is next to the result that answers it
 import Foundation
 
 public enum ClientKind: String, Codable, Hashable, Sendable, CaseIterable {
@@ -262,11 +263,16 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
     public var agentID: AgentID?
     /// Sent with the first `prompt`, validated like `agent.prompt`'s before any checkout. Added in 120 (#907).
     public var attachments: [PromptAttachment]?
+    /// The new session's id, minted by the client (this host's, unused): the client shows and selects the session the moment
+    /// its `.creating` event lists it, before the answer. Nil = the daemon mints one. Added in 128.
+    public var sessionID: SessionID?
 
     public init(
         projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil, prompt: String? = nil, autoName: Bool? = nil,
-        provider: ProviderID? = nil, settings: AgentSettings? = nil, agentID: AgentID? = nil, attachments: [PromptAttachment]? = nil
+        provider: ProviderID? = nil, settings: AgentSettings? = nil, agentID: AgentID? = nil, attachments: [PromptAttachment]? = nil,
+        sessionID: SessionID? = nil
     ) {
+        self.sessionID = sessionID
         self.projectID = projectID
         self.name = name
         self.workspace = workspace
@@ -279,7 +285,7 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
         self.attachments = attachments
     }
 
-    private enum CodingKeys: String, CodingKey { case projectID, name, workspace, accountID, prompt, autoName, provider, settings, agentID, attachments }
+    private enum CodingKeys: String, CodingKey { case projectID, name, workspace, accountID, prompt, autoName, provider, settings, agentID, attachments, sessionID }
 
     /// Tolerant: an older client's request has no `accountID`, `prompt`, `autoName`, `provider` or `settings`.
     public init(from decoder: any Decoder) throws {
@@ -294,6 +300,7 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
         settings = try container.decodeIfPresent(AgentSettings.self, forKey: .settings)
         agentID = try container.decodeIfPresent(AgentID.self, forKey: .agentID)
         attachments = try container.decodeIfPresent([PromptAttachment].self, forKey: .attachments)
+        sessionID = try container.decodeIfPresent(SessionID.self, forKey: .sessionID)
     }
 }
 

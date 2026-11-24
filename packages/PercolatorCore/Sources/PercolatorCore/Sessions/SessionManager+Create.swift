@@ -266,6 +266,16 @@ extension SessionManager {
         await beginCreate(in: project.id)
         var holdsCreate = true
         defer { if holdsCreate { endCreate(in: project.id) } }
+        // A client-minted id (128): this host's, lower-case UUID, never a session's already.
+        let sessionID = params.sessionID ?? SessionID(host: hostID)
+        if params.sessionID != nil {
+            guard sessionID.host == hostID, UUID(uuidString: sessionID.local) != nil, sessionID.local == sessionID.local.lowercased() else {
+                throw ProtocolError(code: .invalidRequest, message: "Session id \(sessionID) is not a new id of this host")
+            }
+            guard await store.session(sessionID) == nil else {
+                throw ProtocolError(code: .invalidRequest, message: "Session \(sessionID) already exists")
+            }
+        }
         // Pending attachments (#907): refused here, inside the create slot and before any checkout, so the files stay for a retry.
         // The id is claimed host-wide until the create ends (the agent exists by then, or the create failed).
         let claimedAgent = try claimPendingAgent(params)
@@ -277,7 +287,7 @@ extension SessionManager {
         var agent = Agent(id: params.agentID ?? AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider)
         agent.settings = settings
         var session = Session(
-            id: SessionID(host: hostID),
+            id: sessionID,
             projectID: project.id,
             name: naming.name,
             workspace: Self.plannedWorkspace(plan),

@@ -540,6 +540,20 @@ import Testing
                 "worktree",
             ],
         ],
+        130: [
+            "SlotFollowParams": ["jobID"],
+            "SlotTimelineMeta": [
+                "command", "enqueuedAt", "label", "maxIdle", "maxRun", "parent", "pid", "pool", "project", "seq", "startedAt", "weight", "worktree",
+            ],
+            "SlotTimelineEvent": ["at", "exit", "kind", "message", "name", "output", "path", "result", "seconds", "suite"],
+            "SlotTimelineSample": ["at", "cpuPercent", "footprintBytes", "processes"],
+            "SlotTimelineSnapshot": ["ended", "events", "exit", "followID", "jobID", "lines", "meta", "samples", "trimmed"],
+            "SlotTimelineDelta": ["ended", "events", "exit", "followID", "jobID", "lines", "samples", "skipped"],
+            "SlotTimelineSummary": [
+                "command", "ended", "endedAt", "enqueuedAt", "exit", "jobID", "label", "parent", "pool", "project", "sessionID", "startedAt",
+                "worktree",
+            ],
+        ],
     ]
 
     private func keys(_ value: some Encodable) throws -> [String] {

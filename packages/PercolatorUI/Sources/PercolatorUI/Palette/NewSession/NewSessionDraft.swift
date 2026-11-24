@@ -25,6 +25,8 @@ import PercolatorProtocol
 
     /// A create passed validation and is on its way to the daemon: the host closes the palette now (no waiting on the answer).
     @ObservationIgnored public var onCommitted: (() -> Void)?
+    /// The new session is listed (its event arrived, before the create's answer): the host opens it at once.
+    @ObservationIgnored public var onListed: (@MainActor (Session) -> Void)?
     /// A create succeeded: the session and the prompt sent with it (the host opens it, the palette closes).
     @ObservationIgnored public var onCreated: ((CreatedSession, String?) -> Void)?
     /// A create was refused (the text is also `error`): the host shows it when the page no longer does.
@@ -337,10 +339,12 @@ import PercolatorProtocol
         await settled()
         let claimed = attachments.isEmpty ? nil : pendingAgent
         do {
+            let listed = onListed
             let created = try await source.createSession(
                 projectID: projectID, name: "", prompt: sent, workspace: workspace.request, accountID: accountToSend, autoName: nil,
                 provider: NewSessionRules.providerToSend(target.provider, choiceOffered: source.providers.count >= 2),
-                settings: NewSessionRules.settingsToSend(picks), agentID: claimed, attachments: attachments.isEmpty ? nil : attachments)
+                settings: NewSessionRules.settingsToSend(picks), agentID: claimed, attachments: attachments.isEmpty ? nil : attachments,
+                sessionID: SessionID(host: projectID.host), onListed: listed)
             isCreating = false
             reset()
             onCreated?(created, sent)

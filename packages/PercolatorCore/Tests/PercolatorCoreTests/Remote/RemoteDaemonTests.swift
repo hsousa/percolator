@@ -49,7 +49,7 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         try await daemon.start()
         #expect(await daemon.remoteBoundPorts.isEmpty)
         let client = try await home.local()
-        #expect(try await remoteStatus(client) == RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: [], port: 7777))
+        #expect(try await remoteStatus(client) == RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: [], port: ResolvedRemote.defaultPort))
         #expect(!FileManager.default.fileExists(atPath: home.paths.hostKeyFile.path))
         await client.close()
         await daemon.stop()
@@ -63,7 +63,7 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         #expect(await daemon.remoteBoundPorts.isEmpty)
         #expect(await daemon.remoteStatus == RemoteStatus(
             enabled: true, listening: [], failure: "remote is enabled but no bind address is configured", connections: 0,
-            invitationOnly: false, bind: [], port: 7777
+            invitationOnly: false, bind: [], port: ResolvedRemote.defaultPort
         ))
         #expect(!FileManager.default.fileExists(atPath: home.paths.hostKeyFile.path))
         await daemon.stop()

@@ -172,7 +172,7 @@ import Testing
         let remote = RemoteService(hostKey: nil, devices: devices, state: m.store)
         let handler = RequestHandler(manager: m.manager, store: m.store, agents: m.agents, terminals: m.terminals, remote: remote, hostID: ManagerFixture.host, gate: .test)
         #expect(await handler.handle(.deviceList) == .devices([device.live(false)]))
-        #expect(await handler.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false, bind: [], port: 7777)))
+        #expect(await handler.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false, bind: [], port: ResolvedRemote.defaultPort)))
         #expect(await handler.handle(.deviceRevoke(id: device.id)) == .accepted)
         #expect(await devices.all().isEmpty)
         await remote.shutdown()

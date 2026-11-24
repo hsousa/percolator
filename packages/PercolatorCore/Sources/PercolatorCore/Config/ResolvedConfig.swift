@@ -8,7 +8,10 @@ public struct ResolvedRemote: Sendable, Equatable {
     public var invitationOnly: Bool = false
 
     /// The port remote access listens on when `config.json` names none.
-    public static let defaultPort: UInt16 = 7777
+    public static let defaultPort = defaultPort(debug: PercolatorHome.isDebugBuild)
+
+    /// A Debug daemon runs beside a Release one (`PercolatorHome`), so each build has its own default.
+    static func defaultPort(debug: Bool) -> UInt16 { debug ? 7778 : 7777 }
 }
 
 public struct ResolvedLinkPreviews: Sendable, Equatable {

@@ -600,7 +600,13 @@ import Testing
     @Test func remoteDefaultsToOff() throws {
         let f = try Fixture()
         let remote = ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.remote
-        #expect(remote == ResolvedRemote(enabled: false, bind: [], port: 7777))
+        #expect(remote == ResolvedRemote(enabled: false, bind: [], port: ResolvedRemote.defaultPort))
+    }
+
+    /// A Debug daemon listens beside a Release one without being configured.
+    @Test func theDefaultRemotePortDiffersBetweenDebugAndRelease() {
+        #expect(ResolvedRemote.defaultPort(debug: false) == 7777)
+        #expect(ResolvedRemote.defaultPort(debug: true) == 7778)
     }
 
     /// An unknown sub-key doesn't fail the layer; it is reported (#36).
@@ -617,7 +623,7 @@ import Testing
         try f.write(#"{"remote": {"enabled": true, "bind": ["1.2.3.4"]}}"#, to: f.repoFile)
         try f.write(#"{"remote": {"port": 1}}"#, to: f.localFile)
         let (config, issues) = ConfigLoader(paths: f.paths).loadApprovingLocal(repositoryRoot: f.repo)
-        #expect(config.remote == ResolvedRemote(enabled: false, bind: [], port: 7777))
+        #expect(config.remote == ResolvedRemote(enabled: false, bind: [], port: ResolvedRemote.defaultPort))
         #expect(issues.count == 2)
         #expect(issues.allSatisfy { $0.message == #""remote" is only allowed in the global config; ignored"# })
     }

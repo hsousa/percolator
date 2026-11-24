@@ -77,6 +77,8 @@ final class StatusBarUITests: PercolatorUITestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         let filled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS '21%'"), object: row)
         XCTAssertEqual(XCTWaiter().wait(for: [filled], timeout: 20), .completed, "the reply's windows never reached the footer")
+        // #364: the row carries the weekly window beside the 5-hour one.
+        XCTAssertTrue(row.label.contains("Weekly limit") && row.label.contains("71%"), "footer row label: \(row.label)")
         row.click()
         XCTAssertTrue(element("account-usage-popover").waitForExistence(timeout: 10))
         expectText("account-usage-pace", contains: "At this pace you'll hit the weekly limit")

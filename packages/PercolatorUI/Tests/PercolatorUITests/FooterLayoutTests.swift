@@ -17,8 +17,11 @@ import Testing
         }
         var usage: [AccountID: AccountUsage] = [:]
         if !noUsage {
-            usage["default"] = FooterModelTests.usage(five: 0.62)
-            for account in accounts { usage[account.id] = FooterModelTests.usage(five: 0.1 * Double(account.createdAt.timeIntervalSince1970)) }
+            usage["default"] = FooterModelTests.usage(five: 0.62, seven: 0.18)
+            for account in accounts {
+                let n = account.createdAt.timeIntervalSince1970
+                usage[account.id] = FooterModelTests.usage(five: 0.1 * n, seven: n == 2 ? nil : 0.05 * n)
+            }
         }
         return FooterModelTests.rows(count == 1 ? [] : accounts, usage: usage)
     }
@@ -31,21 +34,26 @@ import Testing
         try rows.map { try #require(f[FooterLayoutSlot(row: $0.id, part: part)], "\($0.id) \(part)") }
     }
 
+    /// Both meters (5-hour, then weekly) share x and width across rows, a row missing its weekly window (account 2)
+    /// included; bars only, no percents (#364).
     @Test(arguments: [1, 3, 4])
-    func markBarAndPercentShareXAndWidthAcrossRows(count: Int) throws {
+    func markAndBothBarsShareXAndWidthAcrossRows(count: Int) throws {
         let rows = rows(count)
         #expect(rows.count == count)
         let f = try slotFrames(rows)
         for (part, width) in [(FooterLayoutPart.mark, SidebarFooterMetrics.markWidth), (.bar, SidebarFooterMetrics.barWidth),
-                              (.percent, SidebarFooterMetrics.percentWidth)] {
+                              (.weekBar, SidebarFooterMetrics.barWidth)] {
             let column = try column(part, in: rows, f)
             #expect(column.allSatisfy { abs($0.minX - column[0].minX) < 0.5 }, "\(part) x \(column)")
             #expect(column.allSatisfy { abs($0.width - width) < 0.5 }, "\(part) width \(column)")
+            #expect(column.allSatisfy { abs($0.height - SidebarFooterMetrics.barHeight) < 0.5 } || part == .mark, "\(part) height")
         }
-        let bars = try column(.bar, in: rows, f)
-        #expect(bars.allSatisfy { abs($0.height - SidebarFooterMetrics.barHeight) < 0.5 }, "bar height \(bars)")
-        let percents = try column(.percent, in: rows, f)
-        #expect(abs(percents[0].maxX - bars[0].maxX - SidebarFooterMetrics.columnSpacing - SidebarFooterMetrics.percentWidth) < 0.5)
+        for row in rows { #expect(f[FooterLayoutSlot(row: row.id, part: .percent)] == nil, "\(row.id) draws a percent") }
+        // 5-hour bar, then the weekly bar, which ends the row.
+        let fiveBar = try column(.bar, in: rows, f)[0]
+        let weekBar = try column(.weekBar, in: rows, f)[0]
+        #expect(abs(weekBar.minX - fiveBar.maxX - SidebarFooterMetrics.columnSpacing) < 0.5, "week bar \(weekBar) after 5h bar \(fiveBar)")
+        #expect(try column(.weekBar, in: rows, f).allSatisfy { abs($0.maxX - (260 - Spacing.m)) < 0.5 })
     }
 
     @Test func aVeryLongAccountLabelTruncatesWithoutMovingTheBar() throws {
@@ -57,20 +65,25 @@ import Testing
         let shortLabel = try #require(f[FooterLayoutSlot(row: longer[2].id, part: .label)])
         // Without lineLimit(1) the long label wraps and its row grows taller than a short one.
         #expect(abs(longLabel.height - shortLabel.height) < 0.5, "label wrapped: \(longLabel.height) vs \(shortLabel.height)")
-        for (a, b) in zip(try column(.bar, in: plain, base), try column(.bar, in: longer, f)) {
-            #expect(abs(a.minX - b.minX) < 0.5 && abs(a.width - b.width) < 0.5, "\(a) vs \(b)")
+        for part in [FooterLayoutPart.bar, .weekBar] {
+            for (a, b) in zip(try column(part, in: plain, base), try column(part, in: longer, f)) {
+                #expect(abs(a.minX - b.minX) < 0.5 && abs(a.width - b.width) < 0.5, "\(part) \(a) vs \(b)")
+            }
         }
-        for r in try column(.percent, in: longer, f) { #expect(r.maxX <= 260 + 0.5) }
+        for r in try column(.weekBar, in: longer, f) { #expect(r.maxX <= 260 + 0.5) }
     }
 
-    @Test func aRowWithoutUsageKeepsTheBarFrame() throws {
+    @Test func aRowWithoutUsageKeepsBothBarFrames() throws {
         let none = rows(3, noUsage: true)
         let some = rows(3)
-        let a = try column(.bar, in: none, try slotFrames(none))
-        let b = try column(.bar, in: some, try slotFrames(some))
-        for (x, y) in zip(a, b) { #expect(abs(x.minX - y.minX) < 0.5 && abs(x.width - y.width) < 0.5 && abs(x.height - y.height) < 0.5) }
-        #expect(AccountUsageRowText.percent(none[0]) == StatusBarModel.dash)
-        #expect(AccountUsageRowText.isStale(none[0]))
+        let fn = try slotFrames(none)
+        let fs = try slotFrames(some)
+        for part in [FooterLayoutPart.bar, .weekBar] {
+            for (x, y) in zip(try column(part, in: none, fn), try column(part, in: some, fs)) {
+                #expect(abs(x.minX - y.minX) < 0.5 && abs(x.width - y.width) < 0.5 && abs(x.height - y.height) < 0.5, "\(part)")
+            }
+        }
+        #expect(AccountUsageRowText.isStale(none[0].fiveHour) && AccountUsageRowText.isStale(none[0].sevenDay))
     }
 
     @Test func buildQueueCardWithoutPoolsDrawsNothing() {
@@ -224,15 +237,36 @@ private struct FooterFramesKey: PreferenceKey {
 }
 
 @Suite(.timeLimit(.minutes(1))) struct AccountUsageRowTextTests {
-    @Test func labelAndValueCarryTheFiveHourWindow() throws {
-        let rows = FooterModelTests.rows(
-            [FooterModelTests.account("a", label: "Work", created: 1)], usage: ["a": FooterModelTests.usage(five: 0.62)])
-        let work = try #require(rows.first { $0.id == "a" })
-        let window = try #require(work.fiveHour)
-        #expect(AccountUsageRowText.label(work) == "Claude, Work, \(window.accessibilityLabel)")
-        #expect(AccountUsageRowText.value(work) == window.spoken)
-        #expect(AccountUsageRowText.percent(work) == "62%")
-        #expect(!AccountUsageRowText.isStale(work))
+    private static func work(_ usage: AccountUsage) throws -> FooterAccountRow {
+        try #require(FooterModelTests.rows([FooterModelTests.account("a", label: "Work", created: 1)], usage: ["a": usage]).first { $0.id == "a" })
+    }
+
+    private static func window(fraction: Double, level: StatusBarModel.Level, atRisk: Bool, pastReset: Bool = false) -> StatusBarModel.WindowRow {
+        StatusBarModel.WindowRow(
+            title: "Weekly limit", fraction: fraction, elapsed: 0.5, percentText: pastReset ? StatusBarModel.dash : "\(Int(fraction * 100))%",
+            resetText: "", isPastReset: pastReset, level: level, atRisk: atRisk)
+    }
+
+    @Test func labelAndValueCarryBothWindowsAndTheProviderName() throws {
+        let work = try Self.work(FooterModelTests.usage(five: 0.62, seven: 0.18))
+        let five = try #require(work.fiveHour)
+        let seven = try #require(work.sevenDay)
+        #expect(AccountUsageRowText.label(work) == "Claude, Work, \(five.accessibilityLabel), \(seven.accessibilityLabel)")
+        #expect(AccountUsageRowText.value(work) == "\(five.spoken); \(seven.spoken)")
+        #expect(!AccountUsageRowText.isStale(five) && !AccountUsageRowText.isStale(seven))
+    }
+
+    @Test func aMissingWindowIsSpokenAsNoDataAndDrawsAnEmptyBar() throws {
+        let work = try Self.work(FooterModelTests.usage(five: 0.62))
+        let five = try #require(work.fiveHour)
+        #expect(work.sevenDay == nil)
+        #expect(AccountUsageRowText.label(work) == "Claude, Work, \(five.accessibilityLabel), Weekly limit, no data")
+        #expect(AccountUsageRowText.value(work) == five.spoken)
+        #expect(AccountUsageRowText.isStale(work.sevenDay))
+        let weeklyOnly = try Self.work(FooterModelTests.usage(seven: 0.4))
+        let seven = try #require(weeklyOnly.sevenDay)
+        #expect(AccountUsageRowText.label(weeklyOnly) == "Claude, Work, 5-hour limit, no data, \(seven.accessibilityLabel)")
+        #expect(AccountUsageRowText.isStale(weeklyOnly.fiveHour) && !AccountUsageRowText.isStale(seven))
     }
 
     @Test func noWindowSaysNoUsageYetAndAUnlabelledAccountOmitsTheName() {
@@ -241,10 +275,50 @@ private struct FooterFramesKey: PreferenceKey {
         #expect(AccountUsageRowText.value(row) == "")
     }
 
-    @Test func pastTheResetIsStaleWithADash() {
-        let row = FooterModelTests.rows(usage: ["default": FooterModelTests.usage(five: 0.5, resetsIn: -60)])[0]
-        #expect(AccountUsageRowText.isStale(row))
-        #expect(AccountUsageRowText.percent(row) == StatusBarModel.dash)
+    @Test func pastTheResetIsStalePerWindow() throws {
+        let row = FooterModelTests.rows(usage: ["default": FooterModelTests.usage(five: 0.5, resetsIn: -60, seven: 0.3)])[0]
+        #expect(AccountUsageRowText.isStale(row.fiveHour))
+        #expect(!AccountUsageRowText.isStale(row.sevenDay))
+    }
+
+    /// The provider name shows only for a provider with nothing but its System row; the mark says the rest.
+    @Test func displayLabelIsTheAccountOrALoneProvidersName() throws {
+        let lone = FooterModelTests.rows(providers: [FooterModelTests.claude, FooterModelTests.codex])
+        #expect(lone.map(\.displayLabel) == ["Claude", "Codex"])
+        let mixed = FooterModelTests.rows(
+            [FooterModelTests.account("a", label: "Work", created: 1)], providers: [FooterModelTests.claude, FooterModelTests.codex])
+        #expect(mixed.map(\.displayLabel) == ["System", "Work", "Codex"])
+    }
+
+    @Test func helpNamesTheRowThenEachWindowWithItsReset() throws {
+        let work = try Self.work(FooterModelTests.usage(five: 0.62, seven: 0.18))
+        let five = try #require(work.fiveHour)
+        let seven = try #require(work.sevenDay)
+        #expect(!five.resetText.isEmpty && !seven.resetText.isEmpty)
+        #expect(AccountUsageRowText.help(work) == "Claude · Work\n5-hour: 62% · \(five.resetText)\nWeekly: 18% · \(seven.resetText)")
+
+        let lone = FooterModelTests.rows(usage: ["default": FooterModelTests.usage(five: 0.5, resetsIn: -60)])[0]
+        let past = try #require(lone.fiveHour)
+        #expect(AccountUsageRowText.help(lone) == "Claude\n5-hour: \(past.resetText)\nWeekly: no data")
+
+        let empty = FooterModelTests.rows()[0]
+        #expect(AccountUsageRowText.help(empty) == "Claude\n5-hour: no data\nWeekly: no data")
+    }
+
+    @Test func helpOmitsAMissingResetTime() {
+        var row = FooterModelTests.rows()[0]
+        row.sevenDay = Self.window(fraction: 0.4, level: .normal, atRisk: false)
+        #expect(AccountUsageRowText.help(row) == "Claude\n5-hour: no data\nWeekly: 40%")
+    }
+
+    /// The bar fill's colour level: the window's own, raised to warning when on pace to run out; none when stale.
+    @Test func fillLevelRaisesAnAtRiskWindowToWarning() {
+        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.5, level: .normal, atRisk: false)) == .normal)
+        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.5, level: .normal, atRisk: true)) == .warning)
+        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.85, level: .warning, atRisk: false)) == .warning)
+        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.97, level: .critical, atRisk: true)) == .critical)
+        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.5, level: .normal, atRisk: true, pastReset: true)) == nil)
+        #expect(AccountUsageRowText.fillLevel(nil) == nil)
     }
 }
 #endif

@@ -45,6 +45,10 @@ public struct FooterAccountRow: Equatable, Identifiable, Sendable {
         self.updatedText = updatedText
     }
 
+    /// What the footer row reads beside its mark (#364): the account's name, or the provider's name when the provider
+    /// has nothing but its System row ("System" alone would say nothing; the mark names the provider otherwise).
+    public var displayLabel: String { accountLabel ?? providerName }
+
     public var hasWindows: Bool { fiveHour != nil || sevenDay != nil || !modelWeekly.isEmpty }
 }
 

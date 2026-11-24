@@ -2,10 +2,9 @@ import SwiftUI
 
 /// Sizing of the sidebar footer. Pure.
 public enum SidebarFooterMetrics {
-    /// Account row grid: mark | label (fills) | bar | percent.
+    /// Account row grid: mark | label (fills) | 5-hour bar | weekly bar (#364: bars only).
     public static let markWidth: CGFloat = 14
-    public static let barWidth: CGFloat = 64
-    public static let percentWidth: CGFloat = 32
+    public static let barWidth: CGFloat = 56
     public static let columnSpacing: CGFloat = 8
     public static let barHeight: CGFloat = 5
 

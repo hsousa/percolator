@@ -13,9 +13,13 @@ import Testing
         Account(id: id, provider: provider, label: label, needsReauth: reauth, createdAt: Date(timeIntervalSince1970: created))
     }
 
-    static func usage(five: Double? = nil, resetsIn: TimeInterval = 3600, plan: String? = nil) -> AccountUsage {
+    static func usage(
+        five: Double? = nil, resetsIn: TimeInterval = 3600, seven: Double? = nil, sevenResetsIn: TimeInterval = 3 * 86_400,
+        plan: String? = nil
+    ) -> AccountUsage {
         AccountUsage(
             fiveHour: five.map { UsageWindow(utilization: $0, resetsAt: now.addingTimeInterval(resetsIn)) },
+            sevenDay: seven.map { UsageWindow(utilization: $0, resetsAt: now.addingTimeInterval(sevenResetsIn)) },
             updatedAt: now.addingTimeInterval(-120), plan: plan)
     }
 

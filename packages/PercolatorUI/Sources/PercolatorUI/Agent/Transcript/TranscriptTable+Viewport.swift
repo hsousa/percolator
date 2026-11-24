@@ -77,6 +77,8 @@ extension TranscriptTableCoordinator {
         /// The window shown again (#888), and what it found then: placeholders whose layout had landed, drawn cells
         /// holding no drawing.
         var wakes = 0, wakeStalePlaceholders = 0, wakeUndrawnCells = 0
+        /// Shown rows found out of step with their rects or layouts (#944, `checkGeometry`), each counted once.
+        var geometryMismatches = 0
     }
 }
 #endif

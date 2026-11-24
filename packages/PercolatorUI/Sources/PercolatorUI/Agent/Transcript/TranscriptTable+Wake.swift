@@ -46,6 +46,8 @@ extension TranscriptTableCoordinator {
     /// two left #888's band blank: placeholders whose layout had landed, or drawn cells holding no drawing).
     private func redrawShownRows() {
         guard let tableView else { return }
+        checkGeometry("wake")
+        noteGeometryChange("wake")
         var stale = IndexSet(), undrawn = 0
         tableView.enumerateAvailableRowViews { rowView, row in
             guard row > 0, row <= items.count, case .row = items[row - 1] else { return }

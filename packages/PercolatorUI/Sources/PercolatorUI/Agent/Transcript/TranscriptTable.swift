@@ -218,6 +218,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     var windowVisible = false
     /// The window whose occlusion the table follows.
     weak var observedWindow: NSWindow?
+    var geometryCheck = GeometryCheckState()  // #944, `TranscriptTable+Geometry`
 
     init(switchProbe: SessionSwitchProbe = .shared, layoutStore: TranscriptLayoutStore? = nil) {
         givenLayoutStore = layoutStore
@@ -419,6 +420,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         rowState.reset()
         textSelection.select(nil)
         resetChrome()
+        geometryRetargeted()
     }
 
     /// The table leaves the shown agent (another agent, the table goes away, or another table takes its memory): the
@@ -525,6 +527,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
                 }
             }
         }
+        noteGeometryCommit(diff, keepingRowViews: keepingRowViews)
         fitDocument()
         // Rows added or changed in place slide into view while pinned; a full replace (first fill, retarget) snaps.
         restore(anchor, eligible: previous.existed, slides: commitSlides && !diff.isFullReplace)
@@ -931,6 +934,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         }
         isAdjusting = true
         counters.widthNotedRows += rows.count
+        noteGeometryChange("width \(width) \(rows.count) rows")
         withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: rows) }
         fitDocument()
         restore(anchor, eligible: nil)

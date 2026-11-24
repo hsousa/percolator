@@ -153,6 +153,7 @@ extension TranscriptTableCoordinator {
     /// and its model changes only when they do (a scroll that shows the same rows changes nothing).
     func refreshChrome() {
         guard let tableView, let scrollView else { return }
+        checkGeometry("chrome")
         let clip = scrollView.contentView
         let shown = tableView.rows(in: tableView.visibleRect)
         var placed: [(MessageTarget, CGRect)] = []
@@ -236,7 +237,11 @@ extension TranscriptTableCoordinator {
                 }
             }
         }
-        if chromeModel.hovered != hovered { chromeModel.hovered = hovered }
+        if chromeModel.hovered != hovered {
+            chromeModel.hovered = hovered
+            // #944 showed itself on hover: the rows are checked as the person sees them (drawn, so frames too).
+            if hovered != nil { checkGeometry("hover", frames: true) }
+        }
         linkPreviewer?.hover.hover(url, by: self)
     }
 

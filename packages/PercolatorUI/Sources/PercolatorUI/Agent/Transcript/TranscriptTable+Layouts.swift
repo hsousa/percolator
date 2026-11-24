@@ -74,6 +74,7 @@ extension TranscriptTableCoordinator {
     func requestLayoutsIfStale() {
         let store = layoutStore
         guard layouts.requestedContext != layoutContext || layouts.requestedStore !== store else { return }
+        noteGeometryChange("context")
         if isInLiveResize {
             requestLayouts(rowsNearViewport())
             layouts.requestedContext = layoutContext
@@ -83,6 +84,20 @@ extension TranscriptTableCoordinator {
             requestLayouts(nil)
         }
         refreshDrawnCells()
+        // A context shown before (#944: file linking off and on again): the store's layouts in it show at once and are
+        // never delivered as landings, so their rows take their heights here. A live resize's width pass notes its own.
+        if !isInLiveResize { noteChangedHeights() }
+    }
+
+    /// Rows whose height (`height(ofItem:)`) is no longer the table's take it, the anchor or the bottom kept.
+    private func noteChangedHeights() {
+        guard let tableView else { return }
+        var changed = IndexSet()
+        for index in items.indices {
+            guard case .row = items[index] else { continue }
+            if abs(height(ofItem: index) - Double(tableView.rect(ofRow: index + 1).height)) >= 0.5 { changed.insert(index + 1) }
+        }
+        changeHeights(changed)
     }
 
     /// Every row has been asked for in the current context and store.
@@ -136,6 +151,7 @@ extension TranscriptTableCoordinator {
         }
         guard !rows.isEmpty else { return }
         counters.landings += rows.count
+        noteGeometryChange("landings \(rows.count)")
         refreshDrawnCells(rows)
         // A catch-up's rows land as loaded ones do: snapped.
         changeHeights(rows, slides: grows && !isCatchingUp)

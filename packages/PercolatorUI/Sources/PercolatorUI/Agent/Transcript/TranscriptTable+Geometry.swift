@@ -1,0 +1,98 @@
+#if os(macOS)
+import AppKit
+import os
+
+/// The shown rows' geometry checked (#944): after a session switch a transcript drew blank, a strip mid-reply and a
+/// clipped last line, none reproduced in tests. Each shown row view must sit at its row's rect, its cell fill it and
+/// draw a layout of the row's height for that row. A mismatch is logged at error level (kept by the system, unlike the
+/// table's info logs) with the table's recent geometry changes; it is never repaired here.
+extension TranscriptTableCoordinator {
+    private static let geometryLog = Logger(subsystem: "com.butitworks.percolator", category: "transcript")
+    /// Recent geometry changes kept for a log line.
+    static let geometryTrailLength = 10
+    /// Mismatches logged per agent at most.
+    static let geometryLogLimit = 40
+
+    /// Mismatches already logged (per agent: a retarget clears them) and the recent geometry changes.
+    struct GeometryCheckState {
+        var logged = Set<String>()
+        var trail: [String] = []
+    }
+
+    /// The table changed its rows' geometry (`event`: what did it).
+    func noteGeometryChange(_ event: String) {
+        geometryCheck.trail.append(event)
+        if geometryCheck.trail.count > Self.geometryTrailLength { geometryCheck.trail.removeFirst() }
+    }
+
+    /// A commit applied `diff` (a full replace kept the row views, or reloaded them).
+    func noteGeometryCommit(_ diff: TranscriptItemDiff, keepingRowViews: Bool) {
+        noteGeometryChange(diff.isFullReplace ? (keepingRowViews ? "replace" : "reload")
+            : "rows +\(diff.inserted.count) -\(diff.removed.count) ~\(diff.reloaded.count)")
+    }
+
+    /// The table shows another agent: its mismatches are logged anew.
+    func geometryRetargeted() {
+        geometryCheck.logged.removeAll()
+        noteGeometryChange("retarget")
+    }
+
+    /// What is out of step among the rows in view, one line each: `<row id> <what>: <found>` (points to 0.1). Rows in
+    /// view only: the table moves a row view it keeps outside them when it shows it again. `frames`: the row views' and
+    /// cells' frames too, only once the window has drawn: a height change moves the table's rects at once and its row
+    /// views when it next tiles, as it draws.
+    func geometryMismatches(frames: Bool = true) -> [String] {
+        guard let tableView else { return [] }
+        var found: [String] = []
+        let shown = tableView.rows(in: tableView.visibleRect)
+        for row in shown.lowerBound ..< shown.upperBound {
+            guard row > 0, row <= items.count, case .row = items[row - 1],
+                  let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) else { continue }
+            let id = items[row - 1].id
+            let rect = tableView.rect(ofRow: row)
+            let laidOut = frames && !tableView.needsLayout && !rowView.needsLayout
+            if laidOut, !Self.same(rowView.frame.minY, rect.minY) || !Self.same(rowView.frame.height, rect.height) {
+                found.append("\(id) row view: at \(Self.text(rowView.frame)) for \(Self.text(rect))")
+            }
+            guard let cell = rowView.view(atColumn: 0) as? TranscriptDrawnCell else { continue }
+            if laidOut, !Self.same(cell.frame.minY, 0) || !Self.same(cell.frame.height, rowView.bounds.height) {
+                found.append("\(id) cell: at \(Self.text(cell.frame)) in \(Self.text(rowView.bounds))")
+            }
+            guard let layout = cell.rowLayout else {
+                found.append("\(id) undrawn: no layout")
+                continue
+            }
+            if layout.id != id { found.append("\(id) other row: draws \(layout.id)") }
+            let drawn = layout.height(cell.expansion)
+            if !Self.same(drawn, rect.height) {
+                found.append("\(id) height: draws \(Self.text(drawn)) in a row of \(Self.text(Double(rect.height)))")
+            }
+        }
+        return found
+    }
+
+    /// Checks the rows in view now (`moment`: what asked) unless their geometry is legitimately in motion; logs each
+    /// mismatch once per agent. `frames`: the window has drawn since the last change (a hover), see `geometryMismatches`.
+    func checkGeometry(_ moment: String, frames: Bool = false) {
+        guard heightAnimationsRunning == 0, chrome.heightAnimations <= 0, !isAnimatingScroll, !isInLiveResize,
+              pendingHeightChanges.isEmpty, !heightPassScheduled else { return }
+        // A bounded log: one agent's lasting mismatch is said once, not on every refresh.
+        guard geometryCheck.logged.count < Self.geometryLogLimit else { return }
+        let new = geometryMismatches(frames: frames).filter { geometryCheck.logged.insert($0).inserted }
+        guard !new.isEmpty else { return }
+        counters.geometryMismatches += new.count
+        let trail = geometryCheck.trail.joined(separator: ", ")
+        for mismatch in new {
+            Self.geometryLog.error(
+                "transcript geometry (\(moment, privacy: .public)): \(mismatch, privacy: .public); after: \(trail, privacy: .public)")
+        }
+    }
+
+    private static func same(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.5 }
+    private static func same(_ a: Double, _ b: CGFloat) -> Bool { abs(a - Double(b)) < 0.5 }
+    private static func text(_ value: Double) -> String { String(format: "%.1f", value) }
+    private static func text(_ rect: CGRect) -> String {
+        "y \(text(Double(rect.minY))) h \(text(Double(rect.height)))"
+    }
+}
+#endif

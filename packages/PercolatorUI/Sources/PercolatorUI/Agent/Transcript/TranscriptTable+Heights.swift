@@ -18,6 +18,7 @@ extension TranscriptTableCoordinator {
                        slides: Bool = false, keepsBottom: Bool = false) {
         guard let tableView, !tableRows.isEmpty else { return }
         counters.heightChanges += 1
+        noteGeometryChange("heights \(tableRows.count) rows\(duration > 0 ? " animated" : "")")
         // #913: an expansion toggled while pinned never keeps the bottom: it unpins so the rows above stay (it grows
         // downward), and a collapse pads below instead of letting the view clamp. The task card (#363) keeps it.
         let keepsPin = toggled && keepsBottom && scroller.pin.isPinned

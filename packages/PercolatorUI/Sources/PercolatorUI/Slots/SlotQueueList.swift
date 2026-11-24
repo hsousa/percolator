@@ -84,7 +84,7 @@ public struct SlotQueueList<Detail: View>: View {
         let rows = VStack(alignment: .leading, spacing: Spacing.m) {
             ForEach(entries) { row($0, now: now).transition(.opacity) }
         }
-        if let maxListHeight {
+        if maxListHeight != nil {
             ScrollView {
                 rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = $0 }
             }

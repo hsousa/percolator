@@ -75,7 +75,7 @@ final class StatusBarUITests: PercolatorUITestCase {
         let gauge = element("status-usage")
         XCTAssertTrue(gauge.waitForExistence(timeout: 10))
         // The turn's usage and rate-limit windows arrive after the reply; the gauge has a value once they do.
-        gauge.click()
+        pick(menu: "status-usage", item: "status-context-usage")
         XCTAssertTrue(element("usage-popover").waitForExistence(timeout: 10))
         expectText("usage-context", contains: "1M")
         expectText("usage-5h", contains: "21%")
@@ -83,6 +83,21 @@ final class StatusBarUITests: PercolatorUITestCase {
         // #826: 71% four days into the week runs out about a day before the reset.
         expectText("usage-pace", contains: "At this pace you'll hit the weekly limit")
         expectText("usage-7d", contains: "at risk")
+    }
+
+    /// #935: the gauge opens a menu (header, Compact, Clear, Usage & limits…); Compact sends `/compact`, Usage & limits… the popover.
+    func testTheGaugeMenuCompactsAndOpensUsage() async throws {
+        try installControlFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openMainAndSendPrompt()
+
+        pick(menu: "status-usage", item: "status-context-compact")
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "value CONTAINS '/compact'")).firstMatch.waitForExistence(timeout: 20),
+            "Compact sends /compact as a prompt"
+        )
+        pick(menu: "status-usage", item: "status-context-usage")
+        XCTAssertTrue(element("usage-popover").waitForExistence(timeout: 10))
     }
 
     /// #826: the sidebar footer's account popover says the same of the account the reply's windows went to.

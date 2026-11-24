@@ -41,3 +41,7 @@ How the agent composer field works: undo, key routing, image size menu, slash po
 - `/fork` is dropped where Fork from Here isn't offered (`SessionSlashHooks.offering(fork:)`, from `AgentSurfaceRules.offersFork`); with no finished reply the hook throws `SessionSlashError.nothingToFork`, shown inline.
 - A throw keeps the draft (`ComposerModel.run`); `/archive` and `/diff` clear it at once. Bare `/rename` opens the palette's rename form.
 - Every name in `ComposerCommands.builtIn` is refused in New Session (`NewSessionRules`).
+
+## Slash order (#824)
+
+Match tier (`PaletteMatcher`, shared with ⌘K; own `boundaries`), then host usage (`commandUsage`, decayed at build), then native, then alphabetical; `maxVisibleRows` 5, the rest scroll.

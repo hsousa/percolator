@@ -143,6 +143,8 @@ public struct StatusBarModel: Equatable, Sendable {
     public let gaugeFigure: String
     /// The gauge's accessibility value: "68k of 200k used, 34%", plus ", warning" / ", critical" at those levels.
     public let gaugeSpoken: String
+    /// The gauge menu's header (#935): `68k of 200k used · 34%`.
+    public let gaugeHeader: String
     /// The popover's context detail: "86k of 1M", "86k" when the window is unknown, "No reply yet" before any.
     public let contextDetail: String
     /// The context percent's and bar's colour level (normal while the window is unknown).
@@ -250,6 +252,12 @@ public struct StatusBarModel: Equatable, Sendable {
                 : String(localized: "\(contextDetail) used", bundle: #bundle),
             contextFraction == nil ? nil : gaugeText, levelWord,
         ].compactMap(\.self).joined(separator: ", ")
+
+        gaugeHeader = context == nil ? contextDetail : [
+            context?.windowTokens == nil ? String(localized: "\(Self.tokens(context?.usedTokens ?? 0)) used", bundle: #bundle)
+                : String(localized: "\(contextDetail) used", bundle: #bundle),
+            contextFraction == nil ? nil : gaugeText,
+        ].compactMap(\.self).joined(separator: " · ")
 
         // An entry with only a plan has no figures to date.
         footer = hasWindows ? usage.map { Self.updatedText($0.updatedAt, now: now, locale: locale) } : nil

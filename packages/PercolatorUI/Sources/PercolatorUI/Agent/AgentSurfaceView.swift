@@ -172,6 +172,26 @@ public struct AgentSurfaceView: View {
         self.onReturn = onReturn
     }
 
+    /// The gauge menu's facts and commands (#935). Failures go to the toast: a command sent from here is not the composer's.
+    private var contextActions: ContextActions {
+        let info = ProviderInfo.effective(provider)
+        let toast = surface.toast
+        let session = session
+        let onClear = onClear
+        return ContextActions(
+            providerListsCommands: info.slashCommands,
+            known: SlashCommandSource.known(
+                live: ComposerState.liveCommands(session.slashCommands, providerSlashCommands: info.slashCommands),
+                project: projectCommands, host: hostCommands),
+            canClear: onClear != nil,
+            disabled: AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock),
+            isTurnActive: activity.isTurnActive,
+            compact: {
+                Task { await toast.runSend({ await session.send(ContextMenuModel.compactPrompt) }, failure: { session.failure }) }
+            },
+            clear: { Task { await toast.run { try await onClear?() } } })
+    }
+
     /// Reads no `session.conversation` (#638): a streamed publish re-runs only `AgentTranscriptSection` and
     /// its task card (#363), never this body, so the composer and status bar stay put.
     public var body: some View {
@@ -265,7 +285,8 @@ public struct AgentSurfaceView: View {
             if activity.mode != .terminal, let statusBar, let onPick {
                 // Kept across agents (its menus are AppKit pop-ups): per-agent state in `surface.statusBar` (#794).
                 StatusBar(input: statusBar, slot: slot, context: context, onPick: onPick, state: surface.statusBar,
-                          tasksChip: AgentTasksChip(session: session, provider: provider, onOpenTasks: onOpenTasks))
+                          tasksChip: AgentTasksChip(session: session, provider: provider, onOpenTasks: onOpenTasks),
+                          contextActions: contextActions)
                     .contentColumn()
             } else {
                 // No status bar: the chip keeps its own trailing line (none without a chip).
@@ -273,6 +294,7 @@ public struct AgentSurfaceView: View {
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: startError)
+        .overlay(alignment: .bottom) { ActionToast(model: surface.toast).padding(.bottom, Spacing.xl) }
         // The height the surface is offered, not what its children add up to: measuring an overflowing stack would raise
         // the cap that made it overflow.
         .frame(minHeight: 0, maxHeight: .infinity)

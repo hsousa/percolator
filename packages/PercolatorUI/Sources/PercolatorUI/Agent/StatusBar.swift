@@ -24,6 +24,8 @@ struct StatusBar: View {
     var source: ((Field) -> String?)?
     /// The background-tasks chip (#363), between the queue text and the gauge.
     var tasksChip: AgentTasksChip?
+    /// What the gauge's menu offers and runs (#935); nil: the gauge opens Usage & limits directly.
+    var contextActions: ContextActions?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var pending: Field? { state.pending }
@@ -165,7 +167,23 @@ struct StatusBar: View {
 
     private func usageButton(_ model: StatusBarModel) -> some View {
         @Bindable var state = state
-        return Button { state.showsUsage.toggle() } label: {
+        let menu = contextActions.map { $0.menu(header: model.gaugeHeader) }
+        return Menu {
+            if let menu {
+                Text(verbatim: menu.header)
+                if let compact = menu.compact {
+                    Button { contextActions?.compact() } label: { Text(verbatim: compact.title) }
+                        .disabled(!compact.enabled).accessibilityIdentifier("status-context-compact")
+                }
+                if let clear = menu.clear {
+                    Button { state.confirmsClear = true } label: { Text(verbatim: clear.title) }
+                        .disabled(!clear.enabled).accessibilityIdentifier("status-context-clear")
+                }
+                Divider()
+            }
+            Button { state.showsUsage = true } label: { Text("Usage & limits…", bundle: .module) }
+                .accessibilityIdentifier("status-context-usage")
+        } label: {
             HStack(spacing: Spacing.xs) {
                 UsageRing(fraction: model.contextFraction ?? 0, level: model.level)
                 if model.level != .normal {
@@ -182,11 +200,40 @@ struct StatusBar: View {
             .padding(.horizontal, model.level == .critical ? Spacing.xs : 0)
             .background(model.level == .critical ? AnyShapeStyle(model.level.style.opacity(0.15)) : AnyShapeStyle(.clear), in: .capsule)
         }
+        .menuStyle(.button)
         .buttonStyle(.borderless)
+        .menuIndicator(.hidden)
+        .fixedSize()
         .accessibilityLabel(Text("Context", bundle: .module))
         .accessibilityValue(Text(verbatim: model.gaugeSpoken))
         .accessibilityIdentifier("status-usage")
         .popover(isPresented: $state.showsUsage, arrowEdge: .top) { UsagePopover(model: model) }
+        .confirmationDialog(
+            Text("Clear this conversation?", bundle: .module), isPresented: $state.confirmsClear, titleVisibility: .visible
+        ) {
+            Button(role: .destructive) { contextActions?.clear() } label: {
+                Text(verbatim: menu?.clear?.title ?? "")
+            }
+        } message: {
+            Text("The agent forgets the whole conversation so far.", bundle: .module)
+        }
+    }
+}
+
+/// What the gauge's menu needs from the surface (#935): the facts its rules read and the two commands. A failure of
+/// either goes to the surface's toast, never the composer's notice.
+struct ContextActions {
+    var providerListsCommands: Bool
+    var known: [String]
+    var canClear: Bool
+    var disabled: ComposerDisabledReason?
+    var isTurnActive: Bool
+    var compact: () -> Void
+    var clear: () -> Void
+
+    func menu(header: String) -> ContextMenuModel {
+        .make(header: header, providerListsCommands: providerListsCommands, known: known, canClear: canClear,
+              disabled: disabled, isTurnActive: isTurnActive)
     }
 }
 
@@ -196,6 +243,8 @@ struct StatusBar: View {
     /// The field whose pick is in flight: its spinner shows and every menu is disabled.
     private(set) var pending: StatusBar.Field?
     var showsUsage = false
+    /// Clear's confirmation is showing (#935).
+    var confirmsClear = false
 
     func run(_ field: StatusBar.Field, _ pick: AgentSettings, _ onPick: @escaping (AgentSettings) async -> Void) {
         pending = field
@@ -207,7 +256,10 @@ struct StatusBar: View {
 
     /// The usage popover belongs to the bar showing this agent: it ends when the bar stops showing it, so it never
     /// reopens on its own when the agent shows again.
-    func endPresentations() { showsUsage = false }
+    func endPresentations() {
+        showsUsage = false
+        confirmsClear = false
+    }
 }
 
 /// Changes when the bar is handed another agent's state.

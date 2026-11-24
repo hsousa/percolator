@@ -46,3 +46,9 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 - Ids: toolbar ≥ `inlineZoomMinWidth` `simulator-zoom-out|fit|actual|in`, narrower one `simulator-zoom-menu` (items by title); hint `simulator-zoom-hint` (+`-close`) while `pans`.
 - Overlay priority (`SimulatorOverlay.make`): unavailable > fused > notBooted > attachFailed (explicit `attachError`, never keyed off `attachment == nil`) > decodeFailed > elsewhere > connecting > noPicture > none. Recover for fused+attachFailed; Retry/Show Here -> `actions.retryDecode`.
 - Screenshot toast: rules pure in `SimulatorToastFullResolution` (which PNG saves: `simulator-picture.md`). Layout `ViewThatFits` wide, else compact with stacked buttons (never truncated). Saved file: `simulator-toast-saved` (value = path) + Reveal (any host: files are on this Mac).
+
+## Gauge menu (#935)
+
+- Click on the context gauge = native `Menu`: header (`StatusBarModel.gaugeHeader`), Compact (sends `/compact` as a prompt), Clear (composer's `onClear` = `agent.clear`; "New Chat" for a provider that reports no slash commands, i.e. Codex), Usage & limits… (opens `UsagePopover`). Rules pure in `ContextMenuModel`: with a non-empty provider command list an item shows only if the list has it (empty list = not reported yet: shown).
+- Mid-turn: `agent.clear` refuses `turnActive` on every provider and never interrupts, so Clear is disabled while a turn runs. Compact stays enabled: the daemon's prompt queue runs it after the turn (a queued row). Both disabled under any `ComposerDisabledReason`.
+- Clear confirms (`StatusBarState.confirmsClear`), Compact doesn't. A refused or failed command shows `ActionToast` (`AgentSurfaceState.toast`, 8 s), never the composer's notice, so Retry never resends the typed text.

@@ -48,6 +48,25 @@ final class StatusBarUITests: PercolatorUITestCase {
         expectText("status-effort", contains: "High")
     }
 
+    /// #933: settings on the left (model, effort, mode), live status on the right (queue, tasks, gauge), the gauge last.
+    func testSettingsSitLeftAndLiveStatusRight() async throws {
+        try installControlFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openMainAndSendPrompt()
+
+        XCTAssertTrue(element("status-usage").waitForExistence(timeout: 10))
+        // The queue text and the tasks chip only show while there is something to say: check those present.
+        let order = ["status-model", "status-effort", "status-mode", "status-slot", "tasks-chip", "status-usage"]
+        let frames = order.compactMap { id -> (String, CGRect)? in
+            let item = element(id)
+            return item.exists ? (id, item.frame) : nil
+        }
+        XCTAssertTrue(frames.contains { $0.0 == "status-model" } && frames.contains { $0.0 == "status-usage" })
+        for (left, right) in zip(frames, frames.dropFirst()) {
+            XCTAssertLessThanOrEqual(left.1.maxX, right.1.minX + 1, "\(left.0) should end before \(right.0) starts")
+        }
+    }
+
     func testTheUsagePopoverShowsContextAndBothWindows() async throws {
         try installControlFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])

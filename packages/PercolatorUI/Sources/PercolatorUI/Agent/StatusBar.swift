@@ -2,8 +2,8 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// Under the composer: the permission mode menu on the left; the usage gauge (opening `UsagePopover`), the model menu
-/// and the effort menu on the right. A pick shows a spinner by its menu while
+/// Under the composer: the model, effort and permission mode menus on the left; live status on the right: queue text,
+/// background-tasks chip, usage gauge (opening `UsagePopover`) in the trailing corner (#933). A pick shows a spinner by its menu while
 /// `onPick` runs; `onPick` surfaces a refusal itself (the Mac app puts it in the window's alert). It re-reads the
 /// clock every 30 s, so reset times, elapsed ticks and "updated … ago" stay current.
 struct StatusBar: View {
@@ -22,7 +22,7 @@ struct StatusBar: View {
     let state: StatusBarState
     /// Where each menu's value comes from, as its hover text (New Session, #866); nil: no hover text.
     var source: ((Field) -> String?)?
-    /// The background-tasks chip (#363), at the trailing end; its final place is #849's.
+    /// The background-tasks chip (#363), between the queue text and the gauge.
     var tasksChip: AgentTasksChip?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -40,11 +40,20 @@ struct StatusBar: View {
 
     private func content(_ model: StatusBarModel) -> some View {
         HStack(spacing: Self.itemSpacing) {
+            if model.showsModels {
+                modelMenu(model).overlay(alignment: .leading) { spinner(.model) }
+                    .transition(.opacity)
+            }
+            if model.showsEffort {
+                effortMenu(model).overlay(alignment: .leading) { spinner(.effort) }
+                    .transition(.opacity)
+            }
             if model.showsModes {
                 modeMenu(model).overlay(alignment: .leading) { spinner(.mode) }
                     .transition(.opacity)
             }
             Spacer(minLength: Spacing.m)
+            // Live status, outermost first: the ticking queue text never shifts the clickable chip or the gauge.
             if let slot = model.slotText {
                 Text(verbatim: slot)
                     .monospacedDigit()
@@ -54,16 +63,8 @@ struct StatusBar: View {
                     .accessibilityIdentifier("status-slot")
                     .transition(.opacity)
             }
-            if model.showsUsage { usageButton(model).transition(.opacity) }
-            if model.showsModels {
-                modelMenu(model).overlay(alignment: .leading) { spinner(.model) }
-                    .transition(.opacity)
-            }
-            if model.showsEffort {
-                effortMenu(model).overlay(alignment: .leading) { spinner(.effort) }
-                    .transition(.opacity)
-            }
             if let tasksChip { tasksChip }
+            if model.showsUsage { usageButton(model).transition(.opacity) }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModes)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsUsage)

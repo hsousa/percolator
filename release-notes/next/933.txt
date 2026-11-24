@@ -1,0 +1,1 @@
+NEW: The status bar shows model, effort and mode on the left and queue, tasks and usage on the right. (#933)

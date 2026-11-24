@@ -37,6 +37,8 @@ public struct SpawnBudget: Codable, Hashable, Sendable {
 public struct SessionSpawnParams: Codable, Hashable, Sendable {
     /// Longest `prompt` accepted, in UTF-8 bytes.
     public static let maxPromptBytes = 64 * 1024
+    /// Longest `completion` accepted, in UTF-8 bytes (133, #943).
+    public static let maxCompletionBytes = 1024
 
     public var sessionID: SessionID
     public var prompt: String
@@ -50,10 +52,13 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
     /// nil = the host default (never the parent's).
     public var model: String?
     public var effort: String?
+    /// What the parent wants back when the child is done (133, #943): the daemon tells the child to include it in its
+    /// `session_report`. Optional; malformed or blank decodes nil.
+    public var completion: String?
 
     public init(
         sessionID: SessionID, prompt: String, base: String? = nil, projectRoot: Bool? = nil, provider: ProviderID? = nil,
-        model: String? = nil, effort: String? = nil
+        model: String? = nil, effort: String? = nil, completion: String? = nil
     ) {
         self.sessionID = sessionID
         self.prompt = prompt
@@ -62,6 +67,21 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
         self.provider = provider
         self.model = model
         self.effort = effort
+        self.completion = completion
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionID, prompt, base, projectRoot, provider, model, effort, completion }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(SessionID.self, forKey: .sessionID)
+        prompt = try container.decode(String.self, forKey: .prompt)
+        base = try container.decodeIfPresent(String.self, forKey: .base)
+        projectRoot = try container.decodeIfPresent(Bool.self, forKey: .projectRoot)
+        provider = try container.decodeIfPresent(ProviderID.self, forKey: .provider)
+        model = try container.decodeIfPresent(String.self, forKey: .model)
+        effort = try container.decodeIfPresent(String.self, forKey: .effort)
+        completion = (try? container.decodeIfPresent(String.self, forKey: .completion)).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

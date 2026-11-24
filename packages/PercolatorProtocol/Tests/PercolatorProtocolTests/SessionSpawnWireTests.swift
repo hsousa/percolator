@@ -49,6 +49,19 @@ import Testing
         #expect(!plain.contains("model") && !plain.contains("effort"))
     }
 
+    @Test func theCompletionRequestIsPinnedByGoldenJSONAndOlderRequestsDecodeWithoutIt() throws {
+        let envelope = Envelope.request(id: 4, .sessionSpawn(SessionSpawnParams(sessionID: session, prompt: "p", completion: "the PR number")))
+        let text = try json(envelope)
+        #expect(text == #"{"id":4,"method":"session.spawn","params":{"completion":"the PR number","prompt":"p","sessionID":"h:s"},"type":"req"}"#)
+        #expect(try decode(Envelope.self, text) == envelope)
+        #expect(try decode(SessionSpawnParams.self, #"{"sessionID":"h:s","prompt":"p"}"#).completion == nil)
+    }
+
+    @Test(arguments: ["4", #""""#, "null", #"["x"]"#])
+    func aMalformedOrBlankCompletionDecodesAsNone(value: String) throws {
+        #expect(try decode(SessionSpawnParams.self, #"{"sessionID":"h:s","prompt":"p","completion":\#(value)}"#).completion == nil)
+    }
+
     @Test func aSpawnRequestWithoutAPromptFails() {
         #expect(throws: DecodingError.self) { try decode(SessionSpawnParams.self, #"{"sessionID":"h:s"}"#) }
     }

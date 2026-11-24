@@ -233,7 +233,8 @@ public enum WorkspaceTools {
             Tell the person how this session's work ended up: `done` (finished), `blocked` (stuck, needs them or something \
             external) or `failed` (gave up). Report only when the work is really finished or stuck, not after every turn: \
             a normal reply needs no report. It replaces the ordinary "finished" notification for this turn and clears when \
-            the next turn starts. `summary` is one line (at most \(SessionOutcome.maxSummaryLength) characters).
+            the next turn starts. When this session was started by another one, this is also how the parent hears the outcome: \
+            `session_report` is the completion channel, and you need no `session_send` for it. `summary` is one line (at most \(SessionOutcome.maxSummaryLength) characters).
             """,
         inputSchema: SimulatorTools.schema([
             "state": .object([
@@ -265,7 +266,9 @@ public enum WorkspaceTools {
             from (default: the project's default branch), `project_root: true` works in the project folder instead of a new \
             worktree, `provider` picks another agent (default: this session's). `model` and `effort` choose the new agent's model and \
             effort (e.g. a cheaper model for routine work, a stronger one for design); omitted, the child starts on the host \
-            default, not this session's model. An unknown value is refused. The answer names the new session.
+            default, not this session's model. An unknown value is refused. `completion` is what you want \
+            back when it is done (a PR number, a verdict): the child puts it in its `session_report`, which reaches you without any \
+            `session_send`; ask for it here, not in a later message. The answer names the new session.
             """,
         inputSchema: SimulatorTools.schema([
             "prompt": .object(["type": .string("string"), "description": .string("The task for the new session's agent.")]),
@@ -274,9 +277,13 @@ public enum WorkspaceTools {
             "provider": .object(["type": .string("string"), "description": .string("Agent provider id, e.g. claude or codex.")]),
             "model": .object(["type": .string("string"), "description": .string("Model for the new agent (default: the host default, not this session's).")]),
             "effort": .object(["type": .string("string"), "description": .string("Effort level for the new agent, as the provider lists them, e.g. low, medium, high.")]),
+            "completion": .object([
+                "type": .string("string"),
+                "description": .string("What you want back when it is done (e.g. the PR number). It goes in its session_report."),
+            ]),
         ], required: ["prompt"])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["prompt", "base", "project_root", "provider", "model", "effort"])
+        let args = try Arguments(arguments, allowed: ["prompt", "base", "project_root", "provider", "model", "effort", "completion"])
         let prompt = try args.string("prompt").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, prompt.utf8.count <= SessionSpawnParams.maxPromptBytes else {
             throw ToolError("prompt must be 1...\(SessionSpawnParams.maxPromptBytes) bytes")
@@ -289,9 +296,18 @@ public enum WorkspaceTools {
             }
             return trimmed.isEmpty ? nil : trimmed
         }
+        var completion: String?
+        if let raw = try args.optionalString("completion") {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.utf8.count <= SessionSpawnParams.maxCompletionBytes else {
+                throw ToolError("completion must be at most \(SessionSpawnParams.maxCompletionBytes) bytes")
+            }
+            completion = trimmed.isEmpty ? nil : trimmed
+        }
         let spawned = try await context.spawnSession(
             prompt: prompt, base: try oneLine("base"), projectRoot: try args.optionalBool("project_root"), provider: try oneLine("provider"),
-            model: try oneLine("model"), effort: try oneLine("effort")
+            model: try oneLine("model"), effort: try oneLine("effort"),
+            completion: completion
         )
         return ToolResult(text: "Created session \(spawned.id) \"\(SimulatorFormat.sanitized(spawned.name, max: 200))\"; its agent is working on the prompt.")
     }

@@ -19,11 +19,11 @@ import PercolatorProtocol
 
     @Test func aRequestIsSentAndTheAnswerNamesTheChild() async throws {
         let context = FakeToolContext()
-        let result = await Self.run(context, #"{"prompt": "  fix the flaky test \n", "base": "dev", "project_root": false, "provider": "codex"}"#)
+        let result = await Self.run(context, #"{"prompt": "  fix the flaky test \n", "base": "dev", "project_root": false, "provider": "codex", "completion": " include the PR number "}"#)
         #expect(result.isError == false)
         #expect(result.text?.contains("test:child-1") == true)
         #expect(result.text?.contains("Fix the flaky test") == true)
-        #expect(await context.workspaceCalls == [.spawn(prompt: "fix the flaky test", base: "dev", projectRoot: false, provider: "codex", model: nil, effort: nil)])
+        #expect(await context.workspaceCalls == [.spawn(prompt: "fix the flaky test", base: "dev", projectRoot: false, provider: "codex", model: nil, effort: nil, completion: "include the PR number")])
     }
 
     @Test func onlyThePromptIsRequired() async throws {
@@ -80,6 +80,26 @@ import PercolatorProtocol
         let tool = try #require(WorkspaceTools.all.first { $0.name == "session_create" })
         #expect(tool.description.contains("person"))
         #expect(tool.description.contains("separate"))
+    }
+
+    @Test func theDescriptionsNameSessionReportAsTheCompletionChannel() throws {
+        let create = try #require(WorkspaceTools.all.first { $0.name == "session_create" })
+        let report = try #require(WorkspaceTools.all.first { $0.name == "session_report" })
+        for tool in [create, report] {
+            #expect(tool.description.contains("session_report"), "\(tool.name)")
+            #expect(tool.description.contains("session_send"), "\(tool.name)")
+        }
+    }
+
+    @Test func aBlankCompletionIsOmittedAndAnOverlongOrWrongTypedOneSendsNothing() async throws {
+        let context = FakeToolContext()
+        #expect(await Self.run(context, #"{"prompt": "do it", "completion": "  "}"#).isError == false)
+        #expect(await context.workspaceCalls == [.spawn(prompt: "do it", base: nil, projectRoot: nil, provider: nil, model: nil, effort: nil)])
+        let bad = FakeToolContext()
+        let long = String(repeating: "a", count: SessionSpawnParams.maxCompletionBytes + 1)
+        #expect(await Self.run(bad, #"{"prompt": "x", "completion": "\#(long)"}"#).isError == true)
+        #expect(await Self.run(bad, #"{"prompt": "x", "completion": 4}"#).isError == true)
+        #expect(await bad.workspaceCalls.isEmpty)
     }
 
     // MARK: Through the daemon

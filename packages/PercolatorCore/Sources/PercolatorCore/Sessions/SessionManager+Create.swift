@@ -240,7 +240,8 @@ extension SessionManager {
     }
 
     /// `parentID`: set on the session in the same insert (`session.spawn`, #699), so a child never exists without its parent.
-    func createSession(_ params: SessionCreateParams, parentID: SessionID?) async throws -> SessionCreated {
+    /// `promptSuffix` (#943) is added to the first prompt as sent; the name and the namer see the prompt without it.
+    func createSession(_ params: SessionCreateParams, parentID: SessionID?, promptSuffix: String? = nil) async throws -> SessionCreated {
         // Counted with no suspension after the lookup: a removal marked before this refuses it, one marked after waits for it.
         guard let project = await store.project(params.projectID), beginProjectCreate(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
@@ -345,7 +346,7 @@ extension SessionManager {
             do {
                 // Sent as typed (indentation, trailing newline); the trimmed text only names the session.
                 try await self.prompt(AgentPromptParams(
-                    agentID: agent.id, text: params.prompt ?? naming.prompt ?? "", attachments: pendingAttachments.isEmpty ? nil : pendingAttachments))
+                    agentID: agent.id, text: (params.prompt ?? naming.prompt ?? "") + (promptSuffix ?? ""), attachments: pendingAttachments.isEmpty ? nil : pendingAttachments))
             } catch let error as ProtocolError {
                 promptError = error
             } catch {

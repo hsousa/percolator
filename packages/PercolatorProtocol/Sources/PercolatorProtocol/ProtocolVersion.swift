@@ -164,6 +164,7 @@
 ///     gone, `HostSettingKey.spawnBudget` (`sessions.spawnBudget`), `HostSettings.spawnBudget` (optional)
 /// 132: `SessionSpawnParams.model|effort` (optional, #938): the child's own model/effort pick; `SessionDigest.model|effort`
 ///     (optional): what a session's first agent was given
+/// 133: `SessionSpawnParams.completion` (optional): what the parent wants in the child's `session_report` (#943)
 public enum ProtocolVersion {
-    public static let current = 132
+    public static let current = 133
 }

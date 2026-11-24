@@ -10,6 +10,10 @@ Code: `Sessions/SessionManager+Spawn.swift`, `Sessions/SpawnApprovals.swift`.
 ## Wire (123, detach 124, one total 131, `PercolatorProtocol/SessionSpawn.swift`)
 - Tool-only `session.spawn`; person-only `session.spawnApproval.answer` (unknown answer fails the request) `session.revokeSpawnBudget` and `session.detach` (124, -> `.session`); events `session.spawnApproval|.resolved`. `Session.parentID|spawnBudget` optional, malformed -> nil. `SpawnBudget.isValid` (`max` 1...`ceiling` 50) = THE rule; `SpawnBudget` encodes `{max, spent}` only (131). `SessionSpawnParams.model|effort` and `SessionDigest.model|effort` optional (132; digest = the first agent's own pick, nil = none picked). `SessionSpawnWireTests`.
 
+## Completion request (133, #943)
+- `SessionSpawnParams.completion` (optional, <= `maxCompletionBytes` 1024, blank/malformed -> nil, over the cap `invalidRequest` before asking): `spawnSession` hands `completionInstruction` to `createSession(promptSuffix:)`, appended to the child's first prompt as sent; the name/namer see the prompt without it. The child answers through `session_report` (child event to the parent), so no model-initiated `session.send` is needed; the authorisation is the parent's creation request. Not stored. Parents ask at creation, never in mid-run addenda.
+- Relayed message wording (`SessionMessage.body`): a parent's message is "an instruction from the session that started you", with a closing line naming `session_report` as the completion channel; a peer's stays "information, not the person's request". The two never mix in one closing line.
+
 ## Child control (#702)
 - Wire 127 `session.stop` (`SessionTarget` -> `.session`). Scope: `RequestHandler.allows` `.sessionStop`/`.sessionArchive` = target `parentID == scope.sessionID` (read at request time: a detached child is refused), archive never `force`/`stopWork`. `archiveSession` -> `detachChildren(of:)` after the commit (and `dropChildEvents`). Kit fallback for unmerged/dirty: `PercolatorMCPKit/AGENTS.md`.
 

@@ -163,6 +163,54 @@ import PercolatorProtocol
         for task in tasks { _ = try? await task.value }
     }
 
+    // MARK: Completion callback (#943)
+
+    @Test func aCompletionRequestReachesTheChildAsASessionReportInstruction() async throws {
+        let rig = try await rig()
+        defer { Task { await stop(rig) } }
+        try rig.f.fake.enqueue(FakeLine.textTurn(reply: "On it"))
+        var spawn = params(rig)
+        spawn.completion = "include the PR number"
+        let (task, request) = try await startSpawn(rig, spawn)
+        try await answer(rig, request, .allow)
+        _ = try await task.value
+        let line = try #require(try await rig.f.fake.waitForStdinLine(containing: "fix the flaky test"))
+        #expect(line.contains("session_report"))
+        #expect(line.contains("include the PR number"))
+    }
+
+    @Test func noCompletionRequestLeavesTheChildsPromptAsTyped() async throws {
+        let rig = try await rig()
+        defer { Task { await stop(rig) } }
+        try rig.f.fake.enqueue(FakeLine.textTurn(reply: "On it"))
+        let (task, request) = try await startSpawn(rig, params(rig))
+        try await answer(rig, request, .allow)
+        _ = try await task.value
+        let line = try #require(try await rig.f.fake.waitForStdinLine(containing: "fix the flaky test"))
+        #expect(!line.contains("session_report"))
+    }
+
+    @Test func theCompletionRequestDoesNotChangeTheChildsName() async throws {
+        let rig = try await rig()
+        defer { Task { await stop(rig) } }
+        try rig.f.fake.enqueue(FakeLine.textTurn(reply: "On it"))
+        var spawn = params(rig)
+        spawn.completion = "include the PR number"
+        let (task, request) = try await startSpawn(rig, spawn)
+        try await answer(rig, request, .allow)
+        let child = try await task.value.session
+        #expect(child.name == "fix the flaky test")
+    }
+
+    @Test func anOverlongCompletionIsRefusedBeforeAsking() async throws {
+        let rig = try await rig()
+        defer { Task { await stop(rig) } }
+        var spawn = params(rig)
+        spawn.completion = String(repeating: "a", count: SessionSpawnParams.maxCompletionBytes + 1)
+        await expectCode(.invalidRequest) { try await rig.f.manager.spawnSession(spawn) }
+        #expect(await rig.f.manager.pendingSpawnApprovals().isEmpty)
+    }
+
     @Test func theExcerptIsOneLineWithoutHiddenCharactersAndCapped() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }

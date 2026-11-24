@@ -14,6 +14,11 @@ extension SessionManager {
         guard !prompt.isEmpty, prompt.utf8.count <= SessionSpawnParams.maxPromptBytes else {
             throw ProtocolError(code: .invalidRequest, message: "A spawned session needs a prompt of at most \(SessionSpawnParams.maxPromptBytes) bytes")
         }
+        let trimmedCompletion = params.completion?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let completion = trimmedCompletion?.isEmpty == false ? trimmedCompletion : nil
+        guard (completion?.utf8.count ?? 0) <= SessionSpawnParams.maxCompletionBytes else {
+            throw ProtocolError(code: .invalidRequest, message: "A completion request is at most \(SessionSpawnParams.maxCompletionBytes) bytes")
+        }
         let parent = try await spawningParent(params.sessionID)
         // A project that vanished meanwhile makes the create itself fail `notFound`.
         let project = await store.project(parent.projectID)
@@ -68,13 +73,22 @@ extension SessionManager {
                     accountID: parent.accountID, prompt: prompt, autoName: true,
                     provider: provider, settings: settings.isEmpty ? nil : settings
                 ),
-                parentID: parent.id
+                parentID: parent.id,
+                promptSuffix: completion.map(Self.completionInstruction)
             )
             return created
         } catch {
             if counted { await uncountSpawn(parent.id) }
             throw error
         }
+    }
+
+    /// The daemon-worded line appended to a child's first prompt (#943): the parent's authorisation at creation, so the child
+    /// reports through `session_report` and never needs a `session_send` nobody approved. `completion` is one parent-written
+    /// request; markup that could end the prompt's element is neutralised like a relayed message.
+    static func completionInstruction(_ completion: String) -> String {
+        "\n\n[Percolator] When your work is finished, blocked or failed, call `session_report`; it reaches the session that started you, "
+            + "so don't `session_send` for it. That session asked you to include in the report: \(SessionMessage.quotedText(completion))"
     }
 
     /// A tool connection ended: the approvals it was waiting on end with it.

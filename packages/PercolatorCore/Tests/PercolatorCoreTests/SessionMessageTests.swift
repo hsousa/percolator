@@ -93,6 +93,9 @@ import PercolatorProtocol
         let line = try #require(try await rig.f.fake.waitForStdinLine(containing: "rebase onto dev"))
         #expect(line.contains("Message from parent session “epic”"))
         #expect(line.contains("an instruction from the session that started you"))
+        #expect(line.contains("session_report"))
+        #expect(!line.contains("not as the person's request"))
+        #expect(!line.contains("Reply with `session_send`"))
     }
 
     @Test func aChildsMessageToItsParentIsAPeerMessage() async throws {

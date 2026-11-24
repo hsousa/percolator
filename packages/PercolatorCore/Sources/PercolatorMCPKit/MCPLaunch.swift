@@ -47,7 +47,7 @@ struct UnavailableContext: ToolContext {
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab { throw ToolError(message) }
     func renameSession(title: String) async throws { throw ToolError(message) }
     func reportSession(state: SessionOutcomeState, summary: String) async throws { throw ToolError(message) }
-    func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?) async throws -> SpawnedSession { throw ToolError(message) }
+    func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String?) async throws -> SpawnedSession { throw ToolError(message) }
     func listSessions() async throws -> [SessionDigest] { throw ToolError(message) }
     func sendSession(to: String, text: String) async throws -> SessionSent { throw ToolError(message) }
     func stopSession(_ id: String) async throws { throw ToolError(message) }

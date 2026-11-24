@@ -10,9 +10,9 @@ enum ComposerMetrics {
     static let inputGap = Spacing.m
     /// The capsule's padding on every side (the bottom one while no bar follows).
     static let capsulePadding = Spacing.l
-    /// With a status bar under it: the gap between the bubble and the bar, smaller than the one below the bar so the bar
-    /// reads as part of the composer.
-    static let gapAboveBar = Spacing.xs
+    /// With a status bar under it: the gap between the bubble and the bar, equal to the one below the bar so the bar
+    /// sits evenly between the bubble and the window's edge.
+    static let gapAboveBar = Spacing.l
     /// The gap under the bar, to the window's edge.
     static let gapBelowBar = Spacing.l
     /// The status bar's row height, whatever it shows: capsules draw past their text without taking space.

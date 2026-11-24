@@ -327,7 +327,7 @@ struct Composer: View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             if let notice {
                 ComposerNoticeView(notice: notice, onOpenTerminal: onOpenTerminal, onChoose: { apply($0.settings) })
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(.opacity)
             }
             if let failure = session.failure {
                 Label(failure, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.statusError)
@@ -343,7 +343,7 @@ struct Composer: View {
                     },
                     onClick: clickAttachment, onRemove: removeAttachment, onMissing: markMissing,
                     onResize: { number, preset in input.draft.resize(number, to: preset) })
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(.opacity)
             }
             HStack(alignment: .bottom, spacing: ComposerMetrics.inputGap) {
                 if attachmentsInput != nil { attachMenu }
@@ -364,11 +364,12 @@ struct Composer: View {
                 }
             }
         }
+        .padding(Spacing.l)
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        // Outside the glass, so the capsule's height eases with the strip instead of jumping while the strip slides.
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsInterrupt && showsSendWhileBusy)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: attachments.isEmpty)
-        .padding(Spacing.l)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
         .overlay { dropTarget }
         .overlay {
             if dropTargeted {

@@ -383,8 +383,9 @@ struct UsageRing: View {
 
     var body: some View {
         ZStack {
-            Circle().stroke(level == .normal ? AnyShapeStyle(.quaternary) : AnyShapeStyle(level.style.opacity(0.35)), lineWidth: Self.lineWidth)
-            Circle()
+            // Inset by half the line so the stroke stays inside the frame (the menu's rendered image clips at it).
+            Circle().inset(by: Self.lineWidth / 2).stroke(level == .normal ? AnyShapeStyle(.quaternary) : AnyShapeStyle(level.style.opacity(0.35)), lineWidth: Self.lineWidth)
+            Circle().inset(by: Self.lineWidth / 2)
                 .trim(from: 0, to: min(1, max(0, fraction)))
                 .stroke(level == .normal ? AnyShapeStyle(.primary) : AnyShapeStyle(level.style), style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))

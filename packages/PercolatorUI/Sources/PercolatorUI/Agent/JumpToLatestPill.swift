@@ -57,6 +57,9 @@ struct JumpToLatestPill: View {
             }
         }
         .controlSize(.small).clipShape(.capsule)
+        // The button fills are translucent (the prominent one too in an inactive window): the material blurs the rows
+        // behind so their text never collides with the label (#951).
+        .background { Capsule().fill(.ultraThinMaterial).shadow(color: .black.opacity(0.15), radius: 4, y: 1) }
         .overlay(alignment: .topTrailing) {
             if flagged, content != .needsInput {
                 Circle().fill(Color.accentColor).frame(width: 9, height: 9)

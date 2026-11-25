@@ -180,7 +180,8 @@ import PercolatorProtocol
                 return await create(prompt: text, attachments: attachments) ? .sent : .refused(refusal)
             },
             persistText: { [weak self] in self?.storedPrompt = $0 },
-            persistAttachments: { _ in })
+            persistAttachments: { _ in },
+            clearsOnSend: false)
         let draft = ComposerDraft(text: text, attachments: ComposerAttachments(), uploads: uploads, hooks: hooks)
         draft.onEmptied = { [weak self, uploads] in self?.discard(uploads) }
         return draft

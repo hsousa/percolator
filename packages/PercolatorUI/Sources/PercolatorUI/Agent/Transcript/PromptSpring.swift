@@ -5,6 +5,13 @@ import AppKit
 /// anchored bottom-trailing, plus opacity, on a spring (response ≈ 0.42 s, damping fraction ≈ 0.72). Pure numbers and
 /// the transform they make; the cell plays it. Rows above never move; removal is immediate.
 enum PromptSpring {
+    /// The prompt drawn as being sent landed with these rows: it already sprang in, so its row takes its place without
+    /// springing again.
+    static func landsSent(from old: some Collection<TranscriptRow>, to new: some Collection<TranscriptRow>) -> Bool {
+        func isSending(_ row: TranscriptRow) -> Bool { if case .sending = row { true } else { false } }
+        return old.contains(where: isSending) && !new.contains(where: isSending)
+    }
+
     static let offset = 80.0
     static let scale = 0.6
     static let response = 0.42

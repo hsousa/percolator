@@ -156,24 +156,35 @@ final class ComposerModel {
 
     // MARK: Sending
 
-    /// Sends `prompt` with `outgoing`. With a draft the send and its answer are the draft's (it empties its text if
-    /// unchanged); without one, the text empties only while it still holds the prompt. Either way only this agent's.
+    /// Sends `prompt` with `outgoing`. With a draft the send and its answer are the draft's; without one, the text
+    /// empties at once (only while it holds the prompt) and a refused prompt comes back. Either way only this agent's.
     func send(
         _ prompt: String, attachments outgoing: [PromptAttachment], session: any ComposerAgent, in target: Target,
         onSend: () -> Void = {}
     ) {
         isSending = true
-        if target.draft == nil { onSend() } // a draft's sends run the host's `ComposerDraft.Hooks.didSend` instead (#800)
         sendingText = prompt
         // Read at the press: a request that appears while this is on its way was never seen (#930).
         let declining = session.pendingRequestID
+        // A draft empties and restores its own text.
+        var cleared = false
+        if target.draft == nil {
+            onSend() // a draft's sends run the host's `ComposerDraft.Hooks.didSend` instead (#800)
+            if let next = ComposerState.draftAfterSend(current: text(in: target), sent: prompt) {
+                setText(next, in: target)
+                cleared = true
+            }
+        }
         Task {
             let sent = if let draft = target.draft {
                 await draft.send(prompt, attachments: outgoing, declining: declining)
             } else {
                 await session.sendTyped(prompt, attachments: [], declining: declining)
             }
-            if sent, let next = ComposerState.draftAfterSend(current: text(in: target), sent: prompt) { setText(next, in: target) }
+            if !sent, cleared {
+                let typed = text(in: target)
+                setText(ComposerState.isEmpty(typed) ? prompt : prompt + "\n\n" + typed, in: target)
+            }
             isSending = false
             sendingText = nil
         }

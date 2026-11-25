@@ -134,7 +134,7 @@ final class Once<T: Sendable>: Sendable {
         #expect(await host.nextSend() == text)
         await expectEventually("the send's answer") { !draft.isBusy }
         #expect(host.sent.map(\.0) == [text])
-        #expect(host.sent.first?.1 == [PromptAttachment(number: 1, id: Self.info.id)])
+        #expect(host.sent.first?.1 == [PromptAttachment(number: 1, id: Self.info.id, info: Self.info)])
         #expect(draft.pendingSend == nil)
         #expect(draft.text == "")
         #expect(host.texts.last == "")
@@ -256,6 +256,36 @@ final class Once<T: Sendable>: Sendable {
         #expect(model.press("/review") == .send([]))
         #expect(await model.send("/review", attachments: []))
         #expect(model.attachments.items.count == 1)
+    }
+
+    /// A send under way is the transcript's to show: the composer is already empty, with no spinner. A refusal brings
+    /// the prompt and its attachment back, ahead of what was typed meanwhile; the host's stored draft was never emptied.
+    @Test(arguments: [false, true]) func theComposerEmptiesAsASendStarts(refused: Bool) async {
+        let transport = GatedAttachmentTransport()
+        let answer = AsyncStream<ComposerDraft.SendOutcome>.makeStream()
+        let host = DraftHost()
+        var hooks = host.hooks
+        hooks.send = { _, _, _ in
+            for await outcome in answer.stream { return outcome }
+            return .refused(nil)
+        }
+        var attachments = ComposerAttachments()
+        let token = UploadToken()
+        _ = attachments.add(name: "a", kind: .image, size: 1, token: token)
+        attachments.apply([token: .ready(Self.info)])
+        let uploads = AttachmentUploads(agent: Self.agent, transport: { transport })
+        let draft = ComposerDraft(text: "x [Image #1]", attachments: attachments, uploads: uploads, hooks: hooks)
+        let sending = Task { await draft.send("x [Image #1]", attachments: attachments.outgoing("x [Image #1]")) }
+        await expectEventually("the send under way") { draft.isBusy }
+        #expect(draft.text == "" && draft.attachments.isEmpty)
+        #expect(!draft.showsProgress)
+        #expect(host.texts.isEmpty && host.persisted.isEmpty)
+        draft.setText("next")
+        answer.continuation.yield(refused ? .refused(nil) : .sent)
+        #expect(await sending.value == !refused)
+        #expect(draft.text == (refused ? "x [Image #1]\n\nnext" : "next"))
+        #expect(draft.attachments.items.map(\.number) == (refused ? [1] : []))
+        if !refused { #expect(host.persisted.last?.isEmpty == true) }
     }
 
     /// The host (and the window's `windows.json`) hears of what it keeps (ready items, numbers), not every progress tick.

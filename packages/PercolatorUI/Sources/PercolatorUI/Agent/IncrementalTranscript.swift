@@ -113,8 +113,13 @@ public final class IncrementalTranscript {
     public func rows(for session: AgentSession, activity: AgentActivity, now: Date = .now) -> TranscriptRows {
         let changes = sessionID == ObjectIdentifier(session) ? session.conversationChanges(since: revision) : nil
         sessionID = ObjectIdentifier(session)
-        return rows(from: session.conversation, revision: session.conversationRevision, changes: changes, activity: activity, now: now)
+        return rows(
+            from: session.conversation, revision: session.conversationRevision, changes: changes, activity: activity, now: now,
+            sending: session.sending)
     }
+
+    /// The prompt being sent, for the tail.
+    private var sending: UserMessage?
 
     /// The rows of the subagent run by tool call `toolUseID` (its own transcript), from the last `rows` output; empty
     /// when the call isn't in the conversation.
@@ -125,8 +130,10 @@ public final class IncrementalTranscript {
     }
 
     func rows(
-        from conversation: Conversation, revision: Int, changes: ConversationChanges?, activity: AgentActivity, now: Date
+        from conversation: Conversation, revision: Int, changes: ConversationChanges?, activity: AgentActivity, now: Date,
+        sending: UserMessage? = nil
     ) -> TranscriptRows {
+        self.sending = sending
         let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptRows, id: Perf.transcript.makeSignpostID())
         defer { Perf.transcript.endInterval(Perf.Name.transcriptRows, signpost) }
         defer { self.revision = revision }
@@ -179,14 +186,14 @@ public final class IncrementalTranscript {
             indexKinds(of: rows, from: 0)
             marked = []
             if markingForkPoints { remarkSegments(in: &rows, from: 0) }
-            let tail = TranscriptBuilder.tail(of: conversation, activity: activity, after: rows, showingActivity: showingActivity)
+            let tail = TranscriptBuilder.tail(of: conversation, activity: activity, after: rows, showingActivity: showingActivity, sending: sending)
             tailCount = tail.count
             rows.append(contentsOf: tail)
         } else {
             isFallback = true
             let all = TranscriptBuilder.rows(
                 from: conversation, activity: activity, now: now, markingForkPoints: markingForkPoints, showingActivity: showingActivity,
-                groupingToolCalls: groupingToolCalls
+                groupingToolCalls: groupingToolCalls, sending: sending
             )
             counters.rowsBuilt += all.count
             rows.append(contentsOf: all)
@@ -216,7 +223,7 @@ public final class IncrementalTranscript {
         isTurnActive = activity.isTurnActive
         if dirty.isEmpty, !activityChanged,
            Array(output[baseCount...]) == TranscriptBuilder.tail(
-               of: conversation, activity: activity, after: output[..<baseCount], showingActivity: showingActivity
+               of: conversation, activity: activity, after: output[..<baseCount], showingActivity: showingActivity, sending: sending
            ) {
             return true
         }
@@ -277,7 +284,7 @@ public final class IncrementalTranscript {
             if structural < entryFirst.count { remarkSegments(in: &rows, from: max(0, stablePrefix - 1), changed: &changed) }
             if let last = rows.indices.last { remarkSegment(containing: last, in: &rows, changed: &changed) }
         }
-        let tail = TranscriptBuilder.tail(of: conversation, activity: activity, after: rows, showingActivity: showingActivity)
+        let tail = TranscriptBuilder.tail(of: conversation, activity: activity, after: rows, showingActivity: showingActivity, sending: sending)
         tailCount = tail.count
         rows.append(contentsOf: tail)
         rows.changes = TranscriptRowChanges(

@@ -78,6 +78,26 @@ import Testing
         await session.stop()
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func aSentPromptIsHeldUntilTheConversationShowsIt() async {
+        let source = FakeAgentSource()
+        let (stream, events) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Self.snapshot(seq: 1), stream))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        #expect(await session.send("go"))
+        #expect(session.sending?.text == "go", "answered, not echoed yet")
+        events.yield(AgentStreamEvent(
+            agentID: Self.agent, seq: 2,
+            event: .userMessage(UserMessage(id: "u", text: "go", parentToolUseID: nil))))
+        await waitUntil { session.sending == nil }
+        source.failSends(with: ProtocolError(code: .notFound, message: "No such agent"))
+        #expect(await session.send("again") == false)
+        #expect(session.sending == nil)
+        await session.stop()
+    }
+
     static func request(_ id: String) -> AgentEvent {
         .permissionRequested(PermissionRequest(id: id, toolName: "Bash", toolUseID: nil, input: .null, description: nil, questions: nil))
     }

@@ -1,0 +1,1 @@
+FIXED: A prompt you send leaves the composer at once and shows faded in the transcript until it's sent. (#960)

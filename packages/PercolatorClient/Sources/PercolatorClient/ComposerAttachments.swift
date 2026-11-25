@@ -159,6 +159,12 @@ public struct ComposerAttachments: Hashable, Sendable, Codable {
         }
     }
 
+    /// Items removed for a send that was refused, back under their own numbers, in number order.
+    public mutating func putBack(_ taken: [Item]) {
+        let held = Set(items.map(\.number))
+        items = (items + taken.filter { !held.contains($0.number) }).sorted { $0.number < $1.number }
+    }
+
     public func outgoing(_ text: String) -> [PromptAttachment] {
         placedItems(text).compactMap { item in
             guard item.state == .ready, let info = item.info else { return nil }

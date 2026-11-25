@@ -35,7 +35,7 @@ enum JumpPillState {
     /// card (it moves down as the list changes: no new output of its own).
     static func counts(_ row: TranscriptRow) -> Bool {
         switch row {
-        case .activity, .queued, .todos, .pendingQuestion: false
+        case .activity, .queued, .sending, .todos, .pendingQuestion: false
         default: true
         }
     }

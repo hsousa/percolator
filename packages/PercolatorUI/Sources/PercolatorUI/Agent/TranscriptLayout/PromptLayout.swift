@@ -7,7 +7,7 @@ import PercolatorProtocol
 /// `PromptBubbleMetrics.widthFraction` of the row wide and hugging shorter text, its attachment tokens as chip runs
 /// (`PromptTokenRuns`), its attachment tiles under it outside the clamp. Text taller than `clampHeight` is clamped under a
 /// fade with Show more; both states are laid out (`collapsedHeight`), so the toggle lays nothing out. A queued prompt is
-/// the same block dimmed with its caption under the trailing edge; a subagent's task prompt plain secondary text.
+/// the same block dimmed with its caption under the trailing edge, one being sent the block dimmed alone; a subagent's task prompt plain secondary text.
 enum PromptLayout {
     /// What separates the queued block from its caption (`QueuedPromptView`).
     static let captionSpacing = Double(Spacing.xs)
@@ -18,13 +18,14 @@ enum PromptLayout {
         let paused: Bool
     }
 
-    static func make(id: String, message: UserMessage, queued: Queued? = nil, version: Int,
+    static func make(id: String, message: UserMessage, queued: Queued? = nil, sending: Bool = false, version: Int,
                      context: TranscriptLayoutContext) -> RowLayout {
         if context.nested, queued == nil { return subagent(id: id, message: message, version: version, context: context) }
         let inset = TranscriptRowInsets.standard
         var block = Block.make(message: message, context: context, top: inset)
         var regions = block.regions
         var height = block.bottom(expanded: true), collapsedHeight = block.bottom(expanded: false)
+        if sending { block.dim(QueuedPromptView.opacity) }
         if let queued {
             block.dim(QueuedPromptView.opacity)
             let caption = QueuedPromptView.caption(paused: queued.paused)

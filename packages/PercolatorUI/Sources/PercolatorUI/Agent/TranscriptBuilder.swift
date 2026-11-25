@@ -17,7 +17,8 @@ public enum TranscriptBuilder {
     /// level; off where the host draws no groups (iOS until #847).
     public static func rows(
         from conversation: Conversation, activity: AgentActivity = AgentActivity(), now: Date = .now,
-        markingForkPoints: Bool = false, showingActivity: Bool = false, groupingToolCalls: Bool = false
+        markingForkPoints: Bool = false, showingActivity: Bool = false, groupingToolCalls: Bool = false,
+        sending: UserMessage? = nil
     ) -> [TranscriptRow] {
         let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptRows, id: Perf.transcript.makeSignpostID())
         defer { Perf.transcript.endInterval(Perf.Name.transcriptRows, signpost) }
@@ -46,16 +47,16 @@ public enum TranscriptBuilder {
         var rows = build(top, context, visited: &visited)
         if groupingToolCalls { rows = grouping(rows) }
         if markingForkPoints { rows = Self.markingForkPoints(rows, isTurnActive: activity.isTurnActive) }
-        rows.append(contentsOf: tail(of: conversation, activity: activity, after: rows, showingActivity: showingActivity))
+        rows.append(contentsOf: tail(of: conversation, activity: activity, after: rows, showingActivity: showingActivity, sending: sending))
         return rows
     }
 
     /// The rows after the conversation's own (`body`): the live activity row when `showingActivity` (#579), queued
-    /// prompts, then the daemon's exit row. Reads only `body`'s last turn, so a streamed chunk costs a turn, not the
+    /// prompts, the prompt being sent, then the daemon's exit row (not while one is being sent). Reads only `body`'s last turn, so a streamed chunk costs a turn, not the
     /// transcript.
     static func tail(
         of conversation: Conversation, activity: AgentActivity, after body: some RandomAccessCollection<TranscriptRow>,
-        showingActivity: Bool
+        showingActivity: Bool, sending: UserMessage? = nil
     ) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
         if showingActivity, TurnActivityRules.shows(activity: activity, conversation: conversation), !TurnActivityRules.endsFinished(body) {
@@ -70,7 +71,8 @@ public enum TranscriptBuilder {
         if let queue = conversation.queue {
             rows.append(contentsOf: queue.items.map { .queued($0, paused: queue.paused) })
         }
-        if !activity.isTurnActive, let exit = activity.lastExit {
+        if let sending { rows.append(.sending(sending)) }
+        if !activity.isTurnActive, sending == nil, let exit = activity.lastExit {
             // A crash already ends the transcript with its process exit row; don't show it twice.
             if let last = conversation.lastRecognizedItem, case .processExit = last.item {} else { rows.append(.agentExit(exit)) }
         }

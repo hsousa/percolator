@@ -145,7 +145,7 @@ struct TranscriptScroller {
         for index in items.indices.reversed() {
             guard case .row(let row) = items[index] else { continue }
             switch row {
-            case .activity, .queued, .turn, .exit, .agentExit, .todos: continue
+            case .activity, .queued, .sending, .turn, .exit, .agentExit, .todos: continue
             case .text: return index
             default: return nil
             }

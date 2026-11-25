@@ -6,12 +6,13 @@ import SwiftUI
 /// publish re-runs only the transcript section below (rows and task card), never the composer or the status bar.
 struct AgentSurfaceFacts {
     let phase: AgentSession.Phase
+    /// The conversation has items, or a prompt is being sent to it.
     let hasItems: Bool
     let pendingRequests: [PermissionRequest]
 
     @MainActor init(session: AgentSession) {
         phase = session.phase
-        hasItems = session.hasItems
+        hasItems = session.hasItems || session.sending != nil
         pendingRequests = session.pendingRequests
     }
 }

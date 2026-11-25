@@ -84,6 +84,9 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
             hasher.combine(8)
             hasher.combine(prompt)
             hasher.combine(paused)
+        case .sending(let message):
+            hasher.combine(14)
+            hasher.combine(message)
         case .agentNotice(let id, let notice):
             hasher.combine(9)
             hasher.combine(id)

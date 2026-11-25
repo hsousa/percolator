@@ -51,7 +51,8 @@ public struct MessageTarget: Hashable, Sendable {
         case .queued(let prompt, _):
             // Not sent yet, so no send time (the caption says it's queued).
             self.init(rowID: row.id, kind: .queued, text: prompt.text, isStreaming: false, queuedID: prompt.id)
-        case .thinking, .tool, .toolGroup, .turn, .exit, .agentExit, .notice, .agentNotice, .activity, .todos, .pendingQuestion:
+        case .thinking, .tool, .toolGroup, .turn, .exit, .agentExit, .notice, .agentNotice, .activity, .todos, .pendingQuestion,
+             .sending:
             return nil
         }
     }

@@ -179,9 +179,10 @@ import Testing
         agent.model.setText("go", in: agent.target)
         agent.model.send("go", attachments: [], session: session, in: agent.target, onSend: { sent += 1 })
         #expect(sent == 1)
-        agent.model.setText("go on", in: agent.target)
+        #expect(agent.text == "", "emptied as the send starts")
+        agent.model.setText("on", in: agent.target)
         #expect(await waitFor { !agent.model.isSending })
-        #expect(agent.text == "go on", "typed during the send: kept (an unstarted session refuses, but either way)")
+        #expect(agent.text == "go\n\non", "refused (no connection): back ahead of what was typed meanwhile")
     }
 
     @Test func aCommandClearsItsAgentsTextOnlyWhenItSucceeds() async {

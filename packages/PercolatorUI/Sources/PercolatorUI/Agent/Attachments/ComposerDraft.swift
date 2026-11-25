@@ -32,6 +32,9 @@ public final class ComposerDraft {
         /// (re-pin the agent's transcript, clear its start error), run here so it runs with no composer showing the agent.
         /// The composer never runs its own `onSend` for a draft.
         public var didSend: @MainActor () -> Void
+        /// The composer empties as a send starts, the host showing the prompt from then on (the transcript's faded row);
+        /// what is refused comes back. False (New Session, with nowhere else to show it): it empties on success.
+        public var clearsOnSend = true
 
         public init(
             send: @escaping @MainActor (String, [PromptAttachment], String?) async -> SendOutcome,
@@ -39,8 +42,10 @@ public final class ComposerDraft {
             persistAttachments: @escaping @MainActor (ComposerAttachments) -> Void,
             imageSize: @escaping @MainActor () -> ImageSizePreset = { .original },
             derive: (@MainActor (AttachmentID, ImageSizePreset) async throws -> AttachmentInfo)? = nil,
-            didSend: @escaping @MainActor () -> Void = {}
+            didSend: @escaping @MainActor () -> Void = {},
+            clearsOnSend: Bool = true
         ) {
+            self.clearsOnSend = clearsOnSend
             self.send = send
             self.persistText = persistText
             self.persistAttachments = persistAttachments
@@ -104,8 +109,10 @@ public final class ComposerDraft {
 
     isolated deinit { watch?.cancel() }
 
-    /// Kept or sending: the composer shows the spinner and takes no other press.
+    /// Kept or sending: the composer takes no other press.
     public var isBusy: Bool { pendingSend != nil || isSending }
+    /// What the composer still holds waits (a kept press, or a send that empties it on success): it shows the spinner.
+    public var showsProgress: Bool { pendingSend != nil || (isSending && !hooks.clearsOnSend) }
 
     /// The agent's upload states, applied as they change, for as long as both the draft and the uploads exist.
     private func follow() {
@@ -255,33 +262,68 @@ public final class ComposerDraft {
         return press
     }
 
-    /// Sends `prompt` with `outgoing`. Sent: the text empties if it is still the prompt, and every item the draft had
-    /// when sent goes (a slash command leaves them). Refused: `attachmentNotFound` marks that item missing.
+    /// Sends `prompt` with `outgoing`. The text empties if it is still the prompt, and every item the draft has goes (a
+    /// slash command leaves them): as the send starts with `Hooks.clearsOnSend`, else once sent. Refused: what went comes
+    /// back (`putBack`), and `attachmentNotFound` marks that item missing.
     @discardableResult
     func send(_ prompt: String, attachments outgoing: [PromptAttachment], declining: String? = nil) async -> Bool {
         isSending = true
         sendingText = prompt
         hooks.didSend()
+        // With what the strip knows of each, so the host can draw the prompt before the daemon echoes it.
+        let described = outgoing.map { attachment in
+            var attachment = attachment
+            attachment.info = attachments.item(attachment.number)?.info
+            return attachment
+        }
         let numbers = Set(attachments.items.map(\.number))
-        let outcome = await hooks.send(prompt, outgoing, declining)
+        let early = hooks.clearsOnSend ? clear(prompt, removing: numbers) : nil
+        let outcome = await hooks.send(prompt, described, declining)
         isSending = false
         sendingText = nil
         switch outcome {
         case .sent:
-            if text == prompt {
-                text = ""
-                hooks.persistText("")
-            }
-            if !prompt.hasPrefix("/") {
-                for token in ComposerAttachmentFlow.afterSend(removing: numbers, attachments: &attachments) { uploads.cancel(token) }
-                changed()
-            }
+            let cleared = early ?? clear(prompt, removing: numbers)
+            if cleared.text { hooks.persistText(text) }
+            for token in cleared.items.compactMap(\.token) { uploads.cancel(token) }
+            changed()
             return true
         case .refused(let error):
+            if let early { putBack(early, prompt: prompt) }
             ComposerAttachmentFlow.noteRefusal(error, in: &attachments)
             changed()
             return false
         }
+    }
+
+    /// What a send took out of the composer.
+    private struct Taken {
+        var text = false
+        var items: [ComposerAttachments.Item] = []
+    }
+
+    /// Empties the composer of what was sent. Nothing is persisted or released yet: the host still holds it until the
+    /// send succeeds.
+    private func clear(_ prompt: String, removing numbers: Set<Int>) -> Taken {
+        var taken = Taken()
+        if text == prompt {
+            text = ""
+            taken.text = true
+        }
+        if !prompt.hasPrefix("/") {
+            taken.items = attachments.items.filter { numbers.contains($0.number) }
+            _ = ComposerAttachmentFlow.afterSend(removing: numbers, attachments: &attachments)
+        }
+        return taken
+    }
+
+    /// A refused send's text and items return, the text ahead of anything typed meanwhile. Items keep their numbers
+    /// (numbers are never reused, so one attached meanwhile can't hold them).
+    private func putBack(_ taken: Taken, prompt: String) {
+        attachments.putBack(taken.items)
+        guard taken.text else { return }
+        text = ComposerState.isEmpty(text) ? prompt : prompt + "\n\n" + text
+        hooks.persistText(text)
     }
 
     private func resolvePending() {

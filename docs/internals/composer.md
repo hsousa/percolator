@@ -47,3 +47,6 @@ How the agent composer field works: undo, key routing, image size menu, slash po
 Match tier (`PaletteMatcher`, shared with ⌘K; own `boundaries`), then host usage (`commandUsage`, decayed at build), then native, then alphabetical; `maxVisibleRows` 5, the rest scroll.
 
 - Typing over a pending request (#930): the composer reads `pendingRequestID` when Send is pressed (a press kept for uploads keeps it, `ComposerDraft.pendingDeclining`) and passes it to `sendTyped`; the daemon declines it if still pending. A new card takes focus only from a composer that is empty or holds just the send in flight (`sendingText`).
+
+## Sending
+A draft empties as its send starts (`ComposerDraft.Hooks.clearsOnSend`; New Session alone keeps its draft until the session exists); nothing is persisted or released until the send succeeds, and a refusal brings text and chips back. The transcript draws `AgentSession.sending` faded (`.sending` row) until the conversation holds a new prompt or queued prompt; its landed row doesn't spring again. The spinner is only for a press waiting on uploads (`showsProgress`).

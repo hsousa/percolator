@@ -445,11 +445,12 @@ struct Composer: View {
     private var showsSendWhileBusy: Bool { ComposerState.showsSendWhileBusy(text: text, isTurnActive: isTurnActive) }
 
     /// Send, alone while idle; beside Interrupt while a turn runs and there is text (the daemon queues it).
-    /// While a press waits for uploads it shows a spinner (and can't be pressed again).
+    /// While a press waits for uploads it shows a spinner (and can't be pressed again); a send under way shows in the
+    /// transcript, not here.
     private var sendButton: some View {
         Button(action: send) {
             Label { Text("Send", bundle: .module) } icon: {
-                if draft?.isBusy == true {
+                if draft?.showsProgress == true {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: "arrow.up.circle.fill")

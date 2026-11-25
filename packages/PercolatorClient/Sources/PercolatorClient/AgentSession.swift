@@ -73,6 +73,11 @@ public final class AgentSession {
     public private(set) var hasItems = false
     /// Prompts sent during a turn, held by the daemon until it ends (empty when none).
     public var queue: PromptQueue { conversation.queue ?? PromptQueue() }
+    /// A prompt `send` handed to the daemon that the conversation doesn't show yet (no new prompt, no new queued one):
+    /// the transcript draws it faded. Gone once it lands, or when the send is refused.
+    public private(set) var sending: UserMessage?
+    /// What the conversation already held when `sending` was sent.
+    @ObservationIgnored private var heldBeforeSend = (prompt: String?.none, queued: Set<String>())
     /// Task keys whose stop was asked for and not yet reported: the UI disables their Stop button. A mark expires after
     /// `stopTimeout`, so Stop comes back if Claude never reports the stop (it drops a refused `stop_task` silently).
     public private(set) var stoppingTasks: Set<String> = []
@@ -192,7 +197,31 @@ public final class AgentSession {
 
     private func send(_ text: String, attachments: [PromptAttachment], declining: String?) async -> Bool {
         lastSendError = nil
-        return await perform { try await $0.prompt(text, attachments: attachments, declining: declining, to: self.agentID) }
+        let id = "sending-" + UUID().uuidString.lowercased()
+        heldBeforeSend = (lastPromptID, Set(state.queue?.items.map(\.id) ?? []))
+        sending = UserMessage(
+            id: id, text: text, parentToolUseID: nil, attachments: attachments.isEmpty ? nil : attachments)
+        // `info` is the client's, for the row above: the daemon fills its own.
+        let wire = attachments.map { PromptAttachment(number: $0.number, id: $0.id) }
+        let sent = await perform { try await $0.prompt(text, attachments: wire, declining: declining, to: self.agentID) }
+        if !sent, sending?.id == id { sending = nil }
+        return sent
+    }
+
+    /// The newest top-level prompt's id.
+    private var lastPromptID: String? {
+        for item in state.items.reversed() {
+            if case .user(let message) = item, message.parentToolUseID == nil { return message.id }
+        }
+        return nil
+    }
+
+    /// Drops `sending` once the conversation shows it, in the publish that does.
+    private func noteSendLanded() {
+        guard sending != nil else { return }
+        let prompt = lastPromptID
+        let queued = state.queue?.items.contains { !heldBeforeSend.queued.contains($0.id) } ?? false
+        if queued || (prompt != nil && prompt != heldBeforeSend.prompt) { sending = nil }
     }
 
     public func interrupt() async {
@@ -503,6 +532,7 @@ public final class AgentSession {
             journal.commit()
         }
         syncTasks()
+        noteSendLanded()
         // Compared only after an event that can change them: a request's input may be large, chunks come every flush.
         if requestsMayChange {
             requestsMayChange = false

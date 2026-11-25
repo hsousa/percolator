@@ -366,15 +366,15 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         messageActionContext = input.messageActionContext
         isLoadingOlder = input.isLoadingOlder
         layoutSource = input.transcriptLayouts
+        let landsSent = PromptSpring.landsSent(from: rows, to: input.rows)
         rows = input.rows
-
         let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
         pendingQuestions.host = input.pendingQuestionHost  // before the rows: a cell made for them shows it
         let diff = applyRows(input.rows, leading: leading, replacing: retargets, resuming: resumed)
+        if landsSent, let promptID { enteringLive.remove(promptID) }
         updatePendingQuestions()
         if !hasFilled { hasFilled = TranscriptScroller.hasContent(items) }
-        if loadEarlierFinished {
-            // The page has landed (this update or the one that prepended it): the anchor waits for nothing else.
+        if loadEarlierFinished { // The page has landed (this update or the prepending one): the anchor waits no more.
             loadEarlierFinished = false
             loadEarlierAnchor = nil
         }

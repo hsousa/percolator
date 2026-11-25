@@ -170,7 +170,8 @@ import Testing
         xcslot: XcslotConfig(shims: true),
         attachments: AttachmentsConfig(imageSize: "medium"),
         disk: DiskConfig(disposable: [DisposableRule(glob: "results/*", keep: 2, olderThanDays: 7)], lowSpace: 80),
-        browser: BrowserConfig(publicSites: .allow)
+        browser: BrowserConfig(publicSites: .allow),
+        host: HostConfig(name: "Studio")
     )
 
     /// Nil optionals or empty collections anywhere in `value`, as paths.

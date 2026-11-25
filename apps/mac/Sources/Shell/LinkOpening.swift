@@ -153,7 +153,7 @@ extension HostScope {
     func linkPreviewer(scene: SceneModel, session sessionID: SessionID) -> LinkPreviewer {
         let previews = linkPreviews
         return LinkPreviewer(
-            hostName: previewHostName,
+            hostName: self.previewHostName,
             lookup: { url in await previews.outcome(for: url) },
             cached: { url in previews.cached(url) },
             open: linkOpener(scene: scene, session: sessionID)

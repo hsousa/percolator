@@ -21,7 +21,8 @@ actor InvitationCoordinator {
     static let tombstoneAge: TimeInterval = 3600
 
     private let hostKey: Data
-    private let hostName: String
+    /// Read for each link: the host can be renamed (#974).
+    private let hostName: @Sendable () -> String
     private let scheme: String
     private let lifetime: Duration
     private let deviceStore: DeviceStore
@@ -38,7 +39,7 @@ actor InvitationCoordinator {
     private let deliveryTask: Task<Void, Never>
 
     init(
-        hostKey: Data, hostName: String, scheme: String = PairingLink.currentScheme, lifetime: Duration = .seconds(300),
+        hostKey: Data, hostName: @escaping @Sendable () -> String, scheme: String = PairingLink.currentScheme, lifetime: Duration = .seconds(300),
         notify: @escaping @Sendable (Event) async -> Void, deviceStore: DeviceStore,
         clock: any Clock<Duration> = ContinuousClock(), now: @escaping @Sendable () -> Date = Date.init,
         beforeAdd: @escaping @Sendable () async -> Void = {}  // Test seam: runs right before the device is added.
@@ -74,12 +75,18 @@ actor InvitationCoordinator {
         var token = Data(count: InvitationProofs.tokenLength)
         for index in token.indices { token[index] = .random(in: .min ... .max) }  // SystemRandomNumberGenerator: CSPRNG
         let expires = Date(timeIntervalSince1970: (now().timeIntervalSince1970 + Double(lifetime.components.seconds)).rounded(.down))
-        let link = PairingLink(
-            scheme: scheme, hostKey: hostKey, token: token, expiresAt: expires, hostName: DeviceName.sanitized(hostName), urls: urls,
+        var link = PairingLink(
+            scheme: scheme, hostKey: hostKey, token: token, expiresAt: expires, hostName: DeviceName.sanitized(hostName()), urls: urls,
             lanSubnets: lanSubnets
         )
         let text: String
-        do { text = try link.formatted() } catch {
+        do {
+            do { text = try link.formatted() } catch .tooLong {
+                // A long name never stops pairing (#974): the welcome brings it.
+                link.hostName = nil
+                text = try link.formatted()
+            }
+        } catch {
             throw ProtocolError(code: .internalError, message: "Can't build an invitation link: \(error)")
         }
         if let previous = take() { end(previous, .cancelled) }

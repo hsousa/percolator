@@ -25,6 +25,8 @@ actor HostSettingsService {
         /// The CLI settings files whose edit can change a CLI default (#668): watched with a `watching`; an edit runs
         /// `onCLIFilesChanged`.
         var cliDefaultsFiles: @Sendable () async -> [URL] = { [] }
+        /// The Mac's computer name, the host's default name (#974); nil = unknown.
+        var computerName: @Sendable () -> String? = { nil }
 
         static let none = Probes(appleModelAvailable: { nil }, userShimsInstalled: { nil })
         /// The real ones: FoundationModels availability; `xcslot shims install`'s shims in the daemon process's user
@@ -32,7 +34,8 @@ actor HostSettingsService {
         /// defaults come from the daemon (`Daemon.makeHostSettings`), which knows the agents' environment.
         static let system = Probes(
             appleModelAvailable: { SystemOnDeviceNameModel.availableNow },
-            userShimsInstalled: { ShimInstaller.isInstalled(in: ShimDirectory.user(environment: ProcessInfo.processInfo.environment)) }
+            userShimsInstalled: { ShimInstaller.isInstalled(in: ShimDirectory.user(environment: ProcessInfo.processInfo.environment)) },
+            computerName: { HostName.systemComputerName() }
         )
     }
 
@@ -100,7 +103,8 @@ actor HostSettingsService {
             cliDefaults: cliDefaults, legacyAgentDefaults: Self.legacyAgentDefaults(config),
             autoCompactAfter: config.autoCompactAfter, idleCompaction: config.idleCompaction,
             autoResumeOnLimit: config.autoResumeOnLimit, spawnBudget: config.spawnBudget,
-            browserPublicSites: config.browserPublicSites
+            browserPublicSites: config.browserPublicSites,
+            name: HostName.resolve(configured: config.hostName, computerName: probes.computerName())
         )
     }
 
@@ -268,6 +272,10 @@ actor HostSettingsService {
             return .config(["browser", "publicSites"], .string(mode))
         case (HostSettingKey.browserPublicSites, .unset):
             return .config(["browser", "publicSites"], nil)
+        case (HostSettingKey.hostName, .string(let name)):
+            return .config(["host", "name"], HostName.cleaned(name).map { .string($0) })
+        case (HostSettingKey.hostName, .unset):
+            return .config(["host", "name"], nil)
         case (HostSettingKey.xcslotShims, .bool(let value)):
             return .config(["xcslot", "shims"], .bool(value))
         case (HostSettingKey.agentModel, .string(let text)):
@@ -330,7 +338,7 @@ actor HostSettingsService {
         HostSettingKey.autoNameEnabled, HostSettingKey.autoNameModel, HostSettingKey.autoNameInstructions,
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.autoCompactAfter,
         HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.spawnBudget, HostSettingKey.agentModel,
-        HostSettingKey.browserPublicSites,
+        HostSettingKey.browserPublicSites, HostSettingKey.hostName,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))
 
     /// The provider whose binary path `key` names (`HostSettingKey.binaryPathProviders`), else nil.

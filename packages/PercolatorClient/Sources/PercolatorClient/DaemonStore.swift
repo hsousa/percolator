@@ -75,6 +75,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     public private(set) var isUnverified = false
     /// Build queue and Session naming (#212): Welcome, then `host.settings`; nil until connected or from an older daemon.
     public private(set) var hostSettings: HostSettings?
+    /// Told the host's own name on every welcome and `host.settings` that carries one (#974; `HostsStore`).
+    @ObservationIgnored var hostNameReported: (@MainActor (String) -> Void)?
     /// The restart/quit the connected daemon waits to make once its agents are idle (#494): Welcome, then `daemon.drain`.
     /// Under a version mismatch see `mismatch?.drain`.
     public private(set) var drain: DaemonDrain?
@@ -629,6 +631,10 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         runEnded = true
     }
 
+    private func reportHostName() {
+        if let name = hostSettings?.name { hostNameReported?(name) }
+    }
+
     private func adopt(_ link: any DaemonLink) {
         let welcome = cleansNames ? RemoteNames.clean(link.welcome) : link.welcome
         self.link = link
@@ -648,6 +654,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         fullDiskAccess = welcome.snapshot.fullDiskAccess
         isUnverified = welcome.unverified == true
         hostSettings = welcome.snapshot.hostSettings
+        reportHostName()
         drain = welcome.snapshot.drain
         modelCatalogs = welcome.snapshot.modelCatalogs
         adoptSlashCommands(welcome.snapshot)
@@ -729,7 +736,9 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
             invitation = nil
             invitationResult = result
         case .hostAccessUpdated(let access): fullDiskAccess = access.fullDiskAccess
-        case .hostSettingsUpdated(let settings): hostSettings = settings
+        case .hostSettingsUpdated(let settings):
+            hostSettings = settings
+            reportHostName()
         case .daemonDrain(let event): drain = event.drain
         case .browserTabState(let state): applyBrowserTabState(state)
         case .browserViewer(let event): deliverBrowserViewer(event)

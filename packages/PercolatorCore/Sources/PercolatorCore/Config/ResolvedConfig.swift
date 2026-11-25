@@ -91,6 +91,8 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var spawnBudget: Int
     /// `browser.publicSites` (#962, global only): default `allow`.
     public var browserPublicSites: BrowserPublicSites
+    /// `host.name` as written (#974); `HostName.resolve` cleans it.
+    public var hostName: String?
     public var worktreeDirectoryTemplate: String?
     public var baseRef: String
     public var branchPrefix: String
@@ -158,6 +160,7 @@ public struct ResolvedConfig: Sendable, Equatable {
         )
         defaultWorkspace = config.sessions?.defaultWorkspace ?? Self.builtInDefaultWorkspace
         browserPublicSites = config.browser?.publicSites ?? .allow
+        hostName = config.host?.name
         spawnBudget = min(max(config.sessions?.spawnBudget ?? SpawnBudget.defaultMax, 1), SpawnBudget.ceiling)
         worktreeDirectoryTemplate = config.worktrees?.directory
         baseRef = config.worktrees?.baseRef ?? "HEAD"

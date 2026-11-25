@@ -26,6 +26,50 @@ final class SettingsHostUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 20), .completed, message)
     }
 
+    /// #974: Settings > Remote's Name renames the picked host; the paired client follows, and an emptied name goes back
+    /// to the computer's.
+    func testRenamingAHostReachesThePairedClient() async throws {
+        launchApp()
+        XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
+        let computer = try XCTUnwrap(Host.current().localizedName)
+
+        // Added by address under a typed name: emptied in Edit…, it follows the host's own.
+        try await addAndPairRemote(remote, name: Self.hostName)
+        openSettings(tab: "Hosts", pane: "hosts-pane")
+        let row = element("hosts-row-\(Self.hostName)")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        element("hosts-edit").click()
+        replace(element("hosts-edit-name"), with: "")
+        element("hosts-edit-save").click()
+        XCTAssertTrue(element("hosts-row-\(computer)").waitForExistence(timeout: 20), "the row didn't take the host's name")
+
+        element("settings-pane-remote-access").click()
+        pickSettingsHost(computer)
+        let field = inSettings("remote-host-name")
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        replace(field, with: "Build Mac\r")
+        waitForPickedHost("Build Mac", "the paired client didn't follow the rename")
+
+        replace(field, with: "\r")
+        waitForPickedHost(computer, "an emptied name didn't go back to the computer's")
+    }
+
+    private func replace(_ field: XCUIElement, with text: String) {
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeKey(.delete, modifierFlags: [])
+        field.typeText(text)
+    }
+
+    private func waitForPickedHost(_ name: String, _ message: String) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", name), object: element("settings-host-picker")
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 20), .completed, message)
+    }
+
     /// The picker starts on the active window's host and switches; a host that drops while its pane shows keeps the
     /// pane, read-only (an open sheet survives a blip); a host picked while unreachable shows its state.
     func testPickerSwitchesHostAndOfflineHostShowsState() async throws {

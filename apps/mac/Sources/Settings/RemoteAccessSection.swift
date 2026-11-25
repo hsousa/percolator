@@ -45,6 +45,7 @@ struct RemoteAccessSection: View {
                 }
             }
             Section { header(model) }
+            HostNameSection(host: host)
             if RemoteAccessModel.showsFullDiskAccessPointer(isThisMac: isThisMac, isEnabled: model.isEnabled, notice: fullDiskAccessNotice) {
                 fullDiskAccessPointer
             }

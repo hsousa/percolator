@@ -7,7 +7,8 @@ import SwiftUI
 
 /// Edits a remote host's name, URL and header secrets with the Add Host rules (`HostForm`), then
 /// `HostsStore.updateHost`.
-/// Only what changed is sent: unchanged headers aren't rewritten (no reconnect), an unedited URL isn't sent (the
+/// An emptied name follows what the host calls itself again (#974).
+/// Only what changed is sent: an unedited name isn't (a rename from the host meanwhile stays), unchanged headers aren't rewritten (no reconnect), an unedited URL isn't sent (the
 /// connector is kept, and routes that changed since the sheet opened are left as they are).
 @MainActor @Observable
 final class HostEditModel {
@@ -21,6 +22,9 @@ final class HostEditModel {
     let ref: HostRef
     var name: String
     var url: String
+    /// What the host calls itself, as last reported (the Name field's prompt); nil when it never said.
+    let hostName: String?
+    @ObservationIgnored private let prefilledName: String
     var headers: [AddHostModel.Header]
     /// Quarantine files saved from this host (#536): this Mac's `FileQuarantineSetting`, written by a successful Save.
     var quarantinesFiles: Bool
@@ -40,6 +44,8 @@ final class HostEditModel {
         self.defaults = defaults
         quarantinesFiles = FileQuarantineSetting.isOn(for: connection.remote?.id ?? "", defaults: defaults)
         name = connection.name
+        prefilledName = connection.name
+        hostName = connection.remote?.reportedName
         url = connection.remote?.url.absoluteString ?? ""
         prefilledURL = connection.remote?.url
         let id = connection.remote?.id ?? ""
@@ -53,7 +59,10 @@ final class HostEditModel {
     func save(hosts: HostsStore) async -> Bool {
         guard !isSaving, case .remote(let id) = ref else { return false }
         let parsed: HostForm.Parsed
-        switch HostForm.validate(name: name, url: url, headers: headers, hosts: hosts, excluding: ref) {
+        let followsHost = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let keepsName = followsHost || name == prefilledName
+        let checkedName = keepsName ? hosts.connection(for: ref)?.name ?? prefilledName : name
+        switch HostForm.validate(name: checkedName, url: url, headers: headers, hosts: hosts, excluding: ref) {
         case .success(let value): parsed = value
         case .failure(let invalid):
             errorMessage = invalid.message
@@ -68,7 +77,9 @@ final class HostEditModel {
         defer { isSaving = false }
         do {
             let newURL = parsed.url == prefilledURL ? nil : parsed.url
-            try await hosts.updateHost(id, name: parsed.name, url: newURL, headers: newHeaders)
+            try await hosts.updateHost(
+                id, name: keepsName ? nil : parsed.name, url: newURL, headers: newHeaders, followHostName: followsHost
+            )
         } catch {
             errorMessage = ErrorMessage.text(for: error)
             return false
@@ -96,7 +107,7 @@ struct HostEditSheet: View {
         VStack(alignment: .leading, spacing: Spacing.l) {
             Text("Edit Host").font(.title2.weight(.semibold))
             Form {
-                TextField("Name", text: $model.name)
+                TextField("Name", text: $model.name, prompt: model.hostName.map { Text(verbatim: $0) } ?? Text("The host's own name"))
                     .accessibilityIdentifier("hosts-edit-name")
                 TextField("URL", text: $model.url, prompt: Text(verbatim: "wss://studio.example.com"))
                     .accessibilityIdentifier("hosts-edit-url")

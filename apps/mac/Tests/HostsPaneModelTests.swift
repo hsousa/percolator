@@ -400,11 +400,11 @@ struct NoAccessConnector: DaemonConnecting {
         #expect(model.quarantinesFiles)
 
         model.quarantinesFiles = false
-        model.name = ""
+        model.url = ""
         #expect(!(await model.save(hosts: hosts)))
         #expect(FileQuarantineSetting.isOn(for: id, defaults: defaults), "a refused save writes nothing")
 
-        model.name = "Studio"
+        model.url = "wss://studio.example.com/percolator"
         #expect(await model.save(hosts: hosts))
         #expect(!FileQuarantineSetting.isOn(for: id, defaults: defaults))
         #expect(!HostEditModel(connection: studio, registry: hosts.registry, defaults: defaults).quarantinesFiles)
@@ -440,13 +440,32 @@ struct NoAccessConnector: DaemonConnecting {
         #expect(model.errorMessage == AddHostModel.Message.reservedName)
     }
 
-    @Test func anEmptyNameIsRefused() async throws {
+    /// #974: emptying the name goes back to the host's own.
+    @Test func anEmptiedNameFollowsTheHostAgain() async throws {
         let hosts = F.hosts()
         let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let id = try #require(studio.remote?.id)
+        try hosts.registry.reportName(id, "Claudia")
         let model = HostEditModel(connection: studio, registry: hosts.registry)
+        #expect(model.hostName == "Claudia")
         model.name = "  "
-        #expect(await !model.save(hosts: hosts))
-        #expect(model.errorMessage == AddHostModel.Message.name)
+        #expect(await model.save(hosts: hosts))
+        #expect(studio.name == "Claudia")
+        #expect(hosts.registry.host(id)?.followsHostName == true)
+    }
+
+    @Test func aRenameWhileTheSheetIsOpenIsNotWrittenBack() async throws {
+        let hosts = F.hosts()
+        let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let id = try #require(studio.remote?.id)
+        try hosts.registry.update(id, followHostName: true)
+        let model = HostEditModel(connection: studio, registry: hosts.registry)
+        #expect(model.hostName == nil)
+        try hosts.registry.reportName(id, "Claudia")
+        model.url = "wss://mini.example.com/percolator"
+        #expect(await model.save(hosts: hosts))
+        #expect(studio.name == "Claudia")
+        #expect(hosts.registry.host(id)?.followsHostName == true)
     }
 
     @Test func changingOnlyTheCaseOfItsOwnNameIsFine() async throws {

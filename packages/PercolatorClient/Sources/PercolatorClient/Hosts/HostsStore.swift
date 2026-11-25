@@ -461,7 +461,7 @@ public final class HostsStore {
 
     /// Registers the host from an invitation link (every route, its key pinned) and starts pairing from the
     /// invitation, which only this host's first connector holds, in memory. `name` defaults to the link's host name,
-    /// else the first route's host. A route another host typed (or holds as its only route) throws `duplicateURL` and
+    /// else the first route's host; left as that default (or nil) it follows what the host calls itself (#974). A route another host typed (or holds as its only route) throws `duplicateURL` and
     /// adds nothing; one another host holds only as host-origin is taken from it.
     ///
     /// A host already registered with the link's key (pinned) is re-invited instead: no new host, the link's routes
@@ -489,8 +489,13 @@ public final class HostsStore {
             return connection
         }
         let invitation = PairingInvitationBox(invited)
-        let name = name ?? link.hostName ?? urls.first?.host() ?? ""
-        var host = try registry.add(name: name, urls: urls, pinnedKey: key, hostOrigin: true)
+        let named = link.hostName.flatMap { DeviceName.cleaned($0).trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        let offered = named ?? urls.first?.host() ?? String(localized: "Host")
+        // A name left as offered follows the host's (#974); another one was typed.
+        let follows = name.map { DeviceName.cleaned($0) == DeviceName.cleaned(offered) } ?? true
+        var host = try registry.add(
+            name: name ?? offered, urls: urls, pinnedKey: key, hostOrigin: true, followsHostName: follows, reportedName: named
+        )
         // An older host's link names none: not known, every route tried.
         if !link.lanSubnets.isEmpty {
             try registry.setLANSubnets(host.id, link.lanSubnets)
@@ -503,14 +508,15 @@ public final class HostsStore {
     }
 
     /// Renames, moves and/or sets the header secrets of the host (nil leaves a field alone; `headers: [:]` clears
-    /// them), all validated before anything is saved. A new URL reconnects with a new connector (the pin is kept); new
+    /// them), all validated before anything is saved; `followHostName` as in `HostRegistry.update`. A new URL reconnects with a new connector (the pin is kept); new
     /// headers reconnect so the next handshake carries them.
-    public func updateHost(_ id: String, name: String? = nil, url: URL? = nil, headers: [String: String]? = nil) async throws {
+    public func updateHost(_ id: String, name: String? = nil, url: URL? = nil, headers: [String: String]? = nil,
+                           followHostName: Bool = false) async throws {
         guard let connection = connection(for: .remote(id)) else { throw HostRegistryError.unknownHost }
         // Whatever happens, show what the registry holds (another writer may have changed it).
         defer { connection.refresh() }
         let moved = url.map { $0 != registry.host(id)?.url } ?? false
-        try registry.update(id, name: name, url: moved ? url : nil, headers: headers)
+        try registry.update(id, name: name, url: moved ? url : nil, headers: headers, followHostName: followHostName)
         connection.refresh()
         if moved {
             await connection.replaceConnector().value
@@ -551,7 +557,12 @@ public final class HostsStore {
         let id = host.id
         let connection = HostConnection(
             ref: host.ref, name: host.name, remote: host, lookUp: { [registry] in registry.host(id) },
-            makeStore: makeRemoteStore, invitation: invitation, connector: { connectorFactory(host, invitation, $0) },
+            makeStore: { [registry, makeRemoteStore] connector in
+                let store = makeRemoteStore(connector)
+                // A removed host or a read-only file keeps the old name.
+                store.hostNameReported = { [weak registry] name in try? registry?.reportName(id, name) }
+                return store
+            }, invitation: invitation, connector: { connectorFactory(host, invitation, $0) },
             replacement: { [registry, connectorFactory] invitation, sink in registry.host(id).map { connectorFactory($0, invitation, sink) } }
         )
         connection.owner = self

@@ -230,9 +230,11 @@ final class AddHostModel {
             formError = Message.link
             return nil
         }
-        // A known key re-invites that host, which keeps its own name: only a new host's name is checked.
+        // A known key re-invites that host, which keeps its own name; the link's name left as offered (or emptied) is
+        // the host's to number and rename (#974). Only a new host's typed name is checked.
         var newName: String?
-        if HostPairing.knownHost(for: preview.link, hosts: hosts) == nil {
+        let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty, typed != defaultedName, HostPairing.knownHost(for: preview.link, hosts: hosts) == nil {
             switch HostForm.validateName(name, hosts: hosts, excluding: nil) {
             case .success(let value): newName = value
             case .failure(let failure):

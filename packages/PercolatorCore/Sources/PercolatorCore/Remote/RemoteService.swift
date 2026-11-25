@@ -54,7 +54,7 @@ actor RemoteService {
     private nonisolated let readRouteNames: (@Sendable () async -> RouteNames)?
     private let configWriter: RemoteConfigWriter?
     private let makeHostKey: @Sendable () throws -> Curve25519.KeyAgreement.PrivateKey
-    private let hostName: String
+    private let hostName: @Sendable () -> String
     private let invitationLifetime: Duration
     nonisolated let handshakeTimeout: Duration
     /// How long a handshaken connection has to send its first valid hello (unknown and paired devices alike). Once a
@@ -122,7 +122,8 @@ actor RemoteService {
         handshakeTimeout: Duration = .seconds(10), helloTimeout: Duration = .seconds(15),
         approvedHelloGrace: Duration = .seconds(15), clock: any Clock<Duration> = ContinuousClock(),
         gateSendTimeout: Duration = .seconds(10), gateSendClock: any Clock<Duration> = ContinuousClock(),
-        startupFailure: String? = nil, hostName: String = ProcessInfo.processInfo.hostName,
+        startupFailure: String? = nil,
+        hostName: @escaping @Sendable () -> String = { HostName.resolve(configured: nil, computerName: HostName.systemComputerName()) },
         invitationLifetime: Duration = .seconds(300),
         current: ResolvedRemote? = nil, configWriter: RemoteConfigWriter? = nil,
         makeHostKey: @escaping @Sendable () throws -> Curve25519.KeyAgreement.PrivateKey = { throw HostKeyUnavailable() },
@@ -171,7 +172,7 @@ actor RemoteService {
 
     /// Each invitation notice (an invitation ended) changes the status (`invitation`), which follows it.
     private static func makeInvitations(
-        key: Curve25519.KeyAgreement.PrivateKey, hostName: String, lifetime: Duration, state: StateStore,
+        key: Curve25519.KeyAgreement.PrivateKey, hostName: @escaping @Sendable () -> String, lifetime: Duration, state: StateStore,
         devices: DeviceStore, clock: any Clock<Duration>, relay: StatusRelay
     ) -> InvitationCoordinator {
         InvitationCoordinator(

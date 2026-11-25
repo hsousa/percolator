@@ -350,15 +350,26 @@ import Testing
         let hosts = Self.hosts(FakeHost())
         try hosts.addHost(name: "Studio", url: URL(string: "wss://other.example.com")!)
         let model = try Self.model()
+        model.name = "studio"
         #expect(model.submit(hosts: hosts) == nil)
         #expect(model.phase == .failed(AddHostModel.Message.duplicateName))
-        model.name = "  "
-        #expect(model.submit(hosts: hosts) == nil)
-        #expect(model.phase == .failed(AddHostModel.Message.name))
         model.name = "This Mac"
         #expect(model.submit(hosts: hosts) == nil)
         #expect(model.phase == .failed(AddHostModel.Message.reservedName))
         #expect(hosts.remotes.count == 1)
+    }
+
+    /// #974: the link's name left as offered (or emptied) is the host's: numbered when taken, and it follows renames.
+    @Test(arguments: ["Studio", "  ", ""])
+    func aNameNotTypedIsNumberedAndFollowsTheHost(_ name: String) async throws {
+        let hosts = Self.hosts(FakeHost())
+        try hosts.addHost(name: "Studio", url: URL(string: "wss://other.example.com")!)
+        let model = try Self.model()
+        model.name = name
+        let added = try #require(model.submit(hosts: hosts))
+        #expect(added.name == "Studio 2")
+        #expect(added.remote?.followsHostName == true)
+        await hosts.stopAll()
     }
 
     @Test func connectWithoutAUsableLinkSaysWhy() {

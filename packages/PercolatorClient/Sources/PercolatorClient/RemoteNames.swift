@@ -10,6 +10,7 @@ enum RemoteNames {
         welcome.snapshot.sessions = welcome.snapshot.sessions.map(clean)
         welcome.snapshot.accounts = welcome.snapshot.accounts.map(clean)
         welcome.snapshot.sidebar = welcome.snapshot.sidebar.map(clean)
+        welcome.snapshot.hostSettings = welcome.snapshot.hostSettings.map(clean)
         return welcome
     }
 
@@ -23,6 +24,7 @@ enum RemoteNames {
         case .pairingRequested(let info): .pairingRequested(clean(info))
         case .remoteStatusUpdated(let status): .remoteStatusUpdated(clean(status))
         case .browserTabState(let state): .browserTabState(BrowserTabState(sessionID: state.sessionID, tab: clean(state.tab)))
+        case .hostSettingsUpdated(let settings): .hostSettingsUpdated(clean(settings))
         default: event
         }
     }
@@ -48,6 +50,12 @@ enum RemoteNames {
             resetsAt: note.resetsAt, terminalID: note.terminalID, title: note.title.map(DeviceName.cleaned),
             body: note.body.map(DeviceName.cleaned)
         )
+    }
+
+    static func clean(_ settings: HostSettings) -> HostSettings {
+        var settings = settings
+        settings.name = settings.name.map(DeviceName.cleaned)
+        return settings
     }
 
     static func clean(_ project: Project) -> Project {

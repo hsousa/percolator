@@ -5,8 +5,10 @@ import SwiftUI
 /// What a host supplies so transcript links can preview; identity-compared by the transcript table (`!==`), so a host
 /// keeps one per agent surface (it carries the window and session a click resolves in), stable for the surface's life.
 @MainActor public final class LinkPreviewer {
-    /// The host the previews come from, for the card's "via <name>" footer; nil = This Mac (no footer).
-    public let hostName: String?
+    /// The host the previews come from, for the card's "via <name>" footer; nil = This Mac (no footer). Read on each
+    /// use: the host may be renamed (#974).
+    public var hostName: String? { readHostName() }
+    private let readHostName: @MainActor () -> String?
     let lookup: @MainActor (URL) async -> LinkPreviewCache.Outcome
     let cached: @MainActor (URL) -> LinkPreviewCache.Outcome?
     /// Opens a clicked web link; the flag is whether ⌘ was held (the host decides what that means).
@@ -15,10 +17,10 @@ import SwiftUI
     public let hover = LinkHoverDestination()
 
     public init(
-        hostName: String?, lookup: @escaping @MainActor (URL) async -> LinkPreviewCache.Outcome,
+        hostName: @autoclosure @escaping @MainActor () -> String?, lookup: @escaping @MainActor (URL) async -> LinkPreviewCache.Outcome,
         cached: @escaping @MainActor (URL) -> LinkPreviewCache.Outcome?, open: @escaping @MainActor (URL, _ commandDown: Bool) -> Void
     ) {
-        self.hostName = hostName
+        self.readHostName = hostName
         self.lookup = lookup
         self.cached = cached
         self.open = open

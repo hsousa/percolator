@@ -331,14 +331,4 @@ import Testing
         model.open(url: "percolator-dev://x")
         #expect(model.screen == .pairing)
     }
-
-    @Test(arguments: [
-        ("Studio", ["studio"], "Studio 2"),
-        ("Studio", ["Studio", "Studio 2"], "Studio 3"),
-        ("Studio", ["Mini"], "Studio"),
-        ("", [], "Host"),
-    ])
-    func uniqueNames(_ base: String, _ existing: [String], _ expected: String) {
-        #expect(PairingSheetModel.uniqueName(base, existing: existing) == expected)
-    }
 }

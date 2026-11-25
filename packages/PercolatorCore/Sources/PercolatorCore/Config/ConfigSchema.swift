@@ -73,6 +73,7 @@ extension PercolatorConfig: ConfigTable {
         case .attachments: AttachmentsConfig.schema
         case .disk: DiskConfig.schema
         case .browser: BrowserConfig.schema
+        case .host: HostConfig.schema
         }
     }
 }
@@ -98,6 +99,14 @@ extension BrowserConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
         case .publicSites: .value
+        }
+    }
+}
+
+extension HostConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .name: .value
         }
     }
 }

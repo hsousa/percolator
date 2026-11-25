@@ -314,7 +314,9 @@ public final class Daemon: Sendable {
             hostCache: hostCache, probers: probers, providers: providers, systemAccountStatus: systemAccountStatus
         )
         let remoteConfig = loader.load(repositoryRoot: nil).config.remote
-        let remote = await Self.makeRemote(paths: paths, config: remoteConfig, store: store)
+        let remote = await Self.makeRemote(paths: paths, config: remoteConfig, store: store) {
+            HostName.resolve(configured: loader.load(repositoryRoot: nil).config.hostName, computerName: hostSettingsProbes.computerName())
+        }
         // One gate for every hello, local and remote, so an overridden protocol version is stated the same everywhere.
         let gate = VersionGate(daemonVersion: version, protocolVersion: protocolVersion)
         let shutdownRequests = ShutdownRequests()
@@ -727,7 +729,9 @@ public final class Daemon: Sendable {
     /// off), the host key only when remote access is on. `remote/` is created (or tightened) to 0700 first. A host key
     /// that can't be read, a `remote/` that can't be made private, or remote access on without a bind address leaves
     /// remote connections refused (status says why) and never stops the local daemon.
-    private static func makeRemote(paths: PercolatorPaths, config: ResolvedRemote, store: StateStore) async -> RemoteService {
+    private static func makeRemote(
+        paths: PercolatorPaths, config: ResolvedRemote, store: StateStore, hostName: @escaping @Sendable () -> String
+    ) async -> RemoteService {
         var rootFailure: String?
         do {
             try paths.createRemoteRoot()
@@ -755,7 +759,7 @@ public final class Daemon: Sendable {
         }
         if let failure, failure != rootFailure { logger.error("\(failure, privacy: .public)") }
         return RemoteService(
-            hostKey: hostKey, devices: devices, state: store, startupFailure: failure,
+            hostKey: hostKey, devices: devices, state: store, startupFailure: failure, hostName: hostName,
             current: config,
             configWriter: RemoteConfigWriter(file: paths.configFile),
             // Turning remote access on live: `remote/` made private (again, if that failed at startup) first.

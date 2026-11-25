@@ -39,3 +39,11 @@ How-it-works for per-session models and hosts. Invariants: `packages/PercolatorC
 - Routes race (`RouteRace`, #428): next route starts `routeStagger` (300 ms, injected clock) after the previous or at once on a failure; first key-checked route says hello (final), every other attempt cancelled/closed with no hello. Tests about per-route outcomes pass a long stagger (deterministic order).
 - `HostsLifecycle` (mobile): background stops every host but `.blocked` ones; foreground starts those (new hello snapshot; a blocked host is never asked again). Path (first = baseline, ignored in background): an interface gone -> `reconnect` every remote; back after `.unsatisfied` -> only those not connected. Never a `.blocked` or `.awaitingPairing` host. An added interface changes nothing.
 - `RouteKind`/`RouteProbe` (#433): advisory pre-pair reachability = TCP connect only (nothing sent), timeout on an injected clock; never gates a connect.
+
+## Host names (#974)
+
+`RemoteHost.followsHostName` -> `name` tracks `reportedName` (the link's `n=`, then `HostSettings.name` via `DaemonStore.hostNameReported`), cleaned, numbered (`name 2`) while another host or "This Mac" has it (`HostRegistry.unused`); an empty report is ignored.
+- A link name left as offered (or none) follows; another one is typed and stays. Edit Host: another name stops following, an emptied one (`update(followHostName:)`) resumes.
+- Entries saved before #974 (no `followsHostName`) follow only if named like a route host or a dotted spaceless name, with or without a trailing number.
+- A link too long for the name omits `n=`; the welcome brings it.
+

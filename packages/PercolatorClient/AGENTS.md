@@ -79,6 +79,7 @@
 - `SlotNotificationPolicy.finished`: caller MUST reset its baseline to nil when `SlotQueue.isLive` goes false (disconnect is not "finished"). `SlotQueue.snapshot` is `.empty` whenever not live.
 
 ## Hosts
+- Names (#974): a following host's `name` tracks `reportedName` (numbered if taken); a typed name stops it. This Mac's row stays "This Mac". Read `docs/internals/client.md` Host names before changing them.
 - Keychain off main (#651): per-connect reads go through `HostRegistry.readHeaders` (`@concurrent`), never `headers(for:)` (sheet init only); `DeviceIdentity` is an actor. Writes stay on main (rolled back with the `hosts.json` save).
 - `hosts.json` + `SecretStore`; one `DaemonStore` per host (This Mac first; `local == nil` on iOS: remotes only, `.local` resolves to nil, `clientKind: .ios`). `DeviceIdentity` Noise key (`KeychainSecretStore`) NEVER replaced (unpairs every host).
 - iOS storage (#428): `HostStorage.appGroup` = App Group container + keychain access group (data-protection keychain, `ThisDeviceOnly`); missing container throws, never a fallback location. `DeviceIdentity(record:)` writes the key's public half there after storing it; record present (or unreadable) + key missing/different -> `keyMissing`/`keyMismatch`, never mints. `DeviceIdentityError` is permanent (host status `.deviceKeyUnusable`); only the person's `reset()` mints anew. Mac: no record, default keychain.

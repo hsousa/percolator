@@ -198,11 +198,9 @@ public final class PairingSheetModel: Identifiable {
         deviceName = name
         hosts.deviceName = name
         saveDeviceName(name)
-        let hostName: String? = HostPairing.knownHost(for: preview.link, hosts: hosts) == nil
-            ? Self.uniqueName(preview.defaultName, existing: hosts.remotes.map(\.name))
-            : nil
         do {
-            try pairing.add(link: preview.link, name: hostName, hosts: hosts)
+            // No name: the host's own is followed (#974), numbered if another host has it.
+            try pairing.add(link: preview.link, name: nil, hosts: hosts)
         } catch {
             scanMessage = ErrorMessage.text(for: error)
             step = .scan
@@ -216,16 +214,6 @@ public final class PairingSheetModel: Identifiable {
     /// Closed or cancelled: a host still pairing is removed (a connected one stays).
     public func cancel() async {
         await pairing.cancel(hosts: hosts)
-    }
-
-    /// `base`, or `base 2`, `base 3`… so no two hosts share a name (case-insensitive); "Host" for an empty base.
-    public static func uniqueName(_ base: String, existing: [String]) -> String {
-        let base = base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Host", bundle: #bundle) : base
-        let taken = Set(existing.map { $0.lowercased() })
-        guard taken.contains(base.lowercased()) else { return base }
-        var number = 2
-        while taken.contains("\(base) \(number)".lowercased()) { number += 1 }
-        return "\(base) \(number)"
     }
 
     // MARK: Private

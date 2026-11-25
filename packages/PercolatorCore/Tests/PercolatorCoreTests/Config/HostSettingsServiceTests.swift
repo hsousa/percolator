@@ -78,6 +78,72 @@ final class HostSettingsPublished: Sendable {
         #expect(settings.appleModelAvailable == false)
     }
 
+    // MARK: Host name (#974)
+
+    private func named(_ computerName: String?) -> HostSettingsService {
+        var probes = HostSettingsService.Probes.none
+        probes.computerName = { computerName }
+        let published = published
+        return HostSettingsService(
+            configFile: paths.configFile, loader: ConfigLoader(paths: paths), setPoolBudget: { _, _ in }, knownPools: { [] },
+            probes: probes, publish: { published.append($0) }
+        )
+    }
+
+    @Test func theHostIsCalledAfterTheComputerUntilNamed() async throws {
+        let service = named("Claudia")
+        #expect(await service.current().name == "Claudia")
+        try await service.set(HostSettingParams(key: HostSettingKey.hostName, value: .string("  Build\u{202E} Mac\n")))
+        #expect(published.last?.name == "Build Mac")
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.hostName == "Build Mac")
+        try await service.set(HostSettingParams(key: HostSettingKey.hostName, value: .unset))
+        #expect(published.last?.name == "Claudia")
+        #expect(configText()?.contains("Build Mac") != true)
+    }
+
+    @Test func aBlankNameRemovesTheSettingAndALongOneIsCut() async throws {
+        let service = named("Claudia")
+        try await service.set(HostSettingParams(key: HostSettingKey.hostName, value: .string("Studio")))
+        try await service.set(HostSettingParams(key: HostSettingKey.hostName, value: .string(" \u{202E} ")))
+        #expect(published.last?.name == "Claudia")
+        #expect(configText()?.contains("Studio") != true)
+        try await service.set(HostSettingParams(key: HostSettingKey.hostName, value: .string(String(repeating: "a", count: 5000))))
+        #expect(published.last?.name == String(repeating: "a", count: DeviceName.maxLength))
+    }
+
+    @Test func aHostNameTakesOnlyAString() async throws {
+        for value: HostSettingValue in [.bool(true), .int(1), .strings(["a"])] {
+            await expectInvalid(HostSettingKey.hostName, value)
+        }
+        #expect(configText() == nil)
+    }
+
+    @Test func aHandWrittenNameIsCleanedAndAnOddOneIgnored() async throws {
+        let service = named("Claudia")
+        try Data(#"{"version":1,"host":{"name":"Mi\u202Eni"}}"#.utf8).write(to: paths.configFile)
+        #expect(await service.current().name == "Mini")
+        try Data(#"{"version":1,"host":{"name":7},"xcslot":{"shims":false}}"#.utf8).write(to: paths.configFile)
+        #expect(await service.current().name == "Claudia")
+        #expect(await service.current().xcslotShims == false)
+    }
+
+    /// A cloned repo can't rename the host.
+    @Test func aRepositoryLayerCantNameTheHost() throws {
+        let repo = temp.url.appending(path: "repo", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try Data(#"{"version":1,"host":{"name":"Evil"}}"#.utf8).write(to: repo.appending(path: ".percolator.json"))
+        let loaded = ConfigLoader(paths: paths).load(repositoryRoot: repo)
+        #expect(loaded.config.hostName == nil)
+        #expect(loaded.issues.contains { $0.message.contains(#""host" is only allowed in the global config"#) })
+    }
+
+    @Test(arguments: [nil, "", "  \u{202E} "] as [String?])
+    func withoutAComputerNameTheHostNameStandsIn(_ computerName: String?) async {
+        let name = await named(computerName).current().name
+        #expect(name?.isEmpty == false)
+        #expect(name?.hasSuffix(".local") == false)
+    }
+
     // MARK: Each allowlisted key
 
     @Test func autoCompactAndIdleCompactionWriteAndPublish() async throws {

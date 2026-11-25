@@ -73,13 +73,17 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// default that names one. Memory only; a model leaves when a turn with it succeeds. Nil when none, from an older
     /// daemon, or malformed. Added in 135.
     public var unavailableModels: [ProviderID: [String]]?
+    /// The host's name as it calls itself: the global config's `host.name`, else the Mac's computer name. Nil from an
+    /// older daemon or when malformed. Added in 141 (#974).
+    public var name: String?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
         binaryPaths: [ProviderID: String]? = nil, agentDefaults: [ProviderID: AgentSettings]? = nil,
         cliDefaults: [ProviderID: AgentSettings]? = nil, legacyAgentDefaults: AgentSettings? = nil,
         autoCompactAfter: Int? = nil, idleCompaction: Bool? = nil, autoResumeOnLimit: Bool? = nil,
-        spawnBudget: Int? = nil, unavailableModels: [ProviderID: [String]]? = nil, browserPublicSites: BrowserPublicSites? = nil
+        spawnBudget: Int? = nil, unavailableModels: [ProviderID: [String]]? = nil, browserPublicSites: BrowserPublicSites? = nil,
+        name: String? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -95,11 +99,12 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.spawnBudget = spawnBudget
         self.unavailableModels = unavailableModels
         self.browserPublicSites = browserPublicSites
+        self.name = name
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
-        case autoCompactAfter, idleCompaction, autoResumeOnLimit, spawnBudget, unavailableModels, browserPublicSites
+        case autoCompactAfter, idleCompaction, autoResumeOnLimit, spawnBudget, unavailableModels, browserPublicSites, name
     }
 
     public init(from decoder: any Decoder) throws {
@@ -118,6 +123,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         spawnBudget = (try? container.decodeIfPresent(Int.self, forKey: .spawnBudget)) ?? nil
         unavailableModels = (try? container.decodeIfPresent([ProviderID: [String]].self, forKey: .unavailableModels)) ?? nil
         browserPublicSites = (try? container.decodeIfPresent(BrowserPublicSites.self, forKey: .browserPublicSites)) ?? nil
+        name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -136,6 +142,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(spawnBudget, forKey: .spawnBudget)
         try container.encodeIfPresent(unavailableModels, forKey: .unavailableModels)
         try container.encodeIfPresent(browserPublicSites, forKey: .browserPublicSites)
+        try container.encodeIfPresent(name, forKey: .name)
     }
 }
 
@@ -210,6 +217,8 @@ public enum HostSettingKey {
     public static let spawnBudget = "sessions.spawnBudget"
     /// `browser.publicSites`: a `BrowserPublicSites` raw value, or unset (`allow`). Added in 138 (#962).
     public static let browserPublicSites = "browser.publicSites"
+    /// `host.name`: a string (cleaned; blank removes it) or unset (the computer name). Added in 141 (#974).
+    public static let hostName = "host.name"
     /// The global config's legacy provider-neutral `agent.model`: a string (autoName model rules +
     /// `AgentSettings.validationError`) or unset. Added in 135 (#814), so a refused model it names can be replaced or cleared.
     public static let agentModel = "agent.model"

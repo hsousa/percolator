@@ -92,9 +92,10 @@ public final class HostRegistry {
     /// link also takes a route another host holds only as host-origin (`reclaiming`).
     @discardableResult
     public func add(name: String, urls: [URL], pinnedKey: String? = nil, headers: [String: String] = [:],
-                    hostOrigin: Bool = false) throws -> RemoteHost {
+                    hostOrigin: Bool = false, followsHostName: Bool = false, reportedName: String? = nil) throws -> RemoteHost {
         try checkWritable()
-        let name = try Self.validName(name)
+        let typed = try Self.validName(name)
+        let name = followsHostName ? unused(typed, excluding: nil) : typed
         guard (1...Self.maxRoutes).contains(urls.count) else { throw HostRegistryError.invalidURL }
         for url in urls { try Self.validate(url) }
         if let pinnedKey { try Self.validate(key: pinnedKey) }
@@ -108,6 +109,8 @@ public final class HostRegistry {
         var id = Self.makeID()
         while isTaken(id) { id = Self.makeID() }
         var host = RemoteHost(id: id, name: name, urls: urls, pinnedHostKey: pinnedKey, advertisedURLs: hostOrigin ? urls : [])
+        host.followsHostName = followsHostName
+        host.reportedName = reportedName.flatMap(Self.cleanedReport)
         if !headers.isEmpty {
             do { try secrets.set(try JSONEncoder().encode(headers), for: Self.headersAccount(id)) } catch {
                 hosts = before
@@ -235,7 +238,47 @@ public final class HostRegistry {
     public func rename(_ id: String, name: String) throws {
         try checkWritable()
         let name = try Self.validName(name)
-        try change(id) { $0.name = name }
+        try change(id) {
+            $0.name = name
+            $0.followsHostName = false
+        }
+    }
+
+    /// Remembers what the host calls itself (#974: its link or `HostSettings.name`; cleaned, an empty one ignored) and,
+    /// while the host follows it, takes it as the name. Saves nothing when unchanged.
+    public func reportName(_ id: String, _ reported: String) throws {
+        try checkWritable()
+        guard let host = host(id) else { throw HostRegistryError.unknownHost }
+        guard let reported = Self.cleanedReport(reported) else { return }
+        let name = host.followsHostName ? unused(reported, excluding: id) : host.name
+        guard host.reportedName != reported || host.name != name else { return }
+        try change(id) {
+            $0.reportedName = reported
+            $0.name = name
+        }
+    }
+
+    /// A name a host reported, cleaned; nil when nothing usable is left.
+    private static func cleanedReport(_ reported: String) -> String? {
+        try? validName(DeviceName.cleaned(reported).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// `base`, or `base 2`, `base 3`… so no other host (This Mac's row included) has the name: names key the host rows.
+    private func unused(_ base: String, excluding id: String?) -> String {
+        let taken = Set((hosts.filter { $0.id != id }.map(\.name) + [String(localized: "This Mac")]).map { $0.lowercased() })
+        guard taken.contains(base.lowercased()) else { return base }
+        var stem = base
+        var number = 2
+        while true {
+            let name = "\(stem) \(number)"
+            if DeviceName.cleaned(name) != name, !stem.isEmpty {  // over the length or byte limit
+                stem.removeLast()
+            } else if taken.contains(name.lowercased()) {
+                number += 1
+            } else {
+                return name
+            }
+        }
     }
 
     /// The pin and the header secrets are kept on purpose: the same host reached at a new address (a moved tunnel)
@@ -254,9 +297,11 @@ public final class HostRegistry {
     }
 
     /// Changes any of name, URL and header secrets at once (nil leaves a field alone; `headers: [:]` clears them).
+    /// A name other than the current one stops following the host's; `followHostName` follows it again (#974).
     /// Everything is validated before anything is written, and one save applies it all: a failure changes nothing.
     /// The pin and (unless given) the header secrets are kept, as in `updateURL`.
-    public func update(_ id: String, name: String? = nil, url: URL? = nil, headers: [String: String]? = nil) throws {
+    public func update(_ id: String, name: String? = nil, url: URL? = nil, headers: [String: String]? = nil,
+                       followHostName: Bool = false) throws {
         try checkWritable()
         guard let index = hosts.firstIndex(where: { $0.id == id }) else { throw HostRegistryError.unknownHost }
         let name = try name.map(Self.validName)
@@ -267,6 +312,7 @@ public final class HostRegistry {
         if let headers { try Self.validate(headers: headers) }
 
         let before = hosts[index]
+        let followed = followHostName ? before.reportedName.map { unused($0, excluding: id) } : nil
         let account = Self.headersAccount(id)
         // The secret goes in before the save (a saved host never points at a missing secret); rolled back on failure.
         var previousSecret: Data??
@@ -274,7 +320,14 @@ public final class HostRegistry {
             previousSecret = .some(try secrets.get(account))
             try secrets.set(try JSONEncoder().encode(headers), for: account)
         }
-        if let name { hosts[index].name = name }
+        if let name, name != before.name {
+            hosts[index].name = name
+            hosts[index].followsHostName = false
+        }
+        if followHostName {
+            hosts[index].followsHostName = true
+            if let followed { hosts[index].name = followed }
+        }
         if let url { hosts[index].url = url }
         if let headers { hosts[index].hasHeaderSecrets = !headers.isEmpty }
         do { try save() } catch {

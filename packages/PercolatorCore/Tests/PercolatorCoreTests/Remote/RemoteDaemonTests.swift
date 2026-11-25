@@ -69,6 +69,29 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         await daemon.stop()
     }
 
+    /// #974: the name set with `host.setSetting` is in the welcome and the next pairing link; the host id is unchanged.
+    @Test func theHostsNameReachesTheSnapshotAndPairingLinks() async throws {
+        let home = try DaemonHome(config: DaemonHome.remoteConfig())
+        defer { home.temp.remove() }
+        let daemon = try await home.daemon()
+        try await daemon.start()
+        let client = try await home.local()
+        let id = daemon.hostID
+        for name in ["Studio", "Renamed"] {
+            #expect(try await client.request(.hostSetSetting(HostSettingParams(key: HostSettingKey.hostName, value: .string(name)))) == .accepted)
+            guard case .invitation(let invitation) = try await client.request(.invitationCreate) else {
+                Issue.record("expected an invitation"); break
+            }
+            #expect(try PairingLink.parse(invitation.link).hostName == name)
+            let other = try await DaemonClient.connect(socketPath: home.paths.socket, clientKind: .test)
+            #expect(other.welcome.snapshot.hostSettings?.name == name)
+            await other.client.close()
+        }
+        #expect(daemon.hostID == id)
+        await client.close()
+        await daemon.stop()
+    }
+
     /// A daemon started with remote access off turns it on and off over a local connection, without a restart.
     @Test func configureOverALocalConnectionAppliesLive() async throws {
         // `daemon()` binds any port (a configured number that really binds, taken: `bindFailureIsReported…`).

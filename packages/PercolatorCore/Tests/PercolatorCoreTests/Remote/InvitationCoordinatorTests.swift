@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
@@ -48,7 +49,8 @@ private struct ParkGate: Sendable {
         let store: DeviceStore
         let coordinator: InvitationCoordinator
 
-        init(hostName: String = "Mac", storeFile: URL? = nil, gate: ParkGate? = nil) async throws {
+        init(hostName: String = "Mac", storeFile: URL? = nil, gate: ParkGate? = nil,
+             naming: (@Sendable () -> String)? = nil) async throws {
             temp = try TempDir()
             store = DeviceStore(file: storeFile ?? temp.url.appending(path: "remote/devices.json"))
             await store.load()
@@ -56,7 +58,7 @@ private struct ParkGate: Sendable {
             var hook: @Sendable () async -> Void = { @Sendable in }
             if let gate { hook = gate.hook }
             coordinator = InvitationCoordinator(
-                hostKey: InvitationCoordinatorTests.hostKey, hostName: hostName, scheme: PairingLink.releaseScheme,
+                hostKey: InvitationCoordinatorTests.hostKey, hostName: naming ?? { hostName }, scheme: PairingLink.releaseScheme,
                 notify: { await notices.add($0) }, deviceStore: store, clock: clock, now: { time.date },
                 beforeAdd: hook
             )
@@ -95,6 +97,26 @@ private struct ParkGate: Sendable {
 
     private func result(_ id: String, _ outcome: InvitationOutcome, _ device: Device? = nil) -> Event {
         .invitationResult(InvitationResult(id: id, outcome: outcome, device: device))
+    }
+
+    /// #974: a rename reaches the next link.
+    @Test func eachLinkCarriesTheNameAsItIsThen() async throws {
+        let name = Mutex("Studio")
+        let f = try await Fixture(naming: { name.withLock { $0 } })
+        #expect(try PairingLink.parse(await created(f.coordinator).link).hostName == "Studio")
+        name.withLock { $0 = "Renamed" }
+        #expect(try PairingLink.parse(await created(f.coordinator).link).hostName == "Renamed")
+    }
+
+    /// #974: a name that would push the link past its limit is left out (the welcome brings it); pairing never fails
+    /// for it.
+    @Test func aNameTooLongForTheLinkIsLeftOut() async throws {
+        let name = String(repeating: "\u{1F600}", count: 100)
+        let f = try await Fixture(hostName: name)
+        let long = (1...PairingLink.maxURLs).map { "ws://\(String(repeating: "a", count: 63)).\(String(repeating: "b", count: 50)).example:\(7000 + $0)" }
+        let link = try PairingLink.parse(await f.coordinator.create(urls: long).link)
+        #expect(link.urls == long)
+        #expect(link.hostName == nil)
     }
 
     @Test func createReturnsAParseableLinkWithHostKeyAndUrls() async throws {

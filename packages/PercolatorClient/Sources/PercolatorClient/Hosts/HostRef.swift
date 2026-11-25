@@ -43,6 +43,10 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
     /// `h-` + 8 hex digits: safe as a file name and in a Keychain account.
     public var id: String
     public var name: String
+    /// Whether `name` follows what the host calls itself (#974); false once the person typed one.
+    public var followsHostName = false
+    /// The name the host last reported (its link or `HostSettings.name`), cleaned; kept so it shows offline.
+    public var reportedName: String?
     /// Every address the host can be reached at (`ws` or `wss`), in stored order; never empty. The first is `url`.
     public private(set) var urls: [URL]
     /// Base64 of the daemon's 32-byte static key, set when the first handshake is approved.
@@ -119,7 +123,7 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, url, urls, pinnedHostKey, hasHeaderSecrets, lastGoodURL, advertisedURLs, lanSubnets
+        case id, name, followsHostName, reportedName, url, urls, pinnedHostKey, hasHeaderSecrets, lastGoodURL, advertisedURLs, lanSubnets
     }
 
     /// One element of a possibly hostile `lanSubnets` array: a non-string becomes nil instead of failing.
@@ -155,6 +159,21 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
         advertisedURLs = advertised.filter { urls.contains($0) }
         lanSubnets = ((try? container.decodeIfPresent([LenientString].self, forKey: .lanSubnets)) ?? nil)
             .map { RemoteNetwork.lanSubnets($0.compactMap(\.value)) }
+        let reported = ((try? container.decodeIfPresent(String.self, forKey: .reportedName)) ?? nil).map(DeviceName.cleaned) ?? ""
+        reportedName = reported.isEmpty ? nil : reported
+        followsHostName = ((try? container.decodeIfPresent(Bool.self, forKey: .followsHostName)) ?? nil)
+            ?? Self.looksLikeHostName(name, urls: urls)
+    }
+
+    /// For an entry saved before #974, which didn't say whether the name was typed: one of its routes' hosts, or a
+    /// dotted name without spaces (`claudia.local`), is the default an older link carried, numbered or not
+    /// (`claudia.local 2`).
+    private static func looksLikeHostName(_ name: String, urls: [URL]) -> Bool {
+        var words = name.lowercased().split(separator: " ", omittingEmptySubsequences: false)
+        if words.count > 1, let last = words.last, Int(last) != nil { words.removeLast() }
+        let key = words.joined(separator: " ")
+        if urls.contains(where: { $0.host()?.lowercased() == key }) { return true }
+        return key.contains(".") && !key.contains(where: \.isWhitespace)
     }
 
     /// `url` is always written (first route, for older readers); `urls` only with more than one route.
@@ -162,6 +181,8 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
         try container.encode(name, forKey: .name)
+        try container.encode(followsHostName, forKey: .followsHostName)
+        try container.encodeIfPresent(reportedName, forKey: .reportedName)
         try container.encode(urls[0], forKey: .url)
         if urls.count > 1 { try container.encode(urls, forKey: .urls) }
         try container.encodeIfPresent(pinnedHostKey, forKey: .pinnedHostKey)

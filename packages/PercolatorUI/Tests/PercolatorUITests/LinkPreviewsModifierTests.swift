@@ -12,6 +12,14 @@ import Testing
 /// other scheme reaches it only once the ask is accepted (#521).
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct LinkPreviewsModifierTests {
+    /// #974: a surface keeps its previewer for life, so the "via" name is read when a card shows.
+    @Test @MainActor func thePreviewersHostNameFollowsARename() {
+        var name = "Studio"
+        let previewer = LinkPreviewer(hostName: name, lookup: { _ in .unavailable }, cached: { _ in nil }, open: { _, _ in })
+        name = "Renamed"
+        #expect(previewer.hostName == "Renamed")
+    }
+
     static let a = URL(string: "https://example.com/a")!
     static let b = URL(string: "https://example.com/b")!
 

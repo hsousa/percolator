@@ -176,6 +176,7 @@
 ///     access listens on allowed networks (`tailscale` or a CIDR subnet)
 /// 140: `Welcome.lanSubnets` (optional, #969): the LAN subnets of the host's address routes; the pairing link carries them
 ///     too (`s=`), so clients skip a LAN address on a network they aren't on
+/// 141: `HostSettings.name` (optional) + `HostSettingKey.hostName` (`host.name`, string|unset, #974): the daemon's own name
 public enum ProtocolVersion {
-    public static let current = 140
+    public static let current = 141
 }

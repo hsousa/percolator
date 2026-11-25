@@ -16,6 +16,12 @@ public struct BrowserSiteGrant: Codable, Hashable, Sendable {
     }
 }
 
+/// `browser.publicSites` (#962, ADR 0007): whether an agent's browser tools need an approval for a public site with no
+/// saved decision. Private hosts (ADR 0024) and unverified callers (#547) always ask.
+public enum BrowserPublicSites: String, Codable, Hashable, Sendable, CaseIterable {
+    case ask, allow
+}
+
 /// `browserSites.list` answer: the project's grants plus whether decisions are saved. `persisted == false` = the daemon
 /// can't use its grants file (newer, corrupt, oversized or unreadable): decisions hold for this daemon run only and the
 /// file is left untouched. Nil (older daemon / absent) reads as persisted.
@@ -118,7 +124,7 @@ public struct BrowserSitesProject: Codable, Hashable, Sendable {
     }
 }
 
-/// `browserSites.revoke`: drop the project's grant for `site` (it asks again next time) -> `.accepted`.
+/// `browserSites.revoke`: drop the project's grant for `site` (it asks again next time, except a public site under `browser.publicSites` allow) -> `.accepted`.
 public struct BrowserSitesRevokeParams: Codable, Hashable, Sendable {
     public var project: String
     public var site: String

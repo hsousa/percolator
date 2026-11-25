@@ -31,6 +31,11 @@ import PercolatorClient
         let heard = try await listener.follow(notifications: NotificationsSubscribeParams(kinds: [.browserApproval], viewing: []))
         let seen = try await viewer.follow(notifications: NotificationsSubscribeParams(kinds: [.browserApproval], viewing: [session]))
 
+        // Wired to the global config on every check (#962): the default lets a public site through, `ask` prompts.
+        try await Self.askForSite(daemon, session)
+        #expect(await daemon.browser.pendingApprovals().isEmpty)
+        try Data(#"{"browser":{"publicSites":"ask"}}"#.utf8).write(to: paths.configFile)
+
         async let gate: Void = Self.askForSite(daemon, session)
         var iterator = heard.makeAsyncIterator()
         let notification = await iterator.next()

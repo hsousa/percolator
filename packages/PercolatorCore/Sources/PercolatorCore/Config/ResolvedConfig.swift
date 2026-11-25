@@ -87,6 +87,8 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `sessions.spawnBudget` (#940, global only): sessions an agent may start without asking again, in
     /// `1...SpawnBudget.ceiling`; default `SpawnBudget.defaultMax`.
     public var spawnBudget: Int
+    /// `browser.publicSites` (#962, global only): default `allow`.
+    public var browserPublicSites: BrowserPublicSites
     public var worktreeDirectoryTemplate: String?
     public var baseRef: String
     public var branchPrefix: String
@@ -153,6 +155,7 @@ public struct ResolvedConfig: Sendable, Equatable {
             referencesSet: auto?.references != nil
         )
         defaultWorkspace = config.sessions?.defaultWorkspace ?? Self.builtInDefaultWorkspace
+        browserPublicSites = config.browser?.publicSites ?? .allow
         spawnBudget = min(max(config.sessions?.spawnBudget ?? SpawnBudget.defaultMax, 1), SpawnBudget.ceiling)
         worktreeDirectoryTemplate = config.worktrees?.directory
         baseRef = config.worktrees?.baseRef ?? "HEAD"

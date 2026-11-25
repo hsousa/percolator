@@ -3,18 +3,22 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// Settings > Browser sites for the picked host (#321): per project, the sites the agent's browser tools may act on
-/// (Allowed) or never may (Blocked), with Revoke (it asks again next time) and Clear cookies and storage.
+/// Settings > Browser sites for the picked host (#321): whether public sites need an approval (#962), then per project, the sites the agent's browser tools may act on
+/// (Allowed) or never may (Blocked), with Revoke (forget the decision) and Clear cookies and storage.
+/// No `HostSettingsPaneShell`: the pane has its own alert and a per-project loading state, which must not hide the
+/// host-wide picker.
 struct BrowserSitesPane: View {
     let host: HostScope
     @Environment(AppModel.self) private var app
     @Environment(\.hostPaneReadOnly) private var readOnly
     @State private var model: BrowserSitesPaneModel
     @State private var confirmingClear: String?
+    @State private var editor: HostSettingEditor
 
     init(host: HostScope) {
         self.host = host
         let store = host.store
+        _editor = State(initialValue: HostSettingEditor { key, value in try await store.setHostSetting(key, value) })
         _model = State(initialValue: BrowserSitesPaneModel(
             remembered: nil,
             load: { try await store.browserSiteGrantList(project: $0) },
@@ -33,15 +37,7 @@ struct BrowserSitesPane: View {
     var body: some View {
         let store = host.store
         let choices = store.projects.map { BrowserSitesPaneModel.ProjectChoice(name: $0.name, path: $0.path) }
-        Group {
-            if case .loading = model.phase, model.selected != nil, model.grants.isEmpty {
-                ProgressView("Loading…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("browser-sites-loading")
-            } else {
-                form(choices)
-            }
-        }
+        form(choices)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser-sites-pane")
         .task(id: choices) {
@@ -55,6 +51,11 @@ struct BrowserSitesPane: View {
         .onChange(of: model.selected) { _, path in
             if let path { app.browserSitesProject[host.ref] = path }
         }
+        .onChange(of: editor.errorMessage) { _, message in
+            guard let message else { return }
+            model.errorMessage = message
+            editor.errorMessage = nil
+        }
         .alert("Something went wrong", isPresented: Binding(
             get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
         )) {
@@ -66,6 +67,7 @@ struct BrowserSitesPane: View {
 
     private func form(_ choices: [BrowserSitesPaneModel.ProjectChoice]) -> some View {
         Form {
+            publicSitesSection
             if choices.isEmpty {
                 Section {
                     Text("No projects yet.")
@@ -103,6 +105,28 @@ struct BrowserSitesPane: View {
         .formStyle(.grouped)
     }
 
+    private var publicSites: BrowserPublicSites { BrowserSitesPaneModel.publicSites(host.store.hostSettings) }
+
+    private var publicSitesSection: some View {
+        Section {
+            Picker("Agents can use public websites", selection: Binding(
+                get: { publicSites },
+                set: { mode in
+                    Task { await editor.set(HostSettingKey.browserPublicSites, .string(mode.rawValue), readOnly: readOnly) }
+                }
+            )) {
+                Text("Ask").tag(BrowserPublicSites.ask)
+                Text("Allow").tag(BrowserPublicSites.allow)
+            }
+            .disabled(readOnly || host.store.hostSettings == nil)
+            .accessibilityIdentifier("browser-sites-public-picker")
+            .id(editor.refreshToken)
+        } footer: {
+            Text(verbatim: BrowserSitesPaneModel.publicSitesFooter)
+                .accessibilityIdentifier("browser-sites-public-footer")
+        }
+    }
+
     @ViewBuilder private var sites: some View {
         if case .failed(let message) = model.phase {
             VStack(alignment: .leading, spacing: Spacing.s) {
@@ -112,8 +136,12 @@ struct BrowserSitesPane: View {
                 Button("Try Again") { Task { await model.reload() } }
                     .accessibilityIdentifier("browser-sites-retry")
             }
+        } else if case .loading = model.phase, model.selected != nil, model.grants.isEmpty {
+            ProgressView("Loading…")
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("browser-sites-loading")
         } else if model.grants.isEmpty {
-            Text("No sites yet. The agent asks the first time it uses one.")
+            Text(verbatim: BrowserSitesPaneModel.emptyText(publicSites))
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("browser-sites-empty")
         } else {
@@ -138,7 +166,7 @@ struct BrowserSitesPane: View {
                         .accessibilityIdentifier("browser-site-\(site)-clear")
                 }
                 Button("Revoke", role: .destructive) { Task { await model.revoke(site) } }
-                    .help("Forget this decision; the agent asks again next time.")
+                    .help(BrowserSitesPaneModel.revokeHelp(publicSites))
                     .disabled(readOnly || working)
                     .accessibilityIdentifier("browser-site-\(site)-revoke")
             }

@@ -146,6 +146,8 @@ public struct ConfigLoader: Sendable {
             issues: fileIssues, globalIssues: globalIssues
         )
         var resolved = ResolvedConfig(merged)
+        // A global config that exists but can't be read may have said `ask` (#962): never fall back to `allow`.
+        if layers[0].config == nil, !globalIssues.isEmpty { resolved.browserPublicSites = .ask }
         resolved.approvedClaudeProjectFiles = shared.honoured ? claudeItems : []
         return (resolved, issues, trust, raw)
     }
@@ -217,6 +219,9 @@ public struct ConfigLoader: Sendable {
     /// `disk.lowSpace` isn't a number >= 0 (#803); the default threshold applies.
     static let lowSpaceInvalid = #""disk.lowSpace" isn't a number of GB >= 0; ignored"#
 
+    /// `browser.publicSites` isn't a known value (#962); agents ask.
+    static let publicSitesInvalid = #""browser.publicSites" isn't "ask" or "allow"; agents ask"#
+
     /// SHA-256 over the items' file, key and value, in a fixed order and unambiguous framing.
     static func hash(of items: [TrustItem]) -> String {
         var data = Data()
@@ -271,6 +276,9 @@ public struct ConfigLoader: Sendable {
                 // `RemoteConfig` reads a port outside 1-65535 as none (#780); say so, where `remote` applies at all.
                 if isGlobal, config.remote?.port == nil, (object["remote"] as? [String: Any])?["port"] is NSNumber {
                     issues.append(ConfigIssue(file: url.path, message: Self.remotePortOutOfRange))
+                }
+                if isGlobal, config.browser?.invalid == true {
+                    issues.append(ConfigIssue(file: url.path, message: Self.publicSitesInvalid))
                 }
                 // `DiskConfig` reads a `lowSpace` that isn't a number >= 0 as none (#803); say so.
                 let rawLowSpace = (object["disk"] as? [String: Any])?["lowSpace"]

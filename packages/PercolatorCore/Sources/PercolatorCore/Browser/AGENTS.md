@@ -15,6 +15,7 @@ Host client (`BrowserHostClient`, `UnixSocketHostLauncher`), `BrowserMedia`, `Br
 - Local file pages (ADR 0022): never prompt (`authorizeAgent` returns the URL ungated, `authorizeAgentOpen` skips); all share origin `file://`, so cdp still refuses a tab that left for the web. The host's http(s)->`file://` block (Chromium's) is never relaxed.
 - Native prompt refusals answer `dismiss`, NEVER `allow:false`; a crashed host is never relaunched for a refusal/answer.
 - Unverified callers' approvals (#547): their prompts name them (`asker`), never merge with the agent's, have their own cap; answers are their connection's alone, never written to `BrowserGrantStore`, never read from the agent's allows/allow-once (a project deny binds them). A new gated op passes `caller` through.
+- `browser.publicSites` (#962) only ever passes the agent on a public host with no decision: never an unverified caller, a private host, a saved Deny, an unusable grants file or a project with a dropped grant entry.
 - Approvals: no suspension between the last lookup and waiter registration; every `requested` gets exactly one `resolved`; outcome never handed out before the grant write. `BrowserGrantStore` never writes a file it couldn't read (`leaveAlone`).
 - Favicons: never a daemon-side fetch. `clearSiteData` never for a tool call.
 - `PublicSuffixData.swift` (PercolatorProtocol) is GENERATED, never edit: `python3 -I scripts/gen-public-suffix.py <public_suffix_list.dat>` (ICANN+PRIVATE); regenerate on CEF bumps or yearly.

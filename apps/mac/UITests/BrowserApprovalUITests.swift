@@ -15,6 +15,7 @@ final class BrowserApprovalUITests: PercolatorUITestCase {
     private func start() async throws -> (home: Session, tool: ToolConnectionHelper) {
         try installRecordedFakeClaude()
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        try askForPublicSites()
         launchApp()
         selectRoot()
         waitForRootTitle()
@@ -24,6 +25,14 @@ final class BrowserApprovalUITests: PercolatorUITestCase {
         let tool = try await ToolConnectionHelper.connect(home: daemon.home)
         addTeardownBlock { await tool.close() }
         return (seed.root, tool)
+    }
+
+    /// Public sites pass unasked by default (#962): add `ask` to the fake claude's config (the daemon reads it per check).
+    private func askForPublicSites() throws {
+        let file = daemon.home.appending(path: "config.json")
+        var config = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        config["browser"] = ["publicSites": "ask"]
+        try JSONSerialization.data(withJSONObject: config).write(to: file)
     }
 
     private func waitUntilEnabled(_ identifier: String) {
@@ -80,6 +89,7 @@ final class BrowserApprovalUITests: PercolatorUITestCase {
         let row = element("browser-site-\(Self.site)")
         XCTAssertTrue(row.waitForExistence(timeout: 20), "the pane lists no \(Self.site)")
         XCTAssertTrue(element("browser-site-\(Self.site)-clear").exists)
+        XCTAssertTrue(element("browser-sites-public-picker").exists)
         XCTAssertFalse(element("browser-sites-unsaved-notice").exists, "the healthy grants file shows the unsaved notice")
         element("browser-site-\(Self.site)-revoke").click()
         waitUntilGone("browser-site-\(Self.site)")

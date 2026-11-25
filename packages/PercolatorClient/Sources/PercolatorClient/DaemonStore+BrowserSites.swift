@@ -38,7 +38,7 @@ extension DaemonStore {
         return list
     }
 
-    /// Drops the project's grant for `site` (`browserSites.revoke`); it asks again next time.
+    /// Drops the project's grant for `site` (`browserSites.revoke`).
     public func revokeBrowserSite(project: String, site: String) async throws {
         guard case .accepted = try await send(.browserSitesRevoke(BrowserSitesRevokeParams(project: project, site: site))) else {
             throw ClientError.unexpectedResponse

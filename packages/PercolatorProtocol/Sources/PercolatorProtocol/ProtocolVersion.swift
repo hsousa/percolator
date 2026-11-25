@@ -170,6 +170,8 @@
 ///     `HostSettingKey.agentModel` (`agent.model`) (#814)
 /// 136: `BrowserViewerKind.status` (`browser.viewer` kind `status`: the hovered link's URL) (#957)
 /// 137: `AgentPromptParams.declining` (optional, #930): a typed message declines the pending request and goes next
+/// 138: `HostSettings.browserPublicSites` (optional) + `HostSettingKey.browserPublicSites` (`browser.publicSites`, `ask`|`allow`,
+///     #962)
 public enum ProtocolVersion {
-    public static let current = 137
+    public static let current = 138
 }

@@ -1,0 +1,1 @@
+NEW: Agents now use public websites without asking; set it to Ask in Settings > Browser sites. (#962)

@@ -169,7 +169,8 @@ import Testing
         linkPreviews: LinkPreviewsConfig(generic: true, ghBinaryPath: "/gh"),
         xcslot: XcslotConfig(shims: true),
         attachments: AttachmentsConfig(imageSize: "medium"),
-        disk: DiskConfig(disposable: [DisposableRule(glob: "results/*", keep: 2, olderThanDays: 7)], lowSpace: 80)
+        disk: DiskConfig(disposable: [DisposableRule(glob: "results/*", keep: 2, olderThanDays: 7)], lowSpace: 80),
+        browser: BrowserConfig(publicSites: .allow)
     )
 
     /// Nil optionals or empty collections anywhere in `value`, as paths.

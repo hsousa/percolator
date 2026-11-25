@@ -483,7 +483,8 @@ public final class Daemon: Sendable {
         let grants = BrowserGrantStore(url: paths.browserGrantsFile)
         let approvals = BrowserApprovals(
             store: grants, publish: { await store.publishNotice($0) }, notify: notify,
-            discoveredLoopback: BrowserApprovals.discoveredLoopback(via: ports)
+            discoveredLoopback: BrowserApprovals.discoveredLoopback(via: ports),
+            publicSites: { ConfigLoader(paths: paths).load(repositoryRoot: nil).config.browserPublicSites }
         )
         await browser.setApprovals(approvals, grants: grants)
     }

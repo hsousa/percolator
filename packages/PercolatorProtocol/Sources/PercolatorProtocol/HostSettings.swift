@@ -66,6 +66,9 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// `1...SpawnBudget.ceiling`): the sessions an agent may start without asking again. Nil from an older daemon or when
     /// malformed. Added in 131 (#940).
     public var spawnBudget: Int?
+    /// The global config's `browser.publicSites` as resolved (default `allow`; `ask` for an invalid value or an unreadable
+    /// config). Nil when malformed. Added in 138 (#962).
+    public var browserPublicSites: BrowserPublicSites?
     /// Per provider, the models the provider refused as not found since the daemon started (#814), so Settings can mark a
     /// default that names one. Memory only; a model leaves when a turn with it succeeds. Nil when none, from an older
     /// daemon, or malformed. Added in 135.
@@ -76,7 +79,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         binaryPaths: [ProviderID: String]? = nil, agentDefaults: [ProviderID: AgentSettings]? = nil,
         cliDefaults: [ProviderID: AgentSettings]? = nil, legacyAgentDefaults: AgentSettings? = nil,
         autoCompactAfter: Int? = nil, idleCompaction: Bool? = nil, autoResumeOnLimit: Bool? = nil,
-        spawnBudget: Int? = nil, unavailableModels: [ProviderID: [String]]? = nil
+        spawnBudget: Int? = nil, unavailableModels: [ProviderID: [String]]? = nil, browserPublicSites: BrowserPublicSites? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -91,11 +94,12 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.autoResumeOnLimit = autoResumeOnLimit
         self.spawnBudget = spawnBudget
         self.unavailableModels = unavailableModels
+        self.browserPublicSites = browserPublicSites
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
-        case autoCompactAfter, idleCompaction, autoResumeOnLimit, spawnBudget, unavailableModels
+        case autoCompactAfter, idleCompaction, autoResumeOnLimit, spawnBudget, unavailableModels, browserPublicSites
     }
 
     public init(from decoder: any Decoder) throws {
@@ -113,6 +117,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         autoResumeOnLimit = (try? container.decodeIfPresent(Bool.self, forKey: .autoResumeOnLimit)) ?? nil
         spawnBudget = (try? container.decodeIfPresent(Int.self, forKey: .spawnBudget)) ?? nil
         unavailableModels = (try? container.decodeIfPresent([ProviderID: [String]].self, forKey: .unavailableModels)) ?? nil
+        browserPublicSites = (try? container.decodeIfPresent(BrowserPublicSites.self, forKey: .browserPublicSites)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -130,6 +135,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(autoResumeOnLimit, forKey: .autoResumeOnLimit)
         try container.encodeIfPresent(spawnBudget, forKey: .spawnBudget)
         try container.encodeIfPresent(unavailableModels, forKey: .unavailableModels)
+        try container.encodeIfPresent(browserPublicSites, forKey: .browserPublicSites)
     }
 }
 
@@ -202,6 +208,8 @@ public enum HostSettingKey {
     public static let autoResumeOnLimit = "agent.autoResumeOnLimit"
     /// `sessions.spawnBudget`: an int in `1...SpawnBudget.ceiling`, or unset (`SpawnBudget.defaultMax`). Added in 131 (#940).
     public static let spawnBudget = "sessions.spawnBudget"
+    /// `browser.publicSites`: a `BrowserPublicSites` raw value, or unset (`allow`). Added in 138 (#962).
+    public static let browserPublicSites = "browser.publicSites"
     /// The global config's legacy provider-neutral `agent.model`: a string (autoName model rules +
     /// `AgentSettings.validationError`) or unset. Added in 135 (#814), so a refused model it names can be replaced or cleared.
     public static let agentModel = "agent.model"

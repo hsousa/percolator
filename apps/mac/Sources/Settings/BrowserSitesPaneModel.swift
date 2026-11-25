@@ -66,6 +66,28 @@ final class BrowserSitesPaneModel {
         agent is untrusted.
         """)
 
+    /// The host's `browser.publicSites` (#962) as published, else the default.
+    static func publicSites(_ settings: HostSettings?) -> BrowserPublicSites { settings?.browserPublicSites ?? .allow }
+
+    static let publicSitesFooter = String(localized: """
+        Allow lets agents use any public website without asking, inside your logged-in browser profile. Blocked sites stay \
+        blocked. Local and private-network addresses, and programs that aren't your agent, always ask.
+        """)
+
+    static func emptyText(_ mode: BrowserPublicSites) -> String {
+        switch mode {
+        case .ask: String(localized: "No sites yet. The agent asks the first time it uses one.")
+        case .allow: String(localized: "No saved sites. The agent asks the first time it uses a private one.")
+        }
+    }
+
+    static func revokeHelp(_ mode: BrowserPublicSites) -> String {
+        switch mode {
+        case .ask: String(localized: "Forget this decision; the agent asks again next time.")
+        case .allow: String(localized: "Forget this decision; the agent may use a public site again without asking, and asks for a private one.")
+        }
+    }
+
     static let unsavedNotice = String(localized: """
         Decisions can't be saved right now (the grants file is unreadable or from a newer version). They apply until \
         Percolator restarts.

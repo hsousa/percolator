@@ -99,7 +99,8 @@ actor HostSettingsService {
             binaryPaths: Self.binaryPaths(config), agentDefaults: config.hostAgentDefaults.filter { HostSettingKey.agentDefaultProviders.contains($0.key) },
             cliDefaults: cliDefaults, legacyAgentDefaults: Self.legacyAgentDefaults(config),
             autoCompactAfter: config.autoCompactAfter, idleCompaction: config.idleCompaction,
-            autoResumeOnLimit: config.autoResumeOnLimit, spawnBudget: config.spawnBudget
+            autoResumeOnLimit: config.autoResumeOnLimit, spawnBudget: config.spawnBudget,
+            browserPublicSites: config.browserPublicSites
         )
     }
 
@@ -262,6 +263,11 @@ actor HostSettingsService {
             return .config(["sessions", "spawnBudget"], .int(budget))
         case (HostSettingKey.spawnBudget, .unset):
             return .config(["sessions", "spawnBudget"], nil)
+        case (HostSettingKey.browserPublicSites, .string(let mode)):
+            guard BrowserPublicSites(rawValue: mode) != nil else { throw invalid("\(key) is ask or allow") }
+            return .config(["browser", "publicSites"], .string(mode))
+        case (HostSettingKey.browserPublicSites, .unset):
+            return .config(["browser", "publicSites"], nil)
         case (HostSettingKey.xcslotShims, .bool(let value)):
             return .config(["xcslot", "shims"], .bool(value))
         case (HostSettingKey.agentModel, .string(let text)):
@@ -324,6 +330,7 @@ actor HostSettingsService {
         HostSettingKey.autoNameEnabled, HostSettingKey.autoNameModel, HostSettingKey.autoNameInstructions,
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.autoCompactAfter,
         HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.spawnBudget, HostSettingKey.agentModel,
+        HostSettingKey.browserPublicSites,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))
 
     /// The provider whose binary path `key` names (`HostSettingKey.binaryPathProviders`), else nil.

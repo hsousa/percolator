@@ -132,6 +132,22 @@ final class HostSettingsPublished: Sendable {
         #expect(configText()?.contains("spawnBudget") != true)
     }
 
+    @Test func browserPublicSitesWritesPublishesAndRefusesOtherValues() async throws {
+        #expect(await service.current().browserPublicSites == .allow)
+        try await set(HostSettingKey.browserPublicSites, .string("ask"))
+        #expect(published.last?.browserPublicSites == .ask)
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.browserPublicSites == .ask)
+        try await set(HostSettingKey.browserPublicSites, .string("allow"))
+        #expect(published.last?.browserPublicSites == .allow)
+        try await set(HostSettingKey.browserPublicSites, .unset)
+        #expect(published.last?.browserPublicSites == .allow)
+        #expect(configText()?.contains("publicSites") != true)
+        for value: HostSettingValue in [.string("Allow"), .string(""), .bool(true), .int(1), .strings(["ask"])] {
+            await expectInvalid(HostSettingKey.browserPublicSites, value)
+        }
+        #expect(configText()?.contains("publicSites") != true)
+    }
+
     /// #814: the legacy global `agent.model` a refused turn came from can be replaced or cleared.
     @Test func theLegacyAgentModelWritesPublishesClearsAndRefusesBadIDs() async throws {
         try await set(HostSettingKey.agentModel, .string(" claude-new "))

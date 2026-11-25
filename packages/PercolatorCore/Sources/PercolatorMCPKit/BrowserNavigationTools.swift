@@ -34,7 +34,7 @@ enum BrowserNavigationTools {
             description: """
                 Load an http or https address in a browser tab of this Percolator session (replacing its page) and wait \
                 until it has loaded (up to 15 s). Old refs are gone afterwards: browser_snapshot again. Not repeated if \
-                the connection drops. A site the person has not approved yet needs their answer in Percolator first. A page on a \
+                the connection drops. Some sites need the person's answer in Percolator first. A page on a \
                 private address (localhost, LAN, tailnet) links and redirects only within that host (else local-network): \
                 navigate to the other one. A local HTML file opens with browser_open and its path.
                 """,

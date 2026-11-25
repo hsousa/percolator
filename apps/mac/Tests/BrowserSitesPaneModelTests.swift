@@ -202,6 +202,23 @@ import Testing
         #expect(rig.cleared.map(\.1) == ["a.com", "b.com"])
     }
 
+    @Test func publicSitesDefaultsToAllowAndFollowsTheHost() {
+        #expect(BrowserSitesPaneModel.publicSites(nil) == .allow)
+        var settings = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true)
+        #expect(BrowserSitesPaneModel.publicSites(settings) == .allow)
+        settings.browserPublicSites = .ask
+        #expect(BrowserSitesPaneModel.publicSites(settings) == .ask)
+    }
+
+    @Test func theWordingFollowsTheMode() {
+        #expect(BrowserSitesPaneModel.emptyText(.ask).contains("first time it uses one"))
+        #expect(BrowserSitesPaneModel.emptyText(.allow).contains("private"))
+        #expect(BrowserSitesPaneModel.revokeHelp(.ask).contains("asks again"))
+        #expect(BrowserSitesPaneModel.revokeHelp(.allow).contains("without asking"))
+        #expect(BrowserSitesPaneModel.publicSitesFooter.contains("logged-in browser profile"))
+        #expect(BrowserSitesPaneModel.publicSitesFooter.contains("always ask"))
+    }
+
     @Test func wordingNeverSaysAllSiteDataAndNamesConsent() {
         #expect(!BrowserSitesPaneModel.clearTitle.lowercased().contains("all site data"))
         #expect(!BrowserSitesPaneModel.clearHelp(for: "a.com").lowercased().contains("all site data"))

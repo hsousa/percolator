@@ -14,7 +14,7 @@ enum BrowserCaller: Hashable, Sendable {
 }
 
 /// Per-site approval for an agent's browser tools (#321): decides whether `(session, url)` may be acted on from the
-/// project's grants, and otherwise asks the person (one prompt per (session, site, caller), shared by concurrent callers).
+/// project's grants (a public site with no decision passes while `browser.publicSites` is `allow`, #962), and otherwise asks the person (one prompt per (session, site, caller), shared by concurrent callers).
 /// An unverified caller (#547) is named in its prompt (`asker`), never shares the agent's, and its answers are its
 /// connection's alone: kept until the connection ends, never stored as grants; only a project deny binds it.
 /// Every state change happens before the `await` that announces it; between a lookup and the waiter's registration
@@ -59,6 +59,7 @@ actor BrowserApprovals {
     private let publish: Publish
     private let notify: Notify
     private let discoveredLoopback: @Sendable (SessionID) async -> Set<Int>
+    private let publicSites: @Sendable () async -> BrowserPublicSites
     private let clock: any Clock<Duration>
     private let timeout: Duration
     /// Test seam: awaited by `answer` right before an allow/deny is persisted.
@@ -87,12 +88,14 @@ actor BrowserApprovals {
 
     init(store: BrowserGrantStore, publish: @escaping Publish, notify: @escaping Notify,
          discoveredLoopback: @escaping @Sendable (SessionID) async -> Set<Int>,
+         publicSites: @escaping @Sendable () async -> BrowserPublicSites = { .ask },
          clock: any Clock<Duration> = ContinuousClock(), timeout: Duration = BrowserApprovals.defaultTimeout,
          beforePersist: (@Sendable () async -> Void)? = nil) {
         self.store = store
         self.publish = publish
         self.notify = notify
         self.discoveredLoopback = discoveredLoopback
+        self.publicSites = publicSites
         self.clock = clock
         self.timeout = timeout
         self.beforePersist = beforePersist
@@ -131,11 +134,16 @@ actor BrowserApprovals {
         var asker: String?
         var decision: BrowserSiteDecision?
         var firstGrant = false
+        var allowedAsPublic = false
         while true {
             let epoch = answerEpoch
-            decision = await store.decision(project: project, site: site)
-            for other in broader where decision != .deny {
-                if await store.decision(project: project, site: other) == .deny { decision = .deny }
+            let saved = await store.lookup(project: project, site: site, broader: broader)
+            decision = saved.decision
+            // #962: read before the epoch check, so a Deny saved meanwhile repeats the lookups. An unreadable grant may
+            // be a Deny: ask.
+            allowedAsPublic = false
+            if decision == nil, saved.complete, caller == .agent, Self.isPublic(url) {
+                allowedAsPublic = await publicSites() == .allow
             }
             // The note is about the project's grants, which an unverified caller's answer never writes (#547).
             firstGrant = decision == nil && caller == .agent ? !(await store.hasGrants(project: project)) : false
@@ -159,7 +167,7 @@ actor BrowserApprovals {
             case nil: break
             }
         } else {
-            if decision == .allow { return }
+            if decision == .allow || allowedAsPublic { return }
             if allowOnce[session]?[project]?.contains(site) == true { return }
         }
         if let connection = caller.connection, closingCallers.contains(connection) { throw Self.cancelled(site) }
@@ -427,6 +435,12 @@ actor BrowserApprovals {
     private static func denyingSites(_ url: String, site: String) -> [String] {
         let aliases = site == "localhost" ? ["127.0.0.1", "::1"] : []
         return ([PublicSuffix.site(forURL: url)].compactMap { $0 } + aliases).filter { $0 != site }
+    }
+
+    /// Not on this Mac or a private network (ADR 0024).
+    private static func isPublic(_ url: String) -> Bool {
+        guard let host = URLComponents(string: url)?.host else { return false }
+        return PrivateHost.key(forHost: host) == nil
     }
 
     /// The port of a `localhost`/`127.0.0.1`/`::1` URL (scheme default when absent), else nil.

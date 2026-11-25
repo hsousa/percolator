@@ -67,6 +67,34 @@ public struct SessionsConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case defaultWorkspace, autoName, spawnBudget }
 }
 
+/// Global only (#962, ADR 0007).
+public struct BrowserConfig: Codable, Sendable, Equatable {
+    /// Nil: the default (`allow`). A value that isn't a `BrowserPublicSites` reads as `ask` and sets `invalid`.
+    public var publicSites: BrowserPublicSites?
+    /// The file held something else (reported by `ConfigLoader`); never encoded.
+    private(set) var invalid = false
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case publicSites }
+
+    public init(publicSites: BrowserPublicSites? = nil) { self.publicSites = publicSites }
+
+    /// Never fails the layer, and never reads a mistake as `allow`.
+    public init(from decoder: any Decoder) throws {
+        guard let container = try? decoder.container(keyedBy: CodingKeys.self) else {
+            self.init(publicSites: .ask)
+            invalid = true
+            return
+        }
+        guard container.contains(.publicSites), (try? container.decodeNil(forKey: .publicSites)) != true else {
+            self.init()
+            return
+        }
+        let value = try? container.decode(BrowserPublicSites.self, forKey: .publicSites)
+        self.init(publicSites: value ?? .ask)
+        invalid = value == nil
+    }
+}
+
 public struct WorktreesConfig: Codable, Sendable, Equatable {
     /// Folder that holds a project's worktrees. Supports `~` and `{project}`.
     public var directory: String?
@@ -327,9 +355,10 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var xcslot: XcslotConfig?
     public var attachments: AttachmentsConfig?
     public var disk: DiskConfig?
+    public var browser: BrowserConfig?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot, attachments, disk
+        case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot, attachments, disk, browser
     }
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
@@ -476,7 +505,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             ),
             xcslot: XcslotConfig(shims: overlay.xcslot?.shims ?? xcslot?.shims),
             attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize),
-            disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace)
+            disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace),
+            browser: BrowserConfig(publicSites: overlay.browser?.publicSites ?? browser?.publicSites)
         )
     }
 }
@@ -492,7 +522,7 @@ extension PercolatorConfig {
     }
 
     /// Drops what only the global config may set (a repo file's `claude`, `codex`, `remote`, `linkPreviews`,
-    /// `xcslot`, `sessions.autoName.instructions`, `disk.lowSpace`), reporting each.
+    /// `xcslot`, `browser`, `sessions.autoName.instructions`, `disk.lowSpace`), reporting each.
     func removingGlobalOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
         var copy = self
         func report(_ key: String) {
@@ -517,6 +547,10 @@ extension PercolatorConfig {
         if xcslot != nil {
             report("xcslot")
             copy.xcslot = nil
+        }
+        if browser != nil {
+            report("browser")
+            copy.browser = nil
         }
         if sessions?.autoName?.instructions != nil {
             report("sessions.autoName.instructions")

@@ -104,6 +104,22 @@ import Testing
         #expect(params.url == "http://localhost:5173")
     }
 
+    @Test func navigateWithAPathEncodesItAndRoundTrips() throws {
+        let params = BrowserNavigateParams(tabID: Self.tab, url: "", path: "~/site/index.html")
+        let json = String(decoding: try PercolatorJSON.encoder().encode(params), as: UTF8.self)
+        #expect(json.contains(#""path":"~/site/index.html""#))
+        #expect(try roundTrip(params) == params)
+    }
+
+    @Test func navigateWithoutAPathOmitsItAndAV133PayloadDecodesNil() throws {
+        let json = String(decoding: try PercolatorJSON.encoder().encode(BrowserNavigateParams(tabID: Self.tab, url: "https://a.dev")), as: UTF8.self)
+        #expect(!json.contains("path"))
+        let old = Data(#"{"tabID":"h:b","url":"https://a.dev"}"#.utf8)
+        let params = try PercolatorJSON.decoder().decode(BrowserNavigateParams.self, from: old)
+        #expect(params.path == nil)
+        #expect(params.url == "https://a.dev")
+    }
+
     @Test func openWithoutARegionDecodesNil() throws {
         let data = Data(#"{"sessionID":"h:s","url":""}"#.utf8)
         let params = try PercolatorJSON.decoder().decode(BrowserOpenParams.self, from: data)

@@ -35,6 +35,23 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #931: the address bar's local path rides `browser.navigate` `path` with an empty url; a refusal is thrown.
+    @Test(.timeLimit(.minutes(1)))
+    func navigatingToAPathSendsItAndThrowsARefusal() async throws {
+        let (project, session, tab) = Self.sessionWithTab()
+        let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { request in
+            guard case .browserNavigate(let params) = request, params.path == "/missing.html" else { return .accepted }
+            return .failure(ProtocolError(code: .notFound, message: "No file at /missing.html"))
+        }
+        try await store.navigateBrowser(tab, toPath: "~/site/index.html")
+        await #expect(throws: ProtocolError.self) { try await store.navigateBrowser(tab, toPath: "/missing.html") }
+        #expect(link.intents.filter { $0.method.hasPrefix("browser.") } == [
+            .browserNavigate(BrowserNavigateParams(tabID: tab, url: "", path: "~/site/index.html")),
+            .browserNavigate(BrowserNavigateParams(tabID: tab, url: "", path: "/missing.html")),
+        ])
+        await store.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aRefusalIsThrown() async {
         let project = Fixtures.project()

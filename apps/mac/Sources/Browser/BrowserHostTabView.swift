@@ -75,6 +75,8 @@ struct BrowserHostToolbar: View {
     let host: HostScope
     @Environment(AppModel.self) private var app
     @State private var address = ""
+    /// The local path last submitted, until the tab reports a `file://` URL (#931).
+    @State private var submittedPath: String?
     @State private var needsAddressFocus = false
     @State private var showsServers = false
     /// The session's `PortsSession` while the Dev servers popover is open (`BrowserPortsFollow`).
@@ -107,7 +109,10 @@ struct BrowserHostToolbar: View {
         .onDisappear { BrowserPortsFollow.release(&ports) }
         .onChange(of: showsServers) { _, shown in followPorts(shown) }
         .onChange(of: tab?.url) { _, url in
-            if !addressFocused { address = url ?? "" }
+            // A submitted local path (#931) shows the `file://` URL the daemon resolved, though the field keeps focus.
+            let resolvedPath = submittedPath != nil && url?.lowercased().hasPrefix("file:") == true
+            if !addressFocused || resolvedPath { address = url ?? "" }
+            if resolvedPath { submittedPath = nil }
         }
         .onChange(of: scene.browserAddressFocusRequests[tabID]) { addressFocused = true }
         .onChange(of: addressFocused) { _, focused in
@@ -297,13 +302,21 @@ struct BrowserHostToolbar: View {
         perform({ store in try await store.navigateBrowser(tabID, to: url.absoluteString) }, host: host, scene: scene)
     }
 
+    /// A web address navigates to its normalized URL; a local file path (#931) is the daemon's to resolve, kept as typed
+    /// until the tab reports its `file://` URL.
     private func submitAddress() {
-        guard let url = BrowserURL.normalize(address) else {
+        switch BrowserURL.address(address) {
+        case .web(let url):
+            submittedPath = nil
+            address = url.absoluteString
+            perform { [tabID] store in try await store.navigateBrowser(tabID, to: url.absoluteString) }
+        case .file(let path):
+            submittedPath = path
+            address = path
+            perform { [tabID] store in try await store.navigateBrowser(tabID, toPath: path) }
+        case nil:
             SystemBeep.play()
-            return
         }
-        address = url.absoluteString
-        perform { [tabID] store in try await store.navigateBrowser(tabID, to: url.absoluteString) }
     }
 
     private func copyURL() { Self.copyURL(of: tab) }

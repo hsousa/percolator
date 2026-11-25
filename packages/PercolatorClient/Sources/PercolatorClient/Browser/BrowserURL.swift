@@ -23,6 +23,26 @@ public enum BrowserURL {
         return search(text)
     }
 
+    /// What the address field opens (#931): a web address, or a local file path the daemon resolves (ADR 0022).
+    public enum Address: Hashable, Sendable {
+        case web(URL)
+        /// As typed (trimmed): absolute or `~/` (the host's home). The daemon checks it and builds the `file://` URL.
+        case file(String)
+    }
+
+    /// Trimmed text starting `/` or `~/` is a local file path (spaces kept, never a search); a `file:///` URL (a file tab's
+    /// own, as the field shows it) is its decoded path; anything else is `normalize`'s.
+    public static func address(_ input: String) -> Address? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("/") || text.hasPrefix("~/") { return .file(text) }
+        if text.lowercased().hasPrefix("file://") {
+            guard let url = URL(string: text), url.host()?.isEmpty ?? true else { return nil }
+            let path = url.path(percentEncoded: false)
+            return path.hasPrefix("/") ? .file(path) : nil
+        }
+        return normalize(text).map(Address.web)
+    }
+
     /// `host:port` (or just the host) of a URL, for tab titles and messages; IPv6 hosts in brackets.
     public static func hostAndPort(_ url: String) -> String? {
         guard let parsed = URL(string: url), let raw = parsed.host(), !raw.isEmpty else { return nil }

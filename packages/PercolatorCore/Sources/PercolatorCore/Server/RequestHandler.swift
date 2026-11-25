@@ -692,7 +692,7 @@ public struct RequestHandler: RequestHandling {
         // #547: an unverified caller's site prompts name it and its answers are its connection's alone.
         let caller: BrowserCaller = if unverified, let connection { .unverified(connection) } else { .agent }
         switch request {
-        case .browserNavigate(let params): try await browser.navigate(params, origin: origin, caller: caller)
+        case .browserNavigate(let params): try await browser.navigate(try await resolvingPath(params), origin: origin, caller: caller)
         case .browserBack(let target): try await browser.back(target, origin: origin, caller: caller)
         case .browserForward(let target): try await browser.forward(target, origin: origin, caller: caller)
         case .browserReload(let target): try await browser.reload(target, origin: origin, caller: caller)
@@ -747,11 +747,7 @@ public struct RequestHandler: RequestHandling {
         case .browserOpen(var params):
             // `path` (ADR 0022): a local file opens as its `file://` page, for agents and the person on any client alike.
             if let path = params.path {
-                guard params.url.isEmpty else {
-                    return .failure(ProtocolError(code: .invalidRequest, message: "Give a browser tab a url or a path, not both"))
-                }
-                guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "Local files aren't available")) }
-                params.url = try await files.browserFileURL(params.sessionID, path: path)
+                params.url = try await browserFileURL(path: path, url: params.url, session: params.sessionID)
                 params.path = nil
             }
             // An agent's (or unverified caller's, #520) URL is gated like any navigation (the person's `browser.open` never is).

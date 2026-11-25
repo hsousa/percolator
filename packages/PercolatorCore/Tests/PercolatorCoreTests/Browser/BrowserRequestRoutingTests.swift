@@ -16,15 +16,21 @@ import PercolatorProtocol
         let tab: BrowserTabID
         let scope: ToolScope
 
-        static func make() async throws -> Rig {
+        /// `files`: a `FileService` whose home is the fixture's temp folder (local file paths, #931).
+        static func make(files: Bool = false) async throws -> Rig {
             let f = try await ManagerFixture.make()
             let fake = FakeBrowserHost()
             let client = BrowserHostClient(launcher: fake, bundledBuild: "build-1", restartDelay: .milliseconds(10))
             let service = BrowserService(store: f.store, hub: f.hub, client: client)
             await service.start()
+            let agents = f.agents
+            let fileService = files ? FileService(
+                store: f.store, clock: ManualClock(), hub: f.hub, touched: { await agents.touchedPaths(in: $0) }, home: f.temp.url.path,
+                followers: FileFollowers(watching: FakeWatching(), clock: ManualClock())
+            ) : nil
             let handler = RequestHandler(
-                manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test,
-                browser: service
+                manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, files: fileService, hostID: ManagerFixture.host,
+                gate: .test, browser: service
             )
             let session = try await f.rootSession(named: "mine")
             guard case .browserTab(let tab) = await handler.handle(.browserOpen(BrowserOpenParams(sessionID: session.id, url: "https://a.test/"))) else {

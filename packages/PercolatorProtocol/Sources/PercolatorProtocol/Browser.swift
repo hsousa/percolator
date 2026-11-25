@@ -137,9 +137,13 @@ public struct BrowserTabTarget: Codable, Hashable, Sendable {
 public struct BrowserNavigateParams: Codable, Hashable, Sendable {
     public var tabID: BrowserTabID
     public var url: String
-    public init(tabID: BrowserTabID, url: String) {
+    /// A local file to navigate to as its `file://` page (134, #931, ADR 0022); `url` must be "" with it.
+    public var path: String?
+
+    public init(tabID: BrowserTabID, url: String, path: String? = nil) {
         self.tabID = tabID
         self.url = url
+        self.path = path
     }
 }
 

@@ -88,4 +88,35 @@ import Testing
         #expect(BrowserURL.loopbackHost("[::1].") == nil)
         #expect(BrowserURL.loopbackHost("127.0.0.256") == nil)
     }
+
+    // MARK: - Address field (#931): a local file path or a web address
+
+    @Test func aLeadingSlashOrTildeSlashIsALocalFilePath() {
+        #expect(BrowserURL.address("/tmp/x/index.html") == .file("/tmp/x/index.html"))
+        #expect(BrowserURL.address("  ~/site/index.html \n") == .file("~/site/index.html"))
+        #expect(BrowserURL.address("/") == .file("/"))
+        #expect(BrowserURL.address("~/") == .file("~/"))
+    }
+
+    @Test func aPathKeepsItsSpacesAndNeverSearches() {
+        #expect(BrowserURL.address("/Users/me/My Site/index.html") == .file("/Users/me/My Site/index.html"))
+        #expect(BrowserURL.address("~/a b.html?x#y") == .file("~/a b.html?x#y"))
+    }
+
+    @Test func otherTextIsAWebAddressUnderTheNormalizeRule() {
+        #expect(BrowserURL.address("example.com") == .web(URL(string: "https://example.com")!))
+        #expect(BrowserURL.address("localhost:5173") == .web(URL(string: "http://localhost:5173")!))
+        #expect(BrowserURL.address("~user/a.html") == .web(URL(string: "https://duckduckgo.com/?q=~user/a.html")!))
+        #expect(BrowserURL.address("~") == .web(URL(string: "https://duckduckgo.com/?q=~")!))
+        #expect(BrowserURL.address("   ") == nil)
+    }
+
+    /// A tab's own `file:///` URL (shown in the field, Copy URL) goes back in as its decoded path; a remote-host file URL
+    /// or one without a path doesn't.
+    @Test func aLocalFileURLIsItsPath() {
+        #expect(BrowserURL.address("file:///etc/hosts") == .file("/etc/hosts"))
+        #expect(BrowserURL.address(" FILE:///tmp/My%20Site/index.html ") == .file("/tmp/My Site/index.html"))
+        #expect(BrowserURL.address("file://server/etc/hosts") == nil)
+        #expect(BrowserURL.address("file://") == nil)
+    }
 }

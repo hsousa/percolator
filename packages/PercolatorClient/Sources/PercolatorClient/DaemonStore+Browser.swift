@@ -24,6 +24,11 @@ extension DaemonStore {
         try await sendAccepted(.browserNavigate(BrowserNavigateParams(tabID: tab, url: url)), tab: tab)
     }
 
+    /// `browser.navigate` `path` (#931): a local file on the tab's host (absolute or `~/`), opened as its `file://` page.
+    public func navigateBrowser(_ tab: BrowserTabID, toPath path: String) async throws {
+        try await sendAccepted(.browserNavigate(BrowserNavigateParams(tabID: tab, url: "", path: path)), tab: tab)
+    }
+
     public func browserBack(_ tab: BrowserTabID) async throws {
         try await sendAccepted(.browserBack(BrowserTabTarget(tabID: tab)), tab: tab)
     }

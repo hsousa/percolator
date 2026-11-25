@@ -44,6 +44,47 @@ final class BrowserTabTests: PercolatorUITestCase {
         XCTAssertEqual(stored.url, server.url)
     }
 
+    /// #931 (ADR 0022): a local file path typed into the address field opens as its rendered `file://` page; a path with
+    /// no file behind it shows the daemon's refusal.
+    func testALocalFilePathTypedInTheAddressFieldRendersAndAMissingOneIsAnError() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "percolator-931-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let page = folder.appending(path: "index.html")
+        try Data("<!doctype html><html><head><title>Local File Fixture</title></head><body><p>Local body</p></body></html>".utf8).write(to: page)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "work"])
+        launchApp()
+        XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))
+        element("session-row-work").click()
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
+        element("toolbar-add").click()
+        XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
+        element("add-browser").click()
+
+        let field = element("browser-url-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText(page.path(percentEncoded: false) + "\r")
+        let tab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "tab-browser:")).firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        XCTAssertTrue(tab.staticTexts["Local File Fixture"].waitForExistence(timeout: 20), "the file's page rendered and named the tab")
+        let stored = try await daemon.poll("the daemon keeps the tab's file URL", timeout: .seconds(10)) {
+            try await self.daemon.sessions().first { $0.name == "work" }?.browserTabs?.first { $0.title == "Local File Fixture" }
+        }
+        XCTAssertTrue(stored.url.hasPrefix("file:///") && stored.url.hasSuffix("/index.html"), stored.url)
+        let showsFileURL = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", stored.url), object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [showsFileURL], timeout: 5), .completed, "the focused field shows the resolved file URL")
+
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText(folder.appending(path: "gone.html").path(percentEncoded: false) + "\r")
+        let alert = app.sheets.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "a missing file is an error")
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "value CONTAINS 'No file at' OR label CONTAINS 'No file at'")).firstMatch.exists,
+                      "the error names the missing file")
+        alert.buttons["OK"].click()
+    }
+
     /// A dev server started in a session's terminal (#257) is listed in the empty tab and the Dev servers popover;
     /// picking it loads it in the tab; once its process is gone the popover says no servers run.
     ///

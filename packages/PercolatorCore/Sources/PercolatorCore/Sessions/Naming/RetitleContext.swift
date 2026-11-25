@@ -32,7 +32,7 @@ struct RetitleContext: Sendable, Equatable {
         for item in items {
             switch item {
             case let .user(message) where message.parentToolUseID == nil:
-                let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = NameNormalizer.withoutAttachmentTokens(message.text)
                 if !text.isEmpty, !harnessPrefixes.contains(where: text.hasPrefix) { person.append(text) }
             case let .assistant(message) where message.parentToolUseID == nil:
                 let text = message.blocks.compactMap { block -> String? in
@@ -48,7 +48,7 @@ struct RetitleContext: Sendable, Equatable {
             }
         }
         if person.isEmpty {
-            let first = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let first = NameNormalizer.withoutAttachmentTokens(prompt)
             if !first.isEmpty { person = [first] }
         }
         let orderedPerson = Array(person.prefix(1)) + person.dropFirst().reversed()

@@ -23,6 +23,7 @@ enum ReferenceMatcher {
     static let matchBudget: Duration = .milliseconds(250)
 
     static func match(_ prompt: String, references: [ReferenceConfig]) -> ReferenceMatch? {
+        let prompt = NameNormalizer.withoutAttachmentTokens(prompt)
         // The cut can truncate an id at the end of a very long prompt; references are expected near the start.
         let head = String(String.UnicodeScalarView(prompt.unicodeScalars.prefix(maxPromptLength)))
         let deadline = ContinuousClock.now + matchBudget

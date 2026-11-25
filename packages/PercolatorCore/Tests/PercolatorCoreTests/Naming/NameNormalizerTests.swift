@@ -172,6 +172,30 @@ import Testing
         #expect(NameNormalizer.placeholderBranchSlug(prompt: "fix #42 the crash", match: m) == "42-fix-the-crash")
     }
 
+    // MARK: attachment tokens
+
+    private static let withScreenshot = "Help me fill these out [Image #1]"
+
+    @Test func anAttachmentTokenIsNoReference() {
+        #expect(builtIn(Self.withScreenshot) == nil)
+        #expect(builtIn("summarize [File #12]") == nil)
+        // A real reference beside one still counts, and neither stays in the remainder.
+        #expect(builtIn("[Image #1] fix #42 here")?.id == "42")
+        #expect(builtIn("[Image #1] fix #42 here")?.remainder == "fix here")
+    }
+
+    @Test func placeholdersLeaveAttachmentTokensOut() {
+        #expect(NameNormalizer.placeholderName(prompt: "[Image #1] fix the header", match: nil) == "fix the header")
+        #expect(NameNormalizer.placeholderBranchSlug(prompt: "fix [File #2] the header", match: nil) == "fix-the-header")
+        #expect(NameNormalizer.placeholderName(prompt: "[Image #1]", match: nil) == "New Session")
+        #expect(NameNormalizer.isPlaceholderBranch("fix-the-header", prompt: "[Image #1] fix the header"))
+    }
+
+    @Test func anAttachmentAfterACommandsArgumentIsNoInstruction() {
+        let prompt = "/ptr:issue 596 [Image #1]"
+        #expect(NameNormalizer.commandInstructions(prompt: prompt, match: builtIn(prompt)) == "")
+    }
+
     // MARK: command instructions (#835)
 
     static let instructed = "/ptr:issue 596. Proceed with your best recommendation, if there are no showstoppers at the end run /ptr:done"

@@ -115,8 +115,9 @@ actor SessionNamer: SessionNaming {
                 return false
             }
         }
+        let text = NameNormalizer.withoutAttachmentTokens(prompt)
         // With a reference, what is named is the prompt with the reference and a leading command removed.
-        var task: String? = match.map { NameNormalizer.withoutLeadingCommand($0.remainder) } ?? prompt
+        var task: String? = match.map { NameNormalizer.withoutLeadingCommand($0.remainder) } ?? text
         if task?.isEmpty == true { task = nil }
         // What the session is about, for the answer check: the task, or what a lookup found (never the instructions).
         var subject = task ?? ""
@@ -145,8 +146,8 @@ actor SessionNamer: SessionNaming {
         // since arming needs the name still pending. Once armed the placeholder stays (#582): a name generated from the
         // command alone is generic ("Fix Unspecified Issue") and worse than the excerpt; the re-title replaces it. An
         // unread issue followed by instructions (#835) is as thin: the instructions name nothing.
-        let rest = NameNormalizer.withoutLeadingCommand(match?.remainder ?? prompt)
-        if task == nil || (!resolved && (instructions != nil || (prompt.hasPrefix("/") && NameNormalizer.isBareReference(rest)))) {
+        let rest = NameNormalizer.withoutLeadingCommand(match?.remainder ?? text)
+        if task == nil || (!resolved && (instructions != nil || (text.hasPrefix("/") && NameNormalizer.isBareReference(rest)))) {
             guard !(await manager.armRetitle(session, prompt: prompt, renameBranch: renameBranch)) else {
                 Self.logger.info("\(session, privacy: .public)'s prompt is thin; the placeholder stays until the re-title")
                 return true

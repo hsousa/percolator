@@ -1,0 +1,1 @@
+FIXED: Fixed sessions being misnamed when the prompt included an attached image or file. (#972)

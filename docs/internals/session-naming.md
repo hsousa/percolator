@@ -10,6 +10,7 @@ How auto-naming, issue references, branch fallback and re-title work. Invariants
 
 ## References (#612)
 
+- Attachment tokens (`[Image #n]`, `[File #n]`) are removed (`NameNormalizer.withoutAttachmentTokens`) before matching, placeholders, the naming task and the re-title context; the prompt sent to the agent keeps them. A prompt of tokens only is thin.
 - Unset `sessions.autoName.references` -> `ResolvedAutoName.builtInReferences` (`/cmd <n>`, `/cmd #<n>`, `#<n>`; label `#{id}`) via `matchReferences`; `[]` turns it off. `references` = configured list (Settings shows it).
 - A configured `resolve` wins. Only a match on `builtInReference` whose prompt says nothing else (remainder bare: `/ptr:issue 596`, `#596`; a prompt with words never looks up an incidental `#2`) runs `ReferenceResolving.resolveIssue`: `gh issue view N --json title,body` in the workspace, 5 s, gh's own remote check; title + body <=1200 chars -> `NamingPrompt.issueTask`, body fenced as reference data, fence markers defused by `NamingPrompt.fenced`.
 - Command instructions (#835, `NameNormalizer.commandInstructions`): a built-in match that is the leading command's argument (`/ptr:issue 596. Proceed…`, `/cmd #596, then …`; argument = id, optional `#`, trailing `.,;:!?`) is looked up whatever follows; the rest goes to the one-shot after the issue, fenced as "instructions to the agent (how to work, not what the work is)". Placeholder ignores them (`Issue #596`, branch `596-issue`). Unresolved -> thin (marker armed). A reference anywhere else keeps the bare-only rule.

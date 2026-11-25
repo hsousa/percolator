@@ -92,10 +92,16 @@ enum NameNormalizer {
         return title.isEmpty ? nil : title
     }
 
+    /// `text` without attachment tokens (`[Image #n]`, `[File #n]`), trimmed. A token says nothing about the work and
+    /// its `#n` is not an issue number, so everything that names from a prompt reads it through this.
+    static func withoutAttachmentTokens(_ text: String) -> String {
+        text.replacing(/[ \t]*\[(?:Image|File) #\d+\]/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// The session's name before the one-shot answers: the prompt excerpt, or with a reference the excerpt of what is
     /// left plus ` (label)`; a reference with nothing else is `Issue #209` (`label` alone when it has no `#`).
     static func placeholderName(prompt: String, match: ReferenceMatch?) -> String {
-        guard let match else { return PromptExcerpt.make(prompt) }
+        guard let match else { return PromptExcerpt.make(withoutAttachmentTokens(prompt)) }
         let rest = placeholderRest(prompt: prompt, match: match)
         if rest.isEmpty { return match.label.hasPrefix("#") ? "Issue \(match.label)" : match.label }
         return "\(PromptExcerpt.make(rest)) (\(match.label))"
@@ -108,7 +114,7 @@ enum NameNormalizer {
             let rest = placeholderRest(prompt: prompt, match: match)
             text = "\(match.id) " + (rest.isEmpty ? "issue" : withoutEllipsis(PromptExcerpt.make(rest)))
         } else {
-            text = withoutEllipsis(PromptExcerpt.make(prompt))
+            text = withoutEllipsis(PromptExcerpt.make(withoutAttachmentTokens(prompt)))
         }
         return branch(text) ?? "session"
     }
@@ -156,6 +162,7 @@ enum NameNormalizer {
     /// to work, not what the work is (the issue does). Nil for a reference anywhere else (`fix #2 in the parser`) or a
     /// configured reference.
     static func commandInstructions(prompt: String, match: ReferenceMatch?) -> String? {
+        let prompt = withoutAttachmentTokens(prompt)
         guard let match, match.reference == ResolvedAutoName.builtInReference, prompt.hasPrefix("/") else { return nil }
         let parts = prompt.split(maxSplits: 2, whereSeparator: \.isWhitespace)
         guard parts.count >= 2 else { return nil }

@@ -4,7 +4,7 @@ CEF host `Percolator Browser Host.app` (embedded `Contents/Helpers`), owned by t
 
 ## Layout
 - New logic goes in pure C++20 units (std + POSIX, tested without CEF), not `.mm` anonymous namespaces. Every `.mm/.cc/.m` in `src/` except `helper.cc` (linked alone into the 4 helpers) links into the host.
-- Switch change = change rows in `units_tests.cc` `TestLaunchSwitches`. Swift twins, keep in sync: `BrowserHostProtocol.swift` (+ `BrowserHostSurface` = `inspector_secret.h` ids, `inspectorSurfaceIdsMatchTheHost` = `TestSecrets`), `BrowserHostInput`, `BrowserRemoteInput` (`allowedCommands`; `hostArgs()` rows in `BrowserRemoteInputHostTests` = arg maps here), `UnixSocketHostLauncher.sandboxOffSwitches`. `BrowserHostProtocolTests.hostFormattedLinesDecode` lines are byte-identical to `protocol_tests.cc` `TestFormat` (`TestNativeEvents` `menu` = `hostFormattedNativeEventDecodes`).
+- Switch change = change rows in `units_tests.cc` `TestLaunchSwitches`. Swift twins, keep in sync: `BrowserHostProtocol.swift` (+ `BrowserHostSurface` = `inspector_secret.h` ids, `inspectorSurfaceIdsMatchTheHost` = `TestSecrets`), `BrowserHostInput`, `BrowserRemoteInput` (`allowedCommands`; `hostArgs()` rows in `BrowserRemoteInputHostTests` = arg maps here), `UnixSocketHostLauncher.sandboxOffSwitches`, `PrivateHost` (= `PrivateHostKey`, ADR 0024). `BrowserHostProtocolTests.hostFormattedLinesDecode` lines are byte-identical to `protocol_tests.cc` `TestFormat` (`TestNativeEvents` `menu` = `hostFormattedNativeEventDecodes`).
 
 ## Build / sign
 - `fetch-cef.sh` pins `scripts/browser-host/cef/VERSION`; renames only onto an absent dest (BSD `mv` nests).

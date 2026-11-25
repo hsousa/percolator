@@ -43,12 +43,12 @@ struct CdpError {
 // nullopt = allowed. Order: host-reserved screencast methods; sessionId; allowlist (Runtime.evaluate,
 // Runtime.callFunctionOn, Page.captureScreenshot|getLayoutMetrics|getNavigationHistory|navigate,
 // Emulation.setEmulatedMedia|setDeviceMetricsOverride, DOM.* except DOM.setFileInputFiles, Input.*, Accessibility.*,
-// Log.*, Console.*); Page.navigate: url string, http/https, ClassifyUrl(url, origin) allowed; Input.* `commands`
+// Log.*, Console.*); Page.navigate: url string, http/https, ClassifyUrl(url, origin, allowed) allowed (`allowed` = the page's private host); Input.* `commands`
 // (dispatchKeyEvent editing commands): each a string naming an allowed editing command (no clipboard: copy/cut/paste
 // are not editing commands here).
 // Also: Input.dispatchDragEvent without an object `data`, or with `data.files` present and not an empty array
 // (-32601); Runtime.evaluate / callFunctionOn script > kMaxCdpScript (-32602).
-std::optional<CdpError> CdpRefusal(const CdpCall& call, Origin origin);
+std::optional<CdpError> CdpRefusal(const CdpCall& call, Origin origin, std::string_view allowed = {});
 
 // `scheme://host:port` of an http/https URL (scheme and host lowercased, userinfo dropped, default port 80/443 filled
 // in, IPv6 literal kept in brackets); nullopt for any other scheme, no authority, an empty host or a bad port.
@@ -64,7 +64,8 @@ bool IsAuditedCdpMethod(std::string_view method);
 
 // What the host applies to one cdp call: CdpRefusal first (a refused call spends no token), then, for an audited
 // method, one token from the tab's `limiter` at monotonic `now` (none left: -32000 "rate limited", not queued).
-std::optional<CdpError> CdpGate(const CdpCall& call, Origin origin, RateLimiter& limiter, double now);
+std::optional<CdpError> CdpGate(const CdpCall& call, Origin origin, RateLimiter& limiter, double now,
+                                std::string_view allowed = {});
 
 // FNV-1a 64 (offset 0xcbf29ce484222325, prime 0x100000001b3).
 uint64_t Fnv1a(std::string_view bytes);

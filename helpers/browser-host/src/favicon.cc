@@ -20,14 +20,15 @@ bool StartsWithNoCase(const std::string& s, const char* prefix) {
 
 }  // namespace
 
-std::optional<std::string> PickFaviconUrl(const std::vector<std::string>& candidates, Origin origin) {
+std::optional<std::string> PickFaviconUrl(const std::vector<std::string>& candidates, Origin origin,
+                                          std::string_view allowed) {
   for (const std::string& url : candidates) {
     if (StartsWithNoCase(url, "data:image/")) {
       if (url.size() <= kMaxFaviconDataUrlBytes) return url;
       continue;
     }
     if (!IsHttpScheme(url) || url.size() > kMaxFaviconUrlBytes) continue;
-    if (SubresourceVerdict(url, origin) == Verdict::Allow) return url;
+    if (SubresourceVerdict(url, origin, allowed) == Verdict::Allow) return url;
   }
   return std::nullopt;
 }

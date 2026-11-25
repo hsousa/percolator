@@ -6,7 +6,7 @@
 # Needs Pillow (PIL) in this interpreter's site-packages: python3 -I ignores the user site (exit 2 without it).
 # pbhtool: swiftc -O helpers/browser-host/tests/pbhtool.swift -o <dir>/pbhtool (counts windows by pid, prints `input`
 # description args for click/key/scroll). Covers: ready, ctx/title/loading/url, one window per tab, policy (agent/person, file:, link-local,
-# page-initiated, 302), subresource policy (fetch/img/WebSocket per origin, link-local, redirect), cdp (allowlist, #537 site vs committed origin, agent Network.enable refused + no Network.* cdp events,
+# page-initiated, 302, agent private hosts), subresource policy (fetch/img/WebSocket per origin, link-local, redirect), cdp (allowlist, #537 site vs committed origin, agent Network.enable refused + no Network.* cdp events,
 # agent origin), JS dialogs, popups, downloads, input descriptions (click, typing, scroll, key.unhandled; raw
 # rubber band (#345: fling past the page end shifts the stripes), pinch (#345: described magnify raises visualViewport.scale, malformed refused, cancel harmless), type=event, Fn key code, modifier down without its bit, NaN, unknown arg -> invalidRequest + stats input_refused;
 # #373 modifier keys alone -> keydown/keyup with left/right code and Caps Lock state, no key.unhandled), two-finger history
@@ -69,6 +69,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         hits.append(self.path)
         if self.path.startswith("/hit/"):
             self.send_response(204); self.end_headers(); return
+        if self.path.startswith("/302cross"):
+            self.send_response(302)
+            self.send_header("Location", "http://a.localhost:%d/index.html?crossed" % self.server.server_address[1])
+            self.end_headers(); return
         if self.path.startswith("/302"):
             self.send_response(302); self.send_header("Location", "http://169.254.169.254/"); self.end_headers(); return
         return super().do_GET()
@@ -741,13 +745,20 @@ try:
 
     r = req("tab.create", id="t1", url="about:blank")
     check(r and not r["ok"] and r["code"] == "tabExists", "duplicate id -> tabExists %s" % r)
+    # ADR 0024: an agent reaches the private host it asks for (the daemon gates that), and no other from there.
+    ma = mark()
     r = req("nav", "t1", url=ORIGIN + "/index.html?agent", origin="agent")
-    check(r and not r["ok"] and r["code"] == "blocked" and r["message"] == "local-network", "agent nav to loopback blocked %s" % r)
-    r = req("tab.create", id="tA", url=ORIGIN + "/index.html", origin="agent")
-    check(r and not r["ok"] and r["code"] == "blocked", "agent tab.create to loopback blocked %s" % r)
+    check(r and r["ok"] and wait_event(ev("url", "t1", url=ORIGIN + "/index.html?agent"), ma) is not None, "agent nav to loopback loads %s" % r)
+    wait_event(ev("loading", "t1", loading="false"), ma)
+    ma = mark()
+    r = req("nav", "t1", url=ORIGIN + "/302cross", origin="agent")
+    e = wait_event(ev("nav.blocked", "t1"), ma)
+    check(e is not None and e["data"]["reason"] == "local-network" and e["data"]["redirect"] == "true",
+          "agent 302 to another private host -> nav.blocked %s" % (e and e["data"]))
+    check(not any("crossed" in h for h in hits), "the other private host got no request")
     for o in ("agent", "person"):
-        r = req("nav", "t1", url="file:///etc/hosts", origin=o)
-        check(r and not r["ok"] and r["code"] == "blocked" and r["message"] == "scheme", "file:/// blocked for %s %s" % (o, r))
+        r = req("nav", "t1", url="file://server/etc/hosts", origin=o)
+        check(r and not r["ok"] and r["code"] == "blocked" and r["message"] == "scheme", "file://host blocked for %s %s" % (o, r))
         r = req("nav", "t1", url="http://169.254.169.254/", origin=o)
         check(r and not r["ok"] and r["code"] == "blocked" and r["message"] == "link-local", "169.254.169.254 blocked for %s %s" % (o, r))
     m1 = mark()
@@ -1379,7 +1390,8 @@ try:
     media_rounds(1)
 
     # Subresources: person-origin page loads its own server's fetch/img/WebSocket; link-local is blocked for it,
-    # directly and through a redirect. After a cdp call (origin agent) the same loads to loopback are blocked.
+    # directly and through a redirect. After a cdp call (origin agent) the page still loads its own host, never another
+    # private one (a.localhost).
     mp = mark()
     r = req("tab.create", id="tP", url=ORIGIN + "/probe.html?tag=person")
     e = wait_event(lambda e: e["event"] == "title" and e.get("tab") == "tP" and e["data"]["title"].startswith("probe person"), mp, timeout=10)
@@ -1392,8 +1404,10 @@ try:
     check(m and "error" in m, "agent Network.enable refused %s" % m)
     r, m = cdp("tP", "Runtime.evaluate", expression="probe('agent')", awaitPromise=True)
     print("agent probe:", m and m.get("result", {}).get("result", {}).get("value"), [h for h in hits if "agent" in h])
-    check(m and not any(h.startswith("/hit/fetch-agent") or h.startswith("/hit/img-agent") for h in hits),
-          "agent origin (after cdp): fetch/img to loopback blocked")
+    check(m and all(any(h.startswith("/hit/%s-agent" % k) for h in hits) for k in ("fetch", "img")),
+          "agent origin (after cdp): fetch/img to the page's own host load")
+    check(any(h.startswith("/hit/cross-person") for h in hits), "person-origin page reaches another private host")
+    check(m and not any(h.startswith("/hit/cross-agent") for h in hits), "agent origin: another private host blocked")
     netev = [e for e in allev[mp:] if e["event"] == "cdp" and e.get("tab") == "tP" and json.loads(e["data"]["m"]).get("method", "").startswith("Network.")]
     check(not netev, "no Network.* cdp events forwarded after agent cdp + network-producing probe (%d)" % len(netev))
     # KNOWN GAP (CEF 156, measured #341): WebSocket handshakes never reach CefResourceRequestHandler, and host-internal
@@ -1401,12 +1415,12 @@ try:
     # block the agent fetch) and {"urlPatterns":[{"urlPattern":"ws://*:*/*","block":true}]}, each with and without
     # Network.enable, all replied ok and the ws:// handshake still reached this server. Printed, not a failure; flip to
     # a check once covered (docs/internals/browser-host.md Page rules).
-    print("KNOWN GAP agent WebSocket to loopback reached the server:", any(h.startswith("/hit/ws-agent") for h in hits))
+    print("agent WebSocket to its own host reached the server:", any(h.startswith("/hit/ws-agent") for h in hits))
     log = open(errp).read()
     check("resource load blocked (link-local" in log, "link-local subresource blocked (log)")
     check("blocked (link-local" in log and ("resource redirect blocked (link-local" in log or log.count("resource load blocked (link-local") >= 2),
           "subresource redirect to link-local blocked (log)")
-    check("resource load blocked (local-network, origin agent" in log, "agent loopback subresource blocked (log)")
+    check("resource load blocked (local-network, origin agent" in log, "agent subresource to another private host blocked (log)")
     st = req("stats")
     check(st["ok"] and int(st["result"]["resources_blocked"]) > 0, "stats resources_blocked %s" % st["result"])
     req("tab.destroy", "tP")
@@ -1876,7 +1890,7 @@ try:
     check(e is not None and wait_event(ev("tab.crashed", "n1"), m_c) is not None and cancelled(e["data"]["id"], m_c) is not None,
           "renderer crash while a select is held: tab.crashed + native.cancelled")
     check(poll(lambda: not held()) and alive() and nstat("native_pending") == "0", "renderer crash ended the hold, nothing pending")
-    # origin person: these tabs got cdp calls (agent), and an agent reload of 127.0.0.1 is blocked (local-network).
+    # origin person: these tabs got cdp calls (agent).
     for tab in ("n1", "n2", "t1"): req("reload", tab, origin="person")
     check(wait_event(ev("loading", "n1", loading="false"), m_c, timeout=15) is not None and
           wait_event(ev("loading", "n2", loading="false"), m_c, timeout=15) is not None, "n1, n2 recovered by a reload")

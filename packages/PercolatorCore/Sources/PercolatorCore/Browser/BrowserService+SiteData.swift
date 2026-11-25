@@ -3,7 +3,7 @@ import PercolatorProtocol
 
 /// Clearing a site's stored data (#321): the person's `browserSites.clear`.
 extension BrowserService {
-    /// Clears cookies and storage of `site` (a canonical site: `PublicSuffix.site(forHost:)` of itself, else `invalidRequest`
+    /// Clears cookies and storage of `site` (a canonical site: `PublicSuffix.site(forHost:)` or `PrivateHost.key` of itself, else `invalidRequest`
     /// with no host traffic). Grants stay; this is not a revoke. Person-only (`RequestHandler` refuses tools).
     ///
     /// One host op, `site.clear{site}` (no tab): the host clears the cookies of the site and its subdomains and the
@@ -18,12 +18,16 @@ extension BrowserService {
     /// every subdomain. A lost host, `stop` or a cancelled caller is `browserUnavailable` (as for any host op).
     func clearSiteData(project: String, site: String) async throws {
         _ = project // grants are per project, stored data is the browser profile's
-        guard PublicSuffix.site(forHost: site) == site else {
+        // A private approval's site is an exact host (ADR 0024), narrower than its registrable site.
+        guard PublicSuffix.site(forHost: site) == site || PrivateHost.key(forHost: site) == site else {
             throw ProtocolError(code: .invalidRequest, message: "\(site) isn't a site")
         }
         guard !stopped, let client else { throw Self.unavailable }
         do {
-            _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.siteClear, args: ["site": site]))
+            // `localhost` stands for its address too: one op each.
+            for name in site == "localhost" ? [site, "127.0.0.1"] : [site] {
+                _ = try await client.send(BrowserHostRequest(op: BrowserHostOp.siteClear, args: ["site": name]))
+            }
         } catch {
             // `stop` cancels in-flight host requests: the caller sees the browser gone, not a cancellation.
             if stopped || error is CancellationError { throw Self.unavailable }

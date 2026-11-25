@@ -28,6 +28,12 @@ public enum PublicSuffix {
         return site(forHost: host)
     }
 
+    /// What one browser approval of `url` covers (ADR 0024): a private host's own key, else the site.
+    public static func approvalSite(forURL url: String) -> String? {
+        guard let site = site(forURL: url), let host = URLComponents(string: url)?.host else { return nil }
+        return PrivateHost.key(forHost: host) ?? site
+    }
+
     /// nil = not a usable site (empty, invalid, over-long, control/space characters, empty label).
     public static func site(forHost raw: String) -> String? {
         var host = raw.lowercased()
@@ -67,7 +73,9 @@ public enum PublicSuffix {
     private static func isIPv4(_ host: String) -> Bool {
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         return parts.count == 4 && parts.allSatisfy { part in
-            !part.isEmpty && part.allSatisfy { $0.isASCII && $0.isNumber } && Int(part).map { $0 <= 255 } == true
+            // No leading zero: the browser reads one as octal, another address.
+            !part.isEmpty && (part == "0" || part.first != "0") && part.allSatisfy { $0.isASCII && $0.isNumber }
+                && Int(part).map { $0 <= 255 } == true
         }
     }
 }

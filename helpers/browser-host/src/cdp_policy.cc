@@ -69,7 +69,7 @@ bool IsAllowedEditingCommand(const std::string& name, bool exact) {
   return false;
 }
 
-std::optional<CdpError> CdpRefusal(const CdpCall& call, Origin origin) {
+std::optional<CdpError> CdpRefusal(const CdpCall& call, Origin origin, std::string_view allowed) {
   const std::string& m = call.method;
   if (StartsWith(m, "Page.screencast") || m == "Page.startScreencast" || m == "Page.stopScreencast") {
     return NotAllowed("reserved by the host");
@@ -88,7 +88,7 @@ std::optional<CdpError> CdpRefusal(const CdpCall& call, Origin origin) {
   if (m == "Page.navigate") {
     if (!call.has_url) return BadParams("url required");
     if (!IsHttpScheme(call.url)) return BadParams("url scheme not allowed (http, https)");
-    if (Verdict v = CheckNavigation(call.url, origin, NavEntry::Cdp); v != Verdict::Allow) {
+    if (Verdict v = CheckNavigation(call.url, origin, NavEntry::Cdp, allowed); v != Verdict::Allow) {
       return BadParams(std::string("url blocked: ") + VerdictReason(v));
     }
   }
@@ -188,8 +188,9 @@ bool IsAuditedCdpMethod(std::string_view method) {
   return method == "Runtime.evaluate" || method == "Runtime.callFunctionOn";
 }
 
-std::optional<CdpError> CdpGate(const CdpCall& call, Origin origin, RateLimiter& limiter, double now) {
-  if (std::optional<CdpError> err = CdpRefusal(call, origin)) return err;
+std::optional<CdpError> CdpGate(const CdpCall& call, Origin origin, RateLimiter& limiter, double now,
+                                std::string_view allowed) {
+  if (std::optional<CdpError> err = CdpRefusal(call, origin, allowed)) return err;
   if (IsAuditedCdpMethod(call.method) && !limiter.Allow(now)) return CdpError{-32000, "rate limited"};
   return std::nullopt;
 }

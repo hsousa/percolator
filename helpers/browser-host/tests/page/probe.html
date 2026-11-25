@@ -3,7 +3,8 @@
 <title>probe</title>
 <script>
 // Subresource probe (real-host drive): fetch, <img> and WebSocket to this page's own server (/hit/<kind>-<tag>,
-// the server records the paths it sees), plus fetches to link-local directly and through a redirect (/302sub).
+// the server records the paths it sees), plus fetches to link-local directly and through a redirect (/302sub), and one
+// to another private host (a.localhost).
 // probe(tag) resolves once every attempt settled (or after 1.5 s); ?tag=<t> runs it on load and sets the title.
 function probe(tag) {
   const settle = (p) => Promise.race([p.then(() => "ok", () => "err"), new Promise((r) => setTimeout(() => r("timeout"), 1500))]);
@@ -28,6 +29,7 @@ function probe(tag) {
     settle(ws),
     settle(fetch("http://169.254.169.254/hit-" + tag, { mode: "no-cors" })),
     settle(fetch("/302sub?" + tag, { mode: "no-cors" })),
+    settle(fetch("http://a.localhost:" + location.port + "/hit/cross-" + tag, { mode: "no-cors" })),
   ]).then((r) => r.join(","));
 }
 const tag = new URLSearchParams(location.search).get("tag");

@@ -85,7 +85,18 @@ std::vector<Row> Rows() {
       {"http://223.255.255.255/", kAllow, kAllow},
       {"http://localhost.localdomain/", kLocal, kAllow},
       {"http://LOCALHOST.localdomain./", kLocal, kAllow},
-      {"http://localdomain/", kAllow, kAllow},
+      {"http://localdomain/", kLocal, kAllow},  // single label
+      // Private names beyond .local (ADR 0024).
+      {"http://nas/", kLocal, kAllow},
+      {"http://mac-mini:8080/", kLocal, kAllow},
+      {"http://nas.lan/", kLocal, kAllow},
+      {"http://router.home.arpa./", kLocal, kAllow},
+      {"http://db.corp.internal/", kLocal, kAllow},
+      {"http://nas.tail123.ts.net/", kLocal, kAllow},
+      {"http://NAS.Tail123.TS.NET/", kLocal, kAllow},
+      {"http://lan.example.com/", kAllow, kAllow},
+      {"http://ts.net.example.com/", kAllow, kAllow},
+      {"http://internal.example.com/", kAllow, kAllow},
       // CGNAT 100.64/10 (tailnets): LAN equivalent.
       {"http://100.63.255.255/", kAllow, kAllow},
       {"http://100.64.0.0/", kLocal, kAllow},
@@ -107,7 +118,7 @@ std::vector<Row> Rows() {
       {"http://256.0.0.1../", kMalformed, kMalformed},
       {"http://[fe00::1]/", kAllow, kAllow},
       {"http://localhost.example.com/", kAllow, kAllow},
-      {"http://notlocalhost/", kAllow, kAllow},
+      {"http://notlocalhost.com/", kAllow, kAllow},
       {"http://local.example.com/", kAllow, kAllow},
       {"http://example.local.com/", kAllow, kAllow},
       {"http://xn--bcher-kva.example/", kAllow, kAllow},
@@ -282,7 +293,7 @@ std::vector<Row> Rows() {
       {"http://256.0.0.1/", kMalformed, kMalformed},
       {"http://1.2.3.4.5/", kMalformed, kMalformed},
       {"http://1.2.3.09/", kMalformed, kMalformed},
-      {"http://0x1g/", kAllow, kAllow},  // not a number: a (bogus) domain, DNS decides
+      {"http://0x1g/", kLocal, kAllow},  // not a number: a (bogus) domain, DNS decides
       {"http://1..2/", kMalformed, kMalformed},
       {"http://99999999999999999999999/", kMalformed, kMalformed},
       {"http://%zz/", kMalformed, kMalformed},
@@ -324,7 +335,7 @@ std::vector<Row> Rows() {
       {"http://\xC4\x81" "calhost.localdomain/", kLocal, kAllow},
       {"http://\xC4\x81.com/", kAllow, kAllow},
       {"http://\xC4\x81" "x.example/", kAllow, kAllow},
-      {"http://m\xC3\xBCller/", kAllow, kAllow},                // Latin-1 letters never fold to ASCII
+      {"http://m\xC3\xBCller/", kLocal, kAllow},                // Latin-1 letters never fold to ASCII
       {"http://\xD0\xBF\xD1\x80\xD0\xB8\xD0\xBC\xD0\xB5\xD1\x80.\xD1\x80\xD1\x84/", kAllow, kAllow},  // Cyrillic IDN TLD
       {"http://\xE4\xBE\x8B\xE3\x81\x88.\xE3\x83\x86\xE3\x82\xB9\xE3\x83\x88/", kAllow, kAllow},      // Japanese
       {"http://\xC4\xB0/", kMalformed, kMalformed},  // U+0130 -> "i" + combining dot
@@ -367,12 +378,40 @@ void AppendFoldRows(std::vector<Row>& rows) {
     }
   }
 }
+void TestPrivateHostKey() {
+  using pbh::PrivateHostKey;
+  for (const char* url : {"http://localhost:3000/", "http://127.0.0.1/", "https://[::1]:8443/x", "http://127.1/",
+                          "http://LOCALHOST./", "http://[0:0:0:0:0:0:0:1]/"}) {
+    CHECK_CTX(PrivateHostKey(url) == "localhost", url);
+  }
+  for (const char* url : {"https://example.com/", "http://8.8.8.8/", "http://169.254.169.254/", "file:///tmp/a",
+                          "about:blank", "ws://127.0.0.1/", "http://127.0.0.1:x/", ""}) {
+    CHECK_CTX(PrivateHostKey(url).empty(), url);
+  }
+  CHECK(!PrivateHostKey("http://nas.lan/").empty());
+  CHECK(PrivateHostKey("http://nas.lan:81/a") == PrivateHostKey("https://NAS.LAN./b"));
+  CHECK(PrivateHostKey("http://192.168.1.10/") == PrivateHostKey("http://0xc0a8010a/"));
+  CHECK(PrivateHostKey("http://[fd00::1]/") == PrivateHostKey("http://[fd00:0::0001]/"));
+  CHECK(PrivateHostKey("http://nas.lan/") != PrivateHostKey("http://other.lan/"));
+  CHECK(PrivateHostKey("http://a.localhost/") != PrivateHostKey("http://localhost/"));
+  CHECK(PrivateHostKey("http://127.0.0.2/") != PrivateHostKey("http://localhost/"));
+  // The allowance opens that host alone, and never a link-local, scheme or malformed verdict.
+  const std::string nas = PrivateHostKey("http://nas.lan/");
+  CHECK(ClassifyUrl("http://nas.lan:9/x", Origin::Agent, nas) == kAllow);
+  CHECK(ClassifyUrl("http://other.lan/", Origin::Agent, nas) == kLocal);
+  CHECK(ClassifyUrl("http://localhost/", Origin::Agent, nas) == kLocal);
+  CHECK(ClassifyUrl("http://127.0.0.1:5/", Origin::Agent, "localhost") == kAllow);
+  CHECK(ClassifyUrl("http://169.254.169.254/", Origin::Agent, "localhost") == kLinkLocal);
+  CHECK(ClassifyUrl("ftp://nas.lan/", Origin::Agent, nas) == kScheme);
+}
+
 }  // namespace
 
 int main() {
   std::vector<Row> rows = Rows();
   AppendFoldRows(rows);
   for (const Row& row : rows) Expect(row);
+  TestPrivateHostKey();
 
   CHECK(std::strcmp(pbh::VerdictReason(kAllow), "") == 0);
   CHECK(std::strcmp(pbh::VerdictReason(kScheme), "scheme") == 0);

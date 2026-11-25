@@ -17,8 +17,8 @@ public enum BrowserTools {
         name: "browser_open",
         description: """
             Open a web page in a browser tab of this Percolator session, where the person can see it next to the \
-            conversation. Give url (http or https; a loopback or local-network address is refused (local-network), as in \
-            browser_navigate) or path: a local HTML file (a mockup or page you wrote) opens rendered as a file:// page. \
+            conversation. Give url (http or https, local and private-network addresses included: a site the person has not \
+            approved yet needs their answer in Percolator first; never open it in the system browser unless they ask) or path: a local HTML file (a mockup or page you wrote) opens rendered as a file:// page. \
             In such a page ES modules and fetch() don't load: bundle or inline its scripts; relative CSS, scripts and \
             images beside it load. Reuses the session's tab already showing that address; a new tab joins the session's \
             other browser tabs where the person put them. To show a change to a page you opened, browser_reload its tab \

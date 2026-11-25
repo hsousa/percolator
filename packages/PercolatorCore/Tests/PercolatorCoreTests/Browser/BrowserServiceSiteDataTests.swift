@@ -123,6 +123,22 @@ import PercolatorProtocol
         }
     }
 
+    /// ADR 0024: a private approval's site is an exact host, whose registrable site is broader.
+    @Test(arguments: ["nas.tail123.ts.net", "a.b.lan", "db.corp.internal"])
+    func aPrivateHostSiteIsCleared(site: String) async throws {
+        try await withRig { rig in
+            try await rig.service.clearSiteData(project: "/p", site: site)
+            #expect(clears(rig).map(\.args) == [["site": site]])
+        }
+    }
+
+    @Test func clearingLocalhostClearsItsAddressAliasToo() async throws {
+        try await withRig { rig in
+            try await rig.service.clearSiteData(project: "/p", site: "localhost")
+            #expect(clears(rig).map(\.args) == [["site": "localhost"], ["site": "127.0.0.1"]])
+        }
+    }
+
     @Test func aSiteThatIsNotCanonicalIsRefusedWithoutHostTraffic() async throws {
         try await withRig { rig in
             for site in ["www.example.com", "EXAMPLE.com", "https://x", "", "example.com."] {

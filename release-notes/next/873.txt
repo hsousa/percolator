@@ -1,1 +1,0 @@
-FIXED: Agents opening a loopback address in the browser are now refused like navigating there. (#873)

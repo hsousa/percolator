@@ -433,6 +433,73 @@ private func protocolCode(_ body: () async throws -> Void) async -> ProtocolErro
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func oneApprovalCoversEveryLoopbackAliasAndPort() async throws {
+        let rig = ApprovalRig(); defer { rig.clean() }
+        let task = rig.start(url: "http://127.0.0.1:4777/job")
+        try await rig.announced(1)
+        let request = try #require(rig.recorder.requested.first)
+        #expect(request.site == "localhost")
+        try await rig.approvals.answer(requestID: request.id, .allow)
+        try await finish(task)
+        try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: "http://localhost:3000/")
+        try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: "http://[::1]/")
+        #expect(rig.recorder.requested.count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPrivateHostApprovalNeverCoversAnotherHost() async throws {
+        let rig = ApprovalRig(); defer { rig.clean() }
+        let first = rig.start(url: "http://nas.tail123.ts.net/")
+        try await rig.announced(1)
+        #expect(rig.recorder.requested[0].site == "nas.tail123.ts.net")
+        try await rig.approvals.answer(requestID: rig.recorder.requested[0].id, .allow)
+        try await finish(first)
+        let second = rig.start(url: "http://db.tail123.ts.net/")
+        try await rig.announced(1)
+        #expect(rig.recorder.requested.last?.site == "db.tail123.ts.net")
+        second.cancel()
+        _ = await second.result
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        ("tail123.ts.net", "http://nas.tail123.ts.net/"),
+        ("127.0.0.1", "http://localhost:3000/"),
+        ("::1", "http://127.0.0.1/"),
+        ("localhost", "http://[::1]:8080/"),
+        ("b.lan", "http://a.b.lan/"),
+    ])
+    func aSavedBroaderOrAliasDenyStillBinds(saved: String, url: String) async {
+        let rig = ApprovalRig(); defer { rig.clean() }
+        await rig.store.set(project: "/p", site: saved, .deny)
+        #expect(await protocolCode { try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: url) } == .siteDenied)
+        #expect(rig.recorder.requested.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        ("tail123.ts.net", "http://nas.tail123.ts.net/"),
+        ("127.0.0.1", "http://localhost:3000/"),
+    ])
+    func aSavedBroaderOrAliasAllowAsksAgain(saved: String, url: String) async throws {
+        let rig = ApprovalRig(); defer { rig.clean() }
+        await rig.store.set(project: "/p", site: saved, .allow)
+        let task = rig.start(url: url)
+        try await rig.announced(1)
+        #expect(rig.recorder.requested.count == 1)
+        task.cancel()
+        _ = await task.result
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["localhost", "127.0.0.1"])
+    func aSavedDenyBindsDiscoveredDevServerPorts(saved: String) async {
+        let rig = ApprovalRig(); defer { rig.clean() }
+        rig.ports.ports = [5173]
+        await rig.store.set(project: "/p", site: saved, .deny)
+        #expect(await protocolCode {
+            try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: "http://localhost:5173/")
+        } == .siteDenied)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func firstGrantIsTrueUntilTheProjectHasOne() async throws {
         let rig = ApprovalRig(); defer { rig.clean() }
         let first = rig.start(url: "https://a.com")

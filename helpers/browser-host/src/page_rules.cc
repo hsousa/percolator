@@ -37,12 +37,42 @@ bool IsHttpScheme(const std::string& url) {
   return s == "http" || s == "https";
 }
 
-Verdict SubresourceVerdict(const std::string& url, Origin origin) {
+namespace {
+
+// The http(s) form of a request that uses the network (ws -> http, wss -> https), "" for every other scheme.
+std::string NetworkUrl(const std::string& url) {
   std::string s = Scheme(url);
-  if (s == "http" || s == "https") return ClassifyUrl(url, origin);
-  if (s == "ws") return ClassifyUrl("http" + url.substr(2), origin);
-  if (s == "wss") return ClassifyUrl("https" + url.substr(3), origin);
-  return Verdict::Allow;
+  if (s == "http" || s == "https") return url;
+  if (s == "ws") return "http" + url.substr(2);
+  if (s == "wss") return "https" + url.substr(3);
+  return "";
+}
+
+}  // namespace
+
+Verdict SubresourceVerdict(const std::string& url, Origin origin, std::string_view allowed) {
+  std::string network = NetworkUrl(url);
+  return network.empty() ? Verdict::Allow : ClassifyUrl(network, origin, allowed);
+}
+
+bool ForeignMainFrame(const std::string& url, const std::string& initiator, Origin origin) {
+  if (origin != Origin::Agent || !IsHttpScheme(initiator)) return false;
+  std::string key = PrivateHostKey(url);
+  return !key.empty() && PrivateHostKey(initiator) != key;
+}
+
+std::string AllowedForInitiator(const std::string& initiator, const std::string& page_key, const std::string& next_key) {
+  if (initiator.empty()) return page_key;
+  std::string key = PrivateHostKey(initiator);
+  if (key == page_key) return page_key;
+  return key == next_key ? next_key : "";
+}
+
+Verdict RequestChain::Check(const std::string& url, Origin origin) {
+  Verdict v = SubresourceVerdict(url, origin, allowed_);
+  std::string network = NetworkUrl(url);
+  if (!network.empty() && PrivateHostKey(network).empty()) allowed_.clear();
+  return v;
 }
 
 Verdict InspectorNavVerdict(const std::string& url) {
@@ -58,15 +88,22 @@ Verdict InspectorNavVerdict(const std::string& url) {
 
 std::string UrlWithoutQuery(const std::string& url) { return url.substr(0, url.find_first_of("?#")); }
 
-void OriginState::Request(Origin o) {
+void OriginState::Request(Origin o, const std::string& url) {
+  reload_ = false;
   if (o == Origin::Agent) {
     AgentControl();
   } else {
     pending_ = true;
   }
+  if (url.empty()) {
+    requested_.reset();
+  } else {
+    requested_ = PrivateHostKey(url);
+  }
 }
 
 void OriginState::AgentControl() {
+  if (pending_) requested_.reset();  // a person's address is never the agent's to reach
   current_ = Origin::Agent;
   navigation_ = Origin::Agent;
   pending_ = false;
@@ -77,15 +114,31 @@ void OriginState::RequestReload(Origin o) {
   reload_ = o == Origin::Agent;
 }
 
-Origin OriginState::OnNavigationStart(bool redirect, bool same_page) {
+Origin OriginState::OnNavigationStart(bool redirect, bool same_page, const std::string& url) {
   if (!redirect) {
     navigation_ = pending_ ? Origin::Person : current_;
     pending_ = false;
-    bool reload = reload_ && same_page && navigation_ == Origin::Agent;
+    // Only the requested address's own navigation takes its allowance: a page's may start first.
+    if (requested_ && *requested_ == PrivateHostKey(url)) {
+      chain_ = *requested_;
+      requested_.reset();
+    } else {
+      chain_ = reload_ && same_page ? PrivateHostKey(url) : page_key_;
+    }
     reload_ = false;
-    if (reload) return Origin::Person;
   }
+  allowed_ = chain_;
+  std::string key = PrivateHostKey(url);
+  next_key_ = !key.empty() && (navigation_ == Origin::Person || key == allowed_) ? key : "";
+  if (key.empty()) chain_.clear();  // later hops crossed a public address
   return navigation_;
+}
+
+void OriginState::OnCommit(const std::string& url) {
+  current_ = navigation_;
+  page_key_ = PrivateHostKey(url);
+  next_key_.clear();
+  if (requested_ && *requested_ != page_key_) requested_.reset();  // its navigation never started
 }
 
 bool GivesAgentControl(const std::string& op) { return op == "cdp"; }

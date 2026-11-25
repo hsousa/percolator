@@ -72,9 +72,11 @@ enum BrowserPortsFollow {
 /// Clear Cookies and Storage for the tab's site (#320): the target, wording and enablement. Pure
 /// (`BrowserSiteClearTests`); the daemon-side rules are Settings > Browser sites' (`BrowserSitesPaneModel`).
 enum BrowserSiteClear {
-    /// The canonical site (eTLD+1) of the tab's URL; nil for no URL, a non-web URL, or an IPv6 literal (the host rejects it).
+    /// What clearing the tab targets (`PublicSuffix.approvalSite`: the site, or a private host's own name, `localhost`
+    /// for its aliases); nil for no URL, a non-web URL, or an IPv6 literal (the host rejects it).
     static func site(of tab: BrowserTab?) -> String? {
-        guard let tab, let site = PublicSuffix.site(forURL: tab.url), BrowserSitesPaneModel.canClear(site) else { return nil }
+        guard let tab, let literal = PublicSuffix.site(forURL: tab.url), BrowserSitesPaneModel.canClear(literal),
+              let site = PublicSuffix.approvalSite(forURL: tab.url) else { return nil }
         return site
     }
 

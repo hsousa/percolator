@@ -20,7 +20,8 @@ import Testing
         #expect(BrowserSiteClear.site(of: Self.tab("https://docs.example.co.uk/a?b=1")) == "example.co.uk")
         #expect(BrowserSiteClear.site(of: Self.tab("http://www.example.com:8080/")) == "example.com")
         #expect(BrowserSiteClear.site(of: Self.tab("http://localhost:3000/")) == "localhost")
-        #expect(BrowserSiteClear.site(of: Self.tab("http://127.0.0.1:3000/")) == "127.0.0.1")
+        #expect(BrowserSiteClear.site(of: Self.tab("http://127.0.0.1:3000/")) == "localhost", "the daemon clears both")
+        #expect(BrowserSiteClear.site(of: Self.tab("http://a.b.lan/")) == "a.b.lan", "the exact private host")
     }
 
     @Test func thereIsNoClearTargetWithoutAWebSiteOrForAnIPv6Literal() {

@@ -34,9 +34,9 @@ enum BrowserNavigationTools {
             description: """
                 Load an http or https address in a browser tab of this Percolator session (replacing its page) and wait \
                 until it has loaded (up to 15 s). Old refs are gone afterwards: browser_snapshot again. Not repeated if \
-                the connection drops. A site the person has not approved yet needs their answer in Percolator first. A loopback or \
-                local-network address is refused (local-network), as browser_open refuses it. A local HTML file opens \
-                with browser_open and its path.
+                the connection drops. A site the person has not approved yet needs their answer in Percolator first. A page on a \
+                private address (localhost, LAN, tailnet) links and redirects only within that host (else local-network): \
+                navigate to the other one. A local HTML file opens with browser_open and its path.
                 """,
             inputSchema: SimulatorTools.schema([
                 "tab": BrowserTools.tabProperty,
@@ -98,8 +98,8 @@ enum BrowserNavigationTools {
                 description = """
                     Reload a browser tab's page (after you changed what it shows, e.g. a mock you are editing) and wait until \
                     it has loaded. Use it instead of opening a new address and closing the old tab: the tab stays where the \
-                    person put it. Not repeated if the connection drops. You cannot load a loopback or local-network \
-                    address, but a page the person loaded there reloads; a local HTML file opens with browser_open and its path.
+                    person put it. Not repeated if the connection drops. A local HTML file opens with browser_open and its \
+                    path.
                     """
                 verb = "Reloaded the page."
                 unchangedNote = "No new document loaded: the reload may not have happened."

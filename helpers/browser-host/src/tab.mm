@@ -7,7 +7,7 @@
 // scale changes.
 //
 // Ops (args are strings; numbers as decimal text; booleans "true"/"false"):
-//   tab.create{id,url,w,h[,origin]}  reply {w,h} (adjusted size, points)
+//   tab.create{id,url,w,h[,origin][,restore]}  reply {w,h} (adjusted size, points)
 //   tab.destroy
 //   nav{url[,origin]}  back/forward/reload[{origin}]
 //   geometry{w,h[,scale][,x,y][,below]}  integral points, even device pixels; reply {w,h,backing}
@@ -1452,9 +1452,13 @@ class TabManagerImpl final : public TabManager {
     if (!size) return reply(OpReply::Error(kCodeInvalidRequest, "w/h must be 1...16384"));
     double w = size->w, h = size->h;
     std::string url = Arg(a, "url") ? *Arg(a, "url") : "";
+    const bool restore = Arg(a, "restore") != nullptr;
     if (url.empty()) {
       url = "about:blank";  // the host's own blank page: not a navigation anyone asked for
-    } else if (Verdict v = CheckNavigation(url, origin, NavEntry::Nav); v != Verdict::Allow) {
+    } else if (Verdict v = CheckNavigation(url, origin, NavEntry::Nav, restore ? "" : PrivateHostKey(url));
+               v != Verdict::Allow) {
+      // The daemon authorized the address it asks for: its own private host is allowed (ADR 0024). A `restore` replay
+      // after a restart carries no authorization.
       Log("tab %s: create refused (%s)", id.c_str(), VerdictReason(v));
       return reply(OpReply::Error(kCodeBlocked, VerdictReason(v)));
     }
@@ -1469,7 +1473,11 @@ class TabManagerImpl final : public TabManager {
     PBHShadowWindow* win = MakeParkedWindow(parked, w, h);
     t->window = win;
     t->client = new PageClient(id, origin, sink_, t.get());
-    if (url == "about:blank") t->client->AllowInitialBlank();
+    if (url == "about:blank") {
+      t->client->AllowInitialBlank();
+    } else if (origin == Origin::Agent) {
+      t->client->RequestOrigin(origin, url);
+    }
 
     CefWindowInfo info;
     info.SetAsChild((__bridge CefWindowHandle)win.contentView, CefRect(0, 0, static_cast<int>(w), static_cast<int>(h)));
@@ -1492,14 +1500,15 @@ class TabManagerImpl final : public TabManager {
     Origin origin;
     if (!url || url->empty()) return reply(OpReply::Error(kCodeInvalidRequest, "nav needs a url"));
     if (!OriginArg(a, Origin::Person, &origin)) return reply(OpReply::Error(kCodeInvalidRequest, "bad origin"));
-    if (Verdict v = CheckNavigation(*url, origin, NavEntry::Nav); v != Verdict::Allow) {
+    if (Verdict v = CheckNavigation(*url, origin, NavEntry::Nav, PrivateHostKey(*url)); v != Verdict::Allow) {
       Log("tab %s: nav refused (%s, origin %s)", t->id.c_str(), VerdictReason(v),
           origin == Origin::Agent ? "agent" : "person");
       return reply(OpReply::Error(kCodeBlocked, VerdictReason(v)));
     }
     if (!t->CanQueue()) return reply(OpReply::Error(kCodeBusy, "too many ops before the page exists"));
-    t->client->RequestOrigin(origin);  // Agent now; Person from the next main-frame navigation (page_rules.h)
+    // Agent now; Person from the next main-frame navigation (page_rules.h).
     std::string u = *url;
+    t->client->RequestOrigin(origin, u);
     t->WhenReady(nullptr, [t, u] { t->browser->GetMainFrame()->LoadURL(u); });
     reply(OpReply::Ok());
   }
@@ -1698,7 +1707,7 @@ class TabManagerImpl final : public TabManager {
       err = CdpSiteRefusal(*site, main ? Str(main->GetURL()) : "");
     }
     const bool site_refused = err.has_value();
-    if (!err) err = CdpGate(call, t->client->origin(), t->evalLimiter, gNowSeconds());
+    if (!err) err = CdpGate(call, t->client->origin(), t->evalLimiter, gNowSeconds(), t->client->page_key());
     if (IsAuditedCdpMethod(call.method)) {
       cdp_audited_++;
       Log("%s", AuditLine(t->id, call.method, script, err).c_str());  // hash only, never the script
@@ -2137,7 +2146,7 @@ void Tab::OnFaviconURLChange(CefRefPtr<CefBrowser> b, const std::vector<std::str
   CefRefPtr<CefFrame> main = b->GetMainFrame();
   std::string page = main ? Str(main->GetURL()) : "";
   if (!IsHttpScheme(page)) return;  // the daemon keeps favicons for http(s) pages only
-  std::optional<std::string> pick = PickFaviconUrl(urls, client->origin());
+  std::optional<std::string> pick = PickFaviconUrl(urls, client->origin(), client->page_key());
   if (!pick) {
     Emit("favicon", {{"url", ClipEventUrl(page)}, {"png", ""}});
     return;

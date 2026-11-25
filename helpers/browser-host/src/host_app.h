@@ -97,7 +97,6 @@ class PageObserver {
 class PageClient : public CefClient,
                    public CefLifeSpanHandler,
                    public CefRequestHandler,
-                   public CefResourceRequestHandler,
                    public CefJSDialogHandler,
                    public CefDownloadHandler,
                    public CefPermissionHandler,
@@ -118,11 +117,17 @@ class PageClient : public CefClient,
     std::lock_guard<std::mutex> lock(origin_mutex_);
     return origin_.current();
   }
-  void RequestOrigin(Origin o) {
+  // The private host of the committed page ("" = public): what an Agent may also reach (ADR 0024). Any thread.
+  std::string page_key() const {
     std::lock_guard<std::mutex> lock(origin_mutex_);
-    origin_.Request(o);
+    return origin_.page_key();
   }
-  void RequestReload(Origin o) {  // RequestOrigin for a reload: an Agent one may re-load the committed page (#873)
+  // `url`: the address a nav / tab.create asks for, which an Agent may then reach.
+  void RequestOrigin(Origin o, const std::string& url = {}) {
+    std::lock_guard<std::mutex> lock(origin_mutex_);
+    origin_.Request(o, url);
+  }
+  void RequestReload(Origin o) {  // RequestOrigin for a reload: an Agent one may re-load the shown address
     std::lock_guard<std::mutex> lock(origin_mutex_);
     origin_.RequestReload(o);
   }
@@ -169,20 +174,15 @@ class PageClient : public CefClient,
                       bool user_gesture, bool is_redirect) override;
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, TerminationStatus status, int error_code,
                                  const CefString& error_string) override;
-  // IO thread: every request of this browser gets this client as its resource handler.
+  // IO thread. One RequestGuard per request: subresources, fetch/XHR, WebSocket handshakes, sub-frame documents, each
+  // with its redirects, by RequestChain with the tab's current origin; blocked -> cancelled (logged, no event). Never
+  // the main-frame document (OnBeforeBrowse owns it).
   CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(CefRefPtr<CefBrowser> browser,
                                                                  CefRefPtr<CefFrame> frame,
                                                                  CefRefPtr<CefRequest> request, bool is_navigation,
                                                                  bool is_download, const CefString& request_initiator,
                                                                  bool& disable_default_handling) override;
 
-  // CefResourceRequestHandler (IO thread). Subresources, fetch/XHR, WebSocket handshakes, sub-frame documents:
-  // SubresourceVerdict with the tab's current origin; blocked -> cancelled (logged, no event). Never the main-frame
-  // document (OnBeforeBrowse owns it).
-  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
-                                   CefRefPtr<CefRequest> request, CefRefPtr<CefCallback> callback) override;
-  void OnResourceRedirect(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
-                          CefRefPtr<CefResponse> response, CefString& new_url) override;
 
   // CefJSDialogHandler
   bool OnJSDialog(CefRefPtr<CefBrowser> browser, const CefString& origin_url, JSDialogType type,
@@ -234,7 +234,9 @@ class PageClient : public CefClient,
 
  private:
   void ReportDialog(const char* kind, const std::string& message, const std::string& url, const char* action);
-  bool BlockResource(const std::string& url, const char* when);
+  friend class RequestGuard;
+  bool BlockResource(RequestChain& chain, const std::string& url, const char* when);
+  bool BlockForeignMainFrame(const std::string& url, const std::string& initiator);
 
   std::string tab_id_;
   mutable std::mutex origin_mutex_;

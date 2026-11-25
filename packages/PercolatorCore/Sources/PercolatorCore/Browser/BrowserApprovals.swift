@@ -117,10 +117,16 @@ actor BrowserApprovals {
     /// Returns when `url`'s site may be acted on, or throws `siteDenied` / `approvalRequired` / `CancellationError`.
     func authorize(session: SessionID, tab: BrowserTabID?, project: String, url: String, caller: BrowserCaller = .agent) async throws {
         try Task.checkCancellation()
-        guard let site = PublicSuffix.site(forURL: url) else {
+        guard let site = PublicSuffix.approvalSite(forURL: url) else {
             throw ProtocolError(code: .invalidRequest, message: "Not a browsable URL")
         }
-        if let port = Self.loopbackPort(url), await loopbackPorts(session).contains(port) { return }
+        let broader = Self.denyingSites(url, site: site)
+        if let port = Self.loopbackPort(url), await loopbackPorts(session).contains(port) {
+            // No approval needed, but a saved Deny still binds: the loop below refuses it.
+            var denied = false
+            for saved in [site] + broader where !denied { denied = await store.decision(project: project, site: saved) == .deny }
+            if !denied { return }
+        }
         let key = Key(session: session, site: site, connection: caller.connection)
         var asker: String?
         var decision: BrowserSiteDecision?
@@ -128,6 +134,9 @@ actor BrowserApprovals {
         while true {
             let epoch = answerEpoch
             decision = await store.decision(project: project, site: site)
+            for other in broader where decision != .deny {
+                if await store.decision(project: project, site: other) == .deny { decision = .deny }
+            }
             // The note is about the project's grants, which an unverified caller's answer never writes (#547).
             firstGrant = decision == nil && caller == .agent ? !(await store.hasGrants(project: project)) : false
             // Where an unverified caller runs (a process-tree walk), read only when it may have to ask; then the lookups
@@ -411,6 +420,13 @@ actor BrowserApprovals {
 
     private static var noSuchApproval: ProtocolError {
         ProtocolError(code: .notFound, message: "No such approval")
+    }
+
+    /// Other saved sites whose Deny also binds a private `site` (ADR 0024): the broader registrable site and, for
+    /// loopback, its aliases. Their Allow never covers it.
+    private static func denyingSites(_ url: String, site: String) -> [String] {
+        let aliases = site == "localhost" ? ["127.0.0.1", "::1"] : []
+        return ([PublicSuffix.site(forURL: url)].compactMap { $0 } + aliases).filter { $0 != site }
     }
 
     /// The port of a `localhost`/`127.0.0.1`/`::1` URL (scheme default when absent), else nil.

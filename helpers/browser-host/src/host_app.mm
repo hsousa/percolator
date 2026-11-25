@@ -110,16 +110,56 @@ static_assert(CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE == 1 && CEF_MEDIA_PERMIS
 PageClient::PageClient(std::string tab_id, Origin origin, EventSink* sink, PageObserver* observer)
     : tab_id_(std::move(tab_id)), origin_(origin), sink_(sink), observer_(observer) {}
 
+class RequestGuard : public CefResourceRequestHandler {
+ public:
+  RequestGuard(CefRefPtr<PageClient> client, std::string initiator, std::string allowed)
+      : client_(client), initiator_(std::move(initiator)), chain_(std::move(allowed)) {}
+
+  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
+                                   CefRefPtr<CefCallback>) override {
+    if (request->GetResourceType() == RT_MAIN_FRAME) {  // OnBeforeBrowse, which doesn't see the initiator
+      return client_->BlockForeignMainFrame(Str(request->GetURL()), initiator_) ? RV_CANCEL : RV_CONTINUE;
+    }
+    return client_->BlockResource(chain_, Str(request->GetURL()), "load") ? RV_CANCEL : RV_CONTINUE;
+  }
+
+  // A blocked redirect target is replaced by a URL Chromium refuses before any socket (port 0 = ERR_UNSAFE_PORT).
+  void OnResourceRedirect(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
+                          CefRefPtr<CefResponse>, CefString& new_url) override {
+    if (request->GetResourceType() == RT_MAIN_FRAME) return;
+    if (client_->BlockResource(chain_, Str(new_url), "redirect")) new_url = "http://0.0.0.0:0/";
+  }
+
+ private:
+  CefRefPtr<PageClient> client_;
+  const std::string initiator_;
+  RequestChain chain_;  // IO thread
+  IMPLEMENT_REFCOUNTING(RequestGuard);
+};
+
 CefRefPtr<CefResourceRequestHandler> PageClient::GetResourceRequestHandler(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
                                                                            CefRefPtr<CefRequest>, bool, bool,
-                                                                           const CefString&, bool&) {
-  return this;
+                                                                           const CefString& request_initiator, bool&) {
+  std::string initiator = Str(request_initiator);
+  std::string allowed;
+  {
+    std::lock_guard<std::mutex> lock(origin_mutex_);
+    allowed = AllowedForInitiator(initiator, origin_.page_key(), origin_.next_key());
+  }
+  return new RequestGuard(this, initiator, allowed);
+}
+
+bool PageClient::BlockForeignMainFrame(const std::string& url, const std::string& initiator) {
+  if (!ForeignMainFrame(url, initiator, origin())) return false;
+  Log("tab %s: main-frame request blocked (local-network, foreign initiator): %s", tab_id_.c_str(),
+      Clip(url, 200).c_str());
+  return true;
 }
 
 // Logged (first 20 per tab, then every 1000th), never an event: a page can issue these in a loop.
-bool PageClient::BlockResource(const std::string& url, const char* when) {
+bool PageClient::BlockResource(RequestChain& chain, const std::string& url, const char* when) {
   Origin o = origin();
-  Verdict v = SubresourceVerdict(url, o);
+  Verdict v = chain.Check(url, o);
   if (v == Verdict::Allow) return false;
   uint64_t n = ++blocked_resources_;
   if (n <= 20 || n % 1000 == 0) {
@@ -129,21 +169,7 @@ bool PageClient::BlockResource(const std::string& url, const char* when) {
   return true;
 }
 
-CefResourceRequestHandler::ReturnValue PageClient::OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
-                                                                        CefRefPtr<CefRequest> request,
-                                                                        CefRefPtr<CefCallback>) {
-  if (request->GetResourceType() == RT_MAIN_FRAME) return RV_CONTINUE;  // OnBeforeBrowse
-  return BlockResource(Str(request->GetURL()), "load") ? RV_CANCEL : RV_CONTINUE;
-}
-
-// A blocked redirect target is replaced by a URL Chromium refuses before any socket (port 0 = ERR_UNSAFE_PORT).
-void PageClient::OnResourceRedirect(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
-                                    CefRefPtr<CefResponse>, CefString& new_url) {
-  if (request->GetResourceType() == RT_MAIN_FRAME) return;
-  if (BlockResource(Str(new_url), "redirect")) new_url = "http://0.0.0.0:0/";
-}
-
-bool PageClient::OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString& target_url,
+bool PageClient::OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int, const CefString& target_url,
                                const CefString&, WindowOpenDisposition, bool user_gesture, const CefPopupFeatures&,
                                CefWindowInfo&, CefRefPtr<CefClient>&, CefBrowserSettings&,
                                CefRefPtr<CefDictionaryValue>&, bool*) {
@@ -152,7 +178,8 @@ bool PageClient::OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, 
   std::string url = Str(target_url);
   // `origin`: who drove the opener, so the daemon's new tab loads under the same rules.
   Origin from = origin();
-  Verdict v = ClassifyUrl(url, from);
+  std::string opener = frame ? Str(frame->GetURL()) : "";
+  Verdict v = ClassifyUrl(url, from, AllowedForInitiator(opener, page_key()));
   StringMap data{{"url", ClipEventUrl(url)},
                  {"gesture", user_gesture ? "true" : "false"},
                  {"origin", from == Origin::Agent ? "agent" : "person"}};
@@ -186,17 +213,21 @@ bool PageClient::OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFram
   std::string url = Str(request->GetURL());
   bool main = frame && frame->IsMain();
   Origin o;
+  std::string allowed;
   if (main) {
     bool blank = initial_blank_ && !is_redirect && url == "about:blank";
     initial_blank_ = false;
     if (blank) return false;
     std::lock_guard<std::mutex> lock(origin_mutex_);
-    o = origin_.OnNavigationStart(is_redirect, !is_redirect && Str(frame->GetURL()) == url);  // a pending nav/history origin applies here
+    // A pending nav/history origin applies here.
+    o = origin_.OnNavigationStart(is_redirect, !is_redirect && Str(frame->GetURL()) == url, url);
+    allowed = origin_.allowed();
   } else {
     o = origin();
+    allowed = page_key();
   }
   // Sub-frames: only where an http(s) frame may reach (about:blank/srcdoc/data/blob frames are the page's own).
-  Verdict v = main || IsHttpScheme(url) ? ClassifyUrl(url, o) : Verdict::Allow;
+  Verdict v = main || IsHttpScheme(url) ? ClassifyUrl(url, o, allowed) : Verdict::Allow;
   // Inspector surface: the bundled frontend is its only main-frame document (ClassifyUrl refuses devtools: for tabs).
   if (inspector_) v = main ? InspectorNavVerdict(url) : (IsHttpScheme(url) ? ClassifyUrl(url, Origin::Person) : Verdict::Allow);
   if (v == Verdict::Allow) return false;
@@ -340,8 +371,9 @@ bool PageClient::OnCursorChange(CefRefPtr<CefBrowser> browser, CefCursorHandle, 
 // Main-frame commit: the origin of the navigation that committed becomes the tab's.
 void PageClient::OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) {
   if (!frame || !frame->IsMain()) return;
+  std::string url = Str(frame->GetURL());
   std::lock_guard<std::mutex> lock(origin_mutex_);
-  origin_.OnCommit();
+  origin_.OnCommit(url);
 }
 
 void PageClient::OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool is_loading, bool can_go_back,

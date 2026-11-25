@@ -126,8 +126,8 @@ struct BrowserHostClientTests {
         #expect(fake.launchCount == 2)
         let second = fake.received.filter { $0.launch == 2 }.map(\.request)
         #expect(second.map(\.op) == [BrowserHostOp.tabCreate, BrowserHostOp.tabCreate, BrowserHostOp.back])
-        #expect(second[0].args == ["id": "t1", "url": "https://a2.example", "w": "800", "h": "600", "origin": "person"])
-        #expect(second[1].args == ["id": "t2", "url": "https://b.example", "w": "400", "h": "300", "origin": "person"])
+        #expect(second[0].args == ["id": "t1", "url": "https://a2.example", "w": "800", "h": "600", "origin": "person", "restore": "true"])
+        #expect(second[1].args == ["id": "t2", "url": "https://b.example", "w": "400", "h": "300", "origin": "person", "restore": "true"])
         #expect(await client.status == .running)
         await client.stop()
     }

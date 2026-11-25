@@ -49,8 +49,9 @@ struct RealBrowserHostTests {
         try await withHost { host in
             try await host.openTestPage("t1")
             let client = host.client
+            // ADR 0024: the host loads the private address an agent asks for; the daemon's site approval gates it.
             let agentLoopback = await hostError { try await client.navigate(tab: "t1", url: host.url("/index.html?agent"), origin: .agent) }
-            #expect(agentLoopback == .blocked("local-network"))
+            #expect(agentLoopback == nil)
             for origin in [BrowserNavigationOrigin.agent, .person] {
                 let file = await hostError { try await client.navigate(tab: "t1", url: "file://server/etc/hosts", origin: origin) }
                 #expect(file == .blocked("scheme"), "file: for \(origin)")
@@ -110,7 +111,8 @@ struct RealBrowserHostTests {
             let second = try #require(host.hostPID())
             #expect(second != first)
             _ = try await host.event(BrowserHostEventName.title, tab: "t1", after: mark) { $0.data["title"] == Self.title }
-            // The agent tab on loopback is refused on replay (its origin was carried) and dropped; the blank agent tab stays.
+            // A replay carries no authorization (ADR 0024): the agent tab on loopback is refused and dropped; the blank
+            // agent tab stays.
             let dropped = try await host.event(BrowserHostEventName.tabDropped, tab: "t2", after: mark)
             #expect(dropped.data["reason"] == "blocked")
             #expect(dropped.data["message"] == "local-network")

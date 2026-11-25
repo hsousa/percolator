@@ -337,6 +337,9 @@ Verdict ClassifyIPv4(uint32_t a) {
   return Verdict::Allow;
 }
 
+constexpr std::string_view kPrivateSuffixes[] = {".localhost", ".local",    ".lan",
+                                                 ".home.arpa", ".internal", ".ts.net"};
+
 Verdict ClassifyIPv6(const std::array<uint16_t, 8>& a) {
   if ((a[0] & 0xFFC0) == 0xFE80) return Verdict::BlockLinkLocal;  // fe80::/10
   uint32_t v4 = (uint32_t{a[6]} << 16) | a[7];
@@ -355,9 +358,13 @@ Verdict ClassifyIPv6(const std::array<uint16_t, 8>& a) {
   return Verdict::Allow;
 }
 
+// Private names by suffix (ADR 0024; Swift twin `PrivateHost`, which also holds the single-label rule).
 bool IsLocalName(std::string_view host) {
-  return host == "localhost" || host == "localhost.localdomain" || EndsWith(host, ".localhost") ||
-         EndsWith(host, ".local");
+  if (host == "localhost.localdomain") return true;
+  for (std::string_view suffix : kPrivateSuffixes) {
+    if (EndsWith(host, suffix)) return true;
+  }
+  return false;
 }
 
 // Name or IPv4 after trailing dots are stripped (Chromium/getaddrinfo treat "127.0.0.1.." as the address).
@@ -384,14 +391,45 @@ Verdict FoldedTailVerdict(std::string_view tail) {
                   (tail.size() >= 2 && tail[0] == '0' && tail[1] == 'x' && IsHexDigits(tail.substr(2)));
     if (number) return Verdict::BlockMalformed;
   }
-  if (IsSuffixOf(tail, ".localhost") || IsSuffixOf(tail, ".local") || IsSuffixOf(tail, "localhost.localdomain")) {
-    return Verdict::BlockLocalNetwork;
+  for (std::string_view suffix : kPrivateSuffixes) {
+    if (IsSuffixOf(tail, suffix)) return Verdict::BlockLocalNetwork;
   }
+  if (IsSuffixOf(tail, "localhost.localdomain")) return Verdict::BlockLocalNetwork;
   return Verdict::Allow;
 }
 
-// Host verdict before origin is applied (BlockLocalNetwork is later relaxed for Person).
-Verdict ClassifyAuthority(std::string_view authority) {
+// A name (never a number) with no dot but trailing ones.
+bool IsSingleLabel(std::string_view host) {
+  while (!host.empty() && host.back() == '.') host.remove_suffix(1);
+  return !EndsInNumber(host) && host.find('.') == std::string_view::npos;
+}
+
+// The key of a private IPv4/IPv6 address or name; 127.0.0.1, ::1 and `localhost` are one.
+std::string IPv4Key(uint32_t a) {
+  if (a == 0x7F000001u) return "localhost";
+  return std::to_string(a >> 24) + "." + std::to_string((a >> 16) & 0xFF) + "." + std::to_string((a >> 8) & 0xFF) + "." +
+         std::to_string(a & 0xFF);
+}
+
+std::string IPv6Key(const std::array<uint16_t, 8>& a) {
+  if (a == std::array<uint16_t, 8>{0, 0, 0, 0, 0, 0, 0, 1}) return "localhost";
+  std::string key = "[";
+  for (uint16_t piece : a) key += std::to_string(piece) + ":";
+  return key + "]";
+}
+
+std::string NameKey(std::string_view host) {
+  while (!host.empty() && host.back() == '.') host.remove_suffix(1);
+  if (EndsInNumber(host)) {
+    std::optional<uint32_t> v4 = ParseIPv4(host);
+    return v4 ? IPv4Key(*v4) : "";
+  }
+  return std::string(host);
+}
+
+// Host verdict before origin is applied (BlockLocalNetwork is later relaxed for Person). `key` is set for a
+// BlockLocalNetwork host read without a UTS 46 guess.
+Verdict ClassifyAuthority(std::string_view authority, std::string* key = nullptr) {
   size_t at = authority.rfind('@');
   std::string_view hostPort = at == std::string_view::npos ? authority : authority.substr(at + 1);
   std::string_view host, port;
@@ -419,18 +457,47 @@ Verdict ClassifyAuthority(std::string_view authority) {
   if (host.empty()) return Verdict::BlockMalformed;
   if (bracketed) {
     std::optional<std::array<uint16_t, 8>> v6 = ParseIPv6(host);
-    return v6 ? ClassifyIPv6(*v6) : Verdict::BlockMalformed;
+    if (!v6) return Verdict::BlockMalformed;
+    Verdict verdict = ClassifyIPv6(*v6);
+    if (key && verdict == Verdict::BlockLocalNetwork) *key = IPv6Key(*v6);
+    return verdict;
   }
   std::optional<NormalizedHost> normalized = NormalizeHost(host);
   if (!normalized || normalized->host.empty()) return Verdict::BlockMalformed;
   Verdict verdict = ClassifyName(normalized->host);
+  // A single-label name is private (a LAN or tailnet host), judged only on a host read whole.
+  if (verdict == Verdict::Allow && !normalized->foldTail && IsSingleLabel(normalized->host)) {
+    verdict = Verdict::BlockLocalNetwork;
+  }
+  if (key && verdict == Verdict::BlockLocalNetwork && !normalized->foldTail) *key = NameKey(normalized->host);
   if (verdict != Verdict::Allow || !normalized->foldTail) return verdict;
   return FoldedTailVerdict(*normalized->foldTail);
 }
 
 }  // namespace
 
-Verdict ClassifyUrl(const std::string& url, Origin origin) {
+namespace {
+
+// The authority of an http(s) URL, `rest` being what follows `scheme:`: any run of / and \ is skipped; it ends at
+// / \ ? #. nullopt when there is none.
+std::optional<std::string_view> Authority(std::string_view rest) {
+  size_t start = rest.find_first_not_of("/\\");
+  if (start == std::string_view::npos) return std::nullopt;
+  rest.remove_prefix(start);
+  return rest.substr(0, rest.find_first_of("/\\?#"));
+}
+
+}  // namespace
+
+std::string PrivateHostKey(const std::string& url) {
+  if (ClassifyUrl(url, Origin::Agent) != Verdict::BlockLocalNetwork) return "";
+  std::optional<std::string_view> authority = Authority(std::string_view(url).substr(url.find(':') + 1));
+  std::string key;
+  if (authority) ClassifyAuthority(*authority, &key);
+  return key;
+}
+
+Verdict ClassifyUrl(const std::string& url, Origin origin, std::string_view allowed) {
   if (url.empty() || url.size() > kMaxUrlLength) return Verdict::BlockMalformed;
   // Chromium strips or drops whitespace/controls; refuse instead of guessing how.
   for (char ch : url) {
@@ -453,13 +520,12 @@ Verdict ClassifyUrl(const std::string& url, Origin origin) {
   // file:// is Chromium's own block; the agent's cdp Page.navigate stays http(s)-only (CheckNavigation).
   if (scheme == "file") return IsLocalFileUrl(url) ? Verdict::Allow : Verdict::BlockScheme;
   if (scheme != "http" && scheme != "https") return Verdict::BlockScheme;
-  // Special-scheme authority: any run of / and \ is skipped; the authority ends at / \ ? #.
-  size_t start = rest.find_first_not_of("/\\");
-  if (start == std::string_view::npos) return Verdict::BlockMalformed;
-  rest.remove_prefix(start);
-  std::string_view authority = rest.substr(0, rest.find_first_of("/\\?#"));
-  Verdict verdict = ClassifyAuthority(authority);
-  if (verdict == Verdict::BlockLocalNetwork && origin == Origin::Person) return Verdict::Allow;
+  std::optional<std::string_view> authority = Authority(rest);
+  if (!authority) return Verdict::BlockMalformed;
+  std::string key;
+  Verdict verdict = ClassifyAuthority(*authority, &key);
+  if (verdict != Verdict::BlockLocalNetwork) return verdict;
+  if (origin == Origin::Person || (!allowed.empty() && key == allowed)) return Verdict::Allow;
   return verdict;
 }
 

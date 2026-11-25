@@ -21,9 +21,10 @@ inline constexpr size_t kMaxFaviconUrlBytes = 2048;           // http(s) candida
 inline constexpr size_t kMaxFaviconDataUrlBytes = 256 * 1024;  // data:image/… candidate
 
 // The first candidate the tab may fetch: http(s) <= kMaxFaviconUrlBytes that SubresourceVerdict allows for `origin`
-// (agent: no loopback/LAN; nobody: link-local), or data:image/… <= kMaxFaviconDataUrlBytes. Every other scheme
+// (agent: no private host but the page's own; nobody: link-local), or data:image/… <= kMaxFaviconDataUrlBytes. Every other scheme
 // (blob, file, javascript, chrome, relative, …) is skipped. nullopt = none.
-std::optional<std::string> PickFaviconUrl(const std::vector<std::string>& candidates, Origin origin);
+std::optional<std::string> PickFaviconUrl(const std::vector<std::string>& candidates, Origin origin,
+                                          std::string_view allowed = {});
 
 // Standard base64 with padding.
 std::string Base64(const std::string& bytes);

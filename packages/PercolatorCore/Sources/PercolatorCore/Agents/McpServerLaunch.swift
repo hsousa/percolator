@@ -28,9 +28,11 @@ struct McpServerLaunch: Sendable, Hashable {
         `browser_reload` reloads a page you changed (never open a new tab and close the old one: the person may have \
         moved it), `browser_wait_for` waits for text, an element or the load, and `browser_screenshot` captures what \
         it shows. Leave `region` out unless the person asked for a place. \
-        browser_open and browser_navigate refuse a loopback or local-network address alike (`local-network`); to show \
-        an HTML file you wrote rendered, call `browser_open` with its `path` (bundle or inline its scripts). A page the person already loaded there can be reloaded. If a call says the tab was taken over, the person is using \
-        it: snapshot again before acting.
+        Local web apps and private-network pages work too (localhost, LAN, tailnet): the person approves the site in \
+        Percolator first. From there a page reaches only that private host: browser_navigate to go to another. Never \
+        fall back to the system browser (`open`) unless the person asks. To show an HTML file you wrote rendered, call \
+        `browser_open` with its `path` (bundle or inline its scripts). If a call says the tab was taken over, the \
+        person is using it: snapshot again before acting.
         """
     /// The built-in hint for the simulator tools (#291).
     static let simulatorHint = """

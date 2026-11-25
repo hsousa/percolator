@@ -407,24 +407,6 @@ void TestOriginState() {
   pbh::OriginState e(Origin::Person);
   e.AgentControl();
   CHECK(e.current() == Origin::Agent);
-  // Reload of the committed page (#873): that one navigation classifies as Person (the page loaded under Person rules or
-  // the agent could not have loaded it); its redirects and the tab's current origin stay Agent.
-  pbh::OriginState r(Origin::Agent);
-  r.RequestReload(Origin::Agent);
-  CHECK(r.OnNavigationStart(false, true) == Origin::Person);
-  CHECK(r.OnNavigationStart(true, true) == Origin::Agent);
-  r.OnCommit();
-  CHECK(r.current() == Origin::Agent);
-  CHECK(r.OnNavigationStart(false, true) == Origin::Agent);  // consumed: a page-initiated navigation to the same URL
-  r.RequestReload(Origin::Agent);
-  CHECK(r.OnNavigationStart(false, false) == Origin::Agent);  // not the committed URL
-  CHECK(r.OnNavigationStart(false, true) == Origin::Agent);
-  pbh::OriginState h(Origin::Agent);
-  h.Request(Origin::Agent);  // back/forward/nav never get the allowance
-  CHECK(h.OnNavigationStart(false, true) == Origin::Agent);
-  pbh::OriginState q(Origin::Agent);
-  q.RequestReload(Origin::Person);  // a person's reload: the ordinary pending Person
-  CHECK(q.pending() && q.OnNavigationStart(false, false) == Origin::Person);
   for (const char* op : {"input", "nav", "back", "reload", "geometry", "screencast", "zoom", "tab.create", ""}) {
     CHECK_CTX(!pbh::GivesAgentControl(op), op);
   }
@@ -687,6 +669,128 @@ void TestCdpGate() {
   // Other methods are never limited.
   for (int i = 0; i < 50; i++) CHECK(!pbh::CdpGate(Call("DOM.getDocument"), Origin::Agent, l, 0));
   CHECK(!pbh::CdpGate(eval, Origin::Agent, l, 0.1));  // refill
+}
+
+void TestPrivatePages() {
+  // Private hosts (ADR 0024). A requested nav may reach the host it asked for, redirects on that host included.
+  const std::string app = "http://127.0.0.1:3000/", nas = "http://nas.lan/", web = "https://example.com/";
+  auto verdict = [](pbh::OriginState& st, bool redirect, const std::string& url, bool same_page = false) {
+    Origin o = st.OnNavigationStart(redirect, same_page, url);
+    return pbh::ClassifyUrl(url, o, st.allowed());
+  };
+  const Verdict ok = Verdict::Allow, no = Verdict::BlockLocalNetwork;
+  pbh::OriginState p(Origin::Agent);
+  p.Request(Origin::Agent, app);
+  CHECK(verdict(p, false, app) == ok);
+  CHECK(verdict(p, true, "http://localhost:4000/login") == ok);  // loopback aliases, any port
+  CHECK(verdict(p, true, nas) == no);                            // another private host
+  p.OnCommit(app);
+  CHECK(!p.page_key().empty());
+  // Page-initiated: the committed page's host only.
+  CHECK(verdict(p, false, "http://localhost:3000/next") == ok);
+  CHECK(verdict(p, false, nas) == no);
+  CHECK(verdict(p, false, web) == ok);
+  CHECK(verdict(p, true, app) == no);  // a chain that crossed a public address
+  p.OnCommit(web);
+  CHECK(p.page_key().empty());
+  CHECK(verdict(p, false, app) == no);  // public page -> private
+  // A requested public nav never redirects to a private host, not even the committed one.
+  p.OnCommit(app);
+  p.Request(Origin::Agent, web);
+  CHECK(verdict(p, false, web) == ok);
+  CHECK(verdict(p, true, app) == no);
+  // The requested host is spent on one navigation.
+  pbh::OriginState once(Origin::Agent);
+  once.Request(Origin::Agent, nas);
+  CHECK(verdict(once, false, nas) == ok);
+  CHECK(verdict(once, false, nas) == no);  // nothing committed
+  // History ops carry no address: the committed host only.
+  once.OnCommit(app);
+  once.Request(Origin::Agent, nas);
+  once.Request(Origin::Agent);
+  CHECK(verdict(once, false, nas) == no);
+  // Reload of the shown address (a person-loaded page, or a load that failed before committing).
+  pbh::OriginState r(Origin::Agent);
+  r.RequestReload(Origin::Agent);
+  CHECK(verdict(r, false, nas, true) == ok);
+  CHECK(r.current() == Origin::Agent);
+  CHECK(verdict(r, false, nas, true) == no);  // consumed: a page-initiated navigation to the same URL
+  r.RequestReload(Origin::Agent);
+  CHECK(verdict(r, false, nas, false) == no);  // not the shown URL
+  pbh::OriginState h(Origin::Agent);
+  h.Request(Origin::Agent);  // back/forward never get the reload allowance
+  CHECK(verdict(h, false, nas, true) == no);
+  pbh::OriginState q(Origin::Agent);
+  q.RequestReload(Origin::Person);  // a person's reload: the ordinary pending Person
+  CHECK(q.pending() && q.OnNavigationStart(false) == Origin::Person);
+  // cdp between the request and its navigation keeps the requested host.
+  pbh::OriginState k(Origin::Agent);
+  k.Request(Origin::Agent, nas);
+  k.AgentControl();
+  CHECK(verdict(k, false, nas) == ok);
+
+  // Subresources: the page's own private host, from the page itself.
+  const std::string key = pbh::PrivateHostKey(app);
+  CHECK(pbh::AllowedForInitiator("", key) == key);
+  CHECK(pbh::AllowedForInitiator("http://localhost:3000", key) == key);
+  for (const char* other : {"https://example.com", "http://nas.lan", "null", "file://"}) {
+    CHECK_CTX(pbh::AllowedForInitiator(other, key).empty(), other);
+  }
+  pbh::RequestChain own(key);
+  CHECK(own.Check("ws://127.0.0.1:3001/hmr", Origin::Agent) == ok);
+  CHECK(own.Check("data:text/plain,x", Origin::Agent) == ok);
+  CHECK(own.Check("http://127.0.0.1:3000/a", Origin::Agent) == ok);
+  CHECK(own.Check(nas, Origin::Agent) == no);
+  CHECK(own.Check("https://example.com/r", Origin::Agent) == ok);
+  CHECK(own.Check(app, Origin::Agent) == no);  // redirected back through a public address
+  pbh::RequestChain none("");
+  CHECK(none.Check(app, Origin::Agent) == no);
+  CHECK(none.Check(app, Origin::Person) == ok);
+  // The new document may ask before OnCommit: its own host, from the moment its navigation is allowed.
+  pbh::OriginState early(Origin::Agent);
+  early.Request(Origin::Agent, app);
+  CHECK(verdict(early, false, app) == ok);
+  CHECK(early.next_key() == key);
+  CHECK(pbh::AllowedForInitiator("http://127.0.0.1:3000", early.page_key(), early.next_key()) == key);
+  CHECK(pbh::AllowedForInitiator("https://example.com", early.page_key(), early.next_key()).empty());
+  early.OnCommit(app);
+  CHECK(early.next_key().empty());
+  CHECK(verdict(early, false, nas) == no && early.next_key().empty());  // a refused navigation opens nothing
+  // Another navigation starting first never takes the requested host.
+  pbh::OriginState race(Origin::Agent);
+  race.OnCommit(web);
+  race.Request(Origin::Agent, nas);
+  CHECK(verdict(race, false, app) == no);
+  CHECK(verdict(race, false, nas) == ok);
+  // A request that never started a navigation dies with the next commit elsewhere.
+  pbh::OriginState stale(Origin::Agent);
+  stale.Request(Origin::Agent, nas);
+  stale.OnCommit(web);
+  CHECK(verdict(stale, false, nas) == no);
+  // cdp drops a person's pending address.
+  pbh::OriginState typed(Origin::Agent);
+  typed.Request(Origin::Person, nas);
+  typed.AgentControl();
+  CHECK(verdict(typed, false, nas) == no);
+  typed.Request(Origin::Person, nas);
+  typed.Request(Origin::Agent, app);
+  CHECK(verdict(typed, false, app) == ok);
+  // A foreign page may not navigate the tab to a private host.
+  CHECK(pbh::ForeignMainFrame(app, "https://example.com", Origin::Agent));
+  // Chromium names the browser's own navigations "null" (measured CEF 156), as it does opaque (sandboxed) frames.
+  CHECK(!pbh::ForeignMainFrame(app, "null", Origin::Agent));
+  CHECK(!pbh::ForeignMainFrame(app, "", Origin::Agent));
+  CHECK(!pbh::ForeignMainFrame(app, "http://localhost:3000", Origin::Agent));
+  CHECK(!pbh::ForeignMainFrame(web, "https://other.example", Origin::Agent));
+  CHECK(!pbh::ForeignMainFrame(app, "https://example.com", Origin::Person));
+  // nav, cdp Page.navigate and favicons take the same allowance.
+  CHECK(pbh::CheckNavigation(app, Origin::Agent, pbh::NavEntry::Nav, key) == ok);
+  CHECK(pbh::CheckNavigation(nas, Origin::Agent, pbh::NavEntry::Cdp, key) == no);
+  CHECK(pbh::PickFaviconUrl({app + "i.png"}, Origin::Agent, key).has_value());
+  CHECK(!pbh::PickFaviconUrl({app + "i.png"}, Origin::Agent).has_value());
+  pbh::RateLimiter limiter(20, 10);
+  CHECK(!pbh::CdpGate(Navigate(app.c_str()), Origin::Agent, limiter, 0, key));
+  CHECK(pbh::CdpGate(Navigate(nas.c_str()), Origin::Agent, limiter, 0, key).has_value());
 }
 
 // #537: the daemon's authorized site against the committed main-frame URL.
@@ -2407,6 +2511,7 @@ int main() {
   TestCheckNavigation();
   TestRateLimiter();
   TestCdpGate();
+  TestPrivatePages();
   TestCdpSite();
   TestOpRanges();
   TestSiteClear();

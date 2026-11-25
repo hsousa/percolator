@@ -482,7 +482,7 @@ actor BrowserHostClient {
             var replay = tab
             if replay.url == "about:blank" { replay.url = "" }
             do {
-                _ = try await perform(Self.tabCreate(replay))
+                _ = try await perform(Self.tabCreate(replay, restore: true))
                 if mine == generation { live.insert(tab.id) }
                 // The new host starts with no viewer (#344): the tab's comes right after its create (state as recorded now).
                 if mine == generation, tracked.first(where: { $0.id == tab.id })?.viewer == true {
@@ -601,10 +601,12 @@ actor BrowserHostClient {
 
     // MARK: I/O
 
-    private static func tabCreate(_ tab: BrowserHostTabInfo) -> BrowserHostRequest {
-        BrowserHostRequest(op: BrowserHostOp.tabCreate,
-                           args: ["id": tab.id, "url": tab.url, "w": String(tab.width), "h": String(tab.height),
-                                  "origin": tab.origin.rawValue])
+    /// `restore`: a replay after a restart, which nobody authorized: the host gives an agent tab no private host (ADR 0024).
+    private static func tabCreate(_ tab: BrowserHostTabInfo, restore: Bool = false) -> BrowserHostRequest {
+        var args = ["id": tab.id, "url": tab.url, "w": String(tab.width), "h": String(tab.height),
+                    "origin": tab.origin.rawValue]
+        if restore { args["restore"] = "true" }
+        return BrowserHostRequest(op: BrowserHostOp.tabCreate, args: args)
     }
 
     private func perform(_ request: BrowserHostRequest) async throws -> BrowserHostReply {

@@ -3,6 +3,9 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
+#include <string_view>
+#include <utility>
 #include <string>
 
 #include "policy.h"
@@ -29,7 +32,27 @@ bool IsHttpScheme(const std::string& url);
 // http/https/ws/wss (ws -> http, wss -> https) go through ClassifyUrl with the tab origin (link-local blocked for
 // both origins, loopback/RFC 1918/CGNAT/local names for Agent); every other scheme (data:, blob:, about:,
 // chrome-extension:, devtools: … the page's own or CEF internals, no network) is Allow.
-Verdict SubresourceVerdict(const std::string& url, Origin origin);
+Verdict SubresourceVerdict(const std::string& url, Origin origin, std::string_view allowed = {});
+
+// The private host a request made by `initiator` (CEF request_initiator; empty = the browser itself) may reach on a tab
+// whose page is on private host `page_key`: `page_key` for the page's own host, else "" (public, other private, "null").
+// `next_key`: the private host of an allowed navigation not yet committed, whose document may request first.
+std::string AllowedForInitiator(const std::string& initiator, const std::string& page_key,
+                                const std::string& next_key = {});
+
+// A main-frame request under Agent rules for a private host, started by a page that isn't on it (a public frame
+// navigating the top page): blocked. Only an http(s) `initiator` is judged: the browser's own navigations come as "null".
+bool ForeignMainFrame(const std::string& url, const std::string& initiator, Origin origin);
+
+// One subresource request and its redirects (ADR 0024): a hop through a public address ends the private allowance.
+class RequestChain {
+ public:
+  explicit RequestChain(std::string allowed) : allowed_(std::move(allowed)) {}
+  Verdict Check(const std::string& url, Origin origin);
+
+ private:
+  std::string allowed_;
+};
 
 // An inspector surface's navigation (#415; main frame, sub-frames, redirects): Allow only for Chromium's canonical
 // `devtools://devtools/bundled/<path>` (exact lowercase prefix, non-empty path, no backslash, control or space byte);
@@ -52,22 +75,33 @@ class OriginState {
   explicit OriginState(Origin initial) : current_(initial), navigation_(initial) {}
   Origin current() const { return current_; }
   bool pending() const { return pending_; }
-  void Request(Origin o);
+  // `url`: the address a `nav` / `tab.create` asked for (empty for history ops).
+  void Request(Origin o, const std::string& url = {});
+  // The private host the hop OnNavigationStart last classified may reach under Agent rules (ADR 0024).
+  const std::string& allowed() const { return allowed_; }
+  // The private host of the committed page, "" for a public one.
+  const std::string& page_key() const { return page_key_; }
+  const std::string& next_key() const { return next_key_; }
   void AgentControl();
-  // Reload (#873): Request(o), and a reload by the Agent also lets the next main-frame navigation to the committed URL
-  // classify as Person (OnNavigationStart `same_page`): a loopback page the person loaded stays reloadable.
+  // Reload: Request(o), and an Agent reload also lets the next main-frame navigation to the shown URL (OnNavigationStart
+  // `same_page`) reach its host: a load that failed before committing stays reloadable.
   void RequestReload(Origin o);
   // Main-frame OnBeforeBrowse: returns the origin to classify this navigation (or redirect) with.
-  // `same_page`: the URL is the page the tab shows. Only that navigation (not its redirects, not current()) gets Person.
-  Origin OnNavigationStart(bool redirect, bool same_page = false);
+  // allowed() then holds the private host `url` may be on: the requested address's, else the committed page's.
+  Origin OnNavigationStart(bool redirect, bool same_page = false, const std::string& url = {});
   // Main-frame load committed (OnLoadStart).
-  void OnCommit() { current_ = navigation_; }
+  void OnCommit(const std::string& url = {});
 
  private:
   Origin current_;
   Origin navigation_;  // origin of the main-frame navigation in flight (or the last one)
   bool pending_ = false;
   bool reload_ = false;  // an Agent reload requested, not yet started
+  std::optional<std::string> requested_;  // the private key of a requested address ("" = public), not yet started
+  std::string chain_;                     // what the navigation in flight may still reach
+  std::string allowed_;
+  std::string page_key_;
+  std::string next_key_;
 };
 
 // Ops that put an agent in control of the tab (origin Agent at once): `cdp`.

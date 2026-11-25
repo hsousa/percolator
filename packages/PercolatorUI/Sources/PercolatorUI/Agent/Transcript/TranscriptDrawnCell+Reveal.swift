@@ -61,13 +61,18 @@ extension TranscriptDrawnCell {
     }
 
     /// A frame while a band fades: redraws from the oldest fading band down; the last frame stops the link.
-    @objc func revealFrame(_ link: CADisplayLink) {
+    @objc func revealFrame(_ link: CADisplayLink) { stepReveal() }
+
+    /// The frame's work; returns what it asked to redraw (tests read it). The rect is read before settling: a band
+    /// that ended since the last frame (long ago when frames stopped: hidden, occluded) still shows partly faded, and
+    /// only this frame draws it opaque (#981).
+    @discardableResult
+    func stepReveal() -> CGRect {
+        let dirty = revealDirtyRect
         reveal.settle(at: revealNow())
-        guard isRevealing else {
-            stopReveal()
-            return
-        }
-        setNeedsDisplay(revealDirtyRect)
+        setNeedsDisplay(dirty)
+        if reveal.bands.isEmpty { stopReveal() }
+        return dirty
     }
 
     /// From the oldest fading band's line down, across the cell.

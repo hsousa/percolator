@@ -167,6 +167,91 @@ import Testing
         #expect(fixture.cell.revealDirtyRect.maxY == fixture.cell.bounds.maxY)
     }
 
+    // MARK: Frames (#981)
+
+    static let third = second + "\n\nAnd a third one."
+
+    /// The frame that finds the last band opaque is the one that has to draw it: frames can stop for longer than the
+    /// fade (a hidden or occluded view, a busy main thread), leaving a barely visible one on screen.
+    @Test func aFrameAfterTheLastBandEndedRedrawsItsLines() throws {
+        let fixture = Fixture()
+        fixture.show(try fixture.layout(Self.first, version: 1))
+        fixture.show(try fixture.layout(Self.second, version: 2))
+        let fading = fixture.cell.revealDirtyRect
+        fixture.clock.advance(by: .seconds(60))
+
+        #expect(fixture.cell.stepReveal() == fading)
+        #expect(fixture.cell.reveal.bands.isEmpty)
+        #expect(fixture.cell.revealLink == nil)
+    }
+
+    @Test func aFrameThatEndsAnOlderBandRedrawsItsLinesToo() throws {
+        let fixture = Fixture()
+        fixture.show(try fixture.layout(Self.first, version: 1))
+        fixture.show(try fixture.layout(Self.second, version: 2))
+        let oldest = fixture.cell.revealDirtyRect
+        fixture.clock.advance(by: .milliseconds(100))
+        fixture.show(try fixture.layout(Self.third, version: 3))
+        try #require(fixture.cell.reveal.bands.count == 2)
+        // Past the first band's end, within the second's.
+        fixture.clock.advance(by: .seconds(Motion.toggleDuration - 0.05))
+
+        let dirty = fixture.cell.stepReveal()
+        #expect(fixture.cell.reveal.bands.count == 1)
+        #expect(dirty.minY == oldest.minY, "the settled band's lines draw opaque")
+        #expect(dirty.maxY == fixture.cell.bounds.maxY)
+        #expect(fixture.cell.revealDirtyRect.minY > oldest.minY, "the next frame starts at the band still fading")
+    }
+
+    @Test func aFrameAfterASweepEndedRedrawsItsLines() throws {
+        let fixture = Fixture()
+        fixture.show(try fixture.layout(Self.first, version: 1))
+        let long = Self.first + String(repeating: "\n\nAnother paragraph.", count: 12)
+        fixture.show(try fixture.layout(long, version: 2))
+        try #require(fixture.cell.reveal.bands.first?.sweep != nil)
+        let sweeping = fixture.cell.revealDirtyRect
+        fixture.clock.advance(by: .seconds(60))
+
+        #expect(fixture.cell.stepReveal() == sweeping)
+        #expect(!fixture.cell.isRevealing)
+    }
+
+    /// A hidden view's link pauses: its first frame once shown again comes long after the fade.
+    @Test func theFirstFrameAfterUnhidingRedrawsAndStopsTheLink() throws {
+        let window = TestWindow(width: Self.width, height: 200)
+        let fixture = Fixture()
+        window.contentView?.addSubview(fixture.cell)
+        fixture.show(try fixture.layout(Self.first, version: 1))
+        fixture.show(try fixture.layout(Self.second, version: 2))
+        let link = try #require(fixture.cell.revealLink)
+        fixture.cell.isHidden = true
+        fixture.clock.advance(by: .seconds(60))
+        fixture.cell.isHidden = false
+        fixture.cell.needsDisplay = false
+
+        fixture.cell.revealFrame(link)
+        #expect(fixture.cell.needsDisplay)
+        #expect(fixture.cell.revealLink == nil)
+    }
+
+    @Test func leavingTheWindowMidFadeShowsEverythingOnReturn() throws {
+        let window = TestWindow(width: Self.width, height: 200)
+        let fixture = Fixture()
+        window.contentView?.addSubview(fixture.cell)
+        fixture.show(try fixture.layout(Self.first, version: 1))
+        fixture.show(try fixture.layout(Self.second, version: 2))
+        try #require(fixture.cell.revealLink != nil)
+        fixture.cell.needsDisplay = false
+
+        fixture.cell.removeFromSuperview()
+        #expect(fixture.cell.revealLink == nil)
+
+        window.contentView?.addSubview(fixture.cell)
+        #expect(fixture.cell.needsDisplay, "never the faded frame it left with")
+        #expect(!fixture.cell.isRevealing)
+        #expect(fixture.cell.revealLink == nil)
+    }
+
     // MARK: Pixels
 
     static func render(_ cell: TranscriptDrawnCell) throws -> NSBitmapImageRep {

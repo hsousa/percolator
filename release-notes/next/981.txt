@@ -1,0 +1,1 @@
+FIXED mac: Fixed the last lines of a streamed reply sometimes staying half faded after it finished. (#981)

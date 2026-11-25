@@ -12,8 +12,6 @@ final class WorktreePoolSettingsUITests: PercolatorUITestCase {
     }
 
     func testTheSectionShowsTheCountsWritesARowAndEmptiesThePool() async throws {
-        // On the VM's small disk the archive's low-space check would trash the free slot before the counts show it.
-        try daemon.disableLowSpaceReclaim()
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "kept", "done"])
         let done = seed.sessions[2]
         try await daemon.withConnection { client, _ in

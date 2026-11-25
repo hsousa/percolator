@@ -229,6 +229,8 @@ import Testing
         #expect(config["claude"]?["binaryPath"] == .string(home.appending(path: "claude-stub").path))
         #expect(config["codex"]?["binaryPath"]?.stringValue?.hasPrefix("/nonexistent/") == true)
         #expect(config["linkPreviews"]?["generic"] == .bool(false))
+        // The low-space reclaim is off: on a small disk it trashes free worktrees right after an archive (#837).
+        #expect(config["disk"]?["lowSpace"] == .number(0))
         #expect(try String(contentsOf: home.appending(path: "host.json"), encoding: .utf8) == #"{"id":"ui-x"}"#)
         let environment = FixtureDaemon.environment(home: home)
         for key in ["PERCOLATOR_HOME", "HOME"] { #expect(environment[key] == home.path) }

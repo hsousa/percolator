@@ -178,8 +178,12 @@ final class TestDaemon: @unchecked Sendable {
     /// The host-tool config every harness `config.json` carries (after its `claude` entry), so no UI test runs the host's
     /// real tools or reaches the network: `codex.binaryPath` doesn't exist (Codex shows unavailable); link previews have
     /// generic pages off and `linkPreviews.ghBinaryPath` names a missing `gh` (every link shows "No preview" unless a
-    /// suite writes its own config with a fake `gh`).
-    static let hostToolsOff = codexOff + "," + linkPreviewsConfig(gh: "/nonexistent/percolator-ui-test-gh")
+    /// suite writes its own config with a fake `gh`). Also turns the low-space reclaim off (`lowSpaceOff`).
+    static let hostToolsOff = codexOff + "," + linkPreviewsConfig(gh: "/nonexistent/percolator-ui-test-gh") + lowSpaceOff
+
+    /// The `disk` config fragment (leading comma included): on a VM disk below the default threshold an archive would
+    /// trash its free worktree right away, racing any test that expects one.
+    private static let lowSpaceOff = #","disk":{"lowSpace":0}"#
 
     /// The naming config (leading comma included) for a daemon with `autoName`: the default `["apple","cheapest"]` would try
     /// the host's real on-device model first; `cheapest` alone goes to the session's (fake) provider.
@@ -518,15 +522,6 @@ final class TestDaemon: @unchecked Sendable {
             try await Task.sleep(for: .milliseconds(100))
         }
         throw HarnessError.timedOut(what)
-    }
-
-    /// Turns the daemon's low-space reclaim off (`disk.lowSpace: 0`, read at each check). On a VM disk below the default
-    /// threshold an archive trashes its free worktree right away: call before archiving in a test that counts free slots.
-    func disableLowSpaceReclaim() throws {
-        let url = home.appending(path: "config.json")
-        var config = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] ?? [:]
-        config["disk"] = ["lowSpace": 0]
-        try JSONSerialization.data(withJSONObject: config).write(to: url, options: .atomic)
     }
 
     /// A git repo with one commit, registered as a project, with a root session named after the project (`root`, also

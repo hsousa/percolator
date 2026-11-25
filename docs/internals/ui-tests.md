@@ -15,7 +15,7 @@ Knobs and helpers of `apps/mac/UITests/Support`. Run policy and invariants: `app
 
 ## Config
 
-- Every harness `config.json` has a fake `claude.binaryPath` plus `TestDaemon.hostToolsOff` (no real `codex`/`gh`/network) and `namingOnProvider` where autoName is on; a suite needing a fake tool writes its own config.
+- Every harness `config.json` has a fake `claude.binaryPath` plus `TestDaemon.hostToolsOff` (no real `codex`/`gh`/network; `disk.lowSpace: 0`, so a small VM disk never reclaims free worktrees under a test; the iOS `FixtureDaemon` too) and `namingOnProvider` where autoName is on; a suite needing a fake tool writes its own config.
 - Default harness registers Codex unavailable, so UI tests cannot run single-provider.
 
 ## Helpers

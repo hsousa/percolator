@@ -11,7 +11,6 @@ final class DiskSettingsUITests: PercolatorUITestCase {
     }
 
     func testOpeningTheSectionScansAndReclaimTrashesAFreeWorktree() async throws {
-        try daemon.disableLowSpaceReclaim()
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "done"])
         try await daemon.withConnection { client, _ in
             _ = try await client.request(.sessionArchive(SessionArchiveParams(sessionID: seed.sessions[1].id, removeWorktree: false, force: false)))

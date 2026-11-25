@@ -70,13 +70,15 @@ actor FixtureDaemon {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
     }
 
-    /// The global config: the stub `claude`, no real `codex`/`gh`/network (as the Mac harness's `hostToolsOff`), remote
-    /// access on loopback only. No port: the daemon binds one it picks (`PERCOLATOR_REMOTE_ANY_PORT`, `environment`).
+    /// The global config: the stub `claude`, no real `codex`/`gh`/network and no low-space reclaim (as the Mac harness's
+    /// `hostToolsOff`), remote access on loopback only. No port: the daemon binds one it picks
+    /// (`PERCOLATOR_REMOTE_ANY_PORT`, `environment`).
     static func configJSON(claude: String) -> String {
         """
         {"claude":{"binaryPath":"\(claude)"},\
         "codex":{"binaryPath":"/nonexistent/percolator-ui-test-codex"},\
         "linkPreviews":{"generic":false,"ghBinaryPath":"/nonexistent/percolator-ui-test-gh"},\
+        "disk":{"lowSpace":0},\
         "remote":{"enabled":true,"bind":["127.0.0.1"]}}
         """
     }

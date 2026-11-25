@@ -24,8 +24,21 @@ public struct ProviderAccountPicker: View {
         self.onSetUp = onSetUp
     }
 
+    private var inStatusBar = false
+
+    /// As a status bar item: no form label or system indicator, the bar's font, primary text like its other menus.
+    func statusBarStyle() -> Self {
+        var copy = self
+        copy.inStatusBar = true
+        return copy
+    }
+
     public var body: some View {
-        LabeledContent(title) { menu }
+        if inStatusBar {
+            menu.menuIndicator(.hidden).tint(.primary).foregroundStyle(.primary)
+        } else {
+            LabeledContent(title) { menu }
+        }
     }
 
     /// One section per provider. Rows are checkmark toggles, not an inline `Picker`: a menu ignores `.disabled` on a

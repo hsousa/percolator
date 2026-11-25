@@ -28,6 +28,8 @@ struct StatusBar: View {
     var tasksChip: AgentTasksChip?
     /// What the gauge's menu offers and runs (#935); nil: the gauge opens Usage & limits directly.
     var contextActions: ContextActions?
+    /// The provider + account menu leading the bar (New Session); nil: none.
+    var account: ProviderAccountPicker?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var pending: Field? { state.pending }
@@ -53,6 +55,7 @@ struct StatusBar: View {
 
     private func content(_ model: StatusBarModel, _ step: StatusBarLadder) -> some View {
         HStack(spacing: Self.itemSpacing) {
+            if let account { account.statusBarStyle() }
             if model.showsModels {
                 modelMenu(model, merged: step.mergesSettings && model.showsEffort)
                     .overlay(alignment: .leading) { spinner(.model, alsoFor: step.mergesSettings ? .effort : nil) }

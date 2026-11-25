@@ -97,20 +97,16 @@ public struct NewSessionView: View {
     }
 
     private var statusBar: some View {
-        HStack(spacing: StatusBar.itemSpacing) {
-            if draft.offersAccountMenu {
-                ProviderAccountPicker(
-                    title: "", id: "palette-new-session-account", groups: draft.accountGroups,
-                    selection: Binding(get: { draft.target }, set: { draft.setTarget($0) }), onSetUp: draft.onSetUp)
-                    .labelsHidden()
-                    .font(.caption)
-                    .padding(.leading, Spacing.xl)
-                    .padding(.bottom, Spacing.s)
-            }
-            StatusBar(
-                input: draft.statusBarInput, onPick: { [draft] in draft.pick($0) }, state: draft.statusBarState,
-                source: { [draft] field in draft.sourceText(field.defaultsField) })
-        }
+        StatusBar(
+            input: draft.statusBarInput, onPick: { [draft] in draft.pick($0) }, state: draft.statusBarState,
+            source: { [draft] field in draft.sourceText(field.defaultsField) }, account: accountMenu)
+    }
+
+    private var accountMenu: ProviderAccountPicker? {
+        guard draft.offersAccountMenu else { return nil }
+        return ProviderAccountPicker(
+            title: "", id: "palette-new-session-account", groups: draft.accountGroups,
+            selection: Binding(get: { draft.target }, set: { draft.setTarget($0) }), onSetUp: draft.onSetUp)
     }
 }
 

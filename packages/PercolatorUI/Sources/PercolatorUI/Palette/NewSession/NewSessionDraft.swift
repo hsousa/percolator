@@ -246,6 +246,9 @@ import PercolatorProtocol
     /// The prompt in the composer now.
     public var prompt: String { composer.text(in: composerTarget) }
 
+    /// Nothing typed or attached: reopened, it follows the project the window shows.
+    public var isBlank: Bool { NewSessionRules.promptToSend(prompt) == nil && composerDraft.attachments.items.isEmpty }
+
     // MARK: Changes
 
     /// Puts `prompt` in the composer (the unavailable-provider banner's last prompt, #235), over what it held.

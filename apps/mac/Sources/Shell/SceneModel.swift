@@ -139,8 +139,8 @@ final class SceneModel {
     /// emptied by a create, dropped with their project.
     @ObservationIgnored private(set) var newSessionDrafts: [HostRef: NewSessionDraft] = [:]
 
-    /// Opens New Session: on `project` when one is named (else the draft's, else the shown session's, else the first),
-    /// with `prompt` in its composer (the unavailable-provider banner's last prompt, #235; "" keeps what it holds).
+    /// Opens New Session: on `project` when one is named (else the one the window shows; a draft with text or files
+    /// keeps its own), with `prompt` in its composer (the unavailable-provider banner's last prompt, #235; "" keeps what it holds).
     func requestNewSession(in project: ProjectID? = nil, prompt: String = "") {
         newSessionRequest = NewSessionRequest(project: project, prompt: prompt)
     }
@@ -205,14 +205,15 @@ final class SceneModel {
         }
     }
 
-    /// This window's draft on `host` for the request, made on `source` when there is none (or its store was replaced):
-    /// on the request's project, else the draft's, else `fallback`. Nil without any project.
+    /// This window's draft on `host` for the request, made on `source` when there is none (or its store was replaced).
+    /// Its project: the request's, else a kept non-blank draft's, else `fallback` (what the window shows), else the
+    /// kept draft's, else the first. Nil without any project.
     func newSessionDraft(
         on host: HostRef, source: any NewSessionSource, for request: NewSessionRequest, fallback: ProjectID?
     ) -> NewSessionDraft? {
         let projects = Set(source.projects.map(\.id))
         if let kept = newSessionDrafts[host], kept.reads(source), projects.contains(kept.projectID) {
-            if let project = request.project { kept.setProject(project) }
+            if let project = request.project ?? (kept.isBlank ? fallback : nil) { kept.setProject(project) }
             kept.seed(request.prompt)
             return kept
         }

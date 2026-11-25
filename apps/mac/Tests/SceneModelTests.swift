@@ -451,8 +451,8 @@ import Testing
         #expect(model.newSessionRequest == NewSessionRequest(project: nil, prompt: ""))
     }
 
-    /// One draft per window and host: ⌘N reopens it (its project and prompt kept), a named project switches it, the
-    /// banner's prompt replaces its text; a replaced store or a gone project starts a new one.
+    /// One draft per window and host: ⌘N reopens it (a blank one on the shown project, a typed one on its own), a named
+    /// project switches it, the banner's prompt replaces its text; a replaced store or a gone project starts a new one.
     @Test func newSessionDraftsAreKeptPerHost() {
         let model = SceneModel()
         let source = SceneNewSessionSource()
@@ -463,6 +463,11 @@ import Testing
 
         let first = model.newSessionDraft(on: .local, source: source, for: request(nil, ""), fallback: site.id)
         #expect(first?.projectID == site.id, "no draft: the window's project")
+        let moved = model.newSessionDraft(on: .local, source: source, for: request(nil, ""), fallback: app.id)
+        #expect(moved === first && moved?.projectID == app.id, "blank: follows the window")
+        let kept = model.newSessionDraft(on: .local, source: source, for: request(nil, ""), fallback: nil)
+        #expect(kept?.projectID == app.id, "nothing shown: stays")
+        _ = model.newSessionDraft(on: .local, source: source, for: request(nil, ""), fallback: site.id)
         first?.seed("half typed")
         let again = model.newSessionDraft(on: .local, source: source, for: request(nil, ""), fallback: app.id)
         #expect(again === first && again?.projectID == site.id && again?.prompt == "half typed")

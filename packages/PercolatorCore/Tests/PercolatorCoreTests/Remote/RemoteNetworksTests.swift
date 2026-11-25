@@ -43,9 +43,9 @@ import Testing
             f, networks: ["tailscale", "10.6.10.0/24"], bind: ["10.6.10.5", "192.0.2.1"], made: made, interfaces: Interfaces(Self.home)
         )
         await listener.start()
-        // Bind first (config order), then each network's addresses in interface order; never twice, never the other LAN,
+        // Bind plus each network's addresses (bound concurrently: any order); never twice, never the other LAN,
         // never loopback.
-        #expect(made.addresses == ["10.6.10.5", "192.0.2.1", "100.101.1.2", "fd7a:115c:a1e0::2"])
+        #expect(made.addresses.sorted() == ["10.6.10.5", "192.0.2.1", "100.101.1.2", "fd7a:115c:a1e0::2"].sorted())
         await listener.stop()
         await f.finish()
     }
@@ -56,7 +56,7 @@ import Testing
         // 100.64.0.0/10 names Tailscale's range, so its address matches as a subnet too; `2001:db8::/64` takes only v6.
         let listener = listener(f, networks: ["2001:db8::/64", "100.64.0.0/10"], made: made, interfaces: Interfaces(Self.home))
         await listener.start()
-        #expect(made.addresses == ["2001:db8::5", "100.101.1.2"])
+        #expect(made.addresses.sorted() == ["2001:db8::5", "100.101.1.2"].sorted())
         await listener.stop()
         await f.finish()
     }
@@ -68,12 +68,13 @@ import Testing
         let interfaces = Interfaces(Self.home)
         let listener = listener(f, networks: ["tailscale", "10.6.10.0/24", "10.7.0.0/16"], made: made, interfaces: interfaces)
         await listener.start()
-        #expect(made.addresses == ["10.6.10.5", "100.101.1.2", "fd7a:115c:a1e0::2"])
+        #expect(made.addresses.sorted() == ["10.6.10.5", "100.101.1.2", "fd7a:115c:a1e0::2"].sorted())
         let tailscale = try #require(made.all(for: "100.101.1.2").first)
 
         interfaces.set(Self.home.map { $0.address == "10.6.10.5" ? Self.interface("en0", "10.7.3.4", .wifi, "10.7.0.0/16") : $0 })
         await listener.networksChanged()
-        #expect(made.addresses == ["10.6.10.5", "100.101.1.2", "fd7a:115c:a1e0::2", "10.7.3.4"])
+        #expect(made.addresses.count == 4)
+        #expect(made.addresses.last == "10.7.3.4")
         #expect(try #require(made.all(for: "10.6.10.5").first).isReleased)
         #expect(!tailscale.isReleased && made.count(for: "100.101.1.2") == 1)
         let listening = await listener.status.listening

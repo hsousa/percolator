@@ -5,7 +5,8 @@ import PercolatorProtocol
 /// The one place routes enter an invitation and the remote welcome: the addresses the listener is bound to, Tailscale
 /// first, then the real LANs (Wi-Fi, Ethernet), then anything else; loopback only when nothing else is bound. A bound
 /// address ranks by the listed interface that has it (`InterfaceLister.list`, which never lists a virtual interface),
-/// else by its range. Tunnels (#172) add a `wss://` hostname here.
+/// else by its range. Each network's stable name (`RouteNames`) follows its addresses. Tunnels (#172) add a `wss://`
+/// hostname here.
 enum InvitationURLs {
     /// = `PairingLink.maxURLs` = Client `HostRegistry.maxRoutes`.
     static let maxRoutes = 8
@@ -18,7 +19,9 @@ enum InvitationURLs {
     }
 
     /// `includeLoopback: false` never falls back to loopback: with nothing else bound the result is empty.
-    static func build(listening: [String], interfaces: [RemoteInterface] = [], includeLoopback: Bool = true) -> [String] {
+    static func build(
+        listening: [String], interfaces: [RemoteInterface] = [], names: RouteNames = RouteNames(), includeLoopback: Bool = true
+    ) -> [String] {
         var candidates: [(host: String, address: Address, port: Int, rank: Rank)] = []
         for entry in listening {
             guard let (host, port) = split(entry), let address = parse(host) else { continue }
@@ -36,18 +39,35 @@ enum InvitationURLs {
             }
         }
         var seen = Set<String>()
-        let ranked = candidates.compactMap { candidate -> (Rank, String)? in
+        let ranked = candidates.compactMap { candidate -> (rank: Rank, url: String, port: Int)? in
             var isV6 = false
             if case .v6 = candidate.address { isV6 = true }
             let url = "ws://\(isV6 ? "[\(candidate.host)]" : candidate.host):\(candidate.port)"
             guard seen.insert(url).inserted else { return nil }
-            return (candidate.rank, url)
+            return (candidate.rank, url, candidate.port)
         }
-        let routable = ranked.filter { $0.0 != .loopback }
+        let routable = ranked.filter { $0.rank != .loopback }
         let chosen = routable.isEmpty && includeLoopback ? ranked : routable
         // Stable: equal ranks keep the listener's order.
-        let sorted = chosen.enumerated().sorted { ($0.element.0.rawValue, $0.offset) < ($1.element.0.rawValue, $1.offset) }
-        return sorted.prefix(maxRoutes).map(\.element.1)
+        let sorted = chosen.enumerated().sorted { ($0.element.rank.rawValue, $0.offset) < ($1.element.rank.rawValue, $1.offset) }.map(\.element)
+        return Array(withNames(sorted, names).prefix(maxRoutes))
+    }
+
+    /// A name follows the address routes of its network, on the port of the first (#968): the MagicDNS name while a
+    /// Tailscale address is bound, the `.local` name while a LAN one is.
+    private static func withNames(_ sorted: [(rank: Rank, url: String, port: Int)], _ names: RouteNames) -> [String] {
+        var urls: [String] = []
+        for (index, route) in sorted.enumerated() {
+            urls.append(route.url)
+            guard index + 1 == sorted.count || sorted[index + 1].rank != route.rank else { continue }
+            let name = switch route.rank {
+            case .tailscale: names.tailscale
+            case .lan: names.local
+            case .other, .loopback: String?.none
+            }
+            if let name, let port = sorted.first(where: { $0.rank == route.rank })?.port { urls.append("ws://\(name):\(port)") }
+        }
+        return urls
     }
 
     /// `"v4:port"` or `"[v6]:port"` only: an IPv6 host must be bracketed (an unbracketed one is ambiguous with its port),

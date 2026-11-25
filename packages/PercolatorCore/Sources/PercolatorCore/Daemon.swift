@@ -380,7 +380,10 @@ public final class Daemon: Sendable {
         self.server = server
         remoteListener = Self.makeListener(config: remoteConfig, server: server, remote: remote, anyPort: remoteAnyPort)
         let listenerForNetworks = remoteListener
-        remoteNetworkWatcher = RemoteNetworkWatcher(changes: RemoteNetworkWatcher.pathChanges()) { await listenerForNetworks.networksChanged() }
+        remoteNetworkWatcher = RemoteNetworkWatcher(changes: RemoteNetworkWatcher.pathChanges()) {
+            await listenerForNetworks.networksChanged()
+            await remote.refreshRouteNames()
+        }
     }
 
     // swiftlint:disable function_parameter_count - composition root: the init's own parts, split out to keep it short
@@ -759,7 +762,8 @@ public final class Daemon: Sendable {
             makeHostKey: {
                 try paths.createRemoteRoot()
                 return try HostKeyStore.loadOrCreate(at: paths.hostKeyFile)
-            }
+            },
+            readRouteNames: { await RouteNameReader.read() }
         )
     }
 
@@ -857,6 +861,7 @@ public final class Daemon: Sendable {
             // After the local socket: a remote address that can't bind is reported, never a failed start.
             await remoteListener.start()
             await remoteNetworkWatcher.start()
+            await remote.startRouteNames()
             // In the background: Welcome never waits for Claude. State, accounts and the host cache loaded in `init`.
             await probers.startAtLaunch()
             // In the background, serving already: turns the previous daemon cut short go on, then the queues a drain held.

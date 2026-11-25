@@ -79,6 +79,7 @@ struct RemoteFixture {
         startupFailure: String? = nil, withHostKey: Bool = true, bind: [String] = ["127.0.0.1"], port: UInt16 = 7777,
         makeHostKey: (@Sendable () throws -> Curve25519.KeyAgreement.PrivateKey)? = nil,
         listInterfaces: @escaping @Sendable () -> [RemoteInterface] = { [] },
+        readRouteNames: @escaping @Sendable () async -> RouteNames = { RouteNames() },
         gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
         simulatorLanes: SimulatorLanes? = nil, simulatorStates: (any SimulatorStateSubscribing)? = nil,
         browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
@@ -103,7 +104,7 @@ struct RemoteFixture {
             current: ResolvedRemote(enabled: enabled, bind: bind, port: port, invitationOnly: invitationOnly),
             configWriter: RemoteConfigWriter(file: configFile),
             makeHostKey: makeHostKey ?? { try HostKeyStore.loadOrCreate(at: hostKeyFile) },
-            listInterfaces: listInterfaces
+            listInterfaces: listInterfaces, readRouteNames: readRouteNames
         )
         if let listening, enabled {
             await remote.recordListener(listening: listening, failure: nil, sequence: 1)

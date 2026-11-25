@@ -54,10 +54,18 @@ extension TranscriptTableCoordinator {
             if laidOut, !Self.same(rowView.frame.minY, rect.minY) || !Self.same(rowView.frame.height, rect.height) {
                 found.append("\(id) row view: at \(Self.text(rowView.frame)) for \(Self.text(rect))")
             }
-            guard let cell = rowView.view(atColumn: 0) as? TranscriptDrawnCell else { continue }
+            let view = rowView.view(atColumn: 0) as? NSView
+            let isHosted = if case .row(.pendingQuestion) = items[row - 1] { true } else { false }
+            // The hosted row shows its own cell, nothing else (#952).
+            if isHosted, view !== pendingQuestions.cells[id] {
+                found.append("\(id) hosted: shows \(view.map { String(describing: type(of: $0)) } ?? "nothing")")
+                continue
+            }
+            guard let cell = view, isHosted || cell is TranscriptDrawnCell else { continue }
             if laidOut, !Self.same(cell.frame.minY, 0) || !Self.same(cell.frame.height, rowView.bounds.height) {
                 found.append("\(id) cell: at \(Self.text(cell.frame)) in \(Self.text(rowView.bounds))")
             }
+            guard let cell = cell as? TranscriptDrawnCell else { continue }
             guard let layout = cell.rowLayout else {
                 found.append("\(id) undrawn: no layout")
                 continue

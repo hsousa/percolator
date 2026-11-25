@@ -551,8 +551,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     /// The shown views of `tableRows` take their (new) items: a drawn cell its row, Load earlier its state; a view of
-    /// the wrong kind (a placeholder for a laid-out row, Load earlier for a row) is replaced. The bottom lines up with
-    /// the bottom: no view either side.
+    /// the wrong kind (a placeholder for a laid-out row, Load earlier for a row, anything but its own cell for the
+    /// hosted row) is replaced. The bottom lines up with the bottom: no view either side.
     private func reshow(_ tableRows: IndexSet, in tableView: NSTableView) {
         var replace = IndexSet()
         tableView.enumerateAvailableRowViews { rowView, row in
@@ -580,6 +580,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
                     } else {
                         replace.insert(row)
                     }
+                case .hosted(let pending):
+                    if (view as? NSView) !== pendingQuestionCell(pending) { replace.insert(row) }
                 }
             }
         }
@@ -612,10 +614,10 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         switch items[index] {
         case .bottom: return nil
         case .loadEarlier: return loadEarlierCell(tableView)
-        case .row(.pendingQuestion(let pending)): return pendingQuestionCell(pending)
         case .row: break
         }
         switch kind(ofItem: index) {
+        case .hosted(let pending): return pendingQuestionCell(pending)
         case .drawn(let layout), .waiting(.some(let layout)): return drawnCell(layout, id: items[index].id)
         case .waiting(.none):
             counters.placeholders += 1
@@ -638,10 +640,10 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         switch items[index] {
         case .bottom: return Self.edgeInset + bottomPadding.height
         case .loadEarlier: return TranscriptLoadEarlierCell.height
-        case .row(.pendingQuestion(let pending)): return pendingQuestionHeight(pending)
         case .row: break
         }
         switch kind(ofItem: index) {
+        case .hosted(let pending): return pendingQuestionHeight(pending)
         case .drawn(let layout), .waiting(.some(let layout)): return layout.height(expansion(of: layout))
         case .waiting(.none): return TranscriptColumn.placeholderHeight
         }

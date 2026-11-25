@@ -13,6 +13,9 @@ extension TranscriptTableCoordinator {
         /// Not laid out yet at its content or the column: the layout it last drew (until its own lands), else an empty
         /// placeholder at `TranscriptColumn.placeholderHeight`.
         case waiting(RowLayout?)
+        /// The one hosted row (#939): the request's own cell at its card's height, never its empty layout (#952: a kept
+        /// row view's drawn cell took it and drew nothing).
+        case hosted(PendingQuestion)
     }
 
     struct LayoutState {
@@ -45,6 +48,7 @@ extension TranscriptTableCoordinator {
 
     /// How transcript row `index` (an item that is a `.row`) shows now.
     func kind(ofItem index: Int) -> RowKind {
+        if case .row(.pendingQuestion(let pending)) = items[index] { return .hosted(pending) }
         let id = items[index].id
         // Landed but not applied (a Jump to latest holds it): the row stays as shown, whatever the table asks when (it
         // asks a row's height lazily, as it scrolls into view): the landing pass moves it.
@@ -157,7 +161,8 @@ extension TranscriptTableCoordinator {
         changeHeights(rows, slides: grows && !isCatchingUp)
     }
 
-    /// Shown cells take their rows' current kind: a drawn cell its layout; a cell of the wrong kind is replaced.
+    /// Shown cells take their rows' current kind: a drawn cell its layout; a cell of the wrong kind (or another than the
+    /// hosted row's own) is replaced.
     /// `only`: these table rows, else every shown row. `turning`: an expansion just changed (its chevron animates).
     func refreshDrawnCells(_ only: IndexSet? = nil, turning: Bool = false) {
         guard let tableView else { return }
@@ -177,6 +182,8 @@ extension TranscriptTableCoordinator {
                 }
             case .waiting(.none):
                 if !(view is TranscriptPlaceholderCell) { replace.insert(row) }
+            case .hosted(let pending):
+                if (view as? NSView) !== pendingQuestionCell(pending) { replace.insert(row) }
             }
         }
         guard !replace.isEmpty else { return }

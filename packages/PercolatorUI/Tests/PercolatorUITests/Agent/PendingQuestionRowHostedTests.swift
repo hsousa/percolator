@@ -35,10 +35,18 @@ import Testing
         #expect(await waitUntil { session.pendingRequests.map(\.id) == ["q"] })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: AgentSurfaceView(session: session, activity: AgentActivity()))
+        window.contentView = NSHostingView(rootView: view(session))
         window.contentView?.layoutSubtreeIfNeeded()
         #expect(await waitUntil { self.cell(in: window) != nil })
         return (window, session, source)
+    }
+
+    /// The host's layout stores, one per agent: what makes the kept table retarget on a switch (ADR 0016).
+    private let layouts = TranscriptLayoutStores()
+
+    private func view(_ session: AgentSession) -> AnyView {
+        AnyView(AgentSurfaceView(session: session, activity: AgentActivity())
+            .environment(\.transcriptLayouts, TranscriptLayoutSource(stores: layouts, agent: session.agentID)))
     }
 
     static func count<View: NSView>(_ type: View.Type, in view: NSView) -> Int {
@@ -96,6 +104,168 @@ import Testing
         #expect(await waitUntil { (self.rowHeight(window) ?? 0) > before + 20 })
         window.close()
         await session.stop()
+    }
+
+    /// A second agent's session over `count` prompts, nothing pending.
+    private func other(_ count: Int) async -> AgentSession {
+        let id = AgentID(host: Source.agent.host, local: "other")
+        let source = Source((0 ..< count).map { .user(UserMessage(id: "o\($0)", text: "line \($0)", parentToolUseID: nil)) })
+        let session = AgentSession(agent: id, source: { source }, flushInterval: .zero)
+        session.start()
+        #expect(await waitUntil { session.phase == .live && session.conversation.items.count == count })
+        return session
+    }
+
+    private func show(_ session: AgentSession, in window: NSWindow) {
+        (window.contentView as? NSHostingView<AnyView>)?.rootView = view(session)
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    /// The view the table's row for the request shows.
+    private func rowContent(_ window: NSWindow) -> NSView? {
+        guard let coordinator = coordinator(in: window), let table = coordinator.tableView,
+              let row = coordinator.tableRow(forID: PendingQuestion.idPrefix + "q") else { return nil }
+        return table.view(atColumn: 0, row: row, makeIfNecessary: false)
+    }
+
+    /// The request's row shows its card, at the height the row took. (The cell's frame follows only when the unseen
+    /// window next lays out.)
+    private func showsCard(_ window: NSWindow) -> Bool {
+        guard let cell = rowContent(window) as? TranscriptPendingQuestionCell, let height = rowHeight(window), height > 200,
+              let card = cell.subviews.first else { return false }
+        return card.frame.width > 0 && card.frame.height > 1 && abs((cell.measured ?? 0) - height) < 0.5
+    }
+
+    /// #952: switched away and back, the table keeps its row views (#816): the one the pending row gets held the other
+    /// agent's drawn cell, which must give way to the card, whether that transcript has fewer rows than this one or more.
+    @Test(arguments: [1, 6]) func switchingBackShowsTheCard(otherRows: Int) async throws {
+        let source = Source([])
+        let session = AgentSession(agent: Source.agent, source: { source }, flushInterval: .zero)
+        let pending = PendingQuestion(request: Self.request)
+        let rows = TranscriptDrawnRowsTests.proseRows(3) + [.pendingQuestion(pending)]
+        let opened = try await TranscriptRetargetTests.Opened(rows)
+        let (probe, coordinator) = (opened.probe, opened.coordinator)
+        probe.model.pendingQuestionHost = PendingQuestionHost(session: session, composerFocused: false, surfaceHasFocus: false)
+        let other = TranscriptRetargetTests.rowsB(0 ..< otherRows)
+        await opened.warmB(other)
+        opened.back(to: rows + [.text(id: "more", text: "More.", isStreaming: false)])  // an update: the host is taken
+        opened.back(to: rows)
+        await opened.settle()
+        let reloads = coordinator.counters.fullReloads
+        for _ in 0 ..< 3 {
+            #expect(await waitUntil { coordinator.heightAnimationsRunning == 0 })
+            opened.retarget(to: other)
+            await opened.settle()
+            #expect(coordinator.pendingQuestions.cells.isEmpty, "no card stays in another agent's transcript")
+            let drawn = TranscriptDrawnRowsTests.drawnCells(probe).keys
+            #expect(!drawn.isEmpty && drawn.allSatisfy { $0.hasPrefix("b-") }, "\(drawn.sorted())")
+            #expect(await waitUntil { coordinator.heightAnimationsRunning == 0 })
+            opened.back(to: rows)
+            await opened.settle()
+            let table = try #require(probe.table)
+            let row = try #require(coordinator.tableRow(forID: pending.id))
+            let view = table.view(atColumn: 0, row: row, makeIfNecessary: false)
+            #expect(view === coordinator.pendingQuestions.cells[pending.id] && view is TranscriptPendingQuestionCell,
+                    "shows \(String(describing: view))")
+            #expect(table.rect(ofRow: row).height > 200)
+            #expect(coordinator.geometryMismatches(frames: false) == [])
+        }
+        #expect(coordinator.counters.fullReloads == reloads, "retargets kept the row views")
+    }
+
+    /// #952: the first height the table is told is the one the live card reports: no second pass a point or two off.
+    @Test func theFirstMeasureIsTheCardsHeight() async throws {
+        let (window, session, _) = await surface()
+        #expect(await waitUntil { self.showsCard(window) })
+        let height = try #require(rowHeight(window))
+        let host = try #require(coordinator(in: window)?.pendingQuestions.host)
+        let pending = PendingQuestion(request: Self.request)
+        let fresh = TranscriptPendingQuestionCell(pending: pending, host: host)
+        let width = Double(try #require(coordinator(in: window)?.tableView).bounds.width)
+        #expect(abs(fresh.measure(width: width) - height) < 0.5)
+        window.close()
+        await session.stop()
+    }
+
+    /// #952: the card is as tall with its ⌘↩ keycaps as without (they follow the surface's and composer's focus, which
+    /// a switch changes): the row never moves a point or two with them.
+    @Test func theCardsHeightDoesNotFollowItsShortcutKeys() async throws {
+        let (window, session, _) = await surface()
+        let pending = PendingQuestion(request: Self.request)
+        let heights = [false, true].map { composerFocused in
+            let host = PendingQuestionHost(session: session, composerFocused: composerFocused, surfaceHasFocus: true)
+            return TranscriptPendingQuestionCell(pending: pending, host: host).measure(width: 700)
+        }
+        #expect(PendingShortcuts.binds(requestID: "q", pending: session.pendingRequests, composerFocused: false, surfaceHasFocus: true))
+        #expect(heights[0] == heights[1], "\(heights)")
+        window.close()
+        await session.stop()
+    }
+
+    /// #952: a digit keycap shows on hover while the card has the keys: the option row is as tall with it hidden, even
+    /// where its room decides how the description wraps.
+    @Test func anOptionRowsHeightDoesNotFollowItsKeycap() {
+        let option = QuestionOption(label: "Inline", description: String(repeating: "Scrolls with it. ", count: 8), preview: nil)
+        for width in stride(from: 300.0, through: 420, by: 8) {
+            let heights = [false, true].map { shows in
+                let row = QuestionOptionRowContent(option: option, selected: false, multi: false, keycap: "1", showsKeycap: shows)
+                return NSHostingController(rootView: row).sizeThatFits(in: CGSize(width: width, height: 10_000)).height
+            }
+            #expect(heights[0] == heights[1], "width \(width): \(heights)")
+        }
+    }
+
+    /// The geometry check says so when the pending row shows anything but its card (#952).
+    @Test func theGeometryCheckReportsAWrongViewInThePendingRow() async throws {
+        let (window, session, _) = await surface()
+        #expect(await waitUntil { self.showsCard(window) })
+        let coordinator = try #require(coordinator(in: window))
+        let id = PendingQuestion.idPrefix + "q"
+        let table = try #require(coordinator.tableView)
+        table.scrollRowToVisible(try #require(coordinator.tableRow(forID: id)))
+        #expect(coordinator.geometryMismatches(frames: false) == [])
+        let shown = coordinator.pendingQuestions.cells.removeValue(forKey: id)
+        #expect(coordinator.geometryMismatches(frames: false) == ["\(id) hosted: shows TranscriptPendingQuestionCell"])
+        coordinator.pendingQuestions.cells[id] = shown
+        window.close()
+        await session.stop()
+    }
+
+    /// Later updates keep the cell and the row's height; a reload of the row does too.
+    @Test func updatesKeepTheCellAndItsHeight() async throws {
+        let (window, session, source) = await surface()
+        #expect(await waitUntil { self.showsCard(window) })
+        let cell = try #require(cell(in: window))
+        let height = try #require(rowHeight(window))
+        let coordinator = try #require(coordinator(in: window))
+        source.feed.yield(Self.event(3, .userMessage(UserMessage(id: "u2", text: "more", parentToolUseID: nil))))
+        #expect(await waitUntil { coordinator.indexByID["u2"] != nil && !coordinator.hasPendingLandings })
+        coordinator.refreshDrawnCells()
+        #expect(rowContent(window) === cell)
+        let table = try #require(coordinator.tableView)
+        let row = try #require(coordinator.tableRow(forID: PendingQuestion.idPrefix + "q"))
+        table.reloadData(forRowIndexes: [row], columnIndexes: [0])
+        #expect(await waitUntil { self.rowContent(window) === cell })
+        #expect(await staysFalse(for: .milliseconds(200)) { self.rowHeight(window) != height || self.rowContent(window) !== cell })
+        window.close()
+        await session.stop()
+    }
+
+    /// Answered while another agent was shown: no row and no cell on return.
+    @Test func aRequestAnsweredWhileAwayLeavesNothing() async throws {
+        let (window, session, source) = await surface()
+        let other = await other(2)
+        show(other, in: window)
+        #expect(await waitUntil { self.coordinator(in: window)?.indexByID["o0"] != nil })
+        source.feed.yield(Self.event(3, .permissionResolved(PermissionResolution(requestID: "q", outcome: .answered))))
+        #expect(await waitUntil { session.pendingRequests.isEmpty })
+        show(session, in: window)
+        #expect(await waitUntil { self.coordinator(in: window)?.indexByID["u"] != nil })
+        #expect(coordinator(in: window)?.indexByID[PendingQuestion.idPrefix + "q"] == nil)
+        #expect(await waitUntil { self.cell(in: window) == nil })
+        window.close()
+        await session.stop()
+        await other.stop()
     }
 
     /// Answered elsewhere: the card's row goes.

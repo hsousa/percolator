@@ -122,12 +122,18 @@ struct PendingCardButtonLabel: View {
     var onAccent = false
 
     var body: some View {
-        HStack(spacing: Spacing.s) {
-            title
-            #if os(macOS)
-            if !keys.isEmpty {
-                HStack(spacing: 2) { ForEach(keys, id: \.self) { Keycap(key: $0, onAccent: onAccent) } }
+        ZStack {
+            HStack(spacing: Spacing.s) {
+                title
+                #if os(macOS)
+                if !keys.isEmpty {
+                    HStack(spacing: 2) { ForEach(keys, id: \.self) { Keycap(key: $0, onAccent: onAccent) } }
+                }
+                #endif
             }
+            #if os(macOS)
+            // A keycap's height with or without keys: they follow focus, and the card (a transcript row) must not (#952).
+            Keycap(key: "↩").hidden().frame(width: 0).accessibilityHidden(true)
             #endif
         }
     }

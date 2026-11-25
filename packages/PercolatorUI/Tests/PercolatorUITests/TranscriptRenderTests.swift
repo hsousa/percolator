@@ -306,6 +306,8 @@ import Testing
         /// The surface's Open in Tasks (nil: none) and its task keys by tool call.
         var openTask: ((String) -> Void)?
         var taskKeys: [String: String] = [:]
+        /// What a pending question row's hosted card needs (#939); nil: it shows none.
+        @ObservationIgnored var pendingQuestionHost: PendingQuestionHost?
 
         init(_ rows: [TranscriptRow], hasMore: Bool) {
             self.rows = rows
@@ -336,6 +338,7 @@ import Testing
                 .environment(\.linkPreviewer, model.linkPreviewer)
                 .environment(\.composerTypeAheadLink, model.typeAheadLink)
                 .environment(\.transcriptLayouts, model.layouts)
+                .environment(\.pendingQuestionHost, model.pendingQuestionHost)
                 .environment(\.textMotion, model.textMotion)
                 .environment(\.transcriptCatchesUp, model.catchesUp)
                 .environment(\.transcriptFiles, model.files)

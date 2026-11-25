@@ -95,7 +95,7 @@ final class TranscriptTableRowView: NSTableRowView {
 
     private func fitCell() {
         for cell in subviews where cell is TranscriptDrawnCell || cell is TranscriptPlaceholderCell
-            || cell is TranscriptLoadEarlierCell {
+            || cell is TranscriptLoadEarlierCell || cell is TranscriptPendingQuestionCell {
             if cell.frame != bounds { cell.frame = bounds }
         }
     }

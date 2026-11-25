@@ -293,7 +293,8 @@ public struct AgentSurfaceView: View {
                 providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
                 commandDetails: commandDetails,
                 typeAhead: PendingShortcuts.allowsTypeAhead(pendingRequests: facts.pendingRequests.count, surfaceHasFocus: hasSurfaceFocus),
-                surfaceHasFocus: hasSurfaceFocus, commandUsage: commandUsage, onSlashCommandUsed: onSlashCommandUsed
+                surfaceHasFocus: hasSurfaceFocus, commandUsage: commandUsage, onSlashCommandUsed: onSlashCommandUsed,
+                meetsTranscript: startError == nil && LimitBannerModel.bannerLimit(for: activity) == nil
             )
             // A click in the composer chooses it even when `composerFocused` doesn't change (the field already first
             // responder while this surface wasn't the chosen one).

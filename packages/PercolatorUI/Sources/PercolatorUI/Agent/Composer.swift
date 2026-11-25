@@ -165,6 +165,8 @@ struct Composer: View {
     var typeAhead = false
     /// The agent surface has its window's focus (empty-space keys come here only then).
     var surfaceHasFocus = false
+    /// The transcript ends right above the field (`ComposerMetrics.topPadding`).
+    var meetsTranscript = false
     /// Attachments (#130); nil: no + menu, paste, drop or strip.
     let attachmentsInput: ComposerAttachmentsInput?
     // Only state that is the same for every agent (ADR 0016); per-agent state is `model`'s.
@@ -191,8 +193,10 @@ struct Composer: View {
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         providerSlashCommands: Bool = true, attachments: ComposerAttachmentsInput? = nil,
         commandDetails: [String: SlashCommandDetail] = [:], typeAhead: Bool = false, surfaceHasFocus: Bool = false,
-        commandUsage: [String: SlashCommandUse] = [:], onSlashCommandUsed: ((String) -> Void)? = nil
+        commandUsage: [String: SlashCommandUse] = [:], onSlashCommandUsed: ((String) -> Void)? = nil,
+        meetsTranscript: Bool = false
     ) {
+        self.meetsTranscript = meetsTranscript
         self.commandDetails = commandDetails
         self.commandUsage = commandUsage
         self.onSlashCommandUsed = onSlashCommandUsed
@@ -300,7 +304,8 @@ struct Composer: View {
                     highlighted: SlashPopoverRules.highlightedIndex(model.slashHighlightID, in: state.rows),
                     onHover: { [model] in model.slashHighlightID = $0 }, onPick: { pickSlash($0, forceComplete: false) })
             })
-            .padding([.horizontal, .top], ComposerMetrics.capsulePadding)
+            .padding(.horizontal, ComposerMetrics.capsulePadding)
+            .padding(.top, ComposerMetrics.topPadding(meetsTranscript: meetsTranscript))
             .padding(.bottom, ComposerMetrics.bottomPadding(hasStatusBar: showsStatusBar))
             // A draft's sends run their after-send step from the draft (`ComposerDraft.Hooks.didSend`, #800), shown or not.
             // The draft changed its own text (a stored attach, a kept press's send): a text change for the notice and popover.

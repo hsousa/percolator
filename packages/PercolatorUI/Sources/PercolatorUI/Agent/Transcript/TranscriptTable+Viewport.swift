@@ -22,6 +22,12 @@ extension TranscriptTableCoordinator {
         return visible.insetBy(dx: 0, dy: -max(visible.height, Self.prefetchMargin))
     }
 
+    /// The bottom without the padding (#913).
+    var realBottomOffset: Double {
+        guard let tableView, let scrollView else { return 0 }
+        return max(0, Double(tableView.frame.height - scrollView.contentView.bounds.height) - bottomPadding.height)
+    }
+
     // MARK: Helpers
 
     /// Runs `work` on the main run loop's next pass, in every common mode (so live scrolling and resizing don't hold it

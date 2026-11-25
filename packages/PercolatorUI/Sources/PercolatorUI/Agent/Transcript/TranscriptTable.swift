@@ -192,6 +192,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// `TranscriptBottomPadding`. Cleared by `retarget`.
     var bottomPadding = TranscriptBottomPadding()
     private(set) var publishedPinned = true
+    let fadeMask = TranscriptBottomFadeMask()
     /// What the pill was last told (#850).
     private(set) var publishedPill = JumpPillState.Mirror()
     private var lastWidth = 0.0
@@ -740,6 +741,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: offset))
         scrollView.reflectScrolledClipView(clip)
         isAdjusting = wasAdjusting
+        updateBottomFade()
     }
 
     var bottomOffset: Double {
@@ -809,7 +811,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         publishPin()
     }
 
-    private func geometry() -> TranscriptPin.Geometry {
+    func geometry() -> TranscriptPin.Geometry {
         // A slide trailing the bottom (#233) is following: the pin sees its target.
         let offset = bottomFollow.pinOffset(visibleTop)
         return TranscriptPin.Geometry(
@@ -823,12 +825,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         shrinkBottomPadding()
         _ = scroller.observe(geometry())
         publishPin()
-    }
-
-    /// The bottom without the padding (#913).
-    var realBottomOffset: Double {
-        guard let tableView, let scrollView else { return 0 }
-        return max(0, Double(tableView.frame.height - scrollView.contentView.bounds.height) - bottomPadding.height)
     }
 
     /// Keeps only the padding the view's position still needs (it only shrinks).
@@ -859,6 +855,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     private func publishPin() {
+        updateBottomFade()
         let pinned = scroller.pin.isPinned
         publishedPinned = pinned
         // Following (the hot path: every scroll tick and streamed chunk) with nothing to tell.
@@ -893,6 +890,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     @objc private func frameDidChange(_ notification: Notification) {
         viewportHeightChanged()
+        updateBottomFade()
         scheduleChromeRefresh()
         // A width change lays rows out at the new column: at most one pass per turn while a live resize sends a frame
         // change per step.

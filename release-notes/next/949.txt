@@ -1,0 +1,1 @@
+NEW mac: Scrolled transcripts now fade out at the composer's edge instead of being cut off. (#949)

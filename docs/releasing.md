@@ -134,10 +134,24 @@ The Debug app (Percolator Dev) has no feed and never updates.
 
 ## iOS
 
-The iOS app ships through TestFlight (internal testing only for now) and later the App Store. No release script yet:
-the build/upload flow lands with #440 and CI (#207); `scripts/build.sh --ios --release` builds Release for the
-simulator only. Versions follow the same `YY.N` scheme with tags
-`ios/<version>` and `ios` release-note fragments. Design: `docs/adr/0002-ios-client-architecture.md`.
+The iOS app ships through TestFlight (internal testing only for now) and later the App Store. Internal builds come
+from Xcode Cloud (below); `release.sh` has no iOS path yet (#440), `scripts/build.sh --ios --release` builds Release
+for the simulator only. Versions follow the same `YY.N` scheme with tags `ios/<version>` and `ios` release-note
+fragments. Design: `docs/adr/0002-ios-client-architecture.md`.
+
+### Xcode Cloud
+
+- Workflow `Beta` (App Store Connect, locked for editing): a push to `origin/release` archives scheme
+  `PercolatorCompanion` of `apps/ios/PercolatorCompanion.xcodeproj` for internal TestFlight testing. Renaming the
+  project or scheme means editing the workflow too. Ship: `git push origin main:release`.
+- Watch: `asc --profile percolator xcode-cloud build-runs --workflow-id C82D53E6-1AF1-4348-8668-4904AD31D49E --sort -number`,
+  failures: `asc --profile percolator xcode-cloud doctor --run-id <id>`.
+- `apps/ios/ci_scripts/ci_post_clone.sh` skips plugin and macro fingerprint validation.
+- Xcode Cloud never resolves packages: the iOS project's `Package.resolved` is committed (the only one). After any
+  dependency change run `xcodebuild -resolvePackageDependencies -project apps/ios/PercolatorCompanion.xcodeproj
+  -scheme PercolatorCompanion` and commit it.
+- Build number: Xcode Cloud's own, replacing `CURRENT_PROJECT_VERSION`. Marketing version: `MARKETING_VERSION` in
+  `apps/ios/Config/Project.xcconfig`, bumped by hand until #440.
 
 | | Release | Debug |
 |---|---|---|

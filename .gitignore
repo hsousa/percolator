@@ -4,6 +4,9 @@
 .swiftpm/
 # Checked-in Xcode projects (ADR 0011); their resolved package pins stay local, as with packages/.
 **/*.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+# Except the iOS pins: Xcode Cloud resolves nothing itself (docs/releasing.md iOS).
+!apps/ios/PercolatorCompanion.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+apps/ios/PercolatorCompanion.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration/
 apps/Percolator.xcworkspace/xcshareddata/swiftpm/
 xcuserdata/
 packages/*/Package.resolved

@@ -198,10 +198,13 @@ public struct Welcome: Codable, Hashable, Sendable {
     /// its person-only requests are refused (`personRequired`) and its browser requests act as an agent's. Nil otherwise,
     /// and from an older daemon. Display only: the daemon decides, never the client.
     public var unverified: Bool?
+    /// The LAN subnets of `routes`' addresses (#969, `RemoteNetwork.lanSubnets`): a client skips a LAN address route on a
+    /// network it isn't on. Nil from a local connection or an older daemon (try every route); malformed entries dropped.
+    public var lanSubnets: [String]?
 
     public init(
         protocolVersion: Int, daemonVersion: String, hostID: HostID, snapshot: Snapshot, seq: UInt64, epoch: String? = nil, routes: [String]? = nil,
-        unverified: Bool? = nil
+        unverified: Bool? = nil, lanSubnets: [String]? = nil
     ) {
         self.protocolVersion = protocolVersion
         self.daemonVersion = daemonVersion
@@ -211,9 +214,18 @@ public struct Welcome: Codable, Hashable, Sendable {
         self.epoch = epoch
         self.routes = routes
         self.unverified = unverified
+        self.lanSubnets = lanSubnets
     }
 
-    private enum CodingKeys: String, CodingKey { case protocolVersion, daemonVersion, hostID, snapshot, seq, epoch, routes, unverified }
+    private enum CodingKeys: String, CodingKey { case protocolVersion, daemonVersion, hostID, snapshot, seq, epoch, routes, unverified, lanSubnets }
+
+    /// One element of a possibly hostile `lanSubnets` array: a non-string becomes nil instead of failing the welcome.
+    private struct LenientString: Decodable {
+        let value: String?
+        init(from decoder: any Decoder) throws {
+            value = try? decoder.singleValueContainer().decode(String.self)
+        }
+    }
 
     /// Tolerant: a daemon that predates `seq` decodes as 0, meaning "every event is newer".
     public init(from decoder: any Decoder) throws {
@@ -226,6 +238,8 @@ public struct Welcome: Codable, Hashable, Sendable {
         epoch = try container.decodeIfPresent(String.self, forKey: .epoch)
         routes = try container.decodeIfPresent([String].self, forKey: .routes)
         unverified = (try? container.decodeIfPresent(Bool.self, forKey: .unverified)) ?? nil
+        lanSubnets = ((try? container.decodeIfPresent([LenientString].self, forKey: .lanSubnets)) ?? nil)
+            .map { RemoteNetwork.lanSubnets($0.compactMap(\.value)) }
     }
 }
 

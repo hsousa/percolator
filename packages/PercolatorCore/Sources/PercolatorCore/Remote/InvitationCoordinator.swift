@@ -68,13 +68,15 @@ actor InvitationCoordinator {
     var open: Invitation? { current?.invitation }
 
     /// Opens a new invitation, ending the open one (if any) as cancelled. A failure leaves the open one alone.
-    func create(urls: [String]) throws -> Invitation {
+    /// `lanSubnets` go into the link (#969).
+    func create(urls: [String], lanSubnets: [String] = []) throws -> Invitation {
         guard !isShutDown else { throw ProtocolError(code: .internalError, message: "Invitations are shutting down.") }
         var token = Data(count: InvitationProofs.tokenLength)
         for index in token.indices { token[index] = .random(in: .min ... .max) }  // SystemRandomNumberGenerator: CSPRNG
         let expires = Date(timeIntervalSince1970: (now().timeIntervalSince1970 + Double(lifetime.components.seconds)).rounded(.down))
         let link = PairingLink(
-            scheme: scheme, hostKey: hostKey, token: token, expiresAt: expires, hostName: DeviceName.sanitized(hostName), urls: urls
+            scheme: scheme, hostKey: hostKey, token: token, expiresAt: expires, hostName: DeviceName.sanitized(hostName), urls: urls,
+            lanSubnets: lanSubnets
         )
         let text: String
         do { text = try link.formatted() } catch {

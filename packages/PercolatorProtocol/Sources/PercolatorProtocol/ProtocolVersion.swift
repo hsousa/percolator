@@ -174,6 +174,8 @@
 ///     #962)
 /// 139: `RemoteStatus.networks`, `RemoteConfigureParams.networks`, `RemoteInterface.subnet` (all optional, #967): remote
 ///     access listens on allowed networks (`tailscale` or a CIDR subnet)
+/// 140: `Welcome.lanSubnets` (optional, #969): the LAN subnets of the host's address routes; the pairing link carries them
+///     too (`s=`), so clients skip a LAN address on a network they aren't on
 public enum ProtocolVersion {
-    public static let current = 139
+    public static let current = 140
 }

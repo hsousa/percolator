@@ -224,6 +224,14 @@ public final class HostRegistry {
         }
     }
 
+    /// Stores the LAN subnets the host reported (#969, its link or welcome; cleaned); saves nothing when unchanged.
+    public func setLANSubnets(_ id: String, _ subnets: [String]) throws {
+        try checkWritable()
+        guard let host = host(id) else { throw HostRegistryError.unknownHost }
+        guard host.lanSubnets != RemoteNetwork.lanSubnets(subnets) else { return }
+        try change(id) { $0.setLANSubnets(subnets) }
+    }
+
     public func rename(_ id: String, name: String) throws {
         try checkWritable()
         let name = try Self.validName(name)

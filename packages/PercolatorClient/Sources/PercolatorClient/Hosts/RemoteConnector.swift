@@ -92,6 +92,7 @@ public struct RemoteConnector: DaemonConnecting {
     private let routes: @Sendable () async throws -> [RemoteRoute]
     private let routeWorked: @Sendable (URL) async -> Void
     private let routesAdvertised: @Sendable ([URL], URL) async -> Void
+    private let subnetsAdvertised: (@Sendable ([String]) async -> Void)?
     private let invitation: PairingInvitationBox?
     private let identity: DeviceIdentity
     private let pinnedKey: @Sendable () async throws -> String?
@@ -122,6 +123,7 @@ public struct RemoteConnector: DaemonConnecting {
     ///   - routeWorked: called once with the route that was welcomed.
     ///   - routesAdvertised: called once per welcome with the host's advertised routes and the route that carried the
     ///     connection; best effort.
+    ///   - subnetsAdvertised: called once per welcome that names the host's LAN subnets (#969); best effort.
     ///   - responseTimeout: bounds each wait for an answer to hello.
     ///   - pairingGrace: how long past the pairing's `expiresAt` the result is still awaited (clock skew, latency).
     ///   - pairingTimeout: the longest a pairing is awaited (before `pairingGrace`) whatever `expiresAt` the host sends.
@@ -136,9 +138,11 @@ public struct RemoteConnector: DaemonConnecting {
         invitation: PairingInvitationBox? = nil,
         routeWorked: @escaping @Sendable (URL) async -> Void = { _ in },
         routesAdvertised: @escaping @Sendable ([URL], URL) async -> Void = { _, _ in },
+        subnetsAdvertised: (@Sendable ([String]) async -> Void)? = nil,
         status: @escaping @Sendable (RemoteHostStatus) -> Void = { _ in }
     ) {
         self.hostID = hostID
+        self.subnetsAdvertised = subnetsAdvertised
         self.routes = remoteRoutes
         self.routeWorked = routeWorked
         self.routesAdvertised = routesAdvertised
@@ -200,7 +204,8 @@ public struct RemoteConnector: DaemonConnecting {
         )
     }
 
-    /// Reads the routes (the last one that worked first, each typed or host-origin), the pin and the header secrets
+    /// Reads the routes (the last one that worked first, each typed or host-origin; a LAN address on a network this
+    /// device isn't on skipped, `LANRoutes` with `deviceAddresses`), the pin and the header secrets
     /// from `registry` on each connect (so a re-trust or an edited route applies to the next attempt), and remembers the route that worked
     /// (best effort: failing to remember never fails a connect). A host removed from the registry fails with
     /// `HostRegistryError.unknownHost`.
@@ -211,6 +216,7 @@ public struct RemoteConnector: DaemonConnecting {
         routeStagger: Duration = RemoteConnector.routeStagger, clock: any Clock<Duration> = ContinuousClock(),
         dialer: @escaping Dialer = { url, headers in try await WebSocketTransport.connect(url: url, headers: headers) },
         invitation: PairingInvitationBox? = nil,
+        deviceAddresses: @escaping @Sendable () -> [String] = DeviceAddresses.current,
         status: @escaping @Sendable (RemoteHostStatus) -> Void = { _ in }
     ) {
         // An unknown id still makes a connector (its connects fail), so callers needn't special-case a race with removal.
@@ -218,7 +224,9 @@ public struct RemoteConnector: DaemonConnecting {
             hostID: id,
             remoteRoutes: { @MainActor [weak registry] in
                 guard let host = registry?.host(id) else { throw HostRegistryError.unknownHost }
-                return host.classifiedRoutes
+                return LANRoutes.kept(
+                    host.classifiedRoutes, lanSubnets: host.lanSubnets, lastGood: host.lastGoodURL, deviceAddresses: deviceAddresses()
+                )
             },
             identity: identity,
             pinnedKey: { @MainActor [weak registry] in
@@ -238,6 +246,7 @@ public struct RemoteConnector: DaemonConnecting {
             dialer: dialer, invitation: invitation,
             routeWorked: { @MainActor [weak registry] url in try? registry?.recordGoodRoute(id, url: url) },
             routesAdvertised: { @MainActor [weak registry] urls, carrying in try? registry?.applyAdvertised(id, urls: urls, carrying: carrying) },
+            subnetsAdvertised: { @MainActor [weak registry] subnets in try? registry?.setLANSubnets(id, subnets) },
             status: status
         )
     }
@@ -412,6 +421,7 @@ public struct RemoteConnector: DaemonConnecting {
         if !advertised.isEmpty {
             await routesAdvertised(advertised, url)
         }
+        if let subnets = welcome.lanSubnets { await subnetsAdvertised?(subnets) }
         return DaemonClientLink(client: client, welcome: welcome)
     }
 

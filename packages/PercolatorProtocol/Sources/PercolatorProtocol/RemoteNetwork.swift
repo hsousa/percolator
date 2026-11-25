@@ -42,6 +42,20 @@ public enum RemoteNetwork {
             && bytes[12...].allSatisfy { $0 == 0 }
     }
 
+    /// = `PairingLink.maxURLs`: one subnet per address route at most.
+    public static let maxLANSubnets = 8
+
+    /// THE cleaner for the LAN subnets a host names (#969, welcome and pairing link, both ends): each canonicalised,
+    /// `tailscale` and anything that isn't a subnet dropped, no duplicates, at most `maxLANSubnets`.
+    public static func lanSubnets(_ raw: [String]) -> [String] {
+        var subnets: [String] = []
+        for entry in raw where subnets.count < maxLANSubnets {
+            guard let subnet = canonical(entry), subnet != tailscale, !subnets.contains(subnet) else { continue }
+            subnets.append(subnet)
+        }
+        return subnets
+    }
+
     private static func parse(_ text: String) -> ([UInt8], Int)? {
         let parts = text.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 2, let bytes = literal(String(parts[0])) else { return nil }

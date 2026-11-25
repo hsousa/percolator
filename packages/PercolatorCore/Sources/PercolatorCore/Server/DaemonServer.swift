@@ -536,6 +536,7 @@ public final class DaemonServer: @unchecked Sendable {
                         var response = await handler.handle(request)
                         if kind.isRemote, case var .welcome(welcome) = response {
                             welcome.routes = await served.remote?.advertisedRoutes()
+                            if welcome.routes != nil { welcome.lanSubnets = await served.remote?.advertisedLANSubnets() }
                             response = .welcome(welcome)
                         }
                         if let scope, case var .welcome(welcome) = response {

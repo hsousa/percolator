@@ -70,6 +70,22 @@ enum InvitationURLs {
         return urls
     }
 
+    /// The subnets of the bound addresses a client may not share (#969): each listed non-Tailscale, non-loopback
+    /// interface holding a bound address (a wildcard: every one of its family), in listener order; an address on no
+    /// listed interface, or one without a subnet, names none. Cleaned by `RemoteNetwork.lanSubnets`.
+    static func lanSubnets(listening: [String], interfaces: [RemoteInterface]) -> [String] {
+        var subnets: [String] = []
+        for entry in listening {
+            guard let (host, _) = split(entry), let address = parse(host) else { continue }
+            for interface in interfaces where interface.kind != .tailscale && interface.kind != .loopback {
+                guard let subnet = interface.subnet, let parsed = parse(interface.address) else { continue }
+                let holds = isWildcard(address) ? sameFamily(parsed, address) && !isWildcard(parsed) : same(parsed, address)
+                if holds { subnets.append(subnet) }
+            }
+        }
+        return RemoteNetwork.lanSubnets(subnets)
+    }
+
     /// `"v4:port"` or `"[v6]:port"` only: an IPv6 host must be bracketed (an unbracketed one is ambiguous with its port),
     /// and the port must be canonical decimal (no sign, no leading zeros).
     private static func split(_ entry: String) -> (String, Int)? {

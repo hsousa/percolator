@@ -482,6 +482,7 @@ public final class HostsStore {
         }
         if let known = registry.hosts.first(where: { $0.pinnedHostKey == key }), let connection = connection(for: known.ref) {
             try registry.mergeRoutes(known.id, urls: urls, hostOrigin: true)
+            if !link.lanSubnets.isEmpty { try registry.setLANSubnets(known.id, link.lanSubnets) }
             connection.refresh()
             // A stale link for a host this device already knows still connects (the ordinary way).
             connection.reinvite(with: PairingInvitationBox(invited, forKnownHost: true))
@@ -489,7 +490,12 @@ public final class HostsStore {
         }
         let invitation = PairingInvitationBox(invited)
         let name = name ?? link.hostName ?? urls.first?.host() ?? ""
-        let host = try registry.add(name: name, urls: urls, pinnedKey: key, hostOrigin: true)
+        var host = try registry.add(name: name, urls: urls, pinnedKey: key, hostOrigin: true)
+        // An older host's link names none: not known, every route tried.
+        if !link.lanSubnets.isEmpty {
+            try registry.setLANSubnets(host.id, link.lanSubnets)
+            host = registry.host(host.id) ?? host
+        }
         let connection = makeConnection(host, invitation: invitation)
         remotes.append(connection)
         connection.start()

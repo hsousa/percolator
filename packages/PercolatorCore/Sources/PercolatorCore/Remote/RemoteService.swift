@@ -51,7 +51,7 @@ actor RemoteService {
     /// This Mac's interfaces (the seam); the listener resolves networks with the same one.
     nonisolated let listInterfaces: @Sendable () -> [RemoteInterface]
     /// Reads this Mac's route names (`RouteNameReader.read`; the seam). Runs only while remote access is on.
-    private nonisolated let readRouteNames: @Sendable () async -> RouteNames
+    private nonisolated let readRouteNames: (@Sendable () async -> RouteNames)?
     private let configWriter: RemoteConfigWriter?
     private let makeHostKey: @Sendable () throws -> Curve25519.KeyAgreement.PrivateKey
     private let hostName: String
@@ -127,7 +127,7 @@ actor RemoteService {
         current: ResolvedRemote? = nil, configWriter: RemoteConfigWriter? = nil,
         makeHostKey: @escaping @Sendable () throws -> Curve25519.KeyAgreement.PrivateKey = { throw HostKeyUnavailable() },
         listInterfaces: @escaping @Sendable () -> [RemoteInterface] = { InterfaceLister.list() },
-        readRouteNames: @escaping @Sendable () async -> RouteNames = { RouteNames() }
+        readRouteNames: (@Sendable () async -> RouteNames)? = nil
     ) {
         self.readRouteNames = readRouteNames
         self.startupFailure = startupFailure
@@ -240,7 +240,8 @@ actor RemoteService {
                 guard let invitations else { throw ProtocolError(code: .remoteUnavailable, message: "Remote access isn't running.") }
                 let urls = InvitationURLs.build(listening: listening, interfaces: listInterfaces(), names: routeNames)
                 guard !urls.isEmpty else { throw ProtocolError(code: .remoteUnavailable, message: "No address to put in an invitation.") }
-                let invitation = try await invitations.create(urls: urls)
+                let subnets = InvitationURLs.lanSubnets(listening: listening, interfaces: listInterfaces())
+                let invitation = try await invitations.create(urls: urls, lanSubnets: subnets)
                 await publishStatus()
                 return .invitation(invitation)
             case .invitationCancel(let id):
@@ -266,6 +267,12 @@ actor RemoteService {
         return urls.isEmpty ? nil : urls
     }
 
+    /// The LAN subnets of the bound addresses, for the welcome and invitations (#969); nil while a configure that moves
+    /// the addresses runs (`listening` is stale then).
+    func advertisedLANSubnets() -> [String]? {
+        movingAddresses ? nil : InvitationURLs.lanSubnets(listening: listening, interfaces: listInterfaces())
+    }
+
     /// Reads the route names again (remote access turned on, a network change, the daemon starting); while remote access
     /// is off it drops them and reads nothing. A read that a later refresh overtook is dropped.
     func refreshRouteNames() async {
@@ -275,7 +282,7 @@ actor RemoteService {
             routeNames = RouteNames()
             return
         }
-        let names = await readRouteNames()
+        let names = await readRouteNames?() ?? RouteNames()
         guard generation == routeNamesGeneration else { return }
         routeNames = names
     }

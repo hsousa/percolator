@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 
 /// Which daemon: this Mac's, or a registered remote host.
 public enum HostRef: Hashable, Sendable, Codable, RawRepresentable {
@@ -54,6 +55,9 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
     /// a subset of `urls`. A new report puts its routes first and keeps the omitted ones while there is room
     /// (`HostRegistry.applyAdvertised`); they are dialled without header secrets.
     public private(set) var advertisedURLs: [URL] = []
+    /// The LAN subnets of the host's address routes (#969: its link or latest welcome), cleaned by
+    /// `RemoteNetwork.lanSubnets`; nil = not known (an older host): every route is dialled (`LANRoutes`).
+    public private(set) var lanSubnets: [String]?
 
     /// The first route: what older readers of `hosts.json` use. Setting it replaces the first route only and doesn't
     /// check that the new URL isn't one of the other routes (`HostRegistry` refuses that with `duplicateURL`).
@@ -105,13 +109,25 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
         advertisedURLs = routes.filter { urls.contains($0) }
     }
 
+    public mutating func setLANSubnets(_ subnets: [String]) {
+        lanSubnets = RemoteNetwork.lanSubnets(subnets)
+    }
+
     /// Remembers the route that worked; ignored when it isn't one of the routes.
     public mutating func setLastGood(_ route: URL?) {
         lastGoodURL = route.flatMap { urls.contains($0) ? $0 : nil }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, url, urls, pinnedHostKey, hasHeaderSecrets, lastGoodURL, advertisedURLs
+        case id, name, url, urls, pinnedHostKey, hasHeaderSecrets, lastGoodURL, advertisedURLs, lanSubnets
+    }
+
+    /// One element of a possibly hostile `lanSubnets` array: a non-string becomes nil instead of failing.
+    private struct LenientString: Decodable {
+        let value: String?
+        init(from decoder: any Decoder) throws {
+            value = try? decoder.singleValueContainer().decode(String.self)
+        }
     }
 
     /// One element of a possibly hostile `urls` array: anything that isn't a URL string becomes nil instead of failing.
@@ -137,6 +153,8 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
         lastGoodURL = good.flatMap { urls.contains($0) ? $0 : nil }
         let advertised = ((try? container.decodeIfPresent([LenientURL].self, forKey: .advertisedURLs)) ?? nil)?.compactMap(\.value) ?? []
         advertisedURLs = advertised.filter { urls.contains($0) }
+        lanSubnets = ((try? container.decodeIfPresent([LenientString].self, forKey: .lanSubnets)) ?? nil)
+            .map { RemoteNetwork.lanSubnets($0.compactMap(\.value)) }
     }
 
     /// `url` is always written (first route, for older readers); `urls` only with more than one route.
@@ -150,6 +168,7 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
         try container.encode(hasHeaderSecrets, forKey: .hasHeaderSecrets)
         try container.encodeIfPresent(lastGoodURL, forKey: .lastGoodURL)
         if !advertisedURLs.isEmpty { try container.encode(advertisedURLs, forKey: .advertisedURLs) }
+        try container.encodeIfPresent(lanSubnets, forKey: .lanSubnets)
     }
 
     public var ref: HostRef { .remote(id) }

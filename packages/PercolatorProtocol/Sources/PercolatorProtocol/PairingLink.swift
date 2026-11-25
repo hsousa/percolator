@@ -1,6 +1,6 @@
 import Foundation
 
-/// `percolator://pair?v=1&k=…&t=…&x=…&n=…&u=…&u=…` (`percolator-dev` in Debug): what an invitation's QR code and link
+/// `percolator://pair?v=1&k=…&t=…&x=…&n=…&u=…&u=…&s=…` (`percolator-dev` in Debug): what an invitation's QR code and link
 /// carry. Shared by the daemon (formats) and the apps (parse). Validation is the same both ways.
 public struct PairingLink: Equatable, Sendable {
     public static let releaseScheme = "percolator"
@@ -28,14 +28,18 @@ public struct PairingLink: Equatable, Sendable {
     public var hostName: String?
     /// 1 to 4 `ws://` or `wss://` URLs, in the order to try.
     public var urls: [String]
+    /// The LAN subnets of the `urls` addresses (#969, `s=`): cleaned by `RemoteNetwork.lanSubnets` when formatted and
+    /// parsed; empty from an older host (try every route).
+    public var lanSubnets: [String]
 
-    public init(scheme: String, hostKey: Data, token: Data, expiresAt: Date, hostName: String?, urls: [String]) {
+    public init(scheme: String, hostKey: Data, token: Data, expiresAt: Date, hostName: String?, urls: [String], lanSubnets: [String] = []) {
         self.scheme = scheme
         self.hostKey = hostKey
         self.token = token
         self.expiresAt = expiresAt
         self.hostName = hostName
         self.urls = urls
+        self.lanSubnets = lanSubnets
     }
 
     public static var currentScheme: String { PercolatorHome.isDebugBuild ? debugScheme : releaseScheme }
@@ -47,6 +51,7 @@ public struct PairingLink: Equatable, Sendable {
         var parts = ["v=\(Self.version)", "k=\(hostKey.base64URL)", "t=\(token.base64URL)", "x=\(Int(seconds))"]
         if let hostName { parts.append("n=\(Self.encode(hostName))") }
         for url in urls { parts.append("u=\(Self.encode(url))") }
+        for subnet in RemoteNetwork.lanSubnets(lanSubnets) { parts.append("s=\(Self.encode(subnet))") }
         let text = "\(scheme)://pair?" + parts.joined(separator: "&")
         guard text.utf8.count <= Self.maxLength else { throw .tooLong }
         return text
@@ -58,11 +63,18 @@ public struct PairingLink: Equatable, Sendable {
               let query = components.percentEncodedQuery else { throw .notAPairingLink }
         var single: [String: String] = [:]
         var urls: [String] = []
+        var subnets: [String] = []
         for pair in query.split(separator: "&", omittingEmptySubsequences: true) {
             let halves = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             guard halves.count == 2, let value = String(halves[1]).removingPercentEncoding else { continue }
             let name = String(halves[0])
-            if name == "u" { urls.append(value) } else if single[name] == nil { single[name] = value }
+            if name == "u" {
+                urls.append(value)
+            } else if name == "s" {
+                subnets.append(value)
+            } else if single[name] == nil {
+                single[name] = value
+            }
         }
         guard single["v"] == String(version) else { throw .unsupportedVersion }
         guard let hostKey = single["k"].flatMap({ Data(base64URL: $0) }) else { throw .invalidHostKey }
@@ -72,7 +84,7 @@ public struct PairingLink: Equatable, Sendable {
         let name = single["n"].map(DeviceName.cleaned).flatMap { $0.isEmpty ? nil : $0 }
         let link = PairingLink(
             scheme: scheme, hostKey: hostKey, token: token, expiresAt: Date(timeIntervalSince1970: TimeInterval(seconds)),
-            hostName: name, urls: urls
+            hostName: name, urls: urls, lanSubnets: RemoteNetwork.lanSubnets(subnets)
         )
         try link.validate()
         return link

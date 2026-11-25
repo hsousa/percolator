@@ -57,7 +57,8 @@ import Testing
         fails(good.replacingOccurrences(of: Self.token.base64URL, with: Data(repeating: 1, count: 15).base64URL), .invalidToken)
         fails(good.replacingOccurrences(of: "x=1800000300", with: "x=soon"), .invalidExpiry)
         fails(good.replacingOccurrences(of: "&u=ws%3A%2F%2F192.168.1.5%3A7777", with: ""), .noRoutes)
-        fails(good + String(repeating: "&u=ws%3A%2F%2F10.0.0.1%3A1", count: 4), .tooManyRoutes)
+        fails(good + String(repeating: "&u=ws%3A%2F%2F10.0.0.1%3A1", count: 8), .tooManyRoutes)
+        #expect(try PairingLink.parse(good + (2...8).map { "&u=ws%3A%2F%2F10.0.0.\($0)%3A1" }.joined()).urls.count == 8)
         fails(good.replacingOccurrences(of: "ws%3A", with: "http%3A"), .invalidRoute)
         fails(good.replacingOccurrences(of: "ws%3A%2F%2F192.168.1.5%3A7777", with: "ws%3A%2F%2Fuser%3Apw%40host%3A1"), .invalidRoute)
         fails(good.replacingOccurrences(of: "ws%3A%2F%2F192.168.1.5%3A7777", with: "ws%3A%2F%2F"), .invalidRoute)
@@ -171,7 +172,7 @@ import Testing
             _ = try PairingLink(scheme: "percolator", hostKey: Data(count: 31), token: Self.token, expiresAt: .now, hostName: nil, urls: ["ws://a:1"]).formatted()
         }
         #expect(throws: PairingLink.Failure.noRoutes) { _ = try Self.link(urls: []).formatted() }
-        #expect(throws: PairingLink.Failure.tooManyRoutes) { _ = try Self.link(urls: Array(repeating: "ws://a:1", count: 5)).formatted() }
+        #expect(throws: PairingLink.Failure.tooManyRoutes) { _ = try Self.link(urls: Array(repeating: "ws://a:1", count: 9)).formatted() }
         #expect(throws: PairingLink.Failure.invalidRoute) { _ = try Self.link(urls: ["ftp://a:1"]).formatted() }
         #expect(throws: PairingLink.Failure.nameTooLong) { _ = try Self.link(name: String(repeating: "n", count: 101)).formatted() }
     }

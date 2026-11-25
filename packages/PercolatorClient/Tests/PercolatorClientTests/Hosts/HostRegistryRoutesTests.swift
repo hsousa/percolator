@@ -55,8 +55,8 @@ import Testing
         let registry = make(directory)
         #expect(throws: HostRegistryError.invalidURL) { try registry.add(name: "x", urls: []) }
         #expect(throws: HostRegistryError.invalidURL) { try registry.add(name: "x", urls: [a, URL(string: "https://x.com")!]) }
-        let five = (1...5).map { URL(string: "wss://h\($0).example.com")! }
-        #expect(throws: HostRegistryError.invalidURL) { try registry.add(name: "x", urls: five) }
+        let nine = (1...9).map { URL(string: "wss://h\($0).example.com")! }
+        #expect(throws: HostRegistryError.invalidURL) { try registry.add(name: "x", urls: nine) }
         #expect(throws: HostRegistryError.duplicateURL) { try registry.add(name: "x", urls: [a, URL(string: "WSS://A.example.com:443/p/")!]) }
         #expect(throws: HostRegistryError.invalidKey) { try registry.add(name: "x", urls: [a], pinnedKey: "nope") }
         #expect(registry.hosts.isEmpty)
@@ -112,11 +112,11 @@ import Testing
         }
     }
 
-    @Test func loadSkipsInvalidAndDuplicateRoutesAndCapsAtFour() throws {
+    @Test func loadSkipsInvalidAndDuplicateRoutesAndCapsAtEight() throws {
         let host = try loaded(
-            #""url":"ws://a:1","urls":["ws://a:1","https://bad:2",7,"ws://b:2","WS://B:2/","ws://c:3","ws://d:4","ws://e:5","ws://f:6"]"#
+            #""url":"ws://a:1","urls":["ws://a:1","https://bad:2",7,"ws://b:2","WS://B:2/","ws://c:3","ws://d:4","ws://e:5","ws://f:6","ws://g:7","ws://h:8","ws://i:9"]"#
         )
-        #expect(host.urls.map(\.absoluteString) == ["ws://a:1", "ws://b:2", "ws://c:3", "ws://d:4"])
+        #expect(host.urls.map(\.absoluteString) == ["ws://a:1", "ws://b:2", "ws://c:3", "ws://d:4", "ws://e:5", "ws://f:6", "ws://g:7", "ws://h:8"])
     }
 
     @Test func urlsThatDisagreeWithUrlPutUrlFirst() throws {
@@ -164,16 +164,16 @@ import Testing
 
     // MARK: Merge
 
-    @Test func mergeRoutesAppendsNewRoutesAfterTheExistingOnesAndCapsAtFour() throws {
+    @Test func mergeRoutesAppendsNewRoutesAfterTheExistingOnesAndCapsAtEight() throws {
         let directory = makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = make(directory)
         let host = try registry.add(name: "Mac", urls: [a, b], pinnedKey: key)
-        let d = URL(string: "wss://d.example.com")!
-        let e = URL(string: "wss://e.example.com")!
-        let merged = try registry.mergeRoutes(host.id, urls: [URL(string: "WSS://A.example.com:443/p/")!, c, d, e])
-        #expect(merged.urls == [a, b, c, d])
-        #expect(make(directory).host(host.id)?.urls == [a, b, c, d])
+        let more = ["d", "e", "f", "g", "h", "i", "j"].map { URL(string: "wss://\($0).example.com")! }
+        let merged = try registry.mergeRoutes(host.id, urls: [URL(string: "WSS://A.example.com:443/p/")!, c] + more)
+        let expected = [a, b, c] + more.prefix(5)
+        #expect(merged.urls == expected)
+        #expect(make(directory).host(host.id)?.urls == expected)
         #expect(make(directory).host(host.id)?.pinnedHostKey == key)
     }
 

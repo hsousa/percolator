@@ -328,7 +328,7 @@ private struct ParkGate: Sendable {
         let first = try await created(f.coordinator)
         let c = f.coordinator
         #expect(await code { try await c.create(urls: []) } == .internalError)
-        let tooMany = (0..<5).map { "ws://10.0.0.\($0):1" }
+        let tooMany = (0...PairingLink.maxURLs).map { "ws://10.0.0.\($0):1" }
         #expect(await code { try await c.create(urls: tooMany) } == .internalError)
         #expect(await f.coordinator.open == first)
         #expect(await f.events.isEmpty)

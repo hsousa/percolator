@@ -49,7 +49,7 @@ import Testing
     }
 
     @Test func wildcardBindExpandsToTheInterfaceAddresses() async throws {
-        let f = try await RemoteFixture(listening: ["0.0.0.0:7777"], interfaceAddresses: { ["192.168.1.5"] })
+        let f = try await RemoteFixture(listening: ["0.0.0.0:7777"], listInterfaces: RemoteFixture.lan("192.168.1.5"))
         let (_, link) = try await f.invite()
         #expect(link.urls == ["ws://192.168.1.5:7777"])
         await f.finish()

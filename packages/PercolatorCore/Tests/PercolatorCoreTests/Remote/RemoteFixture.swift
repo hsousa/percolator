@@ -54,6 +54,12 @@ struct RemoteFixture {
     /// Where the default `makeHostKey` keeps the key it creates.
     let hostKeyFile: URL
 
+    /// `listInterfaces` answering these addresses as an Ethernet interface's.
+    static func lan(_ addresses: String...) -> @Sendable () -> [RemoteInterface] {
+        let listed = InterfaceLister.list(raw: addresses.map { .init(name: "en1", address: $0, isUp: true, isLoopback: false) })
+        return { listed }
+    }
+
     /// The hello deadlines run on `clock` (15 s each by default); the gate's send timeout on `sendClock`, so a test of the
     /// deadlines counts their sleepers only. `beforeAdmission` runs before a remote connection's
     /// device is recorded on it. `bind`/`port` are the configuration the service starts with; `makeHostKey` defaults to
@@ -67,7 +73,7 @@ struct RemoteFixture {
         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
         beforeAdmission: (@Sendable (RemoteService, String) async -> Void)? = nil,
         invitationOnly: Bool = false, invitationLifetime: Duration = .seconds(300),
-        listening: [String]? = ["127.0.0.1:7777"], interfaceAddresses: @escaping @Sendable () -> [String] = { [] },
+        listening: [String]? = ["127.0.0.1:7777"],
         startupFailure: String? = nil, withHostKey: Bool = true, bind: [String] = ["127.0.0.1"], port: UInt16 = 7777,
         makeHostKey: (@Sendable () throws -> Curve25519.KeyAgreement.PrivateKey)? = nil,
         listInterfaces: @escaping @Sendable () -> [RemoteInterface] = { [] },
@@ -90,7 +96,7 @@ struct RemoteFixture {
         remote = RemoteService(
             hostKey: enabled && withHostKey ? key : nil, devices: devices, state: store, limiter: limiter,
             handshakeTimeout: handshakeTimeout, clock: clock, gateSendClock: sendClock, startupFailure: startupFailure,
-            invitationLifetime: invitationLifetime, interfaceAddresses: interfaceAddresses,
+            invitationLifetime: invitationLifetime,
             current: ResolvedRemote(enabled: enabled, bind: bind, port: port, invitationOnly: invitationOnly),
             configWriter: RemoteConfigWriter(file: configFile),
             makeHostKey: makeHostKey ?? { try HostKeyStore.loadOrCreate(at: hostKeyFile) },

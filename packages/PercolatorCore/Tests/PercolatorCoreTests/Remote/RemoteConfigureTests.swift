@@ -391,7 +391,7 @@ private struct NoKey: Error {}
     // MARK: Wildcard
 
     @Test func wildcardBindWithAllInterfacesGivesInvitationRoutes() async throws {
-        let f = try await RemoteFixture(enabled: false, listening: nil, interfaceAddresses: { ["192.168.1.5"] }, bind: [], port: 0)
+        let f = try await RemoteFixture(enabled: false, listening: nil, bind: [], port: 0, listInterfaces: RemoteFixture.lan("192.168.1.5"))
         let listener = f.attachListener(made: .onLoopback())
         await listener.start()
         let on = try #require(status(await f.configure(RemoteConfigureParams(enabled: true, bind: ["0.0.0.0"], allInterfaces: true))))

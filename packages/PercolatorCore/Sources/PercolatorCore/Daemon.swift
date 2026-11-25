@@ -747,7 +747,7 @@ public final class Daemon: Sendable {
         if let failure, failure != rootFailure { logger.error("\(failure, privacy: .public)") }
         return RemoteService(
             hostKey: hostKey, devices: devices, state: store, startupFailure: failure,
-            interfaceAddresses: { InterfaceLister.addresses() }, current: config,
+            current: config,
             configWriter: RemoteConfigWriter(file: paths.configFile),
             // Turning remote access on live: `remote/` made private (again, if that failed at startup) first.
             makeHostKey: {

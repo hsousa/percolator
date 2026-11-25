@@ -7,7 +7,7 @@ public struct PairingLink: Equatable, Sendable {
     public static let debugScheme = "percolator-dev"
     public static let schemes = [releaseScheme, debugScheme]
     public static let version = 1
-    public static let maxURLs = 4
+    public static let maxURLs = 8
     public static let maxNameLength = DeviceName.maxLength
     static let maxLength = 2048
     static let maxRouteLength = 256

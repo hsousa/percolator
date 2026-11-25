@@ -17,6 +17,7 @@ import Testing
             raw("utun3", "100.101.1.2"),
             raw("utun3", "fd7a:115c:a1e0::1"),
             raw("utun4", "10.9.9.9"),
+            raw("ppp0", "10.8.0.2"),
             raw("bridge0", "172.16.0.1")
         ])
         #expect(result == [
@@ -26,9 +27,20 @@ import Testing
             RemoteInterface(name: "en5", address: "10.0.0.7", label: "Ethernet (en5)", kind: .ethernet),
             RemoteInterface(name: "utun3", address: "100.101.1.2", label: "Tailscale (utun3)", kind: .tailscale),
             RemoteInterface(name: "utun3", address: "fd7a:115c:a1e0::1", label: "Tailscale (utun3)", kind: .tailscale),
-            RemoteInterface(name: "utun4", address: "10.9.9.9", label: "Other (utun4)", kind: .other),
-            RemoteInterface(name: "bridge0", address: "172.16.0.1", label: "Other (bridge0)", kind: .other)
+            RemoteInterface(name: "ppp0", address: "10.8.0.2", label: "Other (ppp0)", kind: .other)
         ])
+    }
+
+    @Test(arguments: [
+        "bridge100", "vmenet0", "vmnet8", "veth1", "docker0", "awdl0", "llw0", "anpi0", "gif0", "stf0", "ap1", "vnic0", "feth3", "utun4",
+    ])
+    func virtualInterfacesAreNeverListed(name: String) {
+        #expect(InterfaceLister.list(raw: [raw(name, "192.168.64.1")]).isEmpty)
+    }
+
+    @Test func onlyTheVirtualPrefixFollowedByDigitsCounts() {
+        // `apple0` is not `ap<n>`, and an `en` interface is real whatever its number.
+        #expect(InterfaceLister.list(raw: [raw("apple0", "10.1.1.1"), raw("en12", "10.1.1.2")]).map(\.address) == ["10.1.1.1", "10.1.1.2"])
     }
 
     @Test func dropsLinkLocalDownAndWildcards() {
@@ -51,11 +63,7 @@ import Testing
         let result = InterfaceLister.list(raw: [
             raw("utun1", "100.63.0.1"), raw("utun1", "100.64.0.1"), raw("utun1", "100.127.255.1"), raw("utun1", "100.128.0.1")
         ])
-        #expect(result.map(\.kind) == [.other, .tailscale, .tailscale, .other])
-    }
-
-    @Test func addressesMatchesList() {
-        #expect(InterfaceLister.addresses() == InterfaceLister.list().map(\.address))
+        #expect(result.map(\.address) == ["100.64.0.1", "100.127.255.1"], "a utun outside Tailscale's range is another VPN: virtual")
     }
 
     @Test func systemInterfacesIncludeLoopback() {

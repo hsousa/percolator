@@ -32,7 +32,7 @@ public enum HostRegistryLoadProblem: Equatable, Sendable {
 public final class HostRegistry {
     private static let schemaVersion = 1
     /// Routes kept per host.
-    public static let maxRoutes = 4
+    public static let maxRoutes = 8
     /// How many of a welcome's routes are looked at, at most (a hostile host can't make a merge do unbounded work).
     nonisolated public static let advertisedInputLimit = 16
     private static let logger = Logger(subsystem: "dev.percolator.client", category: "hosts")

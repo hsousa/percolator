@@ -32,7 +32,7 @@ import Testing
     }
 
     @Test func wildcardBindUsesTheInterfaceAddressesOfItsFamily() async throws {
-        let f = try await RemoteFixture(listening: ["0.0.0.0:7777"], interfaceAddresses: { ["192.168.1.5", "fd00::2"] })
+        let f = try await RemoteFixture(listening: ["0.0.0.0:7777"], listInterfaces: RemoteFixture.lan("192.168.1.5", "fd00::2"))
         #expect(try await welcome(f).routes == ["ws://192.168.1.5:7777"])
         await f.finish()
     }

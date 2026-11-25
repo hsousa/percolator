@@ -48,7 +48,6 @@ actor RemoteService {
     nonisolated let devices: DeviceStore
     nonisolated let pairing: PairingCoordinator
     nonisolated let limiter: ConnectionLimiter
-    private let interfaceAddresses: @Sendable () -> [String]
     private let listInterfaces: @Sendable () -> [RemoteInterface]
     private let configWriter: RemoteConfigWriter?
     private let makeHostKey: @Sendable () throws -> Curve25519.KeyAgreement.PrivateKey
@@ -109,7 +108,7 @@ actor RemoteService {
     ///   - current: The configuration loaded at startup; `remote.configure` resolves its changes over it.
     ///   - configWriter: Where `remote.configure` persists the configuration; nil writes nothing (tests).
     ///   - makeHostKey: Loads or creates the host key when remote access is turned on and none is loaded.
-    ///   - listInterfaces: What `remote.interfaces` answers.
+    ///   - listInterfaces: What `remote.interfaces` answers; also what wildcard binds expand to and routes rank by.
     init(
         hostKey: Curve25519.KeyAgreement.PrivateKey?, devices: DeviceStore, state: StateStore,
         limiter: ConnectionLimiter = ConnectionLimiter(), pairingTimeout: Duration = .seconds(120),
@@ -117,7 +116,7 @@ actor RemoteService {
         approvedHelloGrace: Duration = .seconds(15), clock: any Clock<Duration> = ContinuousClock(),
         gateSendTimeout: Duration = .seconds(10), gateSendClock: any Clock<Duration> = ContinuousClock(),
         startupFailure: String? = nil, hostName: String = ProcessInfo.processInfo.hostName,
-        invitationLifetime: Duration = .seconds(300), interfaceAddresses: @escaping @Sendable () -> [String] = { [] },
+        invitationLifetime: Duration = .seconds(300),
         current: ResolvedRemote? = nil, configWriter: RemoteConfigWriter? = nil,
         makeHostKey: @escaping @Sendable () throws -> Curve25519.KeyAgreement.PrivateKey = { throw HostKeyUnavailable() },
         listInterfaces: @escaping @Sendable () -> [RemoteInterface] = { InterfaceLister.list() }
@@ -132,7 +131,6 @@ actor RemoteService {
         self.clock = clock
         self.gateSendTimeout = gateSendTimeout
         self.gateSendClock = gateSendClock
-        self.interfaceAddresses = interfaceAddresses
         self.listInterfaces = listInterfaces
         self.configWriter = configWriter
         self.makeHostKey = makeHostKey
@@ -231,7 +229,7 @@ actor RemoteService {
                 if movingAddresses { throw ProtocolError(code: .remoteUnavailable, message: "Remote access is being reconfigured.") }
                 if let reason = unavailableReason() { throw ProtocolError(code: .remoteUnavailable, message: reason) }
                 guard let invitations else { throw ProtocolError(code: .remoteUnavailable, message: "Remote access isn't running.") }
-                let urls = InvitationURLs.build(listening: listening, interfaces: interfaceAddresses())
+                let urls = InvitationURLs.build(listening: listening, interfaces: listInterfaces())
                 guard !urls.isEmpty else { throw ProtocolError(code: .remoteUnavailable, message: "No address to put in an invitation.") }
                 let invitation = try await invitations.create(urls: urls)
                 await publishStatus()
@@ -255,7 +253,7 @@ actor RemoteService {
     /// while a configure that moves the addresses runs (`listening` is stale then).
     func advertisedRoutes() -> [String]? {
         if movingAddresses { return nil }
-        let urls = InvitationURLs.build(listening: listening, interfaces: interfaceAddresses(), includeLoopback: false)
+        let urls = InvitationURLs.build(listening: listening, interfaces: listInterfaces(), includeLoopback: false)
         return urls.isEmpty ? nil : urls
     }
 

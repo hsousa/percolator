@@ -11,11 +11,13 @@ enum InterfaceLister {
         var isLoopback: Bool
     }
 
-    /// Usable addresses (up, not link-local, never a wildcard) with a label and kind.
+    /// Usable addresses (up, not link-local, never a wildcard, never a virtual interface) with a label and kind.
     /// Wi-Fi and Ethernet can't be told apart from the name alone: `en0` is taken as Wi-Fi, other `en*` as Ethernet (best effort).
     static func list(raw: [Raw] = systemInterfaces()) -> [RemoteInterface] {
         raw.compactMap { entry in
-            guard entry.isUp, !isLinkLocal(entry.address), !RemoteConfigValidator.isWildcard(entry.address) else { return nil }
+            guard entry.isUp, !isLinkLocal(entry.address), !RemoteConfigValidator.isWildcard(entry.address), !isVirtual(entry) else {
+                return nil
+            }
             let kind = kind(of: entry)
             return RemoteInterface(name: entry.name, address: entry.address, label: "\(title(kind)) (\(entry.name))", kind: kind)
         }
@@ -46,9 +48,20 @@ enum InterfaceLister {
         return result
     }
 
-    /// The listed addresses, for `RemoteService(interfaceAddresses:)`.
-    static func addresses() -> [String] {
-        list().map(\.address)
+    /// Name prefixes (followed by a unit number) of interfaces no other device reaches this Mac through: VM and container
+    /// bridges, AWDL/low-latency WLAN, the Apple internal network, tunnels, the hotspot and feth pairs.
+    private static let virtualPrefixes = ["bridge", "vmenet", "vmnet", "veth", "docker", "awdl", "llw", "anpi", "gif", "stf", "ap", "vnic", "feth"]
+
+    /// A virtual interface, or a `utun` that isn't Tailscale (another VPN, iCloud Private Relay, a system tunnel).
+    private static func isVirtual(_ entry: Raw) -> Bool {
+        if hasUnit(entry.name, after: "utun") { return !isTailscale(entry.address) }
+        return virtualPrefixes.contains { hasUnit(entry.name, after: $0) }
+    }
+
+    private static func hasUnit(_ name: String, after prefix: String) -> Bool {
+        guard name.hasPrefix(prefix) else { return false }
+        let unit = name.dropFirst(prefix.count)
+        return !unit.isEmpty && unit.allSatisfy(\.isASCII) && unit.allSatisfy(\.isNumber)
     }
 
     private static func kind(of entry: Raw) -> RemoteInterfaceKind {

@@ -1,10 +1,46 @@
+import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
 @Suite(.timeLimit(.minutes(1))) struct InvitationURLsTests {
-    @Test func ordersPrivateLANBeforeVPNBeforeOthers() {
+    /// Listed interfaces as `InterfaceLister.list` gives them (kind from the name and address).
+    private func listed(_ entries: [(String, String)]) -> [RemoteInterface] {
+        InterfaceLister.list(raw: entries.map { .init(name: $0.0, address: $0.1, isUp: true, isLoopback: $0.0.hasPrefix("lo")) })
+    }
+
+    private func lan(_ addresses: String...) -> [RemoteInterface] {
+        listed(addresses.map { ("en0", $0) })
+    }
+
+    @Test func ordersTailscaleBeforePrivateLANBeforeOthers() {
         let urls = InvitationURLs.build(listening: ["203.0.113.9:7777", "100.64.1.2:7777", "192.168.1.5:7777", "10.0.0.2:7777"])
-        #expect(urls == ["ws://192.168.1.5:7777", "ws://10.0.0.2:7777", "ws://100.64.1.2:7777", "ws://203.0.113.9:7777"])
+        #expect(urls == ["ws://100.64.1.2:7777", "ws://192.168.1.5:7777", "ws://10.0.0.2:7777", "ws://203.0.113.9:7777"])
+    }
+
+    @Test func wildcardRanksByInterfaceAndNeverListsABridge() {
+        // A VM bridge (192.168.64.1) is private by address but never reachable from another device.
+        let interfaces = listed([
+            ("bridge100", "192.168.64.1"), ("vmenet0", "192.168.65.1"), ("en0", "192.168.1.5"),
+            ("utun4", "10.8.0.2"), ("utun3", "100.101.1.2"), ("en7", "10.0.0.7"), ("lo0", "127.0.0.1"),
+        ])
+        #expect(InvitationURLs.build(listening: ["0.0.0.0:7777"], interfaces: interfaces)
+            == ["ws://100.101.1.2:7777", "ws://192.168.1.5:7777", "ws://10.0.0.7:7777"])
+    }
+
+    @Test func aLiteralBindRanksByItsInterface() {
+        // 10.8.0.2 on an `other` interface (a PPP link, say) ranks after the LAN despite its private address.
+        let interfaces = listed([("ppp0", "10.8.0.2"), ("en0", "192.168.1.5"), ("utun3", "fd7a:115c:a1e0::1")])
+        #expect(InvitationURLs.build(listening: ["10.8.0.2:7777", "192.168.1.5:7777", "[fd7a:115c:a1e0::1]:7777"], interfaces: interfaces)
+            == ["ws://[fd7a:115c:a1e0::1]:7777", "ws://192.168.1.5:7777", "ws://10.8.0.2:7777"])
+    }
+
+    @Test func capsAtEightKeepingTailscale() {
+        let lans = (1...9).map { ("en\($0)", "10.0.0.\($0)") }
+        let interfaces = listed(lans + [("utun3", "100.101.1.2")])
+        let urls = InvitationURLs.build(listening: ["0.0.0.0:7777"], interfaces: interfaces)
+        #expect(InvitationURLs.maxRoutes == 8)
+        #expect(urls.count == 8)
+        #expect(urls.first == "ws://100.101.1.2:7777")
     }
 
     @Test func loopbackOnlyWhenItIsTheOnlyAddress() {
@@ -25,21 +61,20 @@ import Testing
             == ["ws://[fd00::1]:7777", "ws://[fe80::1]:7777", "ws://[2001:db8::1]:7777"])
     }
 
-    @Test func capsAtFourAndDropsDuplicates() {
-        let listening = (1...6).map { "10.0.0.\($0):7777" } + ["10.0.0.1:7777"]
+    @Test func capsAtEightAndDropsDuplicates() {
+        let listening = (1...10).map { "10.0.0.\($0):7777" } + ["10.0.0.1:7777"]
         let urls = InvitationURLs.build(listening: listening)
-        #expect(urls.count == 4)
-        #expect(Set(urls).count == 4)
+        #expect(urls == (1...8).map { "ws://10.0.0.\($0):7777" })
     }
 
     @Test func wildcardIsExpandedWithTheInterfaceList() {
-        #expect(InvitationURLs.build(listening: ["0.0.0.0:7777"], interfaces: ["192.168.1.5", "127.0.0.1"]) == ["ws://192.168.1.5:7777"])
-        #expect(InvitationURLs.build(listening: ["[::]:7777"], interfaces: ["fd00::2"]) == ["ws://[fd00::2]:7777"])
+        #expect(InvitationURLs.build(listening: ["0.0.0.0:7777"], interfaces: listed([("en0", "192.168.1.5"), ("lo0", "127.0.0.1")])) == ["ws://192.168.1.5:7777"])
+        #expect(InvitationURLs.build(listening: ["[::]:7777"], interfaces: lan("fd00::2")) == ["ws://[fd00::2]:7777"])
         #expect(InvitationURLs.build(listening: ["0.0.0.0:7777"]).isEmpty)
     }
 
     @Test func wildcardTakesOnlyItsOwnFamily() {
-        let interfaces = ["192.168.1.5", "fd00::2"]
+        let interfaces = lan("192.168.1.5", "fd00::2")
         #expect(InvitationURLs.build(listening: ["0.0.0.0:7777"], interfaces: interfaces) == ["ws://192.168.1.5:7777"])
         #expect(InvitationURLs.build(listening: ["[::]:7777"], interfaces: interfaces) == ["ws://[fd00::2]:7777"])
     }
@@ -87,16 +122,16 @@ import Testing
     }
 
     @Test func wildcardVariantsExpandWithInterfaces() {
-        #expect(InvitationURLs.build(listening: ["[::0]:7777"], interfaces: ["fd00::2"]) == ["ws://[fd00::2]:7777"])
-        #expect(InvitationURLs.build(listening: ["[0:0:0:0:0:0:0:0]:7777"], interfaces: ["fd00::2"]) == ["ws://[fd00::2]:7777"])
+        #expect(InvitationURLs.build(listening: ["[::0]:7777"], interfaces: lan("fd00::2")) == ["ws://[fd00::2]:7777"])
+        #expect(InvitationURLs.build(listening: ["[0:0:0:0:0:0:0:0]:7777"], interfaces: lan("fd00::2")) == ["ws://[fd00::2]:7777"])
     }
 
     @Test func wildcardWithOnlyLoopbackInterfacesReturnsTheLoopbackRoute() {
-        #expect(InvitationURLs.build(listening: ["0.0.0.0:7777"], interfaces: ["127.0.0.1"]) == ["ws://127.0.0.1:7777"])
+        #expect(InvitationURLs.build(listening: ["0.0.0.0:7777"], interfaces: listed([("lo0", "127.0.0.1")])) == ["ws://127.0.0.1:7777"])
     }
 
     @Test func wildcardInterfaceEntriesAreValidated() {
-        #expect(InvitationURLs.build(listening: ["0.0.0.0:7777"], interfaces: ["fe80::1%en0", "mac.local", "10.0.0.2"]) == ["ws://10.0.0.2:7777"])
+        #expect(InvitationURLs.build(listening: ["0.0.0.0:7777"], interfaces: lan("fe80::1%en0", "mac.local", "10.0.0.2")) == ["ws://10.0.0.2:7777"])
     }
 
     @Test(arguments: ["127.0.0.1", "127.1.2.3", "127.255.255.254"])
@@ -114,9 +149,9 @@ import Testing
         #expect(urls == ["ws://172.16.0.1:7777", "ws://172.31.0.1:7777", "ws://172.15.0.1:7777", "ws://172.32.0.1:7777"])
     }
 
-    @Test func theVPNRangeIsExactly64To127() {
+    @Test func theTailscaleRangeIsExactly64To127() {
         let urls = InvitationURLs.build(listening: ["100.63.0.1:7777", "100.128.0.1:7777", "100.64.0.1:7777", "100.127.0.1:7777", "10.0.0.1:7777"])
-        #expect(urls == ["ws://10.0.0.1:7777", "ws://100.64.0.1:7777", "ws://100.127.0.1:7777", "ws://100.63.0.1:7777"])
+        #expect(urls == ["ws://100.64.0.1:7777", "ws://100.127.0.1:7777", "ws://10.0.0.1:7777", "ws://100.63.0.1:7777", "ws://100.128.0.1:7777"])
     }
 
     @Test func linkLocalCountsAsPrivate() {

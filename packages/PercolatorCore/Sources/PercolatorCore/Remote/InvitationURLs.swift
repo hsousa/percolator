@@ -1,12 +1,16 @@
 import Foundation
 import Network
+import PercolatorProtocol
 
-/// The one place routes enter an invitation. Today: the addresses the listener is bound to (private LAN first, then
-/// VPN/CGNAT, then anything else; loopback only when nothing else is bound). Tunnels (#172) add a `wss://` hostname here.
+/// The one place routes enter an invitation and the remote welcome: the addresses the listener is bound to, Tailscale
+/// first, then the real LANs (Wi-Fi, Ethernet), then anything else; loopback only when nothing else is bound. A bound
+/// address ranks by the listed interface that has it (`InterfaceLister.list`, which never lists a virtual interface),
+/// else by its range. Tunnels (#172) add a `wss://` hostname here.
 enum InvitationURLs {
-    static let maxRoutes = 4
+    /// = `PairingLink.maxURLs` = Client `HostRegistry.maxRoutes`.
+    static let maxRoutes = 8
 
-    private enum Rank: Int { case privateLAN, vpn, other, loopback }
+    private enum Rank: Int { case tailscale, lan, other, loopback }
 
     private enum Address {
         case v4([UInt8])
@@ -14,8 +18,8 @@ enum InvitationURLs {
     }
 
     /// `includeLoopback: false` never falls back to loopback: with nothing else bound the result is empty.
-    static func build(listening: [String], interfaces: [String] = [], includeLoopback: Bool = true) -> [String] {
-        var candidates: [(host: String, address: Address, port: Int)] = []
+    static func build(listening: [String], interfaces: [RemoteInterface] = [], includeLoopback: Bool = true) -> [String] {
+        var candidates: [(host: String, address: Address, port: Int, rank: Rank)] = []
         for entry in listening {
             guard let (host, port) = split(entry), let address = parse(host) else { continue }
             if isWildcard(address) {
@@ -23,11 +27,12 @@ enum InvitationURLs {
                 // (dual-stack) depends on the listener's socket options, which nothing here can vouch for, so an IPv6
                 // wildcard never yields an IPv4 route.
                 for interface in interfaces {
-                    guard let parsed = parse(interface), !isWildcard(parsed), sameFamily(parsed, address) else { continue }
-                    candidates.append((interface, parsed, port))
+                    guard let parsed = parse(interface.address), !isWildcard(parsed), sameFamily(parsed, address) else { continue }
+                    candidates.append((interface.address, parsed, port, rank(interface.kind)))
                 }
             } else {
-                candidates.append((host, address, port))
+                let listed = interfaces.first { parse($0.address).map { same($0, address) } ?? false }
+                candidates.append((host, address, port, listed.map { rank($0.kind) } ?? rank(address)))
             }
         }
         var seen = Set<String>()
@@ -36,7 +41,7 @@ enum InvitationURLs {
             if case .v6 = candidate.address { isV6 = true }
             let url = "ws://\(isV6 ? "[\(candidate.host)]" : candidate.host):\(candidate.port)"
             guard seen.insert(url).inserted else { return nil }
-            return (rank(candidate.address), url)
+            return (candidate.rank, url)
         }
         let routable = ranked.filter { $0.0 != .loopback }
         let chosen = routable.isEmpty && includeLoopback ? ranked : routable
@@ -82,20 +87,38 @@ enum InvitationURLs {
         }
     }
 
+    private static func same(_ a: Address, _ b: Address) -> Bool {
+        switch (a, b) {
+        case (.v4(let x), .v4(let y)), (.v6(let x), .v6(let y)): x == y
+        default: false
+        }
+    }
+
+    private static func rank(_ kind: RemoteInterfaceKind) -> Rank {
+        switch kind {
+        case .tailscale: .tailscale
+        case .wifi, .ethernet: .lan
+        case .loopback: .loopback
+        case .other: .other
+        }
+    }
+
+    /// An address on no listed interface (a hand-edited bind, or no interface list): by its range alone.
     private static func rank(_ address: Address) -> Rank {
         switch address {
         case .v6(let b):
             if b.dropLast().allSatisfy({ $0 == 0 }), b[15] == 1 { return .loopback }
-            if b[0] == 0xfc || b[0] == 0xfd { return .privateLAN }
-            if b[0] == 0xfe, b[1] & 0xc0 == 0x80 { return .privateLAN }
+            if b.prefix(6).elementsEqual([0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]) { return .tailscale }
+            if b[0] == 0xfc || b[0] == 0xfd { return .lan }
+            if b[0] == 0xfe, b[1] & 0xc0 == 0x80 { return .lan }
             if b[0..<10].allSatisfy({ $0 == 0 }), b[10] == 0xff, b[11] == 0xff { return rank(.v4(Array(b[12...]))) }
             return .other
         case .v4(let b):
             switch (b[0], b[1]) {
             case (127, _): return .loopback
-            case (10, _), (192, 168), (169, 254): return .privateLAN
-            case (172, 16...31): return .privateLAN
-            case (100, 64...127): return .vpn
+            case (10, _), (192, 168), (169, 254): return .lan
+            case (172, 16...31): return .lan
+            case (100, 64...127): return .tailscale
             default: return .other
             }
         }

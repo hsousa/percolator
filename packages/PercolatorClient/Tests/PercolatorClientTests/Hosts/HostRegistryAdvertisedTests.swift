@@ -10,6 +10,8 @@ import Testing
     private let c = URL(string: "ws://192.168.1.6:7777")!
     private let d = URL(string: "ws://10.0.0.7:7777")!
     private let e = URL(string: "ws://10.0.0.8:7777")!
+    /// Typed routes that fill half the cap: tests written for room left after them.
+    private let pad = (1...HostRegistry.maxRoutes / 2).map { URL(string: "wss://pad\($0).example.com")! }
 
     private func makeDirectory() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "percolator-adv-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -23,18 +25,19 @@ import Testing
         let directory = makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = make(directory)
-        let id = try registry.add(name: "Mac", urls: [a]).id
+        let id = try registry.add(name: "Mac", urls: [a] + pad).id
+        let typed = [a] + pad
         try registry.applyAdvertised(id, urls: [b, c], carrying: nil)
-        #expect(registry.host(id)?.urls == [a, b, c])
+        #expect(registry.host(id)?.urls == typed + [b, c])
         #expect(registry.host(id)?.advertisedURLs == [b, c])
         // b and c are briefly absent: kept after the listed one, in their old order.
         try registry.applyAdvertised(id, urls: [d], carrying: nil)
-        #expect(registry.host(id)?.urls == [a, d, b, c])
+        #expect(registry.host(id)?.urls == typed + [d, b, c])
         #expect(registry.host(id)?.advertisedURLs == [d, b, c])
         #expect(make(directory).host(id)?.advertisedURLs == [d, b, c])
         // The cap needs a slot: listed ones win it, the last omitted one goes.
         try registry.applyAdvertised(id, urls: [e, d], carrying: nil)
-        #expect(registry.host(id)?.urls == [a, e, d, b])
+        #expect(registry.host(id)?.urls == typed + [e, d, b])
         #expect(registry.host(id)?.advertisedURLs == [e, d, b])
     }
 
@@ -42,15 +45,12 @@ import Testing
         let directory = makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = make(directory)
-        let id = try registry.add(name: "Mac", urls: [a, b, c]).id
+        let id = try registry.add(name: "Mac", urls: [a, b, c] + pad).id
         try registry.applyAdvertised(id, urls: [d, e], carrying: nil)
-        #expect(registry.host(id)?.urls == [a, b, c, d])
+        #expect(registry.host(id)?.urls == [a, b, c] + pad + [d])
         #expect(registry.host(id)?.advertisedURLs == [d])
 
-        let full = try registry.add(name: "Full", urls: [
-            URL(string: "wss://f1.example.com")!, URL(string: "wss://f2.example.com")!,
-            URL(string: "wss://f3.example.com")!, URL(string: "wss://f4.example.com")!,
-        ]).id
+        let full = try registry.add(name: "Full", urls: (1...HostRegistry.maxRoutes).map { URL(string: "wss://f\($0).example.com")! }).id
         let before = registry.host(full)
         try registry.applyAdvertised(full, urls: [e], carrying: nil)
         #expect(registry.host(full) == before)
@@ -66,13 +66,13 @@ import Testing
         #expect(registry.host(id)?.urls == [a, b, c])
         #expect(registry.host(id)?.advertisedURLs == [b, c])
 
-        let tight = try registry.add(name: "Tight", urls: [URL(string: "wss://t1.example.com")!, URL(string: "wss://t2.example.com")!]).id
+        let tight = try registry.add(name: "Tight", urls: [URL(string: "wss://t1.example.com")!, URL(string: "wss://t2.example.com")!] + pad).id
         try registry.applyAdvertised(tight, urls: [d], carrying: nil)
         try registry.applyAdvertised(tight, urls: [e, URL(string: "ws://10.0.0.9:7777")!, URL(string: "ws://10.0.0.10:7777")!], carrying: d)
         let urls = try #require(registry.host(tight)?.urls)
-        try #require(urls.count == 4)
-        #expect(urls[2] == d)
-        #expect(urls[3] == e)
+        try #require(urls.count == HostRegistry.maxRoutes)
+        #expect(urls[6] == d)
+        #expect(urls[7] == e)
     }
 
     @Test func carryingThatIsNotAHostOriginRouteIsIgnored() throws {
@@ -131,7 +131,7 @@ import Testing
         let directory = makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = make(directory)
-        let id = try registry.add(name: "Mac", urls: [a]).id
+        let id = try registry.add(name: "Mac", urls: [a] + pad).id
         try registry.applyAdvertised(id, urls: [b, c], carrying: nil)
         try registry.recordGoodRoute(id, url: b)
         try registry.applyAdvertised(id, urls: [b, d], carrying: nil)
@@ -202,7 +202,7 @@ import Testing
         let id = try registry.add(name: "Mac", urls: [a]).id
         let ok = ["ws://128.0.0.1:1", "ws://[2001:db8::1]:1", "ws://[::ffff:10.0.0.1]:1", "ws://localhost.example.com:1"]
         try registry.applyAdvertised(id, urls: ok.map { URL(string: $0)! }, carrying: nil)
-        #expect(registry.host(id)?.urls.count == 4)
+        #expect(registry.host(id)?.urls.count == 1 + ok.count)
     }
 
     @Test func hostOriginAddAndMergeKeepALoopbackLinkRoute() throws {
@@ -235,7 +235,7 @@ import Testing
         let directory = makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let first = RemoteHost(id: "h-00000001", name: "A", urls: [a, b, c, d, e], advertisedURLs: [b, d, e])
+        let first = RemoteHost(id: "h-00000001", name: "A", urls: [a] + pad + [b, c, d, e], advertisedURLs: [b, d, e])
         let second = RemoteHost(id: "h-00000002", name: "B", urls: [URL(string: "ws://10.1.1.1:1")!, c], advertisedURLs: [c])
         let hosts = try JSONSerialization.jsonObject(with: JSONEncoder().encode([first, second]))
         let root: [String: Any] = ["version": 1, "hosts": hosts]
@@ -244,7 +244,7 @@ import Testing
         // The cap drops e; c is a duplicate (the first host keeps it), so the second host's copy goes too.
         let one = try #require(registry.host("h-00000001"))
         let two = try #require(registry.host("h-00000002"))
-        #expect(one.urls == [a, b, c, d])
+        #expect(one.urls == [a] + pad + [b, c, d])
         #expect(one.advertisedURLs == [b, d])
         #expect(two.urls == [URL(string: "ws://10.1.1.1:1")!])
         #expect(two.advertisedURLs.isEmpty)
@@ -321,7 +321,8 @@ import Testing
         #expect(registry.host(id)?.urls == [a], "entries past the prefix are never looked at")
         let many = (1...50).map { URL(string: "ws://10.1.0.\($0):1")! }
         try registry.applyAdvertised(id, urls: many, carrying: nil)
-        #expect(registry.host(id)?.urls == [a] + many.prefix(3))
+        #expect(registry.host(id)?.urls == [a] + many.prefix(HostRegistry.maxRoutes - 1))
+        #expect(HostRegistry.maxRoutes == 8)
     }
 
     // MARK: Re-invite links
@@ -330,25 +331,25 @@ import Testing
         let directory = makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = make(directory)
-        let stale = (1...4).map { URL(string: "ws://10.2.0.\($0):1")! }
+        let stale = (1...8).map { URL(string: "ws://10.2.0.\($0):1")! }
         let id = try registry.add(name: "Mac", urls: stale, hostOrigin: true).id
         try registry.mergeRoutes(id, urls: [b, c], hostOrigin: true)
-        #expect(registry.host(id)?.urls == [b, c, stale[0], stale[1]])
-        #expect(registry.host(id)?.advertisedURLs == [b, c, stale[0], stale[1]])
+        #expect(registry.host(id)?.urls == [b, c] + stale.prefix(6))
+        #expect(registry.host(id)?.advertisedURLs == [b, c] + stale.prefix(6))
 
-        let reported = (1...3).map { URL(string: "ws://10.3.0.\($0):1")! }
+        let reported = (1...7).map { URL(string: "ws://10.3.0.\($0):1")! }
         let mixed = try registry.add(name: "Mixed", urls: [a]).id
         try registry.applyAdvertised(mixed, urls: reported, carrying: nil)
         try registry.mergeRoutes(mixed, urls: [d, e], hostOrigin: true)
-        #expect(registry.host(mixed)?.urls == [a, d, e, reported[0]], "typed kept, the link next, then old host-origin ones")
-        #expect(registry.host(mixed)?.advertisedURLs == [d, e, reported[0]])
+        #expect(registry.host(mixed)?.urls == [a, d, e] + reported.prefix(5), "typed kept, the link next, then old host-origin ones")
+        #expect(registry.host(mixed)?.advertisedURLs == [d, e] + reported.prefix(5))
     }
 
     @Test func aReinviteLinkNeverReplacesTypedRoutes() throws {
         let directory = makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = make(directory)
-        let typed = (1...4).map { URL(string: "ws://10.4.0.\($0):1")! }
+        let typed = (1...8).map { URL(string: "ws://10.4.0.\($0):1")! }
         let id = try registry.add(name: "Mac", urls: typed).id
         try registry.mergeRoutes(id, urls: [b], hostOrigin: true)
         #expect(registry.host(id)?.urls == typed)

@@ -66,9 +66,20 @@ import Testing
         #expect(result.map(\.address) == ["100.64.0.1", "100.127.255.1"], "a utun outside Tailscale's range is another VPN: virtual")
     }
 
+    /// #967: each address carries the subnet of its network, from the interface's netmask.
+    @Test func subnetsComeFromThePrefixLength() {
+        let result = InterfaceLister.list(raw: [
+            .init(name: "en0", address: "192.168.1.23", isUp: true, isLoopback: false, prefixLength: 24),
+            .init(name: "en0", address: "2001:db8::42", isUp: true, isLoopback: false, prefixLength: 64),
+            .init(name: "utun3", address: "100.101.1.2", isUp: true, isLoopback: false, prefixLength: 32),
+            raw("en5", "10.0.0.7"),
+        ])
+        #expect(result.map(\.subnet) == ["192.168.1.0/24", "2001:db8::/64", "100.101.1.2/32", nil])
+    }
+
     @Test func systemInterfacesIncludeLoopback() {
         let all = InterfaceLister.systemInterfaces()
-        #expect(all.contains { $0.isLoopback && $0.address == "127.0.0.1" })
+        #expect(all.contains { $0.isLoopback && $0.address == "127.0.0.1" && $0.prefixLength == 8 })
         #expect(all.allSatisfy { !$0.address.contains("%") })
         #expect(InterfaceLister.list().contains { $0.kind == .loopback })
     }

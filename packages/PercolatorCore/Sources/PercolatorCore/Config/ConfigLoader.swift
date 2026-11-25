@@ -136,7 +136,16 @@ public struct ConfigLoader: Sendable {
         if let references = merged.sessions?.autoName?.references {
             merged.sessions?.autoName?.references = validatedReferences(references, issues: &issues)
         }
-        if merged.remote?.enabled == true, merged.remote?.bind?.isEmpty ?? true {
+        if let networks = merged.remote?.networks {
+            let (kept, refused) = Self.validatedNetworks(networks)
+            merged.remote?.networks = kept
+            if !refused.isEmpty {
+                let issue = ConfigIssue(file: paths.configFile.path, message: Self.remoteNetworksRefused(refused))
+                issues.append(issue)
+                globalIssues.append(issue)
+            }
+        }
+        if merged.remote?.enabled == true, merged.remote?.bind?.isEmpty ?? true, merged.remote?.networks?.isEmpty ?? true {
             let issue = ConfigIssue(file: paths.configFile.path, message: Self.remoteWithoutBind)
             issues.append(issue)
             globalIssues.append(issue)
@@ -212,7 +221,25 @@ public struct ConfigLoader: Sendable {
     }
 
     /// Remote access is on but nothing would listen (also `RemoteStatus.failure`).
-    static let remoteWithoutBind = "remote is enabled but no bind address is configured"
+    static let remoteWithoutBind = "remote is enabled but no network or bind address is configured"
+    static func remoteNetworksRefused(_ entries: [String]) -> String {
+        #""remote.networks" entries that aren't a network (tailscale or a subnet like 10.0.0.0/24) are ignored: "#
+            + entries.map { #""\#($0)""# }.joined(separator: ", ")
+    }
+
+    /// The canonical networks, deduplicated in order, and the entries that aren't one (#967, `RemoteNetwork.canonical`).
+    static func validatedNetworks(_ entries: [String]) -> (kept: [String], refused: [String]) {
+        var kept: [String] = []
+        var refused: [String] = []
+        for entry in entries {
+            guard let network = RemoteNetwork.canonical(entry) else {
+                refused.append(entry)
+                continue
+            }
+            if !kept.contains(network) { kept.append(network) }
+        }
+        return (kept, refused)
+    }
     /// The global config names a port `remote.configure` would refuse (#780); the default port is used.
     static let remotePortOutOfRange = #""remote.port" isn't a port (1-65535); ignored"#
 

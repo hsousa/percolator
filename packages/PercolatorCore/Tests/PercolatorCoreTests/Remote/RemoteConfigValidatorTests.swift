@@ -88,4 +88,55 @@ import Testing
         let result = try resolve(RemoteConfigureParams(bind: ["::1", "127.0.0.1", "[::1]", "127.0.0.1"]))
         #expect(result.bind == ["::1", "127.0.0.1"])
     }
+
+    // MARK: Allowed networks (#967)
+
+    private let empty = ResolvedRemote(enabled: false, bind: [], port: 7777, invitationOnly: false)
+
+    @Test func networksAreCanonicalAndDeduplicated() throws {
+        let result = try resolve(RemoteConfigureParams(networks: ["10.6.10.7/24", "tailscale", "10.6.10.0/24", "2001:DB8::1/64"]))
+        #expect(result.networks == ["10.6.10.0/24", "tailscale", "2001:db8::/64"])
+        #expect(try resolve(RemoteConfigureParams(networks: [])).networks.isEmpty)
+        #expect(try resolve(RemoteConfigureParams(port: 9000)).networks == base.networks)
+    }
+
+    @Test(arguments: ["0.0.0.0/0", "::/0", "Tailscale", "10.0.0.0", "10.0.0.0/33", "lan", "", "fe80::1%en0/64"])
+    func refusesWhatIsNotANetwork(_ entry: String) {
+        expectInvalid(RemoteConfigureParams(networks: [entry]))
+    }
+
+    @Test func enablingWithOnlyNetworksIsAllowed() throws {
+        let on = try RemoteConfigValidator.resolve(RemoteConfigureParams(enabled: true, networks: ["tailscale"]), over: empty)
+        #expect(on.enabled && on.bind.isEmpty && on.networks == ["tailscale"])
+        #expect(throws: ProtocolError.self) {
+            try RemoteConfigValidator.resolve(RemoteConfigureParams(enabled: true, networks: []), over: empty)
+        }
+    }
+
+    /// First enable with nothing configured: the defaults (Tailscale + the current LANs), never all interfaces.
+    @Test func enablingWithNothingConfiguredTakesTheDefaultNetworks() throws {
+        let defaults = ["tailscale", "192.168.1.0/24"]
+        let on = try RemoteConfigValidator.resolve(RemoteConfigureParams(enabled: true), over: empty, defaultNetworks: defaults)
+        #expect(on.enabled && on.networks == defaults && on.bind.isEmpty)
+        // Something configured, or chosen in the same request: no defaults.
+        let configured = try RemoteConfigValidator.resolve(RemoteConfigureParams(enabled: true), over: base, defaultNetworks: defaults)
+        #expect(configured.networks.isEmpty && configured.bind == ["127.0.0.1"])
+        let chosen = try RemoteConfigValidator.resolve(
+            RemoteConfigureParams(enabled: true, networks: ["10.0.0.0/8"]), over: empty, defaultNetworks: defaults
+        )
+        #expect(chosen.networks == ["10.0.0.0/8"])
+        #expect(throws: ProtocolError.self) {
+            try RemoteConfigValidator.resolve(RemoteConfigureParams(enabled: true, bind: []), over: empty, defaultNetworks: defaults)
+        }
+        // Turning off, or a change that doesn't enable, never adds them.
+        #expect(try RemoteConfigValidator.resolve(RemoteConfigureParams(port: 9000), over: empty, defaultNetworks: defaults).networks.isEmpty)
+        #expect(throws: ProtocolError.self) {
+            try RemoteConfigValidator.resolve(RemoteConfigureParams(enabled: true), over: empty, defaultNetworks: [])
+        }
+    }
+
+    @Test func clearingTheLastNetworkWhileOnIsRefused() {
+        let on = ResolvedRemote(enabled: true, bind: [], port: 7777, invitationOnly: false, networks: ["tailscale"])
+        #expect(throws: ProtocolError.self) { try RemoteConfigValidator.resolve(RemoteConfigureParams(networks: []), over: on) }
+    }
 }

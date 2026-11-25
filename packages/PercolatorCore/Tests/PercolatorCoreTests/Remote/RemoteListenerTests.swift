@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Network
 import Synchronization
 import Testing
 @testable import PercolatorProtocol
@@ -30,7 +31,7 @@ import Testing
     ) -> RemoteListener {
         RemoteListener(
             config: ResolvedRemote(enabled: true, bind: bind, port: port), server: f.server, service: f.remote,
-            makeListener: { made.make($0, $1) }, retryBackoff: backoff, bindsAnyPort: bindsAnyPort
+            makeListener: { made.make($0, $1) }, retryBackoff: backoff, bindsAnyPort: bindsAnyPort, listInterfaces: { [] }
         )
     }
 
@@ -79,6 +80,14 @@ import Testing
         await f.finish()
     }
 
+    /// Settings shows the bind failure: the system's words, never `POSIXErrorCode(rawValue: 48)`.
+    @Test func aBindFailureReadsAsWords() {
+        #expect(RemoteListener.reason(NWError.posix(.EADDRINUSE)) == "address already in use")
+        #expect(RemoteListener.reason(NWError.posix(.EADDRNOTAVAIL)) == "can't assign requested address")
+        #expect(RemoteListener.reason(POSIXError(.EACCES)) == "permission denied")
+        #expect(RemoteListener.reason(CancellationError()).isEmpty == false)
+    }
+
     @Test func withoutBindsAnyPortTheConfiguredPortIsAskedFor() async throws {
         let f = try await RemoteFixture(listening: nil)
         let made = MadeListeners.onLoopback()
@@ -96,7 +105,7 @@ import Testing
         let port = try #require(await listener.boundPorts.first)
         #expect(port != 0)
         let status = await listener.status
-        #expect(status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(port)"], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText))
+        #expect(status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(port)"], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText, networks: []))
         // `remote.status` answers the same.
         #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(status))
         await listener.stop()
@@ -205,7 +214,7 @@ import Testing
         #expect(bound.configuredPort == 4242)
         let port = try #require(bound.boundPort)
         #expect(await listener.boundPorts == [port])
-        #expect(await listener.status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(port)"], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText))
+        #expect(await listener.status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(port)"], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText, networks: []))
         await listener.stop()
         await f.finish()
     }
@@ -311,7 +320,7 @@ import Testing
         await listener.stop()
         #expect(await peer.closes())
         #expect(made.all.map(\.isReleased) == [true])
-        #expect(await pollUntil { await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText) })
+        #expect(await pollUntil { await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText, networks: []) })
         // Local connections are untouched (the closed remote one no longer counts its device connected).
         #expect(await pollUntil { f.server.connectedDeviceIDs().isEmpty })
         #expect(try await local.request(.deviceList) == .devices(await f.devices.all().map { $0.live(false) }))
@@ -365,7 +374,7 @@ import Testing
         #expect(listener.liveTaskCount == 0)
         #expect(held.isReleased)
         #expect(await listener.boundPorts.isEmpty)
-        #expect(await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText))
+        #expect(await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText, networks: []))
         await starting.value
         #expect(made.count == 1)
         await f.finish()

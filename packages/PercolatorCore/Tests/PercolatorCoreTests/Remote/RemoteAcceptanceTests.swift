@@ -96,7 +96,7 @@ private func rawDial(port: UInt16, headers: [String: String]) async -> (NWConnec
     /// Timeout over real sockets; the pending connection hears nothing but the result.
     @Test func timeoutOverTheRealListenerIsTheOnlyThingAPendingConnectionHears() async throws {
         let f = try await RemoteFixture()
-        let listener = RemoteListener(config: ResolvedRemote(enabled: true, bind: ["127.0.0.1"], port: 0), server: f.server, service: f.remote)
+        let listener = RemoteListener(config: ResolvedRemote(enabled: true, bind: ["127.0.0.1"], port: 0), server: f.server, service: f.remote, listInterfaces: { [] })
         await listener.start()
         let port = try #require(await listener.boundPorts.first)
         let local = try await f.local()

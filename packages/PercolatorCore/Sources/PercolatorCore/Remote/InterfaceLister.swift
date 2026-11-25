@@ -9,6 +9,8 @@ enum InterfaceLister {
         var address: String
         var isUp: Bool
         var isLoopback: Bool
+        /// From the netmask; nil when it has none or isn't contiguous.
+        var prefixLength: Int?
     }
 
     /// Usable addresses (up, not link-local, never a wildcard, never a virtual interface) with a label and kind.
@@ -19,7 +21,10 @@ enum InterfaceLister {
                 return nil
             }
             let kind = kind(of: entry)
-            return RemoteInterface(name: entry.name, address: entry.address, label: "\(title(kind)) (\(entry.name))", kind: kind)
+            return RemoteInterface(
+                name: entry.name, address: entry.address, label: "\(title(kind)) (\(entry.name))", kind: kind,
+                subnet: entry.prefixLength.flatMap { RemoteNetwork.subnet(address: entry.address, prefixLength: $0) }
+            )
         }
     }
 
@@ -42,10 +47,25 @@ enum InterfaceLister {
             let flags = Int32(entry.ifa_flags)
             result.append(Raw(
                 name: String(cString: entry.ifa_name), address: address,
-                isUp: flags & IFF_UP != 0, isLoopback: flags & IFF_LOOPBACK != 0
+                isUp: flags & IFF_UP != 0, isLoopback: flags & IFF_LOOPBACK != 0, prefixLength: prefixLength(entry.ifa_netmask, family: family)
             ))
         }
         return result
+    }
+
+    /// The netmask's leading one bits, nil when it is missing or not contiguous. A netmask's `sa_len` may stop short of
+    /// the address (its trailing zero bytes left out): only `sa_len` bytes are read, the rest are zero.
+    private static func prefixLength(_ mask: UnsafeMutablePointer<sockaddr>?, family: Int32) -> Int? {
+        guard let mask else { return nil }
+        let (offset, count) = family == AF_INET
+            ? (MemoryLayout<sockaddr_in>.offset(of: \.sin_addr) ?? 4, 4)
+            : (MemoryLayout<sockaddr_in6>.offset(of: \.sin6_addr) ?? 8, 16)
+        let length = Int(mask.pointee.sa_len)
+        let raw = UnsafeRawPointer(mask)
+        let bytes = (0..<count).map { offset + $0 < length ? raw.load(fromByteOffset: offset + $0, as: UInt8.self) : 0 }
+        let bits = bytes.flatMap { byte in (0..<8).map { byte & (0x80 >> $0) != 0 } }
+        let ones = bits.prefix { $0 }.count
+        return bits.dropFirst(ones).contains(true) ? nil : ones
     }
 
     /// Name prefixes (followed by a unit number) of interfaces no other device reaches this Mac through: VM and container

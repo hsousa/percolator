@@ -226,14 +226,17 @@ public struct CodexConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case binaryPath, allowUntestedVersion, model, effort, permissionMode }
 }
 
-/// Global-only settings (ignored in repo layers): the remote listener. Off unless `enabled`; binds only `bind`.
+/// Global-only settings (ignored in repo layers): the remote listener. Off unless `enabled`; binds `bind` plus this Mac's
+/// addresses inside `networks` (#967, `RemoteNetwork`).
 public struct RemoteConfig: Codable, Sendable, Equatable {
     public var enabled: Bool?
     public var bind: [String]?
     public var port: UInt16?
     public var invitationOnly: Bool?
+    /// As written; `ConfigLoader` keeps the canonical networks and reports the rest.
+    public var networks: [String]?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case enabled, bind, port, invitationOnly }
+    enum CodingKeys: String, CodingKey, CaseIterable { case enabled, bind, port, invitationOnly, networks }
 }
 
 extension RemoteConfig {
@@ -246,6 +249,8 @@ extension RemoteConfig {
         bind = try container.decodeIfPresent([String].self, forKey: .bind)
         port = try container.decodeIfPresent(Double.self, forKey: .port).flatMap { UInt16(exactly: $0) }.flatMap { $0 == 0 ? nil : $0 }
         invitationOnly = try container.decodeIfPresent(Bool.self, forKey: .invitationOnly)
+        // Not a list of strings: none, the rest of the layer applies.
+        networks = try? container.decodeIfPresent([String].self, forKey: .networks)
     }
 }
 
@@ -497,7 +502,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 enabled: overlay.remote?.enabled ?? remote?.enabled,
                 bind: overlay.remote?.bind ?? remote?.bind,
                 port: overlay.remote?.port ?? remote?.port,
-                invitationOnly: overlay.remote?.invitationOnly ?? remote?.invitationOnly
+                invitationOnly: overlay.remote?.invitationOnly ?? remote?.invitationOnly,
+                networks: overlay.remote?.networks ?? remote?.networks
             ),
             linkPreviews: LinkPreviewsConfig(
                 generic: overlay.linkPreviews?.generic ?? linkPreviews?.generic,

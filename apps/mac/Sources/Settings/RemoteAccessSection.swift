@@ -16,16 +16,16 @@ struct RemoteAccessSection: View {
     @State private var portText = ""
     @State private var portProblem: String?
     @State private var showsPairSheet = false
-    /// The switch was turned on with no real address to listen on: Network shows its picker (All Networks is still a
-    /// choice, never made for the person) and nothing is written until one is picked; that pick turns it on.
-    @State private var wantsAddress = false
     /// Lockout-prone edits on a remote host waiting for the confirmation dialog (it shows the oldest).
     @State private var pending = RemoteAccessModel.PendingEdits<Action>()
+    /// The switch was turned on over a saved every-network bind: Listen on Every Network or Use My Networks.
+    @State private var asksEveryNetwork = false
     @FocusState private var portFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Action: Equatable, Sendable {
         case configure(RemoteConfigureParams)
+        case steps([RemoteConfigureParams])
         case port(UInt16)
     }
 
@@ -53,9 +53,12 @@ struct RemoteAccessSection: View {
             } policy: {
                 newDevicePicker(model)
             }
-            if model.showsNetwork || wantsAddress { networkSection(model) }
+            if model.showsNetwork { networkSection(model) }
         }
         .formStyle(.grouped)
+        // The Network section comes and goes with the switch, and its rows with the networks (pushed status).
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsNetwork)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.networkRows)
         .task { await flow.loadInterfaces(store: host.store) }
         .task { if isThisMac { await host.store.checkFullDiskAccess() } }
         .onAppear { portText = model.portText }
@@ -64,11 +67,8 @@ struct RemoteAccessSection: View {
             portProblem = nil
             if !portFocused { portText = new }
         }
-        .onChange(of: model.isEnabled) { _, on in
-            if on { wantsAddress = false }
-        }
-        .onChange(of: model.showsNetwork || wantsAddress) { _, shows in
-            // The list was read when the pane appeared: read it again as the picker comes up.
+        .onChange(of: model.showsNetwork) { _, shows in
+            // The list was read when the pane appeared: read it again as the checklist comes up.
             if shows {
                 let store = host.store
                 Task { await flow.loadInterfaces(store: store) }
@@ -92,6 +92,17 @@ struct RemoteAccessSection: View {
                 .accessibilityIdentifier("remote-confirm-cancel")
         } message: { edit in
             Text(RemoteAccessModel.confirmMessage(for: edit.change, hostName: host.connection.name))
+        }
+        .alert(RemoteAccessModel.everyNetworkTitle, isPresented: $asksEveryNetwork) {
+            Button("Use My Networks") { request(.enable, .steps(currentModel.myNetworksSteps)) }
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("remote-every-network-mine")
+            Button("Listen on Every Network", role: .destructive) { request(.enable, .configure(currentModel.everyNetworkParams)) }
+                .accessibilityIdentifier("remote-every-network-confirm")
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("remote-every-network-cancel")
+        } message: {
+            Text(RemoteAccessModel.everyNetworkMessage)
         }
     }
 
@@ -133,35 +144,33 @@ struct RemoteAccessSection: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 statusLine(header)
-                if wantsAddress && !model.isEnabled {
-                    // Switched on with no real address: nothing is written until one is picked below.
-                    Text(RemoteAccessModel.chooseAddressText).font(.caption).foregroundStyle(.secondary)
+                if let detail = header.detail {
+                    statusRow(nil, detail, font: .caption)
+                        .foregroundStyle(.secondary)
                         .accessibilityIdentifier("remote-status-detail")
-                } else if let detail = header.detail {
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("remote-status-detail")
+                }
+                if header.level == .reachable {
+                    // A listener up on some addresses while others failed: name the failed ones.
+                    ForEach(model.failureLines, id: \.self) { line in
+                        statusRow("exclamationmark.triangle.fill", line, font: .caption)
+                            .foregroundStyle(.statusWaiting)
+                            .transition(.opacity)
+                    }
                 }
                 if let connections = model.connectionsText {
                     // Pushed live (`remote.status`): the count rolls rather than jumping, and the line fades in and out.
-                    Text(connections)
-                        .font(.caption)
+                    statusRow(nil, connections, font: .caption)
                         .foregroundStyle(.secondary)
                         .contentTransition(.numericText())
                         .transition(.opacity)
                 }
                 if model.isEnabled {
-                    Label(model.encryptionText, systemImage: "lock.fill")
-                        .font(.caption)
+                    statusRow("lock.fill", model.encryptionText, font: .caption)
                         .foregroundStyle(.secondary)
+                        .help(model.encryptionHelp ?? "")
+                        .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("remote-key")
-                }
-                if header.level == .reachable {
-                    // A listener up on some addresses while others failed: name the failed ones.
-                    ForEach(model.failureLines, id: \.self) { line in
-                        Label(line, systemImage: "exclamationmark.triangle")
-                            .font(.caption)
-                            .foregroundStyle(.statusError)
-                    }
+                        .transition(.opacity)
                 }
             }
             Spacer(minLength: Spacing.m)
@@ -172,22 +181,48 @@ struct RemoteAccessSection: View {
                 .accessibilityIdentifier("remote-toggle")
         }
         .padding(.vertical, Spacing.xs)
+        // Status changes arrive pushed (`remote.status`): lines fade in and out, the tile's colour and text cross-fade.
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.connectionsText)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: header)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.failureLines)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.isEnabled)
+    }
+
+    /// Width of the status lines' icon column: the dot, warning and lock line up, and every line's text starts at one edge.
+    private static let iconColumn: CGFloat = 14
+
+    /// One status line: a symbol (or an empty slot) in the icon column, then the text, wrapping under itself.
+    private func statusRow(_ symbol: String?, _ text: String, font: Font, symbolStyle: AnyShapeStyle? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
+            Group {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .foregroundStyle(symbolStyle ?? AnyShapeStyle(.foreground))
+                } else {
+                    Text(verbatim: " ")
+                }
+            }
+            .frame(width: Self.iconColumn)
+            .accessibilityHidden(true)
+            Text(verbatim: text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(font)
     }
 
     private func statusLine(_ header: RemoteAccessModel.Header) -> some View {
-        HStack(spacing: Spacing.s) {
-            switch header.level {
-            case .reachable: Circle().fill(.green).frame(width: 7, height: 7).accessibilityHidden(true)
-            case .problem: Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
-            case .off, .unknown: Circle().fill(.quaternary).frame(width: 7, height: 7).accessibilityHidden(true)
-            }
-            Text(verbatim: header.text)
+        let symbol = header.level == .problem ? "exclamationmark.triangle.fill" : "circle.fill"
+        let dot: AnyShapeStyle? = switch header.level {
+        case .reachable: AnyShapeStyle(.green)
+        case .off, .unknown: AnyShapeStyle(.quaternary)
+        case .problem: nil
         }
-        .font(.callout)
-        .foregroundStyle(header.level == .problem ? AnyShapeStyle(.statusWaiting) : AnyShapeStyle(.secondary))
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("remote-status")
+        return statusRow(symbol, header.text, font: .callout, symbolStyle: dot)
+            .imageScale(header.level == .problem ? .medium : .small)
+            .foregroundStyle(header.level == .problem ? AnyShapeStyle(.statusWaiting) : AnyShapeStyle(.secondary))
+            .contentTransition(.opacity)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("remote-status")
     }
 
     private static func tint(_ level: RemoteAccessModel.Header.Level) -> AnyShapeStyle {
@@ -248,30 +283,25 @@ struct RemoteAccessSection: View {
 
     private func networkSection(_ model: RemoteAccessModel) -> some View {
         Section {
-            Picker(String(localized: "Listen on"), selection: addressBinding(model)) {
-                if model.selectedAddressID == nil {
-                    Text("Choose an address").tag(String?.none)
+            ForEach(model.networkRows) { row in
+                Toggle(isOn: networkBinding(model, row: row)) {
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        Text(verbatim: row.title)
+                        Text(verbatim: row.detail)
+                            .font(.caption)
+                            .foregroundStyle(row.isConnected ? AnyShapeStyle(.secondary) : AnyShapeStyle(.statusWaiting))
+                    }
                 }
-                ForEach(model.addressOptions) { option in
-                    Text(verbatim: option.title).tag(Optional(option.id))
-                }
+                .toggleStyle(.checkbox)
+                .disabled(controlsDisabled || !row.canToggle)
+                .accessibilityIdentifier("remote-network-\(row.id)")
             }
-            .pickerStyle(.menu)
-            .disabled(controlsDisabled)
-            .accessibilityIdentifier("remote-address")
-            if let hint = model.networkAddressHint {
+            if let hint = model.networksHint {
                 Text(hint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("remote-address-hint")
-            }
-            if let warning = model.warning {
-                Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.statusWaiting)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("remote-address-warning")
+                    .accessibilityIdentifier("remote-networks-hint")
             }
             LabeledContent(String(localized: "Port")) {
                 VStack(alignment: .trailing, spacing: Spacing.xs) {
@@ -299,27 +329,20 @@ struct RemoteAccessSection: View {
     // MARK: Bindings (a change applies at once and the status that comes back is what shows)
 
     private func enabledBinding(_ model: RemoteAccessModel) -> Binding<Bool> {
-        Binding(get: { model.isEnabled || wantsAddress }, set: { on in
-            guard on else {
-                wantsAddress = false
-                if model.isEnabled { request(.disable, .configure(RemoteConfigureParams(enabled: false))) }
+        Binding(get: { model.isEnabled }, set: { on in
+            guard on != model.isEnabled else { return }
+            if on, model.asksBeforeListeningEverywhere {
+                asksEveryNetwork = RemoteAccessModel.canEdit(readOnly: readOnly)
                 return
             }
-            if let params = model.enableParams(true) {
-                request(.enable, .configure(params))
-            } else {
-                // No real address: ask for one instead of opening every interface.
-                wantsAddress = true
-            }
+            request(on ? .enable : .disable, .configure(model.enableParams(on)))
         })
     }
 
-    private func addressBinding(_ model: RemoteAccessModel) -> Binding<String?> {
-        Binding(get: { model.selectedAddressID }, set: { id in
-            let enabling = wantsAddress && !model.isEnabled
-            guard let id, id != model.selectedAddressID, let params = model.addressParams(id: id, enabling: enabling) else { return }
-            wantsAddress = false
-            request(enabling ? .enable : .address, .configure(params))
+    private func networkBinding(_ model: RemoteAccessModel, row: RemoteAccessModel.NetworkRow) -> Binding<Bool> {
+        Binding(get: { row.isOn }, set: { on in
+            guard let params = model.networkParams(row.id, on: on) else { return }
+            request(.network, .configure(params))
         })
     }
 
@@ -366,6 +389,7 @@ struct RemoteAccessSection: View {
         let store = host.store
         switch action {
         case .configure(let params): Task { await flow.apply(params, store: store) }
+        case .steps(let steps): Task { await flow.apply(steps: steps, store: store) }
         case .port(let port): Task { await flow.commitPort(port, store: store) }
         }
     }

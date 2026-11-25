@@ -5,7 +5,10 @@ import PercolatorProtocol
 /// Checks a `remote.configure` request against the current config before anything is written or applied.
 enum RemoteConfigValidator {
     /// The resolved config after applying `params` to `current`, or a `ProtocolError(.invalidRequest)` naming the problem.
-    static func resolve(_ params: RemoteConfigureParams, over current: ResolvedRemote) throws -> ResolvedRemote {
+    /// Turning on with nothing configured and nothing chosen takes `defaultNetworks` (#967: Tailscale + the current LANs).
+    static func resolve(
+        _ params: RemoteConfigureParams, over current: ResolvedRemote, defaultNetworks: [String] = []
+    ) throws -> ResolvedRemote {
         var result = current
         if let port = params.port {
             guard port >= 1 else { throw invalid("port must be 1-65535") }
@@ -23,10 +26,24 @@ enum RemoteConfigValidator {
             }
             result.bind = normalised
         }
+        if let networks = params.networks {
+            var normalised: [String] = []
+            for entry in networks {
+                guard let network = RemoteNetwork.canonical(entry) else {
+                    throw invalid("'\(entry)' is not a network (tailscale or a subnet like 10.0.0.0/24)")
+                }
+                if !normalised.contains(network) { normalised.append(network) }
+            }
+            result.networks = normalised
+        }
         if let enabled = params.enabled { result.enabled = enabled }
+        if params.enabled == true, !current.enabled, params.bind == nil, params.networks == nil, result.bind.isEmpty,
+           result.networks.isEmpty {
+            result.networks = defaultNetworks
+        }
         if let invitationOnly = params.invitationOnly { result.invitationOnly = invitationOnly }
-        if result.enabled, result.bind.isEmpty {
-            throw invalid("choose at least one address before turning remote access on")
+        if result.enabled, result.bind.isEmpty, result.networks.isEmpty {
+            throw invalid("choose at least one network before turning remote access on")
         }
         if result.enabled, result.bind.contains(where: isWildcard), params.allInterfaces != true,
            !(current.enabled && current.bind == result.bind) {
@@ -35,15 +52,10 @@ enum RemoteConfigValidator {
         return result
     }
 
-    /// True for the addresses that listen on every interface: `0.0.0.0`, `::` and `[::]`, and the IPv4-mapped
-    /// any-address (`::ffff:0.0.0.0`, in any spelling).
+    /// True for the addresses that listen on every interface (`RemoteNetwork.isEveryInterface`, the rule the Mac pane
+    /// shares), on this validator's own parse of the literal.
     static func isWildcard(_ address: String) -> Bool {
-        guard let normal = normalise(address) else { return false }
-        if normal == "0.0.0.0" || normal == "::" { return true }
-        var v6 = in6_addr()
-        guard inet_pton(AF_INET6, normal, &v6) == 1 else { return false }
-        let bytes = withUnsafeBytes(of: &v6) { Array($0) }
-        return bytes[0..<10].allSatisfy { $0 == 0 } && bytes[10] == 0xFF && bytes[11] == 0xFF && bytes[12...].allSatisfy { $0 == 0 }
+        normalise(address).map(RemoteNetwork.isEveryInterface) ?? false
     }
 
     /// The canonical form of an IPv4 or IPv6 literal (brackets allowed, no zone id), or nil when it isn't one.

@@ -49,7 +49,7 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         try await daemon.start()
         #expect(await daemon.remoteBoundPorts.isEmpty)
         let client = try await home.local()
-        #expect(try await remoteStatus(client) == RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: [], port: ResolvedRemote.defaultPort))
+        #expect(try await remoteStatus(client) == RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: [], port: ResolvedRemote.defaultPort, networks: []))
         #expect(!FileManager.default.fileExists(atPath: home.paths.hostKeyFile.path))
         await client.close()
         await daemon.stop()
@@ -62,8 +62,8 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         try await daemon.start()
         #expect(await daemon.remoteBoundPorts.isEmpty)
         #expect(await daemon.remoteStatus == RemoteStatus(
-            enabled: true, listening: [], failure: "remote is enabled but no bind address is configured", connections: 0,
-            invitationOnly: false, bind: [], port: ResolvedRemote.defaultPort
+            enabled: true, listening: [], failure: "remote is enabled but no network or bind address is configured", connections: 0,
+            invitationOnly: false, bind: [], port: ResolvedRemote.defaultPort, networks: []
         ))
         #expect(!FileManager.default.fileExists(atPath: home.paths.hostKeyFile.path))
         await daemon.stop()
@@ -273,7 +273,7 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         #expect(listener.liveTaskCount == 0)
         #expect(await daemon.remoteBoundPorts.isEmpty)
         let hostKey = try HostKeyStore.loadOrCreate(at: home.paths.hostKeyFile).publicKey.rawRepresentation.base64URL
-        #expect(await daemon.remoteStatus == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: ResolvedRemote.defaultPort, hostKey: hostKey))
+        #expect(await daemon.remoteStatus == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: ResolvedRemote.defaultPort, hostKey: hostKey, networks: []))
         #expect(await remote.closes())
         let probe = WebSocketListener(host: "127.0.0.1", port: port)
         defer { probe.stop() }

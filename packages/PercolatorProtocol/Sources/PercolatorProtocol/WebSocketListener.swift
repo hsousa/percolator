@@ -94,6 +94,9 @@ public final class WebSocketListener: @unchecked Sendable {
                 return NWProtocolWebSocket.Response(status: .reject, subprotocol: nil, additionalHeaders: [(Self.verdictHeader, "rejected")])
             }
         }
+        // Remote access binds one port on several addresses (#967): without reuse Network.framework refuses every one
+        // after the first (EADDRINUSE, any family). The same address and port twice is still refused.
+        params.allowLocalEndpointReuse = true
         params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port) ?? .any)
         let listener = try NWListener(using: params)
         listener.newConnectionHandler = { [weak self] connection in

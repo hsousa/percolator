@@ -49,16 +49,21 @@ public enum PersonOnly: Hashable, Sendable {
     /// Turning remote access on, any bind address not bound before, another port, or `invitationOnly` off. A narrower bind
     /// list, turning it off or `invitationOnly` on stay open.
     static func loosens(remote old: ResolvedRemote, to new: ResolvedRemote) -> Bool {
-        (new.enabled && !old.enabled) || !Set(new.bind).isSubset(of: Set(old.bind)) || new.port != old.port
-            || (old.invitationOnly && !new.invitationOnly)
+        (new.enabled && !old.enabled) || !Set(new.bind).isSubset(of: Set(old.bind)) || !Set(new.networks).isSubset(of: Set(old.networks))
+            || new.port != old.port || (old.invitationOnly && !new.invitationOnly)
     }
 
-    /// Names where remote access will listen: bind entries are validated IP literals (`RemoteConfigValidator`), never prose.
+    /// Names where remote access will listen: bind entries are validated IP literals and networks canonical
+    /// (`RemoteConfigValidator`), never prose.
     static func remoteSummary(old: ResolvedRemote, new: ResolvedRemote) -> String {
         let opens = old.invitationOnly && !new.invitationOnly
+        let names = { (remote: ResolvedRemote) in
+            remote.bind + remote.networks.map { $0 == RemoteNetwork.tailscale ? "Tailscale" : $0 }
+        }
+        let (before, after) = (names(old), names(new))
         // Entries not bound before first: the widening is never hidden in "and N more".
-        let added = new.bind.filter { !old.bind.contains($0) }
-        let place = "\(listing(added + new.bind.filter(old.bind.contains), max: 4)) port \(new.port)"
+        let added = after.filter { !before.contains($0) }
+        let place = "\(listing(added + after.filter(before.contains), max: 4)) port \(new.port)"
         if new.enabled && !old.enabled {
             return "Turn on remote access on \(place)" + (opens ? " and let devices without an invitation ask to pair" : "")
         }

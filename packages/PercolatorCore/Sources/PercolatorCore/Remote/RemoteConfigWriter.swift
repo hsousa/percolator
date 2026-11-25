@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorProtocol
 
-/// Writes the `remote` section of the global `config.json` through `ConfigFileEditor`: the four keys are edited in place
+/// Writes the `remote` section of the global `config.json` through `ConfigFileEditor`: its keys are edited in place
 /// in one write, keeping comments, key order and every other key. A fresh file is created 0600 in a 0700 directory; an
 /// existing file keeps its mode.
 struct RemoteConfigWriter: Sendable {
@@ -16,6 +16,8 @@ struct RemoteConfigWriter: Sendable {
             (["remote", "bind"], .array(remote.bind.map { .string($0) })),
             (["remote", "port"], .int(Int(remote.port))),
             (["remote", "invitationOnly"], .bool(remote.invitationOnly)),
+            // Removed while there are none: a file from before #967 stays as it was.
+            (["remote", "networks"], remote.networks.isEmpty ? nil : .array(remote.networks.map { .string($0) })),
         ]
         let file = file
         do {

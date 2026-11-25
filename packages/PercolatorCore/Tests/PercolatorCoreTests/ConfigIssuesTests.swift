@@ -165,7 +165,7 @@ import Testing
         appearance: AppearanceConfig(tint: "#112233", icon: .symbol("star")),
         claude: ClaudeConfig(binaryPath: "/c", settings: ["/code": "/s.json"], model: "opus", effort: "high", permissionMode: "plan"),
         codex: CodexConfig(binaryPath: "/x", allowUntestedVersion: true, model: "gpt-5", effort: "low", permissionMode: "auto"),
-        remote: RemoteConfig(enabled: true, bind: ["127.0.0.1"], port: 7000, invitationOnly: true),
+        remote: RemoteConfig(enabled: true, bind: ["127.0.0.1"], port: 7000, invitationOnly: true, networks: ["10.0.0.0/24"]),
         linkPreviews: LinkPreviewsConfig(generic: true, ghBinaryPath: "/gh"),
         xcslot: XcslotConfig(shims: true),
         attachments: AttachmentsConfig(imageSize: "medium"),

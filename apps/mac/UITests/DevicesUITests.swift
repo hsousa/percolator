@@ -54,15 +54,15 @@ final class DevicesUITests: PercolatorUITestCase {
         XCTAssertTrue(element("pairing-prompt-code").waitForNonExistence(timeout: 10))
 
         openSettings(tab: "Remote access", pane: "remote-access-pane")
-        // The harness listens on loopback only: on, but no device could find it, so the header asks for an address
-        // (#964) and the picker has none selected.
+        // The harness listens on loopback only: on, but no device could find it, so the header asks for a network
+        // (#964, #967) and the Network section (checklist + port) shows.
         let unreachable = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS 'Not reachable' OR value CONTAINS 'Not reachable'"),
             object: element("remote-status")
         )
         XCTAssertEqual(XCTWaiter().wait(for: [unreachable], timeout: 10), .completed)
         XCTAssertTrue(element("remote-status-detail").exists)
-        XCTAssertTrue(element("remote-address").exists)
+        XCTAssertTrue(element("remote-port").exists)
         // The host key's fingerprint shows from the pushed status, with no pairing sheet open.
         let fingerprint = try await hostKeyFingerprint()
         let key = XCTNSPredicateExpectation(

@@ -191,7 +191,7 @@ extension CodexConfig: ConfigTable {
 extension RemoteConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .enabled, .bind, .port, .invitationOnly: .value
+        case .enabled, .bind, .port, .invitationOnly, .networks: .value
         }
     }
 }

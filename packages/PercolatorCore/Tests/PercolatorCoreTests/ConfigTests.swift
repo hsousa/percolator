@@ -661,10 +661,29 @@ import Testing
         try f.write(json, to: f.global)
         let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
         #expect(config.remote.enabled)
-        #expect(issues == [ConfigIssue(file: f.paths.configFile.path, message: "remote is enabled but no bind address is configured")])
+        #expect(issues == [ConfigIssue(file: f.paths.configFile.path, message: "remote is enabled but no network or bind address is configured")])
         // Off without addresses is not a problem.
         try f.write(#"{"remote": {"enabled": false}}"#, to: f.global)
         #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).issues.isEmpty)
+    }
+
+    /// #967: allowed networks load canonical; one that isn't a network (or would listen everywhere) is dropped with an
+    /// issue, the rest kept; networks alone are enough to be on.
+    @Test func remoteNetworksLoadCanonicalAndDropWhatIsNotANetwork() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"remote": {"enabled": true, "networks": ["tailscale", "10.6.10.9/24"]}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(issues.isEmpty)
+        #expect(config.remote.networks == ["tailscale", "10.6.10.0/24"])
+        try f.write(#"{"remote": {"enabled": true, "networks": ["0.0.0.0/0", "tailscale", "lan", "tailscale"]}}"#, to: f.global)
+        let (bad, badIssues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(bad.remote.networks == ["tailscale"])
+        #expect(badIssues == [ConfigIssue(file: f.paths.configFile.path, message: #""remote.networks" entries that aren't a network (tailscale or a subnet like 10.0.0.0/24) are ignored: "0.0.0.0/0", "lan""#)])
+        // Not a list of strings: the layer applies without it.
+        try f.write(#"{"remote": {"enabled": true, "bind": ["127.0.0.1"], "networks": 7}}"#, to: f.global)
+        let (wrong, _) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(wrong.remote.enabled && wrong.remote.bind == ["127.0.0.1"] && wrong.remote.networks.isEmpty)
     }
 
     /// A repo file's `remote` is dropped whole: its port gets no issue of its own.

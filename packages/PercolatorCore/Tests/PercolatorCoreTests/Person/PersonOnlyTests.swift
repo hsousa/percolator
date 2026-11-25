@@ -75,6 +75,21 @@ import PercolatorProtocol
         #expect(PersonOnly.remoteSummary(old: on, new: moved) == "Change where remote access listens to 127.0.0.1 port 8888")
     }
 
+    /// #967: allowing a network widens like a bind address; dropping one doesn't. The prompt names the networks.
+    @Test func allowingANetworkLoosensAndIsNamed() {
+        let off = ResolvedRemote(enabled: false, bind: [], port: 7777, invitationOnly: true)
+        var on = off
+        on.enabled = true
+        on.networks = ["tailscale"]
+        #expect(PersonOnly.loosens(remote: off, to: on))
+        #expect(PersonOnly.remoteSummary(old: off, new: on) == "Turn on remote access on Tailscale port 7777")
+        var wider = on
+        wider.networks = ["tailscale", "10.6.10.0/24"]
+        #expect(PersonOnly.loosens(remote: on, to: wider))
+        #expect(!PersonOnly.loosens(remote: wider, to: on))
+        #expect(PersonOnly.remoteSummary(old: on, new: wider) == "Change where remote access listens to 10.6.10.0/24, Tailscale port 7777")
+    }
+
     @Test func remoteSummariesSayWhereItListens() {
         let off = ResolvedRemote(enabled: false, bind: [], port: 7777, invitationOnly: true)
         var on = ResolvedRemote(enabled: true, bind: ["127.0.0.1", "::1"], port: 7777, invitationOnly: true)

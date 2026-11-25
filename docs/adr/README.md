@@ -28,3 +28,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0022](0022-local-files-in-browser-tabs.md) Local files open in browser tabs as file:// pages (#929)
 - [0023](0023-spawn-budget-is-one-total.md) The spawn budget is one total, set in Settings; supersedes the budget shape of 0012 (#940)
 - [0024](0024-agent-private-network-pages.md) Agents open private-network pages behind site approval (#958)
+- [0025](0025-remote-access-listens-on-networks.md) Remote access listens on allowed networks (tailscale or subnets), re-resolved on network change; no All Networks in the UI (#967)

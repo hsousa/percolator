@@ -84,6 +84,22 @@ private func rawDial(port: UInt16, headers: [String: String]) async -> (connecti
         server.cancel()
     }
 
+    /// Remote access listens on several addresses with one port (#967): Network.framework refuses the second with
+    /// EADDRINUSE (any family, any order) unless the listeners allow local endpoint reuse. The same address twice is
+    /// still refused.
+    @Test(.timeLimit(.minutes(1)))
+    func twoAddressesShareAPortButOneAddressCannotBeTakenTwice() async throws {
+        let first = WebSocketListener(host: "127.0.0.1", port: 0)
+        let port = try await first.start()
+        defer { first.stop() }
+        let second = WebSocketListener(host: "::1", port: port)
+        defer { second.stop() }
+        #expect(try await second.start() == port)
+        let again = WebSocketListener(host: "127.0.0.1", port: port)
+        defer { again.stop() }
+        await #expect(throws: (any Error).self) { try await again.start() }
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func upgradeTimeoutDefaultsToTenSeconds() {
         #expect(WebSocketListener(host: "127.0.0.1", port: 0).upgradeTimeout == .seconds(10))

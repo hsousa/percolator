@@ -4,10 +4,10 @@ import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
 
-/// What Settings > Remote shows and writes: on or off, the address it listens on (one of the local network / VPN, or
-/// all interfaces; never loopback only, #964: devices are never told a loopback route), the port, who may pair, the
-/// header status and whether a device can be paired now. Pure: the pane feeds it `DaemonStore.remoteStatus` and the
-/// interface list; the pair sheet adds the invitation's host key.
+/// What Settings > Remote shows and writes: on or off, the networks it listens on (a checklist of Tailscale and this
+/// Mac's networks, plus remembered ones and a hand-edited bind, #967; never loopback only: devices are never told a
+/// loopback route), the port, who may pair, the header status and whether a device can be paired now. Pure: the pane
+/// feeds it `DaemonStore.remoteStatus` and the interface list; the pair sheet adds the invitation's host key.
 struct RemoteAccessModel: Equatable {
     /// The header's status line: how it reads (`level`), what it says, and the next step for a problem.
     struct Header: Equatable, Sendable {
@@ -33,25 +33,30 @@ struct RemoteAccessModel: Equatable {
         }
     }
 
-    /// One entry of the address picker: what it is bound to (`bind`) and whether that is a wildcard.
-    struct AddressOption: Identifiable, Equatable, Sendable {
+    /// One row of the Network checklist (#967): Tailscale, a network this Mac is on, a remembered one it isn't on, or the
+    /// hand-edited `remote.bind` (`customRowID`). `id` is the `remote.networks` entry it writes.
+    struct NetworkRow: Identifiable, Equatable, Sendable {
         let id: String
         let title: String
-        let bind: [String]
-        let allInterfaces: Bool
+        /// The subnet (Tailscale: this Mac's address on it), or "Not connected".
+        let detail: String
+        let isOn: Bool
+        let isConnected: Bool
+        /// False for the only checked row: on with nowhere to listen is refused.
+        let canToggle: Bool
     }
 
     enum PortError: Error, Equatable, Sendable { case notANumber, outOfRange }
 
     /// An edit of the listener. On a remote host the ones that can cut this connection off ask first.
-    enum Change: Equatable, Sendable { case enable, disable, port, address, invitationOnly }
+    enum Change: Equatable, Sendable { case enable, disable, port, network, invitationOnly }
 
-    /// Disable, port, address (reach included) and invitation-only can lock a remote session out; only on a remote host.
+    /// Disable, port, networks and invitation-only can lock a remote session out; only on a remote host.
     static func needsConfirmation(_ change: Change, isRemoteHost: Bool) -> Bool {
         guard isRemoteHost else { return false }
         return switch change {
         case .enable: false
-        case .disable, .port, .address, .invitationOnly: true
+        case .disable, .port, .network, .invitationOnly: true
         }
     }
 
@@ -103,7 +108,7 @@ struct RemoteAccessModel: Equatable {
         case .enable: String(localized: "Turn on remote access?")
         case .disable: String(localized: "Turn off remote access?")
         case .port: String(localized: "Change the port?")
-        case .address: String(localized: "Change where it listens?")
+        case .network: String(localized: "Change where it listens?")
         case .invitationOnly: String(localized: "Change who can pair?")
         }
     }
@@ -115,7 +120,7 @@ struct RemoteAccessModel: Equatable {
         case .enable: String(localized: "Remote access on \(host) turns on.")
         case .disable: String(localized: "Turning it off disconnects every device from \(host), this one included.")
         case .port: String(localized: "Devices connected to \(host) on the old port are disconnected, this one included.")
-        case .address: String(localized: "Devices connected to \(host) on the old address are disconnected, this one included.")
+        case .network: String(localized: "Devices connected to \(host) are disconnected and must reconnect, this one included.")
         case .invitationOnly: String(localized: "This changes how devices pair with \(host). A wrong setting can lock this device out.")
         }
     }
@@ -127,29 +132,29 @@ struct RemoteAccessModel: Equatable {
     }
 
     static let loopback = "127.0.0.1"
-    static let allInterfacesAddress = "0.0.0.0"
-    static let allInterfacesWarning = String(localized: """
-        All Networks: every network this Mac is on can reach it, public Wi-Fi included. Pairing still needs a \
-        one-time invitation or your approval.
-        """)
+    static let customRowID = "custom-bind"
+    static let customTitle = String(localized: "Custom")
+    static let notConnectedText = String(localized: "Not connected")
     static let portMessage = String(localized: "Enter a port from 1 to 65535.")
     static let availableHint = String(localized: "Shows a QR code and a link that pair one device. Valid for 5 minutes.")
     static let offHint = String(localized: "Turn on remote access to pair a device.")
     static let unknownText = String(localized: "Remote access status unknown")
     static let offText = String(localized: "Off — no other device can connect.")
     static let unreachableText = String(localized: "Not reachable from other devices.")
-    static let chooseAddressText = String(localized: "Choose an address to listen on below.")
+    static let chooseNetworkText = String(localized: "Choose a network to listen on below.")
     static let notListeningText = String(localized: "Not listening yet.")
-    static let checkAddressText = String(localized: "Check the address and port below.")
-    static let networkFooter = String(localized: "Devices must be on the same network or VPN (e.g. Tailscale) to connect.")
+    static let checkAddressText = String(localized: "Check the networks and port below.")
+    static let networkFooter = String(localized: """
+        Devices on a checked network can connect. A remembered network is used again when this Mac rejoins it.
+        """)
     static let newDevicesFooter = String(localized: """
         An invitation is the QR code or link Pair a Device… shows. With your approval, a device can also ask to pair \
         and you accept it on this Mac.
         """)
-    static let notListeningHint = String(localized: "Remote access isn't listening yet. Check the address and port.")
+    static let notListeningHint = String(localized: "Remote access isn't listening yet. Check the networks and port.")
     static let unknownHint = String(localized: "Waiting for this Mac's remote access status.")
-    static let noAddressHint = String(localized: "No network address found. All Networks listens on every network.")
-    static let interfacesFailedHint = String(localized: "Couldn't read this Mac's network addresses. All Networks listens on every network.")
+    static let noNetworkHint = String(localized: "No network found. Join Wi-Fi, connect Ethernet or start Tailscale.")
+    static let interfacesFailedHint = String(localized: "Couldn't read this Mac's networks.")
 
     let status: RemoteStatus?
     let interfaces: [RemoteInterface]
@@ -180,13 +185,14 @@ struct RemoteAccessModel: Equatable {
     var header: Header {
         guard let status else { return Header(level: .unknown, text: Self.unknownText) }
         guard status.enabled else { return Header(level: .off, text: Self.offText) }
-        guard hasNetworkBind else { return Header(level: .problem, text: Self.unreachableText, detail: Self.chooseAddressText) }
-        if let failure = status.failure { return Header(level: .problem, text: failure, detail: Self.checkAddressText) }
-        guard !status.listening.isEmpty else {
-            let text = failureLines.first.map { String(localized: "Not reachable: \($0)") } ?? Self.notListeningText
-            return Header(level: .problem, text: text, detail: Self.checkAddressText)
+        guard hasNetworkBind else { return Header(level: .problem, text: Self.unreachableText, detail: Self.chooseNetworkText) }
+        // Up anywhere = reachable; addresses that failed are listed under it (`failureLines`).
+        if !status.listening.isEmpty {
+            return Header(level: .reachable, text: String(localized: "Reachable at \(status.listening.joined(separator: ", "))"))
         }
-        return Header(level: .reachable, text: String(localized: "Reachable at \(status.listening.joined(separator: ", "))"))
+        if let failure = status.failure { return Header(level: .problem, text: failure, detail: Self.checkAddressText) }
+        let text = failureLines.first.map { String(localized: "Not reachable: \($0)") } ?? Self.notListeningText
+        return Header(level: .problem, text: text, detail: Self.checkAddressText)
     }
 
     /// Address and port show only while it is on (turning on with no address shows them too: the section's state).
@@ -206,8 +212,9 @@ struct RemoteAccessModel: Equatable {
     }
 
     /// One line per bind address that could not be bound, "10.0.0.5: Address already in use", in address order.
+    /// A message that already names its address ("cannot listen on 10.0.0.5:7420: …") is shown as it is.
     var failureLines: [String] {
-        (status?.bindFailures ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
+        (status?.bindFailures ?? [:]).sorted { $0.key < $1.key }.map { $0.value.contains($0.key) ? $0.value : "\($0.key): \($0.value)" }
     }
 
     /// The line without a key (no host key yet, or an older daemon that doesn't report it).
@@ -219,6 +226,17 @@ struct RemoteAccessModel: Equatable {
             return Self.plainEncryptionText
         }
         return String(localized: "Encrypted end to end · key \(fingerprint)")
+    }
+
+    /// The whole key for the line's tooltip, "Host key 3f9a 0c11 … d2e1" (hex in groups of four); nil without a key.
+    var encryptionHelp: String? {
+        guard let hostKey, Self.fingerprint(hostKey: hostKey) != nil, let data = Data(base64URL: hostKey) else { return nil }
+        let hex = data.map { String(format: "%02x", $0) }.joined()
+        let groups = stride(from: 0, to: hex.count, by: 4).map { start in
+            let from = hex.index(hex.startIndex, offsetBy: start)
+            return String(hex[from..<(hex.index(from, offsetBy: 4, limitedBy: hex.endIndex) ?? hex.endIndex)])
+        }
+        return String(localized: "Host key \(groups.joined(separator: " "))")
     }
 
     /// The pair sheet's line: the status's host key, falling back to the open invitation's when the status has none.
@@ -233,117 +251,114 @@ struct RemoteAccessModel: Equatable {
         return "\(hex[0])\(hex[1])…\(hex[hex.count - 2])\(hex[hex.count - 1])"
     }
 
-    // MARK: Reach
+    // MARK: Networks (#967)
 
     var bind: [String] { status?.bind ?? [] }
+    /// The `remote.networks` entries: "tailscale" or a subnet.
+    var networks: [String] { status?.networks ?? [] }
 
-    /// Some bind other than loopback: a device can reach it. Loopback only (an older config, or nothing configured yet)
-    /// can't be reached by any device.
-    var hasNetworkBind: Bool {
-        let loopbacks: Set<String> = [Self.loopback, "::1", "localhost"]
-        return !bind.allSatisfy { loopbacks.contains($0) }
-    }
+    /// Somewhere a device can reach it: a network, or a bind other than loopback. Loopback only (an older config) can't
+    /// be reached by any device.
+    var hasNetworkBind: Bool { !networks.isEmpty || !customBind.isEmpty }
 
-    private static func isWildcard(_ address: String) -> Bool {
-        address == "0.0.0.0" || address == "::" || address.lowercased().hasPrefix("::ffff:0.0.0.0")
+    /// The hand-edited bind addresses a device could reach (loopback left out).
+    private var customBind: [String] { bind.filter { !Self.isLoopback(address: $0) } }
+
+    private static func isLoopback(address: String) -> Bool {
+        address == "::1" || address.lowercased() == "localhost" || address.hasPrefix("127.")
     }
 
     private static func isLoopback(_ interface: RemoteInterface) -> Bool {
-        interface.kind == .loopback || interface.address == "::1" || interface.address.hasPrefix("127.")
+        interface.kind == .loopback || isLoopback(address: interface.address)
     }
 
-    static let allInterfacesOption = AddressOption(
-        id: allInterfacesAddress, title: String(localized: "All Networks"), bind: [allInterfacesAddress], allInterfaces: true
-    )
-
+    /// Bridges, VM and tunnel interfaces: never a network a device is on (Tailscale is matched by kind).
     private static let virtualPrefixes = [
         "bridge", "vmenet", "vmnet", "veth", "docker", "awdl", "llw", "anpi", "gif", "stf", "ap", "vnic", "feth", "utun",
     ]
 
-    /// How good an address is as the default: 0 a private IPv4 on Tailscale / Wi-Fi / Ethernet, 1 any other IPv4, 2 a
-    /// unique-local IPv6, 3 any other IPv6, 4 a link-local address, 5 a bridge or other virtual interface.
-    static func rank(_ interface: RemoteInterface) -> Int {
-        let name = interface.name.lowercased()
-        if interface.kind != .tailscale, virtualPrefixes.contains(where: name.hasPrefix) { return 5 }
-        let address = interface.address.lowercased()
-        if address.contains(":") {
-            if address.hasPrefix("fe80") { return 4 }
-            return address.hasPrefix("fc") || address.hasPrefix("fd") ? 2 : 3
+    /// Interfaces that make a network row: real, not loopback or link-local, with a subnet (an older daemon sends none).
+    private var networkInterfaces: [RemoteInterface] {
+        interfaces.filter { interface in
+            guard interface.kind != .tailscale, !Self.isLoopback(interface), interface.subnet != nil else { return false }
+            let name = interface.name.lowercased()
+            let address = interface.address.lowercased()
+            return !Self.virtualPrefixes.contains(where: name.hasPrefix) && !address.hasPrefix("fe80") && !address.hasPrefix("169.254.")
         }
-        let octets = address.split(separator: ".").compactMap { Int($0) }
-        guard octets.count == 4 else { return 3 }
-        if octets[0] == 169, octets[1] == 254 { return 4 }
-        let isPrivate = octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1]))
-            || (octets[0] == 192 && octets[1] == 168) || (octets[0] == 100 && (64...127).contains(octets[1]))
-        return isPrivate && [.tailscale, .wifi, .ethernet].contains(interface.kind) ? 0 : 1
     }
 
-    /// The non-loopback addresses (one entry per address, best default first) and "All interfaces", plus the configured bind when it is
-    /// neither (a hand-edited config), so the picker always has a valid selection.
-    var addressOptions: [AddressOption] {
-        var seen: Set<String> = []
-        let usable = interfaces.filter { !Self.isLoopback($0) && seen.insert($0.address).inserted }
-        // Best first (stable), so the first option is the default the network reach picks.
-        let ranked = usable.enumerated().sorted { (Self.rank($0.element), $0.offset) < (Self.rank($1.element), $1.offset) }
-        var options = ranked.map(\.element).map {
-            AddressOption(id: $0.address, title: "\($0.label) · \($0.address)", bind: [$0.address], allInterfaces: false)
+    /// Tailscale (while this Mac has it or it is checked), this Mac's networks once per subnet, the checked ones it isn't
+    /// on ("Not connected"), then the hand-edited bind.
+    var networkRows: [NetworkRow] {
+        var rows: [(id: String, title: String, detail: String, isConnected: Bool)] = []
+        let tailscale = interfaces.filter { $0.kind == .tailscale }
+        if !tailscale.isEmpty || networks.contains(RemoteNetwork.tailscale) {
+            let detail = tailscale.isEmpty ? Self.notConnectedText : tailscale.map(\.address).joined(separator: ", ")
+            rows.append((RemoteNetwork.tailscale, String(localized: "Tailscale"), detail, !tailscale.isEmpty))
         }
-        options.append(Self.allInterfacesOption)
-        if hasNetworkBind, !options.contains(where: { $0.bind == bind }) {
-            options.insert(
-                AddressOption(
-                    id: bind.joined(separator: ","), title: bind.joined(separator: ", "), bind: bind,
-                    allInterfaces: bind.contains(where: Self.isWildcard)
-                ), at: 0
+        for interface in networkInterfaces {
+            guard let subnet = interface.subnet, !rows.contains(where: { $0.id == subnet }) else { continue }
+            rows.append((subnet, interface.label, subnet, true))
+        }
+        for network in networks where !rows.contains(where: { $0.id == network }) {
+            let connected = interfaces.contains { RemoteNetwork.contains(network, address: $0.address) }
+            rows.append((network, network, connected ? network : Self.notConnectedText, connected))
+        }
+        if !customBind.isEmpty {
+            rows.append((Self.customRowID, Self.customTitle, customBind.joined(separator: ", "), true))
+        }
+        let checked = rows.filter { isOn($0.id) }.count
+        return rows.map { row in
+            let on = isOn(row.id)
+            return NetworkRow(
+                id: row.id, title: row.title, detail: row.detail, isOn: on, isConnected: row.isConnected,
+                canToggle: !(on && checked == 1 && isEnabled)
             )
         }
-        return options
     }
 
-    /// The picker's selection: the option matching the configured bind.
-    var selectedAddressID: String? {
-        guard hasNetworkBind else { return nil }
-        return addressOptions.first { $0.bind == bind }?.id
+    private func isOn(_ id: String) -> Bool { id == Self.customRowID ? !customBind.isEmpty : networks.contains(id) }
+
+    /// Checking or unchecking a row; nil when it already is so or there is no such row. The custom row only turns off
+    /// (clearing `remote.bind`).
+    func networkParams(_ id: String, on: Bool) -> RemoteConfigureParams? {
+        guard isOn(id) != on, networkRows.contains(where: { $0.id == id }) else { return nil }
+        if id == Self.customRowID { return on ? nil : RemoteConfigureParams(bind: []) }
+        return RemoteConfigureParams(networks: on ? networks + [id] : networks.filter { $0 != id })
     }
 
-    /// Shown while the bind is a wildcard.
-    var warning: String? {
-        hasNetworkBind && bind.contains(where: Self.isWildcard) ? Self.allInterfacesWarning : nil
+    /// Why there is no network to check, once the list was read; nil when there is one.
+    var networksHint: String? {
+        guard networkRows.isEmpty, interfacesLoaded || interfacesFailed else { return nil }
+        return interfacesFailed ? Self.interfacesFailedHint : Self.noNetworkHint
     }
 
     // MARK: Writes
 
-    /// Off keeps the bind. On keeps a network bind, else listens on the best real address; nil when there is none:
-    /// the section then asks for an address (`addressParams(id:enabling:)`), never picking All interfaces itself.
-    func enableParams(_ on: Bool) -> RemoteConfigureParams? {
-        guard on else { return RemoteConfigureParams(enabled: false) }
-        if hasNetworkBind { return RemoteConfigureParams(enabled: true) }
-        return bestAddress.map { RemoteConfigureParams(enabled: true, bind: [$0]) }
+    /// Just the switch: with nothing configured the daemon turns on with Tailscale and this Mac's current networks, and
+    /// refuses when there are none (#967).
+    func enableParams(_ on: Bool) -> RemoteConfigureParams { RemoteConfigureParams(enabled: on) }
+
+    /// Turning on would listen on every network (a saved any-address bind: an older config or a hand edit). The daemon
+    /// refuses that without `allInterfaces`, so the switch asks: Listen on Every Network or Use My Networks.
+    var asksBeforeListeningEverywhere: Bool {
+        status.map { !$0.enabled } == true && bind.contains(where: RemoteNetwork.isEveryInterface)
     }
 
-    /// The first real (non-loopback, non-wildcard) address of the list, ranked (`rank`).
-    var bestAddress: String? {
-        addressOptions.first { !$0.allInterfaces && interfaces.contains(address: $0.id) }?.id
+    /// Listen on Every Network: on, the saved bind confirmed.
+    var everyNetworkParams: RemoteConfigureParams { RemoteConfigureParams(enabled: true, allInterfaces: true) }
+
+    /// Use My Networks: drop the any-address (and loopback, which no device reaches), then turn on; with nothing left the
+    /// daemon picks Tailscale and the current networks (it refuses an empty bind sent with `enabled`, hence two steps).
+    var myNetworksSteps: [RemoteConfigureParams] {
+        [RemoteConfigureParams(bind: customBind.filter { !RemoteNetwork.isEveryInterface($0) }), RemoteConfigureParams(enabled: true)]
     }
 
-    /// A real (non-loopback, non-wildcard) address the host could listen on.
-    var hasNetworkAddress: Bool {
-        interfaces.contains { !Self.isLoopback($0) && !Self.isWildcard($0.address) }
-    }
-
-    /// Why the network has no address to pick, with All interfaces still offered; nil when there is one.
-    var networkAddressHint: String? {
-        guard !hasNetworkAddress, interfacesLoaded || interfacesFailed else { return nil }
-        return interfacesFailed ? Self.interfacesFailedHint : Self.noAddressHint
-    }
-
-    /// A pick of the address picker; a wildcard says so (the daemon refuses one that doesn't). `enabling`: the pick
-    /// answers a switch turned on with no address, so it turns remote access on too.
-    func addressParams(id: String, enabling: Bool = false) -> RemoteConfigureParams? {
-        addressOptions.first { $0.id == id }.map {
-            RemoteConfigureParams(enabled: enabling ? true : nil, bind: $0.bind, allInterfaces: $0.allInterfaces ? true : nil)
-        }
-    }
+    static let everyNetworkTitle = String(localized: "Listen on every network?")
+    static let everyNetworkMessage = String(localized: """
+        Remote access was set to listen on every network this Mac joins, including public Wi-Fi. Use your networks \
+        instead (Tailscale and the networks this Mac is on now), or confirm every network.
+        """)
 
     func invitationOnlyParams(_ on: Bool) -> RemoteConfigureParams { RemoteConfigureParams(invitationOnly: on) }
 
@@ -367,7 +382,7 @@ struct RemoteAccessModel: Equatable {
         guard let status else { return .unavailable(Self.unknownHint) }
         guard status.enabled else { return .unavailable(Self.offHint) }
         guard !status.listening.isEmpty else { return .unavailable(Self.notListeningHint) }
-        guard hasNetworkBind else { return .unavailable(Self.chooseAddressText) }
+        guard hasNetworkBind else { return .unavailable(Self.chooseNetworkText) }
         return .available
     }
 
@@ -379,10 +394,6 @@ struct RemoteAccessModel: Equatable {
         case .unavailable(let hint): hint
         }
     }
-}
-
-private extension [RemoteInterface] {
-    func contains(address: String) -> Bool { contains { $0.address == address } }
 }
 
 /// Applies the section's changes through `remote.configure`, one at a time; a refusal becomes `errorMessage` (the
@@ -407,10 +418,15 @@ final class RemoteAccessFlow {
 
     /// One change at a time: a second `apply` while one is in flight is dropped (the controls are disabled then).
     func apply(_ params: RemoteConfigureParams, store: DaemonStore) async {
+        await apply(steps: [params], store: store)
+    }
+
+    /// Several changes as one edit, in order; a refusal stops the rest.
+    func apply(steps: [RemoteConfigureParams], store: DaemonStore) async {
         guard !inFlight else { return }
         inFlight = true
         do {
-            try await store.configureRemote(params)
+            for params in steps { try await store.configureRemote(params) }
         } catch {
             errorMessage = ErrorMessage.text(for: error)
         }
@@ -430,7 +446,7 @@ final class RemoteAccessFlow {
         await apply(RemoteConfigureParams(port: port), store: store)
     }
 
-    /// The addresses to offer; a failure keeps the last list (the picker still has All interfaces) and says so.
+    /// This Mac's networks to offer; a failure keeps the last list and says so.
     func loadInterfaces(store: DaemonStore) async {
         do {
             interfaces = try await store.loadInterfaces()

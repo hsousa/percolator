@@ -112,11 +112,14 @@ public struct RemoteStatus: Codable, Sendable, Equatable {
     /// The host's public Noise static key, base64URL (nil from older daemons or before the key exists). Public: remote
     /// devices may see it.
     public var hostKey: String?
+    /// The configured allowed networks (`RemoteNetwork`: `tailscale` or a CIDR subnet); the daemon listens on this Mac's
+    /// addresses inside them, plus `bind`. Malformed -> nil.
+    public var networks: [String]?
 
     public init(
         enabled: Bool, listening: [String], failure: String? = nil, connections: Int, pendingPairing: PairingInfo? = nil,
         invitation: Invitation? = nil, invitationOnly: Bool? = nil, bind: [String]? = nil, port: UInt16? = nil,
-        bindFailures: [String: String]? = nil, hostKey: String? = nil
+        bindFailures: [String: String]? = nil, hostKey: String? = nil, networks: [String]? = nil
     ) {
         self.enabled = enabled
         self.listening = listening
@@ -129,6 +132,27 @@ public struct RemoteStatus: Codable, Sendable, Equatable {
         self.port = port
         self.bindFailures = bindFailures
         self.hostKey = hostKey
+        self.networks = networks
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, listening, failure, connections, pendingPairing, invitation, invitationOnly, bind, port, bindFailures, hostKey, networks
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try container.decode(Bool.self, forKey: .enabled)
+        listening = try container.decode([String].self, forKey: .listening)
+        failure = try container.decodeIfPresent(String.self, forKey: .failure)
+        connections = try container.decode(Int.self, forKey: .connections)
+        pendingPairing = try container.decodeIfPresent(PairingInfo.self, forKey: .pendingPairing)
+        invitation = try container.decodeIfPresent(Invitation.self, forKey: .invitation)
+        invitationOnly = try container.decodeIfPresent(Bool.self, forKey: .invitationOnly)
+        bind = try container.decodeIfPresent([String].self, forKey: .bind)
+        port = try container.decodeIfPresent(UInt16.self, forKey: .port)
+        bindFailures = try container.decodeIfPresent([String: String].self, forKey: .bindFailures)
+        hostKey = try container.decodeIfPresent(String.self, forKey: .hostKey)
+        networks = try? container.decodeIfPresent([String].self, forKey: .networks)
     }
 }
 
@@ -139,13 +163,20 @@ public struct RemoteConfigureParams: Codable, Sendable, Equatable {
     public var port: UInt16?
     public var invitationOnly: Bool?
     public var allInterfaces: Bool?
+    /// Replaces the allowed networks (`RemoteNetwork.canonical` forms; the daemon refuses others). Strict: a malformed
+    /// value fails the request, never reads as no change.
+    public var networks: [String]?
 
-    public init(enabled: Bool? = nil, bind: [String]? = nil, port: UInt16? = nil, invitationOnly: Bool? = nil, allInterfaces: Bool? = nil) {
+    public init(
+        enabled: Bool? = nil, bind: [String]? = nil, port: UInt16? = nil, invitationOnly: Bool? = nil, allInterfaces: Bool? = nil,
+        networks: [String]? = nil
+    ) {
         self.enabled = enabled
         self.bind = bind
         self.port = port
         self.invitationOnly = invitationOnly
         self.allInterfaces = allInterfaces
+        self.networks = networks
     }
 }
 
@@ -157,11 +188,25 @@ public struct RemoteInterface: Codable, Sendable, Equatable {
     public var address: String
     public var label: String
     public var kind: RemoteInterfaceKind
+    /// The CIDR of the network this address is on (`RemoteNetwork.subnet`), what an allowed network names. Malformed -> nil.
+    public var subnet: String?
 
-    public init(name: String, address: String, label: String, kind: RemoteInterfaceKind) {
+    public init(name: String, address: String, label: String, kind: RemoteInterfaceKind, subnet: String? = nil) {
         self.name = name
         self.address = address
         self.label = label
         self.kind = kind
+        self.subnet = subnet
+    }
+
+    enum CodingKeys: String, CodingKey { case name, address, label, kind, subnet }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        address = try container.decode(String.self, forKey: .address)
+        label = try container.decode(String.self, forKey: .label)
+        kind = try container.decode(RemoteInterfaceKind.self, forKey: .kind)
+        subnet = try? container.decodeIfPresent(String.self, forKey: .subnet)
     }
 }

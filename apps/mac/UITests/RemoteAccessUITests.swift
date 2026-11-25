@@ -3,8 +3,8 @@ import PercolatorProtocol
 import XCTest
 
 /// Settings > Remote and Pair a device, against the app's own daemon: remote starts off (`config.json` names no port
-/// and no bind, `TestDaemon(remote: .off)`), the switch turns it on at the machine's best real address (#964: never
-/// loopback only) on a port the daemon picks, and the sheet's invitation is redeemed by a harness `RemoteDevice`
+/// and no bind, `TestDaemon(remote: .off)`), the switch turns it on with the machine's current networks (#967: the
+/// daemon picks Tailscale and every real LAN; never loopback only) on a port the daemon picks, and the sheet's invitation is redeemed by a harness `RemoteDevice`
 /// through the real WebSocket + Noise path. Every change is read back from the daemon, not only from the UI.
 final class RemoteAccessUITests: PercolatorUITestCase {
     nonisolated private static let deviceName = "Test iPhone"
@@ -45,17 +45,26 @@ final class RemoteAccessUITests: PercolatorUITestCase {
         return "\(item.label) \(item.value as? String ?? "")"
     }
 
-    /// Turns remote access on in Settings and waits for the daemon to listen on a real address (no picker step: the
-    /// machine has one).
-    private func enableRemote() async throws {
+    /// Turns remote access on in Settings and waits for the daemon to listen on the machine's network (the VM's subnet):
+    /// nothing to pick, the daemon takes the current networks. Returns the networks it took.
+    @discardableResult private func enableRemote() async throws -> [String] {
         let toggle = element("remote-toggle")
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         XCTAssertFalse(isOn("remote-toggle"), "remote starts off")
         toggle.click()
         let status = try await daemon.waitForRemoteStatus("the remote listener") { $0.enabled && !$0.listening.isEmpty }
-        let bind = try XCTUnwrap(status.bind)
-        XCTAssertEqual(bind.count, 1)
-        XCTAssertFalse(["127.0.0.1", "::1", "0.0.0.0", "::"].contains(bind[0]), "bound \(bind), not a real address")
+        XCTAssertEqual(status.bind ?? [], [], "no hand-written bind")
+        let networks = try XCTUnwrap(status.networks)
+        XCTAssertFalse(networks.isEmpty, "took no network")
+        XCTAssertFalse(networks.contains { $0.hasSuffix("/0") }, "took a catch-all: \(networks)")
+        let lan = networks.filter { $0 != RemoteNetwork.tailscale }
+        for listening in status.listening {
+            let host = String(listening[..<(listening.lastIndex(of: ":") ?? listening.endIndex)])
+                .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            XCTAssertTrue(lan.contains { RemoteNetwork.contains($0, address: host) } || networks.contains(RemoteNetwork.tailscale),
+                          "listens on \(listening), outside \(networks)")
+        }
+        return networks
     }
 
     /// Picks "New devices can pair" `title` from its menu.
@@ -88,13 +97,15 @@ final class RemoteAccessUITests: PercolatorUITestCase {
 
     func testEnablePairFromTheSheetAndRevoke() async throws {
         openRemoteAccess()
-        try await enableRemote()
+        let networks = try await enableRemote()
         let reachable = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS 'Reachable at' OR value CONTAINS 'Reachable at'"),
             object: element("remote-status")
         )
         XCTAssertEqual(XCTWaiter().wait(for: [reachable], timeout: 10), .completed, text("remote-status"))
-        XCTAssertTrue(element("remote-address").exists, "Network shows while on")
+        let networkRow = element("remote-network-\(try XCTUnwrap(networks.first))")
+        XCTAssertTrue(networkRow.waitForExistence(timeout: 10), "the taken network is a row")
+        XCTAssertTrue(Self.isOn(networkRow), "the taken network is checked")
 
         let shown = openPairSheet()
         XCTAssertTrue(element("pair-countdown").exists)
@@ -221,7 +232,7 @@ final class RemoteAccessUITests: PercolatorUITestCase {
         XCTAssertTrue(text("pair-hint").contains("Turn on remote access"), text("pair-hint"))
 
         // Off: no Network section.
-        XCTAssertFalse(element("remote-address").exists, "Network shows only while on")
+        XCTAssertFalse(element("remote-port").exists, "Network shows only while on")
 
         let before = try await daemon.remoteStatus()
         XCTAssertNotEqual(before.invitationOnly, true)

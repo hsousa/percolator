@@ -53,6 +53,8 @@ struct RemoteFixture {
     let configFile: URL
     /// Where the default `makeHostKey` keeps the key it creates.
     let hostKeyFile: URL
+    /// The service's `listInterfaces`, also the listener's (`attachListener`).
+    let listInterfaces: @Sendable () -> [RemoteInterface]
 
     /// `listInterfaces` answering these addresses as an Ethernet interface's.
     static func lan(_ addresses: String...) -> @Sendable () -> [RemoteInterface] {
@@ -84,6 +86,7 @@ struct RemoteFixture {
         sendClock: any Clock<Duration> = ContinuousClock()
     ) async throws {
         temp = try TempDir()
+        self.listInterfaces = listInterfaces
         let key = Curve25519.KeyAgreement.PrivateKey()
         hostKey = key
         configFile = temp.url.appending(path: "config.json")
@@ -124,7 +127,7 @@ struct RemoteFixture {
     func attachListener(made: MadeListeners = MadeListeners(), backoff: [Duration] = [.seconds(30)]) -> RemoteListener {
         let listener = RemoteListener(
             config: remote.current, server: server, service: remote, makeListener: { made.make($0, $1) },
-            retryBackoff: backoff
+            retryBackoff: backoff, listInterfaces: listInterfaces
         )
         remote.onReconfigure { [weak listener] in await listener?.reconfigure($0) }
         return listener

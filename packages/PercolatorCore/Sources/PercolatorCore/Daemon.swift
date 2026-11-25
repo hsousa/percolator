@@ -127,6 +127,8 @@ public final class Daemon: Sendable {
     /// Always present: it listens nowhere while remote access is off (or has no host key), and `remote.configure`
     /// rebinds it live.
     let remoteListener: RemoteListener
+    /// Re-resolves the allowed networks when this Mac's network changes (#967).
+    private let remoteNetworkWatcher: RemoteNetworkWatcher
     /// Tokens of `.tool` connections (the percolator MCP server each agent runs); in memory only.
     let toolTokens: ToolTokenRegistry
     /// Person tickets the XPC rendezvous issues (`startPersonRendezvous`) and local hellos redeem (ADR 0005); in memory only.
@@ -377,6 +379,8 @@ public final class Daemon: Sendable {
         self.attachmentStore = attachmentService.store
         self.server = server
         remoteListener = Self.makeListener(config: remoteConfig, server: server, remote: remote, anyPort: remoteAnyPort)
+        let listenerForNetworks = remoteListener
+        remoteNetworkWatcher = RemoteNetworkWatcher(changes: RemoteNetworkWatcher.pathChanges()) { await listenerForNetworks.networksChanged() }
     }
 
     // swiftlint:disable function_parameter_count - composition root: the init's own parts, split out to keep it short
@@ -589,7 +593,9 @@ public final class Daemon: Sendable {
     private static func makeListener(config: ResolvedRemote, server: DaemonServer, remote: RemoteService, anyPort: Bool) -> RemoteListener {
         var listening = config
         if remote.hostKey == nil { listening.enabled = false }
-        let listener = RemoteListener(config: listening, server: server, service: remote, bindsAnyPort: anyPort)
+        let listener = RemoteListener(
+            config: listening, server: server, service: remote, bindsAnyPort: anyPort, listInterfaces: remote.listInterfaces
+        )
         remote.onReconfigure { [weak listener] in await listener?.reconfigure($0) }
         return listener
     }
@@ -850,6 +856,7 @@ public final class Daemon: Sendable {
             if systemAccountStatus { await accountService.startSystemRefresh() }
             // After the local socket: a remote address that can't bind is reported, never a failed start.
             await remoteListener.start()
+            await remoteNetworkWatcher.start()
             // In the background: Welcome never waits for Claude. State, accounts and the host cache loaded in `init`.
             await probers.startAtLaunch()
             // In the background, serving already: turns the previous daemon cut short go on, then the queues a drain held.
@@ -967,6 +974,7 @@ public final class Daemon: Sendable {
         await drainer.takeOver()
         await manager.beginShutdown()
         // Before the server drains: no new remote connection arrives, live ones close and the ports are freed.
+        await remoteNetworkWatcher.stop()
         await remoteListener.stop()
         // No tool connection (an agent's percolator-mcp) is admitted or served from here on.
         await toolTokens.revokeAll()

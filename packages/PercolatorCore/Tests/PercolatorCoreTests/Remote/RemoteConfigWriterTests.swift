@@ -129,6 +129,27 @@ import Testing
         #expect(loaded.config.remote == remote)
     }
 
+    /// #967: `networks` is written while there are any and removed when there are none (a file that never had them stays
+    /// as it was); it reads back through the loader.
+    @Test func writesAndRemovesNetworks() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+        var allowed = remote
+        allowed.bind = []
+        allowed.networks = ["tailscale", "10.6.10.0/24"]
+        try RemoteConfigWriter(file: paths.configFile).write(allowed)
+        #expect(try #require(try object(paths.configFile)["remote"] as? [String: Any])["networks"] as? [String] == ["tailscale", "10.6.10.0/24"])
+        let loaded = ConfigLoader(paths: paths).load(repositoryRoot: nil)
+        #expect(loaded.issues.isEmpty)
+        #expect(loaded.config.remote == allowed)
+        allowed.networks = []
+        allowed.bind = ["127.0.0.1"]
+        try RemoteConfigWriter(file: paths.configFile).write(allowed)
+        #expect(try #require(try object(paths.configFile)["remote"] as? [String: Any])["networks"] == nil)
+    }
+
     /// The file is edited as text: values it can't hold as JSON are left as they are, not refused.
     @Test func leavesJSON5OnlyValuesElsewhereAlone() throws {
         let temp = try TempDir()

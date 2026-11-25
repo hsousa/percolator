@@ -172,6 +172,8 @@
 /// 137: `AgentPromptParams.declining` (optional, #930): a typed message declines the pending request and goes next
 /// 138: `HostSettings.browserPublicSites` (optional) + `HostSettingKey.browserPublicSites` (`browser.publicSites`, `ask`|`allow`,
 ///     #962)
+/// 139: `RemoteStatus.networks`, `RemoteConfigureParams.networks`, `RemoteInterface.subnet` (all optional, #967): remote
+///     access listens on allowed networks (`tailscale` or a CIDR subnet)
 public enum ProtocolVersion {
-    public static let current = 138
+    public static let current = 139
 }

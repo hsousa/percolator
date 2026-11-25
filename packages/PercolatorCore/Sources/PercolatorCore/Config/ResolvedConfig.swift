@@ -6,6 +6,8 @@ public struct ResolvedRemote: Sendable, Equatable {
     public var bind: [String]
     public var port: UInt16
     public var invitationOnly: Bool = false
+    /// Canonical `RemoteNetwork`s, deduplicated: remote access also listens on this Mac's addresses inside them (#967).
+    public var networks: [String] = []
 
     /// The port remote access listens on when `config.json` names none.
     public static let defaultPort = defaultPort(debug: PercolatorHome.isDebugBuild)
@@ -186,7 +188,7 @@ public struct ResolvedConfig: Sendable, Equatable {
         hostAgentDefaults = defaults
         remote = ResolvedRemote(
             enabled: config.remote?.enabled ?? false, bind: config.remote?.bind ?? [], port: config.remote?.port ?? ResolvedRemote.defaultPort,
-            invitationOnly: config.remote?.invitationOnly ?? false
+            invitationOnly: config.remote?.invitationOnly ?? false, networks: config.remote?.networks ?? []
         )
         linkPreviews = ResolvedLinkPreviews(generic: config.linkPreviews?.generic ?? true, ghBinaryPath: config.linkPreviews?.ghBinaryPath)
         xcslot = ResolvedXcslot(shims: config.xcslot?.shims ?? true)

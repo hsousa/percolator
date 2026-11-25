@@ -33,7 +33,8 @@ extension RequestHandler {
         case .remoteConfigure(let params):
             guard let remote else { return nil }
             let old = remote.current
-            guard let new = try? RemoteConfigValidator.resolve(params, over: old), PersonOnly.loosens(remote: old, to: new) else { return nil }
+            guard let new = try? RemoteConfigValidator.resolve(params, over: old, defaultNetworks: remote.defaultNetworks()),
+                  PersonOnly.loosens(remote: old, to: new) else { return nil }
             return .approvable(summary: PersonOnly.remoteSummary(old: old, new: new))
         default:
             return PersonOnly.candidate(request)

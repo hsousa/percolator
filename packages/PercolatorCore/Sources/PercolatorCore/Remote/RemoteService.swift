@@ -48,7 +48,8 @@ actor RemoteService {
     nonisolated let devices: DeviceStore
     nonisolated let pairing: PairingCoordinator
     nonisolated let limiter: ConnectionLimiter
-    private let listInterfaces: @Sendable () -> [RemoteInterface]
+    /// This Mac's interfaces (the seam); the listener resolves networks with the same one.
+    nonisolated let listInterfaces: @Sendable () -> [RemoteInterface]
     private let configWriter: RemoteConfigWriter?
     private let makeHostKey: @Sendable () throws -> Curve25519.KeyAgreement.PrivateKey
     private let hostName: String
@@ -266,7 +267,7 @@ actor RemoteService {
             connections: await limiter.adoptedCount, pendingPairing: await pairing.pending,
             invitation: await invitations?.open, invitationOnly: current.invitationOnly, bind: current.bind,
             port: current.port, bindFailures: listenerFailures.isEmpty ? nil : listenerFailures,
-            hostKey: hostKey?.publicKey.rawRepresentation.base64URL
+            hostKey: hostKey?.publicKey.rawRepresentation.base64URL, networks: current.networks
         )
     }
 
@@ -309,9 +310,9 @@ actor RemoteService {
         // Shutdown may have landed while this call waited for its turn.
         try refuseIfShutDown()
         let old = current
-        let new = try RemoteConfigValidator.resolve(params, over: old)
+        let new = try RemoteConfigValidator.resolve(params, over: old, defaultNetworks: defaultNetworks())
         // Cleared by `endConfiguring`. An invitationOnly-only change leaves the addresses alone and refuses nothing.
-        movingAddresses = old.enabled != new.enabled || old.bind != new.bind || old.port != new.port
+        movingAddresses = old.enabled != new.enabled || old.bind != new.bind || old.port != new.port || old.networks != new.networks
         var key = hostKey
         if new.enabled, key == nil {
             do {
@@ -333,7 +334,7 @@ actor RemoteService {
             }
         }
         startupFailure = nil
-        let moved = old.enabled && (!new.enabled || old.bind != new.bind || old.port != new.port)
+        let moved = old.enabled && (!new.enabled || old.bind != new.bind || old.port != new.port || old.networks != new.networks)
         if moved {
             // An invitation names the addresses; remote peers re-dial (and are refused when remote access is off).
             await invitations?.cancelOpen()
@@ -344,6 +345,19 @@ actor RemoteService {
         if moved { await invitations?.cancelOpen() }
         await publishStatus()
         return await status()
+    }
+
+    /// What turning on with nothing configured allows (#967): Tailscale when this Mac has it, then the IPv4 subnet of each
+    /// Wi-Fi/Ethernet address now (IPv6 prefixes rotate; nothing else is a LAN the person is on). The person gate resolves
+    /// with it too, so the prompt names what would be turned on.
+    nonisolated func defaultNetworks() -> [String] {
+        let interfaces = listInterfaces()
+        var networks = interfaces.contains { $0.kind == .tailscale } ? [RemoteNetwork.tailscale] : []
+        for interface in interfaces where interface.kind == .wifi || interface.kind == .ethernet {
+            guard !interface.address.contains(":"), let subnet = interface.subnet, !networks.contains(subnet) else { continue }
+            networks.append(subnet)
+        }
+        return networks
     }
 
     private func refuseIfShutDown() throws {

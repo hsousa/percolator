@@ -37,6 +37,7 @@ import Testing
             (.permission(BrowserPermission(id: 3, origin: "http://127.0.0.1:8000", kinds: ["camera"])),
              #"{"kind":"permission","permission":{"id":3,"kinds":["camera"],"origin":"http://127.0.0.1:8000"},"sessionID":"h:s","tabID":"h:b"}"#),
             (.nativeCancelled(4), #"{"kind":"nativeCancelled","nativeCancelled":4,"sessionID":"h:s","tabID":"h:b"}"#),
+            (.status("https://a.test/x"), #"{"kind":"status","sessionID":"h:s","status":"https://a.test/x","tabID":"h:b"}"#),
         ]
         for (kind, golden) in cases {
             let event = BrowserViewerEvent(sessionID: Self.session, tabID: Self.tab, kind: kind)

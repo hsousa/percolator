@@ -166,6 +166,59 @@ import PercolatorProtocol
         }
     }
 
+    @Test func aPagePopupOpensANewTabInTheSameSessionAndRevealsIt() async throws {
+        try await withRig { rig in
+            try await rig.service.navigate(BrowserNavigateParams(tabID: rig.tab, url: "https://a.test/"), origin: .person)
+            // A later tab: the popup goes between it and the opener.
+            let later = try await rig.store.openBrowserTab(url: "https://z.test/", region: nil, in: rig.session.id,
+                                                           newID: BrowserTabID(host: rig.session.id.host))
+            let events = rig.hub.subscribe()
+            let refused: [[String: String]] = [
+                ["url": "https://b.test/blocked", "gesture": "true", "blocked": "local-network"],
+                ["url": "https://b.test/nogesture", "gesture": "false"],
+                ["url": "file:///etc/passwd", "gesture": "true"],
+                ["url": "about:blank", "gesture": "true"],
+            ]
+            for data in refused { rig.emit(BrowserHostEventName.popup, data.merging(["origin": "person"]) { a, _ in a }) }
+            // The opener's own URL: still a new tab.
+            rig.emit(BrowserHostEventName.popup, ["url": "https://a.test/", "gesture": "true", "origin": "person"])
+            var revealed: Surface?
+            for await sequenced in events {
+                if case .layoutRevealed(let params) = sequenced.event { revealed = params.surface; break }
+            }
+            let tabs = try #require(await rig.store.session(rig.session.id)?.browserTabs)
+            #expect(tabs.map(\.url) == ["https://a.test/", "https://z.test/", "https://a.test/"])
+            let popup = try #require(tabs.last?.id)
+            #expect(revealed == .browser(popup))
+            let layout = try #require(await rig.store.session(rig.session.id)?.effectiveLayout)
+            let region = try #require(layout.region(of: .browser(rig.tab)))
+            let order = layout.surfaces(in: region).filter { [.browser(rig.tab), .browser(popup), .browser(later)].contains($0) }
+            #expect(order == [.browser(rig.tab), .browser(popup), .browser(later)])
+        }
+    }
+
+    @Test func anAgentDrivenPagesPopupIsCreatedWithAgentOrigin() async throws {
+        try await withRig { rig in
+            try await rig.service.navigate(BrowserNavigateParams(tabID: rig.tab, url: "https://a.test/"), origin: .person)
+            rig.emit(BrowserHostEventName.popup, ["url": "https://b.test/", "gesture": "true", "origin": "agent"])
+            try #require(await rig.until { await rig.store.session(rig.session.id)?.browserTabs?.count == 2 })
+            let popup = try #require(await rig.store.session(rig.session.id)?.browserTabs?.last?.id)
+            _ = try await rig.service.geometry(BrowserGeometryParams(tabID: popup, w: 800, h: 600))
+            let create = try #require(rig.fake.requests(op: BrowserHostOp.tabCreate).last)
+            #expect(create.args["id"] == popup.local && create.args["origin"] == "agent")
+        }
+    }
+
+    @Test func aStatusEventReachesTheViewer() async throws {
+        try await withRig { rig in
+            try await rig.service.navigate(BrowserNavigateParams(tabID: rig.tab, url: "https://a.test/"), origin: .person)
+            let events = rig.hub.subscribe()
+            rig.emit(BrowserHostEventName.status, ["url": "https://b.test/"])
+            rig.emit(BrowserHostEventName.status, ["url": ""])
+            #expect(await viewers(events, count: 2).map(\.kind) == [.status("https://b.test/"), .status("")])
+        }
+    }
+
     @Test func aPersonNavigationBeforeTheFirstCreateDropsTheAgentOpenedMark() async throws {
         try await withRig(url: "http://127.0.0.1:8765/") { rig in
             await rig.service.markAgentOpened(rig.tab)

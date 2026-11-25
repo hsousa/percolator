@@ -70,6 +70,18 @@ struct RealBrowserHostTests {
             _ = try await host.evaluate("t1", "document.getElementById('popup').click()", userGesture: true)
             let popup = try await host.event(BrowserHostEventName.popup, tab: "t1", after: mark)
             #expect(popup.data["url"]?.hasSuffix("/popup.html") == true)
+            #expect(popup.data["origin"] == "agent") // `evaluate` is cdp: the agent drives the tab
+            // Hovering the link reports its URL (the viewer's status bar), leaving it clears it.
+            let center = try #require(try await host.evaluate("t1", """
+                (() => { const r = document.getElementById('popup').getBoundingClientRect();
+                         return [r.x + r.width / 2, r.y + r.height / 2]; })()
+                """) as? [Double])
+            mark = host.mark
+            _ = try await client.send(.input(tab: "t1", .mouse(try .init(phase: .move, x: center[0], y: center[1]))))
+            _ = try await host.event(BrowserHostEventName.status, tab: "t1", after: mark) { $0.data["url"]?.hasSuffix("/popup.html") == true }
+            mark = host.mark
+            _ = try await client.send(.input(tab: "t1", .mouse(try .init(phase: .move, x: 1, y: 1))))
+            _ = try await host.event(BrowserHostEventName.status, tab: "t1", after: mark) { $0.data["url"] == "" }
             try await Task.sleep(for: .seconds(1))
             #expect(Self.windowCount(pid: pid) == windows, "no extra window for the popup")
 

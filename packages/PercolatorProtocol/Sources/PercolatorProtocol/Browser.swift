@@ -439,6 +439,8 @@ public enum BrowserViewerKind: Hashable, Sendable {
     case caret(BrowserCaret)
     /// A command-key the page didn't use (one-shot): the viewer's menus get it.
     case keyUnhandled(BrowserHostKeyUnhandled)
+    /// v136: the URL of the link the page's pointer or focus is on, "" = none (newest wins).
+    case status(String)
     case menu(BrowserMenu)
     case fileChooser(BrowserFileChooser)
     case permission(BrowserPermission)
@@ -462,7 +464,7 @@ public struct BrowserViewerEvent: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessionID, tabID, kind, surface, cursor, caret, keyUnhandled, menu, fileChooser, permission, nativeCancelled
+        case sessionID, tabID, kind, surface, cursor, caret, keyUnhandled, status, menu, fileChooser, permission, nativeCancelled
     }
 
     public init(from decoder: any Decoder) throws {
@@ -474,6 +476,7 @@ public struct BrowserViewerEvent: Codable, Hashable, Sendable {
         case "cursor": kind = .cursor(try container.decode(Int.self, forKey: .cursor))
         case "caret": kind = .caret(try container.decode(BrowserCaret.self, forKey: .caret))
         case "keyUnhandled": kind = .keyUnhandled(try container.decode(BrowserHostKeyUnhandled.self, forKey: .keyUnhandled))
+        case "status": kind = .status(try container.decode(String.self, forKey: .status))
         case "menu": kind = .menu(try container.decode(BrowserMenu.self, forKey: .menu))
         case "fileChooser": kind = .fileChooser(try container.decode(BrowserFileChooser.self, forKey: .fileChooser))
         case "permission": kind = .permission(try container.decode(BrowserPermission.self, forKey: .permission))
@@ -498,6 +501,9 @@ public struct BrowserViewerEvent: Codable, Hashable, Sendable {
         case .keyUnhandled(let key):
             try container.encode("keyUnhandled", forKey: .kind)
             try container.encode(key, forKey: .keyUnhandled)
+        case .status(let url):
+            try container.encode("status", forKey: .kind)
+            try container.encode(url, forKey: .status)
         case .menu(let menu):
             try container.encode("menu", forKey: .kind)
             try container.encode(menu, forKey: .menu)

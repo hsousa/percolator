@@ -28,6 +28,8 @@ extension BrowserHostKeyUnhandled {
 extension BrowserViewerKind {
     /// Largest |coordinate| a caret rect may carry (host `kMaxScreenCoord`).
     static let maxCoordinate = 1_000_000.0
+    /// Largest status URL (host `kMaxUrlLength` with room for its clipping mark).
+    static let maxStatusBytes = 16 << 10
 
     /// The viewer event for a host `cursor{type}`, `text{sel,marked,rect}` or `key.unhandled{code,chars,mods}` (#323),
     /// menu/file/permission/native.cancelled (#344); nil for any other event or a malformed payload (dropped, never forwarded).
@@ -44,6 +46,9 @@ extension BrowserViewerKind {
         case BrowserHostEventName.keyUnhandled:
             guard let key = BrowserHostKeyUnhandled(event: event), key.chars.utf8.count <= BrowserHostInput.maxCharsBytes else { return nil }
             self = .keyUnhandled(key)
+        case BrowserHostEventName.status:
+            guard let url = event.data["url"], url.utf8.count <= Self.maxStatusBytes else { return nil }
+            self = .status(url)
         case BrowserHostEventName.menu:
             guard let menu = Self.menu(event.data) else { return nil }
             self = .menu(menu)

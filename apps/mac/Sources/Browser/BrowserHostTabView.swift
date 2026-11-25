@@ -35,6 +35,7 @@ struct BrowserHostTabView: View {
                             BrowserHostToolbar.mouseStep(step, tabID, session: session.id, host: host, scene: scene)
                         }
                         BrowserHostOverlay(model: model) { BrowserHostToolbar.reload(tabID, host: host, scene: scene) }
+                        BrowserStatusBar(model: model)
                     } else {
                         Color.clear
                     }
@@ -410,6 +411,27 @@ private struct BrowserHostOverlay: View {
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("browser-host-agent")
             }
+        }
+    }
+}
+
+/// The hovered link's URL in the page's bottom left corner, as a browser's status bar. A leaf view, like the overlay.
+private struct BrowserStatusBar: View {
+    let model: BrowserTabModel
+
+    var body: some View {
+        if let url = model.statusURL {
+            Text(verbatim: url)
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, Spacing.s)
+                .padding(.vertical, 2)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                .padding(Spacing.xs)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("browser-status")
         }
     }
 }

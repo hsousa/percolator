@@ -828,7 +828,9 @@ actor BrowserService {
         case BrowserHostEventName.tabDropped:
             // The client forgot it already (replay refused it): the next request makes it again.
             await forget(id, destroy: false)
-        case BrowserHostEventName.cursor, BrowserHostEventName.text, BrowserHostEventName.keyUnhandled:
+        case BrowserHostEventName.popup:
+            await openPopup(event, from: id)
+        case BrowserHostEventName.cursor, BrowserHostEventName.text, BrowserHostEventName.keyUnhandled, BrowserHostEventName.status:
             // Viewer-only (#323): published, never stored; `DaemonServer` keeps it from remote and tool connections. A tab
             // still being made (not in `hostTabs`) has no viewer yet.
             guard let session = hostTabs[id], !viewerBlocked.contains(id), let kind = BrowserViewerKind(hostEvent: event) else { return }
@@ -841,6 +843,26 @@ actor BrowserService {
             await publishCancelled([nativeID: .permission], tab: id, session: session)
         default:
             break
+        }
+    }
+
+    /// A window the page asked for (`target=_blank`, `window.open` after a gesture; the host always cancels it): a new
+    /// tab of the opener's session right after it, shown. No `window.opener`. Refused: policy-blocked, no gesture, not a tab URL, a
+    /// local file from a web page.
+    private func openPopup(_ event: BrowserHostEvent, from opener: BrowserTabID) async {
+        guard event.data["blocked"] == nil, event.data["gesture"] == "true", let url = event.data["url"],
+              (try? BrowserTabs.validate(url: url, allowEmpty: false)) != nil,
+              let session = hostTabs[opener], let source = await store.session(containingBrowserTab: opener),
+              !BrowserTabs.isLocalFile(url) || source.browserTabs?.first(where: { $0.id == opener }).map({ BrowserTabs.isLocalFile($0.url) }) == true
+        else { return }
+        let id = BrowserTabID(host: session.host)
+        // An agent-driven opener's popup loads under the agent's rules (#873). Marked before the tab is published.
+        if event.data["origin"] != "person" { markAgentOpened(id) }
+        do {
+            _ = try await store.openBrowserTab(url: url, region: nil, in: session, newID: id, reusing: false, after: opener)
+            try await store.revealTab(.browser(id), in: session)
+        } catch {
+            agentOpened.remove(id)
         }
     }
 

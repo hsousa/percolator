@@ -634,6 +634,7 @@ struct Tab final : PageObserver {
   void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) override;
   void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool loading, bool back, bool forward) override;
   bool OnCursorChange(CefRefPtr<CefBrowser>, cef_cursor_type_t type) override;
+  void OnStatusMessage(CefRefPtr<CefBrowser>, const CefString& value) override;
   bool OnKeyEvent(CefRefPtr<CefBrowser> b, const CefKeyEvent& event, CefEventHandle os) override;
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_status_t status, int code,
                                  const CefString& error) override;
@@ -2170,6 +2171,11 @@ void Tab::OnLoadingStateChange(CefRefPtr<CefBrowser>, bool loading, bool back, b
   Emit("loading", {{"loading", loading ? "true" : "false"},
                    {"back", back ? "true" : "false"},
                    {"forward", forward ? "true" : "false"}});
+}
+
+// The viewer draws the status bar. Not an inspector surface's.
+void Tab::OnStatusMessage(CefRefPtr<CefBrowser>, const CefString& value) {
+  if (!closing && !isInspector) Emit("status", {{"url", ClipEventUrl(Str(value))}});
 }
 
 // The viewer owns the real cursor.

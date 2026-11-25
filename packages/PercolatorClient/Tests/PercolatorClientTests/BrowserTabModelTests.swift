@@ -180,6 +180,25 @@ final class FakeBrowserTabSource: BrowserTabSource {
         await model.stop()
     }
 
+    @Test func theStatusURLFollowsTheHostAndGoesWithThePointerAndThePage() async {
+        let (source, key) = fixture(context: 5)
+        let model = BrowserTabModel(key: key, source: source)
+        model.start()
+        source.emit(.status("https://a.test/"), to: Self.tab)
+        await waitUntil { model.statusURL == "https://a.test/" }
+        source.emit(.status(""), to: Self.tab)
+        await waitUntil { model.statusURL == nil }
+        source.emit(.status("https://b.test/"), to: Self.tab)
+        await waitUntil { model.statusURL != nil }
+        model.clearStatus()
+        #expect(model.statusURL == nil)
+        source.emit(.status("https://c.test/"), to: Self.tab)
+        await waitUntil { model.statusURL != nil }
+        source.setContext(nil, of: key)
+        await waitUntil { model.statusURL == nil }
+        await model.stop()
+    }
+
     @Test func unhandledKeysGoToTheHandler() async {
         let (source, key) = fixture(context: 5)
         let model = BrowserTabModel(key: key, source: source)

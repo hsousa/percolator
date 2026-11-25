@@ -64,6 +64,8 @@ class PageObserver {
   virtual void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString&) {}
   virtual void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool /*loading*/, bool /*back*/, bool /*forward*/) {}
   virtual bool OnCursorChange(CefRefPtr<CefBrowser>, cef_cursor_type_t) { return false; }
+  // The status text Chromium would show in its status bar: the hovered or focused link's URL, "" = none.
+  virtual void OnStatusMessage(CefRefPtr<CefBrowser>, const CefString&) {}
   virtual bool OnKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent&, CefEventHandle) { return false; }
   virtual void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_status_t, int /*error_code*/,
                                          const CefString& /*error*/) {}
@@ -218,6 +220,7 @@ class PageClient : public CefClient,
   void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString& title) override;
   void OnFaviconURLChange(CefRefPtr<CefBrowser> browser, const std::vector<CefString>& icon_urls) override;
   void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) override;
+  void OnStatusMessage(CefRefPtr<CefBrowser> browser, const CefString& value) override;
   bool OnCursorChange(CefRefPtr<CefBrowser> browser, CefCursorHandle cursor, cef_cursor_type_t type,
                       const CefCursorInfo& custom_cursor_info) override;
 

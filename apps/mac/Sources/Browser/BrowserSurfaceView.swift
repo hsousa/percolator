@@ -290,7 +290,7 @@ final class BrowserSurfaceView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
         addTrackingArea(area)
         tracking = area
     }
@@ -305,6 +305,8 @@ final class BrowserSurfaceView: NSView {
                                                     flags: event.modifierFlags) else { return }
         model.send(input)
     }
+
+    override func mouseExited(with event: NSEvent) { model.clearStatus() }
 
     override func mouseDown(with event: NSEvent) {
         takeFocus()

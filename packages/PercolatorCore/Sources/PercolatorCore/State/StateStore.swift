@@ -758,10 +758,13 @@ public actor StateStore {
 
     /// `browser.open` (#255): adds the tab (or reuses the session's tab already on `url`), places and shows it, then
     /// persists and publishes the session once. Unknown session `notFound`; archived `invalidRequest`.
-    public func openBrowserTab(url: String, region: LayoutRegion?, in id: SessionID, newID: BrowserTabID) throws -> BrowserTabID {
+    public func openBrowserTab(
+        url: String, region: LayoutRegion?, in id: SessionID, newID: BrowserTabID, reusing: Bool = true,
+        after opener: BrowserTabID? = nil
+    ) throws -> BrowserTabID {
         guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
-        let (updated, tab) = try BrowserTabs.open(url: url, region: region, in: current, newID: newID)
+        let (updated, tab) = try BrowserTabs.open(url: url, region: region, in: current, newID: newID, reusing: reusing, after: opener)
         if updated != current {
             try persist(updated, from: current)
             publishUpsert(updated, cause: "openBrowserTab")

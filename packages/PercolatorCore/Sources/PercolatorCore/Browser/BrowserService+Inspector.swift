@@ -233,10 +233,10 @@ extension BrowserService {
         case BrowserHostEventName.popup:
             // A link the person clicked in DevTools (source, request URL): a new tab of theirs. The host's page policy
             // already refused (`blocked`) what it must; http(s) only (`BrowserTabs.validate`, never a local file: a page's
-            // DevTools must not open one, ADR 0022). Placed beside the session's browser tabs (#666).
+            // DevTools must not open one, ADR 0022). Placed right after the inspected tab.
             guard event.data["blocked"] == nil, event.data["gesture"] == "true", let url = event.data["url"], !BrowserTabs.isLocalFile(url),
                   (try? BrowserTabs.validate(url: url, allowEmpty: false)) != nil else { return }
-            _ = try? await store.openBrowserTab(url: url, region: nil, in: session, newID: BrowserTabID(host: session.host))
+            _ = try? await store.openBrowserTab(url: url, region: nil, in: session, newID: BrowserTabID(host: session.host), after: id)
         default:
             break
         }

@@ -359,7 +359,6 @@ import PercolatorProtocol
             emitSurface(rig, BrowserHostEventName.popup, ["url": "https://b.test/blocked", "gesture": "true", "blocked": "local-network"])
             emitSurface(rig, BrowserHostEventName.popup, ["url": "https://b.test/nogesture", "gesture": "false"])
             emitSurface(rig, BrowserHostEventName.popup, ["url": "file:///etc/passwd", "gesture": "true"])
-            rig.emit(BrowserHostEventName.popup, ["url": "https://b.test/page", "gesture": "true"]) // the page's: not this path
             emitSurface(rig, BrowserHostEventName.popup, ["url": "https://b.test/doc", "gesture": "true"])
             try #require(await rig.until { await rig.store.session(rig.session.id)?.browserTabs?.count == 2 })
             let tabs = try #require(await rig.store.session(rig.session.id)?.browserTabs)

@@ -168,6 +168,7 @@
 /// 134: `browser.navigate` optional `path`: the address bar's local file, opened as a file:// page (ADR 0022, #931)
 /// 135: `Agent.modelProblem` (`AgentModelProblem{model?, source}`, optional), `HostSettings.unavailableModels` (optional),
 ///     `HostSettingKey.agentModel` (`agent.model`) (#814)
+/// 136: `BrowserViewerKind.status` (`browser.viewer` kind `status`: the hovered link's URL) (#957)
 public enum ProtocolVersion {
-    public static let current = 135
+    public static let current = 136
 }

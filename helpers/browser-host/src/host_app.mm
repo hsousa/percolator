@@ -150,8 +150,12 @@ bool PageClient::OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, 
   // Never a window of this background process: cancelled, the URL handed to the daemon (it decides; opening it means
   // a nav request, classified again).
   std::string url = Str(target_url);
-  Verdict v = ClassifyUrl(url, origin());
-  StringMap data{{"url", ClipEventUrl(url)}, {"gesture", user_gesture ? "true" : "false"}};
+  // `origin`: who drove the opener, so the daemon's new tab loads under the same rules.
+  Origin from = origin();
+  Verdict v = ClassifyUrl(url, from);
+  StringMap data{{"url", ClipEventUrl(url)},
+                 {"gesture", user_gesture ? "true" : "false"},
+                 {"origin", from == Origin::Agent ? "agent" : "person"}};
   if (v != Verdict::Allow) data["blocked"] = VerdictReason(v);
   Log("tab %s: popup cancelled (%s%s)", tab_id_.c_str(), v == Verdict::Allow ? "reported" : "blocked: ",
       v == Verdict::Allow ? "" : VerdictReason(v));
@@ -322,6 +326,10 @@ void PageClient::OnFaviconURLChange(CefRefPtr<CefBrowser> browser, const std::ve
 
 void PageClient::OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) {
   if (observer_) observer_->OnAddressChange(browser, frame, url);
+}
+
+void PageClient::OnStatusMessage(CefRefPtr<CefBrowser> browser, const CefString& value) {
+  if (observer_) observer_->OnStatusMessage(browser, value);
 }
 
 bool PageClient::OnCursorChange(CefRefPtr<CefBrowser> browser, CefCursorHandle, cef_cursor_type_t type,

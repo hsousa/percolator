@@ -898,7 +898,7 @@ void TestEventLimiter() {
   CHECK(l.NextDue(t + 10) < 0);
   CHECK(l.Offer("cursor", "t5", {}, t + 10));  // fresh bucket
 
-  for (const char* e : {"dialog", "popup", "nav.blocked", "cdp", "text", "cursor", "title", "url", "loading", "favicon"}) {
+  for (const char* e : {"dialog", "popup", "nav.blocked", "cdp", "text", "cursor", "status", "title", "url", "loading", "favicon"}) {
     CHECK_CTX(pbh::EventLimiter::RuleFor(e).has_value(), e);
   }
   for (const char* e : {"ready", "ctx", "tab.crashed", "download.cancelled", "key.unhandled", "events.dropped"}) {
@@ -906,7 +906,7 @@ void TestEventLimiter() {
   }
   // Emit's answer after a refusal: coalesced kinds are held (sent later), the rest dropped (native ones answered by
   // policy); an unlimited event is never refused, so it reads dropped here.
-  for (const char* e : {"text", "cursor", "title", "url", "loading", "favicon"}) CHECK_CTX(pbh::EventLimiter::RefusedButHeld(e), e);
+  for (const char* e : {"text", "cursor", "status", "title", "url", "loading", "favicon"}) CHECK_CTX(pbh::EventLimiter::RefusedButHeld(e), e);
   for (const char* e : {"menu", "file", "permission", "dialog", "popup", "nav.blocked", "cdp", "ready", "bogus"}) {
     CHECK_CTX(!pbh::EventLimiter::RefusedButHeld(e), e);
   }

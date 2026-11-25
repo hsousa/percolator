@@ -71,6 +71,8 @@ public final class BrowserTabModel {
     public private(set) var cursor = 0
     /// Caret, selection and composition, for the viewer's text input system.
     public private(set) var caret: BrowserCaret?
+    /// The link URL to show in the status bar; nil = none.
+    public private(set) var statusURL: String?
     /// The daemon refused the last geometry (`browserUnavailable`: no host, fused; `notFound`: tab gone).
     public private(set) var failure: ProtocolError?
     /// A page context was shown at some point (a later nil = the page went away: crash, host lost).
@@ -275,6 +277,7 @@ public final class BrowserTabModel {
     /// A new daemon link: it dropped this connection's viewing and every open request with it.
     private func linkChanged() {
         pendingNativeUI = nil
+        statusURL = nil
         guard attached else { return } // the first attach is still on its way
         if reattachTask == nil, attachedGeneration == source.linkGeneration { return }
         reattachWanted = true
@@ -326,11 +329,15 @@ public final class BrowserTabModel {
 
     // MARK: Viewer events
 
+    /// The pointer left the page: the host never learns it, so its link URL is dropped here.
+    public func clearStatus() { statusURL = nil }
+
     private func receive(_ kind: BrowserViewerKind) {
         switch kind {
         case .cursor(let type): cursor = type
         case .caret(let value): caret = value
         case .keyUnhandled(let key): onKeyUnhandled?(key)
+        case .status(let url): statusURL = url.isEmpty ? nil : url
         case .menu(let menu): present(.menu(menu))
         case .fileChooser(let chooser): present(.fileChooser(chooser))
         case .permission(let permission): present(.permission(permission))
@@ -343,6 +350,7 @@ public final class BrowserTabModel {
         lastContext = context
         guard context != previous else { return }
         contextChanges += 1
+        statusURL = nil
         let hadBefore = hadContext
         if context == nil {
             pendingNativeUI = nil

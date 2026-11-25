@@ -1,0 +1,1 @@
+FIXED: Browser links to new windows now open a tab, and hovering a link shows its address. (#957)

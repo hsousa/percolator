@@ -100,8 +100,13 @@ actor FakeToolContext: ToolContext {
 
     func setSession(_ session: Session) { current = session }
 
+    /// Fails `session()` alone (every other call still answers).
+    private var sessionFailure: (any Error)?
+    func failSessionReads(with error: any Error) { sessionFailure = error }
+
     func session() async throws -> Session {
         if let failure { throw failure }
+        if let sessionFailure { throw sessionFailure }
         return current
     }
 

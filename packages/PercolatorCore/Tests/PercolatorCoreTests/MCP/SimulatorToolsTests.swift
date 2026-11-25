@@ -229,6 +229,73 @@ import PercolatorProtocol
         await harness.finish()
     }
 
+    // MARK: the tab a shutdown leaves open (#971)
+
+    private static func tab(_ local: String, _ udid: String?) -> SimulatorTab {
+        SimulatorTab(id: SimulatorTabID(host: FakeToolContext.host, local: local), udid: udid)
+    }
+
+    private static func close(tabs: [SimulatorTab]?, context: FakeToolContext? = nil) async throws -> (text: String?, isError: Bool?) {
+        let context = if let context { context } else { await Self.context() }
+        var session = try await context.session()
+        session.simulatorTabs = tabs
+        await context.setSession(session)
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_close", arguments: #"{"udid": "AAAA-1"}"#)
+        await harness.finish()
+        return result
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func closeNamesTheTabLeftOpen() async throws {
+        let result = try await Self.close(tabs: [Self.tab("s1", "AAAA-1"), Self.tab("s2", "BBBB-2"), Self.tab("s3", nil)])
+        #expect(result.isError == false)
+        #expect(result.text == "Shut down AAAA-1. Its tab (simulator:s1) is still open: close it with workspace_close if the person asked to close the simulator or you're done with it.")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func closeNamesEveryTabOfThatDevice() async throws {
+        let result = try await Self.close(tabs: [Self.tab("s1", "AAAA-1"), Self.tab("s2", "AAAA-1")])
+        #expect(result.text == "Shut down AAAA-1. Its tabs (simulator:s1, simulator:s2) are still open: close them with workspace_close if the person asked to close the simulator or you're done with it.")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func closeWithoutATabOfThatDeviceSaysOnlyThatItShutDown() async throws {
+        for tabs in [nil, [], [Self.tab("s2", "BBBB-2"), Self.tab("s3", nil)]] {
+            #expect(try await Self.close(tabs: tabs).text == "Shut down AAAA-1.")
+        }
+    }
+
+    /// The device is already shut down: an unreadable session must not turn that into an error.
+    @Test(.timeLimit(.minutes(1)))
+    func closeStaysASuccessWhenTheSessionCannotBeRead() async {
+        let context = await Self.context()
+        await context.failSessionReads(with: ToolError("this session is archived"))
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_close", arguments: #"{"udid": "AAAA-1"}"#)
+        #expect(result.isError == false)
+        #expect(result.text == "Shut down AAAA-1.")
+        #expect(await context.deviceCalls == [.close("AAAA-1")])
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFailedShutdownSaysNothingAboutTabs() async throws {
+        let context = await Self.context()
+        await context.failNextSimulatorCall(ToolError("shutdown refused"))
+        let result = try await Self.close(tabs: [Self.tab("s1", "AAAA-1")], context: context)
+        #expect(result.isError == true)
+        #expect(result.text == "shutdown refused")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func closeDescriptionSaysTheTabStaysAndPointsToWorkspaceClose() {
+        let text = SimulatorTools.close.description
+        #expect(text.contains("does not close its tab"))
+        #expect(text.contains("workspace_close"))
+        #expect(text.contains("usually means both"))
+    }
+
     // MARK: arguments
 
     @Test(.timeLimit(.minutes(1)), arguments: [

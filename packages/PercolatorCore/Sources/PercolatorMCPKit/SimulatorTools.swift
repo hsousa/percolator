@@ -61,8 +61,9 @@ public enum SimulatorTools {
     static let close = ToolDefinition(
         name: "simulator_close",
         description: """
-            Shut an iOS simulator down (its tab stays open). udid is required (from simulator_list): a simulator is never \
-            shut down by guess. Returns a confirmation line.
+            Shut an iOS simulator down. This does not close its tab (workspace_close does): a person asking to close the \
+            simulator usually means both. udid is required (from simulator_list): a simulator is never shut down by guess. \
+            Returns a confirmation line, naming the tabs of this device still open.
             """,
         inputSchema: schema(["udid": closeUDIDProperty], required: ["udid"])
     ) { arguments, context in
@@ -72,7 +73,17 @@ public enum SimulatorTools {
         }
         let udid = try await resolve(args, context)
         try await context.closeSimulator(udid: udid)
-        return ToolResult(text: "Shut down \(udid).")
+        return ToolResult(text: "Shut down \(udid).\(await openTabsNote(udid: udid, context: context))")
+    }
+
+    /// What `simulator_close` adds while tabs of the device are open (#971); empty without one. Best effort: the device is
+    /// already shut down, so an unreadable session is no failure.
+    private static func openTabsNote(udid: String, context: any ToolContext) async -> String {
+        let tabs = (try? await context.session())?.simulatorTabs?.filter { $0.udid == udid } ?? []
+        guard !tabs.isEmpty else { return "" }
+        let references = tabs.map { WorkspaceTab.reference(.simulator($0.id)) }.joined(separator: ", ")
+        let (subject, object) = tabs.count == 1 ? ("tab (\(references)) is", "it") : ("tabs (\(references)) are", "them")
+        return " Its \(subject) still open: close \(object) with workspace_close if the person asked to close the simulator or you're done with it."
     }
 
     static let screenshot = ToolDefinition(

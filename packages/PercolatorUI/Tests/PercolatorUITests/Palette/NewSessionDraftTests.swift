@@ -419,10 +419,11 @@ import Testing
         #expect(draft.prompt == "Old prompt")
         draft.seed("From the banner")
         #expect(draft.prompt == "From the banner")
-        #expect(await draft.composerAgent.send("Go", attachments: []))
+        #expect(await draft.composerAgent.sendTyped("Go", attachments: [], declining: nil))
         #expect(source.created.map(\.prompt) == ["Go"])
         await draft.composerAgent.interrupt()
         #expect(draft.composerAgent.slashCommands.isEmpty && draft.composerAgent.failure == nil)
+        #expect(draft.composerAgent.pendingRequestID == nil)
     }
 
     /// The composer's commands are those an agent of the picked provider in the project would have; a provider without

@@ -5,7 +5,7 @@ import PercolatorProtocol
 /// What `AgentSession` needs from a daemon connection. `DaemonClient` is the real one; tests script their own.
 public protocol AgentConversationSource: Sendable {
     func follow(agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
-    func prompt(_ text: String, attachments: [PromptAttachment], to agent: AgentID) async throws
+    func prompt(_ text: String, attachments: [PromptAttachment], declining: String?, to agent: AgentID) async throws
     func interrupt(_ agent: AgentID) async throws
     func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws
     func unsubscribe(agent: AgentID) async throws
@@ -172,8 +172,27 @@ public final class AgentSession {
     /// Sends a prompt. False (with `failure` set) if the daemon refused it or there is no connection.
     @discardableResult
     public func send(_ text: String, attachments: [PromptAttachment] = []) async -> Bool {
+        await send(text, attachments: attachments, declining: nil)
+    }
+
+    /// The request a message typed now would decline (the oldest pending one).
+    public var pendingRequestID: String? { pendingRequests.first?.id }
+
+    /// A message the person typed in the composer: `declining`, the `pendingRequestID` read when they pressed Send, is
+    /// declined if still pending and the message goes next (#930, `AgentPromptParams.declining`). The app's own prompts
+    /// use `send`.
+    @discardableResult
+    public func sendTyped(_ text: String, attachments: [PromptAttachment] = [], declining: String?) async -> Bool {
+        // Read before the send: the requests are gone once it is answered.
+        let declined = pendingRequests.contains { $0.id == declining } ? pendingRequests : []
+        let sent = await send(text, attachments: attachments, declining: declining)
+        if sent { for request in declined { decisions.recordTool(toolUseID: request.toolUseID, decision: .deny(message: nil)) } }
+        return sent
+    }
+
+    private func send(_ text: String, attachments: [PromptAttachment], declining: String?) async -> Bool {
         lastSendError = nil
-        return await perform { try await $0.prompt(text, attachments: attachments, to: self.agentID) }
+        return await perform { try await $0.prompt(text, attachments: attachments, declining: declining, to: self.agentID) }
     }
 
     public func interrupt() async {

@@ -40,17 +40,24 @@ extension SessionManager {
     /// `prompt`'s last step, under the guard with the session re-read: while a turn runs, or while prompts are queued, the
     /// text joins the queue (resuming it if it was paused, and starting its head now when no turn runs); otherwise it starts
     /// the turn. A head that can't start fails this prompt with the start's error: the head goes back (the queue paused) and
-    /// this text leaves the queue again, so the composer that keeps it never sends it twice.
-    func deliver(_ text: String, attachments: [PromptAttachment] = [], agent agentID: AgentID, in session: Session, project: Project) async throws {
+    /// this text leaves the queue again, so the composer that keeps it never sends it twice. `declining` (#930): see
+    /// `declineAndSendNext`.
+    func deliver(
+        _ text: String, attachments: [PromptAttachment] = [], declining: String? = nil, agent agentID: AgentID, in session: Session,
+        project: Project
+    ) async throws {
         let queue = await agents.queue(of: agentID, in: session)
         let inTurn = await agents.isInTurn(agentID)
         if draining {
             // Held for after the restart (or a cancelled drain): queued, the queue running, nothing started.
-            _ = try await agents.enqueuePrompt(text, attachments: attachments, agent: agentID, in: session)
+            let queuedID = try await agents.enqueuePrompt(text, attachments: attachments, agent: agentID, in: session)
             if queue.paused { await agents.setQueuePaused(false, agent: agentID, in: session) }
+            if let declining { await declineAndSendNext(declining, sending: queuedID, agent: agentID, in: session) }
             return
         }
         guard inTurn || !queue.isEmpty else {
+            // A request can wait with no turn running (a background task's): denied before the message starts one.
+            if let declining { _ = await agents.decline(declining, of: agentID) }
             try await agents.startTurn(text, attachments: attachments, agent: agentID, in: session, project: project)
             return
         }
@@ -60,6 +67,9 @@ extension SessionManager {
         let queuedID = try await agents.enqueuePrompt(text, attachments: attachments, agent: agentID, in: session)
         if inTurn {
             if queue.paused { await agents.setQueuePaused(false, agent: agentID, in: session) }
+        }
+        if let declining { await declineAndSendNext(declining, sending: queuedID, agent: agentID, in: session) }
+        if inTurn {
             // The turn may have ended while this joined the queue, and its settle, finding nothing queued then, left without
             // the guard: nothing else would start this prompt, so it starts now (as a new send resumes the queue).
             guard await !agents.isInTurn(agentID) else { return }
@@ -72,6 +82,21 @@ extension SessionManager {
             _ = try? await agents.removeQueued(queuedID, agent: agentID, in: session)
             throw error
         }
+    }
+
+    /// A typed message sent over a pending request (#930), already queued as `queuedID` (so a full queue declines
+    /// nothing): while `requestID` is pending, the turn is interrupted and every request denied, and the message becomes a
+    /// Send now at the head of the queue. A request that is gone changes nothing: a plain prompt. Under the session's guard,
+    /// so the interrupted turn's settle finds the queue already in order.
+    private func declineAndSendNext(_ requestID: String, sending queuedID: String, agent agentID: AgentID, in session: Session) async {
+        let armed = sendNowArmed[agentID]
+        // Armed before the interrupt, as `queueSendNow`.
+        sendNowArmed[agentID] = queuedID
+        guard await agents.decline(requestID, of: agentID) else {
+            sendNowArmed[agentID] = armed
+            return
+        }
+        try? await agents.moveQueuedToHead(queuedID, agent: agentID, in: session)
     }
 
     /// Makes queued prompt `target.id` the next turn. While a turn runs it is interrupted, and its end (whatever the outcome)

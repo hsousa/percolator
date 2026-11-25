@@ -577,11 +577,15 @@ public struct AgentPromptParams: Codable, Hashable, Sendable {
     public var text: String
     /// Added in 53 (#130). ≤ `AttachmentLimits.maxPerPrompt`, numbers unique; `text` may be empty when present.
     public var attachments: [PromptAttachment]?
+    /// Added in 133 (#930): the pending request the person saw when they typed this. While it is still pending, the daemon
+    /// interrupts the turn, denies every pending request and sends this as the next turn; otherwise a plain prompt.
+    public var declining: String?
 
-    public init(agentID: AgentID, text: String, attachments: [PromptAttachment]? = nil) {
+    public init(agentID: AgentID, text: String, attachments: [PromptAttachment]? = nil, declining: String? = nil) {
         self.agentID = agentID
         self.text = text
         self.attachments = attachments
+        self.declining = declining
     }
 }
 

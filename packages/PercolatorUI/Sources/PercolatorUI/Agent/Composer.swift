@@ -96,8 +96,10 @@ enum ComposerState {
     var agentID: AgentID { get }
     var slashCommands: [String] { get }
     var failure: String? { get }
+    /// The request a message typed now would decline (#930), read when Send is pressed.
+    var pendingRequestID: String? { get }
     /// True when it was sent (the composer then empties a text that still holds it).
-    func send(_ text: String, attachments: [PromptAttachment]) async -> Bool
+    func sendTyped(_ text: String, attachments: [PromptAttachment], declining: String?) async -> Bool
     func interrupt() async
 }
 
@@ -163,6 +165,10 @@ struct Composer: View {
     var onSlashCommandUsed: ((String) -> Void)?
     /// Printable keys typed while nothing that takes keys has focus go to the field (#600; `ComposerTextView.typeAhead`).
     var typeAhead = false
+    /// Type-ahead leaves bare digits up to this one to a question card (#930, `PendingShortcuts.keptDigits`).
+    var typeAheadKeptDigits = 0
+    /// Off while a pending card binds keys: a click on it must not move the keys to the field (#930).
+    var typeAheadClaimsClicks = true
     /// The agent surface has its window's focus (empty-space keys come here only then).
     var surfaceHasFocus = false
     /// The transcript ends right above the field (`ComposerMetrics.topPadding`).
@@ -192,7 +198,8 @@ struct Composer: View {
         sessionHooks: SessionSlashHooks = SessionSlashHooks(), model: ComposerModel,
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         providerSlashCommands: Bool = true, attachments: ComposerAttachmentsInput? = nil,
-        commandDetails: [String: SlashCommandDetail] = [:], typeAhead: Bool = false, surfaceHasFocus: Bool = false,
+        commandDetails: [String: SlashCommandDetail] = [:], typeAhead: Bool = false, typeAheadKeptDigits: Int = 0,
+        typeAheadClaimsClicks: Bool = true, surfaceHasFocus: Bool = false,
         commandUsage: [String: SlashCommandUse] = [:], onSlashCommandUsed: ((String) -> Void)? = nil,
         meetsTranscript: Bool = false
     ) {
@@ -201,6 +208,8 @@ struct Composer: View {
         self.commandUsage = commandUsage
         self.onSlashCommandUsed = onSlashCommandUsed
         self.typeAhead = typeAhead
+        self.typeAheadKeptDigits = typeAheadKeptDigits
+        self.typeAheadClaimsClicks = typeAheadClaimsClicks
         self.surfaceHasFocus = surfaceHasFocus
         self.session = session
         self.isTurnActive = isTurnActive

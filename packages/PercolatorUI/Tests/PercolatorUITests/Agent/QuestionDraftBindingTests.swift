@@ -32,7 +32,7 @@ import Testing
         }
 
         func follow(agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) { (snapshot, events) }
-        func prompt(_ text: String, attachments: [PromptAttachment], to agent: AgentID) async throws {}
+        func prompt(_ text: String, attachments: [PromptAttachment], declining: String?, to agent: AgentID) async throws {}
         func interrupt(_ agent: AgentID) async throws {}
         func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws {}
         func unsubscribe(agent: AgentID) async throws {}

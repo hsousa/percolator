@@ -8,6 +8,16 @@ import Testing
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct ComposerTypeAheadTests {
     // MARK: Keys
 
+    /// A bound question card's bare digits stay its own (#930), up to its last row; every other character still types.
+    @Test func keptDigitsStayWithTheCard() {
+        func kept(_ typed: String, _ modifiers: NSEvent.ModifierFlags = []) -> Bool {
+            !ComposerTypeAhead.redirects(characters: typed, charactersIgnoringModifiers: typed, modifiers: modifiers, keptDigits: 3)
+        }
+        for digit in 1...3 { #expect(kept("\(digit)"), "\(digit)") }
+        #expect(kept("2", .numericPad))
+        for typed in ["0", "4", "9", "h", "!", "."] { #expect(!kept(typed), "\(typed)") }
+    }
+
     private func redirects(_ characters: String, ignoring: String? = nil, _ modifiers: NSEvent.ModifierFlags = []) -> Bool {
         ComposerTypeAhead.redirects(characters: characters, charactersIgnoringModifiers: ignoring ?? characters, modifiers: modifiers)
     }

@@ -494,6 +494,8 @@ import Testing
         var styles: [Int: ComposerChipStyle] = [:]
         var isDisabled = false
         var typeAhead = false
+        var keptDigits = 0
+        var claimsClicks = true
         var surfaceHasFocus = false
         init(text: String) { self.text = text }
     }
@@ -506,7 +508,8 @@ import Testing
             ComposerTextView(
                 text: $model.text, selection: $model.selection, placeholder: "Message", isDisabled: model.isDisabled,
                 chipStyles: model.styles, focus: $focused, onSubmit: {}, onKey: { _ in false }, typeAhead: model.typeAhead,
-                surfaceHasFocus: model.surfaceHasFocus)
+                typeAheadKeptDigits: model.keptDigits,
+                typeAheadClaimsClicks: model.claimsClicks, surfaceHasFocus: model.surfaceHasFocus)
                 .frame(width: 300, height: 120)
                 .environment(\.composerTypeAheadLink, link)
         }
@@ -566,6 +569,19 @@ import Testing
         hosted.window.sendEvent(monitor.handle(event))
         #expect(hosted.window.firstResponder === hosted.field)
         #expect(hosted.field.modelText == "abch")
+
+        // A bound question card's digits (#930) don't focus the field.
+        model.keptDigits = 3
+        model.claimsClicks = false
+        model.text = "abc"
+        try await Self.settle { hosted.field.modelText == "abc" }
+        hosted.window.makeFirstResponder(nil)
+        let digit = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: hosted.window.windowNumber,
+            context: nil, characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18))
+        #expect(!monitor.claimsClicks)
+        #expect(!monitor.focusField(for: digit))
+        #expect(monitor.focusField(for: event))
 
         model.isDisabled = true
         try await Self.settle { !monitor.isActive }

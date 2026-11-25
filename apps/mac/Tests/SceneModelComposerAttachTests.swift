@@ -13,7 +13,7 @@ import Testing
     private func draft() -> ComposerDraft {
         ComposerDraft(text: "", attachments: ComposerAttachments(),
                       uploads: AttachmentUploads(agent: Self.agent, transport: { nil }),
-                      hooks: .init(send: { _, _ in .sent }, persistText: { _ in }, persistAttachments: { _ in }))
+                      hooks: .init(send: { _, _, _ in .sent }, persistText: { _ in }, persistAttachments: { _ in }))
     }
 
     @Test func anExistingDraftTakesTheAttachmentAtOnce() {
@@ -41,7 +41,7 @@ import Testing
         let made = scene.composerDraft(for: Self.agent) {
             ComposerDraft(text: scene.state.draft(for: Self.agent), attachments: ComposerAttachments(),
                           uploads: AttachmentUploads(agent: Self.agent, transport: { nil }),
-                          hooks: .init(send: { _, _ in .sent }, persistText: { scene.setDraft($0, for: Self.agent) },
+                          hooks: .init(send: { _, _, _ in .sent }, persistText: { scene.setDraft($0, for: Self.agent) },
                                        persistAttachments: { _ in }))
         }
         #expect(made.text == "look [Image #1]")

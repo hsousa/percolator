@@ -247,6 +247,27 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         waitUntilGone("question-card")
     }
 
+    /// A message typed while the card waits declines it and goes as the next message (#930): no click on the card.
+    func testATypedMessageDeclinesTheQuestionAndIsSent() async throws {
+        let toolUseID = try installQuestionFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectRootAgent(timeout: 20)
+        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
+        send("ask me")
+        XCTAssertTrue(element("question-card").waitForExistence(timeout: 20), "no question card")
+        send("do the other thing")
+        let record = inTranscript("question-record-\(toolUseID)")
+        XCTAssertTrue(record.waitForExistence(timeout: 20), "no record after the typed message")
+        waitUntilGone("question-card")
+        let message = transcript.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "do the other thing", "do the other thing")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 20), "the typed message isn't in the transcript")
+        let queued = transcript.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'message-action-send-now-'"))
+        XCTAssertEqual(queued.count, 0, "the message stayed queued")
+    }
+
     /// Scrolled away from a waiting card, the Latest pill reads "Needs your input"; a click lands on the card.
     func testScrolledAwayThePillSaysNeedsYourInputAndLandsOnTheCard() async throws {
         let sentence = "The JSON project can express everything the YAML one does, and a full Debug build from a hand-edited "

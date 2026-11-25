@@ -12,6 +12,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     struct Recorded: Equatable, Sendable {
         var prompts: [String] = []
         var promptAttachments: [[PromptAttachment]] = []
+        var declined: [String?] = []
         var interrupts = 0
         var responses: [String] = []
         /// `follow` and `unsubscribe` calls in order.
@@ -75,9 +76,9 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         }
     }
 
-    func prompt(_ text: String, attachments: [PromptAttachment], to agent: AgentID) async throws {
+    func prompt(_ text: String, attachments: [PromptAttachment], declining: String?, to agent: AgentID) async throws {
         if let error = sendError.withLock({ $0 }) { throw error }
-        state.withLock { $0.prompts.append(text); $0.promptAttachments.append(attachments) }
+        state.withLock { $0.prompts.append(text); $0.promptAttachments.append(attachments); $0.declined.append(declining) }
     }
 
     func interrupt(_ agent: AgentID) async throws {

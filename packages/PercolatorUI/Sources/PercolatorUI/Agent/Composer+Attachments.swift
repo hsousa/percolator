@@ -176,6 +176,6 @@ extension Composer {
             sendPrompt(prompt, attachments: [])
             return
         }
-        if case .send(let outgoing) = draft.press(prompt) { sendPrompt(prompt, attachments: outgoing) }
+        if case .send(let outgoing) = draft.press(prompt, declining: session.pendingRequestID) { sendPrompt(prompt, attachments: outgoing) }
     }
 }

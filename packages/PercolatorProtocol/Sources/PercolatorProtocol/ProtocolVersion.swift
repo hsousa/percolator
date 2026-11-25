@@ -169,6 +169,7 @@
 /// 135: `Agent.modelProblem` (`AgentModelProblem{model?, source}`, optional), `HostSettings.unavailableModels` (optional),
 ///     `HostSettingKey.agentModel` (`agent.model`) (#814)
 /// 136: `BrowserViewerKind.status` (`browser.viewer` kind `status`: the hovered link's URL) (#957)
+/// 137: `AgentPromptParams.declining` (optional, #930): a typed message declines the pending request and goes next
 public enum ProtocolVersion {
-    public static let current = 136
+    public static let current = 137
 }

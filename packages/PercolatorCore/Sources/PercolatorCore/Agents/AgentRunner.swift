@@ -655,7 +655,25 @@ actor AgentRunner {
         try? process.write(message)
     }
 
+    /// A typed message declines what the agent asks (#930): while `requestID` is pending, interrupts the turn, then denies
+    /// every pending request (interrupt first, so the agent never carries on from a denial). False, doing nothing, when it
+    /// isn't pending.
+    func decline(_ requestID: String, message: String) -> Bool {
+        guard pending[requestID] != nil, process != nil else { return false }
+        interrupt()
+        // A write that fails means the process is going: its exit drops what is left.
+        for id in pendingOrder { try? answer(id, with: .deny(message: message)) }
+        // Told once all are denied: a summary between two denials would announce a request as new (#700, notifications).
+        announceAnswers()
+        return true
+    }
+
     func respond(to requestID: String, with decision: PermissionDecision) async throws {
+        try answer(requestID, with: decision)
+        announceAnswers()
+    }
+
+    private func answer(_ requestID: String, with decision: PermissionDecision) throws {
         guard let request = pending[requestID], let process else {
             throw ProtocolError(code: .notFound, message: "No pending request \(requestID)")
         }
@@ -672,6 +690,9 @@ actor AgentRunner {
         case .answers: .answered
         }
         hub.publish(.permissionResolved(PermissionResolution(requestID: requestID, outcome: outcome)), for: agentID)
+    }
+
+    private func announceAnswers() {
         publishPendingSummary()
         if pending.isEmpty { enqueue(.resumed) }
     }

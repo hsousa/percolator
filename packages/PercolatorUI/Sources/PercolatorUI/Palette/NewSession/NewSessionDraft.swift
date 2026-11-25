@@ -175,7 +175,7 @@ import PercolatorProtocol
         let agent = AgentID(host: projectID.host, local: UUID().uuidString.lowercased())
         let uploads = AttachmentUploads(agent: agent, pendingIn: projectID, transport: { [weak source] in source?.attachmentTransport })
         let hooks = ComposerDraft.Hooks(
-            send: { [weak self] text, attachments in
+            send: { [weak self] text, attachments, _ in
                 guard let self else { return .refused(nil) }
                 return await create(prompt: text, attachments: attachments) ? .sent : .refused(refusal)
             },
@@ -383,8 +383,9 @@ import PercolatorProtocol
     var agentID: AgentID { Self.agentID }
     var slashCommands: [String] { [] }
     var failure: String? { nil }
+    var pendingRequestID: String? { nil }
 
-    func send(_ text: String, attachments: [PromptAttachment]) async -> Bool {
+    func sendTyped(_ text: String, attachments: [PromptAttachment], declining: String?) async -> Bool {
         await draft?.create(prompt: text, attachments: attachments) ?? false
     }
 

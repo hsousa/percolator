@@ -34,8 +34,12 @@ struct ComposerTextView: NSViewRepresentable {
     /// caret moves, scrolling and resizing; nil once `anchorOffset` is nil (never before a measurement was reported).
     var onAnchor: (ComposerAnchor?) -> Void = { _ in }
     /// Printable keys typed while nothing that takes keys has focus come here (`ComposerTypeAhead`, #600; the transcript
-    /// from `\.composerTypeAheadLink`): off while a pending request binds bare keys.
+    /// from `\.composerTypeAheadLink`).
     var typeAhead = false
+    /// Bare digits up to this one stay with a question card that binds them (#930).
+    var typeAheadKeptDigits = 0
+    /// Whether a transcript click moves the keys to the field (#889); off while a pending card binds them (#930).
+    var typeAheadClaimsClicks = true
     /// Empty space (no first responder, the window) sends its keys here only on the focused surface.
     var surfaceHasFocus = false
 
@@ -104,6 +108,8 @@ struct ComposerTextView: NSViewRepresentable {
             anchorOffset = view.anchorOffset
             onAnchor = view.onAnchor
             typeAhead.surfaceHasFocus = view.surfaceHasFocus
+            typeAhead.keptDigits = view.typeAheadKeptDigits
+            typeAhead.claimsClicks = view.typeAheadClaimsClicks
             typeAhead.isActive = view.typeAhead && !view.isDisabled
             scheduleAnchor()
             guard let field else { return }

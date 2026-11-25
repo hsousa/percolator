@@ -10,18 +10,22 @@ import SwiftUI
     /// A keystroke that types: no ⌘/⌃, every character printable (a dead key's `characters` is empty: its unmodified
     /// character decides). Never control characters (Tab, Return, Esc, Delete), function keys (arrows, Page Up/Down,
     /// Home/End, F-keys: U+F700…U+F7FF) or a plain Space (it scrolls the transcript).
-    static func redirects(characters: String?, charactersIgnoringModifiers: String?, modifiers: NSEvent.ModifierFlags) -> Bool {
+    static func redirects(
+        characters: String?, charactersIgnoringModifiers: String?, modifiers: NSEvent.ModifierFlags, keptDigits: Int = 0
+    ) -> Bool {
         guard modifiers.isDisjoint(with: [.command, .control]) else { return false }
         let typed = characters.flatMap { $0.isEmpty ? nil : $0 } ?? charactersIgnoringModifiers ?? ""
         guard !typed.isEmpty, typed != " " else { return false }
+        if typed.count == 1, let digit = Int(typed), digit >= 1, digit <= keptDigits { return false }
         return typed.unicodeScalars.allSatisfy { scalar in
             !scalar.properties.generalCategory.isControlOrFunction && !(0xF700...0xF7FF).contains(scalar.value)
         }
     }
 
-    static func redirects(_ event: NSEvent) -> Bool {
+    static func redirects(_ event: NSEvent, keptDigits: Int = 0) -> Bool {
         event.type == .keyDown && redirects(
-            characters: event.characters, charactersIgnoringModifiers: event.charactersIgnoringModifiers, modifiers: event.modifierFlags)
+            characters: event.characters, charactersIgnoringModifiers: event.charactersIgnoringModifiers, modifiers: event.modifierFlags,
+            keptDigits: keptDigits)
     }
 
     /// Whether `field` may take a keystroke while `responder` is its window's first responder: the field can take focus, its
@@ -92,6 +96,8 @@ private extension Unicode.GeneralCategory {
     weak var field: ComposerNSTextView?
     var link: ComposerTypeAheadLink?
     var surfaceHasFocus = false
+    var keptDigits = 0
+    var claimsClicks = true
     var isActive = false {
         didSet {
             guard isActive != oldValue else { return }
@@ -109,7 +115,7 @@ private extension Unicode.GeneralCategory {
 
     /// Whether the field was focused for `event`.
     @discardableResult func focusField(for event: NSEvent) -> Bool {
-        guard isActive, let field, let window = field.window, event.window === window, ComposerTypeAhead.redirects(event),
+        guard isActive, let field, let window = field.window, event.window === window, ComposerTypeAhead.redirects(event, keptDigits: keptDigits),
               ComposerTypeAhead.takesKeys(
                   firstResponder: window.firstResponder, field: field, transcript: link?.transcript, surfaceHasFocus: surfaceHasFocus)
         else { return false }
@@ -119,7 +125,7 @@ private extension Unicode.GeneralCategory {
     /// Whether the field was focused for a mouse-down `event` (`ComposerTypeAhead.claimsFocus`), before the click is
     /// delivered: the transcript then handles it as before (a drag still selects, its cell taking focus).
     @discardableResult func focusField(forClick event: NSEvent) -> Bool {
-        guard isActive, event.type == .leftMouseDown, let field, let window = field.window, event.window === window,
+        guard isActive, claimsClicks, event.type == .leftMouseDown, let field, let window = field.window, event.window === window,
               let content = window.contentView else { return false }
         let point = content.superview.map { $0.convert(event.locationInWindow, from: nil) } ?? event.locationInWindow
         guard ComposerTypeAhead.claimsFocus(

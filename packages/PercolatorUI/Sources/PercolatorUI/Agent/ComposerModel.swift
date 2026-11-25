@@ -33,6 +33,8 @@ final class ComposerModel {
     private(set) var noticeHeldFor: String?
     /// A send or command from this composer is in flight.
     private(set) var isSending = false
+    /// The prompt of a send in flight (`PendingShortcuts.shouldResignComposerFocus`).
+    @ObservationIgnored private(set) var sendingText: String?
     /// The slash popover's highlighted row, by id (`SlashPopoverRules.highlightedIndex`); back to the first on every
     /// text or token change.
     var slashHighlightID: SlashRow.ID?
@@ -162,14 +164,18 @@ final class ComposerModel {
     ) {
         isSending = true
         if target.draft == nil { onSend() } // a draft's sends run the host's `ComposerDraft.Hooks.didSend` instead (#800)
+        sendingText = prompt
+        // Read at the press: a request that appears while this is on its way was never seen (#930).
+        let declining = session.pendingRequestID
         Task {
             let sent = if let draft = target.draft {
-                await draft.send(prompt, attachments: outgoing)
+                await draft.send(prompt, attachments: outgoing, declining: declining)
             } else {
-                await session.send(prompt, attachments: [])
+                await session.sendTyped(prompt, attachments: [], declining: declining)
             }
             if sent, let next = ComposerState.draftAfterSend(current: text(in: target), sent: prompt) { setText(next, in: target) }
             isSending = false
+            sendingText = nil
         }
     }
 

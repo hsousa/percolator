@@ -17,8 +17,9 @@ public final class ComposerDraft {
 
     /// What the draft asks of its host.
     public struct Hooks {
-        /// Sends a prompt for the agent (the host holds the agent's session for the call).
-        public var send: @MainActor (String, [PromptAttachment]) async -> SendOutcome
+        /// Sends a prompt for the agent (the host holds the agent's session for the call). The last value is the request the
+        /// message declines (#930: the one pending when Send was pressed).
+        public var send: @MainActor (String, [PromptAttachment], String?) async -> SendOutcome
         /// The draft's text changed here (a send cleared it): the host's stored draft follows.
         public var persistText: @MainActor (String) -> Void
         /// What the host keeps of the attachments changed (`Persisted`: ready items and numbering, not upload progress).
@@ -33,7 +34,7 @@ public final class ComposerDraft {
         public var didSend: @MainActor () -> Void
 
         public init(
-            send: @escaping @MainActor (String, [PromptAttachment]) async -> SendOutcome,
+            send: @escaping @MainActor (String, [PromptAttachment], String?) async -> SendOutcome,
             persistText: @escaping @MainActor (String) -> Void,
             persistAttachments: @escaping @MainActor (ComposerAttachments) -> Void,
             imageSize: @escaping @MainActor () -> ImageSizePreset = { .original },
@@ -78,6 +79,10 @@ public final class ComposerDraft {
     public private(set) var pendingSend: String?
     /// A send of this draft is in flight.
     public private(set) var isSending = false
+    /// The prompt of the send in flight (`PendingShortcuts.shouldResignComposerFocus`).
+    @ObservationIgnored private(set) var sendingText: String?
+    /// What a kept press declines (#930), read when it was pressed.
+    @ObservationIgnored private var pendingDeclining: String?
 
     /// The strip's × took the last item (#908: a New Session draft discards what it staged).
     @ObservationIgnored var onEmptied: (@MainActor () -> Void)?
@@ -239,23 +244,28 @@ public final class ComposerDraft {
     // MARK: Sending
 
     /// Send pressed with `prompt`: `.send` → the caller sends now (`send`); `.wait` → kept until the uploads finish.
-    func press(_ prompt: String) -> ComposerAttachmentFlow.Press {
+    func press(_ prompt: String, declining: String? = nil) -> ComposerAttachmentFlow.Press {
         guard !isBusy else { return .none }
         text = prompt
         let press = ComposerAttachmentFlow.press(prompt, attachments: attachments)
-        if press == .wait { pendingSend = prompt }
+        if press == .wait {
+            pendingSend = prompt
+            pendingDeclining = declining
+        }
         return press
     }
 
     /// Sends `prompt` with `outgoing`. Sent: the text empties if it is still the prompt, and every item the draft had
     /// when sent goes (a slash command leaves them). Refused: `attachmentNotFound` marks that item missing.
     @discardableResult
-    func send(_ prompt: String, attachments outgoing: [PromptAttachment]) async -> Bool {
+    func send(_ prompt: String, attachments outgoing: [PromptAttachment], declining: String? = nil) async -> Bool {
         isSending = true
+        sendingText = prompt
         hooks.didSend()
         let numbers = Set(attachments.items.map(\.number))
-        let outcome = await hooks.send(prompt, outgoing)
+        let outcome = await hooks.send(prompt, outgoing, declining)
         isSending = false
+        sendingText = nil
         switch outcome {
         case .sent:
             if text == prompt {
@@ -282,7 +292,8 @@ public final class ComposerDraft {
         case .send(let outgoing):
             pendingSend = nil
             isSending = true // busy from here, not only once the task runs
-            Task { await send(pending, attachments: outgoing) }
+            let declining = pendingDeclining
+            Task { await send(pending, attachments: outgoing, declining: declining) }
         }
     }
 

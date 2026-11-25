@@ -866,7 +866,8 @@ public actor SessionManager {
             throw ProtocolError(code: .inTerminal, message: "\(current.name)'s conversation is open in a terminal; return to the rendered view first.")
         }
         let checked = try await agents.checkAttachments(attachments, agent: params.agentID, in: current)
-        try await deliver(params.text, attachments: checked, agent: params.agentID, in: current, project: project)
+        try await deliver(
+            params.text, attachments: checked, declining: params.declining, agent: params.agentID, in: current, project: project)
     }
 
     /// Opens a terminal in the session's workspace. Takes the shared terminal guard: concurrent opens in one session are

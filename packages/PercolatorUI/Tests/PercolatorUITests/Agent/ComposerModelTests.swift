@@ -33,7 +33,7 @@ import Testing
 
         var hooks: ComposerDraft.Hooks {
             ComposerDraft.Hooks(
-                send: { [self] _, _ in
+                send: { [self] _, _, _ in
                     started += 1
                     await withCheckedContinuation { gate = $0 }
                     return .sent

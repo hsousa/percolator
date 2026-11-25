@@ -305,7 +305,9 @@ public struct AgentSurfaceView: View {
                 projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
                 providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
                 commandDetails: commandDetails,
-                typeAhead: PendingShortcuts.allowsTypeAhead(pendingRequests: facts.pendingRequests.count, surfaceHasFocus: hasSurfaceFocus),
+                typeAhead: true,
+                typeAheadKeptDigits: PendingShortcuts.keptDigits(pending: facts.pendingRequests, surfaceHasFocus: hasSurfaceFocus),
+                typeAheadClaimsClicks: PendingShortcuts.claimsClicks(pendingRequests: facts.pendingRequests.count, surfaceHasFocus: hasSurfaceFocus),
                 surfaceHasFocus: hasSurfaceFocus, commandUsage: commandUsage, onSlashCommandUsed: onSlashCommandUsed,
                 meetsTranscript: startError == nil && LimitBannerModel.bannerLimit(for: activity) == nil
             )
@@ -362,7 +364,11 @@ public struct AgentSurfaceView: View {
         }
         .onChange(of: facts.pendingRequests.first?.id) { old, new in
             // The composer usually keeps focus after sending, which would leave ⏎ / ⌘⌫ unreachable.
-            if PendingShortcuts.shouldResignComposerFocus(previousFirst: old, currentFirst: new) { composerFocused = false }
+            let sending = attachments?.draft.sendingText ?? surface.composer.sendingText
+            let text = surface.composer.text(in: composerTarget)
+            if PendingShortcuts.shouldResignComposerFocus(previousFirst: old, currentFirst: new, text: text, sending: sending) {
+                composerFocused = false
+            }
         }
         .overlay {
             if facts.phase == .loading && !facts.hasItems { DelayedProgressView() }
@@ -554,14 +560,23 @@ enum PendingShortcuts {
         pending.first?.id == requestID && binds(index: 0, composerFocused: composerFocused, surfaceHasFocus: surfaceHasFocus)
     }
 
-    /// Type-ahead into the composer (#600) is off while the oldest request's bare keys (digits, ⏎) are bound: only on the
-    /// focused surface (elsewhere they aren't, and a key focusing the composer gives the surface focus with the keys unbound).
-    static func allowsTypeAhead(pendingRequests: Int, surfaceHasFocus: Bool) -> Bool {
+    /// The bare digits type-ahead (#600) leaves to the oldest request's card: 1 to this, while a question's card binds
+    /// them (the focused surface): its options and Other, of the longest question (the shown one is the card's state).
+    /// Every other key types, and sending declines the card (#930).
+    static func keptDigits(pending: [PermissionRequest], surfaceHasFocus: Bool) -> Int {
+        guard surfaceHasFocus, let most = pending.first?.questions?.map(\.options.count).max() else { return 0 }
+        return min(most + 1, 9)
+    }
+
+    /// A transcript click moves the keys to the field (#889) unless a pending card, itself in the transcript, binds them.
+    static func claimsClicks(pendingRequests: Int, surfaceHasFocus: Bool) -> Bool {
         pendingRequests == 0 || !surfaceHasFocus
     }
 
-    /// A request became the oldest pending one (first appearance or a new first id): free the shortcuts.
-    static func shouldResignComposerFocus<ID: Equatable>(previousFirst: ID?, currentFirst: ID?) -> Bool {
-        currentFirst != nil && currentFirst != previousFirst
+    /// A request became the oldest pending one (first appearance or a new first id): free the shortcuts, unless the
+    /// person is mid-message (#930: the next digit would answer the card). `sending`: the text of a send in flight, which
+    /// stays in the field until the daemon answers.
+    static func shouldResignComposerFocus<ID: Equatable>(previousFirst: ID?, currentFirst: ID?, text: String, sending: String?) -> Bool {
+        currentFirst != nil && currentFirst != previousFirst && (ComposerState.isEmpty(text) || text == sending)
     }
 }

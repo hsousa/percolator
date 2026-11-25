@@ -70,6 +70,7 @@
 ## Queue dispatch
 - `agent.prompt` queues while a turn runs or queue non-empty; `+Queue` dispatches one head per successful `turnSettled` under the operation guard. Unsuccessful end (interrupt, failure, exit, limit) or missing/terminal session pauses; archived session drops the queue; a new send resumes.
 - `agent.queueSendNow`: during a turn it interrupts and arms the prompt id (`sendNowArmed`); the turn's end starts it whatever the outcome, if still queued. Prompt beside a queue waits for the guard (`claimForPrompt`) instead of `sessionBusy`. `/clear` and restart account switch drop the queue.
+- `agent.prompt` `declining` (#930, `declineAndSendNext`): still pending -> interrupt, deny all, send it next.
 - Prompt validation (before guard): >`AttachmentLimits.maxPerPrompt`, number <1/repeated, or blank text without attachments -> `invalidRequest`; under the guard `checkAttachments` (`attachmentNotFound`). `markSent` runs in `AgentSupervisor.startTurn` after every refusal (`../Agents/Attachments/AGENTS.md`). A queued head with a vanished attachment fails dispatch, pauses, publishes a warning `AgentNotice`.
 
 ## Restart when idle (#494, ADR 0006; `+Drain`, `Server/DaemonDrainer`)

@@ -32,10 +32,10 @@ import PercolatorUI
             }
         }
         return ComposerDraft.Hooks(
-            send: { text, attachments in
+            send: { text, attachments, declining in
                 let lease = SessionLease.acquire(agent, from: sessions)
                 defer { lease.release() }
-                if await lease.session.send(text, attachments: attachments) { return .sent }
+                if await lease.session.sendTyped(text, attachments: attachments, declining: declining) { return .sent }
                 return .refused(lease.session.lastSendError)
             },
             persistText: { [weak scene] in scene?.setDraft($0, for: agent) },

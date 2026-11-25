@@ -34,7 +34,8 @@ extension Composer {
             onKey: { handleSlashKey($0) || handleEscape($0) },
             anchorOffset: slashAnchor,
             onAnchor: { slashAnchorReport = $0 },
-            typeAhead: typeAhead, surfaceHasFocus: surfaceHasFocus)
+            typeAhead: typeAhead, typeAheadKeptDigits: typeAheadKeptDigits,
+            typeAheadClaimsClicks: typeAheadClaimsClicks, surfaceHasFocus: surfaceHasFocus)
             .opacity(Self.fieldOpacity(isDisabled: isDisabled))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashFieldFrame = $0 }
             .background { pasteMonitor }

@@ -29,6 +29,7 @@ final class GatedAttachmentTransport: AttachmentTransport {
 /// Records what the draft asks of its host (`ComposerDraft.Hooks`); every send is also signalled on `sends`.
 @MainActor final class DraftHost {
     var sent: [(String, [PromptAttachment])] = []
+    var declined: [String?] = []
     var texts: [String] = []
     var persisted: [ComposerAttachments] = []
     var outcome: ComposerDraft.SendOutcome = .sent
@@ -38,8 +39,9 @@ final class GatedAttachmentTransport: AttachmentTransport {
 
     var hooks: ComposerDraft.Hooks {
         ComposerDraft.Hooks(
-            send: { [self] text, attachments in
+            send: { [self] text, attachments, declining in
                 sent.append((text, attachments))
+                declined.append(declining)
                 signal.continuation.yield(text)
                 return outcome
             },
@@ -139,6 +141,20 @@ final class Once<T: Sendable>: Sendable {
         #expect(draft.attachments.isEmpty)
         #expect(host.persisted.last?.isEmpty == true)
         #expect(draft.uploads.states.isEmpty)
+    }
+
+    /// #930: a kept press declines the request pending when it was pressed, whatever appeared while the upload ran.
+    @Test func aKeptPressDeclinesWhatWasPendingAtThePress() async {
+        let host = DraftHost(), transport = GatedAttachmentTransport()
+        let draft = Self.make(host, transport: transport)
+        let text = Self.attached(draft)
+        #expect(draft.press(text, declining: "r1") == .wait)
+        transport.finish(with: Self.info)
+        #expect(await host.nextSend() == text)
+        await expectEventually("the send's answer") { !draft.isBusy }
+        #expect(host.declined == ["r1"])
+        #expect(await draft.send("plain", attachments: []))
+        #expect(host.declined == ["r1", nil])
     }
 
     /// #800: a kept press resolving while no composer shows the agent still runs the after-send step (re-pin, start error

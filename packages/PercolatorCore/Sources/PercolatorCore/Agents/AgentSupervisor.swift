@@ -486,6 +486,13 @@ actor AgentSupervisor {
         try await runner.respond(to: requestID, with: decision)
     }
 
+    /// `AgentRunner.decline` on the agent's runner (#930); false when it has none or `requestID` isn't pending.
+    func decline(_ requestID: String, of agentID: AgentID) async -> Bool {
+        await runners[agentID]?.decline(requestID, message: Self.declinedByPrompt) ?? false
+    }
+
+    static let declinedByPrompt = "The user declined this and sent a new message instead"
+
     /// Whether the agent's runner is in a turn (claimed by a `startTurn`, not yet ended).
     func isInTurn(_ agentID: AgentID) async -> Bool { await runners[agentID]?.isInTurn ?? false }
 

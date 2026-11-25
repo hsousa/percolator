@@ -4,8 +4,10 @@ import PercolatorProtocol
 /// One-shot agent requests (split from `DaemonClient.swift` for SwiftLint's file length limit).
 extension DaemonClient {
     /// Sends a prompt to `agent`; the answer arrives on its conversation stream.
-    public func prompt(_ text: String, attachments: [PromptAttachment] = [], to agent: AgentID) async throws {
-        try await expectAccepted(.agentPrompt(AgentPromptParams(agentID: agent, text: text, attachments: attachments.isEmpty ? nil : attachments)))
+    /// `declining` (#930): see `AgentPromptParams.declining`.
+    public func prompt(_ text: String, attachments: [PromptAttachment] = [], declining: String? = nil, to agent: AgentID) async throws {
+        try await expectAccepted(.agentPrompt(AgentPromptParams(
+            agentID: agent, text: text, attachments: attachments.isEmpty ? nil : attachments, declining: declining)))
     }
 
     public func interrupt(_ agent: AgentID) async throws {

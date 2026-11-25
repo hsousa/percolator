@@ -88,16 +88,33 @@ import Testing
         #expect(!PendingShortcuts.binds(index: 1, composerFocused: false, surfaceHasFocus: true))
     }
 
-    /// Bare keys (digits, ↩) are window shortcuts: while the person works in another tab of the window (a terminal, a
-    /// second agent) they must reach that tab, not this surface's pending request.
-    /// Type-ahead (#600) must not take a bound card's digits: off while a request is pending on the focused surface (its
-    /// keys are bound); on without one, or on an unfocused surface (nothing bound there).
-    @Test func typeAheadIsOffWhileAPendingRequestBindsKeys() {
-        #expect(PendingShortcuts.allowsTypeAhead(pendingRequests: 0, surfaceHasFocus: true))
-        #expect(PendingShortcuts.allowsTypeAhead(pendingRequests: 0, surfaceHasFocus: false))
-        #expect(!PendingShortcuts.allowsTypeAhead(pendingRequests: 1, surfaceHasFocus: true))
-        #expect(!PendingShortcuts.allowsTypeAhead(pendingRequests: 2, surfaceHasFocus: true))
-        #expect(PendingShortcuts.allowsTypeAhead(pendingRequests: 1, surfaceHasFocus: false))
+    /// Type-ahead (#600, #930) leaves a bound question card its rows' digits (options and Other, of its longest
+    /// question): only the oldest request's, on the focused surface. An approval card has no bare keys.
+    @Test func typeAheadKeepsDigitsOnlyForABoundQuestionCard() {
+        func question(_ options: [Int]) -> PermissionRequest {
+            PermissionRequest(
+                id: "q", toolName: "AskUserQuestion", toolUseID: nil, input: .null, description: nil,
+                questions: options.map { count in
+                    UserQuestion(question: "?", header: "h", options: (0..<count).map { QuestionOption(label: "\($0)", description: "") }, multiSelect: false)
+                })
+        }
+        let approval = PermissionRequest(id: "p", toolName: "Bash", toolUseID: nil, input: .null, description: nil, questions: nil)
+        func kept(_ pending: [PermissionRequest], focus: Bool = true) -> Int {
+            PendingShortcuts.keptDigits(pending: pending, surfaceHasFocus: focus)
+        }
+        #expect(kept([question([2, 4]), approval]) == 5)
+        #expect(kept([question([12])]) == 9)
+        #expect(kept([approval, question([2])]) == 0)
+        #expect(kept([question([2])], focus: false) == 0)
+        #expect(kept([question([])]) == 0)
+        #expect(kept([]) == 0)
+    }
+
+    /// A pending card is a transcript row: a click on it must leave the keys with it, not move them to the composer.
+    @Test func clicksClaimTheComposerOnlyWithoutABoundCard() {
+        #expect(PendingShortcuts.claimsClicks(pendingRequests: 0, surfaceHasFocus: true))
+        #expect(!PendingShortcuts.claimsClicks(pendingRequests: 1, surfaceHasFocus: true))
+        #expect(PendingShortcuts.claimsClicks(pendingRequests: 1, surfaceHasFocus: false))
     }
 
     @Test func noShortcutsWhileAnotherSurfaceHasFocus() {
@@ -107,11 +124,25 @@ import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct ComposerResignFocusTests {
     @Test func resignsWhenFirstPendingAppearsOrChanges() {
-        #expect(PendingShortcuts.shouldResignComposerFocus(previousFirst: nil, currentFirst: "a"))
-        #expect(PendingShortcuts.shouldResignComposerFocus(previousFirst: "a", currentFirst: "b"))
-        #expect(!PendingShortcuts.shouldResignComposerFocus(previousFirst: "a", currentFirst: "a"))
-        #expect(!PendingShortcuts.shouldResignComposerFocus(previousFirst: "a", currentFirst: nil))
-        #expect(!PendingShortcuts.shouldResignComposerFocus(previousFirst: String?.none, currentFirst: nil))
+        func resigns(_ old: String?, _ new: String?) -> Bool {
+            PendingShortcuts.shouldResignComposerFocus(previousFirst: old, currentFirst: new, text: "", sending: nil)
+        }
+        #expect(resigns(nil, "a"))
+        #expect(resigns("a", "b"))
+        #expect(!resigns("a", "a"))
+        #expect(!resigns("a", nil))
+        #expect(!resigns(nil, nil))
+    }
+
+    /// A card arriving while the person is mid-message leaves the caret where it is (#930): sending it declines the card.
+    /// The text of a send in flight, still in the field, isn't unsent; anything typed after it is.
+    @Test func keepsFocusWhileTheComposerHoldsUnsentText() {
+        func resigns(_ text: String, sending: String?) -> Bool {
+            PendingShortcuts.shouldResignComposerFocus(previousFirst: nil, currentFirst: "a", text: text, sending: sending)
+        }
+        #expect(!resigns("half a mess", sending: nil))
+        #expect(resigns("go", sending: "go"))
+        #expect(!resigns("go on", sending: "go"))
     }
 
     /// Retry re-sends the last prompt's text with its attachments (number and id; the daemon fills `info`) (#130).

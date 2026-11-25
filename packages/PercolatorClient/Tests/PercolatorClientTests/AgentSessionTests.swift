@@ -340,6 +340,32 @@ import Testing
         await session.stop()
     }
 
+    /// A typed message names the request pending at the press (#930); the app's own sends (Compact, Retry) never do.
+    /// What it declined is marked denied on its tool row.
+    @Test(.timeLimit(.minutes(1))) func onlyATypedMessageDeclinesThePendingRequest() async {
+        let source = FakeAgentSource()
+        let (stream, events) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Self.snapshot(seq: 1), stream))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        #expect(session.pendingRequestID == nil)
+        for (seq, id) in [(UInt64(2), "r1"), (3, "r2")] {
+            events.yield(Self.event(seq, .permissionRequested(
+                PermissionRequest(id: id, toolName: "Bash", toolUseID: "t-\(id)", input: .null, description: nil, questions: nil))))
+        }
+        await waitUntil { session.pendingRequests.count == 2 }
+        #expect(session.pendingRequestID == "r1")
+        #expect(await session.send("/compact"))
+        #expect(await session.sendTyped("queued", declining: nil))
+        #expect(await session.sendTyped("gone", declining: "r0"))
+        #expect(session.decisions.tools.isEmpty)
+        #expect(await session.sendTyped("instead", declining: "r1"))
+        #expect(source.recorded.declined == [nil, nil, "r0", "r1"])
+        #expect(session.decisions.tools == ["t-r1": .denied, "t-r2": .denied])
+        await session.stop()
+    }
+
     @Test(.timeLimit(.minutes(1))) func sendPassesAttachmentsAndKeepsTheRefusal() async {
         let source = FakeAgentSource()
         let session = makeSession(source)

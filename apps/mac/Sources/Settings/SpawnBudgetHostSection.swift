@@ -32,6 +32,5 @@ struct SpawnBudgetHostSection: View {
                 You can revoke it per session.
                 """)
         }
-        .id(editor.refreshToken)
     }
 }

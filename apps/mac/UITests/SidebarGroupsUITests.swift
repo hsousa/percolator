@@ -210,9 +210,9 @@ final class SidebarGroupsUITests: PercolatorUITestCase {
         XCTAssertLessThan(element("project-header-zeta").frame.minY, header.frame.minY, "zeta leads the group")
     }
 
-    /// Loose projects line up with a group header's glyph, members sit inset from both, and a group header right under
-    /// another (empty or collapsed) one has no air above it, unlike one after a member.
-    func testMembersAreInsetAndStackedGroupHeadersSitClose() async throws {
+    /// Loose projects and group members line up with a group header's glyph (#704: no member inset), and a group header
+    /// right under another (empty or collapsed) one has no air above it, unlike one after a member.
+    func testProjectsLineUpAndStackedGroupHeadersSitClose() async throws {
         let projects = try await seedThree()
         let mid = try XCTUnwrap(projects["mid"]).id
         try await daemon.createGroup("Work", containing: [mid])
@@ -241,9 +241,8 @@ final class SidebarGroupsUITests: PercolatorUITestCase {
         print("sidebar insets: \(measured)")
 
         XCTAssertEqual(glyph, loose.minX, accuracy: 2, "the group glyph lines up with a loose project's tile: \(measured)")
-        XCTAssertLessThan(glyph, member.minX, "the group glyph sits left of its members' tiles: \(measured)")
         XCTAssertEqual(loose.minX, work.frame.minX, accuracy: 1.5, "a loose project's tile lines up with the group glyph: \(measured)")
-        XCTAssertGreaterThanOrEqual(member.minX - loose.minX, 4, "a member is inset from loose projects: \(measured)")
+        XCTAssertEqual(member.minX, loose.minX, accuracy: 1.5, "a member's tile lines up with a loose project's: \(measured)")
         XCTAssertLessThanOrEqual(stackedGap, 6, "stacked group headers sit ~4pt apart: \(measured)")
         XCTAssertGreaterThan(gapAfterMember, stackedGap + 3, "a header after a member keeps its air: \(measured)")
     }

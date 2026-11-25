@@ -109,7 +109,8 @@ enum SlashPopoverPlacement {
         let lineHeight = max(0, anchor?.height ?? 0)
         let lineTop = max(field.minY, min(field.maxY - lineHeight, anchor?.minY ?? field.minY))
         let lineBottom = lineTop + lineHeight
-        let firstLine = lineTop <= field.minY + 0.5
+        // Within half a line of the top: the text view insets its text, so the first line starts below the field's top.
+        let firstLine = lineTop - field.minY < max(lineHeight / 2, 1)
         let aboveTop = firstLine ? min(capsule.minY, lineTop) : lineTop
         let bottom = max(0, aboveTop - gap)
         let roomAbove = maxHeight(capsuleTop: aboveTop)

@@ -328,6 +328,9 @@ final class RecordingDestination: NSView {
         let editor = try #require(window.firstResponder as? ComposerNSTextView)
         // The field would take a file drop itself (and insert the path): what made the drop target necessary.
         #expect(editor.registeredDraggedTypes.contains(Self.filenames) || editor.registeredDraggedTypes.contains(.fileURL))
+        // A workspace tab drag promises a file too: the field must not be registered for one.
+        let promises = NSFilePromiseReceiver.readableDraggedTypes + ["Apple files promise pasteboard type", "NSPromiseContentsPboardType"]
+        #expect(Set(editor.registeredDraggedTypes.map(\.rawValue)).isDisjoint(with: promises))
         let overText = editor.convert(NSPoint(x: 20, y: editor.bounds.midY), to: nil)
 
         let fileDrag = try Self.dragDestination(in: window, at: overText, types: [.fileURL, Self.filenames, .string, Self.legacyString])

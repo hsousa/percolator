@@ -54,6 +54,13 @@ import UniformTypeIdentifiers
     nonisolated static let hasLookup = NSWindow.instancesRespond(to: findSelector)
     static let tabType = NSPasteboard.PasteboardType(UTType.percolatorSurface.identifier)
 
+    static let promiseTypes = [
+        "com.apple.NSFilePromiseItemMetaData", "com.apple.pasteboard.promised-file-name",
+        "com.apple.pasteboard.promised-suggested-file-name", "com.apple.pasteboard.promised-file-content-type",
+        "Apple files promise pasteboard type", "com.apple.pasteboard.NSFilePromiseID", "NSPromiseContentsPboardType",
+        "com.apple.pasteboard.promised-file-url",
+    ].map { NSPasteboard.PasteboardType($0) }
+
     /// The view AppKit gives a drag at `point` (window coordinates) carrying `pasteboard`'s types.
     static func dragTarget(in window: NSWindow, at point: NSPoint, pasteboard: NSPasteboard) -> NSView? {
         typealias Find = @convention(c) (AnyObject, Selector, AnyObject) -> AnyObject?
@@ -176,10 +183,22 @@ import UniformTypeIdentifiers
             defer { scene.endTabDrag() }
             let tab = routingTestBoard()
             defer { tab.releaseGlobally() }
-            tab.setData(Data("{}".utf8), forType: Self.tabType)
+            // What a real tab drag carries (VM, macOS 27): a `.data` transfer also promises a file.
+            for type in [Self.tabType] + Self.promiseTypes { tab.setData(Data("{}".utf8), forType: type) }
             let center = NSPoint(x: rect.midX, y: rect.midY)
+            let surface = try #require(UTType(Self.tabType.rawValue))
+            #expect(try await Self.eventually { Self.wideDestinations(over: rect, in: window).contains { Self.accepts($0, surface) } })
             #expect(try await Self.eventually { Self.dragTarget(in: window, at: center, pasteboard: tab) != nil })
             #expect(!Self.isComposerDropView(Self.dragTarget(in: window, at: center, pasteboard: tab)))
+            // Over the field too: a view that wins the lookup and declines the tab swallows the release.
+            for fraction in [0.05, 0.3, 0.6, 0.95] {
+                let point = NSPoint(x: rect.minX + rect.width * fraction, y: rect.midY)
+                let target = Self.dragTarget(in: window, at: point, pasteboard: tab)
+                let frame = target.map { $0.convert($0.bounds, to: nil) }
+                #expect(
+                    frame.map { !rect.insetBy(dx: -1, dy: -1).contains($0) } == true,
+                    "a tab drag at \(fraction) of the composer goes to \(target.map { String(describing: type(of: $0)) } ?? "nil")")
+            }
         }
     }
 

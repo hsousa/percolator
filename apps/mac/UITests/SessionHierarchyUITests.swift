@@ -9,9 +9,10 @@ final class SessionHierarchyUITests: PercolatorUITestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "session-row-"))
     }
 
+    /// The root session carries the project's name (`TestDaemon.seed`).
     private func childRow() -> XCUIElement {
         app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@", "session-row-", "session-row-main")
+            NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@", "session-row-", "session-row-demo")
         ).firstMatch
     }
 
@@ -42,11 +43,11 @@ final class SessionHierarchyUITests: PercolatorUITestCase {
     func testTheParentCollapsesAndExpandsItsChild() async throws {
         _ = try await spawnChild()
         XCTAssertTrue(childRow().waitForExistence(timeout: 15), "the child row never appeared")
-        let toggle = app.buttons["session-children-toggle-main"]
+        let toggle = app.buttons["session-children-toggle-demo"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 15), "the parent has no disclosure")
         toggle.click()
         XCTAssertTrue(childRow().waitForNonExistence(timeout: 15), "the child stayed after collapsing")
-        app.buttons["session-children-toggle-main"].click()
+        app.buttons["session-children-toggle-demo"].click()
         XCTAssertTrue(childRow().waitForExistence(timeout: 15), "the child never came back")
     }
 
@@ -55,20 +56,20 @@ final class SessionHierarchyUITests: PercolatorUITestCase {
         let child = childRow()
         XCTAssertTrue(child.waitForExistence(timeout: 15))
         child.rightClick()
-        app.menuItems["Detach from “main”"].firstMatch.click()
+        app.menuItems["Detach from “demo”"].firstMatch.click()
         // Cancel keeps it attached.
         let cancel = app.buttons["detach-cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 15), "the confirmation never appeared")
         cancel.click()
-        XCTAssertTrue(app.buttons["session-children-toggle-main"].exists, "Cancel detached the child")
+        XCTAssertTrue(app.buttons["session-children-toggle-demo"].exists, "Cancel detached the child")
         childRow().rightClick()
-        app.menuItems["Detach from “main”"].firstMatch.click()
+        app.menuItems["Detach from “demo”"].firstMatch.click()
         let confirm = app.buttons["detach-confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 15))
         confirm.click()
-        XCTAssertTrue(app.buttons["session-children-toggle-main"].waitForNonExistence(timeout: 15), "the parent still has a child")
+        XCTAssertTrue(app.buttons["session-children-toggle-demo"].waitForNonExistence(timeout: 15), "the parent still has a child")
         XCTAssertTrue(childRow().exists, "the detached session left the sidebar")
         childRow().rightClick()
-        XCTAssertFalse(app.menuItems["Detach from “main”"].firstMatch.waitForExistence(timeout: 2), "a detached row still offers Detach")
+        XCTAssertFalse(app.menuItems["Detach from “demo”"].firstMatch.waitForExistence(timeout: 2), "a detached row still offers Detach")
     }
 }

@@ -36,6 +36,5 @@ struct CompactionHostSection: View {
                 is compacted just before its prompt cache expires. Projects can override both.
                 """)
         }
-        .id(editor.refreshToken)
     }
 }

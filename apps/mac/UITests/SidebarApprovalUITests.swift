@@ -137,7 +137,8 @@ final class SidebarApprovalUITests: PercolatorUITestCase {
         assertAnswered(row)
         XCTAssertTrue(element("approval-card").waitForNonExistence(timeout: 15), "the card stayed after the answer")
         let marked = element("agent-surface").descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS 'Bash' AND label CONTAINS 'Allowed'")).firstMatch
+            // A Bash call's row is titled by its command.
+            NSPredicate(format: "label CONTAINS 'made-by-bash' AND label CONTAINS 'Allowed'")).firstMatch
         XCTAssertTrue(marked.waitForExistence(timeout: 15), "the answered call shows no Allowed mark")
     }
 }

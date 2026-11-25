@@ -85,7 +85,12 @@ final class ProviderUnavailableUITests: PercolatorUITestCase {
         let status = element("agents-status-codex")
         XCTAssertTrue(status.waitForExistence(timeout: 10), "the Agents pane has no Codex status")
         XCTAssertTrue(element("agents-binary-path-codex").exists, "the Agents pane has no Codex binary path field")
-        XCTAssertTrue(element("agents-spawn-budget").exists, "the Agents pane has no spawn budget row")
+        // The last section of a lazy form: scrolled to before it exists.
+        let budget = element("agents-spawn-budget")
+        for _ in 0..<10 where !budget.exists {
+            element("agents-pane").scroll(byDeltaX: 0, deltaY: -400)
+        }
+        XCTAssertTrue(budget.waitForExistence(timeout: 5), "the Agents pane has no spawn budget row")
     }
 
     /// An agent that never sent anything switches to Claude in place: the banner goes and the daemon stores the switch.

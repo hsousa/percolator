@@ -14,8 +14,19 @@ final class SpawnApprovalUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [armed], timeout: 15), .completed, message)
     }
 
+    private func setSpawnBudget(_ total: Int) throws {
+        let url = daemon.home.appending(path: "config.json")
+        var config = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var sessions = config["sessions"] as? [String: Any] ?? [:]
+        sessions["spawnBudget"] = total
+        config["sessions"] = sessions
+        try JSONSerialization.data(withJSONObject: config).write(to: url, options: .atomic)
+    }
+
     func testAllowOnceCreatesTheChildAndDenyRefusesTheNext() async throws {
         try installRecordedFakeClaude()
+        // A budget of one (ADR 0023): the allowed spawn uses it up, so the next one asks again.
+        try setSpawnBudget(1)
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         selectRootAgent()

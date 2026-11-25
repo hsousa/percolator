@@ -67,6 +67,14 @@ final class ComposerNSTextView: NSTextView {
     /// measuring (`height(of:)`) both use it; no horizontal container inset; the vertical one is `verticalInset`.
     static let lineFragmentPadding: CGFloat = 2
 
+    /// No file promises: a drag of any `.data` transfer carries them (a workspace tab does), and a field registered for
+    /// them takes that drag from the workspace's destination behind it, then refuses it.
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        super.acceptableDragTypes.filter { !Self.filePromiseTypes.contains($0.rawValue) }
+    }
+    private static let filePromiseTypes = Set(
+        NSFilePromiseReceiver.readableDraggedTypes + ["Apple files promise pasteboard type", "NSPromiseContentsPboardType"])
+
     /// The field in a transparent, scroller-less scroll view (`ComposerScrollView`: as tall as the text, up to `maxLines`).
     static func makeScrollable() -> (NSScrollView, ComposerNSTextView) {
         let field = ComposerNSTextView(usingTextLayoutManager: true)

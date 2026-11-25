@@ -310,8 +310,9 @@ final class SlashCommandsUITests: PercolatorUITestCase {
 
         key(.upArrow)
         expectSelected("slash-command-clear")
+        // Wraps to the last row: /archive, matched on the `c` inside it, so after every prefix match.
         key(.upArrow)
-        expectSelected("slash-command-context")
+        expectSelected("slash-command-archive")
         XCTAssertEqual(draft(), "/c", "moving the highlight never edits the draft")
     }
 

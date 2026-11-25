@@ -44,18 +44,14 @@ final class PalettePluginsUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [docs], timeout: 10), .completed, "the new window doesn't show docs")
     }
 
-    func testArchiveAsksInAPushedStep() async throws {
+    func testArchiveRunsFromTheActionList() async throws {
         let seed = try await launch()
-        let docs = try session("docs", in: seed)
         openPalette(typing: "docs")
         XCTAssertTrue(element(try row("docs", in: seed)).waitForExistence(timeout: 5))
         app.typeKey("k", modifierFlags: .command)
         XCTAssertTrue(element("palette-action-archive").waitForExistence(timeout: 5), "no Archive action")
         app.typeText("archive")
-        app.typeKey(.return, modifierFlags: [])
-        // The step opens inside the ⌘K menu (#904).
-        XCTAssertTrue(element("palette-action-archive-confirm:local:\(docs.id)").waitForExistence(timeout: 5), "no confirm step")
-        XCTAssertTrue(element("session-row-docs").exists, "nothing is archived before the confirm")
+        // Nothing would be lost, so no confirm step: it archives at once.
         app.typeKey(.return, modifierFlags: [])
         waitUntilGone("session-row-docs", timeout: 15)
     }

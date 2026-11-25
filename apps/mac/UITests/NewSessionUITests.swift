@@ -230,12 +230,18 @@ final class NewSessionUITests: PercolatorUITestCase {
     }
 
     /// A claude the daemon can't resolve (`claude.binaryPath` names no file): `session.create` is refused
-    /// `providerUnavailable`, New Session stays with the error, and no session is added.
-    func testAnUnavailableProviderRefusesTheSessionInline() async throws {
+    /// `providerUnavailable`. The palette closed on commit (#919), so the window says why; no session is added and
+    /// the next New Session still holds the prompt.
+    func testAnUnavailableProviderRefusesTheSessionAndKeepsThePrompt() async throws {
         try await openPalette { try self.writeConfig(binary: self.daemon.home.appending(path: "no-such-claude")) }
         submit(Self.prompt)
-        expectError(containing: "isn't available on this Mac")
+        let refusal = app.sheets.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "isn't available on this Mac")).firstMatch
+        XCTAssertTrue(refusal.waitForExistence(timeout: 20), "no refusal in the window")
         XCTAssertFalse(element("session-row-\(Self.prompt)").exists, "a session was added")
+        app.sheets.buttons["OK"].click()
+        XCTAssertTrue(refusal.waitForNonExistence(timeout: 5))
+        openNewSession { self.newSessionButton().click() }
+        XCTAssertEqual(newSessionField().value as? String, Self.prompt, "the refused prompt was lost")
     }
 
     /// The harness's Codex can't run: the menu still lists it (#457), disabled.
@@ -244,7 +250,9 @@ final class NewSessionUITests: PercolatorUITestCase {
         let picker = element("palette-new-session-account")
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "the menu dropped the unavailable Codex")
         picker.click()
-        let codexRows = app.menuItems.allElementsBoundByIndex.filter { $0.title == "System" }
+        // By-index elements go stale while the menu is still opening.
+        XCTAssertTrue(app.menuItems["System"].firstMatch.waitForExistence(timeout: 5), "the picker opened no menu")
+        let codexRows = app.menuItems.matching(NSPredicate(format: "title == 'System'")).allElementsBoundByIndex
         XCTAssertEqual(codexRows.count, 2, "one System row per provider")
         XCTAssertEqual(codexRows.filter(\.isEnabled).count, 1, "the unavailable Codex's System row is pickable")
         app.typeKey(.escape, modifierFlags: [])

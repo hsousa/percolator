@@ -89,9 +89,10 @@ final class BrowserHostNativeUITests: PercolatorUITestCase {
         try await go(server, to: "/second")
         let shownFirst = count(server, "/e/shown/")
         surface.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: 60, dy: 60)).rightClick()
-        let back = app.menuItems["Back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "the app shows the page's context menu")
-        XCTAssertTrue(app.menuItems.matching(identifier: "browser-native-menu-item-0").firstMatch.exists, "items carry their ids")
+        // By id: the menu bar has a "Back" of its own (the selection history).
+        let back = app.menuItems.matching(identifier: "browser-native-menu-item-0").firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "the app shows the page's context menu, its items with their ids")
+        XCTAssertEqual(back.title, "Back")
         XCTAssertTrue(back.isEnabled, "the page has a history entry to go back to")
         XCTAssertFalse(app.menuItems["Print…"].exists || app.menuItems["Print..."].exists || app.menuItems["Print"].exists,
                        "no Print in the host's menus")

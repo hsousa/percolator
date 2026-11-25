@@ -32,7 +32,7 @@ final class SidebarTreeUITests: PercolatorUITestCase {
         XCTAssertTrue(rootRow().waitForExistence(timeout: 20))
         projectHeader().hover()
         element("project-collapse-demo").click()
-        waitUntilGone("session-row-main")
+        waitUntilGone("session-row-demo")
         projectHeader().click()
         XCTAssertTrue(element("project-page").waitForExistence(timeout: 10), "the header name no longer opens the page")
     }

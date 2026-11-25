@@ -410,6 +410,18 @@ import PercolatorProtocol
         #expect(first.inset == capsule.minY - gap, "the first line: above the capsule")
     }
 
+    /// The composer's text view insets its text vertically (#947): the first line starts below the field's top.
+    @Test func theFirstLineBelowTheFieldsInsetIsStillTheFirstLine() {
+        let inset = CGRect(x: 120, y: 576, width: 520, height: 70)
+        let capsule = CGRect(x: 100, y: 560, width: 600, height: 120)
+        let first = frame(anchor: CGRect(x: 200, y: 581, width: 8, height: 20), field: inset, capsule: capsule)
+        #expect(first.inset == capsule.minY - gap, "above the capsule, not over it")
+        let second = frame(anchor: CGRect(x: 200, y: 601, width: 8, height: 20), field: inset, capsule: capsule)
+        #expect(second.inset == 601 - gap, "the second line: right above it")
+        let scrolled = frame(anchor: CGRect(x: 200, y: 588, width: 8, height: 20), field: inset, capsule: capsule)
+        #expect(scrolled.inset == 588 - gap, "a lower line scrolled partly up is no first line")
+    }
+
     @Test func aLineScrolledOutOfViewIsHeldAtTheFieldsEdge() {
         let tall = CGRect(x: 120, y: 576, width: 520, height: 60)
         let capsule = CGRect(x: 100, y: 560, width: 600, height: 120)

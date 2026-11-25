@@ -240,7 +240,8 @@ final class BrowserTabTests: PercolatorUITestCase {
         try await server.start()
         addTeardownBlock { server.stop() }
         try await openTab(on: server)
-        let site = "127.0.0.1"
+        // The page is on 127.0.0.1: loopback aliases are one site, `localhost` (ADR 0024).
+        let site = "localhost"
 
         element("browser-menu").click()
         let item = element("browser-menu-clear")

@@ -59,7 +59,8 @@ final class SlotQueueUITests: PercolatorUITestCase {
         XCTAssertTrue(pool.exists)
         XCTAssertTrue(pool.label.contains("Xcode") && pool.label.contains(" of "), "pool meter label: \(pool.label)")
         // Row actions show only on hover (hidden ones leave the accessibility tree; the row's named actions cover
-        // VoiceOver). The pointer is on the card header now.
+        // VoiceOver). The card grows upward under the pointer: move it off the rows first.
+        row.hover()
         XCTAssertFalse(element("slots-run-next-\(waiting.id)").exists, "Run Next shows without hover")
         XCTAssertFalse(element("slots-cancel-\(waiting.id)").exists, "Cancel shows without hover")
         // A hovered running job shows Cancel but no Run next.

@@ -264,6 +264,15 @@ actor HostSettingsService {
             return .config(["sessions", "spawnBudget"], nil)
         case (HostSettingKey.xcslotShims, .bool(let value)):
             return .config(["xcslot", "shims"], .bool(value))
+        case (HostSettingKey.agentModel, .string(let text)):
+            // #814: replace or clear the legacy model a refused turn came from; blank removes it.
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return .config(["agent", "model"], nil) }
+            let model = try validModel(trimmed)
+            if let problem = AgentSettings(model: model).validationError() { throw invalid("\(key): \(problem)") }
+            return .config(["agent", "model"], .string(model))
+        case (HostSettingKey.agentModel, .unset):
+            return .config(["agent", "model"], nil)
         case (_, .string(let path)) where binaryPathProvider(of: key) != nil:
             return .config([binaryPathProvider(of: key)?.rawValue ?? "", "binaryPath"], try validBinaryPath(path, key: key).map { .string($0) })
         case (_, .unset) where binaryPathProvider(of: key) != nil:
@@ -314,7 +323,7 @@ actor HostSettingsService {
     private static let knownKeys: Set<String> = Set([
         HostSettingKey.autoNameEnabled, HostSettingKey.autoNameModel, HostSettingKey.autoNameInstructions,
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.autoCompactAfter,
-        HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.spawnBudget,
+        HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.spawnBudget, HostSettingKey.agentModel,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))
 
     /// The provider whose binary path `key` names (`HostSettingKey.binaryPathProviders`), else nil.
@@ -324,6 +333,12 @@ actor HostSettingsService {
 
     /// Whether `key` names a provider's binary path (a change re-checks the providers, #457).
     static func isBinaryPathKey(_ key: String) -> Bool { binaryPathProvider(of: key) != nil }
+
+    /// Whether `key` names a model the agents resolve (`agent.model`, `<provider>.model`): a change re-resolves the agents
+    /// whose model was refused (#814), so a fix written there reaches them.
+    static func isModelKey(_ key: String) -> Bool {
+        key == HostSettingKey.agentModel || HostSettingKey.agentDefault(fromKey: key)?.field == .model
+    }
 
     /// A binary path as written (#457): trimmed; blank removes it (nil); else absolute or `~`-relative, at most
     /// `maxBinaryPathBytes`, no control characters.

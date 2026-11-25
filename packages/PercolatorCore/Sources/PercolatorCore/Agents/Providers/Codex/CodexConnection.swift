@@ -376,7 +376,7 @@ struct CodexConnection: ProviderConnection {
         let turn = params["turn"] ?? .null
         let status = turn["status"]?.stringValue
         let error = turn["error"].flatMap { $0 == .null ? nil : $0 }
-        let (open, lastError, finalText, limit) = state.lock.withLock { fields in
+        let (open, lastError, finalText, limit, modelNotFound) = state.lock.withLock { fields in
             let open = fields.openTools
             fields.openTools = []
             fields.toolInputs = [:]
@@ -384,7 +384,8 @@ struct CodexConnection: ProviderConnection {
             fields.turnID = nil
             if status == "failed", let error = error ?? fields.lastError, Self.isUnauthorized(error) { fields.authFailure = true }
             let limit = (error ?? fields.lastError).flatMap { Self.isUsageLimit($0) ? fields.limit ?? AgentLimit(kind: .other) : nil }
-            return (open, fields.lastError, fields.lastAgentText, limit)
+            let modelNotFound = status == "failed" && (error ?? fields.lastError).map(Self.isModelNotFound) == true
+            return (open, fields.lastError, fields.lastAgentText, limit, modelNotFound)
         }
         var outputs: [ProviderOutput] = open.map { .event(.toolResult(CodexItemMapper.unfinished(toolUseID: $0, reason: .turnEnded(status: status)))) }
         let result = CodexItemMapper.turnResult(
@@ -392,6 +393,7 @@ struct CodexConnection: ProviderConnection {
             errorMessage: error?["message"]?.stringValue ?? lastError?["message"]?.stringValue
         )
         if let limit, result.isError { outputs.append(.event(.limitReached(limit))) }
+        if modelNotFound { outputs.append(.modelUnavailable) }
         outputs.append(.event(.turnCompleted(result)))
         return outputs
     }
@@ -539,6 +541,11 @@ struct CodexConnection: ProviderConnection {
         guard let info = error["codexErrorInfo"] else { return false }
         if info.stringValue == "unauthorized" { return true }
         return (info.objectValue ?? [:]).values.contains { $0["httpStatusCode"]?.intValue == 401 }
+    }
+
+    /// Whether a `TurnError` says the turn's model isn't found (#814): `codexErrorInfo` `modelNotFound` only.
+    static func isModelNotFound(_ error: JSONValue) -> Bool {
+        error["codexErrorInfo"]?.stringValue == "modelNotFound"
     }
 
     /// Whether a `TurnError` says the account ran out of usage.

@@ -109,6 +109,9 @@ actor AgentSupervisor {
     private var afterRebuild: (@Sendable () async -> Void)?
     /// Per agent: the resolved settings its last reconcile applied, for when its runner (if any) has no record of its own.
     private var settingsBaselines: [AgentID: AgentSettings] = [:]
+    /// The model each agent's `modelProblem` names (#814), cleared from `StateStore.unavailableModels` when a turn works
+    /// (`effective` may name an alias's full id instead).
+    private var refusedModels: [AgentID: String] = [:]
     /// The agents' uploaded attachments (#130); nil where a daemon has none (prompts with attachments then fail).
     let attachmentStore: AttachmentStore?
     /// Test seam: runs synchronously inside the preparation step (`prepare`), so a test can block it.
@@ -726,6 +729,10 @@ actor AgentSupervisor {
             await recordLimit(limit, agent: agentID, session: sessionID)
             return
         }
+        if case let .modelUnavailable(ran) = update {
+            await recordModelProblem(agent: agentID, session: sessionID, ran: ran)
+            return
+        }
         if case let .housekeeping(on) = update {
             if on { silentTurns.insert(agentID) } else { silentTurns.remove(agentID) }
             return
@@ -736,6 +743,8 @@ actor AgentSupervisor {
         let settled = settlement(of: update, agent: agentID)
         defer { if let settled { announceSettled(agentID, session: sessionID, succeeded: settled || silent, housekeeping: silent) } }
         if silent, Self.isTurnState(update) { return }
+        // #814: before the session's update (which clients see), never between it and the unread hold below.
+        if update == .turnEnded(succeeded: true) { await unlistWorkingModels(agent: agentID, session: sessionID) }
         let timestamp = now()
         // A quiet turn (#484) sets no `Agent.turn` but is one: what it waits on belongs to it.
         let holdsTurn = agentsInTurn.contains(agentID)
@@ -767,6 +776,8 @@ actor AgentSupervisor {
                     session.agents[index].turn = nil
                     session.agents[index].turnStartedAt = nil
                     session.agents[index].pendingRequest = nil
+                    // #814: a turn that worked ran with a model the provider takes.
+                    if update == .turnEnded(succeeded: true) { session.agents[index].modelProblem = nil }
                     session.status = Self.status(of: session.agents)
                     // A task's progress turn (#484): only what it showed (a wait on the person) goes; unread stays as it was.
                     guard update != .quietTurnEnded else { return }
@@ -795,7 +806,7 @@ actor AgentSupervisor {
                     // A late summary after the turn ended or the process exited would outlive what it describes.
                     guard session.agents[index].turn != nil || holdsTurn else { return }
                     session.agents[index].pendingRequest = summary
-                case .quietTurnStarted, .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective,
+                case .quietTurnStarted, .authFailed, .limitReached, .modelUnavailable, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective,
                      .cacheTTL, .housekeeping:
                     break
                 }
@@ -878,6 +889,10 @@ actor AgentSupervisor {
                       session.agents[index].mode == .rendered else { return }
                 let effective = Self.effective(after: target, outcome: outcome, before: before, current: session.agents[index].effective)
                 session.agents[index].effective = effective.isEmpty ? nil : effective
+                // #814: another model (or layer change to another one) is no longer the refused one.
+                if let problem = session.agents[index].modelProblem, !problem.holds(forResolvedModel: target.model) {
+                    session.agents[index].modelProblem = nil
+                }
             }
         } catch {
             Self.logger.error("Couldn't record the settings of \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -1161,12 +1176,77 @@ extension AgentSupervisor {
     /// `AgentSettings.resolved` for `agent` under `config`, checked against its provider's `ProviderInfo` (nil, so
     /// Claude's lists, for an unregistered provider: it can't launch anyway).
     func resolvedSettings(for agent: Agent, config: ResolvedConfig) async -> AgentSettings {
-        var info: ProviderInfo?
-        if let provider = provider(for: agent) {
-            let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: [:])
-            info = await provider.info(config: config, environment: agentEnvironment)
+        AgentSettings.resolved(agent: agent.settings, config: config, provider: await providerInfo(for: agent, config: config))
+    }
+
+    /// `agent`'s provider's `ProviderInfo` under `config`; nil for an unregistered provider.
+    private func providerInfo(for agent: Agent, config: ResolvedConfig) async -> ProviderInfo? {
+        guard let provider = provider(for: agent) else { return nil }
+        let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: [:])
+        return await provider.info(config: config, environment: agentEnvironment)
+    }
+
+    /// A turn worked (#814): the models it ran are no longer refused: what the agent reports running (`effective`) and
+    /// the refused name (an alias `effective` reports as its full id).
+    func unlistWorkingModels(agent agentID: AgentID, session sessionID: SessionID) async {
+        let refused = refusedModels.removeValue(forKey: agentID)
+        guard let agent = await store.session(sessionID)?.agents.first(where: { $0.id == agentID }) else { return }
+        for model in Set([agent.effective?.model, refused].compactMap(\.self)) {
+            await store.clearUnavailableModel(model, provider: agent.resolvedProvider)
         }
-        return AgentSettings.resolved(agent: agent.settings, config: config, provider: info)
+    }
+
+    /// After a host model setting changed (#814): the agents whose model was refused resolve again, so a fix written to a
+    /// host layer reaches them (a host default never pushes to other running agents). Returns once they are reconciled.
+    func reconcileRefusedModels() async {
+        var pending: [Task<Void, Never>] = []
+        for id in await store.sessionIDs {
+            guard let session = await store.session(id), session.status != .archived else { continue }
+            for agent in session.agents where agent.mode == .rendered && agent.modelProblem != nil {
+                pending.append(scheduleReconcile(agent: agent.id, session: session.id))
+            }
+        }
+        for task in pending { await task.value }
+    }
+
+    /// The provider refused the agent's model (#814): `Agent.modelProblem` names it and the layer it came from (read from
+    /// the config files now), and the host lists it as unavailable (`HostSettings.unavailableModels`). A model nobody set
+    /// is the CLI's: named from its probed default, else what the agent reported running. `ran` = the model the process
+    /// was launched with: config that changed since (a host default never pushes to a running agent) names no layer.
+    func recordModelProblem(agent agentID: AgentID, session sessionID: SessionID, ran: String?) async {
+        guard let session = await store.session(sessionID), let agent = session.agents.first(where: { $0.id == agentID }),
+              let project = await store.project(session.projectID) else { return }
+        let read = await configs.layers(for: project)
+        let layers = ModelSourceLayers(
+            agent: agent.settings, global: read.layers.global?.agent?.model, shared: read.layers.shared?.agent?.model,
+            user: read.layers.local?.agent?.model ?? project.userSettings?.model
+        )
+        var named = layers.problem(config: read.config, provider: await providerInfo(for: agent, config: read.config))
+        if ran == nil, named.source != .cliDefault {
+            named = AgentModelProblem(model: nil, source: .cliDefault)
+        } else if let ran, named.model != ran {
+            named = AgentModelProblem(model: ran, source: .unknown)
+        }
+        if named.model == nil {
+            named.model = await store.hostSettings?.cliDefaults?[agent.resolvedProvider]?.model ?? agent.effective?.model
+        }
+        let problem = named
+        let readSettings = agent.settings
+        do {
+            try await store.updateSession(sessionID) { session in
+                // A pick stored while this read the config is newer: its reconcile decides.
+                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }),
+                      session.agents[index].settings == readSettings else { return }
+                session.agents[index].modelProblem = problem
+            }
+        } catch {
+            Self.logger.error("Couldn't record the model problem of \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+        if let model = problem.model {
+            refusedModels[agentID] = model
+            await store.recordUnavailableModel(model, provider: agent.resolvedProvider)
+        }
+        Self.logger.log("\(agentID.local, privacy: .public): model \(problem.model ?? "(CLI default)", privacy: .public) refused, from \(problem.source.rawValue, privacy: .public)")
     }
 }
 
@@ -1295,17 +1375,20 @@ extension AgentSupervisor {
 
 // Outside the actor body to keep it short (same file: they reach its private state).
 extension AgentSupervisor {
-    /// At startup: no task survives a restart (`TaskBook` loads running ones as stopped), so no stored count does either.
-    /// Archived sessions are left as they are.
+    /// At startup: no task survives a restart (`TaskBook` loads running ones as stopped), so no stored count does either; nor
+    /// does a refused model (#814: live only, the next turn says again). Archived sessions are left as they are.
     func restoreRunningTasks() async {
         for session in await store.snapshot.sessions where session.status != .archived
-            && session.agents.contains(where: { $0.runningTasks != nil }) {
+            && session.agents.contains(where: { $0.runningTasks != nil || $0.modelProblem != nil }) {
             do {
                 try await store.updateSession(session.id) { session in
-                    for index in session.agents.indices { session.agents[index].runningTasks = nil }
+                    for index in session.agents.indices {
+                        session.agents[index].runningTasks = nil
+                        session.agents[index].modelProblem = nil
+                    }
                 }
             } catch {
-                Self.logger.error("Couldn't clear running tasks of \(session.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                Self.logger.error("Couldn't clear the live agent state (running tasks, refused model) of \(session.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
     }

@@ -166,6 +166,8 @@
 ///     (optional): what a session's first agent was given
 /// 133: `SessionSpawnParams.completion` (optional): what the parent wants in the child's `session_report` (#943)
 /// 134: `browser.navigate` optional `path`: the address bar's local file, opened as a file:// page (ADR 0022, #931)
+/// 135: `Agent.modelProblem` (`AgentModelProblem{model?, source}`, optional), `HostSettings.unavailableModels` (optional),
+///     `HostSettingKey.agentModel` (`agent.model`) (#814)
 public enum ProtocolVersion {
-    public static let current = 134
+    public static let current = 135
 }

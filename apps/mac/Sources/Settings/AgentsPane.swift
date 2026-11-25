@@ -112,7 +112,13 @@ struct AgentsPane: View {
         let choices = AgentDefaultsPresentation.Choices(provider: info, catalog: catalog, current: defaults)
         let cli = AgentDefaultsPresentation.cliDefault(row.id, hostSettings: host.store.hostSettings, catalog: catalog)
         defaultPicker("Default Model", field: .model, row: row, value: defaults.model, values: choices.models.map(\.value), choices: choices, cli: cli)
-        if let note = AgentDefaultsPresentation.notOfferedNote(defaults.model, catalog: catalog, providerName: row.name) {
+        if let refused = AgentDefaultsPresentation.refusedNote(
+            defaults.model, provider: row.id, hostSettings: host.store.hostSettings, providerName: row.name
+        ) {
+            Label(refused, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.statusError)
+                .accessibilityIdentifier("agents-default-model-refused-\(row.id.rawValue)")
+        } else if let note = AgentDefaultsPresentation.notOfferedNote(defaults.model, catalog: catalog, providerName: row.name) {
             Label(note, systemImage: "exclamationmark.triangle")
                 .foregroundStyle(Color.statusWaitingText)
                 .accessibilityIdentifier("agents-default-model-not-offered-\(row.id.rawValue)")

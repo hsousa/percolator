@@ -40,6 +40,13 @@ public enum AgentDefaultsPresentation {
         return String(localized: "Not offered by \(providerName) on this host", bundle: #bundle)
     }
 
+    /// The note under a default whose model `provider` refused as not found since the daemon started (#814,
+    /// `HostSettings.unavailableModels`); it outranks `notOfferedNote`. Nil when the model ran or nobody tried it.
+    public static func refusedNote(_ model: String?, provider: ProviderID, hostSettings: HostSettings?, providerName: String) -> String? {
+        guard let model, hostSettings?.unavailableModels?[provider]?.contains(model) == true else { return nil }
+        return String(localized: "\(providerName) refused this model: agents using it can't run a turn", bundle: #bundle)
+    }
+
     /// The info a host default is checked against, as the daemon checks it: Claude's built-in lists (nil) while Claude is
     /// unreported or unavailable, else the reported entry.
     static func checkingInfo(_ info: ProviderInfo?) -> ProviderInfo? {

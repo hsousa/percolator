@@ -327,6 +327,9 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var turnStartedAt: Date?
     /// The oldest request the agent is blocked on; nil when none. Added in 40.
     public var pendingRequest: PendingRequestSummary?
+    /// The provider refused the model the last turn ran with, and where it came from; nil when none. Live only (cleared at
+    /// daemon restart). Added in 135 (#814).
+    public var modelProblem: AgentModelProblem?
 
     /// `provider`, with nil read as Claude.
     public var resolvedProvider: ProviderID { provider ?? .claude }
@@ -339,7 +342,8 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         id: AgentID, conversationID: String?, previousConversationIDs: [String], lastExit: AgentExit? = nil, mode: AgentMode = .rendered,
         turn: AgentTurnState? = nil, limit: AgentLimit? = nil,
         settings: AgentSettings? = nil, effective: AgentSettings? = nil, context: ContextUsage? = nil, runningTasks: Int? = nil,
-        provider: ProviderID? = nil, turnStartedAt: Date? = nil, pendingRequest: PendingRequestSummary? = nil
+        provider: ProviderID? = nil, turnStartedAt: Date? = nil, pendingRequest: PendingRequestSummary? = nil,
+        modelProblem: AgentModelProblem? = nil
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -355,11 +359,12 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         self.provider = provider
         self.turnStartedAt = turnStartedAt
         self.pendingRequest = pendingRequest
+        self.modelProblem = modelProblem
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, conversationID, previousConversationIDs, lastExit, mode, turn, limit, settings, effective, context, runningTasks, provider
-        case turnStartedAt, pendingRequest
+        case turnStartedAt, pendingRequest, modelProblem
         /// Read only: the names before #220, still found in older state files and from older peers.
         case legacyConversationID = "claudeSessionID", legacyPreviousConversationIDs = "previousClaudeSessionIDs"
     }
@@ -384,6 +389,7 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         runningTasks = (try? container.decodeIfPresent(Int.self, forKey: .runningTasks)) ?? nil
         turnStartedAt = (try? container.decodeIfPresent(Date.self, forKey: .turnStartedAt)) ?? nil
         pendingRequest = (try? container.decodeIfPresent(PendingRequestSummary.self, forKey: .pendingRequest)) ?? nil
+        modelProblem = (try? container.decodeIfPresent(AgentModelProblem.self, forKey: .modelProblem)) ?? nil
         // Missing or null is Claude; any other non-string is an unknown provider (never Claude, never a failed file).
         if (try? container.decodeNil(forKey: .provider)) ?? true {
             provider = nil
@@ -409,6 +415,7 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(provider, forKey: .provider)
         try container.encodeIfPresent(turnStartedAt, forKey: .turnStartedAt)
         try container.encodeIfPresent(pendingRequest, forKey: .pendingRequest)
+        try container.encodeIfPresent(modelProblem, forKey: .modelProblem)
     }
 }
 

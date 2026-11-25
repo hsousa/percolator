@@ -66,13 +66,17 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// `1...SpawnBudget.ceiling`): the sessions an agent may start without asking again. Nil from an older daemon or when
     /// malformed. Added in 131 (#940).
     public var spawnBudget: Int?
+    /// Per provider, the models the provider refused as not found since the daemon started (#814), so Settings can mark a
+    /// default that names one. Memory only; a model leaves when a turn with it succeeds. Nil when none, from an older
+    /// daemon, or malformed. Added in 135.
+    public var unavailableModels: [ProviderID: [String]]?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
         binaryPaths: [ProviderID: String]? = nil, agentDefaults: [ProviderID: AgentSettings]? = nil,
         cliDefaults: [ProviderID: AgentSettings]? = nil, legacyAgentDefaults: AgentSettings? = nil,
         autoCompactAfter: Int? = nil, idleCompaction: Bool? = nil, autoResumeOnLimit: Bool? = nil,
-        spawnBudget: Int? = nil
+        spawnBudget: Int? = nil, unavailableModels: [ProviderID: [String]]? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -86,11 +90,12 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.idleCompaction = idleCompaction
         self.autoResumeOnLimit = autoResumeOnLimit
         self.spawnBudget = spawnBudget
+        self.unavailableModels = unavailableModels
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
-        case autoCompactAfter, idleCompaction, autoResumeOnLimit, spawnBudget
+        case autoCompactAfter, idleCompaction, autoResumeOnLimit, spawnBudget, unavailableModels
     }
 
     public init(from decoder: any Decoder) throws {
@@ -107,6 +112,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         idleCompaction = (try? container.decodeIfPresent(Bool.self, forKey: .idleCompaction)) ?? nil
         autoResumeOnLimit = (try? container.decodeIfPresent(Bool.self, forKey: .autoResumeOnLimit)) ?? nil
         spawnBudget = (try? container.decodeIfPresent(Int.self, forKey: .spawnBudget)) ?? nil
+        unavailableModels = (try? container.decodeIfPresent([ProviderID: [String]].self, forKey: .unavailableModels)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -123,6 +129,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(idleCompaction, forKey: .idleCompaction)
         try container.encodeIfPresent(autoResumeOnLimit, forKey: .autoResumeOnLimit)
         try container.encodeIfPresent(spawnBudget, forKey: .spawnBudget)
+        try container.encodeIfPresent(unavailableModels, forKey: .unavailableModels)
     }
 }
 
@@ -195,6 +202,9 @@ public enum HostSettingKey {
     public static let autoResumeOnLimit = "agent.autoResumeOnLimit"
     /// `sessions.spawnBudget`: an int in `1...SpawnBudget.ceiling`, or unset (`SpawnBudget.defaultMax`). Added in 131 (#940).
     public static let spawnBudget = "sessions.spawnBudget"
+    /// The global config's legacy provider-neutral `agent.model`: a string (autoName model rules +
+    /// `AgentSettings.validationError`) or unset. Added in 135 (#814), so a refused model it names can be replaced or cleared.
+    public static let agentModel = "agent.model"
     /// `<provider>.binaryPath` (`claude.binaryPath`, `codex.binaryPath`): a string (absolute or `~`) or unset. Added in 85 (#457).
     public static func binaryPath(_ provider: ProviderID) -> String { "\(provider.rawValue).binaryPath" }
     /// The providers whose binary path `host.setSetting` edits (a new provider with a `binaryPath` config key joins here).

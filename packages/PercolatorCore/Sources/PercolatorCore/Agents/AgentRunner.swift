@@ -29,6 +29,9 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case authFailed
     /// The provider reported a usage limit for the agent's account.
     case limitReached(AgentLimit)
+    /// The provider refused the turn's model as not found (`ProviderOutput.modelUnavailable`, #814); before `.turnEnded`.
+    /// `ran`: the model the process was launched or reconciled with (nil = the CLI's default).
+    case modelUnavailable(ran: String?)
     /// Tokens the context held after a top-level assistant message.
     case contextUsage(Int)
     /// The context window of the model that ran the turn.
@@ -63,7 +66,7 @@ enum AgentRunnerUpdate: Equatable, Sendable {
         switch self {
         case .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective, .cacheTTL: true
         case .turnStarted, .waitingForUser, .resumed, .turnEnded, .quietTurnStarted, .quietTurnEnded, .sessionIdentified, .exited, .authFailed, .limitReached, .runningTasks,
-             .pendingRequest, .housekeeping: false
+             .pendingRequest, .housekeeping, .modelUnavailable: false
         }
     }
 }
@@ -1120,6 +1123,9 @@ actor AgentRunner {
             applyTaskChange { tasks.reconcile(live: live, at: now()) }
         case .taskNotificationTurn:
             taskNotificationResult = true
+        case .modelUnavailable:
+            // Nobody sees a housekeeping turn: its refusal comes back on the person's next turn.
+            if !silentTurn { enqueue(.modelUnavailable(ran: lastSettings?.model)) }
         case .contextUsage(let used):
             enqueue(.contextUsage(used))
         case .cacheTTL(let seconds):

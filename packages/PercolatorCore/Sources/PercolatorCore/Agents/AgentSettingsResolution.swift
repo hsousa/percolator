@@ -93,3 +93,36 @@ extension HostCaching {
 
     func recordSlashCommandUse(_ name: String, provider: ProviderID, at date: Date) async {}
 }
+
+/// Where a refused model came from (#814), by `AgentSettings.resolved`'s order.
+struct ModelSourceLayers: Sendable {
+    /// The agent's own pick.
+    var agent: AgentSettings?
+    /// Raw `agent.model` per config layer: global `config.json`, Shared `.percolator.json`, User (`.percolator.local.json`,
+    /// else `Project.userSettings`).
+    var global: String?
+    var shared: String?
+    var user: String?
+
+    /// The model the agent resolves to under `config` and the layer that set it; `cliDefault` (model nil) when none did.
+    func problem(config: ResolvedConfig, provider: ProviderInfo?) -> AgentModelProblem {
+        let resolved = AgentSettings.resolved(agent: agent, config: config, provider: provider).model
+        guard let resolved else { return AgentModelProblem(model: nil, source: .cliDefault) }
+        if agent?.model == resolved { return AgentModelProblem(model: resolved, source: .agent) }
+        let layered = AgentSettings(model: config.agentModel).keepingValid(for: provider).model
+        if layered == resolved {
+            // Later layers win: User over Shared over global.
+            let source: AgentModelProblem.Source = user != nil ? .projectUser : shared != nil ? .projectShared : .globalAgent
+            return AgentModelProblem(model: resolved, source: source)
+        }
+        return AgentModelProblem(model: resolved, source: .host)
+    }
+}
+
+extension AgentModelProblem {
+    /// Whether this problem still describes an agent that now resolves to `model` (nil: the CLI's default). A cliDefault
+    /// problem names the CLI's model for display only: it holds while nothing is set.
+    func holds(forResolvedModel model: String?) -> Bool {
+        source == .cliDefault ? model == nil : model == self.model
+    }
+}

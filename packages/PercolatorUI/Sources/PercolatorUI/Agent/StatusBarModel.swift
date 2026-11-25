@@ -112,6 +112,9 @@ public struct StatusBarModel: Equatable, Sendable {
     static let dash = "—"
 
     public let modelLabel: String
+    /// The provider refused the agent's model (#814): the chip turns to the error tone and its menu says why first. Nil
+    /// when none.
+    public let modelProblemNote: String?
     public let effortLabel: String
     public let modeLabel: String
     public let models: [ModelInfo]
@@ -205,6 +208,9 @@ public struct StatusBarModel: Equatable, Sendable {
         let checked = Self.checkedModel(pick: resolved.model, running: effective.model, in: models)
         checkedModel = checked
         modelLabel = Self.modelLabel(running: effective.model, pick: resolved.model, in: models)
+        modelProblemNote = input.agent.modelProblem.map {
+            ModelProblemBannerModel(problem: $0, providerName: ProviderDisplay.name(for: input.provider)).title
+        }
         let entry = checked.flatMap { value in models.first { $0.value == value } }
         effortLevels = providerEfforts.isEmpty ? [] : (entry?.effortLevels.flatMap { $0.isEmpty ? nil : $0 } ?? providerEfforts)
         let effort = effective.effort ?? resolved.effort

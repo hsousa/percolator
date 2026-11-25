@@ -895,6 +895,7 @@ public struct RequestHandler: RequestHandling {
         guard let hostSettings else { return .failure(ProtocolError(code: .invalidRequest, message: "Host settings aren't available")) }
         try await hostSettings.set(params)
         if HostSettingsService.isBinaryPathKey(params.key) { await agents.refreshProviders() }
+        if HostSettingsService.isModelKey(params.key) { await agents.reconcileRefusedModels() }
         return .accepted
     }
 

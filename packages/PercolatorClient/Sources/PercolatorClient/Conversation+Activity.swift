@@ -22,11 +22,14 @@ public struct AgentActivity: Equatable, Sendable {
     public var isWaiting: Bool
     /// When the turn in flight began, by the daemon's clock; nil between turns and from a daemon that doesn't say.
     public var turnStartedAt: Date?
+    /// The provider refused the model the last turn ran with, and where it came from (#814); nil when none.
+    public var modelProblem: AgentModelProblem?
 
     public init(
         isTurnActive: Bool = false, lastExit: AgentExit? = nil, mode: AgentMode = .rendered, limit: AgentLimit? = nil,
-        isWaiting: Bool = false, turnStartedAt: Date? = nil
+        isWaiting: Bool = false, turnStartedAt: Date? = nil, modelProblem: AgentModelProblem? = nil
     ) {
+        self.modelProblem = modelProblem
         self.isTurnActive = isTurnActive
         self.lastExit = lastExit
         self.mode = mode
@@ -43,7 +46,8 @@ public struct AgentActivity: Equatable, Sendable {
         }
         self.init(
             isTurnActive: session.status == .running || session.status == .waiting, lastExit: agent.lastExit, mode: agent.mode,
-            limit: agent.limit, isWaiting: session.status == .waiting, turnStartedAt: agent.turnStartedAt
+            limit: agent.limit, isWaiting: session.status == .waiting, turnStartedAt: agent.turnStartedAt,
+            modelProblem: agent.modelProblem
         )
     }
 }

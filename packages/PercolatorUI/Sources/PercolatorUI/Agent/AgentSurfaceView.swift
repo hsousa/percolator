@@ -54,6 +54,9 @@ public struct AgentSurfaceView: View {
     /// The host's spawn budget total (ADR 0023), named on a spawn card (#941), and a remote host's name for its cards.
     let spawnBudget: Int
     let hostName: String?
+    /// Fixes a refused model (#814, `ModelProblemFix`): the host applies the write to the layer it came from and surfaces a
+    /// refusal itself. Nil hides the banner.
+    let onFixModel: ((ModelProblemFix.Action) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The composer's field is first responder (both ways; a plain Bool: `ComposerTextView.focus`).
     @State private var composerFocused = false
@@ -130,8 +133,10 @@ public struct AgentSurfaceView: View {
         onAnswerSpawn: (@MainActor (String, SpawnApprovalAnswer) async throws -> Void)? = nil,
         heldMessages: [HeldSessionMessage] = [],
         onAnswerHeld: (@MainActor (String, Bool) async throws -> Void)? = nil,
-        spawnBudget: Int = SpawnBudget.defaultMax, hostName: String? = nil
+        spawnBudget: Int = SpawnBudget.defaultMax, hostName: String? = nil,
+        onFixModel: ((ModelProblemFix.Action) -> Void)? = nil
     ) {
+        self.onFixModel = onFixModel
         self.spawnBudget = spawnBudget
         self.hostName = hostName
         self.spawnApprovals = spawnApprovals
@@ -272,6 +277,14 @@ public struct AgentSurfaceView: View {
                 )
                 .contentColumn()  // no state of its own: kept across agents (its account menu is an AppKit pop-up, #794)
             }
+            if let onFixModel, let problem = ModelProblemBannerModel.bannerProblem(for: activity) {
+                ModelProblemBanner(
+                    problem: problem, providerName: ProviderDisplay.name(for: provider),
+                    models: ProviderChoices(provider: provider).models(catalog: statusBar?.catalog ?? []), onFix: onFixModel
+                )
+                .contentColumn()
+                .transition(.opacity)
+            }
             if let startError {
                 Text(startError)
                     .font(.callout)
@@ -312,6 +325,7 @@ public struct AgentSurfaceView: View {
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: startError)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: activity.modelProblem)
         .overlay(alignment: .bottom) { ActionToast(model: surface.toast).padding(.bottom, Spacing.xl) }
         // The height the surface is offered, not what its children add up to: measuring an overflowing stack would raise
         // the cap that made it overflow.

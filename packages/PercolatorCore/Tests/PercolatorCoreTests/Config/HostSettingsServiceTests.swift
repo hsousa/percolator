@@ -132,6 +132,23 @@ final class HostSettingsPublished: Sendable {
         #expect(configText()?.contains("spawnBudget") != true)
     }
 
+    /// #814: the legacy global `agent.model` a refused turn came from can be replaced or cleared.
+    @Test func theLegacyAgentModelWritesPublishesClearsAndRefusesBadIDs() async throws {
+        try await set(HostSettingKey.agentModel, .string(" claude-new "))
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.agentModel == "claude-new")
+        #expect(published.last?.legacyAgentDefaults?.model == "claude-new")
+        try await set(HostSettingKey.agentModel, .string("  "))
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.agentModel == nil)
+        try await set(HostSettingKey.agentModel, .string("claude-new"))
+        try await set(HostSettingKey.agentModel, .unset)
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.agentModel == nil)
+        #expect(configText()?.contains("claude-new") != true)
+        for value: HostSettingValue in [.string("-x"), .string("a\nb"), .string(String(repeating: "m", count: 129)), .bool(true), .int(1)] {
+            await expectInvalid(HostSettingKey.agentModel, value)
+        }
+        #expect(configText()?.contains(#""model""#) != true)
+    }
+
     @Test func autoNameEnabledWritesAndPublishes() async throws {
         try await set(HostSettingKey.autoNameEnabled, .bool(false))
         #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.autoName.enabled == false)

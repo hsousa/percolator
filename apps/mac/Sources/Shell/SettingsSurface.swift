@@ -260,7 +260,13 @@ private struct AgentDefaultsSection: View {
                 }
                 .accessibilityIdentifier("settings-default-model")
             }
-            if let note = AgentDefaultsPresentation.notOfferedNote(shownModel, catalog: catalog, providerName: ProviderDisplay.name(for: info)) {
+            if let refused = AgentDefaultsPresentation.refusedNote(
+                shownModel, provider: provider, hostSettings: host.store.hostSettings, providerName: ProviderDisplay.name(for: info)
+            ) {
+                Label(refused, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.statusError)
+                    .accessibilityIdentifier("settings-default-model-refused")
+            } else if let note = AgentDefaultsPresentation.notOfferedNote(shownModel, catalog: catalog, providerName: ProviderDisplay.name(for: info)) {
                 Label(note, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Color.statusWaitingText)
                     .accessibilityIdentifier("settings-default-model-not-offered")

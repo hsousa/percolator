@@ -140,6 +140,10 @@ struct StatusBar: View {
     /// `merged` (#937): effort joins the menu as a submenu and the label names both; the ids stay.
     private func modelMenu(_ model: StatusBarModel, merged: Bool = false) -> some View {
         Menu {
+            if let note = model.modelProblemNote {
+                Text(verbatim: note).accessibilityIdentifier("status-model-problem")
+                Divider()
+            }
             ForEach(model.primaryModels, id: \.value) { modelItem($0, model) }
             if !model.otherModels.isEmpty {
                 Divider()
@@ -160,10 +164,10 @@ struct StatusBar: View {
                 .accessibilityIdentifier("status-effort")
             }
         } label: {
-            StatusMenuLabel(text: merged ? model.mergedSettingsLabel : model.modelLabel)
+            StatusMenuLabel(text: merged ? model.mergedSettingsLabel : model.modelLabel, warning: model.modelProblemNote != nil)
         }
         .statusMenu(disabled: pending != nil)
-        .help(source?(.model) ?? "")
+        .help(model.modelProblemNote ?? source?(.model) ?? "")
         .accessibilityIdentifier("status-model")
     }
 
@@ -406,6 +410,8 @@ struct StatusMenuLabel: View {
     enum Emphasis: Equatable { case primary, secondary, tertiary, quaternary }
 
     let text: String
+    /// The error tone (#814: the provider refused the model it names).
+    var warning = false
     @Environment(\.isEnabled) private var isEnabled
 
     /// The text's and the chevron's levels: primary and secondary, or tertiary and quaternary while disabled.
@@ -416,7 +422,12 @@ struct StatusMenuLabel: View {
     var body: some View {
         let emphasis = Self.emphasis(enabled: isEnabled)
         HStack(spacing: Spacing.xs) {
-            Text(verbatim: text).foregroundStyle(emphasis.text.style)
+            if warning, isEnabled {
+                Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).foregroundStyle(.statusError).accessibilityHidden(true)
+                Text(verbatim: text).foregroundStyle(.statusError)
+            } else {
+                Text(verbatim: text).foregroundStyle(emphasis.text.style)
+            }
             Image(systemName: "chevron.down")
                 .imageScale(.small)
                 .font(.caption2.weight(.semibold))

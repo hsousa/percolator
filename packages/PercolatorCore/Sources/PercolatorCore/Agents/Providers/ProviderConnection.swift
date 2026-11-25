@@ -18,6 +18,10 @@ enum ProviderOutput: Equatable, Sendable {
     /// Right before a turn's `turnCompleted`: a background task's notification started that turn, not a prompt (Claude:
     /// the result's `origin.kind` "task-notification"; the idle agent was woken for it, #484).
     case taskNotificationTurn
+    /// Right before a turn's `turnCompleted`: the provider refused the turn's model as not found (Claude
+    /// `model_not_found` / 404 `not_found_error`, Codex `modelNotFound`), never another error (#814). The supervisor
+    /// names the model and its layer (`Agent.modelProblem`).
+    case modelUnavailable
     /// Tokens the context held after a top-level assistant message: input + cache reads + cache writes + output.
     case contextUsage(usedTokens: Int)
     /// The prompt cache TTL (seconds) a top-level assistant message's request wrote its cache with (Claude: 3600 or 300);

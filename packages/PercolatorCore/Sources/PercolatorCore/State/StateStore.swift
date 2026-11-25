@@ -982,14 +982,50 @@ public actor StateStore {
 
     /// Seeds the host's settings at startup without an event.
     func restoreHostSettings(_ value: HostSettings) {
-        hostSettings = value
+        hostSettings = withUnavailableModels(value)
     }
 
-    /// Records the host's settings and publishes `host.settings`, only when they changed.
+    /// Records the host's settings and publishes `host.settings`, only when they changed. `unavailableModels` is the
+    /// store's own (`recordUnavailableModel`), whatever `value` says.
     func setHostSettings(_ value: HostSettings) {
+        let value = withUnavailableModels(value)
         guard value != hostSettings else { return }
         hostSettings = value
         publish(.hostSettingsUpdated(value))
+    }
+
+    /// Per provider, the models refused as not found since start (#814), oldest first; memory only.
+    private(set) var unavailableModels: [ProviderID: [String]] = [:]
+    /// At most this many per provider: a new one past it drops the oldest.
+    static let maxUnavailableModels = 16
+
+    /// Lists `model` as refused for `provider` (republishing the host settings), once.
+    func recordUnavailableModel(_ model: String, provider: ProviderID) {
+        var list = unavailableModels[provider] ?? []
+        guard !list.contains(model) else { return }
+        list.append(model)
+        unavailableModels[provider] = Array(list.suffix(Self.maxUnavailableModels))
+        republishUnavailableModels()
+    }
+
+    /// `model` ran a turn for `provider`: it is no longer listed as refused.
+    func clearUnavailableModel(_ model: String, provider: ProviderID) {
+        guard var list = unavailableModels[provider], list.contains(model) else { return }
+        list.removeAll { $0 == model }
+        unavailableModels[provider] = list.isEmpty ? nil : list
+        republishUnavailableModels()
+    }
+
+    private func withUnavailableModels(_ value: HostSettings) -> HostSettings {
+        var value = value
+        value.unavailableModels = unavailableModels.isEmpty ? nil : unavailableModels
+        return value
+    }
+
+    /// The settings as published, with the current list; nothing before the host settings are first resolved.
+    private func republishUnavailableModels() {
+        guard let hostSettings else { return }
+        setHostSettings(hostSettings)
     }
 
     /// Records the drain (nil: none) and publishes `daemon.drain`, only when it changed.

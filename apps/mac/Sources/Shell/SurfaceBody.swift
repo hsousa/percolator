@@ -388,7 +388,18 @@ private struct AgentSurfaceHost: View, Equatable {
             heldMessages: store.heldMessages.filter { $0.from == sessionID },
             onAnswerHeld: { [weak store] id, release in try await store?.answerHeldMessage(id, release: release) },
             // The host's spawn budget (ADR 0023), named on a spawn card (#941).
-            spawnBudget: SpawnBudgetSetting(host: store.hostSettings).total
+            spawnBudget: SpawnBudgetSetting(host: store.hostSettings).total,
+            // A refused model (#814): the write goes to the layer it came from (`ModelProblemFix`), read when clicked.
+            onFixModel: { action in
+                guard let current = store.session(sessionID), let agent = current.agents.first(where: { $0.id == agentID }),
+                      let problem = agent.modelProblem,
+                      let fixes = ModelProblemFix.write(
+                          action, for: problem, agent: agent, project: current.projectID,
+                          projectProvider: store.project(current.projectID)?.defaultProvider) else { return }
+                Task {
+                    do { try await store.apply(fixes) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
+                }
+            }
         )
         // The agent's transcript layouts (ADR 0014), kept with its warm session: a switch back lays nothing out.
         .environment(\.transcriptLayouts, TranscriptLayoutSource(scope: actions.host, agent: agentID))

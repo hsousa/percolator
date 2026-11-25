@@ -65,6 +65,8 @@ struct ClaudeAdapter {
 
     /// The model of the last top-level assistant message (stream mode), which picks the result's `modelUsage` entry.
     private var lastAssistantModel: String?
+    /// The turn's main-thread assistant message said `error: "model_not_found"` (#814); reported at the turn's result.
+    private var modelNotFoundInTurn = false
 
     /// The turn being decoded is the daemon's idle compaction (#449, `ClaudeConnection.beginTurn`): its compaction notice
     /// says "Compacted while idle".
@@ -198,6 +200,7 @@ struct ClaudeAdapter {
             var outputs: [ProviderOutput] = assistant(json["message"] ?? .null, parent: parent, sentAt: sentAt()).map { .event($0) }
             // Only the main thread's last message says how full the context is; a subagent has a context of its own.
             if mode == .stream, parent == nil {
+                if json["error"]?.stringValue == Self.modelNotFoundError { modelNotFoundInTurn = true }
                 if let model = json["message"]?["model"]?.stringValue, model != "<synthetic>" { lastAssistantModel = model }
                 outputs += Self.usageOutputs(json["message"]?["usage"])
             }
@@ -214,7 +217,9 @@ struct ClaudeAdapter {
             )
             let window = contextWindow(json["modelUsage"]).map { [ProviderOutput.contextWindow($0.window, model: $0.model)] } ?? []
             // A turn a background task's notification woke the idle agent for (#484), said right before its end.
-            let woken: [ProviderOutput] = json["origin"]?["kind"]?.stringValue == Self.taskNotificationOrigin ? [.taskNotificationTurn] : []
+            var woken: [ProviderOutput] = json["origin"]?["kind"]?.stringValue == Self.taskNotificationOrigin ? [.taskNotificationTurn] : []
+            // A turn refused for its model (#814): said right before its end, so the problem is recorded with it.
+            if takeModelNotFound(json, isError: result.isError) { woken.append(.modelUnavailable) }
             // A turn refused by a usage limit: the limit first, so it is recorded before the turn ends.
             if result.isError, let limit = LimitDetector.limit(fromResultText: result.text, apiErrorStatus: json["api_error_status"]?.intValue) {
                 return window + [.event(.limitReached(limit))] + woken + [.event(.turnCompleted(result))]
@@ -244,6 +249,18 @@ struct ClaudeAdapter {
             if type == "tool_progress" { return Self.toolProgress(json).map { [.event(.toolActivity($0))] } ?? [] }
             return Self.ignoredTypes.contains(type) ? [] : [.event(.unrecognized(Self.capped(json)))]
         }
+    }
+
+    /// Claude's error for a model the API doesn't know or the account can't use, on the synthetic assistant message.
+    static let modelNotFoundError = "model_not_found"
+
+    /// Whether an error `result` ends a turn refused for its model (#814): the turn's assistant said `model_not_found`, or
+    /// the result says HTTP 404 `not_found_error`. Never text matching. Resets the turn's flag either way.
+    private mutating func takeModelNotFound(_ json: JSONValue, isError: Bool) -> Bool {
+        defer { modelNotFoundInTurn = false }
+        guard isError else { return false }
+        let notFound = json["api_error_status"]?.intValue == 404 && json["api_error_type"]?.stringValue == "not_found_error"
+        return modelNotFoundInTurn || notFound
     }
 
     /// A `tool_progress` line (#586) as the running tool's elapsed time. A heartbeat's own `tool_use_id` is synthetic

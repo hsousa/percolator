@@ -177,12 +177,13 @@ private struct SidebarSelectionFill: View {
     }
 }
 
-/// What animates the sidebar: the layout (order, groups, sorts), the projects and sessions shown (a session added or
-/// archived fades in/out) and the collapsed groups.
+/// What animates the sidebar: the layout (order, groups, sorts), the projects and rows shown (a session added or
+/// archived fades in/out; a re-sort alone doesn't) and the collapsed groups.
 private struct SidebarAnimationKey: Equatable {
     let layout: SidebarLayout
     let ids: [ProjectID]
-    let sessionIDs: [SessionID]
+    /// From the model's rows, never `store.sidebarSessions`: that keeps archived sessions, so archiving changes nothing.
+    let rowIDs: Set<SidebarRowID>
     let collapsed: Set<GroupID>
     let collapsedProjects: Set<ProjectID>
     let collapsedParents: Set<SessionID>
@@ -347,7 +348,7 @@ struct SidebarView: View {
         .animation(
             Motion.toggle(reduceMotion: reduceMotion),
             value: SidebarAnimationKey(
-                layout: layout, ids: store.projects.map(\.id), sessionIDs: store.sidebarSessions.map(\.id), collapsed: scene.collapsedGroupIDs,
+                layout: layout, ids: store.projects.map(\.id), rowIDs: Set(rows.map(\.id)), collapsed: scene.collapsedGroupIDs,
                 collapsedProjects: scene.collapsedProjectIDs, collapsedParents: scene.collapsedParentIDs
             )
         )

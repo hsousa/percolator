@@ -14,6 +14,8 @@ extension Color {
     static var platformTextBackground: Color { Color(nsColor: .textBackgroundColor) }
     /// A window's background (`windowBackgroundColor`; iOS `systemBackground`).
     static var platformWindowBackground: Color { Color(nsColor: .windowBackgroundColor) }
+    /// The tertiary label colour (`tertiaryLabelColor`; iOS `tertiaryLabel`).
+    static var platformTertiaryLabel: Color { Color(nsColor: .tertiaryLabelColor) }
 
     /// sRGB `light` in the light appearance, `dark` in the dark one (components 0...1; `ProjectTint`, `SyntaxPalette`).
     static func appearance(light: UnitRGB, dark: UnitRGB) -> Color {
@@ -38,6 +40,8 @@ extension Color {
     static var platformTextBackground: Color { Color(uiColor: .systemBackground) }
     /// A window's background (`windowBackgroundColor`; iOS `systemBackground`).
     static var platformWindowBackground: Color { Color(uiColor: .systemBackground) }
+    /// The tertiary label colour (`tertiaryLabelColor`; iOS `tertiaryLabel`).
+    static var platformTertiaryLabel: Color { Color(uiColor: .tertiaryLabel) }
 
     /// sRGB `light` in the light appearance, `dark` in the dark one (components 0...1; `ProjectTint`, `SyntaxPalette`).
     static func appearance(light: UnitRGB, dark: UnitRGB) -> Color {

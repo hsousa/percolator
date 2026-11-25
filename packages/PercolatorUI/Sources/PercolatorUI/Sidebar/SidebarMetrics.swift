@@ -81,7 +81,7 @@ public enum SidebarMetrics {
 
 /// The parts of a sidebar row whose frames the layout tests read (anchors only: nothing is measured at run time).
 enum SidebarLayoutPart: Hashable, Sendable {
-    case title, tile, glyph, approvalTool, approvalButtons, collapse
+    case title, tile, glyph, approvalTool, approvalButtons, collapse, childrenToggle
 }
 
 struct SidebarLayoutAnchors: PreferenceKey {

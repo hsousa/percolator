@@ -225,6 +225,7 @@ private struct SlotQueueRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: Spacing.s) {
                     ProjectTile(icon: tile.icon, tint: tile.tint, image: tile.image)
+                        .environment(\.sidebarGeometry, .mac)
                         .scaleEffect(Self.tileSize / SidebarMetrics.tile)
                         .frame(width: Self.tileSize, height: Self.tileSize)
                     Text(verbatim: presentation.title).lineLimit(1).truncationMode(.tail)

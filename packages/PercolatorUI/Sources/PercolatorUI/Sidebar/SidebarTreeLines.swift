@@ -2,21 +2,22 @@ import PercolatorClient
 import SwiftUI
 
 /// A session row's piece of the tree (#894): the trunk through the row (to the elbow only on the last row) and the elbow
-/// to the glyph, ├ (a sibling follows) or └ (rounded). Geometry from `SidebarMetrics`; drawn per row, never as one
+/// to the glyph, ├ (a sibling follows) or └ (rounded). Sizes from `geometry`; drawn per row, never as one
 /// overlay, so List reuse can't break it. `elbowY` is the title line's middle in the row.
 struct SidebarTreeElbow: Shape {
     let projectLeading: CGFloat
     let isLast: Bool
     let elbowY: CGFloat
     var nesting: SidebarTreeNesting = .top
+    var geometry: SidebarGeometry = .mac
 
     func path(in rect: CGRect) -> Path {
         if case .child(let trunkContinues) = nesting { return childPath(in: rect, trunkContinues: trunkContinues) }
         var path = topPath(in: rect)
         if nesting == .parent {
             // The children's trunk leaves the parent's glyph `treeElbowGap` below it, as an elbow stops short of one.
-            let x = SidebarMetrics.childTrunkX(projectLeading: projectLeading)
-            path.move(to: CGPoint(x: x, y: elbowY + SidebarMetrics.glyph / 2 + SidebarMetrics.treeElbowGap))
+            let x = geometry.childTrunkX(projectLeading: projectLeading)
+            path.move(to: CGPoint(x: x, y: elbowY + geometry.glyph / 2 + geometry.elbowGap))
             path.addLine(to: CGPoint(x: x, y: rect.maxY))
         }
         return path
@@ -27,13 +28,13 @@ struct SidebarTreeElbow: Shape {
     private func childPath(in rect: CGRect, trunkContinues: Bool) -> Path {
         var path = Path()
         if trunkContinues {
-            let outer = SidebarMetrics.trunkX(projectLeading: projectLeading)
+            let outer = geometry.trunkX(projectLeading: projectLeading)
             path.move(to: CGPoint(x: outer, y: rect.minY))
             path.addLine(to: CGPoint(x: outer, y: rect.maxY))
         }
-        let x = SidebarMetrics.childTrunkX(projectLeading: projectLeading)
-        let end = SidebarMetrics.childElbowEnd(projectLeading: projectLeading)
-        let radius = SidebarMetrics.treeElbowRadius
+        let x = geometry.childTrunkX(projectLeading: projectLeading)
+        let end = geometry.childElbowEnd(projectLeading: projectLeading)
+        let radius = geometry.elbowRadius
         path.move(to: CGPoint(x: x, y: rect.minY))
         if isLast {
             path.addLine(to: CGPoint(x: x, y: elbowY - radius))
@@ -47,9 +48,9 @@ struct SidebarTreeElbow: Shape {
     }
 
     private func topPath(in rect: CGRect) -> Path {
-        let x = SidebarMetrics.trunkX(projectLeading: projectLeading)
-        let end = projectLeading + SidebarMetrics.sessionGlyphIndent - SidebarMetrics.treeElbowGap
-        let radius = SidebarMetrics.treeElbowRadius
+        let x = geometry.trunkX(projectLeading: projectLeading)
+        let end = geometry.elbowEnd(projectLeading: projectLeading)
+        let radius = geometry.elbowRadius
         var path = Path()
         if isLast {
             path.move(to: CGPoint(x: x, y: rect.minY))
@@ -71,10 +72,17 @@ struct SidebarTreeLine: View {
     let projectLeading: CGFloat
     let isLast: Bool
     let nesting: SidebarTreeNesting
+    /// The title line's middle; nil = the Mac's fixed `SidebarMetrics.sessionElbowY`.
+    var elbowY: CGFloat?
+    @Environment(\.sidebarGeometry) private var geometry
 
     var body: some View {
-        SidebarTreeElbow(projectLeading: projectLeading, isLast: isLast, elbowY: SidebarMetrics.sessionElbowY, nesting: nesting)
-            .stroke(Color.secondary.opacity(SidebarMetrics.treeLineOpacity), style: StrokeStyle(lineWidth: SidebarMetrics.treeLineWidth, lineCap: .round))
+        SidebarTreeElbow(
+            projectLeading: projectLeading, isLast: isLast, elbowY: elbowY ?? SidebarMetrics.sessionElbowY, nesting: nesting,
+            geometry: geometry
+        )
+            // Butt caps: a round one reaches into the next row, a darker dot where the translucent strokes overlap.
+            .stroke(Color.secondary.opacity(SidebarMetrics.treeLineOpacity), style: StrokeStyle(lineWidth: SidebarMetrics.treeLineWidth, lineCap: .butt))
             .accessibilityHidden(true)
     }
 }
@@ -82,13 +90,26 @@ struct SidebarTreeLine: View {
 /// The trunk's first piece, under a project header's tile: flush from the tile's bottom to the header's bottom edge.
 struct SidebarTrunkStub: View {
     let projectLeading: CGFloat
+    let height: CGFloat
+    @Environment(\.sidebarGeometry) private var geometry
 
     var body: some View {
-        Rectangle()
-            .fill(Color.secondary.opacity(SidebarMetrics.treeLineOpacity))
-            .frame(width: SidebarMetrics.treeLineWidth, height: SidebarMetrics.headerVerticalPadding)
-            .offset(x: SidebarMetrics.trunkX(projectLeading: projectLeading) - SidebarMetrics.treeLineWidth / 2)
+        // Stroked as the rows' trunk is: a filled rectangle snaps to other pixels at 3x, a visible step under the tile.
+        VerticalLine(x: geometry.trunkX(projectLeading: projectLeading))
+            .stroke(Color.secondary.opacity(SidebarMetrics.treeLineOpacity), lineWidth: SidebarMetrics.treeLineWidth)
+            .frame(height: max(0, height))
             .accessibilityHidden(true)
+    }
+}
+
+private struct VerticalLine: Shape {
+    let x: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + x, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.minX + x, y: rect.maxY))
+        return path
     }
 }
 

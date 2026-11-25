@@ -8,6 +8,7 @@ public struct SidebarSelectionBackground: View {
     private let selected: Bool
     private let needsAttention: Bool
     @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.sidebarGeometry) private var geometry
 
     public init(selected: Bool, needsAttention: Bool = false) {
         self.selected = selected
@@ -16,7 +17,7 @@ public struct SidebarSelectionBackground: View {
 
     public var body: some View {
         if selected {
-            let shape = RoundedRectangle(cornerRadius: SidebarMetrics.selectionCornerRadius, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: geometry.selectionCornerRadius, style: .continuous)
             shape
                 .fill(
                     appearsActive
@@ -30,7 +31,7 @@ public struct SidebarSelectionBackground: View {
                         )
                     }
                 }
-                .padding(.horizontal, SidebarMetrics.selectionInset)
+                .padding(.horizontal, geometry.selectionInset)
         }
     }
 }

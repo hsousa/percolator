@@ -68,10 +68,10 @@ struct StatusGlyphStyle: Equatable, Sendable {
 
     /// The glyph's colour. Green is darkened in light mode: system green is too pale on the sidebar's gray. The idle ring
     /// is as soft as the tree lines.
-    func color(in scheme: ColorScheme) -> Color {
+    func color(in scheme: ColorScheme, tertiaryIdle: Bool = false) -> Color {
         switch tone {
         case .green: scheme == .light ? Color.green.mix(with: .black, by: 0.25) : .green
-        case .faint: Color.secondary.opacity(SidebarMetrics.treeLineOpacity)
+        case .faint: tertiaryIdle ? .platformTertiaryLabel : Color.secondary.opacity(SidebarMetrics.treeLineOpacity)
         case .gray: .secondary
         case .orange: .statusWaiting
         case .blue: .blue
@@ -86,11 +86,12 @@ struct StatusGlyphStyle: Equatable, Sendable {
 /// tasks icon); when idle, a gray circle
 /// for a session (`kind`), else nothing. Fixed size, so it never truncates; `reservesSpace` keeps its square even
 /// when it draws nothing (the gutter, so the text never shifts). Decorative: the row's label says the state; the tooltip
-/// is the row's (the session row puts it on the glyph too, outside its leaf).
+/// is the row's (the session row puts it on the glyph too, outside its leaf). Its size is the `sidebarGeometry`'s.
 public struct StatusGlyph: View {
     private let style: StatusGlyphStyle
     private let reservesSpace: Bool
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.sidebarGeometry) private var geometry
 
     public init(_ state: SidebarModel.GlyphState, kind: SidebarModel.Kind? = nil, reservesSpace: Bool = false) {
         style = StatusGlyphStyle(state: state, kind: kind)
@@ -107,12 +108,12 @@ public struct StatusGlyph: View {
                 GlyphSpinner(color: style.color(in: scheme))
             case .ring:
                 // The spinner's ring at rest: same size and stroke, so idle and working read as one family.
-                Circle().strokeBorder(style.color(in: scheme), lineWidth: SidebarMetrics.spinnerLineWidth)
+                Circle().strokeBorder(style.color(in: scheme, tertiaryIdle: geometry.tertiaryIdleRing), lineWidth: SidebarMetrics.spinnerLineWidth)
             case .symbol(let name):
                 symbol(name)
             }
         }
-        .frame(width: SidebarMetrics.glyph, height: SidebarMetrics.glyph)
+        .frame(width: geometry.glyph, height: geometry.glyph)
         .fixedSize()
         .accessibilityHidden(true)
     }

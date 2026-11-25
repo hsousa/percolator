@@ -131,7 +131,7 @@ enum ProjectIconImages {
     }
 }
 
-/// The project's 30pt tile: tinted (or gray) with a white glyph; an image keeps its colours
+/// The project's tile (`sidebarGeometry.tile`): tinted (or gray) with a white glyph; an image keeps its colours
 /// (aspect fill, clipped to the tile, hairline edge). Without image bytes (loading, removed,
 /// failed) an `.image` icon is the default tile. Decorative.
 public struct ProjectTile: View {
@@ -139,6 +139,7 @@ public struct ProjectTile: View {
     private let image: PlatformImage?
     private let accessibilityID: String?
     private let accessibilityText: String
+    @Environment(\.sidebarGeometry) private var geometry
 
     /// `accessibilityID` makes the tile an element of its own (value = `ProjectIcon.accessibilityValue`); nil keeps it hidden.
     @MainActor
@@ -154,9 +155,9 @@ public struct ProjectTile: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: SidebarMetrics.tileCornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: geometry.tileCornerRadius, style: .continuous)
         content
-            .frame(width: SidebarMetrics.tile, height: SidebarMetrics.tile)
+            .frame(width: geometry.tile, height: geometry.tile)
             .background(fill, in: shape)
             .clipShape(shape)
             .overlay {
@@ -172,10 +173,10 @@ public struct ProjectTile: View {
                 .resizable()
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fill)
-                .frame(width: SidebarMetrics.tile, height: SidebarMetrics.tile)
+                .frame(width: geometry.tile, height: geometry.tile)
         } else if case .symbol(let name) = style.glyph {
             Image(systemName: name)
-                .font(.body.weight(.semibold))
+                .font((geometry.tileSymbolSize.map { Font.system(size: $0) } ?? .body).weight(.semibold))
                 .foregroundStyle(style.glyphIsWhite ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
         }
     }

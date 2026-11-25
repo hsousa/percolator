@@ -30,10 +30,12 @@ class PercolatorCompanionUITestCase: XCTestCase {
     }
 
     /// Launches the app paired with `fixture` (nil: unpaired).
+    /// `textSize`: a content size category to launch at (`UICTContentSizeCategoryAccessibilityXL`); nil = the device's.
     @discardableResult
-    func launchApp(pairedWith fixture: Fixture?) -> XCUIApplication {
+    func launchApp(pairedWith fixture: Fixture?, textSize: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-UITesting"]
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         if let fixture { app.launchArguments += ["-PercolatorPairingLink", fixture.link] }
         app.launch()
         return app

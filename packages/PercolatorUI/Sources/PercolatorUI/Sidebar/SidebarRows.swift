@@ -41,8 +41,8 @@ public enum SidebarTreeNesting: Equatable, Sendable {
 /// Allow / Deny below. Provider, account, branch, where it runs and the shared-folder marker are in the tooltip and the
 /// accessibility label, no state wording or git changes in the row (#589).
 ///
-/// The row fills the List row's width (so does its selection); its glyph sits at `SidebarMetrics.gutterCentre(textInset:)`
-/// and its title at `leadingInset` (`SidebarMetrics.sessionTextInset(projectLeading:)`). The host gives the List row no
+/// The row fills the List row's width (so does its selection); its glyph sits at `gutterCentre(textInset:)` and its
+/// title at `leadingInset` (`sessionTextInset(projectLeading:)`, both of the `sidebarGeometry`). The host gives the List row no
 /// vertical inset: the row pads itself so its tree line is continuous from one row to the next.
 ///
 /// Accessibility: the title is the one leaf element with the combined label and `rowID` (given here, so the host never
@@ -57,6 +57,7 @@ public struct SidebarSessionRowView: View {
     private let rowID: String?
     private let respond: ((PermissionDecision) -> Void)?
     private let toggleChildren: (() -> Void)?
+    @Environment(\.sidebarGeometry) private var geometry
 
     public init(
         content: SidebarRowContent, title: String? = nil, providerBadge: ProviderBadge.Label? = nil,
@@ -89,7 +90,7 @@ public struct SidebarSessionRowView: View {
 
     public var body: some View {
         let style = SidebarRowStyle(content: content)
-        let glyphLeading = max(0, SidebarMetrics.gutterCentre(textInset: leadingInset) - SidebarMetrics.glyph / 2)
+        let glyphLeading = max(0, geometry.gutterCentre(textInset: leadingInset) - geometry.glyph / 2)
         VStack(alignment: .leading, spacing: SidebarMetrics.lineSpacing) {
             HStack(spacing: 0) {
                 StatusGlyph(content.displayGlyph, kind: content.kind, reservesSpace: true)
@@ -99,24 +100,35 @@ public struct SidebarSessionRowView: View {
                 SessionTitleLine(
                     content: content, title: title ?? content.name, weight: style.titleWeight, leaf: leaf, toggleChildren: toggleChildren
                 )
-                    .padding(.leading, max(0, leadingInset - glyphLeading - SidebarMetrics.glyph))
+                    .padding(.leading, max(0, leadingInset - glyphLeading - geometry.glyph))
             }
-            .frame(height: SidebarMetrics.sessionLineHeight)
+            .frame(height: geometry.sessionLineHeight)
             if let tool = SidebarRowText.approvalTool(content.pending), let pending = content.pending {
                 ApprovalPart(
                     tool: tool, pending: pending,
-                    inlineWidth: SidebarMetrics.approvalWrapWidth - leadingInset - SidebarMetrics.sessionTrailingPadding,
+                    inlineWidth: SidebarMetrics.approvalWrapWidth - leadingInset - geometry.sessionTrailingPadding,
                     respond: respond
                 )
                 .padding(.leading, leadingInset)
                 .transition(.opacity)
             }
         }
-        .padding(.vertical, SidebarMetrics.sessionRowVerticalPadding)
-        .padding(.trailing, SidebarMetrics.sessionTrailingPadding)
-        .frame(maxWidth: .infinity, minHeight: SidebarMetrics.sessionRowHeight, alignment: .topLeading)
-        .background {
-            if let tree { SidebarTreeLine(projectLeading: tree.projectLeading, isLast: tree.isLast, nesting: tree.nesting) }
+        .padding(.vertical, geometry.sessionVerticalPadding)
+        .padding(.trailing, geometry.sessionTrailingPadding)
+        // A fixed title line sits at the top (the elbow's y is then the same in every row); else the content is centred.
+        .frame(
+            maxWidth: .infinity, minHeight: geometry.sessionMinHeight,
+            alignment: geometry.sessionLineHeight == nil ? .leading : .topLeading
+        )
+        .backgroundPreferenceValue(SidebarLayoutAnchors.self) { anchors in
+            if let tree {
+                GeometryReader { proxy in
+                    SidebarTreeLine(
+                        projectLeading: tree.projectLeading, isLast: tree.isLast, nesting: tree.nesting,
+                        elbowY: geometry.sessionLineHeight == nil ? anchors[.title].map { proxy[$0].midY } : nil
+                    )
+                }
+            }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: SidebarRowText.approvalTool(content.pending))
         .accessibilityElement(children: .contain)
@@ -145,9 +157,11 @@ public struct SidebarProjectHeaderView: View {
     private let onToggleCollapse: (() -> Void)?
     private let leadingPadding: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.sidebarGeometry) private var geometry
 
-    /// `leadingPadding`: the tile's distance from the row's leading edge (`SidebarMetrics.memberProjectLeading` or
-    /// `topLevelProjectLeading`); session rows under it take `SidebarMetrics.sessionTextInset(projectLeading:)`.
+    /// `leadingPadding`: the tile's distance from the row's leading edge (the Mac's `SidebarMetrics.memberProjectLeading`
+    /// or `topLevelProjectLeading`, else the geometry's `projectLeading`); session rows under it take its
+    /// `sessionTextInset(projectLeading:)`.
     public init(
         projectName: String, icon: ProjectIcon, iconImage: ProjectTileImage? = nil, tint: String?,
         rollup: SidebarModel.Rollup? = nil, collapsed: Bool = false, showsTrunk: Bool = false, selected: Bool, hovering: Bool,
@@ -181,7 +195,7 @@ public struct SidebarProjectHeaderView: View {
     }
 
     public var body: some View {
-        HStack(spacing: SidebarMetrics.nameGap) {
+        HStack(spacing: geometry.nameGap) {
             ProjectTile(icon: icon, tint: tint, image: iconImage, accessibilityID: "project-tile-\(projectName)")
                 .sidebarAnchor(.tile)
                 .overlay { collapseControl }
@@ -199,11 +213,20 @@ public struct SidebarProjectHeaderView: View {
             }
         }
         .padding(.leading, leadingPadding)
-        .padding(.trailing, SidebarMetrics.headerHorizontalPadding)
-        .padding(.vertical, SidebarMetrics.headerVerticalPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottomLeading) {
-            if showsTrunk { SidebarTrunkStub(projectLeading: leadingPadding) }
+        .padding(.trailing, geometry.headerTrailingPadding)
+        .padding(.vertical, geometry.headerVerticalPadding)
+        .frame(maxWidth: .infinity, minHeight: geometry.headerMinHeight, alignment: .leading)
+        .overlayPreferenceValue(SidebarLayoutAnchors.self) { anchors in
+            if showsTrunk {
+                GeometryReader { proxy in
+                    // From the tile's bottom edge to the row's, whatever their heights.
+                    if let tile = anchors[.tile].map({ proxy[$0] }) {
+                        SidebarTrunkStub(projectLeading: leadingPadding, height: proxy.size.height - tile.maxY)
+                            .frame(maxHeight: .infinity, alignment: .bottomLeading)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsNewSession)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: collapsed)
@@ -216,12 +239,12 @@ public struct SidebarProjectHeaderView: View {
         if hovering || collapsed, let onToggleCollapse {
             Button(action: onToggleCollapse) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: SidebarMetrics.tileCornerRadius, style: .continuous).fill(.black.opacity(0.35))
+                    RoundedRectangle(cornerRadius: geometry.tileCornerRadius, style: .continuous).fill(.black.opacity(0.35))
                     Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
                 }
-                .frame(width: SidebarMetrics.tile, height: SidebarMetrics.tile)
+                .frame(width: geometry.tile, height: geometry.tile)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -266,11 +289,14 @@ private struct SessionTitleLine: View {
                     .padding(.leading, Spacing.s)
                     .accessibilityHidden(true)
             }
-            if items.contains(.childrenRollup), let style = content.childrenRollup.flatMap(SidebarRollupStyle.init) {
+            let rollup = items.contains(.childrenRollup) ? content.childrenRollup.flatMap(SidebarRollupStyle.init) : nil
+            if let style = rollup {
                 SidebarRollupBadge(style: style).padding(.leading, Spacing.s).transition(.opacity)
             }
             if items.contains(.childrenToggle) {
-                ChildrenToggle(name: content.name, collapsed: content.childrenCollapsed, action: toggleChildren)
+                ChildrenToggle(
+                    name: content.name, collapsed: content.childrenCollapsed, besideRollup: rollup != nil, action: toggleChildren
+                )
                     .padding(.leading, Spacing.xs)
             }
         }
@@ -281,17 +307,35 @@ private struct SessionTitleLine: View {
 private struct ChildrenToggle: View {
     let name: String
     let collapsed: Bool
+    /// A count precedes it: its slot is the chevron's own, so the two sit together.
+    let besideRollup: Bool
     let action: (() -> Void)?
+    @Environment(\.sidebarGeometry) private var geometry
 
     var body: some View {
+        if let target = geometry.toggleTarget {
+            // A full-size target over a flat slot, so it adds no height to the row. Beside a count the slot is narrow
+            // and the target reaches back over it (the count takes no taps).
+            Color.clear
+                .frame(width: besideRollup ? geometry.glyph : target, height: 0)
+                .overlay(alignment: .trailing) {
+                    button(width: target, height: target, alignment: .trailing).frame(width: target, height: target)
+                }
+        } else {
+            button(width: geometry.glyph, height: geometry.sessionLineHeight, alignment: .center)
+        }
+    }
+
+    private func button(width: CGFloat, height: CGFloat?, alignment: Alignment) -> some View {
         Button { action?() } label: {
             Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .frame(width: SidebarMetrics.glyph, height: SidebarMetrics.sessionLineHeight)
+                .frame(width: width, height: height, alignment: alignment)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .sidebarAnchor(.childrenToggle)
         .help(collapsed ? Text("Expand children", bundle: #bundle) : Text("Collapse children", bundle: #bundle))
         .accessibilityLabel(collapsed ? Text("Expand children", bundle: #bundle) : Text("Collapse children", bundle: #bundle))
         .accessibilityIdentifier("session-children-toggle-\(name)")
@@ -506,6 +550,8 @@ public struct SidebarSessionDragPreview: View {
         .padding(.vertical, SidebarMetrics.sessionRowVerticalPadding)
         // Its own size: a drag preview is proposed next to nothing, which squeezes a truncating title to zero width.
         .fixedSize()
+        // A Mac view: its sizes are `SidebarMetrics`.
+        .environment(\.sidebarGeometry, .mac)
     }
 }
 

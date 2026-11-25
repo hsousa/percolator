@@ -95,7 +95,9 @@ struct ShellView: View {
 
     @ViewBuilder private var sidebar: some View {
         if let host = shown {
-            SessionsList(host: host, hosts: hosts, scene: $scene, device: UIDevice.current.model)
+            SessionsList(
+                host: host, hosts: hosts, scene: $scene, device: UIDevice.current.model, besideDetail: sizeClass != .compact
+            )
                 // A host switch starts a fresh list (no search carried over).
                 .id(host.ref)
         } else {

@@ -11,12 +11,18 @@ struct SessionsList: View {
     let hosts: HostsStore
     @Binding var scene: ClientSceneState
     let device: String
+    /// The list shows beside its detail. The shell says so: a split view's sidebar column reports a compact size class.
+    let besideDetail: Bool
 
     @State private var query = ""
     /// A detach awaiting the person's answer (#704), from a child row's long-press menu.
     @State private var detaching: DetachConfirmation?
     @State private var errorText: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 100 at the default text size, following the body style: the rows' tile, glyph and tree columns scale with it.
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 100
+
+    private var geometry: SidebarGeometry { .touch(scale: textScale / 100) }
 
     var body: some View {
         let header = HostHeaderModel(host)
@@ -42,7 +48,9 @@ struct SessionsList: View {
         let items = model.items(matching: query) { row in
             row.git?.branch ?? store.session(row.id).flatMap(SidebarRowInputs.fallbackBranch(of:))
         }
-        // One card per group (its members together under its header) or per top-level project (#621).
+        // Flat, as the Mac sidebar (#976): group headers, project headers and session rows, no cards or separators; air
+        // above a group header and above a project that follows another.
+        let cards = SidebarModel.cards(items)
         return List(selection: $scene.selection) {
             // Agents asking to start a child session (#699): the person answers here, oldest first (the Mac shows the card
             // in the asking session's surface; this app has none yet).
@@ -68,29 +76,32 @@ struct SessionsList: View {
                 }
                 .accessibilityIdentifier("held-messages")
             }
-            ForEach(SidebarModel.cards(items)) { card in
+            ForEach(cards) { card in
                 switch card {
                 case .group(let group, let members):
-                    Section {
-                        ForEach(members) { section in
-                            ProjectRows(
-                                section: section, store: store, endsBeforeAnotherProject: section.id != members.last?.id,
-                                actions: rowActions
-                            )
-                        }
-                    } header: {
-                        // Search ignores collapse: a toggle then would change nothing visible.
-                        GroupHeaderButton(header: group) { toggle(group) }
-                            .disabled(searching)
+                    // Search ignores collapse: a toggle then would change nothing visible.
+                    GroupHeaderButton(header: group) { toggle(group) }
+                        .disabled(searching)
+                        .modifier(FlatRow(topSpace: card.id == cards.first?.id ? 0 : Spacing.m))
+                        .selectionDisabled()
+                    ForEach(members) { section in
+                        ProjectRows(
+                            section: section, store: store, followsAnotherProject: section.id != members.first?.id,
+                            actions: rowActions, besideDetail: besideDetail, selected: scene.selection
+                        )
                     }
                 case .project(let section):
-                    Section {
-                        ProjectRows(section: section, store: store, endsBeforeAnotherProject: false, actions: rowActions)
-                    }
+                    ProjectRows(
+                        section: section, store: store, followsAnotherProject: card.id != cards.first?.id,
+                        actions: rowActions, besideDetail: besideDetail, selected: scene.selection
+                    )
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
+        // The tree's rows set their own height (`SidebarGeometry`): the List's floor would pad them apart.
+        .environment(\.defaultMinListRowHeight, geometry.sessionMinHeight)
+        .environment(\.sidebarGeometry, geometry)
         .safeAreaInset(edge: .top, spacing: 0) {
             if let conflict {
                 Label(conflict, systemImage: "exclamationmark.triangle.fill")
@@ -167,38 +178,37 @@ struct SessionsList: View {
     }
 }
 
-/// A group's header: a quiet small-caps label (#894), and while collapsed its project count and the waiting sessions
-/// inside. Tap toggles.
+/// A group's header, as the Mac's (#976): a quiet semibold label with its chevron after the name, and while collapsed
+/// the waiting sessions inside. Tap toggles.
 private struct GroupHeaderButton: View {
     let header: SidebarModel.GroupHeader
     let toggle: () -> Void
+    @Environment(\.sidebarGeometry) private var geometry
 
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: Spacing.s) {
                 Text(header.name).lineLimit(1)
-                    .textCase(nil)
-                    .font(.footnote.weight(.semibold).smallCaps())
-                if header.isCollapsed {
-                    Text(verbatim: "· \(header.projectCount)").fontWeight(.regular)
-                }
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.bold))
+                    .rotationEffect(.degrees(header.isCollapsed ? 0 : 90))
                 Spacer(minLength: Spacing.s)
                 if header.isCollapsed, header.attentionCount > 0 {
                     Text(verbatim: "\(header.attentionCount)")
-                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .font(.caption.weight(.bold).monospacedDigit())
                         .foregroundStyle(.white)
                         .padding(.horizontal, Spacing.s)
                         .background(.statusWaiting, in: Capsule())
                 }
-                Image(systemName: "chevron.down")
-                    .rotationEffect(.degrees(header.isCollapsed ? -90 : 0))
-                    .imageScale(.small)
             }
+            .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
+            .padding(.leading, geometry.projectLeading)
+            .padding(.trailing, geometry.headerTrailingPadding)
+            .frame(maxWidth: .infinity, minHeight: geometry.sessionMinHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .textCase(nil)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits([.isHeader, .isButton])
         .accessibilityLabel(groupLabel)
@@ -213,46 +223,54 @@ private struct GroupHeaderButton: View {
     }
 }
 
-/// A project's header row and its session rows. `endsBeforeAnotherProject`: another project follows in the same card, so
-/// the separator under its last row runs from the row's leading edge instead of the title (#621).
+/// A project's header row and its session rows. `followsAnotherProject`: air above its header sets it apart.
 private struct ProjectRows: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
-    let endsBeforeAnotherProject: Bool
+    let followsAnotherProject: Bool
     let actions: SessionRowActions
+    let besideDetail: Bool
+    let selected: SceneSelection?
 
     var body: some View {
         // The header opens the project page (#892); the project's sessions follow it.
-        let rows = section.visibleRows
         ProjectHeaderRow(section: section, store: store)
-            .listRowInsets(ProjectTreeInsets.insets)
-            .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && rows.isEmpty))
-        ForEach(rows) { row in
-            SessionRow(row: row, section: section, store: store, actions: actions).tag(SceneSelection.session(row.id))
-                .listRowInsets(ProjectTreeInsets.insets)
-                .modifier(ProjectEndSeparator(active: endsBeforeAnotherProject && row.id == rows.last?.id))
+            .modifier(
+                FlatRow(
+                    besideDetail: besideDetail, selected: selected == .project(section.id),
+                    topSpace: followsAnotherProject ? Spacing.m : 0
+                )
+            )
+        ForEach(section.visibleRows) { row in
+            SessionRow(row: row, section: section, store: store, actions: actions)
+                .tag(SceneSelection.session(row.id))
+                .modifier(FlatRow(besideDetail: besideDetail, selected: selected == .session(row.id)))
         }
     }
 }
 
-/// The tree's rows pad themselves vertically (`SidebarSessionRowView`, `SidebarProjectHeaderView`), so the trunk runs
-/// unbroken from one List row to the next: no vertical row inset.
-private enum ProjectTreeInsets {
-    static let insets = EdgeInsets(top: 0, leading: Spacing.m, bottom: 0, trailing: Spacing.m)
-}
-
-/// The separator under a project's last row in a group's card starts at the row's leading edge, marking where the next
-/// project begins; other separators start at the title.
-private struct ProjectEndSeparator: ViewModifier {
-    let active: Bool
+/// A row of the flat list: it fills its cell (the rows pad themselves, so the trunk runs unbroken from one to the next)
+/// with no separator. Beside the detail the row draws its own background, so the selected one shows the Mac's inset
+/// rounded wash in place of the system's highlight.
+private struct FlatRow: ViewModifier {
+    var besideDetail = false
+    var selected = false
+    /// Air above the row's content, outside its selection wash.
+    var topSpace: CGFloat = 0
+    @Environment(\.sidebarGeometry) private var geometry
 
     func body(content: Content) -> some View {
-        // Only the active row gets the guide: an explicit one on any other row would override its title's implicit guide.
-        if active {
-            content.alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-        } else {
-            content
-        }
+        content
+            .padding(.top, topSpace)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(
+                besideDetail
+                    ? SidebarSelectionBackground(selected: selected)
+                        .environment(\.sidebarGeometry, geometry)
+                        .padding(.top, topSpace)
+                        .padding(.vertical, Spacing.xxs) : nil
+            )
     }
 }
 
@@ -260,13 +278,14 @@ private struct ProjectEndSeparator: ViewModifier {
 private struct ProjectHeaderRow: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
+    @Environment(\.sidebarGeometry) private var geometry
 
     var body: some View {
         let project = store.projects.first { $0.id == section.id }
         SidebarProjectHeaderView(
             projectName: section.name, icon: ProjectIcon(resolved: project?.settings?.effectiveIcon),
             tint: ProjectTint.shown(project?.settings), showsTrunk: !section.rows.isEmpty, selected: false, hovering: false,
-            onNewSession: nil
+            leadingPadding: geometry.projectLeading, onNewSession: nil
         )
         .tag(SceneSelection.project(section.id))
     }
@@ -286,15 +305,16 @@ private struct SessionRow: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
     let actions: SessionRowActions
+    @Environment(\.sidebarGeometry) private var geometry
 
     var body: some View {
         let session = store.session(row.id)
-        let leading = SidebarMetrics.headerHorizontalPadding
+        let leading = geometry.projectLeading
         SidebarSessionRowView(
             content: SidebarRowInputs.content(for: row, session: session, account: session.flatMap { rowAccount($0, store: store) }),
             providerBadge: rowProviderBadge(session, store: store),
             leadingInset: row.isNested
-                ? SidebarMetrics.childTextInset(projectLeading: leading) : SidebarMetrics.sessionTextInset(projectLeading: leading),
+                ? geometry.childTextInset(projectLeading: leading) : geometry.sessionTextInset(projectLeading: leading),
             tree: SidebarTreePosition(
                 projectLeading: leading, isLast: section.isLast(row), nesting: SidebarTreeNesting(row: row, in: section)
             ),

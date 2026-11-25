@@ -146,7 +146,7 @@ import Testing
         let pairing = HostPairing(device: "iPhone")
         try pairing.add(link: Self.link(), name: "Studio", hosts: hosts)
         #expect(await F.eventually {
-            pairing.phase == .failed("Invitation expired. Ask for a new one on Studio (Settings > Remote access > Pair a device…).")
+            pairing.phase == .failed("Invitation expired. Ask for a new one on Studio (Settings > Remote > Pair a Device…).")
         })
         #expect(await F.eventually { hosts.remotes.isEmpty })
     }
@@ -223,7 +223,7 @@ import Testing
 
     @Test func failureCopyNamesTheDevice() {
         #expect(HostPairing.failure(.invitationInvalid, name: "Studio", fromLink: true, device: "iPad")?
-            .contains("Settings > Remote access > Pair a device…") == true)
+            .contains("Settings > Remote > Pair a Device…") == true)
         #expect(HostPairing.Message.removalFailed("disk full") == "The host could not be removed again: disk full")
         let statuses: [RemoteHostStatus] = [
             .pairingDenied, .pairingCodeMismatch, .hostKeyChanged(expected: "a", actual: "b"), .notAuthorized, .deviceKeyUnusable,

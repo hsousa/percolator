@@ -58,7 +58,7 @@ final class TestDaemon: @unchecked Sendable {
         case none
         /// On, bound to `127.0.0.1` on a port the daemon picks.
         case on
-        /// Off, with no bind: Settings > Remote access can turn it on for This Mac only, again on a port the daemon picks
+        /// Off, with no bind: Settings > Remote turns it on at a real address, again on a port the daemon picks
         /// (read it from `remoteStatus().listening`, never `.port`).
         case off
     }
@@ -471,7 +471,7 @@ final class TestDaemon: @unchecked Sendable {
         }
     }
 
-    /// Opens an invitation (`invitation.create`, local only), as Settings > Remote access > Pair a device… would; its `link`
+    /// Opens an invitation (`invitation.create`, local only), as Settings > Remote > Pair a Device… would; its `link`
     /// is the `percolator-dev://pair?…` text. Replaces any invitation still open.
     func createInvitation() async throws -> Invitation {
         try await withConnection { client, _ in

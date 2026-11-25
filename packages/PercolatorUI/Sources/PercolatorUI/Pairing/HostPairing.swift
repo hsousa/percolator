@@ -149,16 +149,16 @@ public final class HostPairing {
             String(localized: "\(name) presented another key than the one this \(device) trusts. Nothing was trusted.", bundle: #bundle)
         case .notAuthorized: String(localized: "\(name) refused this \(device).", bundle: #bundle)
         case .invitationExpired:
-            String(localized: "Invitation expired. Ask for a new one on \(name) (Settings > Remote access > Pair a device…).", bundle: #bundle)
+            String(localized: "Invitation expired. Ask for a new one on \(name) (Settings > Remote > Pair a Device…).", bundle: #bundle)
         case .invitationUsed:
             String(localized: """
                 Already used. If that wasn't you, someone else paired with it. \
-                Revoke the new device in Settings > Devices on \(name).
+                Revoke the new device in Settings > Remote on \(name).
                 """, bundle: #bundle)
         case .invitationInvalid:
             String(localized: """
                 \(name) didn't accept this invitation: it was cancelled or replaced. \
-                Ask for a new one (Settings > Remote access > Pair a device…).
+                Ask for a new one (Settings > Remote > Pair a Device…).
                 """, bundle: #bundle)
         case .versionMismatch: String(localized: "\(name) runs another version of Percolator. Update the older one first.", bundle: #bundle)
         case .deviceKeyUnusable: String(localized: "This \(device)'s pairing key can't be read.", bundle: #bundle)

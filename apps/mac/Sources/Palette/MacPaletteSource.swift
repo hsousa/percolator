@@ -210,10 +210,9 @@ extension SettingsTab {
         (.hosts, PaletteSettingsPane(id: "hosts", title: String(localized: "Hosts"), symbol: "desktopcomputer", keywords: ["remote", "pair"])),
         (.agents, PaletteSettingsPane(id: "agents", title: String(localized: "Agents"), symbol: "cpu", keywords: ["cli", "model", "provider"])),
         (.accounts, PaletteSettingsPane(id: "accounts", title: String(localized: "Accounts"), symbol: "person.2", keywords: ["login", "usage"])),
-        (.devices, PaletteSettingsPane(id: "devices", title: String(localized: "Devices"), symbol: "iphone.and.arrow.forward", keywords: ["iphone"])),
         (.remoteAccess, PaletteSettingsPane(
-            id: "remote-access", title: String(localized: "Remote access"), symbol: "antenna.radiowaves.left.and.right",
-            keywords: ["tailscale", "network"])),
+            id: "remote-access", title: String(localized: "Remote"), symbol: "antenna.radiowaves.left.and.right",
+            keywords: ["remote access", "devices", "pair", "iphone", "tailscale", "network"])),
         (.buildQueue, PaletteSettingsPane(id: "build-queue", title: String(localized: "Build queue"), symbol: "hammer", keywords: ["slots", "xcode"])),
         (.sessionNaming, PaletteSettingsPane(id: "session-naming", title: String(localized: "Session naming"), symbol: "textformat", keywords: ["rename"])),
         (.browserSites, PaletteSettingsPane(id: "browser-sites", title: String(localized: "Browser sites"), symbol: "globe", keywords: ["cookies"])),

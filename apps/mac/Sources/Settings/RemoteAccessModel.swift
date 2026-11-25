@@ -4,11 +4,34 @@ import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
 
-/// What Settings > Devices' Remote access section shows and writes: the reach (This Mac only, or the local network /
-/// VPN on one address or on all interfaces), the port, the status and whether a device can be paired now. Pure: the
-/// section feeds it `DaemonStore.remoteStatus` and the interface list; the pair sheet adds the invitation's host key.
+/// What Settings > Remote shows and writes: on or off, the address it listens on (one of the local network / VPN, or
+/// all interfaces; never loopback only, #964: devices are never told a loopback route), the port, who may pair, the
+/// header status and whether a device can be paired now. Pure: the pane feeds it `DaemonStore.remoteStatus` and the
+/// interface list; the pair sheet adds the invitation's host key.
 struct RemoteAccessModel: Equatable {
-    enum Reach: Equatable, Sendable { case thisMac, network }
+    /// The header's status line: how it reads (`level`), what it says, and the next step for a problem.
+    struct Header: Equatable, Sendable {
+        enum Level: Equatable, Sendable { case unknown, off, reachable, problem }
+        let level: Level
+        let text: String
+        var detail: String?
+    }
+
+    /// "New devices can pair": `invitationOnly` true or false.
+    enum NewDevicePolicy: Hashable, Sendable, CaseIterable {
+        case invitationOnly, invitationOrApproval
+
+        init(invitationOnly: Bool) { self = invitationOnly ? .invitationOnly : .invitationOrApproval }
+
+        var invitationOnly: Bool { self == .invitationOnly }
+
+        var title: String {
+            switch self {
+            case .invitationOnly: String(localized: "With an invitation only")
+            case .invitationOrApproval: String(localized: "With an invitation or my approval")
+            }
+        }
+    }
 
     /// One entry of the address picker: what it is bound to (`bind`) and whether that is a wildcard.
     struct AddressOption: Identifiable, Equatable, Sendable {
@@ -106,16 +129,27 @@ struct RemoteAccessModel: Equatable {
     static let loopback = "127.0.0.1"
     static let allInterfacesAddress = "0.0.0.0"
     static let allInterfacesWarning = String(localized: """
-        All interfaces: every network this Mac is on can reach it, public Wi-Fi included. Pairing still needs a \
+        All Networks: every network this Mac is on can reach it, public Wi-Fi included. Pairing still needs a \
         one-time invitation or your approval.
         """)
     static let portMessage = String(localized: "Enter a port from 1 to 65535.")
     static let availableHint = String(localized: "Shows a QR code and a link that pair one device. Valid for 5 minutes.")
     static let offHint = String(localized: "Turn on remote access to pair a device.")
+    static let unknownText = String(localized: "Remote access status unknown")
+    static let offText = String(localized: "Off — no other device can connect.")
+    static let unreachableText = String(localized: "Not reachable from other devices.")
+    static let chooseAddressText = String(localized: "Choose an address to listen on below.")
+    static let notListeningText = String(localized: "Not listening yet.")
+    static let checkAddressText = String(localized: "Check the address and port below.")
+    static let networkFooter = String(localized: "Devices must be on the same network or VPN (e.g. Tailscale) to connect.")
+    static let newDevicesFooter = String(localized: """
+        An invitation is the QR code or link Pair a Device… shows. With your approval, a device can also ask to pair \
+        and you accept it on this Mac.
+        """)
     static let notListeningHint = String(localized: "Remote access isn't listening yet. Check the address and port.")
     static let unknownHint = String(localized: "Waiting for this Mac's remote access status.")
-    static let noAddressHint = String(localized: "No network address found. All interfaces listens on every network.")
-    static let interfacesFailedHint = String(localized: "Couldn't read this Mac's network addresses. All interfaces listens on every network.")
+    static let noAddressHint = String(localized: "No network address found. All Networks listens on every network.")
+    static let interfacesFailedHint = String(localized: "Couldn't read this Mac's network addresses. All Networks listens on every network.")
 
     let status: RemoteStatus?
     let interfaces: [RemoteInterface]
@@ -142,8 +176,26 @@ struct RemoteAccessModel: Equatable {
 
     var isEnabled: Bool { status?.enabled ?? false }
 
-    /// "Listening on …", "Remote access off" and so on (the same line the pane always showed).
-    var headline: String { DevicesPaneModel.statusText(status) }
+    /// The header's status: off, reachable at its addresses, or the problem and what to do about it.
+    var header: Header {
+        guard let status else { return Header(level: .unknown, text: Self.unknownText) }
+        guard status.enabled else { return Header(level: .off, text: Self.offText) }
+        guard hasNetworkBind else { return Header(level: .problem, text: Self.unreachableText, detail: Self.chooseAddressText) }
+        if let failure = status.failure { return Header(level: .problem, text: failure, detail: Self.checkAddressText) }
+        guard !status.listening.isEmpty else {
+            let text = failureLines.first.map { String(localized: "Not reachable: \($0)") } ?? Self.notListeningText
+            return Header(level: .problem, text: text, detail: Self.checkAddressText)
+        }
+        return Header(level: .reachable, text: String(localized: "Reachable at \(status.listening.joined(separator: ", "))"))
+    }
+
+    /// Address and port show only while it is on (turning on with no address shows them too: the section's state).
+    var showsNetwork: Bool { isEnabled }
+
+    /// Remote shows a one-line pointer to General's Full Disk Access notice: This Mac only, while on and missing.
+    static func showsFullDiskAccessPointer(isThisMac: Bool, isEnabled: Bool, notice: FullDiskAccessNotice?) -> Bool {
+        isThisMac && isEnabled && notice != nil
+    }
 
     /// "1 device connected" while the listener is up and someone is connected.
     var connectionsText: String? {
@@ -185,10 +237,11 @@ struct RemoteAccessModel: Equatable {
 
     var bind: [String] { status?.bind ?? [] }
 
-    /// Loopback only (or nothing configured yet) is This Mac only; any other bind is the network.
-    var reach: Reach {
+    /// Some bind other than loopback: a device can reach it. Loopback only (an older config, or nothing configured yet)
+    /// can't be reached by any device.
+    var hasNetworkBind: Bool {
         let loopbacks: Set<String> = [Self.loopback, "::1", "localhost"]
-        return bind.allSatisfy { loopbacks.contains($0) } ? .thisMac : .network
+        return !bind.allSatisfy { loopbacks.contains($0) }
     }
 
     private static func isWildcard(_ address: String) -> Bool {
@@ -200,7 +253,7 @@ struct RemoteAccessModel: Equatable {
     }
 
     static let allInterfacesOption = AddressOption(
-        id: allInterfacesAddress, title: String(localized: "All interfaces"), bind: [allInterfacesAddress], allInterfaces: true
+        id: allInterfacesAddress, title: String(localized: "All Networks"), bind: [allInterfacesAddress], allInterfaces: true
     )
 
     private static let virtualPrefixes = [
@@ -236,7 +289,7 @@ struct RemoteAccessModel: Equatable {
             AddressOption(id: $0.address, title: "\($0.label) · \($0.address)", bind: [$0.address], allInterfaces: false)
         }
         options.append(Self.allInterfacesOption)
-        if reach == .network, !options.contains(where: { $0.bind == bind }) {
+        if hasNetworkBind, !options.contains(where: { $0.bind == bind }) {
             options.insert(
                 AddressOption(
                     id: bind.joined(separator: ","), title: bind.joined(separator: ", "), bind: bind,
@@ -249,22 +302,28 @@ struct RemoteAccessModel: Equatable {
 
     /// The picker's selection: the option matching the configured bind.
     var selectedAddressID: String? {
-        guard reach == .network else { return nil }
+        guard hasNetworkBind else { return nil }
         return addressOptions.first { $0.bind == bind }?.id
     }
 
     /// Shown while the bind is a wildcard.
     var warning: String? {
-        reach == .network && bind.contains(where: Self.isWildcard) ? Self.allInterfacesWarning : nil
+        hasNetworkBind && bind.contains(where: Self.isWildcard) ? Self.allInterfacesWarning : nil
     }
 
     // MARK: Writes
 
-    /// Turning it on needs a bind: This Mac only when none is configured.
-    func enableParams(_ on: Bool) -> RemoteConfigureParams {
-        on && bind.isEmpty
-            ? RemoteConfigureParams(enabled: true, bind: [Self.loopback])
-            : RemoteConfigureParams(enabled: on)
+    /// Off keeps the bind. On keeps a network bind, else listens on the best real address; nil when there is none:
+    /// the section then asks for an address (`addressParams(id:enabling:)`), never picking All interfaces itself.
+    func enableParams(_ on: Bool) -> RemoteConfigureParams? {
+        guard on else { return RemoteConfigureParams(enabled: false) }
+        if hasNetworkBind { return RemoteConfigureParams(enabled: true) }
+        return bestAddress.map { RemoteConfigureParams(enabled: true, bind: [$0]) }
+    }
+
+    /// The first real (non-loopback, non-wildcard) address of the list, ranked (`rank`).
+    var bestAddress: String? {
+        addressOptions.first { !$0.allInterfaces && interfaces.contains(address: $0.id) }?.id
     }
 
     /// A real (non-loopback, non-wildcard) address the host could listen on.
@@ -278,22 +337,12 @@ struct RemoteAccessModel: Equatable {
         return interfacesFailed ? Self.interfacesFailedHint : Self.noAddressHint
     }
 
-    /// This Mac only, or the network on the first real address. Nil for the network when there is no real address:
-    /// All interfaces is never picked for the person, only by choosing it (`addressParams`).
-    func reachParams(_ reach: Reach) -> RemoteConfigureParams? {
-        switch reach {
-        case .thisMac: RemoteConfigureParams(bind: [Self.loopback])
-        case .network: addressOptions.first { !$0.allInterfaces && interfaces.contains(address: $0.id) }.map(Self.params(for:))
+    /// A pick of the address picker; a wildcard says so (the daemon refuses one that doesn't). `enabling`: the pick
+    /// answers a switch turned on with no address, so it turns remote access on too.
+    func addressParams(id: String, enabling: Bool = false) -> RemoteConfigureParams? {
+        addressOptions.first { $0.id == id }.map {
+            RemoteConfigureParams(enabled: enabling ? true : nil, bind: $0.bind, allInterfaces: $0.allInterfaces ? true : nil)
         }
-    }
-
-    /// A pick of the address picker; a wildcard says so (the daemon refuses one that doesn't).
-    func addressParams(id: String) -> RemoteConfigureParams? {
-        addressOptions.first { $0.id == id }.map(Self.params(for:))
-    }
-
-    private static func params(for option: AddressOption) -> RemoteConfigureParams {
-        RemoteConfigureParams(bind: option.bind, allInterfaces: option.allInterfaces ? true : nil)
     }
 
     func invitationOnlyParams(_ on: Bool) -> RemoteConfigureParams { RemoteConfigureParams(invitationOnly: on) }
@@ -318,6 +367,7 @@ struct RemoteAccessModel: Equatable {
         guard let status else { return .unavailable(Self.unknownHint) }
         guard status.enabled else { return .unavailable(Self.offHint) }
         guard !status.listening.isEmpty else { return .unavailable(Self.notListeningHint) }
+        guard hasNetworkBind else { return .unavailable(Self.chooseAddressText) }
         return .available
     }
 

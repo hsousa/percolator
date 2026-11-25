@@ -392,7 +392,7 @@ struct AddHostSheet: View {
                 .accessibilityIdentifier("add-host-link")
             switch model.linkInput {
             case .empty:
-                Text("Paste the link from Settings > Remote access > Pair a device… on the other Mac.")
+                Text("Paste the link from Settings > Remote > Pair a Device… on the other Mac.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             case .invalid(let message):

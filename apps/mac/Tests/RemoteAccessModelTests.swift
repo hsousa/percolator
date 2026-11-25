@@ -59,9 +59,9 @@ private enum R {
 
     @Test func noStatusIsUnknownAndOffByDefault() {
         let model = RemoteAccessModel(status: nil)
-        #expect(model.headline == "Remote access status unknown")
         #expect(!model.isEnabled)
-        #expect(model.reach == .thisMac)
+        #expect(!model.hasNetworkBind)
+        #expect(model.header == RemoteAccessModel.Header(level: .unknown, text: RemoteAccessModel.unknownText))
         #expect(model.portText == "")
         #expect(model.connectionsText == nil)
         #expect(model.failureLines.isEmpty)
@@ -71,13 +71,13 @@ private enum R {
 
     @Test func offHasNoConnectionsLine() {
         let model = RemoteAccessModel(status: R.status(enabled: false, listening: [], connections: 3))
-        #expect(model.headline == "Remote access off")
+        #expect(model.header.level == .off)
         #expect(model.connectionsText == nil)
     }
 
     @Test func theStatusListsWhereItListensAndHowManyAreConnected() {
-        let one = RemoteAccessModel(status: R.status(listening: ["192.168.1.20:7420"], connections: 1))
-        #expect(one.headline == "Listening on 192.168.1.20:7420")
+        let one = RemoteAccessModel(status: R.status(listening: ["192.168.1.20:7420"], connections: 1, bind: ["192.168.1.20"]))
+        #expect(one.header.text == "Reachable at 192.168.1.20:7420")
         #expect(one.connectionsText == "1 device connected")
         let two = RemoteAccessModel(status: R.status(connections: 2))
         #expect(two.connectionsText == "2 devices connected")
@@ -87,7 +87,7 @@ private enum R {
     @Test func bindFailuresAreListedPerAddressInOrder() {
         let model = RemoteAccessModel(status: R.status(failures: ["100.64.0.2": "Can't assign address", "10.0.0.5": "Address already in use"]))
         #expect(model.failureLines == ["10.0.0.5: Address already in use", "100.64.0.2: Can't assign address"])
-        #expect(RemoteAccessModel(status: R.status(failure: "boom")).headline == "boom")
+        #expect(RemoteAccessModel(status: R.status(bind: ["10.0.0.5"], failure: "boom")).header.text == "boom")
     }
 
     @Test func theEncryptionLineShowsTheKeyOnlyWhenKnown() {
@@ -100,21 +100,77 @@ private enum R {
         #expect(RemoteAccessModel.fingerprint(hostKey: Data([1, 2, 3]).base64URL) == nil)
     }
 
-    // MARK: Reach
+    // MARK: Header (#964)
 
+    @Test func offSaysNoDeviceCanConnect() {
+        let model = RemoteAccessModel(status: R.status(enabled: false, listening: [], bind: ["192.168.1.20"]))
+        #expect(model.header == RemoteAccessModel.Header(level: .off, text: RemoteAccessModel.offText))
+    }
+
+    @Test func listeningOnTheNetworkIsReachableAtItsAddresses() {
+        let model = RemoteAccessModel(status: R.status(listening: ["192.168.1.20:7420"], bind: ["192.168.1.20"]))
+        #expect(model.header == RemoteAccessModel.Header(level: .reachable, text: "Reachable at 192.168.1.20:7420"))
+    }
+
+    /// An older config (or another client) left the listener on loopback: on, yet no device can reach it.
     @Test(arguments: [["127.0.0.1"], ["::1"], ["localhost"], ["127.0.0.1", "::1"], [String]()])
-    func loopbackOrNothingIsThisMacOnly(bind: [String]) {
-        #expect(RemoteAccessModel(status: R.status(bind: bind)).reach == .thisMac)
+    func onWithOnlyALoopbackBindIsAProblemAskingForAnAddress(bind: [String]) {
+        let model = RemoteAccessModel(status: R.status(bind: bind), interfaces: [R.wifi])
+        #expect(!model.hasNetworkBind)
+        #expect(model.header == RemoteAccessModel.Header(
+            level: .problem, text: RemoteAccessModel.unreachableText, detail: RemoteAccessModel.chooseAddressText
+        ))
+        #expect(model.selectedAddressID == nil)
+        #expect(model.showsNetwork)
     }
 
-    @Test func aMissingBindIsThisMacOnly() {
-        #expect(RemoteAccessModel(status: R.status(bind: nil)).reach == .thisMac)
+    @Test func anyNonLoopbackBindIsTheNetwork() {
+        #expect(RemoteAccessModel(status: R.status(bind: ["192.168.1.20"])).hasNetworkBind)
+        #expect(RemoteAccessModel(status: R.status(bind: ["0.0.0.0"])).hasNetworkBind)
+        #expect(RemoteAccessModel(status: R.status(bind: ["127.0.0.1", "192.168.1.20"])).hasNetworkBind)
+        #expect(!RemoteAccessModel(status: R.status(bind: nil)).hasNetworkBind)
     }
 
-    @Test func anyOtherBindIsTheNetwork() {
-        #expect(RemoteAccessModel(status: R.status(bind: ["192.168.1.20"])).reach == .network)
-        #expect(RemoteAccessModel(status: R.status(bind: ["0.0.0.0"])).reach == .network)
-        #expect(RemoteAccessModel(status: R.status(bind: ["127.0.0.1", "192.168.1.20"])).reach == .network)
+    @Test func aFailureOrNoListenerIsAProblemWithTheNextStep() {
+        let failed = RemoteAccessModel(status: R.status(listening: [], bind: ["192.168.1.20"], failure: "boom"))
+        #expect(failed.header == RemoteAccessModel.Header(level: .problem, text: "boom", detail: RemoteAccessModel.checkAddressText))
+        let bindFailed = RemoteAccessModel(status: R.status(
+            listening: [], bind: ["192.168.1.20"], failures: ["192.168.1.20": "Address already in use"]
+        ))
+        #expect(bindFailed.header == RemoteAccessModel.Header(
+            level: .problem, text: "Not reachable: 192.168.1.20: Address already in use", detail: RemoteAccessModel.checkAddressText
+        ))
+        let waiting = RemoteAccessModel(status: R.status(listening: [], bind: ["192.168.1.20"]))
+        #expect(waiting.header == RemoteAccessModel.Header(
+            level: .problem, text: RemoteAccessModel.notListeningText, detail: RemoteAccessModel.checkAddressText
+        ))
+    }
+
+    @Test func theNetworkSectionShowsOnlyWhileOn() {
+        #expect(!RemoteAccessModel(status: R.status(enabled: false, listening: [])).showsNetwork)
+        #expect(!RemoteAccessModel(status: nil).showsNetwork)
+        #expect(RemoteAccessModel(status: R.status(bind: ["192.168.1.20"])).showsNetwork)
+    }
+
+    // MARK: New devices (#964)
+
+    @Test func theNewDevicePolicyMapsToInvitationOnly() {
+        #expect(RemoteAccessModel.NewDevicePolicy(invitationOnly: true) == .invitationOnly)
+        #expect(RemoteAccessModel.NewDevicePolicy(invitationOnly: false) == .invitationOrApproval)
+        #expect(RemoteAccessModel.NewDevicePolicy.invitationOnly.invitationOnly)
+        #expect(!RemoteAccessModel.NewDevicePolicy.invitationOrApproval.invitationOnly)
+        #expect(RemoteAccessModel.NewDevicePolicy.invitationOnly.title == "With an invitation only")
+        #expect(RemoteAccessModel.NewDevicePolicy.invitationOrApproval.title == "With an invitation or my approval")
+    }
+
+    // MARK: Full Disk Access pointer (#964)
+
+    @Test func theFullDiskAccessPointerShowsOnlyForThisMacWhileOnAndMissing() {
+        let notice = FullDiskAccessNotice.make(fullDiskAccess: false, isConnected: true, hostName: "this Mac", appName: "Percolator")
+        #expect(RemoteAccessModel.showsFullDiskAccessPointer(isThisMac: true, isEnabled: true, notice: notice))
+        #expect(!RemoteAccessModel.showsFullDiskAccessPointer(isThisMac: true, isEnabled: false, notice: notice))
+        #expect(!RemoteAccessModel.showsFullDiskAccessPointer(isThisMac: false, isEnabled: true, notice: notice))
+        #expect(!RemoteAccessModel.showsFullDiskAccessPointer(isThisMac: true, isEnabled: true, notice: nil))
     }
 
     @Test func theAddressOptionsSkipLoopbackAndEndWithAllInterfaces() {
@@ -162,12 +218,12 @@ private enum R {
             "100.64.0.2", "192.168.1.20", "172.20.1.1", "203.0.113.9", "fd00::5", "2001:db8::5", "fe80::1",
             "192.168.64.1", "10.0.0.1", "0.0.0.0",
         ])
-        #expect(model.reachParams(.network) == RemoteConfigureParams(bind: ["100.64.0.2"]))
+        #expect(model.bestAddress == "100.64.0.2")
         // Without a better one: IPv4 before IPv6, never the bridge or a global IPv6 first.
         let poor = RemoteAccessModel(status: R.status(), interfaces: [bridge, global6, otherV4])
-        #expect(poor.reachParams(.network) == RemoteConfigureParams(bind: ["172.20.1.1"]))
+        #expect(poor.bestAddress == "172.20.1.1")
         let only6 = RemoteAccessModel(status: R.status(), interfaces: [bridge, global6])
-        #expect(only6.reachParams(.network) == RemoteConfigureParams(bind: ["2001:db8::5"]))
+        #expect(only6.bestAddress == "2001:db8::5")
     }
 
     @Test func theSectionShowsTheStatusHostKeyWithNoInvitationOpen() {
@@ -202,42 +258,49 @@ private enum R {
 
     // MARK: Writes
 
-    @Test func enablingWithoutABindBindsThisMacOnly() {
-        #expect(RemoteAccessModel(status: R.status(enabled: false, bind: [])).enableParams(true)
-            == RemoteConfigureParams(enabled: true, bind: ["127.0.0.1"]))
-        #expect(RemoteAccessModel(status: nil).enableParams(true) == RemoteConfigureParams(enabled: true, bind: ["127.0.0.1"]))
+    /// #964: there is no "This Mac only": turning on listens on the best real address at once.
+    @Test(arguments: [[String](), ["127.0.0.1"], ["::1"]])
+    func enablingWithoutANetworkBindBindsTheBestAddress(bind: [String]) {
+        let model = RemoteAccessModel(status: R.status(enabled: false, listening: [], bind: bind), interfaces: [R.lo, R.wifi, R.tailscale])
+        #expect(model.enableParams(true) == RemoteConfigureParams(enabled: true, bind: ["192.168.1.20"]))
+        #expect(RemoteAccessModel(status: nil, interfaces: [R.wifi]).enableParams(true)
+            == RemoteConfigureParams(enabled: true, bind: ["192.168.1.20"]))
     }
 
-    @Test func enablingAndDisablingKeepTheConfiguredBind() {
+    /// No real address (or the list not read yet): nothing is written, the section asks for an address instead; All
+    /// interfaces is never picked for the person.
+    @Test(arguments: [[RemoteInterface](), [R.lo], [R.lo, R.lo6]])
+    func enablingWithoutARealAddressWritesNothing(interfaces: [RemoteInterface]) {
+        let model = RemoteAccessModel(status: R.status(enabled: false, listening: [], bind: []), interfaces: interfaces)
+        #expect(model.enableParams(true) == nil)
+        #expect(model.bestAddress == nil)
+    }
+
+    @Test func enablingAndDisablingKeepTheConfiguredNetworkBind() {
         let model = RemoteAccessModel(status: R.status(enabled: false, bind: ["192.168.1.20"]))
         #expect(model.enableParams(true) == RemoteConfigureParams(enabled: true))
         #expect(model.enableParams(false) == RemoteConfigureParams(enabled: false))
-    }
-
-    @Test func switchingReachWritesTheBind() {
-        let model = RemoteAccessModel(status: R.status(), interfaces: [R.wifi, R.tailscale])
-        #expect(model.reachParams(.thisMac) == RemoteConfigureParams(bind: ["127.0.0.1"]))
-        #expect(model.reachParams(.network) == RemoteConfigureParams(bind: ["192.168.1.20"]))
+        // Off never needs an address, even on a loopback bind.
+        #expect(RemoteAccessModel(status: R.status(bind: ["127.0.0.1"]), interfaces: []).enableParams(false)
+            == RemoteConfigureParams(enabled: false))
     }
 
     @Test(arguments: [[RemoteInterface](), [R.lo], [R.lo, R.lo6]])
-    func theNetworkWithoutARealAddressWritesNothingAndSaysWhy(interfaces: [RemoteInterface]) {
+    func noRealAddressSaysWhyAndStillOffersAllInterfaces(interfaces: [RemoteInterface]) {
         let model = RemoteAccessModel(status: R.status(), interfaces: interfaces)
-        #expect(model.reachParams(.network) == nil)
         #expect(!model.hasNetworkAddress)
         #expect(model.networkAddressHint == RemoteAccessModel.noAddressHint)
         // All interfaces stays available, as an explicit choice that says so.
         #expect(model.addressParams(id: "0.0.0.0") == RemoteConfigureParams(bind: ["0.0.0.0"], allInterfaces: true))
-        #expect(model.reachParams(.thisMac) == RemoteConfigureParams(bind: ["127.0.0.1"]))
     }
 
     @Test func aFailedInterfaceListSaysSoInTheHint() {
         let model = RemoteAccessModel(status: R.status(), interfaces: [], interfacesFailed: true)
         #expect(model.networkAddressHint == RemoteAccessModel.interfacesFailedHint)
-        #expect(model.reachParams(.network) == nil)
+        #expect(model.bestAddress == nil)
         let kept = RemoteAccessModel(status: R.status(), interfaces: [R.wifi], interfacesFailed: true)
         #expect(kept.networkAddressHint == nil)
-        #expect(kept.reachParams(.network) == RemoteConfigureParams(bind: ["192.168.1.20"]))
+        #expect(kept.bestAddress == "192.168.1.20")
     }
 
     @Test func pickingAnAddressWritesItAndAWildcardSaysSo() {
@@ -245,6 +308,13 @@ private enum R {
         #expect(model.addressParams(id: "100.64.0.2") == RemoteConfigureParams(bind: ["100.64.0.2"]))
         #expect(model.addressParams(id: "0.0.0.0") == RemoteConfigureParams(bind: ["0.0.0.0"], allInterfaces: true))
         #expect(model.addressParams(id: "1.2.3.4") == nil)
+    }
+
+    /// Turning on with no real address waits for a pick: that pick turns it on too.
+    @Test func pickingAnAddressWhileTurningOnEnablesWithIt() {
+        let model = RemoteAccessModel(status: R.status(enabled: false, listening: [], bind: []), interfaces: [])
+        #expect(model.addressParams(id: "0.0.0.0", enabling: true)
+            == RemoteConfigureParams(enabled: true, bind: ["0.0.0.0"], allInterfaces: true))
     }
 
     @Test func invitationOnlyWritesThrough() {
@@ -279,10 +349,17 @@ private enum R {
         #expect(RemoteAccessModel(status: R.status(listening: [], failures: ["127.0.0.1": "in use"])).canPair == false)
     }
 
-    @Test func pairingIsAvailableWhileListening() {
-        let model = RemoteAccessModel(status: R.status())
+    @Test func pairingIsAvailableWhileListeningOnTheNetwork() {
+        let model = RemoteAccessModel(status: R.status(listening: ["192.168.1.20:7420"], bind: ["192.168.1.20"]))
         #expect(model.canPair)
         #expect(model.pairHint == RemoteAccessModel.availableHint)
+    }
+
+    /// #964: a loopback-only listener can't be reached by the device the invitation is for.
+    @Test func pairingWaitsForANetworkAddress() {
+        let model = RemoteAccessModel(status: R.status(bind: ["127.0.0.1"]))
+        #expect(!model.canPair)
+        #expect(model.pairHint == RemoteAccessModel.chooseAddressText)
     }
 
     /// M2: a second lockout edit (a toggle after a typed port's blur) queues behind the first instead of dropping it.
@@ -529,9 +606,10 @@ private struct ConfigConnector: DaemonConnecting {
         let link = ConfigLink()
         let store = try await connected(link)
         let flow = RemoteAccessFlow()
-        await flow.apply(RemoteAccessModel(status: store.remoteStatus).enableParams(true), store: store)
+        let params = try #require(RemoteAccessModel(status: store.remoteStatus, interfaces: [R.wifi]).enableParams(true))
+        await flow.apply(params, store: store)
         #expect(flow.errorMessage == nil && !flow.inFlight)
-        #expect(link.requests.contains(.remoteConfigure(RemoteConfigureParams(enabled: true, bind: ["127.0.0.1"]))))
+        #expect(link.requests.contains(.remoteConfigure(RemoteConfigureParams(enabled: true, bind: ["192.168.1.20"]))))
         let model = RemoteAccessModel(status: store.remoteStatus)
         #expect(model.isEnabled && model.canPair)
         await store.stop()
@@ -583,7 +661,7 @@ private struct ConfigConnector: DaemonConnecting {
         await flow.loadInterfaces(store: store)
         #expect(flow.interfaces.isEmpty && flow.interfacesFailed)
         let model = RemoteAccessModel(status: store.remoteStatus, interfaces: flow.interfaces, interfacesFailed: flow.interfacesFailed)
-        #expect(model.reachParams(.network) == nil)
+        #expect(model.enableParams(true) == nil)
         await store.stop()
     }
 

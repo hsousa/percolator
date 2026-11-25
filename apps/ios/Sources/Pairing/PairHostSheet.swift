@@ -135,7 +135,7 @@ private struct PairSteps: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
             VStack(alignment: .leading, spacing: 0) {
-                step(1, "On the Mac, open **\(flavor.macAppName)** Settings › **Remote access**.")
+                step(1, "On the Mac, open **\(flavor.macAppName)** Settings › **Remote**.")
                 Divider().padding(.leading, 52)
                 step(2, "Turn it on, click **Pair a device…**, then scan the code.")
             }

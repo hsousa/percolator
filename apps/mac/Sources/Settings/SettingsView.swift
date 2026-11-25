@@ -20,8 +20,7 @@ struct SettingsView: View {
                     HostPicker()
                     row("Agents", "cpu", .agents, id: "agents")
                     row("Accounts", "person.2", .accounts, id: "accounts")
-                    row("Devices", "iphone.and.arrow.forward", .devices, id: "devices")
-                    row("Remote access", "antenna.radiowaves.left.and.right", .remoteAccess, id: "remote-access")
+                    row("Remote", "antenna.radiowaves.left.and.right", .remoteAccess, id: "remote-access")
                     row("Build queue", "hammer", .buildQueue, id: "build-queue")
                     row("Session naming", "textformat", .sessionNaming, id: "session-naming")
                     row("Browser sites", "globe", .browserSites, id: "browser-sites")
@@ -53,7 +52,6 @@ struct SettingsView: View {
         case .hosts: HostsPane()
         case .agents: HostPaneContainer { AgentsPane(host: $0).id($0.ref) }
         case .accounts: HostPaneContainer { AccountsPane(host: $0).id($0.ref) }
-        case .devices: HostPaneContainer { DevicesPane(host: $0).id($0.ref) }
         case .remoteAccess: HostPaneContainer { RemoteAccessPane(host: $0).id($0.ref) }
         case .buildQueue: HostPaneContainer { BuildQueuePane(host: $0).id($0.ref) }
         case .sessionNaming: HostPaneContainer { SessionNamingPane(host: $0).id($0.ref) }

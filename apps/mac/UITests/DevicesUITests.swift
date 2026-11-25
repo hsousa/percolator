@@ -4,7 +4,7 @@ import XCTest
 
 /// This Mac's side of pairing: the app's own daemon has remote access on (a loopback port), a harness device
 /// (`RemoteDevice`: a real `RemoteConnector` with its own identity) asks to pair, the app's prompt approves or denies
-/// it, and Settings > Devices lists and revokes it. Notifications are never posted under UI tests, so the prompt is the
+/// it, and Settings > Remote's Devices section lists and revokes it. Notifications are never posted under UI tests, so the prompt is the
 /// only way in; no other sheet may be up for it to show.
 final class DevicesUITests: PercolatorUITestCase {
     private static let deviceName = "Test iPad"
@@ -54,11 +54,15 @@ final class DevicesUITests: PercolatorUITestCase {
         XCTAssertTrue(element("pairing-prompt-code").waitForNonExistence(timeout: 10))
 
         openSettings(tab: "Remote access", pane: "remote-access-pane")
-        let listening = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS 'Listening' OR value CONTAINS 'Listening'"),
+        // The harness listens on loopback only: on, but no device could find it, so the header asks for an address
+        // (#964) and the picker has none selected.
+        let unreachable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS 'Not reachable' OR value CONTAINS 'Not reachable'"),
             object: element("remote-status")
         )
-        XCTAssertEqual(XCTWaiter().wait(for: [listening], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter().wait(for: [unreachable], timeout: 10), .completed)
+        XCTAssertTrue(element("remote-status-detail").exists)
+        XCTAssertTrue(element("remote-address").exists)
         // The host key's fingerprint shows from the pushed status, with no pairing sheet open.
         let fingerprint = try await hostKeyFingerprint()
         let key = XCTNSPredicateExpectation(
@@ -67,9 +71,7 @@ final class DevicesUITests: PercolatorUITestCase {
         )
         XCTAssertEqual(XCTWaiter().wait(for: [key], timeout: 10), .completed, "no fingerprint \(fingerprint) in remote-key")
         XCTAssertFalse(element("pair-qr").exists)
-        // The device list is its own pane now.
-        openSettings(tab: "Devices", pane: "devices-pane")
-        XCTAssertFalse(element("remote-toggle").exists, "Remote access moved to its own pane")
+        // The device list is in the same pane (#964).
         let row = element("device-row-\(Self.deviceName)")
         XCTAssertTrue(row.waitForExistence(timeout: 10))
 
@@ -85,8 +87,7 @@ final class DevicesUITests: PercolatorUITestCase {
         await link.close()
         XCTAssertTrue(connected.waitForNonExistence(timeout: 10), "the device is still marked connected after closing")
 
-        row.click()
-        let revoke = app.buttons["device-revoke"]
+        let revoke = app.buttons["device-revoke-\(id)"]
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: revoke)
         XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed)
         revoke.click()

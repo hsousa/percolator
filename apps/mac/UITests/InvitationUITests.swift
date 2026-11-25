@@ -4,7 +4,7 @@ import PercolatorProtocol
 import XCTest
 
 /// Add Host from an invitation link against a second harness daemon (`remote`, remote access on a loopback port): the
-/// harness opens the invitation over `remote`'s local socket (`invitation.create`, as Settings > Remote access > Pair a
+/// harness opens the invitation over `remote`'s local socket (`invitation.create`, as Settings > Remote > Pair a
 /// device… would) and the app pairs from its link through the real WebSocket + Noise path, with no code.
 ///
 /// - Used: a harness device redeems the invitation first (`redeemInvitation`), so the app's attempt is the second.

@@ -290,8 +290,8 @@ class PercolatorUITestCase: XCTestCase {
         target.click()
     }
 
-    /// Opens Settings (⌘,) on `tab` (its sidebar row: "General", "Hosts", "Accounts", "Devices", "Remote access", "Build queue",
-    /// "Session naming", id `settings-pane-<tab, lowercased, dashes>`) and waits for `pane`.
+    /// Opens Settings (⌘,) on `tab` (its sidebar row by id `settings-pane-<tab, lowercased, dashes>`: "General", "Hosts",
+    /// "Accounts", "Remote access" (titled Remote), "Build queue", "Session naming") and waits for `pane`.
     func openSettings(tab: String, pane: String) {
         app.typeKey(",", modifierFlags: .command)
         let id = "settings-pane-" + tab.lowercased().replacingOccurrences(of: " ", with: "-")

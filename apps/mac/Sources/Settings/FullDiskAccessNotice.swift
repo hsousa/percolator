@@ -6,6 +6,10 @@ struct FullDiskAccessNotice: Equatable {
     let steps: String
     let rowWarning: String
 
+    static let titleText = String(localized: "Percolator can't read protected folders")
+    /// Settings > Remote's pointer row (#964): why it matters when the person isn't at this Mac.
+    static let remoteReason = String(localized: "Remote devices can't answer macOS access prompts for Desktop, Documents or Downloads.")
+
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")! // swiftlint:disable:this force_unwrapping
 
     /// This Mac's app name (`CFBundleDisplayName` ?? `CFBundleName` ?? "Percolator").
@@ -18,7 +22,7 @@ struct FullDiskAccessNotice: Equatable {
     static func make(fullDiskAccess: Bool?, isConnected: Bool, hostName: String, appName: String) -> Self? {
         guard isConnected, fullDiskAccess == false else { return nil }
         return Self(
-            title: String(localized: "Percolator can't read protected folders"),
+            title: titleText,
             steps: String(localized: """
                 On \(hostName), open System Settings › Privacy & Security › Full Disk Access and turn on \(appName), \
                 adding it with the + button if it isn't listed. \

@@ -1,9 +1,12 @@
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import SwiftUI
 
-/// Settings > General: preferences of this Mac client (kept in its `UserDefaults`, never sent to a daemon).
+/// Settings > General: preferences of this Mac client (kept in its `UserDefaults`, never sent to a daemon), led by This
+/// Mac's Full Disk Access notice while its daemon lacks it (#964).
 struct GeneralPane: View {
+    @Environment(AppModel.self) private var app
     @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
     @AppStorage(LinkOpenMode.storageKey) private var linkOpenMode = LinkOpenMode.default.rawValue
     @AppStorage(TerminalFontSetting.familyKey) private var terminalFontFamily = ""
@@ -42,8 +45,45 @@ struct GeneralPane: View {
         )
     }
 
+    /// This Mac's daemon only: the permission is granted to this app; a remote host's shows in Settings > Hosts.
+    private var fullDiskAccessNotice: FullDiskAccessNotice? {
+        let isConnected = if case .connected = app.store.connection { true } else { false }
+        return FullDiskAccessNotice.make(
+            fullDiskAccess: app.store.fullDiskAccess, isConnected: isConnected, hostName: String(localized: "this Mac"),
+            appName: FullDiskAccessNotice.thisAppName
+        )
+    }
+
+    private func fullDiskAccessSection(_ notice: FullDiskAccessNotice) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                Label(notice.title, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.statusWaiting)
+                Text(notice.steps)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Open Full Disk Access Settings") { NSWorkspace.shared.open(FullDiskAccessNotice.settingsURL) }
+                        .accessibilityIdentifier("general-fda-open")
+                    Button("Check Again") {
+                        let store = app.store
+                        Task { await store.checkFullDiskAccess() }
+                    }
+                    .accessibilityIdentifier("general-fda-recheck")
+                }
+            }
+            .padding(.vertical, Spacing.xs)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("general-fda")
+        } header: {
+            Text("This Mac")
+        }
+    }
+
     var body: some View {
         Form {
+            if let notice = fullDiskAccessNotice { fullDiskAccessSection(notice) }
             Section {
                 Picker("Provider badge", selection: mode) {
                     Text("Always").tag(ProviderBadgeMode.always.rawValue)
@@ -97,5 +137,6 @@ struct GeneralPane: View {
             }
         }
         .formStyle(.grouped)
+        .task { await app.store.checkFullDiskAccess() }
     }
 }

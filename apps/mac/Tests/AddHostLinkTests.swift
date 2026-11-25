@@ -247,15 +247,15 @@ import Testing
     nonisolated static let refusals: [Refusal] = [
         Refusal(
             error: RemoteInvitationError.expired,
-            message: "Invitation expired. Ask for a new one on Studio (Settings > Remote access > Pair a device…)."
+            message: "Invitation expired. Ask for a new one on Studio (Settings > Remote > Pair a Device…)."
         ),
         Refusal(
             error: RemoteInvitationError.used,
-            message: "Already used. If that wasn't you, someone else paired with it. Revoke the new device in Settings > Devices on Studio."
+            message: "Already used. If that wasn't you, someone else paired with it. Revoke the new device in Settings > Remote on Studio."
         ),
         Refusal(
             error: RemoteInvitationError.invalid,
-            message: "Studio didn't accept this invitation: it was cancelled or replaced. Ask for a new one (Settings > Remote access > Pair a device…)."
+            message: "Studio didn't accept this invitation: it was cancelled or replaced. Ask for a new one (Settings > Remote > Pair a Device…)."
         ),
         Refusal(
             error: RemoteTrustError.hostKeyMismatch(expected: "a", actual: "b"),

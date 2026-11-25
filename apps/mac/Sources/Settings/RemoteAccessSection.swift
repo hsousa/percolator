@@ -3,20 +3,22 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// Settings > Remote access: remote access on or off, where it listens (This Mac only, or one address of the
-/// local network / VPN, or all interfaces), the port, invitation-only, and Pair a device…. Every change goes through
-/// `remote.configure` and shows in the status the daemon answers with; controls are disabled while one is in flight.
-/// Acts on the picked host (`host.store`); a remote host shows a warning and asks before an edit that can cut this connection off.
+/// Settings > Remote (#964): one grouped form, System Settings style. The header turns remote access on or off and says
+/// what that means now (`RemoteAccessModel.header`); Devices lists the paired devices (Revoke…), who may pair and Pair
+/// a Device…; Network (only while on) is the address and port. Every change goes through `remote.configure` and shows
+/// in the status the daemon answers with; controls are disabled while one is in flight. Acts on the picked host
+/// (`host.store`); a remote host shows a warning and asks before an edit that can cut this connection off.
 struct RemoteAccessSection: View {
     let host: HostScope
     @Environment(\.hostPaneReadOnly) private var readOnly
+    @Environment(AppModel.self) private var app
     let flow: RemoteAccessFlow
     @State private var portText = ""
     @State private var portProblem: String?
     @State private var showsPairSheet = false
-    /// Local network picked while there is no real address: the address picker shows (All interfaces is still a
-    /// choice, never made for the person) and nothing is written until one is picked.
-    @State private var wantsNetwork = false
+    /// The switch was turned on with no real address to listen on: Network shows its picker (All Networks is still a
+    /// choice, never made for the person) and nothing is written until one is picked; that pick turns it on.
+    @State private var wantsAddress = false
     /// Lockout-prone edits on a remote host waiting for the confirmation dialog (it shows the oldest).
     @State private var pending = RemoteAccessModel.PendingEdits<Action>()
     @FocusState private var portFocused: Bool
@@ -32,99 +34,28 @@ struct RemoteAccessSection: View {
 
     var body: some View {
         let model = currentModel
-        let showsNetwork = model.reach == .network || wantsNetwork
-        VStack(alignment: .leading, spacing: Spacing.m) {
+        Form {
             if RemoteAccessModel.showsRemoteWarning(for: host.ref) {
-                Label(RemoteAccessModel.remoteWarning, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(.statusWaiting)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("settings-remote-warning")
-            }
-            Toggle("Remote access", isOn: enabledBinding(model))
-                .toggleStyle(.switch)
-                .disabled(controlsDisabled)
-                .accessibilityIdentifier("remote-toggle")
-            statusBlock(model)
-            if let notice = fullDiskAccessNotice { fullDiskAccessView(notice) }
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.l, verticalSpacing: Spacing.m) {
-                GridRow {
-                    Text("Reach").gridColumnAlignment(.trailing)
-                    Picker("Reach", selection: reachBinding(model)) {
-                        Text(isThisMac ? "This Mac only" : "This host only").tag(RemoteAccessModel.Reach.thisMac)
-                        Text("Local network or VPN").tag(RemoteAccessModel.Reach.network)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("remote-mode")
-                }
-                if showsNetwork {
-                    GridRow {
-                        Text("Address").gridColumnAlignment(.trailing)
-                        Picker("Address", selection: addressBinding(model)) {
-                            if model.selectedAddressID == nil {
-                                Text("Choose an address").tag(String?.none)
-                            }
-                            ForEach(model.addressOptions) { option in
-                                Text(verbatim: option.title).tag(Optional(option.id))
-                            }
-                        }
-                        .labelsHidden()
-                        .accessibilityIdentifier("remote-address")
-                    }
-                    if let hint = model.networkAddressHint {
-                        GridRow {
-                            Color.clear.frame(width: 0, height: 0)
-                            Text(hint)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("remote-address-hint")
-                        }
-                    }
-                    if let warning = model.warning {
-                        GridRow {
-                            Color.clear.frame(width: 0, height: 0)
-                            Label(warning, systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.statusWaiting)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-                GridRow {
-                    Text("Port").gridColumnAlignment(.trailing)
-                    HStack {
-                        TextField("Port", text: $portText)
-                            .labelsHidden()
-                            .frame(width: 80)
-                            .focused($portFocused)
-                            .onSubmit { commitPort(model) }
-                            .accessibilityIdentifier("remote-port")
-                        if let portProblem {
-                            Text(portProblem).font(.caption).foregroundStyle(.statusError)
-                                .accessibilityIdentifier("remote-port-error")
-                        }
-                    }
+                Section {
+                    Label(RemoteAccessModel.remoteWarning, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.statusWaiting)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("settings-remote-warning")
                 }
             }
-            .disabled(controlsDisabled)
-            Toggle("Only devices with an invitation can pair", isOn: invitationOnlyBinding(model))
-                .disabled(controlsDisabled)
-                .accessibilityIdentifier("invitation-only")
-            HStack(alignment: .firstTextBaseline) {
-                Button("Pair a device…") { showsPairSheet = true }
-                    .disabled(!model.canPair || flow.inFlight || readOnly)
-                    .accessibilityIdentifier("pair-device")
-                Text(model.pairHint)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("pair-hint")
+            Section { header(model) }
+            if RemoteAccessModel.showsFullDiskAccessPointer(isThisMac: isThisMac, isEnabled: model.isEnabled, notice: fullDiskAccessNotice) {
+                fullDiskAccessPointer
             }
+            RemoteDevicesSection(host: host, model: model, pairDisabled: !model.canPair || flow.inFlight || readOnly) {
+                showsPairSheet = true
+            } policy: {
+                newDevicePicker(model)
+            }
+            if model.showsNetwork || wantsAddress { networkSection(model) }
         }
-        .padding(Spacing.l)
+        .formStyle(.grouped)
         .task { await flow.loadInterfaces(store: host.store) }
         .task { if isThisMac { await host.store.checkFullDiskAccess() } }
         .onAppear { portText = model.portText }
@@ -133,10 +64,10 @@ struct RemoteAccessSection: View {
             portProblem = nil
             if !portFocused { portText = new }
         }
-        .onChange(of: model.reach) { _, new in
-            if new == .network { wantsNetwork = false }
+        .onChange(of: model.isEnabled) { _, on in
+            if on { wantsAddress = false }
         }
-        .onChange(of: showsNetwork) { _, shows in
+        .onChange(of: model.showsNetwork || wantsAddress) { _, shows in
             // The list was read when the pane appeared: read it again as the picker comes up.
             if shows {
                 let store = host.store
@@ -171,6 +102,104 @@ struct RemoteAccessSection: View {
         )
     }
 
+    // MARK: Header
+
+    private var title: String {
+        isThisMac
+            ? String(localized: "Use this Mac from other devices")
+            : String(localized: "Use \(host.connection.name) from other devices")
+    }
+
+    private static let summary = String(localized: """
+        Lets your iPhone, iPad or another Mac run sessions here over your local network or a VPN. Each device pairs \
+        once; everything is encrypted end to end.
+        """)
+
+    private func header(_ model: RemoteAccessModel) -> some View {
+        let header = model.header
+        return HStack(alignment: .top, spacing: Spacing.m) {
+            Image(systemName: "antenna.radiowaves.left.and.right")
+                .font(.title2)
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(Self.tint(header.level), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(verbatim: title).font(.headline)
+                if header.level == .off || header.level == .unknown {
+                    Text(Self.summary)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                statusLine(header)
+                if wantsAddress && !model.isEnabled {
+                    // Switched on with no real address: nothing is written until one is picked below.
+                    Text(RemoteAccessModel.chooseAddressText).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("remote-status-detail")
+                } else if let detail = header.detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("remote-status-detail")
+                }
+                if let connections = model.connectionsText {
+                    // Pushed live (`remote.status`): the count rolls rather than jumping, and the line fades in and out.
+                    Text(connections)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
+                        .transition(.opacity)
+                }
+                if model.isEnabled {
+                    Label(model.encryptionText, systemImage: "lock.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("remote-key")
+                }
+                if header.level == .reachable {
+                    // A listener up on some addresses while others failed: name the failed ones.
+                    ForEach(model.failureLines, id: \.self) { line in
+                        Label(line, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.statusError)
+                    }
+                }
+            }
+            Spacer(minLength: Spacing.m)
+            Toggle(String(localized: "Remote access"), isOn: enabledBinding(model))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .disabled(controlsDisabled)
+                .accessibilityIdentifier("remote-toggle")
+        }
+        .padding(.vertical, Spacing.xs)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.connectionsText)
+    }
+
+    private func statusLine(_ header: RemoteAccessModel.Header) -> some View {
+        HStack(spacing: Spacing.s) {
+            switch header.level {
+            case .reachable: Circle().fill(.green).frame(width: 7, height: 7).accessibilityHidden(true)
+            case .problem: Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
+            case .off, .unknown: Circle().fill(.quaternary).frame(width: 7, height: 7).accessibilityHidden(true)
+            }
+            Text(verbatim: header.text)
+        }
+        .font(.callout)
+        .foregroundStyle(header.level == .problem ? AnyShapeStyle(.statusWaiting) : AnyShapeStyle(.secondary))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("remote-status")
+    }
+
+    private static func tint(_ level: RemoteAccessModel.Header.Level) -> AnyShapeStyle {
+        switch level {
+        case .reachable: AnyShapeStyle(.tint)
+        case .problem: AnyShapeStyle(.statusWaiting)
+        case .off, .unknown: AnyShapeStyle(.gray)
+        }
+    }
+
+    // MARK: Full Disk Access
+
     /// Only This Mac's daemon: the permission is granted to this app, a remote host's is its own business.
     private var fullDiskAccessNotice: FullDiskAccessNotice? {
         guard isThisMac else { return nil }
@@ -181,89 +210,124 @@ struct RemoteAccessSection: View {
         )
     }
 
-    private func fullDiskAccessView(_ notice: FullDiskAccessNotice) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
-            Label(notice.title, systemImage: "exclamationmark.triangle.fill")
-                .font(.callout)
-                .foregroundStyle(.statusWaiting)
-            Text(notice.steps)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("Open Full Disk Access Settings") { NSWorkspace.shared.open(FullDiskAccessNotice.settingsURL) }
-                    .accessibilityIdentifier("remote-fda-open")
-                Button("Check Again") {
-                    let store = host.store
-                    Task { await store.checkFullDiskAccess() }
+    /// The full notice is General's; here one row says why it matters remotely and goes there.
+    private var fullDiskAccessPointer: some View {
+        Section {
+            LabeledContent {
+                Button("Fix in General…") { app.settingsTab = .general }
+                    .accessibilityIdentifier("remote-fda-open-general")
+            } label: {
+                Label {
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        Text(FullDiskAccessNotice.titleText)
+                        Text(FullDiskAccessNotice.remoteReason).font(.caption).foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusWaiting)
                 }
-                .accessibilityIdentifier("remote-fda-recheck")
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("remote-fda")
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("remote-fda")
     }
 
-    private func statusBlock(_ model: RemoteAccessModel) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
-            Label(model.headline, systemImage: "antenna.radiowaves.left.and.right")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("remote-status")
-            if let connections = model.connectionsText {
-                // Pushed live (`remote.status`): the count rolls rather than jumping, and the line fades in and out.
-                Text(connections)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
-                    .transition(.opacity)
-            }
-            if model.isEnabled {
-                Label(model.encryptionText, systemImage: "lock.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("remote-key")
-            }
-            ForEach(model.failureLines, id: \.self) { line in
-                Label(line, systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.statusError)
+    // MARK: Devices
+
+    private func newDevicePicker(_ model: RemoteAccessModel) -> some View {
+        Picker(String(localized: "New devices can pair"), selection: policyBinding(model)) {
+            ForEach(RemoteAccessModel.NewDevicePolicy.allCases, id: \.self) { policy in
+                Text(verbatim: policy.title).tag(policy)
             }
         }
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.connectionsText)
+        .pickerStyle(.menu)
+        .disabled(controlsDisabled)
+        .accessibilityIdentifier("invitation-only")
+    }
+
+    // MARK: Network
+
+    private func networkSection(_ model: RemoteAccessModel) -> some View {
+        Section {
+            Picker(String(localized: "Listen on"), selection: addressBinding(model)) {
+                if model.selectedAddressID == nil {
+                    Text("Choose an address").tag(String?.none)
+                }
+                ForEach(model.addressOptions) { option in
+                    Text(verbatim: option.title).tag(Optional(option.id))
+                }
+            }
+            .pickerStyle(.menu)
+            .disabled(controlsDisabled)
+            .accessibilityIdentifier("remote-address")
+            if let hint = model.networkAddressHint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("remote-address-hint")
+            }
+            if let warning = model.warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.statusWaiting)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("remote-address-warning")
+            }
+            LabeledContent(String(localized: "Port")) {
+                VStack(alignment: .trailing, spacing: Spacing.xs) {
+                    TextField(String(localized: "Port"), text: $portText)
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 80)
+                        .focused($portFocused)
+                        .onSubmit { commitPort(model) }
+                        .accessibilityIdentifier("remote-port")
+                    if let portProblem {
+                        Text(portProblem).font(.caption).foregroundStyle(.statusError)
+                            .accessibilityIdentifier("remote-port-error")
+                    }
+                }
+            }
+            .disabled(controlsDisabled)
+        } header: {
+            Text("Network")
+        } footer: {
+            Text(RemoteAccessModel.networkFooter)
+        }
     }
 
     // MARK: Bindings (a change applies at once and the status that comes back is what shows)
 
     private func enabledBinding(_ model: RemoteAccessModel) -> Binding<Bool> {
-        Binding(get: { model.isEnabled }, set: { on in
-            request(on ? .enable : .disable, .configure(model.enableParams(on)))
-        })
-    }
-
-    private func reachBinding(_ model: RemoteAccessModel) -> Binding<RemoteAccessModel.Reach> {
-        Binding(get: { model.reach == .network || wantsNetwork ? .network : .thisMac }, set: { new in
-            wantsNetwork = false
-            guard new != model.reach else { return }
-            if let params = model.reachParams(new) {
-                request(.address, .configure(params))
+        Binding(get: { model.isEnabled || wantsAddress }, set: { on in
+            guard on else {
+                wantsAddress = false
+                if model.isEnabled { request(.disable, .configure(RemoteConfigureParams(enabled: false))) }
+                return
+            }
+            if let params = model.enableParams(true) {
+                request(.enable, .configure(params))
             } else {
-                // No real address: show the picker (with its hint) instead of opening every interface.
-                wantsNetwork = true
+                // No real address: ask for one instead of opening every interface.
+                wantsAddress = true
             }
         })
     }
 
     private func addressBinding(_ model: RemoteAccessModel) -> Binding<String?> {
         Binding(get: { model.selectedAddressID }, set: { id in
-            guard let id, id != model.selectedAddressID, let params = model.addressParams(id: id) else { return }
-            wantsNetwork = false
-            request(.address, .configure(params))
+            let enabling = wantsAddress && !model.isEnabled
+            guard let id, id != model.selectedAddressID, let params = model.addressParams(id: id, enabling: enabling) else { return }
+            wantsAddress = false
+            request(enabling ? .enable : .address, .configure(params))
         })
     }
 
-    private func invitationOnlyBinding(_ model: RemoteAccessModel) -> Binding<Bool> {
-        Binding(get: { model.invitationOnly }, set: { request(.invitationOnly, .configure(model.invitationOnlyParams($0))) })
+    private func policyBinding(_ model: RemoteAccessModel) -> Binding<RemoteAccessModel.NewDevicePolicy> {
+        Binding(get: { RemoteAccessModel.NewDevicePolicy(invitationOnly: model.invitationOnly) }, set: { policy in
+            guard policy.invitationOnly != model.invitationOnly else { return }
+            request(.invitationOnly, .configure(model.invitationOnlyParams(policy.invitationOnly)))
+        })
     }
 
     /// Dismissing (Esc) cancels the edit shown; after a button the shown one is already resolved and this is a no-op.
@@ -316,5 +380,84 @@ struct RemoteAccessSection: View {
             guard String(port) != model.portText else { return }
             request(.port, .port(port))
         }
+    }
+}
+
+/// Settings > Remote's Devices section: the devices paired with the picked host, each with Revoke… (a confirmation;
+/// the current device says so), who may pair (`policy`), and Pair a Device… under it. `device.list` works with remote
+/// access off, so devices stay revocable.
+private struct RemoteDevicesSection<Policy: View>: View {
+    let host: HostScope
+    let model: RemoteAccessModel
+    let pairDisabled: Bool
+    let pair: () -> Void
+    @ViewBuilder let policy: () -> Policy
+    @Environment(\.hostPaneReadOnly) private var readOnly
+    @State private var flow = DeviceRevokeFlow()
+
+    var body: some View {
+        let devices = DevicesPaneModel(store: host.store)
+        Section {
+            if devices.isEmpty {
+                Text(DevicesPaneModel.emptyText)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("devices-empty")
+            } else {
+                ForEach(devices.rows) { row in
+                    HStack {
+                        DeviceRow(row: row)
+                        Spacer()
+                        Button("Revoke…", role: .destructive) {
+                            if let device = host.store.devices.first(where: { $0.id == row.id }) { flow.ask(device) }
+                        }
+                        .disabled(!DevicesPaneModel.canEdit(readOnly: readOnly))
+                        .accessibilityIdentifier("device-revoke-\(row.id)")
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier(row.accessibilityID)
+                }
+            }
+            policy()
+        } header: {
+            Text("Devices")
+        } footer: {
+            HStack(alignment: .firstTextBaseline) {
+                Text(model.canPair ? RemoteAccessModel.newDevicesFooter : model.pairHint)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("pair-hint")
+                Spacer()
+                Button("Pair a Device…", action: pair)
+                    .disabled(pairDisabled)
+                    .accessibilityIdentifier("pair-device")
+            }
+        }
+        .confirmationDialog(
+            flow.pending.map(DevicesPaneModel.revokeTitle(for:)) ?? "", isPresented: confirmationBinding,
+            presenting: flow.pending
+        ) { device in
+            Button("Revoke", role: .destructive) {
+                // The host may have gone read-only (reconnecting) while the dialog was up.
+                guard DevicesPaneModel.canEdit(readOnly: readOnly) else { return }
+                let store = host.store
+                Task { await flow.confirm(device, store: store) }
+            }
+            .accessibilityIdentifier("device-revoke-confirm")
+            Button("Cancel", role: .cancel) { flow.cancel() }
+        } message: { device in
+            Text(DevicesPaneModel.revokeMessage(for: device))
+        }
+        .alert("Something went wrong", isPresented: errorBinding) {
+            Button("OK") { flow.dismissError() }
+        } message: {
+            Text(flow.errorMessage ?? "")
+        }
+    }
+
+    private var confirmationBinding: Binding<Bool> {
+        Binding(get: { flow.pending != nil }, set: { if !$0 { flow.cancel() } })
+    }
+
+    private var errorBinding: Binding<Bool> {
+        Binding(get: { flow.errorMessage != nil }, set: { if !$0 { flow.dismissError() } })
     }
 }

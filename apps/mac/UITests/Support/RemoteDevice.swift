@@ -2,7 +2,7 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// Another device (an iPhone: `clientKind: .ios`, so Settings > Devices shows its kind) asking a harness daemon to pair,
+/// Another device (an iPhone: `clientKind: .ios`, so Settings > Remote shows its kind) asking a harness daemon to pair,
 /// over its loopback remote listener: a real `RemoteConnector` (Noise, pairing, host-key pin) with a fresh identity in an
 /// `InMemorySecretStore`. Every status the connector reports is kept, so a test can read the pairing code it derived and
 /// see it asked to pair (again).

@@ -5,7 +5,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// What Settings > Devices shows: the picked host's paired devices and its remote listener's status.
+/// What Settings > Remote's Devices section shows (#964): the picked host's paired devices.
 struct DevicesPaneModel {
     struct Row: Identifiable, Equatable {
         let id: String
@@ -144,80 +144,7 @@ final class DeviceRevokeFlow {
     }
 }
 
-/// Settings > Devices: the devices paired with the picked host, Revoke… with a confirmation (the current device says
-/// so). The remote listener is Settings > Remote access. `device.list` works with remote access off, so devices stay revocable.
-struct DevicesPane: View {
-    let host: HostScope
-    @Environment(\.hostPaneReadOnly) private var readOnly
-    @State private var selection: String?
-    @State private var flow = DeviceRevokeFlow()
-
-    var body: some View {
-        let model = DevicesPaneModel(store: host.store, selection: selection)
-        VStack(alignment: .leading, spacing: 0) {
-            if model.isEmpty {
-                Text(DevicesPaneModel.emptyText)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("devices-empty")
-            } else {
-                List(selection: $selection) {
-                    ForEach(model.rows) { row in
-                        DeviceRow(row: row)
-                            .tag(row.id)
-                            .accessibilityIdentifier(row.accessibilityID)
-                    }
-                }
-                .accessibilityIdentifier("devices-list")
-            }
-            HStack {
-                Spacer()
-                Button("Revoke…", role: .destructive) {
-                    if let id = model.selected?.id, let device = host.store.devices.first(where: { $0.id == id }) {
-                        flow.ask(device)
-                    }
-                }
-                .disabled(model.selected == nil || !DevicesPaneModel.canEdit(readOnly: readOnly))
-                .accessibilityIdentifier("device-revoke")
-            }
-            .padding(Spacing.l)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("devices-pane")
-        // One read on appear; after that the daemon's `devices` event keeps the list current.
-        .task { try? await host.store.refreshRemote() }
-        .confirmationDialog(
-            flow.pending.map(DevicesPaneModel.revokeTitle(for:)) ?? "", isPresented: confirmationBinding,
-            presenting: flow.pending
-        ) { device in
-            Button("Revoke", role: .destructive) {
-                // The host may have gone read-only (reconnecting) while the dialog was up.
-                guard DevicesPaneModel.canEdit(readOnly: readOnly) else { return }
-                let store = host.store
-                Task { await flow.confirm(device, store: store) }
-            }
-            .accessibilityIdentifier("device-revoke-confirm")
-            Button("Cancel", role: .cancel) { flow.cancel() }
-        } message: { device in
-            Text(DevicesPaneModel.revokeMessage(for: device))
-        }
-        .alert("Something went wrong", isPresented: errorBinding) {
-            Button("OK") { flow.dismissError() }
-        } message: {
-            Text(flow.errorMessage ?? "")
-        }
-    }
-
-    private var confirmationBinding: Binding<Bool> {
-        Binding(get: { flow.pending != nil }, set: { if !$0 { flow.cancel() } })
-    }
-
-    private var errorBinding: Binding<Bool> {
-        Binding(get: { flow.errorMessage != nil }, set: { if !$0 { flow.dismissError() } })
-    }
-}
-
-private struct DeviceRow: View {
+struct DeviceRow: View {
     let row: DevicesPaneModel.Row
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

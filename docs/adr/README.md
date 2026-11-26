@@ -22,10 +22,11 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0016](0016-kept-agent-surface.md) One agent surface kept across agents; per-agent view state lives outside the views (#786)
 - [0017](0017-daemon-disk-reclaim.md) The daemon reclaims disk for the checkouts it manages (#799)
 - [0018](0018-agents-see-and-prune-their-session-disk.md) Agents see and prune their own session's disk (#810)
-- [0019](0019-conversation-store.md) Percolator owns a conversation store; history and search read it (#862)
+- [0019](0019-conversation-store.md) Percolator owns a conversation store; history and search read it (#862); superseded by 0026
 - [0020](0020-projects-have-no-home-session.md) Projects have no home session; project UI is a client-side project page (#703)
 - [0021](0021-client-minted-pending-agent-attachments.md) New Session stages attachments under a client-minted core agent id (#901)
 - [0022](0022-local-files-in-browser-tabs.md) Local files open in browser tabs as file:// pages (#929)
 - [0023](0023-spawn-budget-is-one-total.md) The spawn budget is one total, set in Settings; supersedes the budget shape of 0012 (#940)
 - [0024](0024-agent-private-network-pages.md) Agents open private-network pages behind site approval (#958)
 - [0025](0025-remote-access-listens-on-networks.md) Remote access listens on allowed networks (tailscale or subnets), re-resolved on network change; no All Networks in the UI (#967)
+- [0026](0026-daemon-database.md) One daemon database (SQLite via GRDB); conversations from the live stream only; no terminal hand-off (#890)

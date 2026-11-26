@@ -1,0 +1,1 @@
+INTERNAL: Decided on one daemon database (SQLite via GRDB) for conversations, search and daemon state; terminal hand-off to be removed. (#890)

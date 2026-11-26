@@ -1,6 +1,6 @@
 # 0019. Percolator owns a conversation store; history and search read it
 
-- Status: Accepted
+- Status: Superseded by 0026
 - Issue: #862 (decided in #730)
 
 ## Context

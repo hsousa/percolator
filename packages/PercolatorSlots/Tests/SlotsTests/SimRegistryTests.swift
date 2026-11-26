@@ -76,7 +76,19 @@ import Testing
     @Test func anOldEntryHasNoNameOrLastUse() throws {
         try Data(#"[{"udid":"A","worktree":"/r/a","registeredAt":"2026-01-01T00:00:00Z"}]"#.utf8).write(to: file)
         let entry = try #require(try sims.entries().first)
-        #expect(entry.name == nil && entry.lastUsed == nil)
+        #expect(entry.name == nil && entry.lastUsed == nil && entry.runtimeMissing == nil)
+    }
+
+    /// #1030: only `markRuntimeMissing` sets it; a use or a registration clears it.
+    @Test func aMissingRuntimeMarkIsClearedByAUseOrARegistration() throws {
+        for udid in ["A", "B", "C"] { try sims.register(udid: udid, worktree: "/r/a", name: "n") }
+        try sims.markRuntimeMissing(udids: ["A", "B", "OTHER"])
+        try sims.markRuntimeMissing(udids: [])
+        #expect(try sims.entries().map(\.runtimeMissing) == [true, true, nil])
+        try sims.touch(udid: "A", name: "n")
+        try sims.register(udid: "B", worktree: "/r/a")
+        #expect(try sims.entries().allSatisfy { $0.runtimeMissing == nil })
+        #expect(try sims.entries().count == 3)
     }
 
     @Test func registerAndTouchRoundTripNameAndLastUse() throws {

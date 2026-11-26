@@ -110,4 +110,8 @@ extension WaitMessage {
     }
 
     public static func simSkipped(_ why: String) -> String { "xcslot: simulator isolation skipped: \(why)" }
+
+    public static func simRuntimeMissing(udid: String, privateName: String) -> String {
+        "xcslot: the runtime of \(privateName) (\(udid)) is not available; the next run won't reuse it"
+    }
 }

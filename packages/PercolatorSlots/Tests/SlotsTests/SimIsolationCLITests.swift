@@ -201,6 +201,117 @@ struct SimIsolationCLITests {
         #expect(fixture.sim.calls.count == 2)
     }
 
+    /// A registered private simulator the fast path takes, listed under `runtime` (the catalog has `rt-27` only).
+    private func known(on runtime: String) throws -> Fixture {
+        let fixture = try Fixture(simulators: #"{"\#(runtime)":[{"name":"\#(Self.privateName)","udid":"KNOWN","isAvailable":false}]}"#)
+        try fixture.box.store.sims.register(udid: "KNOWN", worktree: fixture.sim.worktree.path, name: Self.privateName)
+        try fixture.addDevicePlist("KNOWN")
+        return fixture
+    }
+
+    /// Queued; nested (unqueued, leased); nested with the device already held (nothing to lease) (#1030).
+    static let runPaths: [[String: String]] = [
+        [:],
+        ["XCSLOT_HELD": "xcode", "XCSLOT_TICKET": "xcode:1"],
+        ["XCSLOT_HELD": "xcode", "XCSLOT_TICKET": "xcode:1", "XCSLOT_DEVICES": "KNOWN"],
+    ]
+
+    @Test(arguments: runPaths)
+    func afterAFailedRunOnARemovedRuntimeTheNextRunCreatesANewSimulator(path: [String: String]) async throws {
+        let fixture = try known(on: "rt-26")
+        let failed = try await fixture.run(fixture.command(status: 70), env: path)
+        #expect(failed.status == 70)
+        #expect(failed.job.stdout.contains("id=KNOWN\n"))
+        #expect(failed.job.stderr.hasSuffix("xcslot: the runtime of \(Self.privateName) (KNOWN) is not available; "
+            + "the next run won't reuse it\n"), "\(failed.job.stderr)")
+        #expect(fixture.sim.calls == ["simctl list -j"])
+
+        let next = try await fixture.run(fixture.command(), env: path)
+        #expect(next.status == 0)
+        #expect(next.job.stdout.contains("id=NEW-UDID\n"))
+        #expect(fixture.sim.calls == ["simctl list -j", "simctl list -j", "simctl create \(Self.privateName) type-17 rt-27"])
+        // The old one is kept (never deleted), and the new one takes the fast path.
+        #expect(try fixture.sim.registry().map(\.udid).sorted() == ["KNOWN", "NEW-UDID"])
+        try fixture.addDevicePlist("NEW-UDID")
+        let third = try await fixture.run(fixture.command(), env: path)
+        #expect(third.job.stdout.contains("id=NEW-UDID\n"))
+        #expect(fixture.sim.calls.count == 3)
+    }
+
+    @Test func aFailedRunOnAnInstalledRuntimeKeepsTheSimulator() async throws {
+        let fixture = try known(on: "rt-27")
+        let failed = try await fixture.run(fixture.command(status: 65))
+        #expect(failed.status == 65)
+        #expect(!failed.job.stderr.contains("is not available"))
+        let next = try await fixture.run(fixture.command())
+        #expect(next.job.stdout.contains("id=KNOWN\n"))
+        #expect(fixture.sim.calls == ["simctl list -j"])
+    }
+
+    /// The runtime came back (another Xcode, an image still mounting): the kept simulator is used again.
+    @Test func aKeptSimulatorWhoseRuntimeIsBackIsReusedAndTakesTheFastPathAgain() async throws {
+        let fixture = try known(on: "rt-26")
+        _ = try await fixture.run(fixture.command(status: 70))
+        try Data("""
+            {"devicetypes":[{"name":"iPhone 17","identifier":"type-17"}],
+             "runtimes":[{"platform":"iOS","isAvailable":true,"version":"26.0","name":"iOS 26.0","identifier":"rt-26","supportedDeviceTypes":[{"identifier":"type-17"}]}],
+             "devices":{"rt-26":[{"name":"\(Self.privateName)","udid":"KNOWN","isAvailable":true}]}}
+            """.utf8).write(to: fixture.sim.sims.appending(path: "list.json"))
+        let back = try await fixture.run(fixture.command())
+        #expect(back.job.stdout.contains("id=KNOWN\n"))
+        #expect(fixture.sim.calls == ["simctl list -j", "simctl list -j"])
+        let again = try await fixture.run(fixture.command())
+        #expect(again.job.stdout.contains("id=KNOWN\n"))
+        #expect(fixture.sim.calls.count == 2)
+    }
+
+    @Test func aRunEndedByASignalChecksNothing() async throws {
+        let fixture = try known(on: "rt-26")
+        var command = try fixture.command()
+        command[2] = "kill -TERM $$"
+        let result = try await fixture.run(command)
+        #expect(result.status == 143)
+        #expect(fixture.sim.calls.isEmpty)
+    }
+
+    @Test func aFailingSimctlAfterTheRunKeepsItsExitAndTheSimulator() async throws {
+        let fixture = try known(on: "rt-26")
+        try FileManager.default.removeItem(at: fixture.sim.sims.appending(path: "list.json"))
+        let failed = try await fixture.run(fixture.command(status: 70))
+        #expect(failed.status == 70)
+        let next = try await fixture.run(fixture.command())
+        #expect(next.job.stdout.contains("id=KNOWN\n"))
+    }
+
+    /// The relay is gone by the check: a signal ends `xcslot` instead of waiting out a hung `simctl`.
+    @Test(arguments: runPaths)
+    func aSignalEndsAHungCheck(path: [String: String]) async throws {
+        let fixture = try known(on: "rt-26")
+        FileManager.default.createFile(atPath: fixture.sim.sims.appending(path: "list-hangs").path, contents: nil)
+        let job = try fixture.box.launch(
+            ["run", "--"] + fixture.command(status: 70), env: fixture.environment.merging(path) { $1 })
+        #expect(await waitFor { !fixture.sim.calls.isEmpty })
+        job.signal(SIGTERM)
+        #expect(await job.wait() == 128 + SIGTERM)
+    }
+
+    @Test func aHeldRegistryLockNeverHoldsTheExit() async throws {
+        let fixture = try known(on: "rt-26")
+        let go = fixture.box.dir.appending(path: "go-run").path
+        var command = try fixture.command()
+        command[2] = "echo started; while [ ! -e '\(go)' ]; do sleep 0.05; done; exit 70"
+        let job = try fixture.box.launch(["run", "--"] + command, env: fixture.environment)
+        #expect(await waitFor { job.stdout.contains("started") })
+        // Taken after the run's own registry write.
+        let fd = open(fixture.box.home.appending(path: "v1/.sims.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+        #expect(fd >= 0 && flock(fd, LOCK_EX) == 0)
+        defer { close(fd) }
+        fixture.box.go("run")
+        #expect(await job.wait() == 70)
+        #expect(try fixture.sim.registry().first?.runtimeMissing == nil)
+        #expect(!job.stderr.contains("is not available"))
+    }
+
     @Test(arguments: [(["XCSLOT_SIM_ISOLATION": "0"], [String]()), ([:], ["XCSLOT_CHECKOUT"])])
     func offOrWithoutACheckoutNothingHappens(extra: [String: String], removing: [String]) async throws {
         let fixture = try Fixture()

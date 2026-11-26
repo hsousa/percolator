@@ -45,6 +45,16 @@ import Testing
 
     // MARK: - Catalog
 
+    /// #1030: gone from the runtime list or listed unavailable; the device's own flag and unlisted udids don't count.
+    @Test func devicesOnAMissingRuntimeAreFoundByTheirRuntime() throws {
+        let catalog = try Self.catalog(devices: """
+            {"rt-27-0":[\(Self.device("a", "HERE", available: false))],
+             "rt-28-0":[\(Self.device("b", "UNAVAILABLE", available: false))],
+             "rt-removed":[\(Self.device("c", "REMOVED", available: false)),\(Self.device("d", "UNASKED", available: false))]}
+            """)
+        #expect(catalog.onMissingRuntime(["HERE", "UNAVAILABLE", "REMOVED", "UNLISTED"]) == ["UNAVAILABLE", "REMOVED"])
+    }
+
     @Test func parsesEveryPart() throws {
         let catalog = try Self.catalog(devices: #"{"rt-27-0":[\#(Self.device("a", "U-A"))]}"#)
         #expect(catalog.deviceTypes.map(\.name) == ["iPhone 17", "iPhone Duo"])

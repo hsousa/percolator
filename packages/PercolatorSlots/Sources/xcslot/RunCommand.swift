@@ -11,6 +11,8 @@ struct RunCommand {
     /// Shim mode (`xcslot shim <tool>`): a lock-order refusal prints a note and runs the tool unqueued instead of
     /// exiting 64 (a shim never stops the real tool).
     var unqueuedOnRefusal: ShimTool?
+    /// Private simulators this run uses unchecked: with any, it is supervised (never `exec`ed) and a failure checks them.
+    private var unchecked: [SimCommand.Ensured] = []
 
     func execute() async -> Int32 {
         // XCSLOT_BUILD_DIR names this ticket's build folder only (#751): read (`cold`), then gone for every child, exec'd
@@ -29,7 +31,9 @@ struct RunCommand {
         // caller's command's: history is keyed by it.
         var run = self
         run.options.label = label
-        run.options.command = SimIsolation.command(options.command, environment: environment)
+        let rewrite = SimIsolation.rewrite(options.command, environment: environment)
+        run.options.command = rewrite.command
+        run.unchecked = rewrite.unchecked
         return await run.queueAndRun(nesting)
     }
 
@@ -40,7 +44,7 @@ struct RunCommand {
         if queued || !udids.isEmpty, let ignored = options.ignoredMaxWait { Console.error(CLIParse.invalidMaxWaitWarning(ignored)) }
         if queued, let ignored = options.ignoredMaxRun { Console.error(CLIParse.invalidMaxRunWarning(ignored)) }
         if queued, let ignored = options.ignoredMaxIdle { Console.error(CLIParse.invalidMaxIdleWarning(ignored)) }
-        if udids.isEmpty, !queued { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
+        if udids.isEmpty, !queued, unchecked.isEmpty { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
 
         let store = SlotStore(root: SlotStore.defaultRoot(environment: environment))
         let identity = WorkspaceIdentity.detect(from: Paths.currentDirectory)
@@ -199,10 +203,20 @@ struct RunCommand {
         record(ticket: ticket, startedAt: startedAt, cost: cost, exit: exit, store: store)
         if let verdict = watchdog?.verdict {
             BoundedStderr(wall: 3).write(verdict.message)
+            checkSimulators(after: exit, relay: relay)
             return ExitCode.hung
         }
         if let sig = outcome.cooperativeSignal { ChildProcess.propagateTerminalSignal(sig) }
+        checkSimulators(after: outcome.status, relay: relay)
         return outcome.status
+    }
+
+    /// A failed run, not one ended by a signal (128+n), may mean a reused simulator lost its runtime (#1030). The
+    /// finished relay's signals go back to default first: they would be ignored while `simctl` runs.
+    private func checkSimulators(after status: Int32, relay: SignalRelay) {
+        guard status > 0, status < 128, !unchecked.isEmpty else { return }
+        relay.uninstall()
+        SimIsolation.checkAfterFailure(unchecked, environment: environment)
     }
 
     /// Appends the run's `RunHistory` record (after the release: never holds the slot). Failures are silent: history
@@ -277,12 +291,15 @@ struct RunCommand {
     }
 
     /// Runs the command without a ticket (nesting passthrough, lock-order refusal in shim mode, fail-open). Without a
-    /// lease: `exec`. With one: spawn and supervise it (exec would close the lease's CLOEXEC fds), then release.
+    /// lease or unchecked simulators: `exec`. Else spawn and supervise it (exec would close the lease's CLOEXEC fds),
+    /// then release.
     private func runUnqueued(_ lease: DeviceLease?) -> Int32 {
-        guard let lease else { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
+        if lease == nil, unchecked.isEmpty { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
         var child = environment
         child[BuildState.folderVariable] = nil
-        child["XCSLOT_DEVICES"] = DevicePlan.environmentValue(inherited: environment["XCSLOT_DEVICES"], adding: lease.udids)
+        if let lease {
+            child["XCSLOT_DEVICES"] = DevicePlan.environmentValue(inherited: environment["XCSLOT_DEVICES"], adding: lease.udids)
+        }
         let terminal = Terminal.open()
         let suspended = isatty(0) == 1 && terminal?.isForeground == true
         let relay = SignalRelay(waiting: nil, signals: dispositions.active)
@@ -296,13 +313,14 @@ struct RunCommand {
             }
         } catch {
             relay.finish()
-            lease.release()
+            lease?.release()
             Console.error(error.message)
             return error.exitCode
         }
         let outcome = ChildProcess.supervise(pid, terminal: terminal, suspended: suspended) { relay.finish() }
-        lease.release()
+        lease?.release()
         if let sig = outcome.cooperativeSignal { ChildProcess.propagateTerminalSignal(sig) }
+        checkSimulators(after: outcome.status, relay: relay)
         return outcome.status
     }
 

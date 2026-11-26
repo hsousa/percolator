@@ -10,17 +10,30 @@ enum SimIsolation {
     /// Default seconds per `simctl` call: a hung one must not keep the run from starting.
     static let defaultSimctlTimeout = 60
 
-    static func command(_ command: [String], environment: [String: String]) -> [String] {
+    struct Rewrite {
+        var command: [String]
+        /// Taken from the registry without asking `simctl`: checked if the run fails (`checkAfterFailure`).
+        var unchecked: [SimCommand.Ensured] = []
+    }
+
+    static func rewrite(_ command: [String], environment: [String: String]) -> Rewrite {
         guard let checkout = SimDestination.checkout(environment: environment, isDirectory: SimCommand.directoryExists) else {
-            return command
+            return Rewrite(command: command)
         }
         let requests = SimDestination.requests(command: command)
-        guard !requests.isEmpty else { return command }
+        guard !requests.isEmpty else { return Rewrite(command: command) }
         let sims = SlotStore(root: SlotStore.defaultRoot(environment: environment)).sims
         let worktree = Paths.canonical(checkout.path)
         var udids: [Int: String] = [:]
+        var unchecked: [SimCommand.Ensured] = []
         for request in requests {
-            switch resolve(request, label: checkout.label, worktree: worktree, sims: sims, environment: environment) {
+            let names = SimDestination.privateNames(label: checkout.label, name: request.name, worktree: worktree)
+            // Without `OS=`, the checkout's one registered private simulator of the type needs no `simctl`.
+            let known = request.os == nil ? registered(names, worktree: worktree, sims: sims, environment: environment) : nil
+            if let known { unchecked.append(known) }
+            let resolved = known.map { .success($0) }
+                ?? resolve(request, names: names, label: checkout.label, worktree: worktree, sims: sims, environment: environment)
+            switch resolved {
             case .success(let simulator):
                 // Fail open: the use is only bookkeeping.
                 try? sims.touch(udid: simulator.udid, name: simulator.name)
@@ -30,18 +43,32 @@ enum SimIsolation {
                 Console.error(WaitMessage.simSkipped(failure.message))
             }
         }
-        return SimDestination.rewritten(command, udids: udids)
+        return Rewrite(command: SimDestination.rewritten(command, udids: udids), unchecked: unchecked)
     }
 
-    /// Without `OS=`, the checkout's one registered private simulator of the type, its data folder present, needs no
-    /// `simctl`; else (none, or one per runtime after `OS=` runs) as `sim ensure`.
-    private static func resolve(
-        _ request: SimDestination.Request, label: String, worktree: String, sims: SimRegistry, environment: [String: String]
-    ) -> Result<SimCommand.Ensured, SimCommand.EnsureFailure> {
-        let names = SimDestination.privateNames(label: label, name: request.name, worktree: worktree)
-        if request.os == nil, let found = registered(names, worktree: worktree, sims: sims, environment: environment) {
-            return .success(found)
+    /// After a failed run (#1030): one `simctl list`; a simulator whose runtime isn't available is marked, so the next run
+    /// ensures another (it is kept: the runtime may be another Xcode's or still mounting). The note, if any, is bounded
+    /// like a hang's: a stalled stderr never holds the exit.
+    static func checkAfterFailure(_ simulators: [SimCommand.Ensured], environment: [String: String]) {
+        guard !simulators.isEmpty else { return }
+        let listed = SimCommand.run(
+            SimCommand.xcrun(environment), ["simctl", "list", "-j"],
+            timeout: seconds("XCSLOT_SIMCTL_TIMEOUT", environment) ?? defaultSimctlTimeout)
+        guard listed.status == 0, let catalog = try? SimCatalog.parse(listed.stdout) else { return }
+        let missing = catalog.onMissingRuntime(Set(simulators.map(\.udid)))
+        let sims = SlotStore(root: SlotStore.defaultRoot(environment: environment)).sims
+        // Fail open: unmarked, the next failed run tries again.
+        guard !missing.isEmpty, (try? sims.markRuntimeMissing(udids: missing)) != nil else { return }
+        for simulator in simulators where missing.contains(simulator.udid) {
+            BoundedStderr(wall: 3).write(WaitMessage.simRuntimeMissing(udid: simulator.udid, privateName: simulator.name))
         }
+    }
+
+    /// As `sim ensure`: no usable registry hit (none, or one per runtime after `OS=` runs).
+    private static func resolve(
+        _ request: SimDestination.Request, names: [String], label: String, worktree: String, sims: SimRegistry,
+        environment: [String: String]
+    ) -> Result<SimCommand.Ensured, SimCommand.EnsureFailure> {
         let wait = seconds("XCSLOT_SIM_ENSURE_WAIT", environment) ?? defaultEnsureWait
         let body = {
             SimCommand.ensureLocked(
@@ -71,13 +98,14 @@ enum SimIsolation {
         }
     }
 
+    /// The one registered simulator of `names` with its data folder present and not marked `runtimeMissing`.
     private static func registered(
         _ names: [String], worktree: String, sims: SimRegistry, environment: [String: String]
     ) -> SimCommand.Ensured? {
         let devices = environment["XCSLOT_SIM_DEVICES_ROOT"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Developer/CoreSimulator/Devices")
         let usable = ((try? sims.entries()) ?? []).compactMap { entry -> SimCommand.Ensured? in
-            guard entry.worktree == worktree, let name = entry.name, names.contains(name),
+            guard entry.worktree == worktree, entry.runtimeMissing != true, let name = entry.name, names.contains(name),
                   FileManager.default.fileExists(atPath: devices.appending(path: "\(entry.udid)/device.plist").path) else { return nil }
             return SimCommand.Ensured(udid: entry.udid, name: name, created: false)
         }

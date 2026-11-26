@@ -36,6 +36,13 @@ public struct SimCatalog: Sendable, Equatable {
 
     public struct Unreadable: Error, Sendable {}
 
+    /// The listed devices among `udids` whose runtime isn't installed and available (under the Xcode that listed them).
+    /// An unlisted udid is not among them.
+    public func onMissingRuntime(_ udids: Set<String>) -> Set<String> {
+        let available = Set(runtimes.filter(\.isAvailable).map(\.identifier))
+        return Set(devices.filter { udids.contains($0.udid) && !available.contains($0.runtime) }.map(\.udid))
+    }
+
     /// Throws when `data` is not a JSON object.
     public static func parse(_ data: Data) throws -> SimCatalog {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Unreadable() }

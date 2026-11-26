@@ -1,1 +1,1 @@
-NEW: Tests run with xcodebuild from a session now use that checkout's own simulator. (#1016, #1028)
+NEW: Tests run with xcodebuild from a session now use that checkout's own simulator. (#1016, #1028, #1030)

@@ -13,6 +13,9 @@ public struct SimRegistry: Sendable {
         public var name: String?
         /// When it was last registered or used for a run; nil from older writers (#1016).
         public var lastUsed: Date?
+        /// True after a run on it failed with its runtime not installed (#1030): `xcslot` asks `simctl` again instead of
+        /// taking it on sight. A later use or registration clears it.
+        public var runtimeMissing: Bool?
 
         public init(udid: String, worktree: String, registeredAt: Date, name: String? = nil, lastUsed: Date? = nil) {
             self.udid = udid
@@ -45,6 +48,16 @@ public struct SimRegistry: Sendable {
             guard let index = entries.firstIndex(where: { $0.udid == udid }) else { return }
             entries[index].name = name
             entries[index].lastUsed = now
+            entries[index].runtimeMissing = nil
+        }
+    }
+
+    /// Sets `runtimeMissing` on the registered `udids`. Runs after a run, so it gives up (throws) after `wait` seconds on a
+    /// held registry lock.
+    public func markRuntimeMissing(udids: Set<String>, waitingAtMost wait: TimeInterval = 2) throws {
+        guard !udids.isEmpty else { return }
+        try mutate(waitingAtMost: wait) { entries in
+            for index in entries.indices where udids.contains(entries[index].udid) { entries[index].runtimeMissing = true }
         }
     }
 
@@ -133,14 +146,19 @@ public struct SimRegistry: Sendable {
         read().filter { Ticket.path($0.worktree, isInside: worktree) }
     }
 
-    private func mutate(_ change: (inout [Entry]) -> Void) throws {
+    private func mutate(waitingAtMost wait: TimeInterval? = nil, _ change: (inout [Entry]) -> Void) throws {
         try StoreFiles.createDirectory(root)
-        try FileLock.withLock(at: lockPath) {
+        let rewrite = {
             // Root temp files are written only under this lock (sims.json); unlocked leftovers are a crashed writer's.
             try StoreFiles.sweepTemps(in: root)
             var entries = read()
             change(&entries)
             try StoreFiles.writeAtomically(try StoreCoding.encoder().encode(entries), to: file)
+        }
+        if let wait {
+            try FileLock.withLock(at: lockPath, waitingAtMost: wait, rewrite)
+        } else {
+            try FileLock.withLock(at: lockPath, rewrite)
         }
     }
 

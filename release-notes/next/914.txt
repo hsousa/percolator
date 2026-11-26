@@ -1,1 +1,1 @@
-FIXED mac: Switching to another app no longer closes the ⌘K palette. (#914)
+FIXED mac: Switching apps, Spotlight, Raycast or a drag from Finder no longer closes the ⌘K palette. (#914, #1027)

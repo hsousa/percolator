@@ -1,5 +1,4 @@
 import AppKit
-import QuickLookUI
 import PercolatorUI
 import SwiftUI
 
@@ -35,7 +34,8 @@ import SwiftUI
 
 /// One palette: a key glass panel, a child window of `parent` (moves and closes with it), casting `PaletteShadow`
 /// shadow. It fades and zooms in from `PalettePanelMotion.scale` and back out (fade only under Reduce Motion). Esc, ⌘K
-/// again or the panel losing key status (a click on the window or in another of the app's windows) close it; switching apps does not (it is key again on return) (`PaletteModel.close`).
+/// again or a click outside it in one of the app's windows close it (`PaletteModel.close`). Losing key status never does
+/// (Spotlight, Raycast, a drag from another app, ⌘Tab): it takes key again from `parent` and on return to the app.
 @MainActor final class PalettePanelController {
     let model: PaletteModel
     var onClosed: (() -> Void)?
@@ -51,10 +51,8 @@ import SwiftUI
     /// Behind the card: its shadows, cut out where the card is (glass would show them through and darken).
     private let shadow = PaletteShadowView()
     private var observers: [any NSObjectProtocol] = []
+    private var clickMonitor: Any?
     private var closed = false
-    private var quickLookObserver: (any NSObjectProtocol)?
-    /// The app is switching away (⌘Tab, a click in another app): the panel loses key with it, which is not a dismissal.
-    private var appDeactivating = false
 
     /// The panel's height; the list scrolls inside it.
     static let height: CGFloat = 420
@@ -94,26 +92,14 @@ import SwiftUI
         animate(alpha: 1, scale: (from: motion.hiddenScale, to: 1), duration: motion.appear, timing: .easeOut)
         let center = NotificationCenter.default
         observers = [
-            center.addObserver(forName: NSApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.appDeactivating = true }
-            },
             center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, self.appDeactivating else { return }
-                    self.appDeactivating = false
-                    self.panel.makeKey()
+                    // Another window the person returned to keeps its keys.
+                    if let self, NSApp.keyWindow == nil || NSApp.keyWindow === self.parent { self.panel.makeKey() }
                 }
             },
-            center.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, !self.appDeactivating else { return }
-                    // An attachment's Quick Look panel takes key: not a dismissal; the palette is key again when it closes.
-                    if QLPreviewPanel.sharedPreviewPanelExists(), let ql = QLPreviewPanel.shared(), ql.isVisible {
-                        self.reclaimKey(after: ql)
-                        return
-                    }
-                    self.model.close()
-                }
+            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: parent, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.panel.makeKey() }
             },
             center.addObserver(forName: NSWindow.didResizeNotification, object: parent, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.layout() }
@@ -122,18 +108,25 @@ import SwiftUI
                 MainActor.assumeIsolated { self?.model.close() }
             },
         ]
+        // A local monitor sees this app's clicks only: never another app's, Spotlight's included.
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                if let self, self.isOutside(event.window) { self.model.close() }
+            }
+            return event
+        }
     }
 
-    private func reclaimKey(after ql: QLPreviewPanel) {
-        guard quickLookObserver == nil else { return }
-        quickLookObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: ql, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if let token = self.quickLookObserver { NotificationCenter.default.removeObserver(token) }
-                self.quickLookObserver = nil
-                if !self.closed { self.panel.makeKey() }
-            }
+    /// Whether a click in `window` is outside the palette: in `parent` (or a sheet or child of it) or in another of the
+    /// app's main-capable windows. The panel, what hangs off it, and menus or auxiliary panels (Quick Look) are not.
+    func isOutside(_ window: NSWindow?) -> Bool {
+        guard var current = window else { return false }
+        while current !== panel {
+            if current === parent { return true }
+            guard let owner = current.sheetParent ?? current.parent else { return current.canBecomeMain }
+            current = owner
         }
+        return false
     }
 
     private func layout() {
@@ -188,8 +181,8 @@ import SwiftUI
         closed = true
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
-        if let token = quickLookObserver { NotificationCenter.default.removeObserver(token) }
-        quickLookObserver = nil
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
         panel.model = nil
         panel.ignoresMouseEvents = true
         if let parent, parent.isVisible { parent.makeKey() }

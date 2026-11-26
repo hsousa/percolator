@@ -212,6 +212,98 @@ import Testing
         #expect(try plan(catalog, registry: registry, live: ["/wt/other"]) == .reuse(udid: "MINE", register: false))
     }
 
+    // MARK: - Private names
+
+    static let plain = "ptr-a-iPhone 17"
+    var suffixed: String { SimDestination.privateNames(label: "a", name: "iPhone 17", worktree: here)[1] }
+
+    func privatePlan(
+        _ devices: [(name: String, udid: String, runtime: String)], runtime: String? = nil,
+        registry: [SimRegistry.Entry] = [], live: Set<String> = ["/wt/other"]
+    ) throws -> SimNamedPlan {
+        let lists = Dictionary(grouping: devices, by: \.runtime)
+            .map { "\"\($0.key)\":[\($0.value.map { Self.device($0.name, $0.udid) }.joined(separator: ","))]" }
+        return try SimEnsure.privatePlan(
+            catalog: Self.catalog(devices: "{\(lists.joined(separator: ","))}"), label: "a", type: "iPhone 17",
+            runtime: runtime, registry: registry, worktree: here, isDirectory: { live.contains($0) })
+    }
+
+    func named(_ udid: String, _ worktree: String, _ name: String) -> SimRegistry.Entry {
+        SimRegistry.Entry(udid: udid, worktree: worktree, registeredAt: Date(timeIntervalSince1970: 0), name: name)
+    }
+
+    @Test func theSuffixIsSixHexDigitsOfTheWorktreeAndTheLabelIsKept() {
+        let label = String(repeating: "a", count: 40)
+        let one = SimDestination.privateNames(label: label, name: "iPhone 17", worktree: "/wt/one")
+        #expect(one[0] == "ptr-\(label)-iPhone 17")
+        #expect(one[1].wholeMatch(of: /ptr-a{40}-iPhone 17-[0-9a-f]{6}/) != nil, "\(one[1])")
+        #expect(one == SimDestination.privateNames(label: label, name: "iPhone 17", worktree: "/wt/one"))
+        #expect(one[1] != SimDestination.privateNames(label: label, name: "iPhone 17", worktree: "/wt/two")[1])
+        // Every path gets six digits, leading zeros included.
+        #expect((0..<300).allSatisfy {
+            SimDestination.privateNames(label: "a", name: "p", worktree: "/wt/\($0)")[1].count == "ptr-a-p-".count + 6
+        })
+    }
+
+    /// The daemon's URL paths come decomposed, `realpath` keeps the disk's spelling: one checkout, one suffix.
+    @Test func bothUnicodeSpellingsOfAPathGiveOneSuffix() {
+        let composed = SimDestination.privateNames(label: "a", name: "p", worktree: "/wt/caf\u{e9}")
+        #expect(composed == SimDestination.privateNames(label: "a", name: "p", worktree: "/wt/cafe\u{301}"))
+    }
+
+    /// `OS=` naming a runtime the owner has no simulator on: still not a second simulator of its name.
+    @Test func aRuntimeTheOwnerLacksStillGetsTheSuffixedName() throws {
+        #expect(try privatePlan(
+            [(Self.plain, "THEIRS", "rt-27-0")], runtime: "26.5", registry: [named("THEIRS", "/wt/other", Self.plain)])
+            == SimNamedPlan(name: suffixed, plan: .create(typeID: Self.iPhone17, runtimeID: "rt-26-5", runtimeName: "iOS 26.5")))
+        // A gone owner no longer holds the name.
+        #expect(try privatePlan(
+            [(Self.plain, "THEIRS", "rt-27-0")], runtime: "26.5", registry: [named("THEIRS", "/wt/gone", Self.plain)]).name
+            == Self.plain)
+    }
+
+    @Test func withoutACollisionTheNameIsPlain() throws {
+        let create = SimEnsurePlan.create(typeID: Self.iPhone17, runtimeID: "rt-27-0", runtimeName: "iOS 27.0")
+        #expect(try privatePlan([]) == SimNamedPlan(name: Self.plain, plan: create))
+        #expect(try privatePlan([(Self.plain, "OLD", "rt-27-0")]) == SimNamedPlan(name: Self.plain, plan: .reuse(udid: "OLD", register: true)))
+        // A gone owner's is adopted, not worked around.
+        #expect(try privatePlan([(Self.plain, "OLD", "rt-27-0")], registry: [named("OLD", "/wt/gone", Self.plain)])
+            == SimNamedPlan(name: Self.plain, plan: .reuse(udid: "OLD", register: true)))
+    }
+
+    @Test func aPlainNameOwnedByALiveCheckoutIsSuffixed() throws {
+        let theirs = named("THEIRS", "/wt/other", Self.plain)
+        #expect(try privatePlan([(Self.plain, "THEIRS", "rt-27-0")], registry: [theirs])
+            == SimNamedPlan(name: suffixed, plan: .create(typeID: Self.iPhone17, runtimeID: "rt-27-0", runtimeName: "iOS 27.0")))
+        #expect(try privatePlan(
+            [(Self.plain, "THEIRS", "rt-27-0"), (suffixed, "MINE", "rt-27-0")], registry: [theirs, named("MINE", here, suffixed)])
+            == SimNamedPlan(name: suffixed, plan: .reuse(udid: "MINE", register: false)))
+    }
+
+    @Test func theSuffixedSimulatorIsKeptOnceTheOtherCheckoutIsGone() throws {
+        let registry = [named("THEIRS", "/wt/other", Self.plain), named("MINE", here, suffixed)]
+        let devices = [(Self.plain, "THEIRS", "rt-27-0"), (suffixed, "MINE", "rt-27-0")]
+        #expect(try privatePlan(devices, registry: registry, live: [])
+            == SimNamedPlan(name: suffixed, plan: .reuse(udid: "MINE", register: false)))
+        // Another runtime is created under the same name.
+        #expect(try privatePlan(devices, runtime: "26.5", registry: registry, live: [])
+            == SimNamedPlan(name: suffixed, plan: .create(typeID: Self.iPhone17, runtimeID: "rt-26-5", runtimeName: "iOS 26.5")))
+    }
+
+    @Test func theCheckoutsOwnPlainSimulatorWinsOverItsSuffixedOne() throws {
+        let registry = [named("MINE", here, Self.plain), named("EXTRA", here, suffixed)]
+        #expect(try privatePlan([(Self.plain, "MINE", "rt-27-0"), (suffixed, "EXTRA", "rt-26-5")], registry: registry)
+            == SimNamedPlan(name: Self.plain, plan: .reuse(udid: "MINE", register: false)))
+    }
+
+    @Test func aSuffixedNameAlsoOwnedElsewhereIsRefused() throws {
+        let registry = [named("THEIRS", "/wt/other", Self.plain), named("TOO", "/wt/other", suffixed)]
+        #expect(throws: SimEnsureError.ownedElsewhere(udid: "TOO", worktree: "/wt/other")) {
+            try privatePlan([(Self.plain, "THEIRS", "rt-27-0"), (suffixed, "TOO", "rt-27-0")], registry: registry)
+        }
+        #expect(throws: SimEnsureError.unknownRuntime("25.0")) { try privatePlan([], runtime: "25.0") }
+    }
+
     // MARK: - Ensure lock
 
     /// Holds `name`'s ensure lock through another open file description (flock contends within one process).

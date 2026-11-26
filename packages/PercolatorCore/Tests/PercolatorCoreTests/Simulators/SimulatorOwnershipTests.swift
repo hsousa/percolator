@@ -52,8 +52,11 @@ final class CatalogSimctl: SimctlRunning, Sendable {
             case let args where args.first == "create" && args.count == 4:
                 if state.createFails { throw SimctlError.failed(status: 1, message: "disk full") }
                 if state.quirk == .silentCreate { return Data() }
-                if state.quirk != .unlisted { state.devices.append((Self.created, args[1])) }
-                return Data("\(Self.created)\n".utf8)
+                // The first create answers `created`, later ones their own udid.
+                let made = state.calls.filter { $0.first == "create" }.count
+                let udid = made == 1 ? Self.created : "\(made)\(Self.created.dropFirst())"
+                if state.quirk != .unlisted { state.devices.append((udid, args[1])) }
+                return Data("\(udid)\n".utf8)
             case let args where args.count == 2 && args[0] == "boot":
                 state.states[args[1]] = "Booted"
                 return Data()
@@ -341,17 +344,92 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         #expect(error?.message == "worktree \(path)/gone is not a directory")
     }
 
+    /// Same-named checkouts (#1028): each gets its own simulator, and keeps it once the other is gone.
+    @Test func checkoutsWithOneLabelEachGetTheirOwnSimulator() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let path = temp.url.path
+        let first = temp.url.appending(path: "one").path
+        let second = temp.url.appending(path: "two").path
+        for dir in [first, second] { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
+        let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true })
+        let simctl = CatalogSimctl()
+        func ensure(_ worktree: String) async throws -> String {
+            try await ownership.ensure(type: "iPhone 17", checkout: .init(worktree: worktree, label: "a"), simctl: simctl)
+        }
+        let mine = try await ensure(first)
+        let theirs = try await ensure(second)
+        #expect(mine != theirs)
+        let names = simctl.creates.map { $0[1] }
+        #expect(names.first == "ptr-a-iPhone 17")
+        #expect(names.last?.wholeMatch(of: /ptr-a-iPhone 17-[0-9a-f]{6}/) != nil, "\(names)")
+        #expect(await ownership.udids(of: first) == [mine])
+        #expect(await ownership.udids(of: second) == [theirs])
+        try FileManager.default.removeItem(atPath: first)
+        #expect(try await ensure(second) == theirs)
+        #expect(simctl.creates.count == 2)
+    }
+
+    /// Reachable only through a hash collision: the suffixed name is another checkout's too.
     @Test func aSimulatorOfAnotherLiveCheckoutIsNotAdopted() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let path = temp.url.path
+        let names = SimDestination.privateNames(label: "a", name: "iPhone 17", worktree: path)
         let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": path] })
         try store.sims.register(udid: Self.theirs, worktree: "/")
+        try store.sims.register(udid: Self.nobodys, worktree: "/")
         let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true })
-        let simctl = CatalogSimctl([(Self.theirs, "ptr-a-iPhone 17")])
+        let simctl = CatalogSimctl([(Self.theirs, names[0]), (Self.nobodys, names[1])])
         let error = await #expect(throws: ProtocolError.self) {
             try await ownership.ensure(type: "iPhone 17", checkout: .init(worktree: path, label: "a"), simctl: simctl)
         }
-        #expect(error?.message == "simulator \(Self.theirs) belongs to /; pass the udid of another simulator (simulator_list)")
+        #expect(error?.message == "simulator \(Self.nobodys) belongs to /; pass the udid of another simulator (simulator_list)")
+        #expect(simctl.creates.isEmpty)
+    }
+
+    /// The daemon's expiry locks a simulator by its own name: an ensure holds the suffixed name's lock too.
+    @Test func aHeldSuffixedNameLockIsWaitedForAsWell() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let clock = ManualClock()
+        let path = temp.url.path
+        let suffixed = SimDestination.privateNames(label: "a", name: "iPhone 17", worktree: path)[1]
+        let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true }, clock: clock)
+        let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": path] })
+        let held = try #require(try store.sims.tryEnsureLock(name: suffixed))
+        let simctl = CatalogSimctl()
+        let run = Task {
+            try await ownership.ensure(type: "iPhone 17", checkout: .init(worktree: path, label: "a"), simctl: simctl)
+        }
+        await clock.waitForSleepers(1)
+        #expect(simctl.calls.isEmpty)
+        held.release()
+        clock.advance(by: SimulatorOwnership.lockPoll)
+        #expect(try await run.value == CatalogSimctl.created)
+    }
+
+    /// Both locks share the one 30 s wait.
+    @Test func theTwoNameLocksShareOneWait() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let clock = ManualClock()
+        let path = temp.url.path
+        let names = SimDestination.privateNames(label: "a", name: "iPhone 17", worktree: path)
+        let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true }, clock: clock)
+        let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": path] })
+        let first = try #require(try store.sims.tryEnsureLock(name: names[0]))
+        let second = try #require(try store.sims.tryEnsureLock(name: names[1]))
+        defer { second.release() }
+        let run = Task {
+            try await ownership.ensure(type: "iPhone 17", checkout: .init(worktree: path, label: "a"), simctl: CatalogSimctl())
+        }
+        for tick in 0..<150 {
+            await clock.waitForSleepers(1)
+            if tick == 100 { first.release() }
+            clock.advance(by: SimulatorOwnership.lockPoll)
+        }
+        let error = await #expect(throws: ProtocolError.self) { try await run.value }
+        #expect(error?.message == "gave up after 30s waiting for another 'sim ensure' of \(names[1])")
     }
 }

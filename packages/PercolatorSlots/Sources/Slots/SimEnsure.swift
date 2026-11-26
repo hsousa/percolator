@@ -94,6 +94,17 @@ public enum SimEnsureError: Error, Sendable, Equatable {
     }
 }
 
+/// A plan and the simulator name it is for.
+public struct SimNamedPlan: Sendable, Equatable {
+    public var name: String
+    public var plan: SimEnsurePlan
+
+    public init(name: String, plan: SimEnsurePlan) {
+        self.name = name
+        self.plan = plan
+    }
+}
+
 /// Pure decisions of `xcslot sim ensure` (I/O in `Sources/xcslot/SimCommand.swift`).
 public enum SimEnsure {
     /// Name match: available devices called exactly `name` (on the `runtime` spec's runtime when given), this
@@ -135,6 +146,37 @@ public enum SimEnsure {
         return .create(typeID: deviceType.identifier, runtimeID: chosen.identifier, runtimeName: chosen.name)
     }
 
+    /// `plan` for a checkout's private simulator, picking one of `SimDestination.privateNames`: the checkout's own
+    /// plain-named one; else the suffixed name once the checkout has registered it (kept after the other checkout is
+    /// gone); else suffixed while another live checkout has an entry under the plain name (whatever the runtime) or the
+    /// plain one is refused as `ownedElsewhere`; else plain.
+    public static func privatePlan(
+        catalog: SimCatalog, label: String, type: String, runtime: String?, registry: [SimRegistry.Entry], worktree: String,
+        isDirectory: (String) -> Bool
+    ) throws(SimEnsureError) -> SimNamedPlan {
+        let names = SimDestination.privateNames(label: label, name: type, worktree: worktree)
+        func named(_ name: String) throws(SimEnsureError) -> SimNamedPlan {
+            SimNamedPlan(name: name, plan: try plan(
+                catalog: catalog, name: name, type: type, runtime: runtime, registry: registry, worktree: worktree,
+                isDirectory: isDirectory))
+        }
+        let plain: Result<SimNamedPlan, SimEnsureError>
+        do throws(SimEnsureError) {
+            plain = .success(try named(names[0]))
+        } catch {
+            plain = .failure(error)
+        }
+        if case .success(let own) = plain, case .reuse(_, register: false) = own.plan { return own }
+        let suffixed = registry.contains { $0.worktree == worktree && $0.name == names[1] }
+        let taken = registry.contains {
+            $0.name == names[0] && $0.worktree != worktree
+                && !SimRegistry.worktreeIsGone($0.worktree, isDirectory: isDirectory)
+        }
+        if suffixed || taken { return try named(names[1]) }
+        if case .failure(.ownedElsewhere) = plain { return try named(names[1]) }
+        return try plain.get()
+    }
+
     /// The type an ensure without one gets: the last `iPhone…` device type (Apple lists newest last) the newest available
     /// iOS runtime supports.
     public static func defaultType(in catalog: SimCatalog) -> String? {
@@ -171,13 +213,16 @@ public enum SimEnsure {
     }
 
     /// The store file serializing ensures of one simulator name: `.sim-ensure-<FNV-1a 64 of the name, hex>`.
-    public static func lockName(for name: String) -> String {
+    public static func lockName(for name: String) -> String { ".sim-ensure-" + String(hash(name), radix: 16) }
+
+    /// FNV-1a 64.
+    static func hash(_ text: String) -> UInt64 {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
-        for byte in name.utf8 {
+        for byte in text.utf8 {
             hash ^= UInt64(byte)
             hash = hash &* 0x0000_0100_0000_01b3
         }
-        return ".sim-ensure-" + String(hash, radix: 16)
+        return hash
     }
 }
 

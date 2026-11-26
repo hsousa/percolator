@@ -46,8 +46,13 @@ enum SimCommand {
         let wait = environment["XCSLOT_SIM_ENSURE_WAIT"].flatMap { Int($0) }.flatMap { $0 >= 0 ? $0 : nil } ?? defaultEnsureWait
         let body = { () -> EnsureOutcome in
             switch ensureLocked(
-                name: name, type: type, runtime: runtime, worktree: path, sims: sims, xcrun: xcrun,
-                onCreate: { Console.error("xcslot: creating \(name) (\(type), \($0))") }
+                worktree: path, sims: sims, xcrun: xcrun,
+                onCreate: { Console.error("xcslot: creating \(name) (\(type), \($0))") },
+                plan: { catalog, registry throws(SimEnsureError) in
+                    SimNamedPlan(name: name, plan: try SimEnsure.plan(
+                        catalog: catalog, name: name, type: type, runtime: runtime, registry: registry, worktree: path,
+                        isDirectory: SimRegistry.mayBeDirectory))
+                }
             ) {
             case .success(let ensured):
                 Console.out(ensured.udid)
@@ -79,6 +84,7 @@ enum SimCommand {
 
     struct Ensured {
         var udid: String
+        var name: String
         var created: Bool
     }
 
@@ -86,12 +92,13 @@ enum SimCommand {
         var message: String
     }
 
-    /// The simulator `ensure` and a run's destination rewrite share, under the caller's name lock: list, `check` (its
-    /// text refuses), plan, then reuse or create (`onCreate` gets the runtime first), registering it. `timeout` bounds
+    /// The simulator `ensure` and a run's destination rewrite share, under the caller's name lock(s): list, `check` (its
+    /// text refuses), `plan`, then reuse or create (`onCreate` gets the runtime first), registering it. `timeout` bounds
     /// each `simctl` call.
     static func ensureLocked(
-        name: String, type: String, runtime: String?, worktree: String, sims: SimRegistry, xcrun: String, timeout: Int? = nil,
-        check: (SimCatalog) -> String? = { _ in nil }, onCreate: (String) -> Void = { _ in }
+        worktree: String, sims: SimRegistry, xcrun: String, timeout: Int? = nil,
+        check: (SimCatalog) -> String? = { _ in nil }, onCreate: (String) -> Void = { _ in },
+        plan: (SimCatalog, [SimRegistry.Entry]) throws(SimEnsureError) -> SimNamedPlan
     ) -> Result<Ensured, EnsureFailure> {
         func failed(_ message: String) -> Result<Ensured, EnsureFailure> { .failure(EnsureFailure(message: message)) }
         let listed = run(xcrun, ["simctl", "list", "-j"], timeout: timeout)
@@ -101,18 +108,17 @@ enum SimCommand {
         if let refusal = check(catalog) { return failed(refusal) }
         // An unreadable registry reads as empty (`SimRegistry`): ownership then goes unchecked.
         let registry = (try? sims.entries()) ?? []
-        let plan: SimEnsurePlan
-        do {
-            plan = try SimEnsure.plan(
-                catalog: catalog, name: name, type: type, runtime: runtime, registry: registry, worktree: worktree,
-                isDirectory: SimRegistry.mayBeDirectory)
+        let named: SimNamedPlan
+        do throws(SimEnsureError) {
+            named = try plan(catalog, registry)
         } catch {
             return failed(error.message)
         }
-        switch plan {
+        let name = named.name
+        switch named.plan {
         case .reuse(let udid, let needsRegister):
             if needsRegister { register(udid, name: name, worktree: worktree, sims: sims) }
-            return .success(Ensured(udid: udid, created: false))
+            return .success(Ensured(udid: udid, name: name, created: false))
         case .create(let typeID, let runtimeID, let runtimeName):
             onCreate(runtimeName.isEmpty ? runtimeID : runtimeName)
             let created = run(
@@ -121,7 +127,7 @@ enum SimCommand {
                 return failed("xcrun simctl create failed (\(created.failureDetail))")
             }
             register(udid, name: name, worktree: worktree, sims: sims)
-            return .success(Ensured(udid: udid, created: true))
+            return .success(Ensured(udid: udid, name: name, created: true))
         }
     }
 

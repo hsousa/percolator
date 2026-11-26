@@ -24,7 +24,7 @@ simctl runner limits; controls; worker timeouts/wedge/crash/fuse; ring, holds, w
 ## Ownership (#1017, ADR 0027; `SimulatorOwnership`)
 
 - Owned = registered in xcslot's `sims.json` (`XCSLOT_HOME`/`HOME`) with `worktree` == the session root `CheckoutEnvironment.checkout` gives (= `XCSLOT_CHECKOUT`). `simulator.list` sets `ownedBySession` per request (never on `SimulatorState` pushes); unreadable registry -> none.
-- `simulator.ensure{type?}`: name `SimDestination.privateName`, default type `SimEnsure.defaultType`, `SimEnsure.plan` under xcslot's per-name lock (30 s, injected clock). Must stay in step with `SimCommand.ensureLocked`: same name, ownership refusal, registration. Create + register run unstructured (a cancelled caller never leaves an unregistered device). Global `xcslot.simIsolation` off -> `invalidRequest`; every other failure `simulatorUnavailable`; unknown/archived session `notFound`.
+- `simulator.ensure{type?}`: default type `SimEnsure.defaultType`, name + plan `SimEnsure.privatePlan` under xcslot's ensure locks of both `SimDestination.privateNames` (30 s in total, injected clock). Must stay in step with `SimCommand.ensureLocked`: same names and locks, ownership refusal, registration. Create + register run unstructured (a cancelled caller never leaves an unregistered device). Global `xcslot.simIsolation` off -> `invalidRequest`; every other failure `simulatorUnavailable`; unknown/archived session `notFound`.
 - Tools read the isolation setting from `hostSettings`: a tool connection gets it redacted to `xcslotSimIsolation`, in the welcome and on `host.settings` (`ToolScope.redacted`; nothing else host-level may join it).
 
 ## Idle shutdown (#1018, ADR 0027; `SimulatorIdleShutdown`)

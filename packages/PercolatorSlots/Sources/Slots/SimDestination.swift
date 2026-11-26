@@ -80,6 +80,16 @@ public enum SimDestination {
 
     public static func privateName(label: String, name: String) -> String { "ptr-\(label)-\(name)" }
 
+    /// The names `worktree`'s private simulator of type `name` may have: `privateName`, else, while another live
+    /// checkout holds that one (same folder names), it with a 6-hex-digit hash of `worktree` (the canonical path,
+    /// in either Unicode normalization).
+    /// An ensure locks both, in this order: the first serializes the checkouts, the second the daemon's expiry.
+    public static func privateNames(label: String, name: String, worktree: String) -> [String] {
+        let plain = privateName(label: label, name: name)
+        let hash = String(SimEnsure.hash(worktree.precomposedStringWithCanonicalMapping) & 0xff_ffff, radix: 16)
+        return [plain, "\(plain)-\(String(repeating: "0", count: 6 - hash.count))\(hash)"]
+    }
+
     public static func isDeviceType(_ name: String, in catalog: SimCatalog) -> Bool {
         catalog.deviceTypes.contains { $0.name == name }
     }

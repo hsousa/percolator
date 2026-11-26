@@ -20,13 +20,12 @@ enum SimIsolation {
         let worktree = Paths.canonical(checkout.path)
         var udids: [Int: String] = [:]
         for request in requests {
-            let name = SimDestination.privateName(label: checkout.label, name: request.name)
-            switch resolve(request, name: name, worktree: worktree, sims: sims, environment: environment) {
-            case .success(let udid):
+            switch resolve(request, label: checkout.label, worktree: worktree, sims: sims, environment: environment) {
+            case .success(let simulator):
                 // Fail open: the use is only bookkeeping.
-                try? sims.touch(udid: udid, name: name)
-                udids[request.index] = udid
-                Console.error(WaitMessage.simRewritten(name: request.name, udid: udid, privateName: name))
+                try? sims.touch(udid: simulator.udid, name: simulator.name)
+                udids[request.index] = simulator.udid
+                Console.error(WaitMessage.simRewritten(name: request.name, udid: simulator.udid, privateName: simulator.name))
             case .failure(let failure):
                 Console.error(WaitMessage.simSkipped(failure.message))
             }
@@ -34,39 +33,55 @@ enum SimIsolation {
         return SimDestination.rewritten(command, udids: udids)
     }
 
-    /// Without `OS=`, the one registered simulator of the name, its data folder present, needs no `simctl`; else (none, or
-    /// one per runtime after `OS=` runs) as `sim ensure`.
+    /// Without `OS=`, the checkout's one registered private simulator of the type, its data folder present, needs no
+    /// `simctl`; else (none, or one per runtime after `OS=` runs) as `sim ensure`.
     private static func resolve(
-        _ request: SimDestination.Request, name: String, worktree: String, sims: SimRegistry, environment: [String: String]
-    ) -> Result<String, SimCommand.EnsureFailure> {
-        if request.os == nil, let udid = registered(name, worktree: worktree, sims: sims, environment: environment) {
-            return .success(udid)
+        _ request: SimDestination.Request, label: String, worktree: String, sims: SimRegistry, environment: [String: String]
+    ) -> Result<SimCommand.Ensured, SimCommand.EnsureFailure> {
+        let names = SimDestination.privateNames(label: label, name: request.name, worktree: worktree)
+        if request.os == nil, let found = registered(names, worktree: worktree, sims: sims, environment: environment) {
+            return .success(found)
         }
         let wait = seconds("XCSLOT_SIM_ENSURE_WAIT", environment) ?? defaultEnsureWait
         let body = {
             SimCommand.ensureLocked(
-                name: name, type: request.name, runtime: request.os, worktree: worktree, sims: sims,
-                xcrun: SimCommand.xcrun(environment),
+                worktree: worktree, sims: sims, xcrun: SimCommand.xcrun(environment),
                 timeout: seconds("XCSLOT_SIMCTL_TIMEOUT", environment) ?? defaultSimctlTimeout,
-                check: { SimDestination.isDeviceType(request.name, in: $0) ? nil : "'\(request.name)' is not a device type" }
-            ).map(\.udid)
+                check: { SimDestination.isDeviceType(request.name, in: $0) ? nil : "'\(request.name)' is not a device type" },
+                plan: { catalog, registry throws(SimEnsureError) in
+                    try SimEnsure.privatePlan(
+                        catalog: catalog, label: label, type: request.name, runtime: request.os, registry: registry,
+                        worktree: worktree, isDirectory: SimRegistry.mayBeDirectory)
+                })
+        }
+        // One wait for both locks; `waiting` = the one being taken, for the note.
+        let deadline = ContinuousClock.now + .seconds(wait)
+        var waiting = names[0]
+        func locked<T>(_ name: String, _ work: () throws -> T) throws -> T {
+            waiting = name
+            let left = max(.zero, ContinuousClock.now.duration(to: deadline))
+            return try sims.withEnsureLock(name: name, timeout: left, onWait: {}, work)
         }
         do {
-            return try sims.withEnsureLock(name: name, timeout: .seconds(wait), onWait: {}, body)
+            return try locked(names[0]) { try locked(names[1], body) }
         } catch is SimRegistry.EnsureLockTimeout {
-            return .failure(SimCommand.EnsureFailure(message: "gave up after \(wait)s waiting for another 'sim ensure' of \(name)"))
+            return .failure(SimCommand.EnsureFailure(message: "gave up after \(wait)s waiting for another 'sim ensure' of \(waiting)"))
         } catch {
             return body()
         }
     }
 
-    private static func registered(_ name: String, worktree: String, sims: SimRegistry, environment: [String: String]) -> String? {
+    private static func registered(
+        _ names: [String], worktree: String, sims: SimRegistry, environment: [String: String]
+    ) -> SimCommand.Ensured? {
         let devices = environment["XCSLOT_SIM_DEVICES_ROOT"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Developer/CoreSimulator/Devices")
-        let usable = ((try? sims.entries(inside: worktree)) ?? []).filter {
-            $0.name == name && FileManager.default.fileExists(atPath: devices.appending(path: "\($0.udid)/device.plist").path)
+        let usable = ((try? sims.entries()) ?? []).compactMap { entry -> SimCommand.Ensured? in
+            guard entry.worktree == worktree, let name = entry.name, names.contains(name),
+                  FileManager.default.fileExists(atPath: devices.appending(path: "\(entry.udid)/device.plist").path) else { return nil }
+            return SimCommand.Ensured(udid: entry.udid, name: name, created: false)
         }
-        return usable.count == 1 ? usable[0].udid : nil
+        return usable.count == 1 ? usable[0] : nil
     }
 
     static func seconds(_ variable: String, _ environment: [String: String]) -> Int? {

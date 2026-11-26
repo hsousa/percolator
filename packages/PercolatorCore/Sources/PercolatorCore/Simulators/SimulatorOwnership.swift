@@ -56,19 +56,24 @@ struct SimulatorOwnership: Sendable {
             }
             typeName = found
         }
-        let name = SimDestination.privateName(label: SimDestination.label(checkout.label), name: typeName)
+        let label = SimDestination.label(checkout.label)
         let sims = await registry()
-        let lock = try await ensureLock(name: name, sims: sims)
+        var locks: [SimRegistry.EnsureLock] = []
+        var waited = Duration.zero
+        for name in SimDestination.privateNames(label: label, name: typeName, worktree: checkout.worktree) {
+            if let lock = try await ensureLock(name: name, sims: sims, waited: &waited) { locks.append(lock) }
+        }
+        let held = locks
         // Unstructured: a cancelled caller must not kill `simctl create` and leave a simulator nobody registered.
         return try await Task {
-            defer { lock?.release() }
-            return try await ensureLocked(name: name, type: typeName, worktree: checkout.worktree, sims: sims, simctl: simctl)
+            defer { held.forEach { $0.release() } }
+            return try await ensureLocked(label: label, type: typeName, worktree: checkout.worktree, sims: sims, simctl: simctl)
         }.value
     }
 
     /// nil = the lock can't be taken at all (I/O): ensure unlocked, as `xcslot` does.
-    private func ensureLock(name: String, sims: SimRegistry) async throws -> SimRegistry.EnsureLock? {
-        var waited = Duration.zero
+    /// `waited` is shared by the locks of one ensure.
+    private func ensureLock(name: String, sims: SimRegistry, waited: inout Duration) async throws -> SimRegistry.EnsureLock? {
         while true {
             switch await onIO({ Result { try sims.tryEnsureLock(name: name) } }) {
             case .success(let lock?):
@@ -88,31 +93,37 @@ struct SimulatorOwnership: Sendable {
     }
 
     private func ensureLocked(
-        name: String, type: String, worktree: String, sims: SimRegistry, simctl: any SimctlRunning
+        label: String, type: String, worktree: String, sims: SimRegistry, simctl: any SimctlRunning
     ) async throws -> String {
         let catalog = try await catalog(simctl)
         guard SimDestination.isDeviceType(type, in: catalog) else { throw Self.unavailable(SimEnsureError.unknownType(type).message) }
-        let planned: Result<SimEnsurePlan, SimEnsureError> = await onIO {
+        let planned: Result<SimNamedPlan, SimEnsureError> = await onIO {
             do throws(SimEnsureError) {
                 // An unreadable registry reads as empty: ownership then goes unchecked, as in `xcslot`.
-                return .success(try SimEnsure.plan(
-                    catalog: catalog, name: name, type: type, runtime: nil, registry: (try? sims.entries()) ?? [], worktree: worktree,
-                    isDirectory: SimRegistry.mayBeDirectory))
+                return .success(try SimEnsure.privatePlan(
+                    catalog: catalog, label: label, type: type, runtime: nil, registry: (try? sims.entries()) ?? [],
+                    worktree: worktree, isDirectory: SimRegistry.mayBeDirectory))
             } catch {
                 return .failure(error)
             }
         }
+        let named: SimNamedPlan
         switch planned {
+        case .success(let value):
+            named = value
         case .failure(let error):
             // "pick another name" is advice for `xcslot sim ensure`: a tool can't name its simulator.
             if case .ownedElsewhere(let udid, let owner) = error {
                 throw Self.unavailable("simulator \(udid) belongs to \(owner); pass the udid of another simulator (simulator_list)")
             }
             throw Self.unavailable(error.message)
-        case .success(.reuse(let udid, let needsRegister)):
+        }
+        let name = named.name
+        switch named.plan {
+        case .reuse(let udid, let needsRegister):
             await record(udid, name: name, worktree: worktree, register: needsRegister, sims: sims)
             return udid
-        case .success(.create(let typeID, let runtimeID, _)):
+        case .create(let typeID, let runtimeID, _):
             // The shared argv starts with `simctl`, which the runner adds.
             let arguments = Array(SimEnsure.createArguments(name: name, typeID: typeID, runtimeID: runtimeID).dropFirst())
             let output = try await run(simctl, arguments, what: "create")

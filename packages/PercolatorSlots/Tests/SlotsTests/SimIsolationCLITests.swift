@@ -155,6 +155,20 @@ struct SimIsolationCLITests {
         #expect(fixture.sim.calls.isEmpty)
     }
 
+    @Test func aHeldSuffixedNameLockIsTheOneNamed() async throws {
+        let fixture = try Fixture()
+        let root = fixture.box.home.appending(path: "v1")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suffixed = SimDestination.privateNames(label: "app-wt-1", name: "iPhone 17", worktree: fixture.sim.worktree.path)[1]
+        let fd = open(root.appending(path: SimEnsure.lockName(for: suffixed)).path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+        #expect(fd >= 0 && flock(fd, LOCK_EX) == 0)
+        defer { close(fd) }
+        let result = try await fixture.run(fixture.command(), env: ["XCSLOT_SIM_ENSURE_WAIT": "1"])
+        #expect(result.job.stderr == "xcslot: simulator isolation skipped: gave up after 1s waiting for another "
+            + "'sim ensure' of \(suffixed)\n")
+        #expect(fixture.sim.calls.isEmpty)
+    }
+
     @Test func anUnusableStoreStillIsolates() async throws {
         let fixture = try Fixture()
         // XCSLOT_HOME is a regular file: no lock, no registry.
@@ -165,6 +179,26 @@ struct SimIsolationCLITests {
         #expect(result.job.stdout.hasPrefix("args=test -destination platform=iOS Simulator,id=NEW-UDID\n"))
         #expect(result.job.stderr.contains("could not register \(Self.privateName) (NEW-UDID)"))
         #expect(result.job.stderr.contains("xcslot: name=iPhone 17 -> id=NEW-UDID"))
+    }
+
+    /// Two checkouts with one label (Debug and Release pools, same-named clones): the second gets a suffixed name (#1028).
+    @Test func aNameTakenByAnotherLiveCheckoutGetsItsOwnSuffixedSimulator() async throws {
+        let fixture = try Fixture(simulators: #"{"rt-27":[{"name":"\#(Self.privateName)","udid":"THEIRS","isAvailable":true}]}"#)
+        try fixture.box.store.sims.register(udid: "THEIRS", worktree: "/", name: Self.privateName)
+        try fixture.addDevicePlist("THEIRS")
+        let result = try await fixture.run(fixture.command())
+        #expect(result.job.stdout.contains("id=NEW-UDID\n"))
+        let entry = try #require(try fixture.sim.registry().first { $0.udid == "NEW-UDID" })
+        let name = try #require(entry.name)
+        #expect(entry.worktree == fixture.sim.worktree.path)
+        #expect(name.wholeMatch(of: /ptr-app-wt-1-iPhone 17-[0-9a-f]{6}/) != nil, "\(name)")
+        #expect(fixture.sim.calls == ["simctl list -j", "simctl create \(name) type-17 rt-27"])
+        #expect(result.job.stderr == "xcslot: name=iPhone 17 -> id=NEW-UDID (\(name))\n")
+        // The next run reuses it without `simctl`.
+        try fixture.addDevicePlist("NEW-UDID")
+        let again = try await fixture.run(fixture.command())
+        #expect(again.job.stdout.contains("id=NEW-UDID\n"))
+        #expect(fixture.sim.calls.count == 2)
     }
 
     @Test(arguments: [(["XCSLOT_SIM_ISOLATION": "0"], [String]()), ([:], ["XCSLOT_CHECKOUT"])])

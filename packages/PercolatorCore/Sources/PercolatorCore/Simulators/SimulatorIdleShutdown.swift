@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Slots
 
 /// Shuts a checkout's booted simulator down once it has sat unused (#1018, ADR 0027). Only devices `xcslot`'s registry
-/// names; unused = no xcslot device lease, no service hold and no session tab showing it.
+/// names; unused = no xcslot device lease, no service hold and no session tab showing it, here or in another daemon.
 actor SimulatorIdleShutdown {
     static let interval = Duration.seconds(60)
     /// How stale a booted device's recorded use gets before it is written again.
@@ -13,6 +13,7 @@ actor SimulatorIdleShutdown {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "simulators")
 
     private let service: SimulatorService
+    private let uses: SimulatorUses
     /// `XCSLOT_HOME`/`HOME`, as `xcslot` finds its store.
     private let environment: @Sendable () async -> [String: String]
     /// `xcslot.simIdleShutdownMinutes`, read per check; 0 = off.
@@ -32,8 +33,10 @@ actor SimulatorIdleShutdown {
     init(
         service: SimulatorService, environment: @escaping @Sendable () async -> [String: String],
         minutes: @escaping @Sendable () -> Int, shownUDIDs: @escaping @Sendable () async -> Set<String>,
-        clock: any Clock<Duration> = ContinuousClock(), now: @escaping @Sendable () -> Date = { Date() }
+        uses: SimulatorUses = SimulatorUses(), clock: any Clock<Duration> = ContinuousClock(),
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.uses = uses
         self.now = now
         self.service = service
         self.environment = environment
@@ -50,6 +53,8 @@ actor SimulatorIdleShutdown {
 
     /// Checks every `interval` until cancelled.
     func run() async {
+        // Other daemons see what this one uses from the start, not a first interval later (#1029).
+        _ = await resolveStore()
         while !Task.isCancelled {
             do { try await sleep() } catch { return }
             await check()
@@ -59,8 +64,7 @@ actor SimulatorIdleShutdown {
     /// One look at the private simulators. A failed device list read changes nothing; an unreadable registry names none.
     func check() async {
         let limit = minutes()
-        let values = await environment()
-        let store = await SlotMonitor.resolveStore(environment: { values })
+        let store = await resolveStore()
         let sims = store.sims
         let entries = await onIO { (try? sims.entries()) ?? [] }
         let registered = Set(entries.filter { $0.name != nil }.map { $0.udid.uppercased() })
@@ -98,6 +102,12 @@ actor SimulatorIdleShutdown {
             guard now - since >= .seconds(limit * 60), !Task.isCancelled else { continue }
             // A failure waits out another full period.
             idleSince[udid] = nil
+            // Held until the device is down: no other daemon shuts it down or publishes a use unseen.
+            guard let claim = await uses.claim(udid: udid) else { continue }
+            defer {
+                claim.release()
+                uses.refresh()
+            }
             do {
                 if try await service.shutdownIfUnused(udid: udid) {
                     Self.logger.info("shut down idle simulator \(udid, privacy: .public)")
@@ -106,6 +116,14 @@ actor SimulatorIdleShutdown {
                 log("could not shut down idle simulator \(udid): \(error)")
             }
         }
+    }
+
+    /// xcslot's store, also where this daemon publishes its uses (#1029). Each call retries a use not yet published.
+    private func resolveStore() async -> SlotStore {
+        let values = await environment()
+        let store = await SlotMonitor.resolveStore(environment: { values })
+        uses.use(root: store.sims.root)
+        return store
     }
 
     private func touch(_ entries: [SimRegistry.Entry], in sims: SimRegistry, at date: Date) async {
@@ -123,7 +141,8 @@ actor SimulatorIdleShutdown {
     private func isUnused(_ udid: String, devices: Slots.DeviceStore) async -> Bool {
         guard await onIO({ devices.isHeld(udid: udid) }) == false else { return false }
         guard await !shownUDIDs().contains(where: { $0.uppercased() == udid }) else { return false }
-        return await !service.isInUse(udid: udid)
+        guard await !service.isInUse(udid: udid) else { return false }
+        return await !uses.isUsed(udid: udid)
     }
 
     /// Once per distinct message.

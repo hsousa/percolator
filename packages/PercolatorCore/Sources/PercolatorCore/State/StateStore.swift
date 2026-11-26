@@ -53,7 +53,10 @@ public actor StateStore {
     private let paths: PercolatorPaths
     private let hub: EventHub
     private var projectsByID: [ProjectID: Project] = [:]
-    private var sessionsByID: [SessionID: Session] = [:]
+    private var sessionsByID: [SessionID: Session] = [:] {
+        didSet { reportShownSimulators() }
+    }
+    private var simulatorObserver: (observe: @Sendable (Set<String>) -> Void, last: Set<String>)?
     /// Mirrors `AccountStore`'s registry for snapshots; persisted there, not here.
     /// What clients see: the System accounts (`setSystemAccounts`), then the registered ones (`setAccounts`).
     public private(set) var accounts: [Account] = []
@@ -361,6 +364,21 @@ public actor StateStore {
     /// The devices a simulator tab of any unarchived session shows (#1018).
     var shownSimulatorUDIDs: Set<String> {
         Set(sessionsByID.values.filter { $0.status != .archived }.flatMap { ($0.simulatorTabs ?? []).compactMap(\.udid) })
+    }
+
+    /// Calls `observe` with `shownSimulatorUDIDs` now and, before the changing call returns, whenever it changes.
+    func observeShownSimulators(_ observe: @escaping @Sendable (Set<String>) -> Void) {
+        let shown = shownSimulatorUDIDs
+        simulatorObserver = (observe, shown)
+        observe(shown)
+    }
+
+    private func reportShownSimulators() {
+        guard let observer = simulatorObserver else { return }
+        let shown = shownSimulatorUDIDs
+        guard shown != observer.last else { return }
+        simulatorObserver?.last = shown
+        observer.observe(shown)
     }
 
     /// Every session's id, unordered.

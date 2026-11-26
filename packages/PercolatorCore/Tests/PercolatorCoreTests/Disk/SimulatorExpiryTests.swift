@@ -109,6 +109,31 @@ import Testing
         }
     }
 
+    @Test func aSimulatorAnotherDaemonHoldsOrShowsIsKept() async throws {
+        try await withRig { rig in
+            try rig.register(daysAgo: 15)
+            let use = try #require(try SimUseStore(root: rig.registry.root).share(udid: Self.udid))
+            try await expectKept(rig)
+            use.release()
+            #expect(await rig.cleaner.deleteExpiredSimulators(nil) == [Self.udid])
+        }
+    }
+
+    @Test func noDaemonCanTakeUpASimulatorWhileItIsBeingDeleted() async throws {
+        try await withRig { rig in
+            try rig.register(daysAgo: 15)
+            let uses = SimUseStore(root: rig.registry.root)
+            let refused = Mutex<Bool?>(nil)
+            rig.runner.onSimctl = { arguments in
+                guard arguments.contains("delete") else { return }
+                refused.withLock { $0 = (try? uses.share(udid: Self.udid)) == nil }
+            }
+            #expect(await rig.cleaner.deleteExpiredSimulators(nil) == [Self.udid])
+            #expect(refused.withLock { $0 } == true)
+            #expect(uses.isUsed(udid: Self.udid) == false)
+        }
+    }
+
     @Test func aLeasedSimulatorIsKept() async throws {
         try await withRig { rig in
             try rig.register(daysAgo: 15)

@@ -11,12 +11,15 @@ final class SimctlRunner: CommandRunning, @unchecked Sendable {
     var throwing: Set<String> = []
     var defaultsOutput = CommandResult(status: 1, stdout: "", stderr: "")
     var simctlCalls: [[String]] { state.withLock { $0 } }
+    /// Called while each simctl command "runs".
+    var onSimctl: (@Sendable ([String]) -> Void)?
 
     func run(
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
     ) async throws -> CommandResult {
         if executable.lastPathComponent == "defaults" { return defaultsOutput }
         state.withLock { $0.append(arguments) }
+        onSimctl?(arguments)
         if throwing.contains(arguments.last ?? "") { throw CommandTimedOut(timeout: .seconds(60)) }
         return replies[arguments.last ?? ""] ?? CommandResult(status: 0, stdout: "", stderr: "")
     }

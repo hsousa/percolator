@@ -23,12 +23,16 @@ actor SimulatorService {
     var frameResolutions: [FrameKey: FrameResolution] = [:]
     private var closed = false
     /// Attaches between factory and registration, by udid; `detach`/`shutdown`/`shutdownAll` clear them to abort.
-    private var attaching: [String: (token: Int, task: Task<Void, any Error>)] = [:]
+    private var attaching: [String: (token: Int, task: Task<Void, any Error>)] = [:] {
+        didSet { publishUses() }
+    }
     private var nextAttachToken = 0
     /// Who keeps each device's worker alive: one hold per (connection, session) (in-process callers `noConnection`). Two
     /// sessions' tabs on one connection hold the device separately; the connection's lane and input end only when it
     /// holds the device under no session.
-    private var holders: [String: Set<HoldKey>] = [:]
+    private var holders: [String: Set<HoldKey>] = [:] {
+        didSet { publishUses() }
+    }
     /// The device rotation (degrees) a rotate turned each udid to (reply `deviceDegrees`, else `degrees`): survives detach
     /// (the device keeps it), re-applied to every NEW worker (which assumes portrait); dropped by erase. Never a
     /// foldable's lit-screen picture turn (`folds`): replaying that would rotate the real device.
@@ -66,6 +70,7 @@ actor SimulatorService {
     private var onDetach: (@Sendable (String) async -> Void)?
     private var onRelease: (@Sendable (ReleasedHold) async -> Void)?
     private var onChange: (@Sendable () async -> Void)?
+    private var uses: SimulatorUses?
     /// Last read-back per attached udid (`refreshSettings`); dropped on detach.
     private var settings: [String: SimulatorSettingValues] = [:]
     /// Last location set per udid (`"%.6f,%.6f"`): simctl has no location getter. Cleared by `locationClear`, detach, erase.
@@ -360,6 +365,14 @@ actor SimulatorService {
     /// Runs at the end of every successful state-changing call (wire attach, release, detach, control, button, rotate,
     /// erase, recover, boot, shutdown; `connectionEnded` when it detached something): `Daemon` pushes `deviceStates()`.
     func setOnChange(_ hook: @escaping @Sendable () async -> Void) { onChange = hook }
+
+    /// Publishes held and attaching devices to other daemons (#1029).
+    func setUses(_ uses: SimulatorUses) {
+        self.uses = uses
+        publishUses()
+    }
+
+    private func publishUses() { uses?.set(Set(holders.keys).union(attaching.keys), from: .holds) }
 
     /// Every attached device, by udid: worker status, cached capabilities (sorted; never a hello here), recorded
     /// orientation, read-back settings with the pending AX overlay and location, and the hello's `reason.axSettings`.

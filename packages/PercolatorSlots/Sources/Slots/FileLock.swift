@@ -19,11 +19,11 @@ enum FileLock {
         }
     }
 
-    /// Non-blocking exclusive lock: false when another open file description holds it. Any other failure (no flock
+    /// Non-blocking lock (exclusive unless `mode` is `LOCK_SH`): false when another open file description holds it. Any other failure (no flock
     /// support on the filesystem, `ENOLCK`, …) throws, so callers never mistake it for "held" (every ticket would look
     /// live forever) or "free" (live tickets deleted).
-    static func tryLock(_ fd: Int32) throws -> Bool {
-        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+    static func tryLock(_ fd: Int32, _ mode: Int32 = LOCK_EX) throws -> Bool {
+        while flock(fd, mode | LOCK_NB) != 0 {
             let code = errno
             if code == EINTR { continue }
             return try classifyTryLockFailure(code)
@@ -35,6 +35,22 @@ enum FileLock {
     static func classifyTryLockFailure(_ code: Int32) throws -> Bool {
         guard code == EWOULDBLOCK || code == EAGAIN else { throw SlotError.system("flock", code) }
         return false
+    }
+
+    /// Whether a lock on `path` conflicts with a `type` one (`F_RDLCK`: exclusive locks only; `F_WRLCK`: any), without
+    /// taking it: `fcntl(F_GETLK)` sees a `flock`. Creates nothing: no file is not locked. nil = unknown (not a regular
+    /// file, any error). Never in a process holding a `fcntl` lock on the file (closing the descriptor would drop it).
+    static func isLocked(_ path: String, against type: Int32) -> Bool? {
+        // O_NONBLOCK: opening a planted FIFO must not block.
+        let fd = Darwin.open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return errno == ENOENT ? false : nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        // `l_pid` is -1 for a flock.
+        var lock = Darwin.flock(l_start: 0, l_len: 0, l_pid: 0, l_type: Int16(type), l_whence: Int16(SEEK_SET))
+        guard fcntl(fd, F_GETLK, &lock) == 0 else { return nil }
+        return lock.l_type != Int16(F_UNLCK)
     }
 
     static func close(_ fd: Int32) {

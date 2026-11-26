@@ -66,6 +66,11 @@ private final class Inputs: Sendable {
         let clock: ManualClock
         let inputs: Inputs
         let monitor: SimulatorIdleShutdown
+        let uses: SimulatorUses
+        /// A second daemon sharing the xcslot store.
+        let peer: SimulatorService
+        let peerUses: SimulatorUses
+        var store: SimUseStore { SimUseStore(root: sims.root) }
 
         /// One check `after` the previous one.
         func check(after: Duration = .zero) async {
@@ -88,15 +93,139 @@ private final class Inputs: Sendable {
         let service = SimulatorService(
             simctl: simctl, workerFactory: { _ in StubWorker() }, attachments: RecordingAttacher(), warmGrace: .zero)
         let clock = ManualClock(), inputs = Inputs()
+        let uses = SimulatorUses(), peerUses = SimulatorUses()
+        peerUses.use(root: sims.root)
+        let peer = SimulatorService(
+            simctl: simctl, workerFactory: { _ in StubWorker() }, attachments: RecordingAttacher(), warmGrace: .zero)
+        await service.setUses(uses)
+        await peer.setUses(peerUses)
         let monitor = SimulatorIdleShutdown(
             service: service, environment: { environment }, minutes: { inputs.minutes.withLock { $0 } },
-            shownUDIDs: { inputs.shown.withLock { $0 } }, clock: clock)
-        let rig = Rig(temp: temp, sims: sims, simctl: simctl, service: service, clock: clock, inputs: inputs, monitor: monitor)
+            shownUDIDs: { inputs.shown.withLock { $0 } }, uses: uses, clock: clock)
+        let rig = Rig(
+            temp: temp, sims: sims, simctl: simctl, service: service, clock: clock, inputs: inputs, monitor: monitor,
+            uses: uses, peer: peer, peerUses: peerUses)
         do { try await body(rig) } catch {
             await service.shutdownAll()
+            await peer.shutdownAll()
             throw error
         }
         await service.shutdownAll()
+        await peer.shutdownAll()
+    }
+
+    private static func params(_ udid: String = mine) -> SimulatorDeviceParams {
+        SimulatorDeviceParams(sessionID: SessionID(host: HostID(rawValue: "h"), local: "s"), udid: udid)
+    }
+
+    /// `block` makes the other daemon use the device and returns what ends it.
+    private func expectPeerBlocks(_ block: (Rig) async throws -> () async throws -> Void) async throws {
+        try await Self.run { rig in
+            await rig.check()
+            let unblock = try await block(rig)
+            await rig.peerUses.settled()
+            await rig.check(after: .seconds(19 * 60))
+            await rig.check(after: .seconds(60 * 60))
+            #expect(rig.simctl.shutdowns.isEmpty)
+            try await unblock()
+            await rig.peerUses.settled()
+            await rig.check(after: .seconds(60))
+            await rig.check(after: .seconds(19 * 60))
+            #expect(rig.simctl.shutdowns.isEmpty, "idle starts over once the other daemon lets go")
+            await rig.check(after: .seconds(60))
+            #expect(rig.simctl.shutdowns == [Self.mine])
+        }
+    }
+
+    @Test func anotherDaemonsHoldKeepsItBooted() async throws {
+        try await expectPeerBlocks { rig in
+            let holder = UUID()
+            _ = try await rig.peer.attach(Self.params(), holder: holder, wantsRing: false)
+            return { try await rig.peer.release(Self.params(), holder: holder) }
+        }
+    }
+
+    @Test func anotherDaemonsTabKeepsItBootedWhateverTheCase() async throws {
+        try await expectPeerBlocks { rig in
+            rig.peerUses.set([Self.mine.lowercased()], from: .tabs)
+            return { rig.peerUses.set([], from: .tabs) }
+        }
+    }
+
+    @Test func aStoppedDaemonNoLongerKeepsItBooted() async throws {
+        try await expectPeerBlocks { rig in
+            rig.peerUses.set([Self.mine], from: .tabs)
+            return { await rig.peerUses.close() }
+        }
+    }
+
+    @Test func aDeviceBothHoldAndShowStaysUsedUntilBothEnd() async throws {
+        try await Self.run { rig in
+            rig.peerUses.set([Self.mine], from: .tabs)
+            _ = try await rig.peer.attach(Self.params(), holder: UUID(), wantsRing: false)
+            rig.peerUses.set([], from: .tabs)
+            await rig.peerUses.settled()
+            #expect(rig.store.isUsed(udid: Self.mine) == true)
+            await rig.peer.shutdownAll()
+            await rig.peerUses.settled()
+            #expect(rig.store.isUsed(udid: Self.mine) == false)
+        }
+    }
+
+    @Test func holdsTakenBeforeTheStoreIsKnownArePublishedOnceItIs() async throws {
+        try await Self.run { rig in
+            _ = try await rig.service.attach(Self.params(), holder: UUID(), wantsRing: false)
+            await rig.uses.settled()
+            #expect(rig.store.isUsed(udid: Self.mine) == false)
+            await rig.check()
+            await rig.uses.settled()
+            #expect(rig.store.isUsed(udid: Self.mine) == true)
+        }
+    }
+
+    @Test func aUsePublishedWhileAnotherDaemonShutsItDownIsTakenAtTheNextCheck() async throws {
+        try await Self.run { rig in
+            let claim = try #require(try rig.store.claim(udid: Self.mine))
+            await rig.check()
+            rig.uses.set([Self.mine], from: .tabs)
+            await rig.uses.settled()
+            claim.release()
+            #expect(rig.store.isUsed(udid: Self.mine) == false)
+            await rig.check()
+            await rig.uses.settled()
+            #expect(rig.store.isUsed(udid: Self.mine) == true)
+        }
+    }
+
+    @Test func aLockThatCannotBeTakenRefusesTheClaimAndIsPublishedOnceItCan() async throws {
+        try await Self.run { rig in
+            let lock = rig.sims.root.appending(path: "uses/\(Self.mine).lock")
+            try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+            await rig.check()
+            rig.uses.set([Self.mine], from: .tabs)
+            #expect(await rig.uses.claim(udid: Self.mine) == nil)
+            #expect(await rig.uses.isUsed(udid: Self.mine), "unknown counts as used")
+            await rig.check(after: .seconds(60 * 60))
+            #expect(rig.simctl.shutdowns.isEmpty)
+            try FileManager.default.removeItem(at: lock)
+            rig.uses.refresh()
+            await rig.uses.settled()
+            #expect(rig.store.isUsed(udid: Self.mine) == true)
+        }
+    }
+
+    @Test func theDeviceIsClaimedWhileItIsShutDownAndFreeAfterwards() async throws {
+        try await Self.run { rig in
+            let store = rig.store
+            let claimed = Mutex<Bool?>(nil)
+            await rig.service.setOnDetach { _ in
+                claimed.withLock { $0 = (try? store.share(udid: Self.mine)) == nil }
+            }
+            await rig.check()
+            await rig.check(after: .seconds(20 * 60))
+            #expect(claimed.withLock { $0 } == true)
+            #expect(store.isUsed(udid: Self.mine) == false)
+        }
     }
 
     @Test func aPrivateSimulatorIsShutDownOnceAfterTwentyIdleMinutes() async throws {
@@ -354,6 +483,8 @@ private final class Inputs: Sendable {
             await check(after: .seconds(60))
             await check(after: .seconds(60 * 60))
             #expect(simctl.shutdowns.isEmpty)
+            let uses = SimUseStore(root: SlotStore.defaultRoot(environment: environment))
+            #expect(uses.isUsed(udid: Self.mine) == true, "other daemons see the tab")
             _ = try await client.request(
                 .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session, tabID: tab, udid: Self.other)))
             await check(after: .seconds(60))
@@ -367,6 +498,8 @@ private final class Inputs: Sendable {
         await client.close()
         await daemon.stop()
         #expect(clock.sleeperCount == 0, "the checks stop with the daemon")
+        let uses = SimUseStore(root: SlotStore.defaultRoot(environment: environment))
+        #expect(uses.isUsed(udid: Self.other) == false, "a stopped daemon holds nothing")
     }
 
     @Test func itChecksEveryMinuteUntilCancelled() async throws {

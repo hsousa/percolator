@@ -29,8 +29,9 @@ simctl runner limits; controls; worker timeouts/wedge/crash/fuse; ring, holds, w
 
 ## Idle shutdown (#1018, ADR 0027; `SimulatorIdleShutdown`)
 
-- The daemon's, from `start` to `stop`: checks every 60 s (injected clock). Shuts down only a booted device whose `sims.json` entry has a `name`, never another, after `xcslot.simIdleShutdownMinutes` (default 20, 0 = off) unused = no xcslot device lease (unprobeable = held) AND no service hold or attach under way AND no unarchived session's simulator tab shows it. A new thing that uses a device joins that test and the expiry one (`../Disk/AGENTS.md`). It also records a booted private device's use (`lastUsed`, #1019).
-- Shutdown = `shutdownIfUnused` (the normal `shutdown`, with the hold check before `teardown` (no suspension between) and again before `simctl shutdown`).
+- The daemon's, from `start` to `stop`: checks every 60 s (injected clock). Shuts down only a booted device whose `sims.json` entry has a `name`, never another, after `xcslot.simIdleShutdownMinutes` (default 20, 0 = off) unused = no xcslot device lease (unprobeable = held) AND no service hold or attach under way AND no unarchived session's simulator tab shows it AND no other daemon holds or shows it. A new thing that uses a device joins that test and the expiry one (`../Disk/AGENTS.md`). It also records a booted private device's use (`lastUsed`, #1019).
+- Shutdown = `shutdownIfUnused` (the normal `shutdown`, with the hold check before `teardown` (no suspension between) and again before `simctl shutdown`), under an exclusive use claim.
+- Shared use (#1029, `SimulatorUses` over `Slots/SimUseStore`): every daemon holds a shared lock per device it holds, is attaching or shows in a tab, also with idle shutdown off. A new in-use source feeds `SimulatorUses.set` (synchronously with its change), never only the local test. The store root comes from the idle monitor (`start`).
 
 ## Daemon gate
 

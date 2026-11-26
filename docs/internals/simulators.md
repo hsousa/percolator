@@ -30,10 +30,11 @@ simctl: appearance, contentSize (ASCII letters/`-`), increaseContrast, locationS
 
 ## Idle shutdown (#1018, `SimulatorIdleShutdown`, `SimulatorService+Idle.swift`)
 
-- Check order: setting (read per check; 0 clears idle starts and reads nothing) → registry entries with a `name` (none = no `simctl`) → one `simctl list devices -j` across every platform (`list` shows iOS only) → per booted candidate: lease (`DeviceStore.isHeld`), tabs, holds.
-- Idle start per udid (compared uppercased) = the first check that finds it unused. Reset by a check that sees a lease, hold, attach or tab, or sees it not booted or no longer registered; use between two checks goes unseen. Time spent off doesn't count; a changed limit applies to the idle time already seen. Time = clock elapsed (Mac sleep included).
+- Check order: setting (read per check; 0 clears idle starts and reads nothing) → registry entries with a `name` (none = no `simctl`) → one `simctl list devices -j` across every platform (`list` shows iOS only) → per booted candidate: lease (`DeviceStore.isHeld`), tabs, holds, any daemon's use lock (`SimUseStore.isUsed`, `F_GETLK` as a writer).
+- Idle start per udid (compared uppercased) = the first check that finds it unused. Reset by a check that sees a lease, hold, attach, tab or another daemon's use, or sees it not booted or no longer registered; use between two checks goes unseen. Time spent off doesn't count; a changed limit applies to the idle time already seen. Time = clock elapsed (Mac sleep included).
 - A failed list read changes nothing (idle starts kept), logged once per distinct message. `SimRegistry` reads an unreadable or corrupt file as empty: that check shuts nothing down and idle starts over. A failed shutdown is logged and waits another full period.
-- Residual race: a lease taken between the probe and `simctl shutdown` loses the device to the shutdown (`xcodebuild` boots its destination again).
+- Uses (#1029): `<xcslot v1>/uses/<UDID>.lock`. `SimulatorUses` applies holds (`SimulatorService.holders`/`attaching` `didSet`) and tabs (`StateStore.observeShownSimulators`) in order on its queue; each idle check retries a lock it couldn't take. Shutdown claims the file exclusively (not taken = skip, idle starts over) and releases after `simctl shutdown`. A daemon that dies drops its locks; `stop` releases them. Each daemon still applies only its own `simIdleShutdownMinutes`. Daemons older than #1029 publish and respect nothing. Expiry probes the locks and claims the device across `simctl delete`; archive deletes regardless.
+- Residual race: a use published while another daemon is shutting the device down, or a lease taken between the probe and `simctl shutdown`, loses the device to the shutdown (`xcodebuild` boots its destination again).
 
 ## Device frames (#351, `DeviceChrome/`, `SimulatorService+Frames.swift`)
 

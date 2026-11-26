@@ -19,6 +19,10 @@ enum StubClaude {
 
     private static let shared: [String: String] = {
         let directory = TestRoot.url.appending(path: "percolator-stub-claude-\(getpid())", directoryHint: .isDirectory)
-        return ["PATH": (try? path(in: directory)) ?? "/usr/bin:/bin", "HOME": NSHomeDirectory()]
+        // A temp xcslot store: a daemon publishes simulator uses there, never in this Mac's real one.
+        return [
+            "PATH": (try? path(in: directory)) ?? "/usr/bin:/bin", "HOME": NSHomeDirectory(),
+            "XCSLOT_HOME": directory.appending(path: "xcslot").path,
+        ]
     }()
 }

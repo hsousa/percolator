@@ -1,1 +1,1 @@
-NEW: A checkout's simulator left booted and unused is now shut down after 20 minutes. (#1018)
+NEW: A checkout's simulator left booted and unused is now shut down after 20 minutes. (#1018, #1029)

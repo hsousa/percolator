@@ -193,13 +193,15 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
         return gone
     }
 
-    /// Expired, nobody leasing it (unprobeable = leased) and not in use by the daemon.
+    /// Expired, nobody leasing it, not in use by this daemon or another (#1029); unprobeable = leased or used.
     private func isDeletable(_ entry: SimRegistry.Entry, listing: [String: SimulatorExpiry.Listed], context: Context) async -> Bool {
         guard SimulatorExpiry.isExpired(entry, listing: listing, now: now()) else { return false }
         let devices = Slots.DeviceStore(root: context.sims.root)
         let udid = entry.udid
         guard await onIO({ devices.isHeld(udid: udid) }) == false else { return false }
-        return await !isInUse(udid)
+        guard await !isInUse(udid) else { return false }
+        let uses = SimUseStore(root: context.sims.root)
+        return await onIO({ uses.isUsed(udid: udid) }) == false
     }
 
     /// Under the name's ensure lock (held = it is being used right now): registry, device list, lease and holds read
@@ -214,8 +216,12 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
             // The slow list first: the entry (a run may have just touched it) is read right before the delete.
             guard let listing = await listedDevices(xcrun: context.xcrun),
                   let current = try await throwingOnIO({ try registry.entries().first { $0.udid == udid } }),
-                  await isDeletable(current, listing: listing, context: context),
-                  await delete(udid: udid, xcrun: context.xcrun) else { return false }
+                  await isDeletable(current, listing: listing, context: context) else { return false }
+            // Held until the device is gone: no daemon takes it up meanwhile; one that just did refuses this (#1029).
+            let uses = SimUseStore(root: registry.root)
+            guard let claim = try await throwingOnIO({ try uses.claim(udid: udid) }) else { return false }
+            defer { claim.release() }
+            guard await delete(udid: udid, xcrun: context.xcrun) else { return false }
             Self.logger.info("deleted expired simulator \(udid, privacy: .public) (\(name, privacy: .public))")
             await forget([udid], in: registry)
             return true

@@ -113,6 +113,7 @@ public final class Daemon: Sendable {
     let simulatorStates: SimulatorStateHub
     /// Shuts unused per-checkout simulators down (#1018), checking from `start` to `stop`.
     private let simulatorIdle: SimulatorIdleShutdown
+    private let simulatorUses: SimulatorUses
     private let simulatorIdleMonitor = Mutex<Task<Void, Never>?>(nil)
     /// Internal for tests. The browser service (#319); the drain stops it.
     let browser: BrowserService
@@ -356,7 +357,9 @@ public final class Daemon: Sendable {
         self.simulators = simulators
         self.simulatorLanes = lanes
         self.simulatorStates = simulatorStates
-        simulatorIdle = Self.makeSimulatorIdle(simulators, store: store, environment: environment, loader: loader, clock: simulatorIdleClock)
+        simulatorUses = await Self.makeSimulatorUses(simulators, store: store)
+        simulatorIdle = Self.makeSimulatorIdle(
+            simulators, uses: simulatorUses, store: store, environment: environment, loader: loader, clock: simulatorIdleClock)
         self.shutdownRequests = shutdownRequests
         self.drainer = handler.drainer
         self.toolTokens = toolTokens
@@ -655,15 +658,23 @@ public final class Daemon: Sendable {
             isolationEnabled: { loader.load(repositoryRoot: nil).config.xcslot.simIsolation })
     }
 
+    /// What this daemon holds or shows, published to others (#1029); the idle monitor supplies the store root.
+    private static func makeSimulatorUses(_ service: SimulatorService, store: StateStore) async -> SimulatorUses {
+        let uses = SimulatorUses()
+        await service.setUses(uses)
+        await store.observeShownSimulators { uses.set($0, from: .tabs) }
+        return uses
+    }
+
     /// Idle simulator shutdown (#1018): the monitor's store, global `xcslot.simIdleShutdownMinutes`, every session's tabs.
     private static func makeSimulatorIdle(
-        _ service: SimulatorService, store: StateStore, environment: (@Sendable () async -> [String: String])?, loader: ConfigLoader,
-        clock: any Clock<Duration>
+        _ service: SimulatorService, uses: SimulatorUses, store: StateStore,
+        environment: (@Sendable () async -> [String: String])?, loader: ConfigLoader, clock: any Clock<Duration>
     ) -> SimulatorIdleShutdown {
         SimulatorIdleShutdown(
             service: service, environment: { await environment?() ?? ProcessInfo.processInfo.environment },
             minutes: { loader.load(repositoryRoot: nil).config.xcslot.simIdleShutdownMinutes },
-            shownUDIDs: { await store.shownSimulatorUDIDs }, clock: clock)
+            shownUDIDs: { await store.shownSimulatorUDIDs }, uses: uses, clock: clock)
     }
 
     /// Archive cleanup: the same lazily read environment as the monitor (`XCSLOT_HOME`, `HOME`, `XCSLOT_XCRUN`).
@@ -1037,6 +1048,7 @@ public final class Daemon: Sendable {
         simulatorIdleMonitor.withLock { $0?.cancel(); $0 = nil }
         // Before the server drains: attached simulator workers stop and no new input reaches them.
         await simulators.shutdownAll()
+        await simulatorUses.close()
         // Before the server drains: the browser host and its tabs stop, so no request reaches it.
         await browser.stop()
         async let drained: Void = server.stop()

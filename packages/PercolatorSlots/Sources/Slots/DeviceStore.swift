@@ -189,21 +189,12 @@ public struct DeviceStore: Sendable {
         }
     }
 
-    /// Whether `udid`'s lease is held, without taking it: `fcntl(F_GETLK)` sees a `flock`. Creates nothing: no lock file
-    /// is not held. nil = unknown (no udid, not a regular file, any error): the caller treats it as held. As
-    /// `BuildLock`, never in a process holding a `fcntl` lock on the file.
+    /// Whether `udid`'s lease is held, without taking it (`FileLock.isLocked`). Creates nothing: no lock file is not
+    /// held. nil = unknown (no udid, not a regular file, any error): the caller treats it as held.
     public func isHeld(udid: String) -> Bool? {
         guard !udid.isEmpty, !udid.contains("/") else { return nil }
-        // O_NONBLOCK: opening a planted FIFO must not block.
-        let fd = open(lockPath(udid), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { return errno == ENOENT ? false : nil }
-        defer { close(fd) }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
-        // Asking as a reader: only an exclusive lock conflicts. `l_pid` is -1 for a flock.
-        var lock = flock(l_start: 0, l_len: 0, l_pid: 0, l_type: Int16(F_RDLCK), l_whence: Int16(SEEK_SET))
-        guard fcntl(fd, F_GETLK, &lock) == 0 else { return nil }
-        return lock.l_type != Int16(F_UNLCK)
+        // Asking as a reader: only an exclusive lock conflicts.
+        return FileLock.isLocked(lockPath(udid), against: F_RDLCK)
     }
 
     /// Held and awaited devices, by UDID. Read-only: creates nothing; lock files nobody holds are skipped. Probing a

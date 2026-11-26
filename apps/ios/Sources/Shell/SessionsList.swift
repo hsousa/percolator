@@ -9,6 +9,8 @@ import SwiftUI
 struct SessionsList: View {
     let host: HostConnection
     let hosts: HostsStore
+    /// The shown host's project image icons (its `HostScope`'s); nil while it has no scope.
+    let icons: ProjectIconCache?
     @Binding var scene: ClientSceneState
     let device: String
     /// The list shows beside its detail. The shell says so: a split view's sidebar column reports a compact size class.
@@ -88,13 +90,13 @@ struct SessionsList: View {
                         .selectionDisabled()
                     ForEach(members) { section in
                         ProjectRows(
-                            section: section, store: store, followsAnotherProject: section.id != members.first?.id,
+                            section: section, store: store, icons: icons, followsAnotherProject: section.id != members.first?.id,
                             actions: rowActions, searching: searching, besideDetail: besideDetail, selected: scene.selection
                         )
                     }
                 case .project(let section):
                     ProjectRows(
-                        section: section, store: store, followsAnotherProject: card.id != cards.first?.id,
+                        section: section, store: store, icons: icons, followsAnotherProject: card.id != cards.first?.id,
                         actions: rowActions, searching: searching, besideDetail: besideDetail, selected: scene.selection
                     )
                 }
@@ -233,6 +235,7 @@ private struct GroupHeaderButton: View {
 private struct ProjectRows: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
+    let icons: ProjectIconCache?
     let followsAnotherProject: Bool
     let actions: SessionRowActions
     let searching: Bool
@@ -245,7 +248,7 @@ private struct ProjectRows: View {
         let collapsed = canCollapse && section.isCollapsed
         // The header opens the project page (#892); the project's sessions follow it.
         ProjectHeaderRow(
-            section: section, store: store, collapsed: collapsed,
+            section: section, store: store, icons: icons, collapsed: collapsed,
             toggle: canCollapse ? { actions.toggleProject(section.id, !collapsed) } : nil
         )
             .modifier(
@@ -291,19 +294,31 @@ private struct FlatRow: ViewModifier {
 private struct ProjectHeaderRow: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
+    let icons: ProjectIconCache?
     let collapsed: Bool
     let toggle: (() -> Void)?
     @Environment(\.sidebarGeometry) private var geometry
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let project = store.projects.first { $0.id == section.id }
+        let icon = ProjectIcon(resolved: project?.settings?.effectiveIcon)
         SidebarProjectHeaderView(
-            projectName: section.name, icon: ProjectIcon(resolved: project?.settings?.effectiveIcon),
+            projectName: section.name, icon: icon, iconImage: iconImage(for: icon),
             tint: ProjectTint.shown(project?.settings), rollup: section.rollup, collapsed: collapsed,
             showsTrunk: !collapsed && !section.rows.isEmpty, selected: false, hovering: false,
             leadingPadding: geometry.projectLeading, onNewSession: nil, onToggleCollapse: toggle
         )
         .tag(SceneSelection.project(section.id))
+    }
+
+    /// The project's own image for the tile, at the size the scaled tile needs; nil while loading, refused or not an image.
+    private func iconImage(for icon: PercolatorUI.ProjectIcon) -> ProjectTileImage? {
+        guard case .image(let token) = icon else { return nil }
+        let pixels = ProjectTileImage.pixels(tile: geometry.tile, displayScale: displayScale)
+        return icons?.image(for: section.id, token: token, pixels: pixels).map {
+            ProjectTileImage(project: section.id, data: $0, pixels: pixels)
+        }
     }
 }
 

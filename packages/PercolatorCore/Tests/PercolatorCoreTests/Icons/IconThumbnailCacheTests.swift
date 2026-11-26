@@ -204,9 +204,21 @@ import Testing
         defer { temp.remove() }
         let svg = ProjectIconImage(data: Data("<svg/>".utf8), type: "svg", token: "s.svg:1:6")
         #expect(cache(temp) { _, _, _ in nil }.thumbnail(of: svg, source: "s.svg", project: Self.project, pixels: 64) == svg)
-        // A tiny SVG beats its PNG.
-        let tiny = ProjectIconImage(data: Self.svg, type: "svg", token: "t.svg:1:1")
-        #expect(cache(temp).thumbnail(of: tiny, source: "t.svg", project: Self.project, pixels: 256) == tiny)
+        // A tiny bitmap beats its thumbnail.
+        let tiny = ProjectIconImage(data: Data([1, 2]), type: "png", token: "t.png:1:2")
+        let larger = cache(temp) { _, _, _ in Data([1, 2, 3]) }
+        #expect(larger.thumbnail(of: tiny, source: "t.png", project: Self.project, pixels: 256) == tiny)
+    }
+
+    /// iOS decodes no SVG (#990): a sized request answers the PNG even when the source is smaller.
+    @Test(arguments: ["svg", "pdf"])
+    func aSmallVectorSourceIsStillAnsweredAsAPNG(type: String) throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let original = ProjectIconImage(data: Data([1, 2]), type: type, token: "v.\(type):1:2")
+        let larger = cache(temp) { _, _, _ in Data([3, 4, 5]) }
+        let answer = larger.thumbnail(of: original, source: "v.\(type)", project: Self.project, pixels: 256)
+        #expect(answer == ProjectIconImage(data: Data([3, 4, 5]), type: "png", token: original.token))
     }
 
     @Test func anUnwritableCacheStillAnswersAThumbnail() throws {

@@ -15,6 +15,8 @@ struct IconThumbnailCache: Sendable {
     /// Per project folder at most this many entries; the oldest go first (candidates that left the repo linger otherwise).
     static let maxEntries = 128
     private static let hashCharacters = 32
+    /// Sources every client decodes; any other type is only useful rendered.
+    private static let bitmapTypes: Set<String> = ["png", "jpg", "jpeg", "heic"]
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "icons")
 
     let root: URL
@@ -33,7 +35,8 @@ struct IconThumbnailCache: Sendable {
     }
 
     /// `image` (of the repo-relative `source`) as a PNG thumbnail of the side `pixels` clamps to, `token` unchanged.
-    /// The original as is for nil pixels, a failed render, or a thumbnail no smaller than the original.
+    /// The original as is for nil pixels, a failed render, or a bitmap smaller than its thumbnail (a vector source's PNG
+    /// is answered whatever its size: iOS decodes no SVG).
     func thumbnail(of image: ProjectIconImage, source: String, project: ProjectID, pixels: Int?) -> ProjectIconImage {
         guard let side = Self.side(for: pixels) else { return image }
         let directory = directory(for: project)
@@ -46,7 +49,7 @@ struct IconThumbnailCache: Sendable {
             png = rendered
             store(rendered, named: name, source: source, in: directory)
         }
-        guard png.count <= image.data.count else { return image }
+        if png.count > image.data.count, Self.bitmapTypes.contains(image.type) { return image }
         return ProjectIconImage(data: png, type: "png", token: image.token)
     }
 

@@ -81,6 +81,12 @@ public struct ProjectTileImage: Equatable, Sendable {
         self.data = data
         self.pixels = pixels
     }
+
+    /// The thumbnail size to ask for, for a `tile`-point tile on a `displayScale` screen: the tiles' one while it
+    /// covers the tile's pixels, else the previews'. Two sizes only, so a text size change rarely fetches again.
+    public static func pixels(tile: CGFloat, displayScale: CGFloat) -> Int {
+        tile * displayScale <= CGFloat(ProjectIconCache.tilePixels) ? ProjectIconCache.tilePixels : ProjectIconCache.previewPixels
+    }
 }
 
 /// Decoded project images, one per (host-qualified project, thumbnail pixels, token): a token names the source within a

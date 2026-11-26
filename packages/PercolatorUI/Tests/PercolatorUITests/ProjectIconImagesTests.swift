@@ -45,6 +45,20 @@ import Testing
         #expect(ProjectIconPreview.image(project: owner, path: "c.png", token: "t", data: nil) == nil)
     }
 
+    /// The iOS touch tile (28 pt, up to 1.6x with Dynamic Type) asks for the thumbnail that covers it (#990).
+    @Test(arguments: [
+        (1.0, 3.0, 128), (1.0, 2.0, 128), (SidebarGeometry.touchMaxScale, 2.0, 128), (SidebarGeometry.touchMaxScale, 3.0, 256)
+    ])
+    func theTouchTileAsksForAThumbnailThatCoversIt(textScale: CGFloat, displayScale: CGFloat, pixels: Int) {
+        let tile = SidebarGeometry.touch(scale: textScale).tile
+        #expect(ProjectTileImage.pixels(tile: tile, displayScale: displayScale) == pixels)
+    }
+
+    @Test func aThumbnailSizeIsKeptUpToTheTilesExactPixels() {
+        #expect(ProjectTileImage.pixels(tile: 64, displayScale: 2) == ProjectIconCache.tilePixels)
+        #expect(ProjectTileImage.pixels(tile: 64.5, displayScale: 2) == ProjectIconCache.previewPixels)
+    }
+
     /// The tile (128 px) and a preview (256 px) of one source are different bytes: the pixel size is part of each key.
     @Test func keysIncludeThePixelSize() throws {
         let owner = project()

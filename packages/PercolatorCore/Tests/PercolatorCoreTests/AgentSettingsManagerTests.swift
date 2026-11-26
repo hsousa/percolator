@@ -573,40 +573,21 @@ extension ManagerFixture {
         #expect(await cache.plans.map(\.account) == [Account.defaultID])
     }
 
-    static func transcriptLines() -> Data {
-        ConversationRebuildTests.transcript([
-            #"{"type":"user","uuid":"u1","permissionMode":"plan","message":{"role":"user","content":"hi"}}"#,
-            #"{"type":"assistant","effort":"high","message":{"id":"m1","model":"claude-opus-5","role":"assistant","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":5,"cache_read_input_tokens":3,"cache_creation_input_tokens":2,"output_tokens":7}}}"#,
-        ])
-    }
-
     @Test(.timeLimit(.minutes(1)))
-    func aRebuildSeedsMissingContextAndEffectiveFromTheTranscript() async throws {
-        let f = try await ManagerFixture.make()
+    func aLoadSeedsAMissingEffectiveFromTheStoredHeader() async throws {
+        let f = try await ManagerFixture.make(recordConversations: true)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
-        try await ConversationRebuildTests.install(Self.transcriptLines(), as: Self.claudeID, for: session, in: f)
-        _ = try await f.agents.subscribe(session.agents[0].id)
+        let id = session.agents[0].id
+        let info = AgentSessionInfo(
+            conversationID: Self.claudeID, model: "claude-opus-5", cwd: "/w", permissionMode: "plan", slashCommands: [], agentVersion: nil,
+            effort: "high"
+        )
+        f.agents.hub.publish(.sessionStarted(info), for: id)
+        await f.agents.discardConversation(id)
+        _ = try await f.agents.subscribe(id)
         let agent = try #require(await f.store.session(session.id)?.agents[0])
-        #expect(agent.context == ContextUsage(usedTokens: 17))
         #expect(agent.effective == AgentSettings(model: "claude-opus-5", effort: "high", permissionMode: "plan"))
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aRebuildRefreshesUsedTokensAndKeepsTheStoredWindowAndEffective() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        try await ConversationRebuildTests.install(Self.transcriptLines(), as: Self.claudeID, for: session, in: f)
-        try await f.store.updateSession(session.id) {
-            $0.agents[0].context = ContextUsage(usedTokens: 900, windowTokens: 1000)
-            $0.agents[0].effective = AgentSettings(model: "haiku")
-        }
-        _ = try await f.agents.subscribe(session.agents[0].id)
-        let agent = try #require(await f.store.session(session.id)?.agents[0])
-        // The transcript's last reply is newer than what was recorded (a turn run outside the daemon never reaches `record`).
-        #expect(agent.context == ContextUsage(usedTokens: 17, windowTokens: 1000))
-        #expect(agent.effective == AgentSettings(model: "haiku"))
     }
 
     // MARK: Context window per model
@@ -621,31 +602,6 @@ extension ManagerFixture {
         await f.agents.recordForTesting(.contextWindow(1000, model: "claude-opus-5"), agent: id, session: session.id)
         await f.agents.recordForTesting(.contextWindow(2000, model: nil), agent: id, session: session.id)
         #expect(await cache.windows == ["claude-opus-5": 1000])
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aSeededAgentWithNoStoredWindowGetsTheCachedOne() async throws {
-        let cache = RecordingHostCache()
-        await cache.recordContextWindow(1_000_000, model: "claude-opus-5")
-        let f = try await ManagerFixture.make(hostCache: cache)
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        try await ConversationRebuildTests.install(Self.transcriptLines(), as: Self.claudeID, for: session, in: f)
-        _ = try await f.agents.subscribe(session.agents[0].id)
-        let agent = try #require(await f.store.session(session.id)?.agents[0])
-        #expect(agent.context == ContextUsage(usedTokens: 17, windowTokens: 1_000_000))
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aSeededAgentOfAnUnknownModelKeepsANilWindow() async throws {
-        let cache = RecordingHostCache()
-        await cache.recordContextWindow(1_000_000, model: "claude-haiku")
-        let f = try await ManagerFixture.make(hostCache: cache)
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        try await ConversationRebuildTests.install(Self.transcriptLines(), as: Self.claudeID, for: session, in: f)
-        _ = try await f.agents.subscribe(session.agents[0].id)
-        #expect(await f.store.session(session.id)?.agents[0].context == ContextUsage(usedTokens: 17))
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -684,33 +640,6 @@ extension ManagerFixture {
         await f.agents.recordForTesting(.effective(AgentSettings(model: "claude-opus-5[1m]")), agent: id, session: session.id)
         await f.agents.recordForTesting(.contextWindow(1_000_000, model: "claude-opus-5"), agent: id, session: session.id)
         #expect(await cache.windows == ["claude-opus-5[1m]": 1_000_000])
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aSeededAgentPrefersItsLaunchedModelsWindowAndKeepsVariantsApart() async throws {
-        let cache = RecordingHostCache()
-        await cache.recordContextWindow(200_000, model: "claude-opus-5")
-        await cache.recordContextWindow(1_000_000, model: "claude-opus-5[1m]")
-        let f = try await ManagerFixture.make(hostCache: cache)
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        try await ConversationRebuildTests.install(Self.transcriptLines(), as: Self.claudeID, for: session, in: f)
-        try await f.store.updateSession(session.id) { $0.agents[0].effective = AgentSettings(model: "claude-opus-5[1m]") }
-        _ = try await f.agents.subscribe(session.agents[0].id)
-        #expect(await f.store.session(session.id)?.agents[0].context == ContextUsage(usedTokens: 17, windowTokens: 1_000_000))
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aCachedWindowNeverOverridesAStoredOneOnSeed() async throws {
-        let cache = RecordingHostCache()
-        await cache.recordContextWindow(1_000_000, model: "claude-opus-5")
-        let f = try await ManagerFixture.make(hostCache: cache)
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        try await ConversationRebuildTests.install(Self.transcriptLines(), as: Self.claudeID, for: session, in: f)
-        try await f.store.updateSession(session.id) { $0.agents[0].context = ContextUsage(usedTokens: 900, windowTokens: 1000) }
-        _ = try await f.agents.subscribe(session.agents[0].id)
-        #expect(await f.store.session(session.id)?.agents[0].context == ContextUsage(usedTokens: 17, windowTokens: 1000))
     }
 
     @Test(.timeLimit(.minutes(1)))

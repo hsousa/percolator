@@ -2,7 +2,7 @@ import Foundation
 import os
 import PercolatorProtocol
 
-/// Attachments on prompts (#130): resolving a prompt's ids, recording delivery, resolving rebuilt user messages.
+/// Attachments on prompts (#130): resolving a prompt's ids, recording delivery.
 extension AgentSupervisor {
     static let attachmentLogger = Logger(subsystem: "dev.percolator.daemon", category: "attachments")
 
@@ -25,19 +25,8 @@ extension AgentSupervisor {
         }
     }
 
-    /// What rebuilt user messages resolve their attachments against; nil without a store (events pass as they are).
-    func attachmentResolver(for agentID: AgentID, in session: Session) async -> AttachmentResolver? {
-        guard let attachmentStore, let location = try? attachmentStore.location(project: session.projectID, agent: agentID) else { return nil }
-        return AttachmentResolver(index: await attachmentStore.index(in: location), directory: location.directory, aliases: await attachmentStore.aliases(in: location))
-    }
-
-    /// The agent's attachment directory (what a provider that names images by path accepts them from); nil without a store.
-    func attachmentDirectory(of agentID: AgentID, in session: Session) -> URL? {
-        try? attachmentStore?.location(project: session.projectID, agent: agentID).directory
-    }
-
     /// A fork's attachments (#147): `source`'s store copied to `forked`'s (`AttachmentStore.copyStore`) and the fork's
-    /// transcript pointed at the copy, so its rebuild resolves against its own store and outlives the source's. Logged,
+    /// transcript pointed at the copy, so the fork's files outlive the source's. Logged,
     /// never thrown: a failed copy is removed and the fork goes on without it.
     func copyForkAttachments(from source: AgentID, to forked: AgentID, project: ProjectID, transcript: URL) async {
         guard let attachmentStore,
@@ -100,8 +89,8 @@ extension AgentSupervisor {
         return result
     }
 
-    /// Records the sent-bytes aliases of a prepared turn so a rebuilt transcript finds its images. A failed write is logged
-    /// and the turn goes on (the rebuild then omits those images).
+    /// Records the sent-bytes aliases of a prepared turn (nothing reads them since #869). A failed write is logged and the
+    /// turn goes on.
     func recordSentHashes(of attachments: [ResolvedAttachment], in location: AttachmentLocation, agent agentID: AgentID) async {
         let hashes = await Self.sentHashes(of: attachments)
         guard !hashes.isEmpty else { return }

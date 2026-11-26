@@ -15,7 +15,7 @@ import Testing
         "ClaudeMcpConfig",
     ]
     /// Names in `claudeOnly` no source defines any more, kept so they don't come back outside the folder.
-    static let retired: Set<String> = ["ClaudeOutput"] // renamed `ProviderOutput` (#219)
+    static let retired: Set<String> = ["ClaudeOutput", "ClaudeTranscriptDecoder"] // renamed `ProviderOutput` (#219)
     static let claudeFolder = "Agents/Providers/Claude/"
     /// Files outside the Claude folder that may still name one of `claudeOnly`, with the reason. 
     static let allowed: [String: String] = [
@@ -117,7 +117,7 @@ import Testing
         // A wrong root would find nothing and pass: the scan must see the whole module.
         #expect(outside.count >= 80, "found \(outside.count) sources outside \(Self.claudeFolder) under \(Self.sourcesRoot.path)")
         for known in ["Daemon.swift", "Agents/AgentRunner.swift", "Agents/AgentSupervisor.swift", "Agents/CatalogProber.swift",
-                      "Agents/AgentSupervisor+Rebuild.swift", "Accounts/AccountService.swift", "Terminals/TerminalSupervisor.swift",
+                      "Agents/AgentSupervisor+Attachments.swift", "Accounts/AccountService.swift", "Terminals/TerminalSupervisor.swift",
                       "Agents/Providers/AgentProvider.swift"] {
             #expect(outside[known] != nil, "\(known) wasn't scanned")
         }

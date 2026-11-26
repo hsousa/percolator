@@ -76,7 +76,7 @@ enum TurnKind: Sendable, Equatable {
     /// A prompt the person (or their queue) sent.
     case prompt
     /// The daemon's idle compaction (#449): no prompt row, no turn result, no exit or stop row; its compaction notice
-    /// is logged (`TurnLog.IdleCompaction`) and the process retires once it ends.
+    /// is published live like any notice and the process retires once it ends.
     case idleCompaction
     /// The daemon continuing a turn a restart cut short (#494): a turn like any other, except that its prompt row is an
     /// info notice with this text.
@@ -275,7 +275,6 @@ actor AgentRunner {
     private let hub: ConversationHub
     private let now: @Sendable () -> Date
     private let registry: ProcessGroupRegistry
-    private let turnLog: TurnLog?
     private let tasks: TaskBook
     private let deliveries = DeliveryQueue()
     private var process: ManagedProcess?
@@ -314,13 +313,12 @@ actor AgentRunner {
     private var wokenTurnWaiters: [CheckedContinuation<Void, Never>] = []
     /// The turn in flight is a housekeeping one (`TurnKind.idleCompaction`); cleared, with `.housekeeping(false)`, at its end.
     private var silentTurn = false
-    /// What the housekeeping turn sent, and the compaction notice it published (logged at its end).
-    private var silentPrompt = ""
+    /// The compaction notice the housekeeping turn published (logged at its end).
     private var silentNotice: AgentNotice?
-    /// The cache TTL the turn's replies reported last (`ProviderOutput.cacheTTL`), recorded with its result.
+    /// The cache TTL the turn's replies reported last (`ProviderOutput.cacheTTL`), stamped on its result (`stamped`).
     private var turnCacheTTL: Int?
     private var expectingExit = false
-    /// Whether the stop being handled records its synthetic "stopped" result in the turn log.
+    /// Whether the stop being handled publishes its synthetic "stopped" result (the store keeps what is published).
     private var recordsStop = true
     private var idleTimeout: Duration = .seconds(900)
     private var idleTimer: Task<Void, Never>?
@@ -372,7 +370,7 @@ actor AgentRunner {
 
     init(
         agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() },
-        registry: ProcessGroupRegistry = .shared, turnLog: TurnLog? = nil, tasks: TaskBook? = nil, retirementGrace: Duration = .seconds(3),
+        registry: ProcessGroupRegistry = .shared, tasks: TaskBook? = nil, retirementGrace: Duration = .seconds(3),
         controlTimeout: Duration = AgentRunner.defaultControlTimeout, clock: any Clock<Duration> = ContinuousClock(),
         makeConnection: @escaping @Sendable () -> any ProviderConnection = { ClaudeConnection() },
         report: @escaping Reporter
@@ -386,7 +384,6 @@ actor AgentRunner {
         self.hub = hub
         self.now = now
         self.registry = registry
-        self.turnLog = turnLog
         self.tasks = tasks ?? TaskBook(agent: agentID, log: nil, now: now())
         let queue = deliveries
         Task {
@@ -478,7 +475,6 @@ actor AgentRunner {
         if kind == .idleCompaction {
             // First, so the owner knows before anything this turn reports (a launch failure too).
             silentTurn = true
-            silentPrompt = text
             silentNotice = nil
             enqueue(.housekeeping(true))
         }
@@ -1006,8 +1002,8 @@ actor AgentRunner {
 
     /// Terminates the process (if any), waits for any launch in flight to fail or finish, and returns once
     /// the exit has been handled and reported.
-    /// `recordStop: false` (daemon shutdown) keeps the synthetic "stopped" result out of the turn log: the turn is
-    /// reconciled as a daemon restart on the next start, which shows its own row.
+    /// `recordStop: false` (daemon shutdown) publishes no synthetic "stopped" result, so the store never keeps one: the
+    /// turn is reconciled as a daemon restart on the next start, which shows its own row.
     func stop(recordStop: Bool = true) async {
         stopGeneration += 1
         cancelIdleTimer()
@@ -1154,7 +1150,7 @@ actor AgentRunner {
             Self.logger.log("\(self.name, privacy: .public) ran a task notification ahead of the prompt for \(self.agentID.local, privacy: .public); the turn goes on")
         case .event(let event):
             // A housekeeping turn shows no result row; its compaction notice (the first notice with an id) is logged at its end.
-            if silentTurn, case .turnCompleted = event {} else { hub.publish(event, for: agentID) }
+            if silentTurn, case .turnCompleted = event {} else { hub.publish(stamped(event), for: agentID) }
             if silentTurn, silentNotice == nil, case let .notice(notice) = event, notice.id != nil { silentNotice = notice }
             switch event {
             case .sessionStarted(let info):
@@ -1170,7 +1166,7 @@ actor AgentRunner {
             case .limitReached(let limit):
                 enqueue(.limitReached(limit))
             case .turnCompleted(let result):
-                if silentTurn { recordSilentTurn(result) } else { record(result) }
+                if silentTurn { logSilentTurn(result) }
                 if result.isError, let text = result.text, connection.isAuthFailure(resultText: text) { enqueue(.authFailed) }
                 // The conversation drops pending requests at the end of a turn; so does the runner.
                 let hadPending = !pending.isEmpty
@@ -1281,20 +1277,19 @@ actor AgentRunner {
         }
     }
 
-    /// Appends a published turn result to the agent's `TurnLog`; a failure is logged and never reaches the turn.
-    private func record(_ result: TurnResult) {
-        guard let turnLog else { return }
-        do {
-            try turnLog.append(result, at: now(), cacheTTL: turnCacheTTL, for: agentID)
-        } catch {
-            Self.logger.error("turn log append failed for \(self.agentID.local, privacy: .public): \(error.localizedDescription, privacy: .public)")
-        }
+    /// `event` with a turn result stamped (#869): when it ended (`now`) and the cache TTL the turn's replies reported, which
+    /// the store keeps for idle compaction to re-arm from at startup. Other events as they are.
+    private func stamped(_ event: AgentEvent) -> AgentEvent {
+        guard case .turnCompleted(var result) = event else { return event }
+        result.endedAt = now()
+        result.cacheTTL = turnCacheTTL
+        return .turnCompleted(result)
     }
 
-    /// A housekeeping turn's end: its compaction notice goes to the turn log (a rebuilt history shows it as it was shown
-    /// live), never its result. A failed one is only logged (#449: no row, no retry). Every outcome is logged at the default
-    /// level, which macOS keeps (#757: an `info` line is gone by the time anyone asks why a session wasn't compacted).
-    private func recordSilentTurn(_ result: TurnResult) {
+    /// A housekeeping turn's end: its compaction notice was published live (the store keeps it), never its result. A
+    /// failed one is only logged (#449: no row, no retry). Every outcome is logged at the default level, which macOS keeps
+    /// (#757: an `info` line is gone by the time anyone asks why a session wasn't compacted).
+    private func logSilentTurn(_ result: TurnResult) {
         let agent = agentID.local
         if result.isError {
             Self.logger.log("idle compaction of \(agent, privacy: .public) failed: \(result.text ?? result.subtype, privacy: .public)")
@@ -1303,20 +1298,15 @@ actor AgentRunner {
         } else {
             Self.logger.log("idle compaction of \(agent, privacy: .public) ended without compacting")
         }
-        guard let turnLog, let notice = silentNotice else { return }
-        do {
-            try turnLog.append(TurnLog.IdleCompaction(notice: notice, prompt: silentPrompt), at: now(), for: agentID)
-        } catch {
-            Self.logger.error("turn log append failed for \(self.agentID.local, privacy: .public): \(error.localizedDescription, privacy: .public)")
-        }
     }
 
     /// Ends the housekeeping turn, if one runs: `.housekeeping(false)` follows everything it reported.
     private func endSilentTurn() {
         guard silentTurn else { return }
+        // Its result isn't published, so nothing else writes the notice it left to the store (#869).
+        hub.flushRecorded(agentID)
         silentTurn = false
         silentNotice = nil
-        silentPrompt = ""
         enqueue(.housekeeping(false))
     }
 
@@ -1350,15 +1340,16 @@ actor AgentRunner {
         pendingOrder.removeAll()
         if expectingExit {
             expectingExit = false
-            let record = recordsStop
+            let publishesStop = recordsStop
             recordsStop = true
             if (wasInTurn && !launching) || hadPending, !silent {
                 // Clients would otherwise keep a half-streamed message and permission prompts nobody can answer.
                 // The conversation drops pending requests on a turn result, like at the end of any turn.
                 publishUnfinished(stopped: true)
-                let stopped = TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)
-                hub.publish(.turnCompleted(stopped), for: agentID)
-                if record { self.record(stopped) }
+                if publishesStop {
+                    let stopped = TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)
+                    hub.publish(stamped(.turnCompleted(stopped)), for: agentID)
+                }
             }
             enqueue(.exited(nil))
             return

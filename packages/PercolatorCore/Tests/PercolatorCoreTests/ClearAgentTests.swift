@@ -9,16 +9,6 @@ private actor Caught {
     func set(_ code: ProtocolError.Code?) { self.code = code }
 }
 
-/// Runs an action the first time it is asked to and never again (a seam that fires on every load must act once).
-private actor Once {
-    private var done = false
-    func run(_ action: @Sendable () async -> Void) async {
-        guard !done else { return }
-        done = true
-        await action()
-    }
-}
-
 /// `/clear` (#122): a fresh Claude session in the same tab.
 @Suite(.timeLimit(.minutes(1))) struct ClearAgentTests {
     private func handler(_ f: ManagerFixture) -> RequestHandler {
@@ -34,8 +24,8 @@ private actor Once {
         let session = try await f.rootSession()
         let agent = session.agents[0].id
         let oldID = try await f.answeredTurn(session, steps: ManagerFixture.taskTurn)
-        let (turns, tasks) = f.logs(session)
-        #expect(await TerminalProbe.eventually { turns.read(agent).count == 1 && tasks.read(agent).count == 1 })
+        let tasks = f.taskLog(session)
+        #expect(await TerminalProbe.eventually { tasks.read(agent).count == 1 })
         // State a clear must wipe (context, last exit, status) and state it must keep (the agent's own picks, `unread`).
         let picks = AgentSettings(model: "opus")
         try await f.store.updateSession(session.id) {
@@ -57,7 +47,6 @@ private actor Once {
         #expect(stored.status == .idle)
         #expect(stored.unread == unreadBefore)
 
-        #expect(turns.read(agent).isEmpty)
         #expect(tasks.read(agent).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: try #require(tasks.url(for: agent)).path))
         #expect(await f.agents.bookCountForTesting == 0)
@@ -193,8 +182,8 @@ private actor Once {
         let agent = session.agents[0].id
         // The same turn as the first test: it leaves a turn result and a task on disk, so the empty logs below mean something.
         let oldID = try await f.answeredTurn(session, steps: ManagerFixture.taskTurn)
-        let (turns, tasks) = f.logs(session)
-        #expect(await TerminalProbe.eventually { turns.read(agent).count == 1 && tasks.read(agent).count == 1 })
+        let tasks = f.taskLog(session)
+        #expect(await TerminalProbe.eventually { tasks.read(agent).count == 1 })
         _ = try await f.manager.clearAgent(AgentTarget(agentID: agent))
 
         await f.store.flush()
@@ -203,7 +192,6 @@ private actor Once {
         let stored = try #require(await reloaded.session(session.id)?.agents[0])
         #expect(stored.conversationID == nil)
         #expect(stored.previousConversationIDs == [oldID])
-        #expect(turns.read(agent).isEmpty)
         #expect(tasks.read(agent).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: try #require(tasks.url(for: agent)).path))
     }
@@ -216,7 +204,7 @@ private actor Once {
         let session = try await f.rootSession()
         let agent = session.agents[0].id
         _ = try await f.answeredTurn(session, steps: ManagerFixture.taskTurn)
-        let (_, tasks) = f.logs(session)
+        let tasks = f.taskLog(session)
         #expect(await TerminalProbe.eventually { tasks.read(agent).count == 1 })
         await f.agents.stop([agent])
         // The first sweep may only restart the idle clock; the book goes with the conversation.
@@ -374,43 +362,6 @@ private actor Once {
         #expect(seen.last == .conversationCleared)
         #expect(await f.agents.isProcessRunning(agent) == false)
         #expect(await f.agents.taskBookForTesting(agent, in: session).tasks.isEmpty)
-    }
-
-    /// A load (subscribe, history) that read the agent before the clear could rebuild the old transcript after the clear
-    /// removed the conversation, and seed it back. The clear epoch makes it drop that rebuild and load the cleared agent.
-    @Test(.timeLimit(.minutes(1)))
-    func aSubscribeRacingTheClearNeverReseedsTheOldTranscript() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        let agent = session.agents[0].id
-        // The agent points at a real (synthetic) Claude transcript, which a load rebuilds: a prompt and a reply with usage.
-        let transcript = ConversationRebuildTests.transcript([
-            ConversationRebuildTests.user("old question", at: nil),
-            FakeLine.assistantUsage(input: 100, cacheRead: 0, cacheCreation: 0, output: 5),
-        ])
-        try await ConversationRebuildTests.install(transcript, for: session, in: f)
-        // Control: a subscribe rebuilds the old conversation and seeds the old context, so the race below has something stale.
-        #expect(try await f.agents.subscribe(agent).snapshot.conversation.items.isEmpty == false)
-        #expect(try #require(await f.store.session(session.id)?.agents[0]).context != nil)
-        await f.agents.discardConversation(agent)
-
-        let once = Once()
-        let manager = f.manager
-        // The clear runs inside the load: after the transcript was rebuilt from the old session id, before it is seeded.
-        await f.agents.setAfterRebuildForTesting {
-            await once.run { _ = try? await manager.clearAgent(AgentTarget(agentID: agent)) }
-        }
-        let (snapshot, _) = try await f.agents.subscribe(agent)
-        await f.agents.setAfterRebuildForTesting(nil)
-
-        #expect(snapshot.conversation == Conversation())
-        #expect(await f.agents.conversation(of: agent) == Conversation())
-        let stored = try #require(await f.store.session(session.id)?.agents[0])
-        #expect(stored.conversationID == nil)
-        #expect(stored.previousConversationIDs.count == 1)
-        // The old transcript's context never landed on the cleared agent.
-        #expect(stored.context == nil)
     }
 
     // MARK: Request handler

@@ -10,7 +10,6 @@ private struct RecordingProvider: AgentProvider {
     /// False makes the provider say it has no binary.
     var binaryResolves = true
     /// When set, every rebuilt record is followed by this event.
-    var marker: JSONValue?
     /// False makes the provider name its own conversations (reported by the process), as Codex does.
     var mintsConversationID = true
     /// How each launch began its conversation, in order.
@@ -60,15 +59,6 @@ private struct RecordingProvider: AgentProvider {
     func isValidConversationID(_ id: String) -> Bool {
         log.add("isValidConversationID")
         return claude.isValidConversationID(id)
-    }
-
-    func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
-        log.add("rebuildHistory")
-        guard var history = await claude.rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget) else { return nil }
-        if let marker {
-            history.records = history.records.map { HistoryRecord(events: $0.events + [.unrecognized(marker)], timestamp: $0.timestamp) }
-        }
-        return history
     }
 
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {
@@ -135,10 +125,6 @@ private struct OverlayProvider: AgentProvider {
     func makeConnection() -> any ProviderConnection { claude.makeConnection() }
     func isValidConversationID(_ id: String) -> Bool { claude.isValidConversationID(id) }
     var mintsConversationID: Bool { claude.mintsConversationID }
-
-    func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
-        await claude.rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget)
-    }
 
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {
         await claude.hasConversation(conversationID, context: context, searchAllFolders: searchAllFolders)
@@ -258,22 +244,6 @@ private struct OverlayProvider: AgentProvider {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aRebuildAfterEvictionSeedsFromTheProvidersHistory() async throws {
-        let log = ProviderCallLog()
-        let f = try await ManagerFixture.make(conversationIdleTimeout: .zero, providers: AgentProviders([RecordingProvider(log: log)]))
-        defer { f.temp.remove() }
-        let idle = try await idleAgent(f)
-        let lines = try String(contentsOf: ClaudeFixtures.url("transcript-interrupt-then-deny"), encoding: .utf8)
-        try Data(lines.utf8).write(to: f.transcriptURL(for: idle.claudeID))
-        #expect(await f.agents.evictIdleConversations() == [idle.agent])
-        log.reset()
-
-        let (snapshot, _) = try await f.agents.subscribe(idle.agent)
-        #expect(!snapshot.conversation.items.isEmpty)
-        #expect(log.all.filter { $0 == "rebuildHistory" } == ["rebuildHistory"])
-    }
-
-    @Test(.timeLimit(.minutes(1)))
     func aMissingBinaryFailsTheLaunchAndForgetsTheNewID() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
@@ -305,21 +275,6 @@ private struct OverlayProvider: AgentProvider {
         #expect(f.fake.launches().isEmpty)
         let stored = try #require(await f.store.session(session.id))
         #expect(stored.agents[0].conversationID == nil)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aRebuiltConversationShowsTheProvidersHistory() async throws {
-        var provider = RecordingProvider(log: ProviderCallLog())
-        provider.marker = .string("decoder-marker")
-        let f = try await ManagerFixture.make(conversationIdleTimeout: .zero, providers: AgentProviders([provider]))
-        defer { f.temp.remove() }
-        let idle = try await idleAgent(f)
-        let lines = try String(contentsOf: ClaudeFixtures.url("transcript-interrupt-then-deny"), encoding: .utf8)
-        try Data(lines.utf8).write(to: f.transcriptURL(for: idle.claudeID))
-        #expect(await f.agents.evictIdleConversations() == [idle.agent])
-
-        let (snapshot, _) = try await f.agents.subscribe(idle.agent)
-        #expect(snapshot.conversation.items.contains(.unrecognized(.string("decoder-marker"))))
     }
 
     @Test(.timeLimit(.minutes(1)))

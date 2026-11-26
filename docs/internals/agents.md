@@ -33,9 +33,8 @@ Trust (#518, ADR 0007): `claude -p` has no folder-trust dialog, so a workspace's
 ## Conversation windows and loads (#648)
 
 - Snapshot `ConversationWindow.snapshotByteBudget` 1 MiB of items, pages `byteBudget` 4 MiB. Item sizes memoised per hub channel (`ItemSizes`, keyed by absolute index, reused while item + its tool results are equal; dropped with the channel).
-- A load (`ensureLoaded`, after eviction or restart) decodes `AgentSupervisor.recentHistoryBytes` (4 MiB) first through `AgentProvider.rebuildRecentHistory` (default: whole `rebuildHistory`). Claude (`ClaudeTranscripts.readRecent`): reads the `readLimit` tail (cheap), cuts at the first real prompt line (`ClaudeTranscriptFork.isRealPrompt`) at or after 4 MiB from the end, else the last one before; no cut past the tail's first line = whole. The range before = `OlderHistory` (byte range; `readOlder` refuses it once the file no longer holds it at line boundaries).
-- Hub channel holds it as `ConversationHub.Older` (snapshots/pages say `hasMore`). `AgentSupervisor.loadOlder` (shared per agent) rebuilds it with a fresh decoder, `TurnLog` entries before the recent part's earliest timestamp (`turnsBefore`), and `prependOlder` puts it before at negative indices, only for the same channel generation and `Older` (eviction/clear/archive win). Unreadable = empty prepend (history ends). Clients take pages below index 0 (`Conversation.prepend` never refuses, #781; `ConversationJournal` resets on a change below 0: `IndexSet` holds none). Triggers: a page whose cut reaches the conversation's start (`history`), `touchedPaths`. `TouchedPathIndex` restarts on a base change.
-- Benchmark `ColdSnapshotBenchmark` (30 MiB, debug build): cold time to first snapshot 389 -> 53 ms, warm 16.4 -> 2.5 ms; paging back to the start ~370 ms.
+- A load (`ensureLoaded`, after eviction or restart) reads the agent's open stored conversation (#869, `ConversationLog.recent`: syncs, then the newest `AgentSupervisor.recentHistoryBytes` (4 MiB) of row payloads, the newest row always, with their tool results and the stored header `info`), seeds the hub at `baseIndex` = the first row's ordinal (rows below it by position; never positions, which can have gaps; hub absolute index = row ordinal, live items continue both). A store read failure throws `internalError` and seeds nothing; a turn's start seeds empty instead (store failures never stop agent work), plus tasks and queue. No open conversation (cleared, never written, no database) = empty at 0. Header settings fill a missing `Agent.effective`. A clear between the read and the seed (clear epoch) drops the read and loads again.
+- Rows below the seed: `ConversationHub.Older(conversationID)` (snapshots/pages say `hasMore`). `history` with `before <= baseIndex` reads `ConversationLog.page` (clamped limit, `byteBudget`) and cuts it with `ConversationWindow.page`; a hub page stops at `baseIndex` with `hasMore`. `touchedPaths` scans the rows below once per channel generation (`TouchedPathIndex.older`): assistant rows only, `touchedPathsChunk` (500) per read (`ConversationLog.assistantItems`). Eviction skips agents with a running process, so a reload never misses rows of an open turn.
 
 ## Project commands probe (#823)
 
@@ -53,7 +52,7 @@ Trust (#518, ADR 0007): `claude -p` has no folder-trust dialog, so a workspace's
 
 ## Idle compaction (#449)
 
-- `IdleCompactor`: a turn on the 1 h cache (`ProviderOutput.cacheTTL`) ending at >= 200k context fires `SessionManager.idleCompact` at 90% TTL (re-armed at startup); unless `IdleCompactionRules` skip, `startTurn(kind: .idleCompaction)` sends `idleCompactionPrompt` (Claude `/compact`).
+- `IdleCompactor`: a turn on the 1 h cache (`ProviderOutput.cacheTTL`) ending at >= 200k context fires `SessionManager.idleCompact` at 90% TTL (re-armed at startup from the newest stored `TurnResult`'s `endedAt`/`cacheTTL`, stamped by `AgentRunner.stamped`, #869); unless `IdleCompactionRules` skip, `startTurn(kind: .idleCompaction)` sends `idleCompactionPrompt` (Claude `/compact`).
 
 ## On-demand usage refresh (#826)
 

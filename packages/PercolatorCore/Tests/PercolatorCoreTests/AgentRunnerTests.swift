@@ -47,12 +47,12 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         let log: UpdateLog
         let runner: AgentRunner
 
-        init(turnLog: TurnLog? = nil) throws {
+        init() throws {
             log = UpdateLog()
             temp = try TempDir()
             fake = try FakeClaude.make(in: temp.url)
             let log = self.log
-            runner = AgentRunner(agentID: AgentRunnerTests.agent, hub: hub, now: { AgentRunnerTests.stamp }, turnLog: turnLog, report: log.reporter)
+            runner = AgentRunner(agentID: AgentRunnerTests.agent, hub: hub, now: { AgentRunnerTests.stamp }, report: log.reporter)
         }
 
         var launch: AgentRunner.Launcher {
@@ -246,7 +246,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         try await f.start("go")
         _ = await waitFor { f.hub.conversation(Self.agent).items.count >= 2 }
         await f.runner.stop()
-        #expect(f.hub.conversation(Self.agent).items.last == .turnResult(TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)))
+        #expect(f.hub.conversation(Self.agent).items.last == .turnResult(TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil, endedAt: Self.stamp)))
 
         let idle = try Fixture()
         defer { idle.temp.remove() }
@@ -654,7 +654,7 @@ final class ReportGate: Sendable {
         #expect(log.updates == [.turnStarted, .exited(nil)])
         #expect(fake.userLines().isEmpty)
         #expect(hub.conversation(Self.agent).items.last
-            == .turnResult(TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)))
+            == .turnResult(TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil, endedAt: Self.stamp)))
         #expect(await !runner.isInTurn)
     }
 

@@ -26,7 +26,7 @@ ADR 0026 (one daemon database), ADR 0028 (schema). Code: `PercolatorStore` (`Dae
 
 ## Schema (migration `1-conversations`)
 
-- `conversation(id TEXT PK, agentID, sessionID, projectID, provider, providerConversationID?, parentID? -> conversation ON DELETE SET NULL, cutPosition?, startedAt, endedAt?)`. Unique `(provider, providerConversationID)` when set (a clash is ignored: `UPDATE OR IGNORE`); unique open conversation per agent (`endedAt IS NULL`).
+- `conversation(id TEXT PK, agentID, sessionID, projectID, provider, providerConversationID?, parentID? -> conversation ON DELETE SET NULL, cutPosition?, startedAt, endedAt?, info?)`; `info` = the last `AgentSessionInfo` JSON (#869, edited into migration 1 in place: the epoch shipped as one; a dev `daemon.sqlite` from before needs deleting once). Unique `(provider, providerConversationID)` when set (a clash is ignored: `UPDATE OR IGNORE`); unique open conversation per agent (`endedAt IS NULL`).
 - `item(id INTEGER PK, conversationID -> CASCADE, position, seq, kind, time?, messageID?, text?, toolNames?, toolInputs?, payload)`, unique `(conversationID, position)`.
 - `toolResult(id INTEGER PK, conversationID -> CASCADE, toolUseID, seq, isError, text?, payload)`, unique `(conversationID, toolUseID)`.
 - `blob(sha256 PK, mime, data)`; `blobRef(resultID -> toolResult CASCADE, sha256 -> blob)`. A blob goes when no ref is left (checked on conversation deletes and on a result rewrite that drops one).
@@ -39,13 +39,19 @@ ADR 0026 (one daemon database), ADR 0028 (schema). Code: `PercolatorStore` (`Dae
 - Folds the agent's events since its last flush into its own `Conversation` (not the hub's, which holds seeded history). Slots = item indexes in that fold.
 - Ops are yielded inside the recorder's `turns` lock (also by `finish`/`finishAll`, which aren't under the hub lock): a flush and a late event keep their order.
 - After each event: slots touched (assistant message by id, appended items) are dirty. When the item count grows, every dirty slot but the newest is emitted (`.items`); turn end / exit flush all and reset; `.conversationCleared` flushes then `.end`; `ConversationHub.remove` (archive/forget) and `finishAll` (shutdown) flush.
-- `.toolResult` -> its row at once; `.sessionStarted` -> provider id (unvalidated: a bad one is overwritten by the next start).
+- `.toolResult` -> its row at once; `.sessionStarted` -> provider id (non-empty, unvalidated: a bad one is overwritten by the next start) and `info`.
 - `ConversationLog` maps slots to positions (`nextPosition` = max + 1 read at the agent's first write this run), clears the map on `.flush`, sets `endedAt` on `.end` (also for a conversation opened before a restart).
 - Owner lookup (`ConversationLog.owners(in:)`): the session holding the agent; none -> the op is dropped.
 
 ## Fork
 
 `SessionManager.forkSession` before the fork's insert (a prompt sent the moment the fork appears must find its open conversation; a failed insert deletes the session's rows): `ConversationLog.fork` finds the newest item with the reply's `messageID` among the source agent's conversations, cuts at the first `turnResult`/`processExit` at or after it or the item before the next top-level `.user` (`parentToolUseID == nil`), whichever is first (neither: the last item), and copies items with `position <= cut` plus results with `seq < cut item's seq` (blob refs too) into a new open conversation (parent + cut, the fork's provider id). Not found -> an empty open conversation with the provider id.
+
+## Reads (#869)
+
+- History is served from the store only (`docs/internals/agents.md` windows and loads); providers' own files are read for fork and resume, never for history.
+- Reads count by ordinal (rows below a row by position, 0 up), never by position: positions can have gaps (a lost write), ordinals can't, and they are the hub's absolute indices. `ConversationStore.items(of:beforeOrdinal:maxBytes:maxCount:)`: newest rows below ordinal `before` + the first one's ordinal, oldest first, payload bytes within `maxBytes` (the newest row always); `items(of:kind:beforeOrdinal:after:limit:)`: one kind's rows in position chunks (touched paths). Results by tool-use id (chunks of 500). `ConversationLog.recent` syncs first; `page` doesn't (rows below a seed are already written). `lastTurnResult`: newest `turnResult` row of the open conversation.
+- Fork copies `info` with the rows. Turn results carry `endedAt`/`cacheTTL` (wire 147); no TurnLog.
 
 ## Tool output cut
 

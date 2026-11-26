@@ -294,7 +294,6 @@ import UniformTypeIdentifiers
         #expect(provider.identity(fromConfigDirectory: home) == nil)
         #expect(!provider.mintsConversationID)
         #expect(provider.makeConnection().displayName == "Codex")
-        #expect(provider.historyByteBudget == ConversationWindow.byteBudget)
         #expect(provider.historyTimeout == CodexConnection.defaultThreadTimeout)
     }
 

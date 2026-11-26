@@ -32,23 +32,20 @@ import UniformTypeIdentifiers
         return try await rig.f.fork(source, at: Self.reply).session
     }
 
-    func forkedUser(_ rig: Rig, _ fork: Session) async throws -> UserMessage? {
-        let (snapshot, _) = try await rig.f.agents.subscribe(fork.agents[0].id)
-        return AttachmentRebuildTests.lastUser(snapshot.conversation)
+    func forkedTranscript(_ rig: Rig, _ fork: Session) throws -> String {
+        try String(contentsOf: rig.f.transcriptURL(for: try #require(fork.agents[0].conversationID)), encoding: .utf8)
     }
 
-    @Test func aForkedConversationShowsTheSentAttachmentsFromItsOwnStore() async throws {
+    @Test func aForkedConversationNamesItsOwnCopyOfTheSentAttachments() async throws {
         let rig = try await Rig.make()
         defer { rig.f.temp.remove() }
         let (image, file) = try await Self.installSentAttachments(rig)
         let fork = try await fork(rig)
         let forkLocation = try rig.f.attachmentStore.location(project: fork.projectID, agent: fork.agents[0].id)
-        let message = try #require(try await forkedUser(rig, fork))
-        #expect(message.text == "a [Image #1] b [File #2]")
-        #expect(message.attachments == [PromptAttachment(number: 1, id: image.id, info: image), PromptAttachment(number: 2, id: file.id, info: file)])
         // The fork's transcript names its own copy, which stays when the source's store goes.
         let forkFile = try #require(await rig.f.attachmentStore.fileURL(file.id, in: forkLocation))
-        let transcript = try String(contentsOf: rig.f.transcriptURL(for: try #require(fork.agents[0].conversationID)), encoding: .utf8)
+        let transcript = try forkedTranscript(rig, fork)
+        #expect(transcript.contains(forkLocation.directory.path))
         #expect(!transcript.contains(rig.location.directory.path + "/") && !transcript.contains(rig.location.directory.path.replacingOccurrences(of: "/", with: "\\/")))
         await rig.f.attachmentStore.removeStore(rig.location)
         #expect(FileManager.default.fileExists(atPath: forkFile.path))
@@ -63,7 +60,6 @@ import UniformTypeIdentifiers
         let fork = try await fork(rig)
         let forkLocation = try rig.f.attachmentStore.location(project: fork.projectID, agent: fork.agents[0].id)
         #expect(!FileManager.default.fileExists(atPath: forkLocation.directory.path))
-        #expect(try await forkedUser(rig, fork)?.text == "hi")
     }
 
     @Test func aFailedCopyStillForks() async throws {
@@ -79,7 +75,8 @@ import UniformTypeIdentifiers
         let forkLocation = try rig.f.attachmentStore.location(project: fork.projectID, agent: fork.agents[0].id)
         #expect(!FileManager.default.fileExists(atPath: forkLocation.directory.path))
         // Not repointed: the file token still names the source's copy, which the fork's store doesn't hold.
-        let message = try #require(try await forkedUser(rig, fork))
-        #expect(message.attachments?.contains { $0.id == file.id } != true)
+        let transcript = try forkedTranscript(rig, fork)
+        #expect(transcript.contains(rig.location.directory.path) && !transcript.contains(forkLocation.directory.path))
+        #expect(await rig.f.attachmentStore.info(file.id, in: forkLocation) == nil)
     }
 }

@@ -264,6 +264,19 @@ import Testing
         #expect(texts?.prefix(4) == ["kept", "result:done", "new", "result:done"])
     }
 
+    /// A read the store refuses throws (`recent`) or answers nil (`page`, `assistantItems`), never an empty window.
+    @Test func aReadTheStoreRefusesIsAFailureNotAnEmptyWindow() async throws {
+        let rig = try await ConversationLogRig()
+        defer { rig.temp.remove() }
+        rig.publish(ConversationLogReadTests.turns(1), for: Self.agent)
+        let id = try #require(await rig.log.conversations(of: Self.agent).first?.record.id)
+        try rig.log.database?.close()
+
+        await #expect(throws: (any Error).self) { try await rig.log.recent(of: Self.agent, maxBytes: 1 << 20) }
+        #expect(await rig.log.page(id, before: 3, maxCount: 3, maxBytes: 1 << 20) == nil)
+        #expect(await rig.log.assistantItems(id, before: 3, after: nil, limit: 3).map(\.items) == nil)
+    }
+
     /// An item the encoder refuses (a NaN number) is left out; the rest of the turn is written.
     @Test func anItemThatWontEncodeIsSkipped() async throws {
         let rig = try await ConversationLogRig()

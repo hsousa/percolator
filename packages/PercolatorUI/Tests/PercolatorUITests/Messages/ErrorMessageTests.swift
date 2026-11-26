@@ -99,6 +99,11 @@ import Testing
             == "That reply can't be forked: its turn isn't finished or it isn't in the saved conversation.")
     }
 
+    @Test func conversationUnavailableHasItsOwnText() {
+        #expect(ErrorMessage.text(for: ProtocolError(code: .conversationUnavailable, message: ""))
+            == "That reply can't be forked: the agent no longer keeps its own copy of this conversation. Its history stays readable here.")
+    }
+
     @Test func fileTooLargeHasItsOwnText() {
         #expect(ErrorMessage.text(for: ProtocolError(code: .fileTooLarge, message: "")) == "That file is too large to preview.")
     }

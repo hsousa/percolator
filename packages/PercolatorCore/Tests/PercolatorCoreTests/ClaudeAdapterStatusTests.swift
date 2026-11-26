@@ -303,23 +303,12 @@ import PercolatorProtocol
 
     // MARK: Transcript mode
 
-    @Test func transcriptContextUsageIsTheLastTopLevelAssistantUsage() throws {
-        var adapter = ClaudeAdapter(mode: .transcript)
-        #expect(adapter.transcriptContextUsage == nil)
-        for line in try ClaudeFixtures.lines("transcript-interrupt-then-deny") { _ = adapter.decode(line) }
-        #expect(adapter.transcriptContextUsage == 2 + 43374 + 955 + 16)
-    }
-
-    @Test func transcriptModeEmitsNoContextOutputsAndIgnoresSidechainUsage() {
+    @Test func transcriptModeEmitsNoContextOutputs() {
         var adapter = ClaudeAdapter(mode: .transcript)
         let top = #"{"type":"assistant","message":{"id":"m1","model":"x","content":[],"usage":{"input_tokens":1,"output_tokens":2}}}"#
         let side = #"{"type":"assistant","isSidechain":true,"message":{"id":"m2","content":[],"usage":{"input_tokens":100,"output_tokens":200}}}"#
         let outputs = adapter.decode(Data(top.utf8)) + adapter.decode(Data(side.utf8))
         #expect(!outputs.contains { if case .contextUsage = $0 { true } else { false } })
-        #expect(adapter.transcriptContextUsage == 3)
-        var stream = ClaudeAdapter()
-        _ = stream.decode(Data(top.utf8))
-        #expect(stream.transcriptContextUsage == nil)
     }
 }
 

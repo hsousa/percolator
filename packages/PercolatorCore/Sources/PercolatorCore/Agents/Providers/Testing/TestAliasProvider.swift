@@ -72,19 +72,6 @@ struct TestAliasProvider: AgentProvider {
     func makeConnection() -> any ProviderConnection { claude.makeConnection() }
     func isValidConversationID(_ id: String) -> Bool { claude.isValidConversationID(id) }
     var mintsConversationID: Bool { claude.mintsConversationID }
-    var historyByteBudget: Int { claude.historyByteBudget }
-    func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
-        await claude.rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget)
-    }
-
-    func rebuildRecentHistory(conversationID: String, context: HistoryContext, byteBudget: Int, recentBytes: Int) async -> RebuiltHistory? {
-        await claude.rebuildRecentHistory(conversationID: conversationID, context: context, byteBudget: byteBudget, recentBytes: recentBytes)
-    }
-
-    func rebuildOlderHistory(conversationID: String, context: HistoryContext, older: OlderHistory) async -> RebuiltHistory? {
-        await claude.rebuildOlderHistory(conversationID: conversationID, context: context, older: older)
-    }
-
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {
         await claude.hasConversation(conversationID, context: context, searchAllFolders: searchAllFolders)
     }

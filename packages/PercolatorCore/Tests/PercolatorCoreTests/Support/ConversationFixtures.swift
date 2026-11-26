@@ -15,7 +15,7 @@ extension ManagerFixture {
         return try #require(await store.session(session.id)?.agents[index].conversationID)
     }
 
-    /// A turn that runs one background command to completion: leaves a turn result in the `TurnLog` and a task in the `TaskLog`.
+    /// A turn that runs one background command to completion: leaves a task in the `TaskLog`.
     static let taskTurn = [
         "#await", FakeLine.initialize(),
         FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Sleep"),
@@ -23,12 +23,8 @@ extension ManagerFixture {
         FakeLine.text("Hi"), FakeLine.result("Hi"),
     ]
 
-    /// The session's project turn and task logs (needs `make(recordTurns: true)` for anything to be written).
-    func logs(_ session: Session) -> (turns: TurnLog, tasks: TaskLog) {
-        let directory = paths.projectDirectory(session.projectID)
-        return (
-            TurnLog(directory: directory.appending(path: "turns", directoryHint: .isDirectory)),
-            TaskLog(directory: directory.appending(path: "tasks", directoryHint: .isDirectory))
-        )
+    /// The session's project task log (needs `make(recordTurns: true)` for anything to be written).
+    func taskLog(_ session: Session) -> TaskLog {
+        TaskLog(directory: paths.projectDirectory(session.projectID).appending(path: "tasks", directoryHint: .isDirectory))
     }
 }

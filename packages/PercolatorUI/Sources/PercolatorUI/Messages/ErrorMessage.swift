@@ -78,6 +78,7 @@ public enum ErrorMessage {
         case .outsideWorkspace: String(localized: "That path is outside the session's folder.", bundle: #bundle)
         case .notSubscribed: String(localized: "This session isn't connected yet. Try again.", bundle: #bundle)
         case .forkPointNotFound: String(localized: "That reply can't be forked: its turn isn't finished or it isn't in the saved conversation.", bundle: #bundle)
+        case .conversationUnavailable: String(localized: "That reply can't be forked: the agent no longer keeps its own copy of this conversation. Its history stays readable here.", bundle: #bundle)
         case .attachmentTooLarge: String(localized: "That attachment is too large.", bundle: #bundle)
         case .attachmentNotFound: String(localized: "That attachment is no longer available.", bundle: #bundle)
         case .simulatorUnavailable: String(localized: "The iOS Simulator isn't available on that host.", bundle: #bundle)

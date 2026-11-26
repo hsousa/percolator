@@ -1,6 +1,6 @@
 # Codex provider (#224)
 
-Read `docs/internals/codex.md` before changing availability checks, resume/`hasConversation`, history rebuild, catalog/identity/pre-turn account reads, sign-in, naming, attachments or notices.
+Read `docs/internals/codex.md` before changing availability checks, resume/`hasConversation`, catalog/identity/pre-turn account reads, sign-in, naming, attachments or notices.
 
 - Runs `codex app-server --listen stdio://` in the workspace (newline JSON-RPC, stable surface only), with account overlay (`CODEX_HOME`) and config `env`/`agent.env`. `CodexAppServer` = short-lived server used by history, probe, identity, sign-in, naming.
 - Availability = capability check (`--version` + `app-server --help`), never a version number.

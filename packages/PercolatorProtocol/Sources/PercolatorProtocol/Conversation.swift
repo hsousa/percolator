@@ -85,7 +85,7 @@ public struct Conversation: Codable, Hashable, Sendable {
     public mutating func apply(_ event: AgentEvent) {
         switch event {
         case .sessionStarted(var info):
-            // Live `system/init` carries no effort; keep the one a rebuilt conversation took from the transcript.
+            // Live `system/init` carries no effort: keep one an earlier header had (`Agent.effective` is the source).
             if info.effort == nil { info.effort = self.info?.effort }
             self.info = info
         case .userMessage(let message):

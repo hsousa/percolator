@@ -323,16 +323,6 @@ import UniformTypeIdentifiers
         #expect(f.turnStarts().last?["input"]?.arrayValue == first)
         #expect((try FileManager.default.attributesOfItem(atPath: sibling.path)[.modificationDate] as? Date) == Date(timeIntervalSince1970: 1))
 
-        // Codex's history of that prompt (the `input` it got as the user message's content) rebuilds, through the daemon's
-        // own directory and resolver, to the stored attachment with its number: the path it received passes containment.
-        let directory = try #require(await f.agents.attachmentDirectory(of: agent, in: session))
-        #expect(directory == location.directory)
-        let item = CodexRecorded.with(try CodexRecorded.item("userMessage"), ["id": .string("u9"), "content": .array(first)])
-        let (rebuilt, _) = CodexHistory.events(for: .object(["item": item, "startedAtMs": .number(1)]), turnStatus: "completed", attachmentDirectory: directory)
-        let resolver = try #require(await f.agents.attachmentResolver(for: agent, in: session))
-        guard case .userMessage(let message)? = rebuilt.first.map(resolver.resolve) else { Issue.record("no user message"); return }
-        #expect(message.text == "[Image #1]")
-        #expect(message.attachments == [PromptAttachment(number: 1, id: info.id, info: info)])
         await f.agents.stop([agent])
     }
 
@@ -430,13 +420,9 @@ import UniformTypeIdentifiers
     }
 
     /// A Codex session whose agent has `thread` stored, as an earlier daemon run left it (not live in this one); the
-    /// first prompt loads its conversation first, from a short-lived reader finding the thread empty (queued here).
+    /// first prompt checks the thread through a short-lived reader (queued by each test).
     func sessionWithStoredThread(_ f: Fixture, _ thread: String = CodexRecorded.thread) async throws -> Session {
         let created = try await f.codexSession()
-        try f.codex.enqueue(try CodexRecorded.preamble() + CodexRecorded.read() + [
-            "#request thread/items/list", CodexRecorded.answer("thread/items/list", CodexRecorded.page([])),
-            "#request thread/turns/list", CodexRecorded.answer("thread/turns/list", CodexRecorded.page([])),
-        ])
         return try await f.store.updateSession(created.id) { $0.agents[0].conversationID = thread }
     }
 
@@ -498,14 +484,12 @@ import UniformTypeIdentifiers
         try f.codex.enqueue(fixture: "resume", launch: 1, dropping: ["thread/items/list", "thread/turns/list"])
         var events = f.base.hub.subscribe().makeAsyncIterator()
 
-        // Two short-lived servers read the thread on the same clock: the rebuild (`sessionWithStoredThread`'s script), then
-        // the check. Advance only once the rebuild's server is gone and the check's has the `thread/read`.
+        // Advance the clock only once the check's server has the `thread/read`.
         let launched = f.codex.launches().count
         let reads = f.codex.sentMethods().filter { $0 == "thread/read" }.count
         let prompting = Task { try await f.prompt(session, "what was it?") }
         #expect(await f.eventually {
-            f.codex.launches().count >= launched + 2 && f.codex.launchHasExited(launched)
-                && f.codex.sentMethods().filter { $0 == "thread/read" }.count >= reads + 2
+            f.codex.launches().count >= launched + 1 && f.codex.sentMethods().filter { $0 == "thread/read" }.count >= reads + 1
         })
         // The check's overall deadline and its pending `thread/read`.
         await clock.waitForSleepers(2)
@@ -513,7 +497,7 @@ import UniformTypeIdentifiers
         try #require(try await untilCancelled(prompting) != nil)
         #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
         #expect(f.codex.sentMethods().suffix(7) == ["initialize", "initialized", "thread/read", "initialize", "initialized", "thread/resume", "turn/start"])
-        #expect(f.codex.launchHasExited(launched + 1), "the check's server is gone")
+        #expect(f.codex.launchHasExited(launched), "the check's server is gone")
         let agent = try #require(await f.agent(session))
         #expect(agent.conversationID == CodexRecorded.thread)
         #expect(agent.previousConversationIDs.isEmpty)
@@ -542,7 +526,7 @@ import UniformTypeIdentifiers
         #expect(agent.conversationID == CodexRecorded.thread)
         #expect(agent.previousConversationIDs.isEmpty)
         #expect(agent.lastExit?.reason == .launchFailed)
-        #expect(await f.eventually { f.codex.launchHasExited(2) }, "the refused launch's process is gone")
+        #expect(await f.eventually { f.codex.launchHasExited(1) }, "the refused launch's process is gone")
 
         // Once the other writer is gone the next prompt checks again and resumes the same thread.
         try f.codex.enqueue(try CodexRecorded.preamble() + CodexRecorded.read())
@@ -557,40 +541,6 @@ import UniformTypeIdentifiers
         #expect(resumed.conversationID == CodexRecorded.thread)
         #expect(resumed.previousConversationIDs.isEmpty)
         await f.agents.stop([agentID])
-    }
-
-    // MARK: History
-
-    @Test(.timeLimit(.minutes(1)))
-    func anEvictedConversationIsRebuiltFromCodexsPagedHistory() async throws {
-        let f = try await Fixture.make(conversationIdleTimeout: .zero)
-        defer { f.base.temp.remove() }
-        let session = try await f.codexSession()
-        let agentID = session.agents[0].id
-        try f.codex.enqueue(fixture: "resume", launch: 0)
-        var events = f.base.hub.subscribe().makeAsyncIterator()
-        try await f.prompt(session, "Remember the secret word pineapple. Reply with just ok.")
-        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
-        #expect(await f.agent(session)?.conversationID == CodexRecorded.thread)
-        await f.agents.stop([agentID])
-        let context = await f.agent(session)?.context
-        #expect(await f.agents.evictIdleConversations() == [agentID])
-
-        // The recorded reader: a metadata read, two pages of items, the turns.
-        try f.codex.enqueue(try CodexRecorded.rebuild())
-        let (snapshot, _) = try await f.agents.subscribe(agentID)
-        let conversation = snapshot.conversation
-        #expect(f.codex.sentMethods().suffix(6) == ["initialize", "initialized", "thread/read", "thread/items/list", "thread/items/list", "thread/turns/list"])
-        #expect(CodexHistoryTests.userTexts(conversation) == [
-            "Remember the secret word pineapple. Reply with just ok.", "Run `echo second` in the shell, then reply with just ok.",
-        ])
-        #expect(Self.results(conversation).map(\.subtype) == ["success", "success"])
-        #expect(CodexHistoryTests.assistantTexts(conversation).last == "ok")
-        #expect(f.codex.launchHasExited(1), "the reader is gone")
-        let agent = try #require(await f.agent(session))
-        #expect(agent.conversationID == CodexRecorded.thread)
-        // A metadata read reports no token usage: the context the live turn left stays.
-        #expect(agent.context == context)
     }
 
     // MARK: Accounts

@@ -50,20 +50,6 @@ struct ClaudeAdapter {
     /// The message currently streaming, per parent tool use ("" for the main thread).
     private var streamingMessage: [String: String] = [:]
 
-    /// What the transcript's thread lines said about the session so far; transcript mode only (a transcript has no
-    /// `system/init` line).
-    private var seen = TranscriptSession()
-
-    private struct TranscriptSession {
-        var sessionID: String?
-        var model: String?
-        var effort: String?
-        var permissionMode: String?
-        var cwd: String?
-        var version: String?
-        var contextUsage: Int?
-    }
-
     /// The model of the last top-level assistant message (stream mode), which picks the result's `modelUsage` entry.
     private var lastAssistantModel: String?
     /// The turn's main-thread assistant message said `error: "model_not_found"` (#814); reported at the turn's result.
@@ -83,9 +69,6 @@ struct ClaudeAdapter {
         self.idleCompaction = idleCompaction
         compacting = false
     }
-
-    /// Tokens the context held after the last top-level assistant line of the thread (transcript mode).
-    var transcriptContextUsage: Int? { mode == .transcript ? seen.contextUsage : nil }
 
     /// Input + cache reads + cache writes + output of an assistant message's `usage`; nil when it counts none of them.
     static func usedTokens(_ usage: JSONValue?) -> Int? {
@@ -109,34 +92,6 @@ struct ClaudeAdapter {
         if (creation?["ephemeral_1h_input_tokens"]?.intValue ?? 0) > 0 { return 3600 }
         if (creation?["ephemeral_5m_input_tokens"]?.intValue ?? 0) > 0 { return 300 }
         return nil
-    }
-
-    /// The session info a rebuilt conversation shows, from the thread lines decoded so far (transcript mode): the last
-    /// reply's model and effort, the last prompt's permission mode. Nil until a line named a model or a mode. A transcript
-    /// doesn't list slash commands, so there are none.
-    var transcriptSessionInfo: AgentSessionInfo? {
-        guard mode == .transcript, seen.model != nil || seen.permissionMode != nil else { return nil }
-        return AgentSessionInfo(
-            conversationID: seen.sessionID ?? "", model: seen.model, cwd: seen.cwd, permissionMode: seen.permissionMode,
-            slashCommands: [], agentVersion: seen.version, effort: seen.effort
-        )
-    }
-
-    /// Keeps what a non-sidechain prompt or reply line says about the session (later lines win).
-    private mutating func noteSession(_ json: JSONValue, type: String) {
-        if let id = json["sessionId"]?.stringValue { seen.sessionID = id }
-        if let cwd = json["cwd"]?.stringValue { seen.cwd = cwd }
-        if let version = json["version"]?.stringValue { seen.version = version }
-        if type == "assistant" {
-            // Claude Code's own stand-in replies (an API error, an interrupt) are "<synthetic>", not a model.
-            if let model = json["message"]?["model"]?.stringValue, model != "<synthetic>" { seen.model = model }
-            if let effort = json["effort"]?.stringValue { seen.effort = effort }
-            if json["message"]?["model"]?.stringValue != "<synthetic>", let used = Self.usedTokens(json["message"]?["usage"]) {
-                seen.contextUsage = used
-            }
-        } else if let mode = json["permissionMode"]?.stringValue {
-            seen.permissionMode = mode
-        }
     }
 
     init(mode: Mode = .stream) {
@@ -181,7 +136,6 @@ struct ClaudeAdapter {
                   json["isCompactSummary"]?.boolValue != true else {
                 return []
             }
-            noteSession(json, type: type)
         }
         let parent = json["parent_tool_use_id"]?.stringValue
         switch type {
@@ -684,7 +638,7 @@ struct ClaudeAdapter {
         var outputs: [ProviderOutput] = []
         if let before, let after, before >= 0, after >= 0 {
             text += " · \(TokenCountText.compact(before)) → \(TokenCountText.compact(after)) tokens"
-            if mode == .stream { outputs.append(.contextUsage(usedTokens: after)) } else { seen.contextUsage = after }
+            if mode == .stream { outputs.append(.contextUsage(usedTokens: after)) }
         }
         return [.event(.notice(AgentNotice(id: json["uuid"]?.stringValue, level: .info, text: text, sentAt: sentAt)))] + outputs
     }

@@ -15,12 +15,10 @@ enum CodexWire {
     static let threadResume = "thread/resume"
     static let turnStart = "turn/start"
     static let turnInterrupt = "turn/interrupt"
-    /// History and lookups, through a short-lived app-server (`CodexHistory`). None resumes the thread: Codex (0.165.0)
+    /// Lookups, through a short-lived app-server (`CodexHistory`). None resumes the thread: Codex (0.165.0)
     /// refuses a second writer while the agent's own server or another process holds it, and these reads work
     /// without one, from any process.
     static let threadRead = "thread/read"
-    static let threadItemsList = "thread/items/list"
-    static let threadTurnsList = "thread/turns/list"
     static let modelList = "model/list"
     /// Accounts and sign-in (`CodexAccountClient`), through a short-lived app-server under the account's `CODEX_HOME`.
     static let accountRead = "account/read"
@@ -40,7 +38,7 @@ enum CodexWire {
 
     /// The requests the daemon sends (`ClientRequest` in the schema).
     static let sentRequests: Set<String> = [
-        initialize, threadStart, threadResume, turnStart, turnInterrupt, threadRead, threadItemsList, threadTurnsList, modelList,
+        initialize, threadStart, threadResume, turnStart, turnInterrupt, threadRead, modelList,
         accountRead, accountLoginStart, accountLoginCancel, accountRateLimitsRead,
     ]
 

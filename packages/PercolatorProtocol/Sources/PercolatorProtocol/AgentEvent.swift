@@ -471,13 +471,35 @@ public struct TurnResult: Codable, Hashable, Sendable {
     public var text: String?
     public var durationMs: Int?
     public var costUSD: Double?
+    /// When the daemon saw the turn end (147, #869); nil from older peers and providers' own copies.
+    public var endedAt: Date?
+    /// The prompt cache TTL in seconds the turn's requests wrote with (147, #869: idle compaction arms from it after a
+    /// restart); nil when unknown. Malformed or <= 0 decodes nil.
+    public var cacheTTL: Int?
 
-    public init(isError: Bool, subtype: String, text: String?, durationMs: Int?, costUSD: Double?) {
+    public init(
+        isError: Bool, subtype: String, text: String?, durationMs: Int?, costUSD: Double?, endedAt: Date? = nil, cacheTTL: Int? = nil
+    ) {
         self.isError = isError
         self.subtype = subtype
         self.text = text
         self.durationMs = durationMs
         self.costUSD = costUSD
+        self.endedAt = endedAt
+        self.cacheTTL = cacheTTL
+    }
+
+    private enum CodingKeys: String, CodingKey { case isError, subtype, text, durationMs, costUSD, endedAt, cacheTTL }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isError = try container.decode(Bool.self, forKey: .isError)
+        subtype = try container.decode(String.self, forKey: .subtype)
+        text = try container.decodeIfPresent(String.self, forKey: .text)
+        durationMs = try container.decodeIfPresent(Int.self, forKey: .durationMs)
+        costUSD = try container.decodeIfPresent(Double.self, forKey: .costUSD)
+        endedAt = try? container.decodeIfPresent(Date.self, forKey: .endedAt)
+        cacheTTL = (try? container.decodeIfPresent(Int.self, forKey: .cacheTTL)).flatMap { $0 > 0 ? $0 : nil }
     }
 }
 

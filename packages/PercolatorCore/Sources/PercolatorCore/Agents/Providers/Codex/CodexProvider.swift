@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Synchronization
 
 /// OpenAI Codex (`codex app-server`) as an `AgentProvider` (#224): the binary, the capability check, `ProviderInfo`, the
-/// launch, the connection, the account overlay, and the thread's history (rebuild, the resume check) and the catalog probe through a short-lived app-server (`CodexAppServer`, `CodexHistory`).
+/// launch, the connection, the account overlay, the resume check and the catalog probe through a short-lived app-server (`CodexAppServer`, `CodexHistory`).
 struct CodexProvider: AgentProvider {
     /// The `codex` versions the pinned schema bundle (`Fixtures/codex/schema/`) was generated from and the recordings were
     /// tested against (closed range). Informational: availability is the capability check (`info`), never the number; a
@@ -229,7 +229,7 @@ struct CodexProvider: AgentProvider {
     /// The history requests' timeout this provider applies (a seam for tests).
     var historyTimeout: Duration = Self.defaultHistoryTimeout
 
-    /// What a one-off read (rebuild, resume check) may take in all on top of two request timeouts
+    /// What a one-off read (the resume check) may take in all on top of two request timeouts
     /// (a seam for tests): past `historyDeadline` its pending and later requests fail, so it ends with what it read.
     var historySlack: Duration = .seconds(10)
 
@@ -239,9 +239,6 @@ struct CodexProvider: AgentProvider {
     /// Times the history requests and `historyDeadline` (a seam for tests: a `ManualClock`).
     var historyClock: any Clock<Duration> = ContinuousClock()
 
-    /// One conversation window: a thread is paged from its end, never read whole.
-    var historyByteBudget: Int { ConversationWindow.byteBudget }
-
     /// The short-lived app-server that reads `context`'s history: the agent's launch (binary, environment with the
     /// account overlay, workspace). nil without a binary.
     private func historyServer(_ context: HistoryContext) -> ProcessConfiguration? {
@@ -249,15 +246,6 @@ struct CodexProvider: AgentProvider {
         return ProcessConfiguration(
             executable: binary, arguments: ["app-server", "--listen", "stdio://"], environment: context.environment, currentDirectory: context.workspace
         )
-    }
-
-    /// The thread's last `byteBudget` bytes of items (`CodexHistory.rebuild`), with its turns' results; nil when it can't
-    /// be read.
-    func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
-        guard isValidConversationID(conversationID), let configuration = historyServer(context) else { return nil }
-        return await CodexAppServer.run(configuration, timeout: historyTimeout, deadline: historyDeadline, registry: context.registry, clock: historyClock) { server in
-            await CodexHistory.rebuild(threadID: conversationID, server: server, byteBudget: byteBudget, attachmentDirectory: context.attachmentDirectory)
-        }
     }
 
     /// Whether a launch should resume the thread rather than start a new one, asked of a short-lived app-server with a

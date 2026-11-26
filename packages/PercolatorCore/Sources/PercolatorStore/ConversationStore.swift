@@ -27,10 +27,12 @@ public struct ConversationRecord: Sendable, Hashable {
     public var startedAt: Date
     /// Set by `agent.clear` (the agent's next write opens a new conversation); nil while open.
     public var endedAt: Date?
+    /// The provider's latest session header (`AgentSessionInfo` JSON), written at each session start; nil before one.
+    public var info: Data?
 
     public init(
         id: String, owner: ConversationOwner, providerConversationID: String? = nil, parentID: String? = nil,
-        cutPosition: Int? = nil, startedAt: Date, endedAt: Date? = nil
+        cutPosition: Int? = nil, startedAt: Date, endedAt: Date? = nil, info: Data? = nil
     ) {
         self.id = id
         self.owner = owner
@@ -39,6 +41,7 @@ public struct ConversationRecord: Sendable, Hashable {
         self.cutPosition = cutPosition
         self.startedAt = startedAt
         self.endedAt = endedAt
+        self.info = info
     }
 }
 
@@ -165,6 +168,12 @@ public struct ConversationStore: Sendable {
         }
     }
 
+    public func setInfo(_ info: Data, of id: String) throws {
+        try pool.write { db in
+            try db.execute(sql: "UPDATE conversation SET info = ? WHERE id = ?", arguments: [info, id])
+        }
+    }
+
     public func endConversation(_ id: String, at date: Date) throws {
         try pool.write { db in
             try db.execute(
@@ -212,16 +221,83 @@ public struct ConversationStore: Sendable {
         }
     }
 
+    /// The newest rows below ordinal `before` (a row's ordinal = how many rows sit below it by position; all rows when nil),
+    /// oldest first: at most `maxCount`, and only while their payloads fit `maxBytes`, except that the newest one always
+    /// comes (a row bigger than the budget must still page). `firstOrdinal` is the first returned row's ordinal. Ordinals,
+    /// not positions, so a gap in the positions (a lost write) never shifts what a reader counts.
+    public func items(of id: String, beforeOrdinal before: Int?, maxBytes: Int, maxCount: Int?) throws -> (firstOrdinal: Int, items: [StoredItem]) {
+        try pool.read { db in
+            let total = try Self.itemCount(of: id, in: db)
+            let end = min(max(before ?? total, 0), total)
+            let cutoff = try Self.position(atOrdinal: end, of: id, in: db) ?? Int.max
+            let cursor = try Row.fetchCursor(db, sql: """
+                SELECT * FROM item WHERE conversationID = ? AND position < ? ORDER BY position DESC
+                """, arguments: [id, cutoff])
+            var rows: [StoredItem] = []
+            var bytes = 0
+            while let row = try cursor.next() {
+                if let maxCount, rows.count >= maxCount { break }
+                let item = Self.item(row)
+                bytes += item.payload.count
+                if bytes > maxBytes, !rows.isEmpty { break }
+                rows.append(item)
+            }
+            return (end - rows.count, rows.reversed())
+        }
+    }
+
+    /// Up to `limit` of the conversation's `kind` rows below ordinal `before` and above position `after` (from the start
+    /// when nil), oldest first: a scan of the rows below a point in chunks, payloads of one kind only.
+    public func items(of id: String, kind: String, beforeOrdinal before: Int, after: Int?, limit: Int) throws -> [StoredItem] {
+        try pool.read { db in
+            let cutoff = try Self.position(atOrdinal: max(before, 0), of: id, in: db) ?? Int.max
+            return try Row.fetchAll(db, sql: """
+                SELECT * FROM item WHERE conversationID = ? AND kind = ? AND position > ? AND position < ? ORDER BY position LIMIT ?
+                """, arguments: [id, kind, after ?? -1, cutoff, limit]).map(Self.item)
+        }
+    }
+
+    private static func itemCount(of id: String, in db: Database) throws -> Int {
+        try Int.fetchOne(db, sql: "SELECT count(*) FROM item WHERE conversationID = ?", arguments: [id]) ?? 0
+    }
+
+    /// The position of the row with `ordinal`; nil past the last row.
+    private static func position(atOrdinal ordinal: Int, of id: String, in db: Database) throws -> Int? {
+        try Int.fetchOne(db, sql: """
+            SELECT position FROM item WHERE conversationID = ? ORDER BY position LIMIT 1 OFFSET ?
+            """, arguments: [id, ordinal])
+    }
+
+    /// The conversation's newest `kind` row; nil when it has none.
+    public func lastItem(of id: String, kind: String) throws -> StoredItem? {
+        try pool.read { db in
+            try Row.fetchOne(db, sql: """
+                SELECT * FROM item WHERE conversationID = ? AND kind = ? ORDER BY position DESC LIMIT 1
+                """, arguments: [id, kind]).map(Self.item)
+        }
+    }
+
     public func toolResults(of id: String) throws -> [StoredToolResult] {
         try pool.read { db in
             let rows = try Row.fetchAll(db, sql: "SELECT * FROM toolResult WHERE conversationID = ? ORDER BY seq", arguments: [id])
-            return try rows.map { row in
-                var result = Self.toolResult(row)
-                result.blobHashes = try String.fetchAll(
-                    db, sql: "SELECT sha256 FROM blobRef WHERE resultID = ? ORDER BY rowid", arguments: [row["id"] as Int64]
-                )
-                return result
+            return try rows.map { try Self.withBlobHashes($0, in: db) }
+        }
+    }
+
+    /// The results of `toolUseIDs` the conversation has, in seq order.
+    public func toolResults(of id: String, toolUseIDs: [String]) throws -> [StoredToolResult] {
+        guard !toolUseIDs.isEmpty else { return [] }
+        return try pool.read { db in
+            var found: [Row] = []
+            // Chunked: SQLite caps bound parameters.
+            for start in stride(from: 0, to: toolUseIDs.count, by: 500) {
+                let chunk = Array(toolUseIDs[start..<min(start + 500, toolUseIDs.count)])
+                let marks = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+                found += try Row.fetchAll(db, sql: """
+                    SELECT * FROM toolResult WHERE conversationID = ? AND toolUseID IN (\(marks))
+                    """, arguments: StatementArguments([id] + chunk))
             }
+            return try found.sorted { ($0["seq"] as Int) < ($1["seq"] as Int) }.map { try Self.withBlobHashes($0, in: db) }
         }
     }
 
@@ -266,6 +342,11 @@ public struct ConversationStore: Sendable {
         forked.endedAt = nil
         try pool.write { db in
             try Self.insert(forked, in: db)
+            // The fork shows its source's header until its own first session start.
+            try db.execute(
+                sql: "UPDATE conversation SET info = (SELECT info FROM conversation WHERE id = ?) WHERE id = ? AND info IS NULL",
+                arguments: [source, forked.id]
+            )
             let cutSeq = try Int.fetchOne(
                 db, sql: "SELECT seq FROM item WHERE conversationID = ? AND position = ?", arguments: [source, position]
             ) ?? -1
@@ -329,11 +410,11 @@ public struct ConversationStore: Sendable {
     private static func insert(_ record: ConversationRecord, in db: Database) throws {
         try db.execute(sql: """
             INSERT INTO conversation (id, agentID, sessionID, projectID, provider, providerConversationID, parentID, cutPosition,
-                startedAt, endedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                startedAt, endedAt, info) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [
                 record.id, record.owner.agentID, record.owner.sessionID, record.owner.projectID, record.owner.provider,
                 record.providerConversationID, record.parentID, record.cutPosition, record.startedAt.timeIntervalSince1970,
-                record.endedAt?.timeIntervalSince1970,
+                record.endedAt?.timeIntervalSince1970, record.info,
             ])
     }
 
@@ -343,7 +424,7 @@ public struct ConversationStore: Sendable {
             owner: ConversationOwner(agentID: row["agentID"], sessionID: row["sessionID"], projectID: row["projectID"], provider: row["provider"]),
             providerConversationID: row["providerConversationID"], parentID: row["parentID"], cutPosition: row["cutPosition"],
             startedAt: Date(timeIntervalSince1970: row["startedAt"]),
-            endedAt: (row["endedAt"] as Double?).map(Date.init(timeIntervalSince1970:))
+            endedAt: (row["endedAt"] as Double?).map(Date.init(timeIntervalSince1970:)), info: row["info"]
         )
     }
 
@@ -353,6 +434,14 @@ public struct ConversationStore: Sendable {
             time: (row["time"] as Double?).map(Date.init(timeIntervalSince1970:)), messageID: row["messageID"], text: row["text"],
             toolNames: row["toolNames"], toolInputs: row["toolInputs"], payload: row["payload"]
         )
+    }
+
+    private static func withBlobHashes(_ row: Row, in db: Database) throws -> StoredToolResult {
+        var result = toolResult(row)
+        result.blobHashes = try String.fetchAll(
+            db, sql: "SELECT sha256 FROM blobRef WHERE resultID = ? ORDER BY rowid", arguments: [row["id"] as Int64]
+        )
+        return result
     }
 
     private static func toolResult(_ row: Row) -> StoredToolResult {

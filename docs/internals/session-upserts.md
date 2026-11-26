@@ -14,8 +14,8 @@
 - Perf: a held upsert's `session.upserted` signpost carries cause `held`.
 
 ## Context usage (`updateAgentContext`)
-- `.contextUsage`/`.contextWindow` (`AgentSupervisor.record`) and the rebuild's `seedStatus` set `Agent.context` in memory and publish `agent.context` (`AgentContext`), never `session.upserted`.
-- Disk: write-behind like any quiet session change (below). A crash loses at most `saveDelay`; the next rebuild reseeds used tokens from the transcript.
+- `.contextUsage`/`.contextWindow` (`AgentSupervisor.record`) set `Agent.context` in memory and publish `agent.context` (`AgentContext`), never `session.upserted`.
+- Disk: write-behind like any quiet session change (below). A crash loses at most `saveDelay`; the next turn's usage report restores used tokens.
 - Client: `DaemonStore.agentContexts` (`ObservedCells` per agent) set from every sessions write and from `agent.context`; `context(ofAgent:)` reads it. The mirrored session's `Agent.context` lags until its next upsert. The Mac status bar reads the cell itself (`AgentSurfaceView(context:)` -> `StatusBar` -> `StatusBarModel.Input.reading`).
 
 

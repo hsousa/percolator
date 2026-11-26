@@ -99,10 +99,10 @@ actor AgentSupervisor {
     /// Per agent: a context window Claude reported before any usage, kept for the first usage report.
     private var pendingWindows: [AgentID: Int] = [:]
     /// Per agent: how many times its conversation was cleared (`finishClear`). A conversation load captures it before it reads
-    /// the agent; a changed value afterwards means the transcript it rebuilt is the old one.
+    /// the agent; a changed value afterwards means the rows it read are the old conversation's.
     private var clearEpochs: [AgentID: Int] = [:]
-    /// Test seam: runs in a conversation load after the transcript was rebuilt, before it is seeded.
-    private var afterRebuild: (@Sendable () async -> Void)?
+    /// Test seam: runs in a conversation load after the store was read, before the hub is seeded.
+    private var afterRead: (@Sendable () async -> Void)?
     /// Per agent: the resolved settings its last reconcile applied, for when its runner (if any) has no record of its own.
     private var settingsBaselines: [AgentID: AgentSettings] = [:]
     /// The model each agent's `modelProblem` names (#814), cleared from `StateStore.unavailableModels` when a turn works
@@ -114,12 +114,9 @@ actor AgentSupervisor {
     let attachmentPrepareHook: (@Sendable () -> Void)?
     /// Gives each launch the percolator MCP server (#258); nil: agents launch without it.
     private let mcp: McpServerSetup?
-    /// History bytes a conversation load decodes first (#648, `AgentProvider.rebuildRecentHistory`); the rest loads when
-    /// a page or the read scope needs it (`loadOlder`).
-    static let defaultRecentHistoryBytes = 4 * 1024 * 1024
+    /// Stored bytes a conversation load seeds the hub with (#648, #869); pages below them read the store.
+    static let defaultRecentHistoryBytes = ConversationWindow.byteBudget
     let recentHistoryBytes: Int
-    /// Per agent: the load of its older history in flight, so racing pages share one.
-    private var olderLoads: [AgentID: Task<Void, Never>] = [:]
 
     init(
         store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider,
@@ -190,10 +187,10 @@ actor AgentSupervisor {
         let workspace = session.workspace(in: project)
         let history = HistoryContext(
             workspace: workspace, environment: agentEnvironment, config: config, registry: registry,
-            binary: provider.resolveBinary(config: config, environment: agentEnvironment),
-            attachmentDirectory: location?.directory ?? attachmentDirectory(of: agentID, in: session)
+            binary: provider.resolveBinary(config: config, environment: agentEnvironment)
         )
-        await loadConversation(of: agent, in: session, history: history)
+        // A store it can't read never stops the turn: the conversation shows only what comes now.
+        try? await loadConversation(of: agent, in: session, emptyOnFailure: true)
 
         // A stored ID that isn't valid (hand-edited state) is replaced: it must never reach argv or a file path.
         let storedID = agent.conversationID.flatMap { provider.isValidConversationID($0) ? $0 : nil }
@@ -518,7 +515,7 @@ actor AgentSupervisor {
         await conversations.shutdown()
     }
 
-    /// The agent's newest conversation items (rebuilt from Claude's transcript after a restart or an eviction) and every
+    /// The agent's newest conversation items (read from the store after a restart or an eviction) and every
     /// later event. The cut runs on the caller's executor, not the actor, so a huge conversation doesn't hold up other
     /// agents' prompts and responses.
     nonisolated func subscribe(_ agentID: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
@@ -527,42 +524,19 @@ actor AgentSupervisor {
     }
 
     /// The page of the agent's conversation just before absolute index `before`; cut off the actor like `subscribe`. A page
-    /// reaching the start of a recent-first load (#648) loads the older history first (`loadOlder`) and is cut again.
+    /// below the rows the hub was seeded with (#869) reads the store (a row's ordinal is its absolute index).
     nonisolated func history(_ agentID: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage {
         let pending = try await pendingHistory(agentID, before: before, limit: limit)
-        let page = pending.page()
-        guard pending.context.hasOlder, page.firstIndex <= pending.conversation.baseIndex else { return page }
-        await loadOlder(agentID)
-        return try await pendingHistory(agentID, before: before, limit: limit).page()
-    }
-
-    /// Loads the agent's older history a recent-first load left out (`ConversationHub.Older`) and puts it before the
-    /// conversation; nothing when there is none. Racing calls share one load. A conversation evicted, cleared or archived
-    /// meanwhile isn't touched (`prependOlder` checks the channel generation). History the provider can no longer read
-    /// ends the older part empty, so pages stop saying `hasMore`.
-    func loadOlder(_ agentID: AgentID) async {
-        if let load = olderLoads[agentID] { return await load.value }
-        guard let (generation, older) = hub.older(agentID) else { return }
-        let load = Task { await self.performOlderLoad(agentID, generation: generation, older: older) }
-        olderLoads[agentID] = load
-        await load.value
-        olderLoads[agentID] = nil
-    }
-
-    private func performOlderLoad(_ agentID: AgentID, generation: UInt64, older: ConversationHub.Older) async {
-        guard let session = await store.session(containingAgent: agentID), let project = await store.project(session.projectID),
-              let agent = session.agents.first(where: { $0.id == agentID }), let conversationID = agent.conversationID,
-              let provider = provider(for: agent) else {
-            hub.prependOlder(agentID, generation: generation, older: older, conversation: Conversation())
-            return
+        guard let older = pending.older, before <= pending.conversation.baseIndex else { return pending.page() }
+        let count = min(max(limit ?? ConversationWindow.defaultPageLimit, 1), ConversationWindow.maxPageLimit)
+        guard let stored = await conversations.page(
+            older.conversationID, before: before, maxCount: count, maxBytes: ConversationWindow.byteBudget
+        ) else {
+            return AgentHistoryPage(agentID: agentID, firstIndex: max(before, 0), items: [], toolResults: [:], hasMore: false)
         }
-        let config = await configs.config(for: project)
-        let history = await historyContext(for: agent, in: session, project: project, config: config)
-        let conversation = await Self.rebuildOlderConversation(
-            agent: agentID, conversationID: conversationID, provider: provider, older: older, history: history,
-            turnLog: turnLog(for: session), attachments: await attachmentResolver(for: agentID, in: session)
+        return ConversationWindow.page(
+            of: stored.conversation, agent: agentID, before: before, limit: count, context: ConversationWindow.Context(hasOlder: stored.hasOlder)
         )
-        hub.prependOlder(agentID, generation: generation, older: older, conversation: conversation)
     }
 
     /// Loads the agent and registers a subscriber, leaving the cut to the caller.
@@ -578,7 +552,7 @@ actor AgentSupervisor {
     }
 
     /// Drops the conversations nobody follows: no subscriber, no running process, unused for `conversationIdleTimeout`.
-    /// Their next subscribe or history call rebuilds them from the transcript. A process-less agent's runner and task book go too. Returns the agents evicted.
+    /// Their next subscribe or history call seeds them from the store. A process-less agent's runner and task book go too. Returns the agents evicted.
     @discardableResult
     func evictIdleConversations() async -> [AgentID] {
         var evicted: [AgentID] = []
@@ -600,7 +574,7 @@ actor AgentSupervisor {
     /// streams end. Call once the archive is committed.
     ///
     /// Archived agents stay readable: `ensureLoaded` doesn't check `.archived`, so a later subscribe or history call
-    /// rebuilds the conversation read-only from the transcript and the idle sweep drops it again. That is why an open
+    /// seeds the conversation read-only from the store and the idle sweep drops it again. That is why an open
     /// `AgentSession` resubscribes after `streamDropped`.
     func forget(_ agentIDs: [AgentID]) async {
         for id in agentIDs {
@@ -630,18 +604,13 @@ actor AgentSupervisor {
     private func ensureLoaded(_ agentID: AgentID) async throws {
         // Captured before the agent is read: a clear that finishes after this read bumps it.
         let epoch = clearEpochs[agentID, default: 0]
-        guard let session = await store.session(containingAgent: agentID), let project = await store.project(session.projectID),
+        guard let session = await store.session(containingAgent: agentID),
               let agent = session.agents.first(where: { $0.id == agentID }) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
         }
-        let config = await configs.config(for: project)
-        let history = await historyContext(for: agent, in: session, project: project, config: config)
-        await loadConversation(of: agent, in: session, history: history, epoch: epoch)
-    }
-
-    /// Where `session`'s agents record their turn results; nil without `paths` (nothing is recorded or merged).
-    private func turnLog(for session: Session) -> TurnLog? {
-        paths.map { TurnLog(directory: $0.projectDirectory(session.projectID).appending(path: "turns", directoryHint: .isDirectory)) }
+        do { try await loadConversation(of: agent, in: session, epoch: epoch) } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't read the conversation of \(agentID)")
+        }
     }
 
     private func taskLog(for session: Session) -> TaskLog? {
@@ -676,7 +645,7 @@ actor AgentSupervisor {
         if let runner = runners[agentID] { return runner }
         let sessionID = session.id
         let runner = AgentRunner(
-            agentID: agentID, hub: hub, now: now, registry: registry, turnLog: turnLog(for: session), tasks: book(for: agentID, in: session),
+            agentID: agentID, hub: hub, now: now, registry: registry, tasks: book(for: agentID, in: session),
             controlTimeout: controlTimeout, clock: clock, makeConnection: { provider.makeConnection() },
             report: { [weak self] update in
                 // A provider that names its conversations reported this one from a live process.
@@ -1022,89 +991,63 @@ actor AgentSupervisor {
         }
     }
 
-    /// Seeds the hub with the agent's conversation from its transcript, once until evicted (`evictIdleConversations`).
-    /// Rebuilds the conversation from the transcript (with the agent's provider) off the actor (the read and decode can be large), then seeds the hub.
-    /// `seed` ignores an agent that already has state, so racing loads can't clobber live events or each other. `epoch` is the
-    /// agent's clear epoch from before `agent` was read: if a clear finished meanwhile, the rebuilt conversation is the old
-    /// one and is dropped (seeding it would bring back what `finishClear` removed); the load starts over from the agent as
-    /// the store holds it now. A caller holding the session's operation guard (`startTurn`) passes no
-    /// epoch: a clear can't run beside it, so the epoch read here is enough.
-    private func loadConversation(
-        of agent: Agent, in session: Session, history: HistoryContext, epoch: Int? = nil
-    ) async {
+    /// Seeds the hub with the agent's open stored conversation (#869: its newest `recentHistoryBytes` of rows; pages below
+    /// them read the store), once until evicted (`evictIdleConversations`). Never evicted mid-turn, so the store holds
+    /// every row a reload needs (`recent` syncs first). `seed` ignores an agent that already has state, so racing loads
+    /// can't clobber live events or each other. `epoch` is the agent's clear epoch from before `agent` was read: if a clear
+    /// finished meanwhile, the rows read are the old conversation's and are dropped (seeding them would bring back what
+    /// `finishClear` removed); the load starts over. A caller holding the session's operation guard (`startTurn`) passes
+    /// no epoch: a clear can't run beside it, so the epoch read here is enough. A store read failure throws and seeds
+    /// nothing (the next call reads again), unless `emptyOnFailure` (a turn's start) seeds an empty conversation.
+    private func loadConversation(of agent: Agent, in session: Session, epoch: Int? = nil, emptyOnFailure: Bool = false) async throws {
         let epoch = epoch ?? clearEpochs[agent.id, default: 0]
         guard !hub.isLoaded(agent.id) else {
             // A turn or subscribe is about to use it: keep eviction away until then.
             hub.touch(agent.id)
             return
         }
-        var rebuilt = await Self.rebuildConversation(
-            agent: agent.id, conversationID: agent.conversationID, provider: provider(for: agent), history: history, turnLog: turnLog(for: session),
-            attachments: await attachmentResolver(for: agent.id, in: session), recentBytes: recentHistoryBytes
-        )
-        await afterRebuild?()
+        let stored: ConversationLog.StoredWindow?
+        do { stored = try await conversations.recent(of: agent.id, maxBytes: recentHistoryBytes) } catch {
+            guard emptyOnFailure else { throw error }
+            stored = nil
+        }
+        await afterRead?()
         // No suspension between this check and `hub.seed`: a clear can't slip in between.
         guard clearEpochs[agent.id, default: 0] == epoch else {
-            await reloadAfterClear(agent.id, in: session.id, history: history)
+            try await reloadAfterClear(agent.id, in: session.id, emptyOnFailure: emptyOnFailure)
             return
         }
-        rebuilt.conversation.tasks = book(for: agent.id, in: session).tasks
+        var conversation = stored?.conversation ?? Conversation()
+        conversation.tasks = book(for: agent.id, in: session).tasks
         let queued = queue(of: agent.id, in: session)
-        rebuilt.conversation.queue = queued.isEmpty ? nil : queued
-        hub.seed(agent.id, with: rebuilt.conversation, older: rebuilt.older)
-        await seedStatus(
-            from: rebuilt, agent: agent.id, session: session.id, conversationID: agent.conversationID)
+        conversation.queue = queued.isEmpty ? nil : queued
+        let older = stored.flatMap { $0.hasOlder ? ConversationHub.Older(conversationID: $0.conversationID) : nil }
+        hub.seed(agent.id, with: conversation, older: older)
+        await seedSettings(from: conversation.info, agent: agent.id, session: session.id, conversationID: agent.conversationID)
     }
 
-    /// A load found its agent cleared under it: reads the agent again (its Claude id is nil now) and loads that.
-    private func reloadAfterClear(
-        _ agentID: AgentID, in sessionID: SessionID, history: HistoryContext
-    ) async {
+    /// A load found its agent cleared under it: reads the agent again and loads that (its new conversation, if any).
+    private func reloadAfterClear(_ agentID: AgentID, in sessionID: SessionID, emptyOnFailure: Bool) async throws {
         let epoch = clearEpochs[agentID, default: 0]
         guard let session = await store.session(sessionID), let agent = session.agents.first(where: { $0.id == agentID }) else { return }
-        await loadConversation(of: agent, in: session, history: history, epoch: epoch)
+        try await loadConversation(of: agent, in: session, epoch: epoch, emptyOnFailure: emptyOnFailure)
     }
 
-    /// What the transcript says about a rebuilt agent: its last reply's context replaces the stored used tokens, keeping
-    /// the stored window; its settings fill in an `effective` the agent doesn't have yet (a restart from state older than
-    /// the status line, or before its first report). `conversationID` is the id the conversation was rebuilt from; the
-    /// write is skipped once the agent points elsewhere.
-    private func seedStatus(
-        from rebuilt: RebuiltConversation, agent agentID: AgentID, session sessionID: SessionID, conversationID: String?
+    /// The stored header's settings fill in an `effective` the agent doesn't have yet (state from before its first
+    /// report). `conversationID` is the agent's provider id at the load; the write is skipped once it points elsewhere.
+    private func seedSettings(
+        from info: AgentSessionInfo?, agent agentID: AgentID, session sessionID: SessionID, conversationID: String?
     ) async {
-        let info = rebuilt.conversation.info
         let settings = AgentSettings(model: info?.model, effort: info?.effort, permissionMode: info?.permissionMode)
-        let used = rebuilt.contextUsage
-        guard used != nil || !settings.isEmpty else { return }
-        var remembered: Int?
-        if used != nil {
-            let stored = await store.session(sessionID)?.agents.first { $0.id == agentID }
-            if stored?.context?.windowTokens == nil {
-                // The model that was launched first, then the transcript's; exact matches only.
-                for model in [stored?.effective?.model, info?.model].compactMap({ $0 }) {
-                    remembered = await hostCache.contextWindow(for: model)
-                    if remembered != nil { break }
-                }
-            }
-        }
-        let knownWindow = remembered
+        guard !settings.isEmpty else { return }
         do {
-            if let used {
-                try await store.updateAgentContext(sessionID, agent: agentID) { agent in
-                    guard agent.conversationID == conversationID else { return nil }
-                    return ContextUsage(usedTokens: used, windowTokens: agent.context?.windowTokens ?? knownWindow)
-                }
-            }
-            guard !settings.isEmpty else { return }
             try await store.updateSession(sessionID) { session in
                 guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }),
-                      session.agents[index].conversationID == conversationID else { return }
-                if session.agents[index].effective == nil, !settings.isEmpty {
-                    session.agents[index].effective = settings
-                }
+                      session.agents[index].conversationID == conversationID, session.agents[index].effective == nil else { return }
+                session.agents[index].effective = settings
             }
         } catch {
-            Self.logger.error("Couldn't seed the status of \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Couldn't seed the settings of \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
 }
@@ -1211,8 +1154,8 @@ extension AgentSupervisor {
     func setBeforeRecordForTesting(_ hook: (@Sendable (AgentRunnerUpdate) async -> Void)?) { beforeRecord = hook }
     /// Runs in a structured launch once its settings are resolved, just before Claude is spawned with them.
     func setBeforeLaunchForTesting(_ hook: (@Sendable () async -> Void)?) { beforeLaunch = hook }
-    /// Runs in a conversation load once the transcript is rebuilt, before the hub is seeded (a clear racing a subscribe).
-    func setAfterRebuildForTesting(_ hook: (@Sendable () async -> Void)?) { afterRebuild = hook }
+    /// Runs in a conversation load once the store was read, before the hub is seeded (a clear racing a subscribe).
+    func setAfterReadForTesting(_ hook: (@Sendable () async -> Void)?) { afterRead = hook }
     /// Calls waiting on the agent's turn start in flight (a reconcile parks there until the prompt is written).
     func startSettledWaiterCount(_ agentID: AgentID) async -> Int { await runners[agentID]?.startSettledWaiterCount ?? 0 }
     func recordForTesting(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
@@ -1397,15 +1340,16 @@ extension AgentSupervisor {
         }
     }
 
-    /// At startup: arms the idle compaction of every agent whose last logged turn (`TurnLog`) qualifies and whose fire time
-    /// is still ahead (`IdleCompactor`), from the context stored on the agent. An idle compaction or nothing after the turn,
-    /// archived sessions and providers without one arm nothing. Reads only the logs of agents with enough context.
+    /// At startup: arms the idle compaction of every agent whose newest stored turn result (#869: its `endedAt` and
+    /// `cacheTTL`) qualifies and whose fire time is still ahead (`IdleCompactor`), from the context stored on the agent.
+    /// Archived sessions, providers without one and results without an end time arm nothing; an idle compaction after
+    /// the turn left too little context to arm. Reads only the conversations of agents with enough context.
     func restoreIdleCompactions() async {
         for session in await store.snapshot.sessions where session.status != .archived {
             for agent in session.agents where hasIdleCompaction(agent) {
                 guard let used = agent.context?.usedTokens, used >= IdleCompactor.minimumContextTokens,
-                      let last = turnLog(for: session)?.lastTurn(agent.id) else { continue }
-                let arming = await idleCompactor.arm(agent.id, endedAt: last.at, cacheTTL: last.cacheTTL, contextTokens: used)
+                      let last = await conversations.lastTurnResult(of: agent.id), let endedAt = last.endedAt else { continue }
+                let arming = await idleCompactor.arm(agent.id, endedAt: endedAt, cacheTTL: last.cacheTTL, contextTokens: used)
                 Self.logger.log("idle compaction of \(agent.id.local, privacy: .public) at startup \(arming.description, privacy: .public)")
             }
         }
@@ -1451,12 +1395,12 @@ extension AgentSupervisor {
     /// Where `provider` reads `session`'s history: its workspace, `readingEnvironment`, `config`, the registry and the
     /// provider's binary as that environment resolves it.
     private func historyContext(
-        for session: Session, in project: Project, config: ResolvedConfig, provider: any AgentProvider, attachmentDirectory: URL?
+        for session: Session, in project: Project, config: ResolvedConfig, provider: any AgentProvider
     ) async -> HistoryContext {
         let environment = await readingEnvironment(for: session.id, config: config, provider: provider)
         return HistoryContext(
             workspace: session.workspace(in: project), environment: environment, config: config, registry: registry,
-            binary: provider.resolveBinary(config: config, environment: environment), attachmentDirectory: attachmentDirectory
+            binary: provider.resolveBinary(config: config, environment: environment)
         )
     }
 
@@ -1468,7 +1412,7 @@ extension AgentSupervisor {
                 workspace: session.workspace(in: project), environment: await environment(), config: config, registry: registry, binary: nil
             )
         }
-        return await historyContext(for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agent.id, in: session))
+        return await historyContext(for: session, in: project, config: config, provider: provider)
     }
 
     /// Records a launch that failed before the runner was asked (unless a process is still running) and returns `error`.
@@ -1510,53 +1454,28 @@ extension AgentSupervisor {
 
     /// Writes `destination`'s conversation from `agent`'s (#147): its current conversation first, then its earlier ones
     /// newest first (turns before a `/clear` stay forkable), read in `session`'s workspace and account environment. Only
-    /// the current conversation's last turn can be open (`Agent.turn` set, or the runner in a turn). The kept turns' results in `agent`'s
-    /// `TurnLog` are copied to `forkedAgent`'s (same project) when the cut came from the current conversation (a `/clear`
-    /// drops the log, so it holds only that one's), so the fork's rebuilt history keeps their footers. `agent`'s attachment
-    /// store is copied to `forkedAgent`'s (`copyForkAttachments`) so the fork's attachments resolve against its own store.
+    /// the current conversation's last turn can be open (`Agent.turn` set, or the runner in a turn). The fork's stored rows
+    /// come from the conversation store (`ConversationLog.fork`); `agent`'s attachment store is copied to `forkedAgent`'s
+    /// (`copyForkAttachments`) so the fork's attachments resolve against its own store.
     func forkConversation(
         of agent: Agent, in session: Session, project: Project, messageID: String, into destination: ConversationForkDestination,
         forkedAgent: AgentID
     ) async throws -> ConversationFork {
         guard let provider = provider(for: agent) else { throw Self.unregistered(Self.providerID(of: agent)) }
         let config = await configs.config(for: project)
-        let history = await historyContext(
-            for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agent.id, in: session)
-        )
+        let history = await historyContext(for: session, in: project, config: config, provider: provider)
         let ids = (agent.conversationID.map { [$0] } ?? []) + agent.previousConversationIDs.reversed()
         // A quiet turn a task woke the agent for (#484) sets no `Agent.turn`, but its transcript is open all the same.
         let running = await isInTurn(agent.id)
         let turnOpen = agent.turn != nil || running
         let sources = ids.map { ConversationForkSource(conversationID: $0, turnOpen: $0 == agent.conversationID && turnOpen) }
         let fork = try await provider.forkConversation(from: sources, messageID: messageID, into: destination, context: history)
-        if fork.sourceConversationID == agent.conversationID, let log = turnLog(for: session) {
-            let kept = { (at: Date) -> Bool in
-                switch fork.turnResults {
-                case .all: true
-                case .before(let cut): at < cut
-                case .none: false
-                }
-            }
-            do {
-                for entry in log.read(agent.id) where kept(entry.at) { try log.append(entry, for: forkedAgent) }
-                // The fork's transcript keeps the lines' ids, so its idle compaction notices still match (#449).
-                for entry in log.readIdleCompactions(agent.id) where kept(entry.at) {
-                    try log.append(entry.compaction, at: entry.at, for: forkedAgent)
-                }
-            } catch {
-                // Footers only: a fork without them is still the conversation.
-                log.remove(forkedAgent)
-                Self.logger.error("fork turn log copy failed: \(error.localizedDescription, privacy: .public)")
-            }
-        }
         await copyForkAttachments(from: agent.id, to: forkedAgent, project: project.id, transcript: fork.file)
         return fork
     }
 
-    /// Removes what `forkConversation` copied for `forkedAgent` (its `TurnLog` and attachment store), for a fork that
-    /// failed after it.
+    /// Removes what `forkConversation` copied for `forkedAgent` (its attachment store), for a fork that failed after it.
     func discardForkCopies(_ forkedAgent: AgentID, in session: Session) async {
-        turnLog(for: session)?.remove(forkedAgent)
         await discardForkAttachments(forkedAgent, project: session.projectID)
     }
 }
@@ -1600,16 +1519,47 @@ extension AgentSupervisor {
             // Only an evicted conversation is loaded: `ensureLoaded` on a loaded one would `touch` it, so a preview's
             // reads (every chunk) would keep the session's conversations from ever being evicted.
             if !hub.isLoaded(agent.id) { try? await ensureLoaded(agent.id) }
-            // The scope is every path the agent touched, so the history a recent-first load left out loads too.
-            await loadOlder(agent.id)
             guard let state = hub.generationAndConversation(agent.id) else { continue }
-            let index = await Self.index(touchedIndexes[agent.id] ?? TouchedPathIndex(), state: state, provider: provider(for: agent), home: touchedHome)
+            var index = await Self.index(touchedIndexes[agent.id] ?? TouchedPathIndex(), state: state, provider: provider(for: agent), home: touchedHome)
+            // The scope is every path the agent touched, so the stored rows below the hub's count too (#869).
+            if index.older == nil {
+                index.older = await olderTouchedPaths(agent, generation: state.generation)
+            }
             all.formUnion(index.paths)
+            all.formUnion(index.older ?? [])
             // Removed, cleared or reloaded during the scan: the index belongs to a conversation that is gone.
             guard hub.generation(agent.id) == state.generation else { continue }
             touchedIndexes[agent.id] = index
         }
         return all
+    }
+
+    /// The paths the stored rows below `agent`'s hub items touched; empty when the hub holds all of them, nil when the
+    /// store can't be read now (tried again on the next scan). Reads assistant rows only, `touchedPathsChunk` at a time,
+    /// so the store's actor (every agent's recording) never waits on one long read.
+    private func olderTouchedPaths(_ agent: Agent, generation: UInt64) async -> Set<String>? {
+        guard let (olderGeneration, older) = hub.older(agent.id), olderGeneration == generation else { return [] }
+        let base = hub.conversation(agent.id).baseIndex
+        var paths = Set<String>()
+        var after: Int?
+        while true {
+            guard let chunk = await conversations.assistantItems(
+                older.conversationID, before: base, after: after, limit: Self.touchedPathsChunk
+            ) else { return nil }
+            paths.formUnion(await Self.paths(in: Conversation(items: chunk.items), provider: provider(for: agent), home: touchedHome))
+            // Rows, not decoded items, end it: an undecodable row never cuts the scan short.
+            guard let last = chunk.last else { return paths }
+            after = last
+        }
+    }
+
+    static let touchedPathsChunk = 500
+
+    @concurrent
+    private static func paths(in conversation: Conversation, provider: (any AgentProvider)?, home: String) async -> Set<String> {
+        conversation.items.reduce(into: Set<String>()) { paths, item in
+            paths.formUnion(TouchedPaths.paths(in: item, home: home) { provider?.touchedPaths(in: $0) ?? [] })
+        }
     }
 
     @concurrent
@@ -1637,14 +1587,13 @@ extension AgentSupervisor {
     /// Second half, once the store already holds the cleared agent: bumps the agent's clear epoch (a load that read the old agent
     /// notices and starts over), drops what belonged to the old conversation (pending window, turn results, tasks and their
     /// book, the runner that held that book), tells followers, then discards the conversation. The agent's usage limit and its
-    /// reset timer stay: the limit belongs to the account. The store is already new, so a resubscribe rebuilds an empty
-    /// conversation (no `conversationID`) and can never read the old transcript. Nothing here suspends.
+    /// reset timer stay: the limit belongs to the account. The store is already new, so a resubscribe finds no open
+    /// conversation and starts empty; it can never read the old rows. Nothing here suspends.
     func finishClear(_ agentID: AgentID, in session: Session) {
         clearEpochs[agentID, default: 0] += 1
         pendingWindows[agentID] = nil
         // An armed idle compaction finds no conversation and skips (`IdleCompactionRules`).
         cacheTTLs[agentID] = nil
-        turnLog(for: session)?.remove(agentID)
         // An evicted or never-built book is not loaded just to be cleared: its log is removed directly.
         if let book = books[agentID] { book.clear() } else { taskLog(for: session)?.remove(agentID) }
         books[agentID] = nil
@@ -1654,8 +1603,8 @@ extension AgentSupervisor {
         discardConversation(agentID)
     }
 
-    /// Drops the agent's conversation and ends its followers' streams (they resubscribe and rebuild from the transcript the
-    /// agent points at now).
+    /// Drops the agent's conversation and ends its followers' streams (they resubscribe and read the agent's open stored
+    /// conversation).
     func discardConversation(_ agentID: AgentID) {
         hub.remove(agentID)
         touchedIndexes[agentID] = nil

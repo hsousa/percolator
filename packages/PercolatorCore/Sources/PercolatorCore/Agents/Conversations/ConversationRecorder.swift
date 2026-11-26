@@ -17,6 +17,8 @@ final class ConversationRecorder: Sendable {
         case items(AgentID, [(slot: Int, item: ConversationItem)])
         case toolResult(AgentID, ToolResult)
         case providerConversationID(AgentID, String)
+        /// The session header a start reported (#869: a cold read shows it).
+        case info(AgentID, AgentSessionInfo)
         /// The turn's items are all written: the next item starts a new turn's slots.
         case flush(AgentID)
         /// `agent.clear`: the agent's conversation ends; its next write opens a new one.
@@ -81,8 +83,9 @@ final class ConversationRecorder: Sendable {
             return out
         case .toolResult(let result):
             out.append(.toolResult(agent, result))
-        case .sessionStarted(let info) where !info.conversationID.isEmpty:
-            out.append(.providerConversationID(agent, info.conversationID))
+        case .sessionStarted(let info):
+            if !info.conversationID.isEmpty { out.append(.providerConversationID(agent, info.conversationID)) }
+            out.append(.info(agent, info))
         default:
             break
         }

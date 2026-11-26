@@ -47,40 +47,6 @@ enum CodexItemMapper {
         return parts.joined(separator: "\n\n")
     }
 
-    /// A `userMessage`'s text parts, nil without any. Around images (`localImage`) the parts are fragments of one prompt
-    /// (joined as typed); otherwise joined by newlines.
-    static func userText(_ item: JSONValue) -> String? {
-        let parts = item["content"]?.arrayValue ?? []
-        let texts = parts.compactMap { $0["type"]?.stringValue == "text" ? $0["text"]?.stringValue : nil }
-        return texts.isEmpty ? nil : texts.joined(separator: hasImages(item) ? "" : "\n")
-    }
-
-    static func hasImages(_ item: JSONValue) -> Bool {
-        (item["content"]?.arrayValue ?? []).contains { $0["type"]?.stringValue == "localImage" }
-    }
-
-    /// Placeholders (`AttachmentResolution.pathPlaceholder`) for the message's `localImage` parts that are files of an entry
-    /// in the agent's own attachment `directory` (nil: none are), numbered by the token the text part right before each
-    /// ends with; other paths are omitted. Any other part (a `url` image too) is ignored and ends that run: the next image
-    /// has no token of its own.
-    static func userImages(_ item: JSONValue, directory: URL?) -> [PromptAttachment] {
-        var previousText = ""
-        var images: [PromptAttachment] = []
-        for part in item["content"]?.arrayValue ?? [] {
-            if part["type"]?.stringValue == "text" {
-                previousText = part["text"]?.stringValue ?? ""
-                continue
-            }
-            defer { previousText = "" }
-            guard part["type"]?.stringValue == "localImage", let path = part["path"]?.stringValue,
-                  let placeholder = AttachmentResolution.pathPlaceholder(
-                      path, directory: directory, number: AttachmentResolution.trailingTokenNumber(previousText)
-                  ) else { continue }
-            images.append(placeholder)
-        }
-        return images
-    }
-
     /// The final assistant message for a text item (nil for an empty one, which shows nothing).
     static func finalBlocks(_ item: JSONValue, sentAt: Date?) -> AssistantBlocks? {
         guard let id = item["id"]?.stringValue else { return nil }

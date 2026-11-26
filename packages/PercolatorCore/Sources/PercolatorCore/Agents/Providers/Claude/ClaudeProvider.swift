@@ -114,35 +114,6 @@ struct ClaudeProvider: AgentProvider {
 
     // MARK: History
 
-    /// The tail of the transcript `ClaudeTranscripts.find` finds (any folder), decoded by `ClaudeTranscripts.history`.
-    func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
-        guard let url = ClaudeTranscripts.find(sessionID: conversationID, workspace: context.workspace, environment: context.environment) else {
-            return nil
-        }
-        return ClaudeTranscripts.history(from: ClaudeTranscripts.readTail(of: url, limit: byteBudget))
-    }
-
-    /// `ClaudeTranscripts.readRecent`'s newest part, decoded; its `older` range for `rebuildOlderHistory`.
-    func rebuildRecentHistory(conversationID: String, context: HistoryContext, byteBudget: Int, recentBytes: Int) async -> RebuiltHistory? {
-        guard let url = ClaudeTranscripts.find(sessionID: conversationID, workspace: context.workspace, environment: context.environment) else {
-            return nil
-        }
-        let (recent, older) = ClaudeTranscripts.readRecent(of: url, limit: byteBudget, recent: recentBytes)
-        var history = ClaudeTranscripts.history(from: recent)
-        history.older = older
-        return history
-    }
-
-    /// The lines `older` names (`ClaudeTranscripts.readOlder`), decoded with a fresh decoder: the range starts at a real
-    /// prompt's turn boundary on the newer side, so nothing the newer part decoded depends on it.
-    func rebuildOlderHistory(conversationID: String, context: HistoryContext, older: OlderHistory) async -> RebuiltHistory? {
-        guard let url = ClaudeTranscripts.find(sessionID: conversationID, workspace: context.workspace, environment: context.environment),
-              let lines = ClaudeTranscripts.readOlder(of: url, older) else { return nil }
-        return ClaudeTranscripts.history(from: lines)
-    }
-
-    /// What Claude read before the budget was per provider.
-    var historyByteBudget: Int { ClaudeTranscripts.readLimit }
     /// Whether `ClaudeTranscripts.find` finds the transcript.
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {
         ClaudeTranscripts.find(
@@ -176,20 +147,29 @@ struct ClaudeProvider: AgentProvider {
             sessionID: destination.conversationID, cwd: destination.workspace, branch: destination.branch,
             configDirectory: ClaudeTranscripts.configDirectory(environment: context.environment)
         )
+        // A conversation Claude no longer keeps (deleted or unreadable transcript) may be the one holding the reply.
+        var missing = false
         for source in sources {
             guard let url = ClaudeTranscripts.find(sessionID: source.conversationID, workspace: context.workspace, environment: context.environment) else {
+                missing = true
                 continue
             }
             do {
-                let written = try ClaudeTranscriptFork.forked(source: url, messageID: messageID, turnOpen: source.turnOpen, destination: target)
-                return ConversationFork(file: written.url, sourceConversationID: source.conversationID, turnResults: written.turnResults)
-            } catch ClaudeTranscriptFork.Failure.messageNotFound, ClaudeTranscriptFork.Failure.unreadable {
+                let written = try ClaudeTranscriptFork.fork(source: url, messageID: messageID, turnOpen: source.turnOpen, destination: target)
+                return ConversationFork(file: written, sourceConversationID: source.conversationID)
+            } catch ClaudeTranscriptFork.Failure.messageNotFound {
+                continue
+            } catch ClaudeTranscriptFork.Failure.unreadable {
+                missing = true
                 continue
             } catch ClaudeTranscriptFork.Failure.turnOpen {
                 throw ProtocolError(code: .forkPointNotFound, message: "That reply's turn is still running")
             } catch {
                 throw ProtocolError(code: .internalError, message: "Couldn't write the forked conversation: \(error.localizedDescription)")
             }
+        }
+        if missing {
+            throw ProtocolError(code: .conversationUnavailable, message: "Claude no longer keeps the conversation that reply may be in")
         }
         throw ProtocolError(code: .forkPointNotFound, message: "None of this agent's conversations holds that reply")
     }

@@ -10,9 +10,6 @@ struct HistoryContext: Sendable {
     var config: ResolvedConfig
     var registry: ProcessGroupRegistry
     var binary: URL?
-    /// The agent's attachment store directory (nil without a store): the only place a provider that names images by path
-    /// may accept one from (`AttachmentResolution.pathPlaceholder`).
-    var attachmentDirectory: URL?
 }
 
 /// One conversation a fork may copy from, in search order (#147); `turnOpen` when it is the agent's live conversation
@@ -30,50 +27,10 @@ struct ConversationForkDestination: Hashable, Sendable {
     var branch: String?
 }
 
-/// A written fork: its file (removed again if the fork fails later), the source conversation it was cut from, and which of
-/// the source's `TurnLog` results belong to the kept turns (joined by time, as `rebuild` does).
+/// A written fork: its file (removed again if the fork fails later) and the source conversation it was cut from.
 struct ConversationFork: Hashable, Sendable {
-    enum KeptTurnResults: Hashable, Sendable {
-        /// Cut at the end: every turn is kept.
-        case all
-        /// The results logged before the first dropped prompt's time.
-        case before(Date)
-        /// The dropped prompt has no time: which results are kept can't be told.
-        case none
-    }
-
     var file: URL
     var sourceConversationID: String
-    var turnResults: KeptTurnResults
-}
-
-/// One unit of a conversation's history (a transcript line, say): the agent events it holds and when it was written (nil
-/// when it doesn't say; the rebuild then counts it as the previous record's time).
-struct HistoryRecord: Hashable, Sendable {
-    var events: [AgentEvent]
-    var timestamp: Date?
-}
-
-/// A conversation's history as its provider read it, oldest record first.
-struct RebuiltHistory: Hashable, Sendable {
-    var records: [HistoryRecord]
-    /// The model, mode and effort the history shows, for a conversation whose records carry no session start.
-    var info: AgentSessionInfo?
-    /// The tokens the context held after the last top-level reply.
-    var contextUsage: Int?
-    /// Whether the records carry the turn results themselves; false: they come from the agent's `TurnLog`, merged by
-    /// timestamp (Claude never writes its `result` line to the transcript).
-    var hasTurnResults: Bool
-    /// History before `records` that a recent-first read (`AgentProvider.rebuildRecentHistory`) left for
-    /// `rebuildOlderHistory`; nil when the records start at the beginning (or the budget's edge).
-    var older: OlderHistory?
-}
-
-/// Where the part of a history a recent-first read left out lies: a byte range of the provider's history file, meaningful
-/// only to the provider that made it.
-struct OlderHistory: Hashable, Sendable {
-    var start: UInt64
-    var end: UInt64
 }
 
 /// Everything the daemon needs to run one kind of agent CLI, apart from talking to a running process
@@ -120,18 +77,6 @@ protocol AgentProvider: Sendable {
 
     // MARK: History
 
-    /// How many bytes of a conversation's history `rebuildHistory` is asked to read at most (`byteBudget`): what this
-    /// provider's history can hold before older parts are left out.
-    var historyByteBudget: Int { get }
-    /// `conversationID`'s history, at most about `byteBudget` bytes of it from the end (older history is left out); nil
-    /// when there is none (or the id is invalid). The supervisor passes `historyByteBudget`.
-    func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory?
-    /// Like `rebuildHistory`, but only about the last `recentBytes` of it when that starts at a turn (#648): what a first
-    /// view shows, while `older` names the rest (within `byteBudget`) for `rebuildOlderHistory`. Default: the whole
-    /// `rebuildHistory`.
-    func rebuildRecentHistory(conversationID: String, context: HistoryContext, byteBudget: Int, recentBytes: Int) async -> RebuiltHistory?
-    /// The part of the history `older` names, decoded on its own; nil when it can't be read as it was (gone, shortened).
-    func rebuildOlderHistory(conversationID: String, context: HistoryContext, older: OlderHistory) async -> RebuiltHistory?
     /// Whether `conversationID` has history a launch can continue. `searchAllFolders` false looks only where the
     /// context's workspace keeps its own (for an id that never ran).
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool
@@ -263,15 +208,6 @@ extension AgentProvider {
         of account: AccountID?, store: AccountStore, binary: URL, environment: [String: String], directory: URL,
         registry: ProcessGroupRegistry
     ) async -> AccountAuthStatus? { nil }
-
-    /// One conversation window, unless the provider keeps more history than a client is ever sent.
-    var historyByteBudget: Int { ConversationWindow.byteBudget }
-
-    func rebuildRecentHistory(conversationID: String, context: HistoryContext, byteBudget: Int, recentBytes: Int) async -> RebuiltHistory? {
-        await rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget)
-    }
-
-    func rebuildOlderHistory(conversationID: String, context: HistoryContext, older: OlderHistory) async -> RebuiltHistory? { nil }
 
     func forkConversation(
         from sources: [ConversationForkSource], messageID: String, into destination: ConversationForkDestination, context: HistoryContext

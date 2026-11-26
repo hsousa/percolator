@@ -24,7 +24,7 @@ import PercolatorProtocol
 
     private func rig(config: String? = nil) async throws -> Rig {
         let clock = ManualClock()
-        let f = try await ManagerFixture.make(recordTurns: true, agentClock: clock)
+        let f = try await ManagerFixture.make(recordTurns: true, agentClock: clock, recordConversations: true)
         // These turns hold 250k: the context threshold (#905) is off, so only the idle compaction is under test.
         let agent = config.map { #"{"autoCompactAfter": 0, "#  + $0.dropFirst() } ?? #"{"autoCompactAfter": 0}"#
         let json = #"""
@@ -88,17 +88,17 @@ import PercolatorProtocol
         #expect(after.agents[0].lastExit == nil)
         #expect(after.agents[0].turn == nil)
         #expect(NotificationPolicy.notifications(from: [before.id: before], at: ManagerFixture.now, to: [after.id: after], now: ManagerFixture.now).isEmpty)
-        let log = ConversationRebuildTests.log(for: rig.session, in: rig.f)
-        #expect(log.readIdleCompactions(rig.agent).map(\.compaction) == [TurnLog.IdleCompaction(
-            notice: AgentNotice(id: "b1", level: .info, text: "Compacted while idle · 250k → 12k tokens"), prompt: "/compact"
-        )])
-        #expect(log.read(rig.agent).map(\.cacheTTL) == [3600], "only the person's turn has a result, with its TTL")
+        // The store keeps what was shown live; only the person's turn has a result, with its end and TTL.
+        let stored = await rig.f.agents.conversations.conversations(of: rig.agent)
+        #expect(stored.map { Self.kinds($0.conversation) } == [["user:hello", "assistant", "result", "notice:Compacted while idle · 250k → 12k tokens"]])
+        let last = await rig.f.agents.conversations.lastTurnResult(of: rig.agent)
+        #expect(last?.cacheTTL == 3600 && last?.endedAt == ManagerFixture.now)
         #expect(await rig.f.agents.idleCompactor.armedAgents.isEmpty, "the compaction re-arms nothing")
     }
 
     /// #757: Claude runs a task notification it queued itself (a background command an earlier process left running) ahead
-    /// of `/compact`. Its result isn't the compaction's end: the process stays until `/compact` has compacted, and the turn
-    /// log keeps the compaction.
+    /// of `/compact`. Its result isn't the compaction's end: the process stays until `/compact` has compacted, and the store
+    /// keeps the compaction notice.
     @Test func aNotificationClaudeRunsAheadOfTheCompactionDoesNotCutItShort() async throws {
         let rig = try await rig()
         defer { rig.f.temp.remove() }
@@ -111,11 +111,11 @@ import PercolatorProtocol
         #expect(await TerminalProbe.eventually { await !rig.f.agents.isProcessRunning(rig.agent) }, "the process retires after it")
         #expect(await TerminalProbe.eventually { await !rig.f.agents.isInTurn(rig.agent) })
         #expect(Self.prompts(rig.f.fake) == ["hello", "/compact"])
-        let log = ConversationRebuildTests.log(for: rig.session, in: rig.f)
-        #expect(log.readIdleCompactions(rig.agent).map(\.compaction.notice.text) == ["Compacted while idle · 30k → 8.8k tokens"])
         #expect(Self.kinds(await rig.f.agents.conversation(of: rig.agent))
             == ["user:hello", "assistant", "result", "notice:Compacted while idle · 30k → 8.8k tokens"], "no row for the notification's turn")
-        #expect(log.read(rig.agent).count == 1, "neither the notification's result nor the compaction's is a turn")
+        // The store keeps what was shown: neither the notification's result nor the compaction's is a turn.
+        let stored = await rig.f.agents.conversations.conversations(of: rig.agent)
+        #expect(stored.map { Self.kinds($0.conversation) } == [["user:hello", "assistant", "result", "notice:Compacted while idle · 30k → 8.8k tokens"]])
     }
 
     @Test func aPromptSentDuringTheCompactionWaitsForIt() async throws {
@@ -165,7 +165,7 @@ import PercolatorProtocol
         #expect(after.status == .idle)
         #expect(after.unread == false)
         #expect(after.lastActivityAt == before.lastActivityAt)
-        #expect(ConversationRebuildTests.log(for: rig.session, in: rig.f).readIdleCompactions(rig.agent).isEmpty)
+        #expect(await rig.f.agents.conversations.conversations(of: rig.agent).map { Self.kinds($0.conversation) } == [["user:hello", "assistant", "result"]])
     }
 
     @Test func aPromptSentWhileTheCompactionLaunchesWaitsInsteadOfBeingRefused() async throws {
@@ -254,7 +254,7 @@ import PercolatorProtocol
         try rig.f.fake.enqueue(["#await", FakeLine.initialize(), FakeLine.cachedReply(context: 250_000, ttl: "5m"), FakeLine.result("hi")])
         try await firstTurn(rig)
         #expect(await rig.f.agents.idleCompactor.armedAgents.isEmpty)
-        #expect(ConversationRebuildTests.log(for: rig.session, in: rig.f).read(rig.agent).map(\.cacheTTL) == [300])
+        #expect(await rig.f.agents.conversations.lastTurnResult(of: rig.agent)?.cacheTTL == 300)
         await rig.f.agents.stop([rig.agent])
     }
 
@@ -334,42 +334,47 @@ import PercolatorProtocol
 
     // MARK: Restart
 
-    private func restore(_ rig: Rig, context: Int?, lines: (TurnLog) throws -> Void) async throws -> Set<AgentID> {
+    /// Stores `context` on the agent and publishes `results` (stored as its conversation's newest), then restores.
+    private func restore(_ rig: Rig, context: Int?, results: [TurnResult] = []) async throws -> Set<AgentID> {
         try await rig.f.store.updateSession(rig.session.id) { $0.agents[0].context = context.map { ContextUsage(usedTokens: $0) } }
-        try lines(ConversationRebuildTests.log(for: rig.session, in: rig.f))
+        for result in results {
+            rig.f.agents.hub.publish(.userMessage(UserMessage(id: UUID().uuidString, text: "hi", parentToolUseID: nil)), for: rig.agent)
+            rig.f.agents.hub.publish(.turnCompleted(result), for: rig.agent)
+        }
         await rig.f.agents.restoreIdleCompactions()
         let armed = await rig.f.agents.idleCompactor.armedAgents
         await rig.f.agents.idleCompactor.cancelAll()
         return armed
     }
 
+    private static func result(endedAt: Date?, cacheTTL: Int?) -> TurnResult {
+        TurnResult(isError: false, subtype: "success", text: "hi", durationMs: 1, costUSD: nil, endedAt: endedAt, cacheTTL: cacheTTL)
+    }
+
     @Test func aRestartArmsAgainOnlyWhileTheFireTimeIsAhead() async throws {
         let rig = try await rig()
         defer { rig.f.temp.remove() }
-        let result = ConversationRebuildTests.result("hi")
         let now = ManagerFixture.now
         let agent = rig.agent
+        #expect(try await restore(rig, context: 250_000).isEmpty, "nothing stored")
         // Ended 10 minutes ago on the hour cache with 250k: 44 minutes left.
-        #expect(try await restore(rig, context: 250_000) { try $0.append(result, at: now - 600, cacheTTL: 3600, for: agent) } == [agent])
-        // Too little context, no TTL, a 5 min one, a past fire time, an idle compaction last: nothing.
-        #expect(try await restore(rig, context: 150_000) { _ in }.isEmpty)
-        #expect(try await restore(rig, context: nil) { _ in }.isEmpty)
-        #expect(try await restore(rig, context: 250_000) { try $0.append(result, at: now - 60, for: agent) }.isEmpty)
-        #expect(try await restore(rig, context: 250_000) { try $0.append(result, at: now - 60, cacheTTL: 300, for: agent) }.isEmpty)
-        #expect(try await restore(rig, context: 250_000) { try $0.append(result, at: now - 3300, cacheTTL: 3600, for: agent) }.isEmpty)
-        let compaction = TurnLog.IdleCompaction(notice: AgentNotice(id: "b1", level: .info, text: "Compacted while idle"), prompt: "/compact")
-        try ConversationRebuildTests.log(for: rig.session, in: rig.f).append(result, at: now - 600, cacheTTL: 3600, for: agent)
-        #expect(try await restore(rig, context: 250_000) { try $0.append(compaction, at: now - 300, for: agent) }.isEmpty)
+        #expect(try await restore(rig, context: 250_000, results: [Self.result(endedAt: now - 600, cacheTTL: 3600)]) == [agent])
+        // Too little context (an idle compaction leaves little), no context: nothing.
+        #expect(try await restore(rig, context: 150_000).isEmpty)
+        #expect(try await restore(rig, context: nil).isEmpty)
+        // The newest result decides: no TTL, a 5 min one, a past fire time, no end time (a result from before #869).
+        #expect(try await restore(rig, context: 250_000, results: [Self.result(endedAt: now - 60, cacheTTL: nil)]).isEmpty)
+        #expect(try await restore(rig, context: 250_000, results: [Self.result(endedAt: now - 60, cacheTTL: 300)]).isEmpty)
+        #expect(try await restore(rig, context: 250_000, results: [Self.result(endedAt: now - 3300, cacheTTL: 3600)]).isEmpty)
+        #expect(try await restore(rig, context: 250_000, results: [Self.result(endedAt: nil, cacheTTL: 3600)]).isEmpty)
     }
 
     @Test func aRestartArmsNothingForAnArchivedSession() async throws {
         let rig = try await rig()
         defer { rig.f.temp.remove() }
-        let agent = rig.agent
-        let ended = ManagerFixture.now - 600
-        let result = ConversationRebuildTests.result("hi")
         try await rig.f.store.updateSession(rig.session.id) { $0.status = .archived }
-        #expect(try await restore(rig, context: 250_000) { try $0.append(result, at: ended, cacheTTL: 3600, for: agent) }.isEmpty)
+        let result = Self.result(endedAt: ManagerFixture.now - 600, cacheTTL: 3600)
+        #expect(try await restore(rig, context: 250_000, results: [result]).isEmpty)
     }
 }
 

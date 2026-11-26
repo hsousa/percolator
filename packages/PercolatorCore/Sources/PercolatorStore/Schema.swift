@@ -1,6 +1,7 @@
 internal import GRDB
 
-/// The numbered migrations, in order. Append only: a shipped migration is never edited, renamed or removed.
+/// The numbered migrations, in order. Append only: a shipped migration is never edited, renamed or removed (`1-conversations`
+/// was edited once, for #869, before any database left dev builds: the #890 epic shipped as one).
 enum Schema {
     static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -22,7 +23,8 @@ enum Schema {
                 parentID TEXT REFERENCES conversation(id) ON DELETE SET NULL,
                 cutPosition INTEGER,
                 startedAt DOUBLE NOT NULL,
-                endedAt DOUBLE
+                endedAt DOUBLE,
+                info BLOB
             );
             CREATE UNIQUE INDEX conversation_provider ON conversation(provider, providerConversationID)
                 WHERE providerConversationID IS NOT NULL;

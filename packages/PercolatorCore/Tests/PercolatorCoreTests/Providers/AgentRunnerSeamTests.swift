@@ -231,7 +231,6 @@ import Testing
         // The prompt was never published, so there is no turn to say "stopped" about, nor to record.
         #expect(await updates.collect(until: Self.isExit) == [.exited(nil)])
         #expect(f.hub.conversation(Self.agent).items.isEmpty)
-        #expect(f.turnLog.read(Self.agent).isEmpty)
         #expect(f.fake.stdinLines() == [StubConnection.handshakeLine(.threadStart, id: "percolator-ctl-1")])
         #expect(await !f.runner.isBusy)
     }
@@ -251,7 +250,6 @@ import Testing
         #expect(exit.reason == .launchFailed)
         #expect(exit.message == message)
         #expect(f.hub.conversation(Self.agent).items.isEmpty)
-        #expect(f.turnLog.read(Self.agent).isEmpty)
         #expect(await !f.runner.isProcessRunning)
         #expect(await !f.runner.isBusy)
     }

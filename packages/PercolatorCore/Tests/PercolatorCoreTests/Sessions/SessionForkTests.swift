@@ -5,10 +5,11 @@ import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct SessionForkTests {
     @Test func aRootSessionForksToANewRootSessionResumingTheCutTranscript() async throws {
-        let f = try await ManagerFixture.make()
+        let f = try await ManagerFixture.make(recordConversations: true)
         defer { f.temp.remove() }
         let source = try await f.rootSession()
         try await f.installForkSource(source)
+        f.recordForkSourceRows(source)
         let sourceBefore = try #require(await f.store.session(source.id))
         let sourceFile = f.transcriptURL(for: ManagerFixture.forkSourceID, workspace: f.repo)
         let sourceBytes = try Data(contentsOf: sourceFile)
@@ -61,10 +62,11 @@ import Testing
     }
 
     @Test func forkingFromTheLastFinishedTurnKeepsItAndATurnRunningLaterStillAllowsEarlierTurns() async throws {
-        let f = try await ManagerFixture.make()
+        let f = try await ManagerFixture.make(recordConversations: true)
         defer { f.temp.remove() }
         let source = try await f.rootSession()
         try await f.installForkSource(source)
+        f.recordForkSourceRows(source)
         let last = try await f.fork(source, at: ManagerFixture.lastReply).session
         #expect(try await f.conversationShape(of: last.agents[0].id).replies.last == ManagerFixture.lastReply)
 
@@ -101,52 +103,17 @@ import Testing
     }
 
     @Test func aReplyFromBeforeAClearIsFoundInAPreviousConversation() async throws {
-        let f = try await ManagerFixture.make()
+        let f = try await ManagerFixture.make(recordConversations: true)
         defer { f.temp.remove() }
         let source = try await f.rootSession()
         try await f.installForkSource(source)
+        f.recordForkSourceRows(source, then: [.conversationCleared, ConversationLogTests.prompt("after the clear"), ConversationLogTests.turnEnd()])
         let current = "00000000-0000-4000-8000-0000000000f2"
         try await f.installForkSource(source, conversationID: current, data: ConversationBoundsTests.transcript(turns: 1, answerLength: 4))
         try await f.store.updateSession(source.id) { $0.agents[0].previousConversationIDs = [ManagerFixture.forkSourceID] }
         let latest = try #require(await f.store.session(source.id))
         let fork = try await f.fork(latest, at: ManagerFixture.middleReply).session
         #expect(try await f.conversationShape(of: fork.agents[0].id).replies.last == ManagerFixture.middleReply)
-    }
-
-    /// The turn results (`TurnLog`, not in Claude's transcript) of the source's kept turns come with the fork, so its
-    /// rebuilt history has the same footers as the source's up to the cut.
-    @Test func theForkKeepsTheSourcesTurnResultsUpToTheCut() async throws {
-        let f = try await ManagerFixture.make(recordTurns: true)
-        defer { f.temp.remove() }
-        let source = try await f.rootSession()
-        try await f.installForkSource(source)
-        let log = TurnLog(directory: f.paths.projectDirectory(source.projectID).appending(path: "turns", directoryHint: .isDirectory))
-        // The fixture's three turns end at 20:12:08.08 (interrupted), 20:12:11.15 and 20:12:17.56.
-        for (stamp, duration) in [("2026-10-16T20:12:08.090Z", 1), ("2026-10-16T20:12:11.500Z", 2), ("2026-10-16T20:12:18.000Z", 3)] {
-            let at = try #require(ClaudeAdapter.timestamp(stamp))
-            try log.append(
-                TurnResult(isError: false, subtype: "success", text: nil, durationMs: duration, costUSD: 0.5), at: at,
-                cacheTTL: duration == 1 ? 3600 : nil, for: source.agents[0].id
-            )
-        }
-        func results(_ agent: AgentID) async throws -> [Int?] {
-            let (snapshot, _) = try await f.agents.subscribe(agent)
-            return snapshot.conversation.items.compactMap { if case .turnResult(let result) = $0 { result.durationMs } else { nil } }
-        }
-        #expect(try await results(source.agents[0].id) == [1, 2, 3])
-
-        // Idle compactions (#449) before the cut come too; their cache TTLs with the results.
-        let compaction = TurnLog.IdleCompaction(notice: AgentNotice(id: "b1", level: .info, text: "Compacted while idle"), prompt: "/compact")
-        try log.append(compaction, at: try #require(ClaudeAdapter.timestamp("2026-10-16T20:12:09.000Z")), for: source.agents[0].id)
-        try log.append(compaction, at: try #require(ClaudeAdapter.timestamp("2026-10-16T20:12:19.000Z")), for: source.agents[0].id)
-
-        let middle = try await f.fork(source).session
-        #expect(try await results(middle.agents[0].id) == [1, 2])
-        #expect(log.readIdleCompactions(middle.agents[0].id).count == 1)
-        #expect(log.read(middle.agents[0].id).map(\.cacheTTL) == [3600, nil])
-        let last = try await f.fork(source, at: ManagerFixture.lastReply, name: "last").session
-        #expect(try await results(last.agents[0].id) == [1, 2, 3])
-        #expect(log.readIdleCompactions(last.agents[0].id).count == 2)
     }
 
     @Test func refusals() async throws {
@@ -168,6 +135,16 @@ import Testing
         otherAgent.sessionID = source.id
         otherAgent.agentID = AgentID(host: ManagerFixture.host)
         #expect(await forkErrorCode { try await f.manager.forkSession(otherAgent) } == .notFound)
+        // #869: the provider deleted its copy of the conversation (history still reads from the store).
+        let transcript = f.transcriptURL(for: ManagerFixture.forkSourceID, workspace: try await f.workspaceURL(of: source))
+        let saved = try Data(contentsOf: transcript)
+        try FileManager.default.removeItem(at: transcript)
+        #expect(await forkErrorCode { try await f.fork(source) } == .conversationUnavailable)
+        try saved.write(to: transcript)
+        // Kept but unreadable reads the same.
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: transcript.path)
+        #expect(await forkErrorCode { try await f.fork(source) } == .conversationUnavailable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: transcript.path)
         // A provider that can't fork (an unregistered one reads as `ProviderInfo.unknown`, fork false).
         try await f.store.updateSession(source.id) { $0.agents[0].provider = Agent.unreadableProvider }
         #expect(await forkErrorCode { try await f.fork(source) } == .providerUnavailable)

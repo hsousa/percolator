@@ -152,7 +152,6 @@ struct StubConnection: ProviderConnection {
         let hub = ConversationHub()
         let log = UpdateLog(includeStatus: true)
         let calls = StubCalls()
-        let turnLog: TurnLog
         let runner: AgentRunner
 
         init(
@@ -162,10 +161,9 @@ struct StubConnection: ProviderConnection {
         ) throws {
             temp = try TempDir()
             fake = try FakeClaude.make(in: temp.url)
-            turnLog = TurnLog(directory: temp.url.appending(path: "turns", directoryHint: .isDirectory))
             let calls = calls
             runner = AgentRunner(
-                agentID: AgentRunnerTests.agent, hub: hub, turnLog: turnLog, controlTimeout: controlTimeout,
+                agentID: AgentRunnerTests.agent, hub: hub, controlTimeout: controlTimeout,
                 makeConnection: {
                     StubConnection(
                         liveSettings: liveSettings, handshake: handshake, steps: steps, settingsPerTurn: settingsPerTurn,

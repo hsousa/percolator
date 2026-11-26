@@ -13,7 +13,7 @@ Sequences and app-server calls. Invariants: `packages/PercolatorCore/Sources/Per
 
 ## History
 
-- Rebuild takes model/effort from `thread/read` (no context usage), pages `thread/items/list` newest first to budget (keeps newest item), turn results from `thread/turns/list` (`hasTurnResults` only when every item's turn was listed). Bounded by `historyDeadline` (requests and deadline on `historyClock`; tests inject a `ManualClock`).
+- History is never read from Codex (#869: the conversation store serves it). `thread/read` (metadata only) answers the resume check (`hasConversation`), bounded by `historyDeadline` (requests and deadline on `historyClock`; tests inject a `ManualClock`).
 
 ## Catalog, identity, pre-turn check
 

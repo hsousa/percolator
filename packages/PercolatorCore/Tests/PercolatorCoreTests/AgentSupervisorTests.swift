@@ -504,27 +504,6 @@ import PercolatorProtocol
         #expect(stored.status == .idle)
     }
 
-    @Test func transcriptTailsKeepWholeLinesOnly() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let url = temp.url.appending(path: "t.jsonl")
-        // Offsets: "line1\n" 0..<6, "line2\n" 6..<12, "line3\n" 12..<18.
-        try Data("line1\nline2\nline3\n".utf8).write(to: url)
-        #expect(ClaudeTranscripts.readTail(of: url, limit: 18) == Data("line1\nline2\nline3\n".utf8))
-        #expect(ClaudeTranscripts.readTail(of: url, limit: 100) == Data("line1\nline2\nline3\n".utf8))
-        // A cut exactly at a line start keeps that line.
-        #expect(ClaudeTranscripts.readTail(of: url, limit: 12) == Data("line2\nline3\n".utf8))
-        // A cut inside a line drops its fragment.
-        #expect(ClaudeTranscripts.readTail(of: url, limit: 13) == Data("line2\nline3\n".utf8))
-        #expect(ClaudeTranscripts.readTail(of: url, limit: 11) == Data("line3\n".utf8))
-        // A last line longer than the limit leaves nothing whole to show.
-        #expect(ClaudeTranscripts.readTail(of: url, limit: 4).isEmpty)
-        // So does an unterminated last line (a write in progress) longer than the limit: never a fragment.
-        try Data("line1\nunterminated-line".utf8).write(to: url)
-        #expect(ClaudeTranscripts.readTail(of: url, limit: 8).isEmpty)
-        #expect(ClaudeTranscripts.readTail(of: temp.url.appending(path: "missing.jsonl")).isEmpty)
-    }
-
     @Test(.timeLimit(.minutes(1)))
     func aTurnStartedBeforeShutdownButLaunchedAfterNeverSpawnsClaude() async throws {
         let gate = EnvironmentGate()
@@ -545,33 +524,6 @@ import PercolatorProtocol
         #expect(f.fake.launches().isEmpty)
         #expect(await !f.agents.isProcessRunning(agent))
         #expect(try #require(await f.store.session(session.id)).status == .idle)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func subscribingRebuildsTheConversationFromTheTranscript() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        let agent = session.agents[0].id
-        try await f.store.updateSession(session.id) { $0.agents[0].conversationID = "00000000-0000-4000-8000-000000000002" }
-        let transcript = f.transcriptURL(for: "00000000-0000-4000-8000-000000000002")
-        try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: ClaudeFixtures.url("transcript-interrupt-then-deny"), to: transcript)
-
-        let (snapshot, _) = try await f.agents.subscribe(agent)
-        let prompts = snapshot.conversation.items.compactMap { if case let .user(message) = $0 { message.text } else { nil } }
-        #expect(prompts.first == "Write a 400-word story about a lighthouse.")
-        #expect(prompts.count == 4)
-        #expect(snapshot.seq == 0)
-    }
-
-    @Test func transcriptTailsStartAtALineBoundary() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let url = temp.url.appending(path: "t.jsonl")
-        try Data("line1\nline2\nline3\n".utf8).write(to: url)
-        #expect(ClaudeTranscripts.readTail(of: url, limit: 10) == Data("line3\n".utf8))
-        #expect(ClaudeTranscripts.readTail(of: url) == Data("line1\nline2\nline3\n".utf8))
     }
 }
 

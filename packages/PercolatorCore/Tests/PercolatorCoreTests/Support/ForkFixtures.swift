@@ -32,6 +32,12 @@ extension ManagerFixture {
         try await store.updateSession(session.id) { $0.agents[0].conversationID = conversationID }
     }
 
+    /// The source transcript's turns as the store holds them (#869: a fork's history is the store's copy of the
+    /// source's rows): needs `make(recordConversations: true)`.
+    func recordForkSourceRows(_ session: Session, then more: [AgentEvent] = []) {
+        for event in ConversationRetentionTests.twoTurns() + more { agents.hub.publish(event, for: session.agents[0].id) }
+    }
+
     func fork(
         _ session: Session, at messageID: String = middleReply, workspace: ForkWorkspace = .same, name: String = "forked"
     ) async throws -> SessionCreated {

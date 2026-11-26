@@ -5,10 +5,8 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 @Suite(.timeLimit(.minutes(1))) struct ConversationBoundsTests {
-    static let conversationID = "00000000-0000-4000-8000-0000000000aa"
-
     /// A synthetic Claude transcript (not a recorded fixture): `turns` prompt/answer pairs in the line shapes
-    /// `ClaudeAdapter` reads in transcript mode, each answer `answerLength` characters.
+    /// `ClaudeAdapter` reads in transcript mode, each answer `answerLength` characters (a fork's source file).
     static func transcript(turns: Int, answerLength: Int) -> Data {
         let answer = String(repeating: "a", count: answerLength)
         var text = ""
@@ -19,17 +17,22 @@ import PercolatorProtocol
         return Data(text.utf8)
     }
 
-    /// Points the session's agent at `transcript` as its Claude session.
-    static func install(_ transcript: Data, for session: Session, in f: ManagerFixture) async throws {
-        try await f.store.updateSession(session.id) { $0.agents[0].conversationID = conversationID }
-        let url = f.transcriptURL(for: conversationID)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try transcript.write(to: url)
+    /// `turns` prompt/answer pairs published through the hub (recorded in the conversation store, ADR 0026), each answer
+    /// `answerLength` characters; the loaded conversation is then discarded so the next read comes from the store.
+    static func seed(turns: Int, answerLength: Int, for agent: AgentID, in f: ManagerFixture) async {
+        let answer = String(repeating: "a", count: answerLength)
+        for turn in 0 ..< turns {
+            f.agents.hub.publish(.userMessage(UserMessage(id: "u-\(turn)", text: "prompt \(turn)", parentToolUseID: nil)), for: agent)
+            f.agents.hub.publish(
+                .assistantBlocks(AssistantBlocks(messageID: "msg_\(turn)", parentToolUseID: nil, startIndex: 0, blocks: [.text(answer)])), for: agent
+            )
+        }
+        await f.agents.discardConversation(agent)
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aLongTranscriptIsWindowedAndPagesBackToItsStart() async throws {
-        let f = try await ManagerFixture.make()
+    func aLongConversationIsWindowedAndPagesBackToItsStart() async throws {
+        let f = try await ManagerFixture.make(recordConversations: true)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
@@ -37,7 +40,7 @@ import PercolatorProtocol
         // was 17.5 MB (past one frame); parsing that took ~1 s alone and over the 60 s limit in a loaded full run (#662),
         // and the budget, not the frame, is what windows it.
         let turns = 700
-        try await Self.install(Self.transcript(turns: turns, answerLength: 7000), for: session, in: f)
+        await Self.seed(turns: turns, answerLength: 7000, for: agent, in: f)
 
         let (snapshot, _) = try await f.agents.subscribe(agent)
         #expect(snapshot.hasMore)
@@ -45,7 +48,7 @@ import PercolatorProtocol
         let frame = try Envelope.response(id: 1, .conversation(snapshot)).frame()
         #expect(FrameCodec.fits(frame))
         #expect(frame.payload.count <= ConversationWindow.snapshotByteBudget + 64 * 1024)
-        // Past the recent-first read (4 MiB): the older part isn't loaded until a page reaches it.
+        // Past the recent read (4 MiB): the older part isn't loaded until a page reaches it.
         #expect(f.agents.hub.older(agent) != nil)
 
         var items = snapshot.conversation.items
@@ -59,10 +62,11 @@ import PercolatorProtocol
             before = page.firstIndex
             more = page.hasMore
         }
-        let full = await f.agents.conversation(of: agent)
+        // The hub holds only the loaded part; the store holds it all.
+        let full = try #require(await f.agents.conversations.conversations(of: agent).first).conversation
         #expect(full.items.count == 2 * turns)
-        // The older part took the indices below the recent part's 0.
-        #expect(full.baseIndex < 0)
+        // The store's positions start at 0; paging reached them.
+        #expect(full.baseIndex == 0)
         #expect(before == full.baseIndex)
         #expect(snapshot.firstIndex + snapshot.conversation.items.count == full.baseIndex + full.items.count)
         #expect(items == full.items)
@@ -94,11 +98,11 @@ import PercolatorProtocol
     @Test(.timeLimit(.minutes(1)))
     func aSlowHistoryCutDoesNotHoldUpTheSupervisor() async throws {
         let gate = CutGate()
-        let f = try await ManagerFixture.make(pageCut: gate.pageCut)
+        let f = try await ManagerFixture.make(pageCut: gate.pageCut, recordConversations: true)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        try await Self.install(Self.transcript(turns: 2, answerLength: 10), for: session, in: f)
+        await Self.seed(turns: 2, answerLength: 10, for: agent, in: f)
 
         let paging = Task { try await f.agents.history(agent, before: 4, limit: nil) }
         #expect(await TerminalProbe.eventually { gate.entered.withLock { $0 } })
@@ -112,11 +116,11 @@ import PercolatorProtocol
     @Test(.timeLimit(.minutes(1)))
     func aSlowSnapshotCutDoesNotHoldUpTheSupervisor() async throws {
         let gate = CutGate()
-        let f = try await ManagerFixture.make(conversationCut: gate.cut)
+        let f = try await ManagerFixture.make(conversationCut: gate.cut, recordConversations: true)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        try await Self.install(Self.transcript(turns: 2, answerLength: 10), for: session, in: f)
+        await Self.seed(turns: 2, answerLength: 10, for: agent, in: f)
 
         let subscribing = Task { try await f.agents.subscribe(agent) }
         #expect(await TerminalProbe.eventually { gate.entered.withLock { $0 } })
@@ -145,11 +149,11 @@ import PercolatorProtocol
 
     @Test(.timeLimit(.minutes(1)))
     func historyWithAHostileIndexIsAnEmptyPage() async throws {
-        let f = try await ManagerFixture.make()
+        let f = try await ManagerFixture.make(recordConversations: true)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        try await Self.install(Self.transcript(turns: 3, answerLength: 10), for: session, in: f)
+        await Self.seed(turns: 3, answerLength: 10, for: agent, in: f)
 
         let low = try await f.agents.history(agent, before: Int.min, limit: Int.min)
         #expect(low.items.isEmpty)
@@ -161,11 +165,11 @@ import PercolatorProtocol
 
     @Test(.timeLimit(.minutes(1)))
     func anIdleConversationIsEvictedAndRebuiltOnTheNextSubscribe() async throws {
-        let f = try await ManagerFixture.make(conversationIdleTimeout: .zero)
+        let f = try await ManagerFixture.make(conversationIdleTimeout: .zero, recordConversations: true)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        try await Self.install(Self.transcript(turns: 3, answerLength: 10), for: session, in: f)
+        await Self.seed(turns: 3, answerLength: 10, for: agent, in: f)
 
         var follower: AsyncStream<AgentStreamEvent>? = try await f.agents.subscribe(agent).events
         #expect(await f.agents.evictIdleConversations().isEmpty)

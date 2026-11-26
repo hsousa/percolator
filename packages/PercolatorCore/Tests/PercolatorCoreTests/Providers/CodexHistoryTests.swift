@@ -31,15 +31,6 @@ enum CodexRecorded {
         ])])
     }
 
-    /// The recorded rebuild as a reader makes it now: `thread/read`, then the recorded pages of items and the turns.
-    static func rebuild() throws -> [String] {
-        let steps = try readerLaunch()
-        let first = try #require(steps.firstIndex(of: "#request thread/items/list"))
-        let end = try #require(steps.firstIndex { $0.contains("@ID:thread/turns/list@") })
-        // The answers only: the notifications Codex sent around them followed the recorded resume (token usage it replayed).
-        return try preamble() + read() + steps[first ... end].filter { $0.hasPrefix("#") || $0.contains("@ID:") }
-    }
-
     /// An error answer to the last `method` request with Codex's JSON-RPC `code`.
     static func refusal(_ method: String, _ message: String, code: Int) -> String {
         refusal(method, message).replacingOccurrences(of: "-32600", with: "\(code)")
@@ -71,29 +62,6 @@ enum CodexRecorded {
         return .object(object)
     }
 
-    /// An entry of `turn` holding the recorded `type` item under `id` (an agent message saying `text`).
-    static func entry(_ type: String, id: String, turn: String, text: String? = nil, images: [String] = [], at milliseconds: Double = 1_793_479_670_000, status: String? = nil) throws -> JSONValue {
-        var changes: [String: JSONValue] = ["id": .string(id)]
-        if let text, type == "agentMessage" { changes["text"] = .string(text) }
-        if type == "userMessage", text != nil || !images.isEmpty {
-            var content: [JSONValue] = []
-            if let text { content.append(.object(["type": .string("text"), "text": .string(text), "text_elements": .array([])])) }
-            content += images.map { .object(["type": .string("localImage"), "path": .string($0)]) }
-            changes["content"] = .array(content)
-        }
-        if let status { changes["status"] = .string(status) }
-        return .object([
-            "turnId": .string(turn), "item": with(try item(type), changes),
-            "startedAtMs": .number(milliseconds), "completedAtMs": .number(milliseconds + 1),
-        ])
-    }
-
-    /// A turn as `thread/turns/list` lists it, from the recorded one.
-    static func turn(_ id: String, status: String = "completed", durationMs: Int = 100) throws -> JSONValue {
-        let recorded = try #require(try answers("thread/turns/list").first?["result"]?["data"]?.arrayValue?.first)
-        return with(recorded, ["id": .string(id), "status": .string(status), "durationMs": .number(Double(durationMs)), "items": .array([])])
-    }
-
     static func page(_ data: [JSONValue], next: String? = nil, backwards: String? = nil) -> JSONValue {
         .object(["data": .array(data), "nextCursor": next.map(JSONValue.string) ?? .null, "backwardsCursor": backwards.map(JSONValue.string) ?? .null])
     }
@@ -119,8 +87,7 @@ enum CodexRecorded {
     }
 }
 
-/// `CodexProvider`'s history through a short-lived app-server, against `FakeCodex`: the rebuild (paging, budget, turn
-/// results, failures), the thread check and the catalog probe.
+/// `CodexProvider`'s short-lived app-server reads, against `FakeCodex`: the thread check and the catalog probe.
 @Suite(.timeLimit(.minutes(1))) struct CodexHistoryTests {
     typealias Recorded = CodexRecorded
 
@@ -136,12 +103,9 @@ enum CodexRecorded {
             provider.historyTimeout = timeout
         }
 
-        var context: HistoryContext { context(attachments: nil) }
-
-        func context(attachments: URL?) -> HistoryContext {
+        var context: HistoryContext {
             HistoryContext(
-                workspace: temp.url, environment: fake.environment, config: CatalogProbeTests.emptyConfig, registry: registry, binary: fake.executable,
-                attachmentDirectory: attachments
+                workspace: temp.url, environment: fake.environment, config: CatalogProbeTests.emptyConfig, registry: registry, binary: fake.executable
             )
         }
 
@@ -155,301 +119,6 @@ enum CodexRecorded {
         }
     }
 
-    // MARK: Attachments (a real store directory: `AttachmentResolutionTests.makeStore`)
-
-    private struct MissingUserMessage: Error {}
-
-    private static func userMessage(_ entry: JSONValue, directory: URL?) throws -> UserMessage {
-        let (events, _) = CodexHistory.events(for: entry, turnStatus: "completed", attachmentDirectory: directory)
-        guard case .userMessage(let message)? = events.first else { throw MissingUserMessage() }
-        return message
-    }
-
-    private static func path(_ directory: URL, _ info: AttachmentInfo, _ name: String) -> String {
-        "\(directory.path)/\(info.id.rawValue)/\(name)"
-    }
-
-    private static func placeholder(_ info: AttachmentInfo, _ number: Int?) -> PromptAttachment {
-        PromptAttachment(number: number ?? AttachmentResolution.unnumbered, id: info.id, info: nil)
-    }
-
-    private static func contentEntry(_ id: String, _ content: [JSONValue]) throws -> JSONValue {
-        let item = CodexRecorded.with(try CodexRecorded.item("userMessage"), ["id": .string(id), "content": .array(content)])
-        return .object(["item": item, "startedAtMs": .number(1)])
-    }
-
-    private static func text(_ text: String) -> JSONValue { .object(["type": .string("text"), "text": .string(text)]) }
-    private static func local(_ path: String) -> JSONValue { .object(["type": .string("localImage"), "path": .string(path)]) }
-
-    @Test func aUserMessageWithAStoreImageIsNumberedByTheTokenBeforeIt() throws {
-        let (temp, directory) = try AttachmentResolutionTests.makeStore()
-        defer { temp.remove() }
-        let image = AttachmentResolutionTests.image
-        let entry = try Recorded.entry("userMessage", id: "u1", turn: "t", text: "look [Image #2]", images: [Self.path(directory, image, ImageNormalizer.convertedName)])
-        let message = try Self.userMessage(entry, directory: directory)
-        #expect(message.text == "look [Image #2]")
-        #expect(message.attachments == [Self.placeholder(image, 2)])
-    }
-
-    @Test func imagesOutsideTheStoreOrMissingAreOmittedAndAnImageOnlyMessageIsKept() throws {
-        let (temp, directory) = try AttachmentResolutionTests.makeStore()
-        defer { temp.remove() }
-        let image = AttachmentResolutionTests.image
-        for path in ["/tmp/x/a.png", Self.path(directory, image, "missing.png"), Self.path(directory, image, "link.png")] {
-            let message = try Self.userMessage(Recorded.entry("userMessage", id: "u2", turn: "t", images: [path]), directory: directory)
-            #expect(message.text == "")
-            #expect(message.attachments == nil)
-        }
-        // No directory (no store): none is accepted.
-        let real = Self.path(directory, image, "shot.png")
-        #expect(try Self.userMessage(Recorded.entry("userMessage", id: "u2", turn: "t", images: [real]), directory: nil).attachments == nil)
-    }
-
-    @Test func aStoreImageWithoutATokenIsUnnumbered() throws {
-        let (temp, directory) = try AttachmentResolutionTests.makeStore()
-        defer { temp.remove() }
-        let image = AttachmentResolutionTests.image
-        let message = try Self.userMessage(Recorded.entry("userMessage", id: "u3", turn: "t", images: [Self.path(directory, image, "shot.png")]), directory: directory)
-        #expect(message.attachments?.map(\.number) == [AttachmentResolution.unnumbered])
-    }
-
-    @Test func textAroundImagesIsJoinedAsTypedAndEachImageTakesItsOwnToken() throws {
-        let (temp, directory) = try AttachmentResolutionTests.makeStore()
-        defer { temp.remove() }
-        let (one, two) = (AttachmentResolutionTests.image, AttachmentResolutionTests.image2)
-        let entry = try Self.contentEntry("u4", [
-            Self.text("a [Image #1]"), Self.local(Self.path(directory, one, "shot.png")),
-            Self.text(" b [Image #4]"), Self.local("/elsewhere/q.png"), Self.local(Self.path(directory, two, "two.png")),
-            Self.text(" end"),
-        ])
-        let message = try Self.userMessage(entry, directory: directory)
-        #expect(message.text == "a [Image #1] b [Image #4] end")
-        // The second store image follows the foreign image, not a token: unnumbered.
-        #expect(message.attachments == [Self.placeholder(one, 1), Self.placeholder(two, nil)])
-    }
-
-    @Test func aUrlImageIsIgnoredAndEndsTheTokenRunOfTheImageAfterIt() throws {
-        let (temp, directory) = try AttachmentResolutionTests.makeStore()
-        defer { temp.remove() }
-        let one = AttachmentResolutionTests.image
-        let entry = try Self.contentEntry("u5", [
-            Self.text("a [Image #3]"), .object(["type": .string("image"), "url": .string("https://example.com/x.png")]),
-            Self.local(Self.path(directory, one, "shot.png")),
-        ])
-        #expect(try Self.userMessage(entry, directory: directory).attachments == [Self.placeholder(one, nil)])
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aRebuildResolvesStoreImagesOnlyWithTheAgentsAttachmentDirectory() async throws {
-        let (store, directory) = try AttachmentResolutionTests.makeStore()
-        defer { store.remove() }
-        let image = AttachmentResolutionTests.image
-        let entry = try Recorded.entry("userMessage", id: "u1", turn: "t0", text: "look [Image #2]", images: [Self.path(directory, image, ImageNormalizer.convertedName)])
-        for (attachments, expected) in [(directory as URL?, [Self.placeholder(image, 2)] as [PromptAttachment]?), (nil, nil)] {
-            let rig = try Rig()
-            defer { rig.temp.remove() }
-            try rig.fake.enqueue(try Recorded.preamble() + Recorded.read() + [
-                "#request thread/items/list", Recorded.answer("thread/items/list", Recorded.page([entry])),
-                "#request thread/turns/list", Recorded.answer("thread/turns/list", Recorded.page([try Recorded.turn("t0")])),
-            ])
-            let history = try #require(await rig.provider.rebuildHistory(
-                conversationID: Recorded.thread, context: rig.context(attachments: attachments), byteBudget: 1 << 20
-            ))
-            let events = history.records.flatMap(\.events)
-            guard case .userMessage(let message)? = events.first else { Issue.record("no user message"); return }
-            #expect(message.text == "look [Image #2]")
-            #expect(message.attachments == expected)
-            // Through the supervisor's resolver the placeholder becomes the entry with its number.
-            let resolver = AttachmentResolver(index: [image.id: image], directory: directory)
-            guard case .userMessage(let resolved) = resolver.resolve(events[0]) else { return }
-            #expect(resolved.attachments == (expected == nil ? nil : [PromptAttachment(number: 2, id: image.id, info: image)]))
-            rig.expectEveryLaunchGone()
-        }
-    }
-
-    static func conversation(_ history: RebuiltHistory) -> Conversation {
-        AgentSupervisor.rebuildConversation(history, turns: [])
-    }
-
-    static func isUser(_ item: ConversationItem) -> Bool {
-        if case .user = item { true } else { false }
-    }
-
-    static func userTexts(_ conversation: Conversation) -> [String] {
-        conversation.items.compactMap { if case .user(let message) = $0 { message.text } else { nil } }
-    }
-
-    static func assistantTexts(_ conversation: Conversation) -> [String] {
-        conversation.items.compactMap { item -> String? in
-            guard case .assistant(let message) = item, case .text(let text)? = message.blocks.first else { return nil }
-            return text
-        }
-    }
-
-    // MARK: Rebuild
-
-    @Test(.timeLimit(.minutes(1)))
-    func aRecordedThreadRebuildsAcrossItsTwoPagesAsItsLiveTurnsShowedIt() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        try rig.fake.enqueue(try Recorded.rebuild())
-
-        let history = try #require(await rig.provider.rebuildHistory(
-            conversationID: Recorded.thread, context: rig.context, byteBudget: rig.provider.historyByteBudget
-        ))
-        // A metadata read, never a resume: 0.165.0 refuses a second writer while the agent's server or a TUI holds the thread.
-        #expect(rig.fake.sentMethods() == ["initialize", "initialized", "thread/read", "thread/items/list", "thread/items/list", "thread/turns/list"])
-        #expect(rig.requests("thread/read") == [.object(["threadId": .string(Recorded.thread)])])
-        let pages = rig.requests("thread/items/list")
-        #expect(pages.map { $0["sortDirection"] } == [.string("desc"), .string("desc")])
-        #expect(pages[0]["cursor"] == nil)
-        let firstNext = try #require(try Recorded.answers("thread/items/list").first?["result"]?["nextCursor"]?.stringValue)
-        #expect(pages[1]["cursor"] == .string(firstNext), "the second page follows the first's nextCursor")
-        #expect(rig.requests("thread/read").first?["includeTurns"] == nil, "metadata only")
-        #expect(history.hasTurnResults)
-        #expect(history.info?.model == "gpt-6.1-sol", "the read's thread metadata")
-        #expect(history.info?.effort == "low")
-        #expect(history.info?.conversationID == Recorded.thread)
-        #expect(history.contextUsage == nil, "a metadata read replays no token usage")
-        #expect(history.records.allSatisfy { $0.timestamp != nil })
-        rig.expectEveryLaunchGone()
-
-        // The same rows the recorded live turns (launch 0) showed through `CodexConnection`, prompts aside.
-        var connection = CodexConnection()
-        var live = Conversation()
-        for event in CodexReplay.events(try CodexReplay.decode("resume", launch: 0, into: &connection)) { live.apply(event) }
-        let rebuilt = Self.conversation(history)
-        #expect(rebuilt.items.filter { !Self.isUser($0) } == live.items.filter { !Self.isUser($0) })
-        #expect(rebuilt.toolResults == live.toolResults)
-        #expect(Self.userTexts(rebuilt) == [
-            "Remember the secret word pineapple. Reply with just ok.", "Run `echo second` in the shell, then reply with just ok.",
-        ])
-        #expect(rebuilt.items.first.map(Self.isUser) == true)
-    }
-
-    /// Three pages of `count` agent messages each (newest first, one turn per page), and their turns.
-    static func threePages(count: Int) throws -> (pages: [[JSONValue]], turns: [JSONValue]) {
-        var pages: [[JSONValue]] = []
-        for page in 0 ..< 3 {
-            pages.append(try (0 ..< count).map { index in
-                let number = (2 - page) * count + (count - 1 - index)
-                return try Recorded.entry("agentMessage", id: "msg_\(number)", turn: "turn-\(2 - page)", text: "reply \(number)", at: Double(1_793_479_670_000 + number * 10))
-            })
-        }
-        return (pages, try (0 ..< 3).reversed().map { try Recorded.turn("turn-\($0)") })
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aRebuildPagesToTheEndWhenEverythingFits() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        let (pages, turns) = try Self.threePages(count: 2)
-        try rig.fake.enqueue(try Recorded.preamble() + Recorded.read() + [
-            "#request thread/items/list", Recorded.answer("thread/items/list", Recorded.page(pages[0], next: "c1")),
-            "#request thread/items/list", Recorded.answer("thread/items/list", Recorded.page(pages[1], next: "c2")),
-            "#request thread/items/list", Recorded.answer("thread/items/list", Recorded.page(pages[2])),
-            "#request thread/turns/list", Recorded.answer("thread/turns/list", Recorded.page(turns)),
-        ])
-        let history = try #require(await rig.provider.rebuildHistory(conversationID: Recorded.thread, context: rig.context, byteBudget: 1 << 20))
-        #expect(rig.requests("thread/items/list").map { $0["cursor"]?.stringValue } == [nil, "c1", "c2"])
-        let conversation = Self.conversation(history)
-        #expect(Self.assistantTexts(conversation) == (0 ..< 6).map { "reply \($0)" }, "oldest first")
-        // A result after each turn's last item, saying the turn's last reply.
-        let results = conversation.items.compactMap { if case .turnResult(let result) = $0 { result } else { nil } }
-        #expect(results.map(\.text) == ["reply 1", "reply 3", "reply 5"])
-        #expect(results.allSatisfy { $0.subtype == "success" && !$0.isError && $0.durationMs == 100 })
-        if case .turnResult = conversation.items[2] {} else { Issue.record("turn 0's result follows its last item") }
-        rig.expectEveryLaunchGone()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aRebuildStopsAtTheByteBudgetKeepingTheNewestItems() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        let (pages, turns) = try Self.threePages(count: 2)
-        let size = CodexWire.line(pages[0][0]).count
-        // The scenario ends after the second page: a third `thread/items/list` would fail the fake.
-        try rig.fake.enqueue(try Recorded.preamble() + Recorded.read() + [
-            "#request thread/items/list", Recorded.answer("thread/items/list", Recorded.page(pages[0], next: "c1")),
-            "#request thread/items/list", Recorded.answer("thread/items/list", Recorded.page(pages[1], next: "c2")),
-            "#request thread/turns/list", Recorded.answer("thread/turns/list", Recorded.page(turns)),
-        ])
-        let history = try #require(await rig.provider.rebuildHistory(conversationID: Recorded.thread, context: rig.context, byteBudget: size * 3 + size / 2))
-        #expect(rig.requests("thread/items/list").count == 2)
-        let conversation = Self.conversation(history)
-        #expect(Self.assistantTexts(conversation) == ["reply 3", "reply 4", "reply 5"], "the newest that fit, oldest first")
-        rig.expectEveryLaunchGone()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aNewestItemBiggerThanTheBudgetIsStillKept() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        let (pages, turns) = try Self.threePages(count: 2)
-        try rig.fake.enqueue(try Recorded.preamble() + Recorded.read() + [
-            "#request thread/items/list", Recorded.answer("thread/items/list", Recorded.page(pages[0], next: "c1")),
-            "#request thread/turns/list", Recorded.answer("thread/turns/list", Recorded.page(turns)),
-        ])
-        let history = try #require(await rig.provider.rebuildHistory(conversationID: Recorded.thread, context: rig.context, byteBudget: 10))
-        #expect(Self.assistantTexts(Self.conversation(history)) == ["reply 5"], "the newest item alone, cut later by the window")
-        #expect(rig.requests("thread/items/list").count == 1)
-        rig.expectEveryLaunchGone()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aRebuildIsBoundedOverallWhenCodexAnswersEachPageSlowly() async throws {
-        var rig = try Rig(timeout: .seconds(3))
-        rig.provider.historySlack = .zero
-        let clock = ManualClock()
-        rig.provider.historyClock = clock
-        defer { rig.temp.remove() }
-        // Ten pages, each answered inside the request timeout (1.5 s of the history clock, then the test lets the fake
-        // answer): 15 s in all against a 6 s deadline. Time is the injected clock's only (#461).
-        var steps = try Recorded.preamble() + Recorded.read()
-        for page in 0 ..< 10 {
-            let entry = try Recorded.entry("agentMessage", id: "msg_\(page)", turn: "turn-0", text: "reply \(page)")
-            steps += ["#request thread/items/list", "#waitfile go-\(page)", Recorded.answer("thread/items/list", Recorded.page([entry], next: "c\(page + 1)"))]
-        }
-        try rig.fake.enqueue(steps)
-        let done = Atomic(false)
-        let provider = rig.provider
-        let context = rig.context
-        let rebuild = Task {
-            defer { done.store(true, ordering: .releasing) }
-            return await provider.rebuildHistory(conversationID: Recorded.thread, context: context, byteBudget: 1 << 20)
-        }
-        var page = 0
-        while page < 10, !done.load(ordering: .acquiring) {
-            let asked = page
-            #expect(await waitFor { done.load(ordering: .acquiring) || rig.requests("thread/items/list").count > asked })
-            // The deadline watchdog and this request's timeout both sleep on the clock before it moves.
-            #expect(await waitFor { done.load(ordering: .acquiring) || clock.sleeperCount >= 2 })
-            clock.advance(by: .milliseconds(1500))
-            FileManager.default.createFile(atPath: rig.fake.directory.appending(path: "go-\(page)").path, contents: nil)
-            page += 1
-        }
-        let history = await untilCancelled(rebuild) ?? nil
-        #expect(rig.requests("thread/items/list").count < 10)
-        let kept = try #require(history, "what was read before the deadline")
-        #expect(!kept.records.isEmpty)
-        #expect(!kept.hasTurnResults, "the turns couldn't be listed in time")
-        rig.expectEveryLaunchGone()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func anEmptyThreadRebuildsAsNothingButIsNotMissing() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        try rig.fake.enqueue(try Recorded.preamble() + Recorded.read() + [
-            "#request thread/items/list", Recorded.answer("thread/items/list", Recorded.page([])),
-            "#request thread/turns/list", Recorded.answer("thread/turns/list", Recorded.page([])),
-        ])
-        let history = try #require(await rig.provider.rebuildHistory(conversationID: Recorded.thread, context: rig.context, byteBudget: 1 << 20))
-        #expect(history.records.isEmpty)
-        #expect(history.hasTurnResults)
-        rig.expectEveryLaunchGone()
-    }
-
     @Test(.timeLimit(.minutes(1)))
     func aThreadCodexCantReadHasNoHistoryAndIsGone() async throws {
         let rig = try Rig()
@@ -458,9 +127,7 @@ enum CodexRecorded {
         let refused = try Recorded.preamble() + ["#request thread/read", Recorded.refusal("thread/read", "thread not loaded: \(Recorded.thread)")]
         try rig.fake.enqueue(refused)
         try rig.fake.enqueue(refused)
-        #expect(await rig.provider.rebuildHistory(conversationID: Recorded.thread, context: rig.context, byteBudget: 1 << 20) == nil)
         #expect(await !rig.provider.hasConversation(Recorded.thread, context: rig.context, searchAllFolders: true))
-        #expect(!rig.fake.sentMethods().contains("thread/items/list"))
         #expect(!rig.fake.sentMethods().contains("thread/resume"))
         rig.expectEveryLaunchGone()
     }
@@ -515,92 +182,11 @@ enum CodexRecorded {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func noBinaryOrAnInvalidIDReadsNothingAndSpawnsNothing() async throws {
+    func anInvalidIDChecksNothingAndSpawnsNothing() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        var context = rig.context
-        context.binary = nil
-        #expect(await rig.provider.rebuildHistory(conversationID: Recorded.thread, context: context, byteBudget: 1 << 20) == nil)
         #expect(await !rig.provider.hasConversation("-h", context: rig.context, searchAllFolders: true))
-        #expect(await rig.provider.rebuildHistory(conversationID: "--x", context: rig.context, byteBudget: 1 << 20) == nil)
         #expect(rig.fake.launchPIDs().isEmpty)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func turnsThatCantBeListedLeaveTheResultsToTheTurnLog() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        let (pages, _) = try Self.threePages(count: 1)
-        try rig.fake.enqueue(try Recorded.preamble() + Recorded.read() + [
-            "#request thread/items/list", Recorded.answer("thread/items/list", Recorded.page(pages[0])),
-            "#request thread/turns/list", Recorded.refusal("thread/turns/list", "nope"),
-        ])
-        let history = try #require(await rig.provider.rebuildHistory(conversationID: Recorded.thread, context: rig.context, byteBudget: 1 << 20))
-        #expect(!history.hasTurnResults)
-        #expect(history.records.count == 1)
-        rig.expectEveryLaunchGone()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func turnsListedOnlyInPartLeaveEveryResultToTheTurnLog() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        let (pages, turns) = try Self.threePages(count: 1)
-        try rig.fake.enqueue(try Recorded.preamble() + Recorded.read() + [
-            "#request thread/items/list", Recorded.answer("thread/items/list", Recorded.page(pages[0] + pages[1] + pages[2])),
-            "#request thread/turns/list", Recorded.answer("thread/turns/list", Recorded.page([turns[0]], next: "t1")),
-            "#request thread/turns/list", Recorded.refusal("thread/turns/list", "nope"),
-        ])
-        let history = try #require(await rig.provider.rebuildHistory(conversationID: Recorded.thread, context: rig.context, byteBudget: 1 << 20))
-        #expect(rig.requests("thread/turns/list").count == 2)
-        #expect(!history.hasTurnResults)
-        #expect(Self.conversation(history).items.allSatisfy { if case .turnResult = $0 { false } else { true } }, "none of its own, so none twice")
-        #expect(history.records.count == 3)
-        rig.expectEveryLaunchGone()
-    }
-
-    @Test func aCommandCutOffByAnInterruptIsClosedAsTheLiveTurnClosedIt() throws {
-        let command = try Recorded.entry("commandExecution", id: "exec-1", turn: "t1", status: "inProgress")
-        let reply = try Recorded.entry("agentMessage", id: "msg-1", turn: "t0", text: "earlier")
-        let records = CodexHistory.records([reply, command], turns: ["t0": try Recorded.turn("t0"), "t1": try Recorded.turn("t1", status: "interrupted")])
-        var conversation = Conversation()
-        for record in records { for event in record.events { conversation.apply(event) } }
-        #expect(conversation.toolResults["exec-1"] == CodexItemMapper.unfinished(toolUseID: "exec-1", reason: .turnEnded(status: "interrupted")))
-        let results = conversation.items.compactMap { if case .turnResult(let result) = $0 { result } else { nil } }
-        #expect(results.map(\.subtype) == ["success", "interrupted"])
-        #expect(results.first?.text == "earlier")
-        // A turn still running: the row stays open and no result is made up.
-        let running = CodexHistory.records([command], turns: ["t1": try Recorded.turn("t1", status: "inProgress")])
-        try #require(running.count == 1)
-        #expect(!running[0].events.contains { if case .toolResult = $0 { true } else { false } })
-    }
-
-    /// Codex 0.165.0 lists a thread's items by completion: an interrupted turn's command, killed after the next turn has
-    /// started, is listed among that turn's items (seen in the real-Codex run). The rebuild shows it in its own turn, as
-    /// the live turn did, and each turn's result once.
-    @Test func anItemCompletedAfterTheNextTurnStartedStaysInItsOwnTurn() throws {
-        let entries = [
-            try Recorded.entry("userMessage", id: "user-0", turn: "t0", text: "loop"),
-            try Recorded.entry("agentMessage", id: "msg-0", turn: "t0", text: "running it"),
-            try Recorded.entry("userMessage", id: "user-1", turn: "t1", text: "still there?"),
-            try Recorded.entry("agentMessage", id: "msg-1", turn: "t1", text: "still here"),
-            try Recorded.entry("commandExecution", id: "exec-0", turn: "t0", status: "failed"),
-            try Recorded.entry("userMessage", id: "user-2", turn: "t2", text: "next"),
-        ]
-        let turns = ["t0": try Recorded.turn("t0", status: "interrupted"), "t1": try Recorded.turn("t1"), "t2": try Recorded.turn("t2")]
-        var conversation = Conversation()
-        for record in CodexHistory.records(entries, turns: turns) { for event in record.events { conversation.apply(event) } }
-        let results = conversation.items.compactMap { if case .turnResult(let result) = $0 { result.subtype } else { nil } }
-        #expect(results == ["interrupted", "success", "success"], "one result per turn")
-        let order = conversation.items.map { item -> String in
-            switch item {
-            case .user(let message): message.id
-            case .assistant(let message): message.id
-            case .turnResult(let result): "result:\(result.subtype)"
-            default: "other"
-            }
-        }
-        #expect(order == ["user-0", "msg-0", "exec-0", "result:interrupted", "user-1", "msg-1", "result:success", "user-2", "result:success"])
     }
 
     // MARK: Catalog probe

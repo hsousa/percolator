@@ -158,6 +158,9 @@ actor ConversationLog {
         case let .providerConversationID(agent, id):
             guard let state = await state(for: agent) else { return }
             await perform(for: agent) { try $0.setProviderConversationID(id, of: state.conversationID) }
+        case let .info(agent, info):
+            guard let state = await state(for: agent) else { return }
+            await perform(for: agent) { try $0.setInfo(try ConversationRows.encoder().encode(info), of: state.conversationID) }
         case .flush(let agent):
             agents[agent]?.slots = [:]
         case .end(let agent):
@@ -284,7 +287,78 @@ actor ConversationLog {
         }
     }
 
-    // MARK: Reads (tests and #869)
+    // MARK: Reads (#869)
+
+    /// A stored part of a conversation: its items from `conversation.baseIndex` (= their ordinals: rows below them, never
+    /// their positions, which may have gaps), their tool results and the stored header. `hasOlder`: rows exist below it.
+    struct StoredWindow: Sendable, Equatable {
+        var conversationID: String
+        var conversation: Conversation
+        var hasOlder: Bool
+    }
+
+    /// The newest rows of the agent's open conversation within `maxBytes` of payload (the newest row always); nil without
+    /// a database or an open conversation (cleared, never written). Applies everything queued first. Throws when the
+    /// store can't be read: an empty window would hide the stored rows until the next eviction.
+    func recent(of agent: AgentID, maxBytes: Int) async throws -> StoredWindow? {
+        await sync()
+        guard let store else { return nil }
+        guard let record = try Self.logged(agent.description, { try store.openConversation(agentID: agent.description) }) else { return nil }
+        var window = try Self.window(of: record.id, before: nil, maxCount: nil, maxBytes: maxBytes, in: store)
+        window.conversation.info = record.info.flatMap { try? PercolatorJSON.decoder().decode(AgentSessionInfo.self, from: $0) }
+        return window
+    }
+
+    /// Up to `maxCount` rows of conversation `id` just below ordinal `before`, within `maxBytes` of payload (the newest row
+    /// always); empty below the first row; nil without a database or on a read failure.
+    func page(_ id: String, before: Int, maxCount: Int, maxBytes: Int) async -> StoredWindow? {
+        guard let store else { return nil }
+        return try? Self.window(of: id, before: before, maxCount: maxCount, maxBytes: maxBytes, in: store)
+    }
+
+    /// Up to `limit` assistant rows of conversation `id` below ordinal `before` and above position `after`, decoded, with
+    /// the last row's position to continue from; nil without a database or on a read failure. The touched-paths scan
+    /// reads the rows below the hub in chunks this way: only assistant items carry tool uses, and no tool result,
+    /// picture or blob is read.
+    func assistantItems(_ id: String, before: Int, after: Int?, limit: Int) async -> (items: [ConversationItem], last: Int?)? {
+        guard let store else { return nil }
+        guard let rows = try? Self.logged(id, { try store.items(of: id, kind: "assistant", beforeOrdinal: before, after: after, limit: limit) }) else {
+            return nil
+        }
+        let decoder = PercolatorJSON.decoder()
+        return (rows.compactMap { try? decoder.decode(ConversationItem.self, from: $0.payload) }, rows.last?.position)
+    }
+
+    /// The newest turn result of the agent's open conversation (idle compaction arms from it at startup); nil without one.
+    func lastTurnResult(of agent: AgentID) async -> TurnResult? {
+        await sync()
+        guard let store, let record = try? store.openConversation(agentID: agent.description),
+              let row = try? store.lastItem(of: record.id, kind: "turnResult"),
+              case .turnResult(let result) = try? PercolatorJSON.decoder().decode(ConversationItem.self, from: row.payload) else { return nil }
+        return result
+    }
+
+    private static func window(of id: String, before: Int?, maxCount: Int?, maxBytes: Int, in store: ConversationStore) throws -> StoredWindow {
+        try logged(id) {
+            let (first, items) = try store.items(of: id, beforeOrdinal: before, maxBytes: maxBytes, maxCount: maxCount)
+            var conversation = ConversationRows.conversation(items: items, results: []) { _ in nil }
+            conversation.baseIndex = first
+            let ids = conversation.items.flatMap(ConversationWindow.toolUseIDs(in:))
+            let results = try store.toolResults(of: id, toolUseIDs: ids)
+            conversation.toolResults = ConversationRows.conversation(items: [], results: results) { try? store.blob($0) }.toolResults
+            return StoredWindow(conversationID: id, conversation: conversation, hasOlder: first > 0)
+        }
+    }
+
+    /// Runs a read of conversation (or agent) `id`, logging a failure before rethrowing it.
+    private static func logged<T>(_ id: String, _ read: () throws -> T) throws -> T {
+        do { return try read() } catch {
+            Self.logger.error("Couldn't read conversation \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            throw error
+        }
+    }
+
+    // MARK: Reads (tests)
 
     /// The agent's stored conversations, oldest first, each rebuilt (`ConversationRows.conversation`).
     func conversations(of agent: AgentID) async -> [(record: ConversationRecord, conversation: Conversation)] {

@@ -185,42 +185,6 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: projects.appending(path: ClaudeTranscripts.folderName(forWorkspace: third)).path))
     }
 
-    @Test func theHistoryIsClaudeAdapterInTranscriptModeOverTheTranscriptsTail() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let environment = ["CLAUDE_CONFIG_DIR": temp.url.path]
-        let workspace = temp.url.appending(path: "work", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-        let context = try Self.history(workspace, environment)
-        let url = temp.url.appending(path: "projects/\(ClaudeTranscripts.folderName(forWorkspace: workspace))/\(Self.id).jsonl")
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        #expect(await provider.rebuildHistory(conversationID: Self.id, context: context, byteBudget: 1024) == nil)
-        for name in ["transcript-interrupt-then-deny", "text-turn", "thinking-and-tool"] {
-            let lines = try ClaudeFixtures.lines(name)
-            try Data(lines.map { $0 + Data("\n".utf8) }.joined()).write(to: url)
-            let history = try #require(await provider.rebuildHistory(conversationID: Self.id, context: context, byteBudget: 64 * 1024 * 1024))
-            var adapter = ClaudeAdapter(mode: .transcript)
-            #expect(history.records.count == lines.count)
-            for (line, record) in zip(lines, history.records) {
-                let direct = adapter.decodeTranscriptLine(line)
-                let events = direct.outputs.compactMap { output -> AgentEvent? in
-                    if case let .event(event) = output { return event }
-                    return nil
-                }
-                #expect(record.events == events)
-                #expect(record.timestamp == direct.timestamp)
-            }
-            #expect(history.info == adapter.transcriptSessionInfo)
-            #expect(history.contextUsage == adapter.transcriptContextUsage)
-            #expect(!history.hasTurnResults)
-            #expect(history.records.contains { !$0.events.isEmpty }, "\(name)")
-            // The budget cuts from the start, at a line boundary.
-            let last = try #require(lines.last)
-            let cut = try #require(await provider.rebuildHistory(conversationID: Self.id, context: context, byteBudget: last.count + 1))
-            #expect(cut.records.count == 1)
-        }
-    }
-
     // MARK: Catalog probe
 
     @Test func theProbeConfigurationIsCatalogProbes() throws {

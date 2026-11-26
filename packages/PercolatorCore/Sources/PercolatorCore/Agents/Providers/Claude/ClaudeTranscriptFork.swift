@@ -150,31 +150,13 @@ enum ClaudeTranscriptFork {
         return output
     }
 
-    /// Which of the source's turn results the kept lines own: all when nothing was cut, else those before the first dropped
-    /// prompt's `timestamp` (a result is logged when its turn ends, before the next prompt), none when it has no time.
-    static func keptTurnResults(_ lines: [Data], kept: Int) -> ConversationFork.KeptTurnResults {
-        guard kept < lines.count else { return .all }
-        guard let prompt = lines[kept...].lazy.compactMap(object).first(where: isRealPrompt),
-              let stamp = (prompt["timestamp"] as? String).flatMap(ClaudeAdapter.timestamp) else { return .none }
-        return .before(stamp)
-    }
-
-    /// `forked`'s file.
+    /// Writes the fork and returns its URL. `write` writes the temp file (tests inject a failure); the temp file is renamed
+    /// into place, and removed on any failure, so a partial transcript never exists under the real name.
     @discardableResult
     static func fork(
         source: URL, messageID: String, turnOpen: Bool, destination: Destination,
         write: (Data, URL) throws -> Void = { data, url in try data.write(to: url) }
     ) throws -> URL {
-        try forked(source: source, messageID: messageID, turnOpen: turnOpen, destination: destination, write: write).url
-    }
-
-    /// Writes the fork and returns its URL and the source turn results it keeps (`keptTurnResults`). `write` writes the
-    /// temp file (tests inject a failure); the temp file is renamed into place, and removed on any failure, so a partial
-    /// transcript never exists under the real name.
-    static func forked(
-        source: URL, messageID: String, turnOpen: Bool, destination: Destination,
-        write: (Data, URL) throws -> Void = { data, url in try data.write(to: url) }
-    ) throws -> (url: URL, turnResults: ConversationFork.KeptTurnResults) {
         guard let data = try? Data(contentsOf: source) else { throw Failure.unreadable }
         let all = lines(of: data)
         let kept: Int
@@ -195,6 +177,6 @@ enum ClaudeTranscriptFork {
             try? FileManager.default.removeItem(at: temp)
             throw error
         }
-        return (target, keptTurnResults(all, kept: kept))
+        return target
     }
 }

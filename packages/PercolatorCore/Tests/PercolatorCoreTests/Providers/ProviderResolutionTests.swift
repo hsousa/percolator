@@ -63,10 +63,6 @@ struct AliasProvider: AgentProvider {
     func isValidConversationID(_ id: String) -> Bool { claude.isValidConversationID(id) }
     var mintsConversationID: Bool { claude.mintsConversationID }
 
-    func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
-        await claude.rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget)
-    }
-
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {
         await claude.hasConversation(conversationID, context: context, searchAllFolders: searchAllFolders)
     }

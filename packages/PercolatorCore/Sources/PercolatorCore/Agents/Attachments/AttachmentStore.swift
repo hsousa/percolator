@@ -158,15 +158,6 @@ actor AttachmentStore {
         await liveEntries(in: location).mapValues(\.info)
     }
 
-    /// Sent-bytes hash → stored id for every live entry (`AttachmentIndexEntry.sentHashes`), for rebuilt transcripts.
-    func aliases(in location: AttachmentLocation) async -> [AttachmentID: AttachmentID] {
-        var result: [AttachmentID: AttachmentID] = [:]
-        for entry in await liveEntries(in: location).values {
-            for hash in entry.sentHashes ?? [] where result[hash] == nil { result[hash] = entry.id }
-        }
-        return result
-    }
-
     /// Remembers that `sent` (the hash of the bytes a provider sent) stands for the stored attachment: a transcript holds the
     /// sent bytes, not the upload. Throws when the index can't be written; callers log it (a rebuild then omits the image).
     func recordSentHashes(_ sent: [AttachmentID: AttachmentID], in location: AttachmentLocation) async throws {

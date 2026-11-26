@@ -798,9 +798,6 @@ import PercolatorProtocol
         #expect(adapter.decode(informational(#","content":"Heads up","level":"warning""#, isSidechain: true)).isEmpty)
         // Nothing to show is skipped, as other bookkeeping lines are.
         #expect(adapter.decode(informational(#","content":"""#)).isEmpty)
-        // A notice says nothing about the session, even with a mode on its line.
-        _ = adapter.decode(informational(#","content":"Mode","permissionMode":"plan""#))
-        #expect(adapter.transcriptSessionInfo == nil)
     }
 
     @Test func aRebuiltTranscriptKeepsTheNoticeBetweenItsMessages() {
@@ -809,9 +806,11 @@ import PercolatorProtocol
             #"{"type":"system","subtype":"informational","isSidechain":false,"uuid":"n1","level":"warning","content":"Unknown command: /celar"}"#,
             #"{"type":"assistant","uuid":"a1","message":{"id":"msg_1","role":"assistant","model":"claude-x","content":[{"type":"text","text":"Hi"}]}}"#,
         ]
-        let history = ClaudeTranscripts.history(from: Data(lines.joined(separator: "\n").utf8))
+        var adapter = ClaudeAdapter(mode: .transcript)
         var conversation = Conversation()
-        for event in history.records.flatMap(\.events) { conversation.apply(event) }
+        for line in lines {
+            for case let .event(event) in adapter.decode(Data(line.utf8)) { conversation.apply(event) }
+        }
         let kinds = conversation.items.map { item -> String in
             switch item {
             case let .user(message): "user:\(message.text)"
@@ -1051,12 +1050,10 @@ import PercolatorProtocol
             extra: #","isSidechain":false,"content":"Conversation compacted","level":"info","timestamp":"2026-11-10T14:03:00.095Z""#
         )
         #expect(notices(adapter.decode(line)) == [AgentNotice(id: "b1", level: .info, text: "Conversation compacted · 28k → 11k tokens", sentAt: stamp)])
-        #expect(adapter.transcriptContextUsage == 11479)
         let summary = Data(#"{"type":"user","uuid":"s1","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"This session is being continued"}}"#.utf8)
         #expect(adapter.decode(summary).isEmpty)
         let sidechain = boundary(#"{"trigger":"auto","preTokens":9,"postTokens":1}"#, key: "compactMetadata", extra: #","isSidechain":true"#)
         #expect(adapter.decode(sidechain).isEmpty)
-        #expect(adapter.transcriptContextUsage == 11479)
     }
 
     // MARK: Compacting status (#910)

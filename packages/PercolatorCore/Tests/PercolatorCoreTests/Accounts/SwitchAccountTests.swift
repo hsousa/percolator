@@ -61,8 +61,8 @@ import PercolatorProtocol
         let (session, _, home) = try await Self.pinnedSession(f)
         let agent = session.agents[0].id
         let oldID = try await f.answeredTurn(session, steps: ManagerFixture.taskTurn)
-        let (turns, tasks) = f.logs(session)
-        #expect(await TerminalProbe.eventually { turns.read(agent).count == 1 && tasks.read(agent).count == 1 })
+        let tasks = f.taskLog(session)
+        #expect(await TerminalProbe.eventually { tasks.read(agent).count == 1 })
         let (_, stream) = try await f.agents.subscribe(agent)
         var events = stream.makeAsyncIterator()
 
@@ -75,7 +75,6 @@ import PercolatorProtocol
         #expect(await f.store.session(session.id) == switched)
         let seen = await events.collect { $0 == .conversationCleared }
         #expect(seen.last == .conversationCleared)
-        #expect(turns.read(agent).isEmpty)
         #expect(tasks.read(agent).isEmpty)
         #expect(await f.agents.isProcessRunning(agent) == false)
         #expect(await f.agents.conversation(of: agent) == Conversation())
@@ -144,8 +143,6 @@ import PercolatorProtocol
         }
         let firstID = try await f.answeredTurn(session, agent: 0)
         let secondID = try await f.answeredTurn(session, agent: 1, steps: ManagerFixture.taskTurn)
-        let (turns, _) = f.logs(session)
-        #expect(await TerminalProbe.eventually { turns.read(second).count == 1 })
         #expect(await f.agents.conversation(of: second) != Conversation())
         let limit = AgentLimit(kind: .session, resetsAt: ManagerFixture.now.addingTimeInterval(3600))
         try await f.store.updateSession(session.id) { $0.agents[2].limit = limit }
@@ -161,7 +158,6 @@ import PercolatorProtocol
         #expect(await f.agents.isProcessRunning(session.agents[0].id) == false)
         #expect(await f.agents.isProcessRunning(second) == false)
         #expect(await f.agents.conversation(of: second) == Conversation())
-        #expect(turns.read(second).isEmpty)
     }
 
     // MARK: Refusals

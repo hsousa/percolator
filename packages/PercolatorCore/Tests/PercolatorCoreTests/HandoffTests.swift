@@ -426,15 +426,12 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         // Claude has gone since: the path is the thing to check. (First, the earlier notice's work must be over.)
         await f.manager.waitForOperation(on: idle.session.id)
         await f.manager.endOperation(on: idle.session.id)
+        let launched = f.fake.launchPIDs().count
         let second = try await handOff(f, idle.agent)
+        // Gone only once the TUI runs: unlinked while it is still starting, it can die by SIGKILL instead of exit 127.
+        #expect(await eventually { f.fake.launchPIDs().count > launched })
         try FileManager.default.removeItem(at: f.fake.executable)
-        // The executable is gone, so the terminal may already have failed with 127 by itself before this write: then the
-        // write never lands and waiting for it would wait out the whole `eventually` (#420). Write until it lands or the
-        // hand-off is over.
-        #expect(await eventually {
-            if await f.terminals.write(Data("exit 127\n".utf8), to: second.id) { return true }
-            return await f.store.session(idle.session.id)?.agents[0].mode == .rendered
-        })
+        #expect(await eventually { await f.terminals.write(Data("exit 127\n".utf8), to: second.id) })
         #expect(await eventually { await f.store.session(idle.session.id)?.agents[0].mode == .rendered })
         let missing = try #require(await f.store.session(idle.session.id)?.agents[0].lastExit)
         #expect(missing.message?.contains("claude.binaryPath") == true)

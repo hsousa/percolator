@@ -54,12 +54,24 @@ extension TranscriptHostCore {
         viewport?.stopFollowFrames()
     }
 
+    /// The newest reply is one `holdAtReply` may stop at once this commit adds or changes it live: never one shown with
+    /// the transcript (an open, a retarget, a catch-up).
+    func noteHoldableReply(_ diff: TranscriptItemDiff) {
+        guard commitSlides, !diff.isFullReplace else {
+            holdableReply = nil
+            return
+        }
+        guard let index = TranscriptScroller.newestReplyIndex(in: items),
+              diff.inserted.contains(index) || diff.reloaded.contains(index) else { return }
+        holdableReply = items[index].id
+    }
+
     /// #856: a pinned view whose follow would carry the newest reply's first line out of view stops there instead and
     /// stops following (unpinned, the jump pill appears). True when it did. Off with the text motions.
     func holdAtReply() -> Bool {
         guard scroller.pin.isPinned, animatesText, !isCatchingUp, viewport?.hasView ?? false else { return false }
         var replyTop: Double?
-        if let index = TranscriptScroller.newestReplyIndex(in: items) {
+        if let index = TranscriptScroller.newestReplyIndex(in: items), items[index].id == holdableReply {
             // Under a top bar (#886) the first line stops below it, not under it.
             replyTop = top(ofItem: index) - obscuredTop
         }

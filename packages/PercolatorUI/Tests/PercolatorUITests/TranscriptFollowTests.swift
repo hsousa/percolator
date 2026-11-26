@@ -293,6 +293,42 @@ import Testing
         #expect(coordinator.scroller.pin.isPinned)
     }
 
+    /// Narrowing the transcript (the Tasks panel opening) rewraps every row: the rows above push a reply the view had
+    /// already passed below the old offset, which is not new content to stop at.
+    @Test(arguments: [8, 10, 14])
+    func narrowingAPinnedViewPastTheReplyKeepsTheBottom(_ paragraphs: Int) async throws {
+        let above = (0 ..< 30).map { index in
+            TranscriptRow.text(id: "above-\(index)", text: String(repeating: "Words that wrap onto more lines when narrow. ", count: 6), isStreaming: false)
+        }
+        let model = Model(above + [Self.streaming(paragraphs)], hasMore: false)
+        model.textMotion = true
+        let probe = await Probe(model)
+        let coordinator = try #require(probe.coordinator)
+        coordinator.reduceMotionOverride = true
+        coordinator.jumpToLatest()
+        await probe.settle()
+        coordinator.reduceMotionOverride = false
+        coordinator.followClock = ManualClock()
+        try #require(coordinator.scroller.pin.isPinned)
+        try #require(Self.distanceToBottom(probe) < 0.5)
+        try #require(coordinator.visibleTop > Self.replyTop(probe), "the reply fits: nothing to pass")
+        for width in [600.0, 420.0, 340.0] {
+            model.width = width
+            await probe.settle()
+            #expect(coordinator.scroller.pin.isPinned, "unpinned at width \(width)")
+            #expect(Self.distanceToBottom(probe) < 0.5, "at width \(width) left the bottom by \(Self.distanceToBottom(probe))")
+        }
+    }
+
+    @Test func openingOnATallReplyShowsTheBottom() async throws {
+        let model = Model(Self.base + [Self.streaming(40)], hasMore: false)
+        model.textMotion = true
+        let probe = await Probe(model)
+        let coordinator = try #require(probe.coordinator)
+        #expect(coordinator.scroller.pin.isPinned)
+        #expect(Self.distanceToBottom(probe) < 0.5, "left the bottom by \(Self.distanceToBottom(probe))")
+    }
+
     @Test(arguments: [(true, false), (false, true)])
     func withoutTextMotionOrUnderReduceMotionATallReplyStillFollows(_ textMotionOff: Bool, _ reduceMotion: Bool) async throws {
         let (probe, _) = try await Self.pinnedProbe(textMotion: !textMotionOff, reduceMotion: reduceMotion)

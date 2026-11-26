@@ -401,6 +401,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         widthPassScheduled = false
         guard let tableView, let scrollView, width > 0 else { return }
         lastWidth = width
+        core.holdableReply = nil  // rows rewrapping move the reply: nothing arrived to stop at
         tableView.sizeLastColumnToFit()
         let anchor = currentAnchor()
         var rows = IndexSet(integersIn: 0 ..< tableView.numberOfRows)

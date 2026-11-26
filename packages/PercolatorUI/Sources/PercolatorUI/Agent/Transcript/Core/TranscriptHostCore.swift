@@ -83,6 +83,8 @@ import SwiftUI
     var scrollAnimation: Timer?
     /// The update under way may slide a pinned view to rows it adds (#233): not a first update.
     var commitSlides = false
+    /// The reply a follow may stop at (#856): the newest one added or changed live since the last width change.
+    var holdableReply: String?
     /// Who the memory sees holding it (`TranscriptMemory.holder`): the host view when it sets itself (the Mac table,
     /// which forwards `keepInMemory` here), else the core.
     weak var memoryHolderOverride: (any TranscriptMemoryHolder)?
@@ -236,6 +238,7 @@ import SwiftUI
         hasFilled = false
         sentBeforeFill = false
         quietRows.removeAll()
+        holdableReply = nil
         loadEarlierAnchor = nil
         loadEarlierFinished = false
         rowState.reset()
@@ -316,6 +319,7 @@ import SwiftUI
         let shownRow = diff.inserted.isEmpty ? nil : firstShownRowID()
         let previous = change()
         let anchor = loadEarlierAnchorIfPrepending(diff) ?? resuming ?? current
+        noteHoldableReply(diff)
         enteringLive.formIntersection(indexByID.keys)
         quietRows.formIntersection(indexByID.keys)
         if commitSlides, !diff.isFullReplace, animatesText, scroller.pin.isPinned {

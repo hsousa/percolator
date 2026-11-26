@@ -1,1 +1,1 @@
-NEW mac: Large replies sweep in, a tall reply stops at its first line, and prompts you send spring in. (#856, #877, #880)
+NEW mac: Large replies sweep in, a new tall reply stops at its first line, and prompts you send spring in. (#856, #877, #880, #1026)

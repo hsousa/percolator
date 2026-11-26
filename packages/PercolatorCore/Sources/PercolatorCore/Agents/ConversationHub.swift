@@ -122,16 +122,21 @@ final class ConversationHub: Sendable {
     private let cut: WindowCut
     private let pageCut: PageCut
     private let measure: ItemSizes.Measure
+    /// Sees every published event, in publish order, under the lock (ADR 0028: the store holds the live stream only;
+    /// seeded and prepended history never reaches it). Nil = nothing recorded.
+    private let recorder: ConversationRecorder?
 
     /// The cuts are injectable so a test can hold one up, the measure so a test can count it.
     init(
         cut: @escaping WindowCut = { ConversationWindow.latest(of: $0, context: $1) },
         pageCut: @escaping PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3, context: $4) },
-        measure: @escaping ItemSizes.Measure = { ConversationWindow.measure($0, results: $1) }
+        measure: @escaping ItemSizes.Measure = { ConversationWindow.measure($0, results: $1) },
+        recorder: ConversationRecorder? = nil
     ) {
         self.cut = cut
         self.pageCut = pageCut
         self.measure = measure
+        self.recorder = recorder
     }
 
     private func makeChannel() -> Channel {
@@ -200,7 +205,10 @@ final class ConversationHub: Sendable {
     func publish(_ event: AgentEvent, for agent: AgentID) {
         Perf.daemon.emitEvent(Perf.Name.agentFrame)
         // Mutated in place through the dictionary so the conversation isn't copied per event.
-        let overflowed = channels.withLock { $0[agent, default: makeChannel()].append(event, agent: agent) }
+        let overflowed = channels.withLock { channels in
+            recorder?.record(event, for: agent)
+            return channels[agent, default: makeChannel()].append(event, agent: agent)
+        }
         // Outside the lock: nothing needs it, and finishing resumes a waiting consumer.
         for subscriber in overflowed {
             subscriber.finish()
@@ -299,7 +307,11 @@ final class ConversationHub: Sendable {
 
     /// Drops the agent's channel and ends its subscribers' streams (archive).
     func remove(_ agent: AgentID) {
-        let removed = channels.withLock { $0.removeValue(forKey: agent) }
+        let removed = channels.withLock { channels in
+            // The agent's open turn is written before anything later (`forget`'s deletes) runs.
+            recorder?.finish(agent)
+            return channels.removeValue(forKey: agent)
+        }
         // Outside the lock: finishing resumes a waiting consumer.
         for subscriber in (removed?.subscribers ?? [:]).values {
             subscriber.finish()

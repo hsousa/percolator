@@ -3,6 +3,7 @@ import Foundation
 import LightweightCodeRequirements
 import PercolatorProtocol
 import XPC
+import os
 
 /// Listens on the LaunchAgent's MachService and trades a message's connection nonce for a ticket bound to that
 /// connection (`PersonTickets.issue`), only when the message's sender is the connection's accept-time peer (#515, ADR

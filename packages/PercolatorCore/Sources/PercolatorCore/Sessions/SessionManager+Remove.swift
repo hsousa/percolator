@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import os
 
 /// Removing a project (#242): its work stops, its state folder and archived history go. The project folder is never
 /// touched; its host settings are remembered and restored by a re-add (#250).
@@ -96,6 +97,8 @@ extension SessionManager {
             throw ProtocolError(code: .internalError, message: "Couldn't remove \(project.name): \(error.localizedDescription)")
         }
         worktreePools[id] = nil
+        // After the commit (a failed one keeps the project, so its history too); `forget` above flushed open turns first.
+        await agents.conversations.deleteConversations(projectID: id)
         dropDiskUsage(id)
         await configWatcher?.unwatch(id)
         await projectSettings.forget(id)

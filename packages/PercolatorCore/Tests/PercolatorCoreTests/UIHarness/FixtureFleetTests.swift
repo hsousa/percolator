@@ -5,6 +5,7 @@ import Foundation
 import PercolatorProtocol
 @testable import PercolatorUIHarnessKit
 import Testing
+import PercolatorMCPKit
 
 /// The harness against the real `percolatord` built next to the test bundle: what a fixture holds, that the iOS app's
 /// pairing path (`HostsStore.addHost(link:)`) reaches it, that fixtures run side by side, and that nothing outlives a

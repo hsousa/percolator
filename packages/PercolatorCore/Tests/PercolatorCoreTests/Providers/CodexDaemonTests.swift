@@ -2,6 +2,7 @@ import Foundation
 import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
+import UniformTypeIdentifiers
 
 /// Codex sessions end to end in a daemon (`SessionManager` + `AgentSupervisor` + `AgentRunner` + `CodexConnection`)
 /// against `FakeCodex` replaying the recorded app-server runs, beside the fake `claude` of `ManagerFixture`.

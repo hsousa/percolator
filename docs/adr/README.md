@@ -31,3 +31,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0025](0025-remote-access-listens-on-networks.md) Remote access listens on allowed networks (tailscale or subnets), re-resolved on network change; no All Networks in the UI (#967)
 - [0026](0026-daemon-database.md) One daemon database (SQLite via GRDB); conversations from the live stream only; no terminal hand-off (#890)
 - [0027](0027-per-checkout-simulators.md) Each checkout gets its own simulators; the xcodebuild shim rewrites name destinations to them (#1007)
+- [0028](0028-conversation-store-schema.md) Conversation store schema: own ids, item-index positions, rows rewritten until turn end, blobs by hash, head+tail tool output (#868)

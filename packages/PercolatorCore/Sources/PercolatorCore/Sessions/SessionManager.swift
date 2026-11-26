@@ -941,6 +941,7 @@ public actor SessionManager {
                     )
                 }
                 try await store.removeSession(session.id)
+                await agents.conversations.deleteConversations(sessionID: session.id)
                 continue
             }
             try await store.updateSession(session.id) { [worktreeExists] session in

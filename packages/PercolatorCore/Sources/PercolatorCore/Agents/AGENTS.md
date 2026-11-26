@@ -59,3 +59,6 @@ Read `docs/internals/agents.md` before changing environment capture/retries, wok
 ## Fork (#147)
 - `ClaudeTranscriptFork` (pure): cuts the source transcript at the first real prompt after the reply id (real prompt == `ClaudeAdapter` prompt row, `isRealPromptAgreesWithTheAdapterOnEveryLineShape`), rewrites ids, writes `<account config>/projects/<folderName(dest cwd)>/<newID>.jsonl`.
 - Seam `AgentProvider.forkConversation(from:messageID:into:context:)` -> `ConversationFork`; default `providerUnavailable`; `turnOpen` -> `forkPointNotFound`. `AgentSupervisor.forkConversation` copies kept `TurnLog` entries (current conversation only) and the attachment store (`Attachments/AGENTS.md`).
+
+## Conversation store (#868, ADR 0026/0028)
+- Rows come only via `ConversationHub.publish`; store failures never fail agent work. Read `docs/internals/conversation-store.md` before changing hub publish/remove, deletes, fork or the output cut.

@@ -660,13 +660,19 @@ import PercolatorProtocol
         }
     }
 
-    @Test func longToolResultsAreTruncated() {
+    /// #868: the head and the tail are kept, the middle's size said.
+    @Test func longToolResultsKeepHeadAndTail() {
         var adapter = ClaudeAdapter()
-        let long = String(repeating: "x", count: ToolResult.maxContentLength + 10)
+        let half = ToolResult.maxContentLength / 2
+        let long = String(repeating: "h", count: half) + String(repeating: "m", count: 10) + String(repeating: "t", count: half)
         let line = #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"\#(long)"},{"type":"image"}]}]}}"#
         guard case let .event(.toolResult(result))? = adapter.decode(Data(line.utf8)).first else { Issue.record("expected tool result"); return }
         #expect(result.truncated)
-        #expect(result.content.count == ToolResult.maxContentLength)
+        // The skipped picture's note ("\n[image not shown]", 18 bytes) ends the text, so the kept tail starts 18 earlier.
+        #expect(result.omittedBytes == 28)
+        #expect(result.content.hasPrefix(String(repeating: "h", count: half)))
+        #expect(result.content.hasSuffix("ttt\n[image not shown]"))
+        #expect(!result.content.contains("mm"))
     }
 
     @Test func outgoingMessagesAreSingleNDJSONLines() {

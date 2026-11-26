@@ -61,11 +61,16 @@ extension SessionManager {
             id: SessionID(host: hostID), projectID: project.id, name: name, workspace: workspace, status: .idle, agents: [forked],
             createdAt: timestamp, lastActivityAt: timestamp, accountID: source.accountID
         )
+        // Before the insert publishes the fork: a prompt sent the moment it appears must find its open conversation.
+        await agents.conversations.fork(
+            source: params.agentID, messageID: params.messageID, into: forkedID, of: session, providerConversationID: conversationID
+        )
         do {
             if let hook = beforeForkInsert { await hook() }
             try await recheckForkSource(params.sessionID, agentID: params.agentID)
             try await store.insert(session)
         } catch {
+            await agents.conversations.deleteConversations(sessionID: session.id)
             await BlockingIO.runToCompletion { try? FileManager.default.removeItem(at: transcript) }
             await agents.discardForkCopies(forkedID, in: source)
             await discardForkWorktree(workspace, repository: projectURL)

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import PercolatorCore
+import PercolatorProtocol
 
 /// A repo's `.claude/settings.json` and `.mcp.json` run code and redirect traffic with no Claude trust dialog in `claude -p`,
 /// so they are trust items and an unapproved copy launches Claude with `--setting-sources user` (#518, ADR 0007).

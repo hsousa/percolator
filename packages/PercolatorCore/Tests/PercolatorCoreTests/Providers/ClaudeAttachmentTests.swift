@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
+import UniformTypeIdentifiers
 
 @Suite(.timeLimit(.minutes(1))) struct ClaudeAttachmentTests {
     static func content(_ data: Data) throws -> Any? {

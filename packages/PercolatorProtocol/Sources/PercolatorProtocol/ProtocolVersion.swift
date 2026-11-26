@@ -179,6 +179,8 @@
 /// 141: `HostSettings.name` (optional) + `HostSettingKey.hostName` (`host.name`, string|unset, #974): the daemon's own name
 /// 142: an agent's conversation no longer moves to a terminal (ADR 0026, #997): its two requests, `Agent.mode`,
 ///     the terminal's agent id, its error code and its provider capability are gone
+/// 143: `ToolResult.omittedBytes` (optional, #868: tool output cut to head + tail), `DiskUsage.databaseBytes` +
+///     `databaseBackupBytes` (optional, #868: the daemon database and its backups)
 public enum ProtocolVersion {
-    public static let current = 142
+    public static let current = 143
 }

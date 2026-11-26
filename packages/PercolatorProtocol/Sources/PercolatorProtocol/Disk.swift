@@ -158,12 +158,22 @@ public struct DiskUsage: Codable, Hashable, Sendable {
     public var scannedAt: Date
     public var volumes: [DiskVolumeUsage]
     public var checkouts: [DiskCheckoutUsage]
+    /// The host's daemon database (file + WAL; ADR 0026), host-wide, never reclaimable (143, #868); nil = none or an
+    /// older daemon.
+    public var databaseBytes: Int64?
+    /// Its backups (143, #868); nil = none or an older daemon.
+    public var databaseBackupBytes: Int64?
 
-    public init(projectID: ProjectID, scannedAt: Date, volumes: [DiskVolumeUsage], checkouts: [DiskCheckoutUsage]) {
+    public init(
+        projectID: ProjectID, scannedAt: Date, volumes: [DiskVolumeUsage], checkouts: [DiskCheckoutUsage],
+        databaseBytes: Int64? = nil, databaseBackupBytes: Int64? = nil
+    ) {
         self.projectID = projectID
         self.scannedAt = scannedAt
         self.volumes = volumes
         self.checkouts = checkouts
+        self.databaseBytes = databaseBytes
+        self.databaseBackupBytes = databaseBackupBytes
     }
 
     /// A malformed volume or checkout entry is dropped alone.
@@ -173,6 +183,10 @@ public struct DiskUsage: Codable, Hashable, Sendable {
         scannedAt = try container.decode(Date.self, forKey: .scannedAt)
         volumes = container.decodeLossyList(DiskVolumeUsage.self, forKey: .volumes) ?? []
         checkouts = container.decodeLossyList(DiskCheckoutUsage.self, forKey: .checkouts) ?? []
+        // Malformed or negative = nil.
+        databaseBytes = (try? container.decodeIfPresent(Int64.self, forKey: .databaseBytes)).flatMap { $0.flatMap { $0 >= 0 ? $0 : nil } }
+        databaseBackupBytes = (try? container.decodeIfPresent(Int64.self, forKey: .databaseBackupBytes))
+            .flatMap { $0.flatMap { $0 >= 0 ? $0 : nil } }
     }
 }
 

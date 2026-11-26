@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import os
 
 /// Rebuilding a conversation from the agent's history (read by its provider) and its `TurnLog`: pure, so it runs off the actor.
 extension AgentSupervisor {

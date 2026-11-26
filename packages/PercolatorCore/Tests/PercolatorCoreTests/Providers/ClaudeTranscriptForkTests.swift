@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 

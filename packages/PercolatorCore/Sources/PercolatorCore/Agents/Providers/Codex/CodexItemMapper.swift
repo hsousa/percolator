@@ -187,8 +187,7 @@ enum CodexItemMapper {
         default:
             content = status ?? ""
         }
-        let (text, truncated) = CodexWire.truncated(content)
-        return ToolResult(toolUseID: id, content: text, isError: isError, truncated: truncated)
+        return ProviderText.toolResult(toolUseID: id, content: content, isError: isError)
     }
 
     /// A completed tool item's row: its use (stamped `sentAt`) and its result. nil for a text item.

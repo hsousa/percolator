@@ -63,9 +63,15 @@ let package = Package(
                 "Slots/AGENTS.md", "Slots/CLAUDE.md",
                 "Terminals/AGENTS.md", "Terminals/CLAUDE.md",
             ],
+            // GRDB loads into every module that loads PercolatorStore (a non-resilient package loads even `internal`
+            // imports), and without SE-0444 its extension members (SQL `joined`, operators) join every file's lookup:
+            // `[String]().joined(separator:)` picked GRDB's `SQL` overload in a test (#868).
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
-        .executableTarget(name: "percolatord", dependencies: ["PercolatorCore"], plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
+        .executableTarget(
+            name: "percolatord", dependencies: ["PercolatorCore"], swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
         .executableTarget(name: "percolator-pty-helper", plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
         // percolator-mcp's logic. A client of the daemon like the app: Protocol and Client only, never PercolatorCore.
         .target(
@@ -135,6 +141,10 @@ let package = Package(
             ],
             // Read straight from the source tree via #filePath (see ClaudeFixtures), not bundled.
             exclude: ["Fixtures"],
+            // GRDB loads into every module that loads PercolatorStore (a non-resilient package loads even `internal`
+            // imports), and without SE-0444 its extension members (SQL `joined`, operators) join every file's lookup:
+            // `[String]().joined(separator:)` picked GRDB's `SQL` overload in a test (#868).
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
     ]

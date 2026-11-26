@@ -255,12 +255,17 @@ public final class Daemon: Sendable {
             xcslotBinary: xcslotBinary, loader: loader
         )
         let toolTokens = ToolTokenRegistry()
+        let owners = ConversationLog.owners(in: store)
+        // Off the cooperative pool: `quick_check`, migrations, maybe a backup restore read the whole file.
+        let conversations = await BlockingIO.runToCompletion { ConversationLog.open(paths: paths, owner: owners) }
         let agents = AgentSupervisor(
             store: store, accounts: accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: base, registry: registry, paths: paths, hostCache: hostCache, providers: providers, knownEnvironment: knownBase,
-            attachments: attachmentService.store, mcp: Self.makeMcpSetup(paths: paths, tokens: toolTokens),
+            conversations: conversations, attachments: attachmentService.store, mcp: Self.makeMcpSetup(paths: paths, tokens: toolTokens),
             invalidateEnvironment: invalidateBase
         )
+        await conversations.start { [hub = agents.hub] agent, notice in hub.publish(.notice(notice), for: agent) }
+        await conversations.startBackups(clock: ContinuousClock())
         let terminals = TerminalSupervisor(
             store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()), environment: base,
             shell: terminalShell ?? URL(filePath: ShellEnvironment.loginShell()), registry: registry, paths: paths

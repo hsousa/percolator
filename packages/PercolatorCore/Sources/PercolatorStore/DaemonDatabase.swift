@@ -1,10 +1,18 @@
 import Foundation
-import GRDB
+internal import GRDB
 
 /// The daemon database (ADR 0026): one SQLite file under `PercolatorHome`, WAL (`DatabasePool`: one writer, concurrent
 /// readers). The only module importing GRDB: its types never appear in this module's public API.
-public struct DaemonDatabase: Sendable {
+///
+/// A final class, not a struct holding the pool: a client lays out a struct's stored properties, so a `DatabasePool`
+/// field would make every importing module load GRDB, whose SQL operators then slow type-checking there (#998, #868).
+/// `internal import GRDB` keeps the rest of GRDB out.
+public final class DaemonDatabase: Sendable {
     let pool: DatabasePool
+
+    init(pool: DatabasePool) {
+        self.pool = pool
+    }
 
     /// Opens (creating if absent) the database at `url` and runs `migrator`'s pending migrations. A file holding a
     /// migration this build doesn't know (a newer daemon wrote it) throws `newerSchema` before any migration or row
@@ -28,6 +36,16 @@ public struct DaemonDatabase: Sendable {
             throw error
         }
         return DaemonDatabase(pool: pool)
+    }
+
+    /// Closes the connections; the value is unusable afterwards.
+    public func close() throws {
+        try pool.close()
+    }
+
+    /// Test seam: records migration `id` as applied without running anything, as a newer daemon's file would hold it.
+    @_spi(Testing) public func recordForeignMigration(_ id: String) throws {
+        try pool.write { try $0.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES (?)", arguments: [id]) }
     }
 
     /// A consistent copy at `destination` (`VACUUM INTO`, which refuses an existing file), checked with
@@ -72,11 +90,4 @@ public enum DaemonDatabaseError: Error, Equatable, Sendable {
     case newerSchema(unknownMigrations: [String])
     /// `PRAGMA integrity_check` rows of a backup copy that isn't `ok`.
     case backupCorrupt([String])
-}
-
-/// The numbered migrations, in order. Append only: a shipped migration is never edited, renamed or removed.
-enum Schema {
-    static var migrator: DatabaseMigrator {
-        DatabaseMigrator()
-    }
 }

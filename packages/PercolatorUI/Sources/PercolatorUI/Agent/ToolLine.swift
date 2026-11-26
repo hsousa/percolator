@@ -129,7 +129,7 @@ struct ToolBody: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: ToolBodyMetrics.maxContentHeight)
-                if result.truncated { Text("Output truncated", bundle: .module).font(.caption).foregroundStyle(.secondary) }
+                if result.showsTruncationNote { Text("Output truncated", bundle: .module).font(.caption).foregroundStyle(.secondary) }
             }
         } else if tool.input != .null {
             // Unknown tools: raw JSON.
@@ -155,4 +155,10 @@ struct ToolBody: View {
         }
     }
 
+}
+
+extension ToolResult {
+    /// "Output truncated" goes under an end-cut result only: a middle cut (`omittedBytes`, protocol 143) carries its
+    /// own `… [N bytes omitted] …` line, and a note under its real tail would read as if the end were cut.
+    var showsTruncationNote: Bool { truncated && omittedBytes == nil }
 }

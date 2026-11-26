@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import os
 
 /// What's left to do once a worktree is out of its place (#606): run in the background, after the archive or project
 /// removal answered.

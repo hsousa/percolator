@@ -1,6 +1,7 @@
 import Foundation
 import OSLog
 import PercolatorCore
+import PercolatorProtocol
 
 /// Signal sources must outlive `main`'s locals.
 nonisolated(unsafe) private var signalSources: [any DispatchSourceSignal] = []

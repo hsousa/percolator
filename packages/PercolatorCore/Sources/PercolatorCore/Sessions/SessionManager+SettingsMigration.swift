@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import os
 
 /// Startup migration (#248): an older daemon's `Project.tint`/`agentDefaults` move to the User layer. Never writes
 /// `.percolator.json`.

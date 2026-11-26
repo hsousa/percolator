@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import PercolatorCore
+import PercolatorProtocol
 
 @Suite("BrowserHostProtocol", .timeLimit(.minutes(1)))
 struct BrowserHostProtocolTests {

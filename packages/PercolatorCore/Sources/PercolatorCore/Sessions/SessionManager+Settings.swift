@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import os
 
 /// `project.updateSetting` (#248): writes one setting to the User (`.percolator.local.json`, or `Project.userSettings`
 /// outside git) and/or Shared (`.percolator.json`) layer, then refreshes `Project.settings` and reconciles agents.

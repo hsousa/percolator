@@ -1,6 +1,7 @@
 import Foundation
 import Synchronization
 import Testing
+import PercolatorCore
 
 @Suite(.timeLimit(.minutes(1))) struct TempDirTests {
     /// The path is gone when `remove` returns; the contents are deleted off the caller's thread, and nothing is left.

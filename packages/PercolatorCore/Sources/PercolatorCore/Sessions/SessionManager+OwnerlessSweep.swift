@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 
 /// Leftovers whose owner is gone (#802, ADR 0017): trash entries no cleanup owns, DerivedData of workspaces gone from
 /// Percolator's worktree folders, simulators of gone worktrees. Triggers: committed archive, each `pruneWorktreePools`

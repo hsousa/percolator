@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import os
 
 /// How a planned worktree uses the pool (#748): nil in a plan = a per-session folder (reuse off).
 struct SlotUse: Sendable {

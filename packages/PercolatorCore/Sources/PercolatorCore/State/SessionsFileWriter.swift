@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorProtocol
 import Synchronization
+import os
 
 /// Writes the projects' sessions files for `StateStore` (#646): deferred writes encode and write on a serial queue of
 /// their own (never the store's actor, never the cooperative pool); immediate ones on the caller. Each write carries a

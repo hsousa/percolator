@@ -3,6 +3,7 @@ import Synchronization
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
+import UniformTypeIdentifiers
 
 /// A conversation rebuilt from Claude's transcript shows the turn results recorded in the agent's `TurnLog` (Claude never
 /// writes its `result` line to the transcript).

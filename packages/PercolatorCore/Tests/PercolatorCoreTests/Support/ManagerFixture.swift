@@ -49,7 +49,9 @@ struct ManagerFixture {
         upsertWindow: Duration = StateStore.defaultUpsertWindow,
         worktreeReuse: Bool = false,
         spawnClock: any Clock<Duration> = ContinuousClock(),
-        messageClock: ManualClock? = nil
+        messageClock: ManualClock? = nil,
+        /// A conversation log on `paths`' database (#868), as the daemon wires it; off by default.
+        recordConversations: Bool = false
     ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -66,6 +68,7 @@ struct ManagerFixture {
         )
         try await accounts.load()
         let attachmentStore = AttachmentStore(paths: paths, host: host)
+        let conversations = recordConversations ? ConversationLog.open(paths: paths, owner: ConversationLog.owners(in: store)) : nil
         let agents = AgentSupervisor(
             store: store,
             accounts: accounts,
@@ -75,17 +78,19 @@ struct ManagerFixture {
             clock: agentClock,
             conversationIdleTimeout: conversationIdleTimeout,
             controlTimeout: controlTimeout,
-            hub: ConversationHub(cut: conversationCut, pageCut: pageCut),
+            hub: ConversationHub(cut: conversationCut, pageCut: pageCut, recorder: conversations?.recorder),
             paths: recordTurns ? paths : nil,
             hostCache: hostCache,
             providers: providers,
             accountsProvider: accountsProvider,
             knownEnvironment: knownEnvironment,
+            conversations: conversations,
             attachments: attachmentStore,
             attachmentPrepareHook: attachmentPrepareHook,
             mcp: mcp.map { McpServerSetup(tokens: $0.tokens, command: $0.command, socket: Self.socket(in: temp), configRoot: paths.mcpRoot) },
             recentHistoryBytes: recentHistoryBytes
         )
+        await conversations?.start { [hub = agents.hub] agent, notice in hub.publish(.notice(notice), for: agent) }
         let shellDirectory = temp.url.appending(path: "shell", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: shellDirectory, withIntermediateDirectories: true)
         let shell = try FakeShell(directory: shellDirectory)

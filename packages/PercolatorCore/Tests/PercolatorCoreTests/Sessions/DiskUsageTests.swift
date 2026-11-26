@@ -38,6 +38,23 @@ import Testing
         }
     }
 
+    /// #868: the daemon database and its backups, host-wide; nil while they don't exist.
+    @Test func aScanReportsTheDatabaseAndItsBackups() async throws {
+        let r = try await DiskRig.make()
+        defer { r.f.temp.remove() }
+        let paths = await r.manager.paths
+        let none = try await r.manager.diskUsage(DiskUsageParams(projectID: r.project.id, refresh: true))
+        #expect(none.databaseBytes == nil && none.databaseBackupBytes == nil)
+
+        try Data(count: 50_000).write(to: paths.databaseFile)
+        try Data(count: 10_000).write(to: URL(fileURLWithPath: paths.databaseFile.path + "-wal"))
+        try FileManager.default.createDirectory(at: paths.databaseBackupsRoot, withIntermediateDirectories: true)
+        try Data(count: 40_000).write(to: paths.databaseBackupsRoot.appending(path: "daemon-2026-11-26.sqlite"))
+        let usage = try await r.manager.diskUsage(DiskUsageParams(projectID: r.project.id, refresh: true))
+        #expect((usage.databaseBytes ?? 0) >= 60_000)
+        #expect((usage.databaseBackupBytes ?? 0) >= 40_000)
+    }
+
     @Test func aScanSizesEveryCheckoutAndItsArtifacts() async throws {
         let r = try await DiskRig.make()
         defer { r.f.temp.remove() }

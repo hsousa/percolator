@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
+import UniformTypeIdentifiers
 
 /// A fork (#147) copies the source agent's attachment store to the new agent's and points its transcript at the copy.
 @Suite(.timeLimit(.minutes(1))) struct AttachmentForkTests {

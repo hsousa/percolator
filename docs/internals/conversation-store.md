@@ -1,0 +1,56 @@
+# Conversation store
+
+ADR 0026 (one daemon database), ADR 0028 (schema). Code: `PercolatorStore` (`DaemonDatabase`, `Schema`, `ConversationStore`, `DatabaseMaintenance`), Core `Agents/Conversations/` (`ConversationRecorder`, `ConversationLog`, `ConversationRows`).
+
+## Invariants
+
+- Only `ConversationLog` writes conversation rows; only `ConversationHub.publish` feeds it (recorder under the hub lock): seeded/prepended history never reaches the store. New conversation content must publish through the hub.
+- Positions and conversation ids are fixed at insert; a row is rewritten only until its turn's flush.
+- Fork copies and deletes call `ConversationLog.sync` first. Deletes only on `removeProject`, a removed `.creating` session and a fork whose insert failed; archive and clear keep rows. A new path deleting agents' history must call `deleteConversations`.
+- Store failures never fail agent work: one warning notice per agent per daemon run.
+- Tool output is cut once, at the provider (`ProviderText.toolResult`); never again for the store.
+
+- Every target that loads `PercolatorStore` (Core, `percolatord`, Core's tests) builds with `MemberImportVisibility`: GRDB loads transitively despite `internal import` (non-resilient package), and without SE-0444 its extension members win overloads silently (`[String]().joined(separator:)` became GRDB `SQL`) and its operators stall type-checking.
+
+## Files
+
+- `<home>/daemon.sqlite` (+ `-wal`, `-shm`), WAL `DatabasePool`.
+- `<home>/backups/daemon-YYYY-MM-DD.sqlite` (UTC day): one per day, newest 3 kept (`BackupRotation.keep`). The log's backup loop checks every hour (injected clock) and backs up when today has none (`VACUUM INTO` `<name>.partial` on a reader via `BlockingIO`, `integrity_check` on the copy, then renamed to its day's name; a bad copy is deleted, leftover `.partial` files go before the next backup: a copy an exit cut short never counts as the day's).
+- `<home>/backups/corrupt-<stamp>.sqlite`: a file that failed `PRAGMA quick_check` at open, moved aside, never deleted automatically.
+
+## Open (`DaemonDatabase.openRecovering`)
+
+1. Existing file fails `quick_check` (not `integrity_check`: minutes on a multi-GB history), or opening it fails with `SQLITE_CORRUPT`/`SQLITE_NOTADB` -> moved to `corrupt-<stamp>` with its companions (the check opens it read-write, so a damaged file's WAL may already be reset: only the main file is kept as found; a read-only open would need the `-shm` a clean close deletes); the newest backup passing `integrity_check` is copied in (`.restored`), else a new empty file (`.startedEmpty`). Any other open error (permissions, lock, fd limit, full disk) throws: the daemon runs without a database, file untouched. `Daemon` runs the open on `BlockingIO`.
+2. Migrations: an applied id this build doesn't know -> `newerSchema`: the daemon runs without a database (file untouched).
+3. `ConversationLog.open` never throws: no database or a recovery -> a `problem` text said once per agent (warning `AgentNotice`, published into the hub, so a restored database saves it like any notice).
+
+## Schema (migration `1-conversations`)
+
+- `conversation(id TEXT PK, agentID, sessionID, projectID, provider, providerConversationID?, parentID? -> conversation ON DELETE SET NULL, cutPosition?, startedAt, endedAt?)`. Unique `(provider, providerConversationID)` when set (a clash is ignored: `UPDATE OR IGNORE`); unique open conversation per agent (`endedAt IS NULL`).
+- `item(id INTEGER PK, conversationID -> CASCADE, position, seq, kind, time?, messageID?, text?, toolNames?, toolInputs?, payload)`, unique `(conversationID, position)`.
+- `toolResult(id INTEGER PK, conversationID -> CASCADE, toolUseID, seq, isError, text?, payload)`, unique `(conversationID, toolUseID)`.
+- `blob(sha256 PK, mime, data)`; `blobRef(resultID -> toolResult CASCADE, sha256 -> blob)`. A blob goes when no ref is left (checked on conversation deletes and on a result rewrite that drops one).
+- `payload` = `ConversationItem` JSON (`PercolatorJSON`, sorted keys) / `ConversationRows.ResultPayload` (`ToolResult` without image bytes + `images: [{sha256, mimeType, width, height}]`). Everything else is derived; FTS (#870) comes as a later migration.
+- `seq` is per conversation, across items and results (daemon order); first seq 0; kept on rewrite and in fork copies.
+- Integer row ids are rowid aliases: `VACUUM` keeps them.
+
+## Write rule (`ConversationRecorder`)
+
+- Folds the agent's events since its last flush into its own `Conversation` (not the hub's, which holds seeded history). Slots = item indexes in that fold.
+- Ops are yielded inside the recorder's `turns` lock (also by `finish`/`finishAll`, which aren't under the hub lock): a flush and a late event keep their order.
+- After each event: slots touched (assistant message by id, appended items) are dirty. When the item count grows, every dirty slot but the newest is emitted (`.items`); turn end / exit flush all and reset; `.conversationCleared` flushes then `.end`; `ConversationHub.remove` (archive/forget) and `finishAll` (shutdown) flush.
+- `.toolResult` -> its row at once; `.sessionStarted` -> provider id (unvalidated: a bad one is overwritten by the next start).
+- `ConversationLog` maps slots to positions (`nextPosition` = max + 1 read at the agent's first write this run), clears the map on `.flush`, sets `endedAt` on `.end` (also for a conversation opened before a restart).
+- Owner lookup (`ConversationLog.owners(in:)`): the session holding the agent; none -> the op is dropped.
+
+## Fork
+
+`SessionManager.forkSession` before the fork's insert (a prompt sent the moment the fork appears must find its open conversation; a failed insert deletes the session's rows): `ConversationLog.fork` finds the newest item with the reply's `messageID` among the source agent's conversations, cuts at the first `turnResult`/`processExit` at or after it or the item before the next top-level `.user` (`parentToolUseID == nil`), whichever is first (neither: the last item), and copies items with `position <= cut` plus results with `seq < cut item's seq` (blob refs too) into a new open conversation (parent + cut, the fork's provider id). Not found -> an empty open conversation with the provider id.
+
+## Tool output cut
+
+`ProviderText.toolOutput`: past `ToolResult.maxContentLength` (32 768) characters, head 16 384 + `\n… [N bytes omitted] …\n` + tail 16 384; `ToolResult.omittedBytes` = N (UTF-8 bytes, protocol 143). Claude and Codex results both go through `ProviderText.toolResult`.
+
+## Disk usage
+
+`disk.usage` (project scan) carries `databaseBytes` (file + WAL + shm, allocated) and `databaseBackupBytes` (the backup folder, damaged files included); never in `disk.reclaim`.

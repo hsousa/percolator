@@ -14,6 +14,8 @@ actor AgentSupervisor {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
 
     nonisolated let hub: ConversationHub
+    /// The conversation store (ADR 0026/0028), fed by `hub`'s recorder.
+    nonisolated let conversations: ConversationLog
     /// Pending core agent ids (#907) a create or a move/discard is working on now: host-wide, so two requests never act on one id.
     nonisolated let pendingClaims = PendingAgentClaims()
     let store: StateStore
@@ -125,9 +127,9 @@ actor AgentSupervisor {
         registry: ProcessGroupRegistry = .shared,
         conversationIdleTimeout: Duration = .seconds(600),
         controlTimeout: Duration = AgentRunner.defaultControlTimeout,
-        hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil, hostCache: any HostCaching = NoHostCache(),
+        hub: ConversationHub? = nil, paths: PercolatorPaths? = nil, hostCache: any HostCaching = NoHostCache(),
         providers: AgentProviders = .default, accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
-        knownEnvironment: KnownEnvironmentProvider? = nil, attachments: AttachmentStore? = nil,
+        knownEnvironment: KnownEnvironmentProvider? = nil, conversations: ConversationLog? = nil, attachments: AttachmentStore? = nil,
         attachmentPrepareHook: (@Sendable () -> Void)? = nil, mcp: McpServerSetup? = nil,
         invalidateEnvironment: @escaping @Sendable () async -> Void = {},
         recentHistoryBytes: Int = AgentSupervisor.defaultRecentHistoryBytes
@@ -143,7 +145,9 @@ actor AgentSupervisor {
         self.accountsProvider = accountsProvider
         self.hostCache = hostCache
         self.paths = paths
-        self.hub = hub
+        // The hub feeds the log's recorder; a hub passed in (tests) records only if it was made with one.
+        self.conversations = conversations ?? ConversationLog.disabled()
+        self.hub = hub ?? ConversationHub(recorder: conversations?.recorder)
         self.registry = registry
         self.conversationIdleTimeout = conversationIdleTimeout
         self.controlTimeout = controlTimeout
@@ -508,6 +512,8 @@ actor AgentSupervisor {
         }
         // No tool connection outlives the agents (their config files went as their processes ended).
         await mcp?.tokens.revokeAll()
+        // After the runners' last events: every open turn written before the daemon goes.
+        await conversations.shutdown()
     }
 
     /// The agent's newest conversation items (rebuilt from Claude's transcript after a restart or an eviction) and every

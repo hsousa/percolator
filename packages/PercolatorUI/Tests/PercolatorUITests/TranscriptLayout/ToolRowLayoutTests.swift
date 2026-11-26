@@ -150,6 +150,15 @@ import UniformTypeIdentifiers
         #expect(try Self.fold(row, "u").end == note.origin.y + note.layout.height)
     }
 
+    /// A result cut in the middle (head + tail, `omittedBytes`) shows its own marker inline: no note under it, which
+    /// would read as if the end were cut.
+    @Test func aMiddleCutHasNoNote() throws {
+        var result = Self.result("head\n… [9 bytes omitted] …\ntail", truncated: true)
+        result.omittedBytes = 9
+        let row = try #require(Self.layout(Self.tool(result: result)))
+        #expect(!Self.texts(row).contains("Output truncated"))
+    }
+
     /// An edit, however small, opens collapsed: no preview, nothing under the header. Its diff (laid out for the open
     /// state) is one row per line: gutter mark centred in its column, wrapped text after it, a wash under added/removed
     /// lines, a rounded border as the row's backdrop.

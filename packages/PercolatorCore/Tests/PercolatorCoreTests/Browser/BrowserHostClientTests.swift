@@ -3,6 +3,7 @@ import Synchronization
 import Testing
 
 @testable import PercolatorCore
+import PercolatorProtocol
 
 @Suite("BrowserHostClient", .timeLimit(.minutes(1)))
 struct BrowserHostClientTests {

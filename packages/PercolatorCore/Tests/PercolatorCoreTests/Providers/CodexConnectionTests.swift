@@ -2,6 +2,7 @@ import Foundation
 import PercolatorProtocol
 @testable import PercolatorCore
 import Testing
+import Synchronization
 
 /// Replays the server side of recorded Codex runs through a `CodexConnection`.
 enum CodexReplay {

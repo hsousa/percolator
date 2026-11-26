@@ -81,7 +81,12 @@ extension SessionManager {
             await store.publishNotice(.diskUsageProgress(DiskUsageProgress(projectID: id, done: index + 1, total: checkouts.count)))
         }
         let volumes = await diskVolumes(of: checkouts.map(\.url))
-        return DiskUsage(projectID: id, scannedAt: now(), volumes: volumes, checkouts: measured)
+        // Host-wide, never reclaimable (#868): the only copy of conversation history.
+        let database = await BlockingIO.runToCompletion { [paths] in ConversationLog.sizes(paths: paths) }
+        return DiskUsage(
+            projectID: id, scannedAt: now(), volumes: volumes, checkouts: measured, databaseBytes: database.database,
+            databaseBackupBytes: database.backups
+        )
     }
 
     /// The volumes holding `folders` (deduped by mount point, unreadable ones left out), each with its `disk.lowSpace`

@@ -568,7 +568,7 @@ enum ToolLayout {
             let font = TranscriptFonts.monospaced(size: TranscriptType.codeSize(bodySize: context.bodySize))
             let text = TextLayout(TranscriptText.plain(result.content, font: font), x: 0, width: context.width, lineSpacing: 0)
             var y = clamp(text, x: 0, top: top, cap: ToolBodyMetrics.maxContentHeight, into: &build)
-            guard result.truncated else { return y }
+            guard result.showsTruncationNote else { return y }
             y += Double(Spacing.s)
             let caption = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
             let string = String(localized: "Output truncated", bundle: .module)

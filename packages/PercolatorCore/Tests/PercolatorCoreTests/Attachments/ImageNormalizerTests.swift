@@ -4,6 +4,7 @@ import ImageIO
 import Testing
 import UniformTypeIdentifiers
 @testable import PercolatorCore
+import PercolatorProtocol
 
 @Suite(.timeLimit(.minutes(1))) struct ImageNormalizerTests {
     static func image(width: Int, height: Int, alpha: Bool, noise: Bool) -> CGImage {

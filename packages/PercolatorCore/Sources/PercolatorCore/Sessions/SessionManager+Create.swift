@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import os
 
 /// Names a session created from its first prompt (the one-shot, #209).
 protocol SessionNaming: Sendable {
@@ -421,6 +422,7 @@ extension SessionManager {
     private func discardUnreadySession(_ id: SessionID) async {
         do {
             try await store.removeSession(id)
+            await agents.conversations.deleteConversations(sessionID: id)
         } catch {
             Self.logger.error("Couldn't remove unfinished session \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }

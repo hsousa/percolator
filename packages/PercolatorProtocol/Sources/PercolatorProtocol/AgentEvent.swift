@@ -284,7 +284,8 @@ public enum ContentBlock: Hashable, Sendable {
 
 public struct ToolResult: Codable, Hashable, Sendable {
     public var toolUseID: String
-    /// Text content, cut to `ToolResult.maxContentLength` characters.
+    /// Text content: past `ToolResult.maxContentLength` characters, its first and last `maxContentLength / 2` around a
+    /// line naming the cut (143, #868: the tail kept, where errors and summaries are).
     public var content: String
     public var isError: Bool
     public var truncated: Bool
@@ -293,12 +294,15 @@ public struct ToolResult: Codable, Hashable, Sendable {
     /// What the person answered, for an `AskUserQuestion` result (83, #407), in question order; nil = not a question
     /// result or an older daemon.
     public var questionAnswers: [QuestionAnswer]?
+    /// UTF-8 bytes of text left out of `content` by the cut (143, #868); nil = nothing cut, or an older daemon (which may
+    /// still set `truncated`).
+    public var omittedBytes: Int?
 
     public static let maxContentLength = 32_768
 
     public init(
         toolUseID: String, content: String, isError: Bool, truncated: Bool, images: [ToolResultImage]? = nil,
-        questionAnswers: [QuestionAnswer]? = nil
+        questionAnswers: [QuestionAnswer]? = nil, omittedBytes: Int? = nil
     ) {
         self.toolUseID = toolUseID
         self.content = content
@@ -306,10 +310,11 @@ public struct ToolResult: Codable, Hashable, Sendable {
         self.truncated = truncated
         self.images = images
         self.questionAnswers = questionAnswers
+        self.omittedBytes = omittedBytes
     }
 
     private enum CodingKeys: String, CodingKey {
-        case toolUseID, content, isError, truncated, images, questionAnswers
+        case toolUseID, content, isError, truncated, images, questionAnswers, omittedBytes
     }
 
     /// `images` is tolerant: a malformed list decodes as nil, pictures over `ToolResultImage.maxBytes` or with a width or height outside 1...`maxLongEdge` are dropped and
@@ -326,6 +331,8 @@ public struct ToolResult: Codable, Hashable, Sendable {
         // Tolerant like `images`: malformed = nil, empty = nil, past `QuestionAnswer.maxCount` cut.
         let answers = ((try? container.decodeIfPresent([QuestionAnswer].self, forKey: .questionAnswers)) ?? nil)?.prefix(QuestionAnswer.maxCount)
         questionAnswers = answers.flatMap { $0.isEmpty ? nil : Array($0) }
+        // Malformed or not positive = nil.
+        omittedBytes = (try? container.decodeIfPresent(Int.self, forKey: .omittedBytes)).flatMap { $0.flatMap { $0 > 0 ? $0 : nil } }
     }
 }
 

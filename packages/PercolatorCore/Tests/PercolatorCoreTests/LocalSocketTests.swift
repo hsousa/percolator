@@ -3,6 +3,7 @@ import Foundation
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
+import PercolatorClient
 
 /// The daemon's POSIX local socket (#500): `LocalSocketListener` reads each connection's peer pid at accept, and
 /// `SocketTransport` keeps `FramedConnection`'s contract over the accepted descriptor.

@@ -1,0 +1,335 @@
+import Foundation
+import os
+import PercolatorProtocol
+internal import PercolatorStore
+
+/// The daemon's conversation store (ADR 0026/0028): the one writer of the database's conversation tables. Applies the
+/// recorder's ops in order on its own serial queue (writes are most of its calls), runs fork copies and deletes after
+/// every op queued before them (`sync`), and the daily backups.
+///
+/// Never in the way of agent work: without a database (newer schema, open failure) or after a failed write it runs on,
+/// and each agent gets one warning notice per daemon run.
+actor ConversationLog {
+    /// Who owns an agent's conversation, and the provider's conversation id if the agent has one; nil = no such agent
+    /// (removed, never existed): its rows are dropped.
+    typealias OwnerLookup = @Sendable (AgentID) async -> (owner: ConversationOwner, providerConversationID: String?)?
+    /// Publishes a notice in the agent's conversation.
+    typealias Warn = @Sendable (AgentID, AgentNotice) async -> Void
+
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "conversations")
+
+    private let queue = DispatchSerialQueue(label: "dev.percolator.conversations", qos: .utility)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    nonisolated let recorder = ConversationRecorder()
+    nonisolated let database: DaemonDatabase?
+    private let store: ConversationStore?
+    private let backups: URL?
+    /// Said once to every agent that writes, when set: the database is missing or was restored.
+    private let problem: String?
+    private let owner: OwnerLookup
+    private var warn: Warn?
+    private let now: @Sendable () -> Date
+
+    private struct AgentState {
+        var conversationID: String
+        var nextPosition: Int
+        /// Store position of each slot of the agent's current turn (`ConversationRecorder.Op.items`).
+        var slots: [Int: Int] = [:]
+    }
+
+    private var agents: [AgentID: AgentState] = [:]
+    private var warned: Set<AgentID> = []
+    private var loop: Task<Void, Never>?
+    private var backupLoop: Task<Void, Never>?
+
+    init(
+        database: DaemonDatabase?, backups: URL?, problem: String?, owner: @escaping OwnerLookup,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.database = database
+        store = database.map(ConversationStore.init)
+        self.backups = backups
+        self.problem = problem
+        self.owner = owner
+        self.now = now
+    }
+
+    /// No database at all (tests that don't record; the recorder's ops are applied and dropped).
+    static func disabled() -> ConversationLog {
+        ConversationLog(database: nil, backups: nil, problem: nil, owner: { _ in nil })
+    }
+
+    /// Opens `paths.databaseFile` (`DaemonDatabase.openRecovering`); never throws: a database that can't be used gives a
+    /// log without one, whose warning says why.
+    static func open(paths: PercolatorPaths, owner: @escaping OwnerLookup, now: @escaping @Sendable () -> Date = { Date() }) -> ConversationLog {
+        let backups = paths.databaseBackupsRoot
+        do {
+            let (database, recovery) = try DaemonDatabase.openRecovering(at: paths.databaseFile, backups: backups, now: now())
+            return ConversationLog(database: database, backups: backups, problem: recovery.map(Self.wording), owner: owner, now: now)
+        } catch DaemonDatabaseError.newerSchema(let unknown) {
+            logger.error("Conversation history off: a newer daemon's database (\(unknown, privacy: .public))")
+            let text = "This conversation isn't being saved to history: a newer version of Percolator wrote its database."
+            return ConversationLog(database: nil, backups: nil, problem: text, owner: owner, now: now)
+        } catch {
+            logger.error("Conversation history off: \(error.localizedDescription, privacy: .public)")
+            let text = "This conversation isn't being saved to history: its database couldn't be opened (\(error.localizedDescription))."
+            return ConversationLog(database: nil, backups: nil, problem: text, owner: owner, now: now)
+        }
+    }
+
+    /// The owner lookup over the daemon's sessions: the session holding the agent, its project and the agent's provider.
+    static func owners(in store: StateStore) -> OwnerLookup {
+        { [weak store] agent in
+            guard let session = await store?.session(containingAgent: agent),
+                  let found = session.agents.first(where: { $0.id == agent }) else { return nil }
+            let owner = ConversationOwner(
+                agentID: agent.description, sessionID: session.id.description, projectID: session.projectID.description,
+                provider: found.resolvedProvider.rawValue
+            )
+            return (owner, found.conversationID)
+        }
+    }
+
+    static func wording(_ recovery: DatabaseRecovery) -> String {
+        switch recovery {
+        case let .restored(backup, damaged):
+            "Percolator's history database was damaged and was restored from its backup \(backup.lastPathComponent): history " +
+                "after it is lost. The damaged file is kept at \(damaged.path)."
+        case .startedEmpty(let damaged):
+            "Percolator's history database was damaged and no backup could be restored, so history starts empty. The damaged " +
+                "file is kept at \(damaged.path)."
+        }
+    }
+
+    /// Starts applying the recorder's ops; `warn` publishes the notices.
+    func start(warn: @escaping Warn) {
+        self.warn = warn
+        guard loop == nil else { return }
+        let ops = recorder.ops
+        loop = Task { [weak self] in
+            for await op in ops {
+                guard let self else { return }
+                await self.apply(op)
+            }
+        }
+    }
+
+    /// Returns once every op queued before the call is applied (none queued, or not started: at once).
+    func sync() async {
+        guard loop != nil else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            recorder.enqueue(.barrier { continuation.resume() })
+        }
+    }
+
+    /// Flushes every agent's open turn, applies everything queued and stops backups (daemon shutdown).
+    func shutdown() async {
+        recorder.finishAll()
+        await sync()
+        backupLoop?.cancel()
+        backupLoop = nil
+    }
+
+    // MARK: Ops
+
+    private func apply(_ op: ConversationRecorder.Op) async {
+        switch op {
+        case .barrier(let resume):
+            resume()
+        case let .items(agent, items):
+            guard var state = await state(for: agent) else { return }
+            var writes: [ConversationWrite] = []
+            for (slot, item) in items {
+                let position = state.slots[slot] ?? state.nextPosition
+                if state.slots[slot] == nil {
+                    state.slots[slot] = position
+                    state.nextPosition += 1
+                }
+                do { writes.append(.item(try ConversationRows.row(item, at: position))) } catch {
+                    Self.logger.error("Couldn't encode an item: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            agents[agent] = state
+            await perform(for: agent) { try $0.write(writes, to: state.conversationID) }
+        case let .toolResult(agent, result):
+            guard let state = await state(for: agent) else { return }
+            await perform(for: agent) { try $0.write([.toolResult(try ConversationRows.row(result))], to: state.conversationID) }
+        case let .providerConversationID(agent, id):
+            guard let state = await state(for: agent) else { return }
+            await perform(for: agent) { try $0.setProviderConversationID(id, of: state.conversationID) }
+        case .flush(let agent):
+            agents[agent]?.slots = [:]
+        case .end(let agent):
+            let known = agents.removeValue(forKey: agent)?.conversationID
+            let date = now()
+            await perform(for: agent) { store in
+                guard let id = try known ?? store.openConversation(agentID: agent.description)?.id else { return }
+                try store.endConversation(id, at: date)
+            }
+        }
+    }
+
+    /// The agent's open conversation, opened (or created) at its first write this run; nil without a database or owner.
+    private func state(for agent: AgentID) async -> AgentState? {
+        if let state = agents[agent] { return state }
+        if let problem { await warnOnce(agent, problem) }
+        guard let store, let found = await owner(agent) else { return nil }
+        // Re-checked after the await: another op may have opened it meanwhile.
+        if let state = agents[agent] { return state }
+        do {
+            let record = try store.openConversation(for: found.owner, newID: UUID().uuidString.lowercased(), at: now())
+            if let providerID = found.providerConversationID, record.providerConversationID == nil {
+                try store.setProviderConversationID(providerID, of: record.id)
+            }
+            let state = AgentState(conversationID: record.id, nextPosition: try store.nextPosition(of: record.id))
+            agents[agent] = state
+            return state
+        } catch {
+            await failed(agent, error)
+            return nil
+        }
+    }
+
+    /// Runs `work` on the store, once more if it throws (a busy database); then drops it and warns.
+    private func perform(for agent: AgentID, _ work: (ConversationStore) throws -> Void) async {
+        guard let store else { return }
+        do {
+            try work(store)
+        } catch {
+            do { try work(store) } catch { await failed(agent, error) }
+        }
+    }
+
+    private func failed(_ agent: AgentID, _ error: any Error) async {
+        Self.logger.error("Couldn't save \(agent, privacy: .public)'s conversation: \(error.localizedDescription, privacy: .public)")
+        await warnOnce(agent, "Part of this conversation couldn't be saved to history (\(error.localizedDescription)).")
+    }
+
+    private func warnOnce(_ agent: AgentID, _ text: String) async {
+        guard let warn, warned.insert(agent).inserted else { return }
+        await warn(agent, AgentNotice(level: .warning, text: text, sentAt: now()))
+    }
+
+    // MARK: Fork, deletes
+
+    /// Copies the rows of `source`'s conversation holding reply `messageID` through the end of its turn into a new open
+    /// conversation of `owner` (the fork's agent) with the fork's provider id. Without such rows (a conversation from
+    /// before the store) the fork starts empty. Never throws: the provider fork already succeeded.
+    func fork(
+        source: AgentID, messageID: String, into agent: AgentID, of session: Session, providerConversationID: String
+    ) async {
+        let owner = ConversationOwner(
+            agentID: agent.description, sessionID: session.id.description, projectID: session.projectID.description,
+            provider: (session.agents.first { $0.id == agent }?.resolvedProvider ?? .claude).rawValue
+        )
+        await sync()
+        guard let store else { return }
+        let date = now()
+        do {
+            let record = ConversationRecord(
+                id: UUID().uuidString.lowercased(), owner: owner, providerConversationID: providerConversationID, startedAt: date
+            )
+            if let found = try store.locate(messageID: messageID, agentID: source.description) {
+                try store.fork(found.conversationID, through: try Self.turnEnd(after: found, in: store), into: record)
+            } else {
+                _ = try store.openConversation(for: owner, newID: record.id, at: date)
+                try store.setProviderConversationID(providerConversationID, of: record.id)
+            }
+        } catch {
+            Self.logger.error("Couldn't copy \(source, privacy: .public)'s rows to its fork: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// The last position of the turn holding `found`: its result or exit, or the item before the next top-level prompt
+    /// (a turn interrupted without a result), whichever comes first; else the conversation's last item (the provider fork keeps no more).
+    private static func turnEnd(after found: (conversationID: String, position: Int), in store: ConversationStore) throws -> Int {
+        let id = found.conversationID
+        let end = try store.firstPosition(of: ["turnResult", "processExit"], from: found.position, in: id)
+        // A subagent's prompt is a `.user` item inside the turn, not the next turn's.
+        let decoder = PercolatorJSON.decoder()
+        let nextPrompt = try store.items(of: id, kind: "user", from: found.position + 1).first { row in
+            guard case .user(let message) = try? decoder.decode(ConversationItem.self, from: row.payload) else { return false }
+            return message.parentToolUseID == nil
+        }.map { $0.position - 1 }
+        if let cut = [end, nextPrompt].compactMap(\.self).min() { return cut }
+        return try store.nextPosition(of: id) - 1
+    }
+
+    /// Deletes the project's conversations (`removeProject`) once everything queued is applied.
+    func deleteConversations(projectID: ProjectID) async {
+        await sync()
+        dropState { $0.projectID == projectID.description }
+        await deleteLogged { try $0.deleteConversations(projectID: projectID.description) }
+    }
+
+    /// Deletes the session's conversations (a failed create's `removeSession`).
+    func deleteConversations(sessionID: SessionID) async {
+        await sync()
+        dropState { $0.sessionID == sessionID.description }
+        await deleteLogged { try $0.deleteConversations(sessionID: sessionID.description) }
+    }
+
+    private func dropState(where matches: (ConversationOwner) -> Bool) {
+        guard let store else { return }
+        for (agent, state) in agents {
+            if let record = try? store.conversation(state.conversationID), matches(record.owner) { agents[agent] = nil }
+        }
+    }
+
+    private func deleteLogged(_ work: (ConversationStore) throws -> Int) async {
+        guard let store else { return }
+        do { _ = try work(store) } catch {
+            Self.logger.error("Couldn't delete conversations: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    // MARK: Reads (tests and #869)
+
+    /// The agent's stored conversations, oldest first, each rebuilt (`ConversationRows.conversation`).
+    func conversations(of agent: AgentID) async -> [(record: ConversationRecord, conversation: Conversation)] {
+        await sync()
+        guard let store, let records = try? store.conversations(agentID: agent.description) else { return [] }
+        return records.map { record in
+            let items = (try? store.items(of: record.id)) ?? []
+            let results = (try? store.toolResults(of: record.id)) ?? []
+            return (record, ConversationRows.conversation(items: items, results: results) { try? store.blob($0) })
+        }
+    }
+
+    // MARK: Backups
+
+    /// Takes a backup whenever the newest is a day old, checking every `interval` on `clock`, until `shutdown`.
+    func startBackups(clock: any Clock<Duration>, interval: Duration = .seconds(3600)) {
+        guard backupLoop == nil, let database, let backups else { return }
+        let now = now
+        backupLoop = Task {
+            while !Task.isCancelled {
+                do {
+                    _ = try await BlockingIO.run {
+                        guard BackupRotation.isDue(in: backups, now: now()) else { return }
+                        try BackupRotation.backUp(database, into: backups, now: now())
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    Self.logger.error("Database backup failed: \(error.localizedDescription, privacy: .public)")
+                }
+                do { try await clock.sleep(for: interval) } catch { return }
+            }
+        }
+    }
+
+    /// Allocated bytes of the database (file + WAL companions) and of its backup folder; nil for what doesn't exist.
+    /// Blocking: callers run it on `BlockingIO`.
+    nonisolated static func sizes(paths: PercolatorPaths) -> (database: Int64?, backups: Int64?) {
+        let manager = FileManager.default
+        let files = [paths.databaseFile.path, paths.databaseFile.path + "-wal", paths.databaseFile.path + "-shm"]
+            .filter { manager.fileExists(atPath: $0) }
+        let backups = paths.databaseBackupsRoot.path
+        return (
+            files.isEmpty ? nil : files.map { DiskSizer.allocatedBytes(of: $0) }.reduce(0, +),
+            manager.fileExists(atPath: backups) ? DiskSizer.allocatedBytes(of: backups) : nil
+        )
+    }
+}

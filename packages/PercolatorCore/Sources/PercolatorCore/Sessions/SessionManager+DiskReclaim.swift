@@ -36,8 +36,10 @@ extension SessionManager {
     private func reclaimCandidates(_ project: Project) async -> [DiskReclaimEntry] {
         var entries: [DiskReclaimEntry] = []
         let context = await disposableContext(project, rules: await configs.config(for: project).disposable)
-        if let context, !context.rules.isEmpty {
-            var targets: [String] = []
+        let checkouts = await diskCheckouts(project)
+        let artifacts = await cleaner?.artifacts(of: checkouts.map(\.path)) ?? [:]
+        if let context {
+            var targets = artifacts.values.flatMap(\.expiredSimulators).map(\.directory.path)
             for checkout in context.checkouts {
                 let plan = await disposableSweeper.plan(checkout: checkout, rules: context.rules, protected: context.protected)
                 let caseInsensitive = await BlockingIO.runToCompletion { plan.root.isOnCaseInsensitiveVolume }
@@ -48,8 +50,6 @@ extension SessionManager {
                 entries.append(DiskReclaimEntry(item: DiskReclaimItem(kind: .automatic), bytes: bytes, outcome: .candidate))
             }
         }
-        let checkouts = await diskCheckouts(project)
-        let artifacts = await cleaner?.artifacts(of: checkouts.map(\.path)) ?? [:]
         for checkout in checkouts where checkout.slot == .free {
             let own = artifacts[checkout.path] ?? CheckoutArtifacts()
             let bytes = await BlockingIO.runToCompletion { Self.size(of: checkout.path, own) }
@@ -63,7 +63,9 @@ extension SessionManager {
                 entries.append(DiskReclaimEntry(item: DiskReclaimItem(kind: .slotBuildOutput, path: checkout.path), bytes: bytes, outcome: .candidate))
             }
         }
-        for simulator in artifacts.values.flatMap(\.simulators).sorted(by: { $0.udid < $1.udid }) where simulator.isShutDown {
+        // An expired one goes whole with the `automatic` item: never counted twice.
+        for simulator in artifacts.values.flatMap(\.simulators).sorted(by: { $0.udid < $1.udid })
+        where simulator.isShutDown && !simulator.isExpired {
             let caches = await BlockingIO.runToCompletion { SimulatorCaches.folders(inDevice: simulator.directory) }
             guard !caches.isEmpty else { continue }
             let bytes = await BlockingIO.runToCompletion { caches.map { DiskSizer.allocatedBytes(of: $0) }.reduce(0, +) }
@@ -177,7 +179,8 @@ extension SessionManager {
     private func reclaimAutomatic(_ project: Project) async -> AutomaticOutcome {
         guard !removingProjects.contains(project.id) else { return .gone }
         let rules = await configs.config(for: project).disposable
-        guard !rules.isEmpty else { return .noRules }
+        let expired = await expiredSimulators(of: await diskCheckouts(project)).values.flatMap { $0 }
+        guard !rules.isEmpty || !expired.isEmpty else { return .noRules }
         guard let context = await disposableContext(project, rules: rules) else { return .unknown }
         var freed: Int64 = 0
         var removedAny = false
@@ -188,7 +191,28 @@ extension SessionManager {
             freed += result.bytes
             removedAny = removedAny || result.removedAny
         }
-        return .swept(bytes: freed, removedAny: removedAny)
+        guard !removingProjects.contains(project.id) else { return .gone }
+        let devices = await deleteExpiredSimulators(expired)
+        return .swept(bytes: freed + devices.bytes, removedAny: removedAny || !devices.paths.isEmpty)
+    }
+
+    // MARK: Expired simulators
+
+    /// The expired private simulators (#1019) of each of `checkouts`, by checkout path.
+    func expiredSimulators(of checkouts: [DiskCheckout]) async -> [String: [RegisteredSimulator]] {
+        (await cleaner?.artifacts(of: checkouts.map(\.path)) ?? [:]).mapValues(\.expiredSimulators)
+    }
+
+    /// Deletes those of `simulators` still expired: what their folders held, and the folders gone.
+    func deleteExpiredSimulators(_ simulators: [RegisteredSimulator]) async -> (bytes: Int64, paths: [String]) {
+        guard let cleaner, !simulators.isEmpty else { return (0, []) }
+        // Measured first: nothing is left to measure afterwards.
+        let sizes = await BlockingIO.runToCompletion {
+            simulators.map { (simulator: $0, bytes: DiskSizer.allocatedBytes(of: $0.directory.path)) }
+        }
+        let gone = await cleaner.deleteExpiredSimulators(Set(simulators.map(\.udid)))
+        let deleted = sizes.filter { gone.contains($0.simulator.udid) }
+        return (deleted.map(\.bytes).reduce(0, +), deleted.map(\.simulator.directory.path))
     }
 
     /// Runs `work` as the project's newest disposable sweep: after the cleanups and sweeps queued before it, and before

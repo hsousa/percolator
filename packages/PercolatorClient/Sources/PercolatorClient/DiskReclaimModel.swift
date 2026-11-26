@@ -125,7 +125,7 @@ public final class DiskReclaimModel: Identifiable {
         let (title, detail): (String, String) = switch item.kind {
         case .automatic:
             (String(localized: "Disposable build output"),
-             String(localized: "What the project's disk.disposable rules delete on their own"))
+             String(localized: "What the disk.disposable rules delete, and private simulators unused for 14 days"))
         case .freeSlot:
             (String(localized: "Free worktree"), String(localized: "\(folder) and its build caches move to the trash"))
         case .slotBuildOutput:

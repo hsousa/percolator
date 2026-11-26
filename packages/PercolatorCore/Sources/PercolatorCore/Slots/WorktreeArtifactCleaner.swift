@@ -12,16 +12,25 @@ protocol WorktreeArtifactCleaning: Sendable {
     /// Read-only (#804): the DerivedData folders and xcslot-registered simulators of each of `checkouts` (canonical
     /// paths), each one given to the deepest checkout holding its workspace or worktree. Checkouts with none are absent.
     func artifacts(of checkouts: [String]) async -> [String: CheckoutArtifacts]
+    /// Deletes the expired private simulators (`SimulatorExpiry`) among `udids`, nil = in the whole registry, each
+    /// judged again at its turn. The udids that are gone.
+    @discardableResult
+    func deleteExpiredSimulators(_ udids: Set<String>?) async -> Set<String>
 }
 
 extension WorktreeArtifactCleaning {
     func artifacts(of checkouts: [String]) async -> [String: CheckoutArtifacts] { [:] }
+    @discardableResult
+    func deleteExpiredSimulators(_ udids: Set<String>?) async -> Set<String> { [] }
 }
 
 /// What Xcode and the simulator keep for one checkout, outside it (#804).
 struct CheckoutArtifacts: Sendable, Equatable {
     var derivedData: [URL] = []
     var simulators: [RegisteredSimulator] = []
+
+    /// Disposable like the project's declared paths (#1019).
+    var expiredSimulators: [RegisteredSimulator] { simulators.filter(\.isExpired) }
 }
 
 /// A simulator xcslot registered to a checkout.
@@ -31,6 +40,8 @@ struct RegisteredSimulator: Sendable, Equatable {
     var directory: URL
     /// `simctl list` reports it `Shutdown`; false when it is in any other state or the list couldn't be read.
     var isShutDown: Bool
+    /// A private simulator `deleteExpiredSimulators` would delete now.
+    var isExpired = false
 }
 
 /// Deletes the worktree's DerivedData folders (matched by `info.plist` `WorkspacePath`) and the simulators `xcslot`
@@ -50,23 +61,34 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
     private let derivedData: (@Sendable () -> URL?)?
     private let context: @Sendable () async -> Context
     private let runner: any CommandRunning
+    private let now: @Sendable () -> Date
+    /// Whether the daemon uses a udid: a service hold or attach, or a session tab showing it.
+    private let isInUse: @Sendable (String) async -> Bool
     private let io = DispatchQueue(label: "percolator.slots.cleanup")
 
     init(
         derivedData: (@Sendable () -> URL?)? = nil, home: URL = FileManager.default.homeDirectoryForCurrentUser,
         sims: @escaping @Sendable () async -> SimRegistry, runner: any CommandRunning = ProcessRunner(),
-        xcrun: URL = URL(filePath: "/usr/bin/xcrun")
+        xcrun: URL = URL(filePath: "/usr/bin/xcrun"), now: @escaping @Sendable () -> Date = { Date() },
+        isInUse: @escaping @Sendable (String) async -> Bool = { _ in false }
     ) {
         self.derivedData = derivedData
         self.context = { Context(sims: await sims(), home: home, xcrun: xcrun) }
         self.runner = runner
+        self.now = now
+        self.isInUse = isInUse
     }
 
     /// Production: store root from `XCSLOT_HOME` (as the monitor), `HOME` for the default DerivedData, `XCSLOT_XCRUN`
     /// (the CLI's test hook) for `xcrun`; read when a clean first runs.
-    init(environment: @escaping @Sendable () async -> [String: String], runner: any CommandRunning = ProcessRunner()) {
+    init(
+        environment: @escaping @Sendable () async -> [String: String], runner: any CommandRunning = ProcessRunner(),
+        isInUse: @escaping @Sendable (String) async -> Bool
+    ) {
         derivedData = nil
         self.runner = runner
+        now = { Date() }
+        self.isInUse = isInUse
         context = {
             let values = await environment()
             let home = values["HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.homeDirectoryForCurrentUser
@@ -132,26 +154,87 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
         }
         for (owner, folder) in derived { result[owner, default: CheckoutArtifacts()].derivedData.append(folder) }
         let registry = context.sims
-        let entries = await onIO { () -> [(String, String)] in
+        let entries = await onIO { () -> [(String, SimRegistry.Entry)] in
             ((try? registry.entries()) ?? []).compactMap { entry in
-                owner(URL(fileURLWithPath: entry.worktree, isDirectory: true).canonicalized.path).map { ($0, entry.udid) }
+                owner(URL(fileURLWithPath: entry.worktree, isDirectory: true).canonicalized.path).map { ($0, entry) }
             }
         }
         guard !entries.isEmpty else { return result }
-        let devices = await listedDevices(xcrun: context.xcrun)
+        let listing = await listedDevices(xcrun: context.xcrun)
         let fallback = context.home.appending(path: "Library/Developer/CoreSimulator/Devices", directoryHint: .isDirectory)
-        for (owner, udid) in entries {
-            let listed = devices[udid]
+        for (owner, entry) in entries {
+            let udid = entry.udid
+            let listed = listing?[udid]
+            var expired = false
+            if let listing { expired = await isDeletable(entry, listing: listing, context: context) }
             result[owner, default: CheckoutArtifacts()].simulators.append(RegisteredSimulator(
                 udid: udid, directory: listed?.directory ?? fallback.appending(path: udid, directoryHint: .isDirectory),
-                isShutDown: listed?.state == "Shutdown"
+                isShutDown: listed?.state == "Shutdown", isExpired: expired
             ))
         }
         return result
     }
 
-    /// `simctl list devices --json` by udid: state and device folder (the parent of `dataPath`); empty when it fails.
-    private func listedDevices(xcrun: URL) async -> [String: (state: String, directory: URL?)] {
+    // MARK: Expiry
+
+    @discardableResult
+    func deleteExpiredSimulators(_ udids: Set<String>?) async -> Set<String> {
+        let context = await context()
+        let registry = context.sims
+        // An unreadable registry names none.
+        let entries = await onIO { (try? registry.entries()) ?? [] }
+        let named = entries.filter { SimulatorExpiry.isPrivate($0) && udids?.contains($0.udid) != false }
+        guard !named.isEmpty, let listing = await listedDevices(xcrun: context.xcrun) else { return [] }
+        let date = now()
+        var gone: Set<String> = []
+        for entry in named where SimulatorExpiry.isExpired(entry, listing: listing, now: date) {
+            if await deleteIfStillExpired(entry, context: context) { gone.insert(entry.udid) }
+        }
+        return gone
+    }
+
+    /// Expired, nobody leasing it (unprobeable = leased) and not in use by the daemon.
+    private func isDeletable(_ entry: SimRegistry.Entry, listing: [String: SimulatorExpiry.Listed], context: Context) async -> Bool {
+        guard SimulatorExpiry.isExpired(entry, listing: listing, now: now()) else { return false }
+        let devices = Slots.DeviceStore(root: context.sims.root)
+        let udid = entry.udid
+        guard await onIO({ devices.isHeld(udid: udid) }) == false else { return false }
+        return await !isInUse(udid)
+    }
+
+    /// Under the name's ensure lock (held = it is being used right now): registry, device list, lease and holds read
+    /// again, since earlier deletes may have taken minutes. The entry goes before the lock does.
+    private func deleteIfStillExpired(_ entry: SimRegistry.Entry, context: Context) async -> Bool {
+        let registry = context.sims
+        let name = entry.name ?? ""
+        let udid = entry.udid
+        do {
+            guard let lock = try await throwingOnIO({ try registry.tryEnsureLock(name: name) }) else { return false }
+            defer { lock.release() }
+            // The slow list first: the entry (a run may have just touched it) is read right before the delete.
+            guard let listing = await listedDevices(xcrun: context.xcrun),
+                  let current = try await throwingOnIO({ try registry.entries().first { $0.udid == udid } }),
+                  await isDeletable(current, listing: listing, context: context),
+                  await delete(udid: udid, xcrun: context.xcrun) else { return false }
+            Self.logger.info("deleted expired simulator \(udid, privacy: .public) (\(name, privacy: .public))")
+            await forget([udid], in: registry)
+            return true
+        } catch {
+            Self.logger.error("Couldn't expire simulator \(udid, privacy: .public): \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    private func forget(_ udids: Set<String>, in registry: SimRegistry) async {
+        do {
+            try await throwingOnIO { try registry.remove(udids: udids) }
+        } catch {
+            Self.logger.error("Couldn't update the simulator registry: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// `simctl list devices --json` by udid (device folder = the parent of `dataPath`); nil when it fails.
+    private func listedDevices(xcrun: URL) async -> [String: SimulatorExpiry.Listed]? {
         struct Listing: Decodable {
             struct Device: Decodable {
                 var udid: String
@@ -166,17 +249,19 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
             )
             guard result.status == 0 else {
                 Self.logger.error("simctl list failed (\(result.status)): \(result.stderr, privacy: .public)")
-                return [:]
+                return nil
             }
             let listing = try JSONDecoder().decode(Listing.self, from: Data(result.stdout.utf8))
-            var devices: [String: (state: String, directory: URL?)] = [:]
+            var devices: [String: SimulatorExpiry.Listed] = [:]
             for device in listing.devices.values.joined() {
-                devices[device.udid] = (device.state, device.dataPath.map { URL(fileURLWithPath: $0, isDirectory: true).deletingLastPathComponent() })
+                devices[device.udid] = SimulatorExpiry.Listed(
+                    state: device.state,
+                    directory: device.dataPath.map { URL(fileURLWithPath: $0, isDirectory: true).deletingLastPathComponent() })
             }
             return devices
         } catch {
             Self.logger.error("simctl list failed: \(String(describing: error), privacy: .public)")
-            return [:]
+            return nil
         }
     }
 
@@ -309,11 +394,7 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
         var gone: Set<String> = []
         for entry in entries where await delete(udid: entry.udid, xcrun: context.xcrun) { gone.insert(entry.udid) }
         guard !gone.isEmpty else { return }
-        do {
-            try await throwingOnIO { [gone] in try registry.remove(udids: gone) }
-        } catch {
-            Self.logger.error("Couldn't update the simulator registry: \(String(describing: error), privacy: .public)")
-        }
+        await forget(gone, in: registry)
     }
 
     /// True when the simulator no longer exists.

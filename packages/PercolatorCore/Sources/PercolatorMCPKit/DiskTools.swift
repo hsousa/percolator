@@ -11,7 +11,8 @@ public enum DiskTools {
         name: "disk_usage",
         description: """
             Measure this Percolator session's own checkout: the folder, its Xcode DerivedData and simulators, what the \
-            project declares disposable (disk.disposable in .percolator.json) and a disk_prune would remove now, and the \
+            project declares disposable (disk.disposable in .percolator.json) plus this checkout's private simulators \
+            unused for 14 days, which a disk_prune would remove now, and the \
             volume's free space against the low-space threshold. Scans now (may take a while on a big checkout).
             """,
         inputSchema: SimulatorTools.schema([:])
@@ -24,7 +25,7 @@ public enum DiskTools {
         name: "disk_prune",
         description: """
             Delete what this Percolator session's project declares disposable (disk.disposable) from this session's own \
-            checkout, as the daemon's own cleanup would: ignored files only, never through a symlink, never a folder \
+            checkout, and its private simulators unused for 14 days, as the daemon's own cleanup would: ignored files only, never through a symlink, never a folder \
             holding a live .running marker, nothing while a build runs in the checkout. Use it after heavy runs (tests, \
             VM or perf runs) left big output, never as a routine step. dry_run lists what would go without deleting.
             """,
@@ -60,7 +61,7 @@ public enum DiskTools {
             if let paths = checkout.disposablePaths, paths.isEmpty {
                 lines.append("- declared disposable: nothing to delete now")
             } else if let paths = checkout.disposablePaths {
-                lines.append("- declared disposable, a disk_prune would delete \(bytes(checkout.disposableBytes)):")
+                lines.append("- disposable (declared paths, unused private simulators), a disk_prune would delete \(bytes(checkout.disposableBytes)):")
                 lines += pathLines(paths)
             } else {
                 lines.append("- declared disposable: unknown (no disk.disposable rules, or what is in use can't be told now)")

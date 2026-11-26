@@ -66,6 +66,8 @@ extension SessionManager {
                 disposable = DisposableSweeper.outermost(plan.targets, caseInsensitive: checkout.caseInsensitive)
                     .map { plan.root.path + "/" + $0 }
             }
+            // A non-git project has no prune to take them (the daemon's sweep still does).
+            if project.isGitRepository { disposable += own.expiredSimulators.map(\.directory.path) }
             let sizes = await BlockingIO.runToCompletion { [disposable] in
                 (
                     worktree: DiskSizer.allocatedBytes(of: checkout.path, skipNestedCheckouts: true),

@@ -31,7 +31,8 @@ struct DiskRig {
         let runner = SimctlRunner()
         runner.replies["--json"] = CommandResult(status: 0, stdout: #"{"devices": {}}"#, stderr: "")
         let cleaner = WorktreeArtifactCleaner(
-            derivedData: { derived }, home: temp.url.appending(path: "home", directoryHint: .isDirectory), sims: { registry }, runner: runner)
+            derivedData: { derived }, home: temp.url.appending(path: "home", directoryHint: .isDirectory), sims: { registry }, runner: runner,
+            now: { ManagerFixture.now })
         let f = try await ManagerFixture.make(cleaner: cleaner, worktreeReuse: true)
         try GitFixture.write("results/\n", to: ".gitignore", in: f.repo)
         try await GitFixture.git(["add", ".gitignore"], in: f.repo)
@@ -107,6 +108,17 @@ struct DiskRig {
         try write(cacheBytes, at: cacheDirectory(udid, "coresymbolicationd") + "/blob")
         try write(cacheBytes, at: cacheDirectory(udid, "PRBPosterExtensionDataStore") + "/blob")
     }
+
+    /// A private simulator of `checkout` last used `daysAgo` before the fixture's now, with a device folder of `bytes`.
+    @discardableResult
+    func privateSimulator(_ udid: String, for checkout: String, bytes: Int = 60_000, daysAgo: Double) throws -> String {
+        try registry.register(
+            udid: udid, worktree: checkout, name: "ptr-\(udid)", now: ManagerFixture.now.addingTimeInterval(-daysAgo * Self.day))
+        try write(bytes, at: devices.appending(path: "\(udid)/data/blob").path)
+        return devices.appending(path: udid).path
+    }
+
+    var deletedSimulators: [String] { runner.simctlCalls.filter { $0.dropFirst().first == "delete" }.compactMap(\.last) }
 
     func cacheDirectory(_ udid: String, _ which: String) -> String {
         let data = devices.appending(path: "\(udid)/data").path

@@ -7,6 +7,8 @@ import Slots
 /// names; unused = no xcslot device lease, no service hold and no session tab showing it.
 actor SimulatorIdleShutdown {
     static let interval = Duration.seconds(60)
+    /// How stale a booted device's recorded use gets before it is written again.
+    static let touchAfter: TimeInterval = 3600
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "simulators")
 
@@ -19,6 +21,8 @@ actor SimulatorIdleShutdown {
     private let shownUDIDs: @Sendable () async -> Set<String>
     private let sleep: @Sendable () async throws -> Void
     private let elapsed: @Sendable () -> Duration
+    /// Dates the recorded uses.
+    private let now: @Sendable () -> Date
     /// Registry reads and lease probes block on files: never on the cooperative pool.
     private let io = DispatchQueue(label: "percolator.simulators.idle")
     /// Per uppercased udid: `elapsed()` when it was first seen unused, since last seen otherwise.
@@ -28,8 +32,9 @@ actor SimulatorIdleShutdown {
     init(
         service: SimulatorService, environment: @escaping @Sendable () async -> [String: String],
         minutes: @escaping @Sendable () -> Int, shownUDIDs: @escaping @Sendable () async -> Set<String>,
-        clock: any Clock<Duration> = ContinuousClock()
+        clock: any Clock<Duration> = ContinuousClock(), now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.now = now
         self.service = service
         self.environment = environment
         self.minutes = minutes
@@ -54,22 +59,28 @@ actor SimulatorIdleShutdown {
     /// One look at the private simulators. A failed device list read changes nothing; an unreadable registry names none.
     func check() async {
         let limit = minutes()
-        guard limit > 0 else {
-            idleSince = [:]
-            return
-        }
         let values = await environment()
         let store = await SlotMonitor.resolveStore(environment: { values })
         let sims = store.sims
         let entries = await onIO { (try? sims.entries()) ?? [] }
         let registered = Set(entries.filter { $0.name != nil }.map { $0.udid.uppercased() })
-        guard !registered.isEmpty else {
+        // A booted private device is in use, however it is driven: recorded so it never expires (#1019). Also while off.
+        let date = now()
+        let stale = entries.filter {
+            SimulatorExpiry.isPrivate($0) && SimulatorExpiry.untouched($0, now: date) >= Self.touchAfter
+        }
+        guard !registered.isEmpty, limit > 0 || !stale.isEmpty else {
             idleSince = [:]
             return
         }
         let booted: Set<String>
         do { booted = try await service.bootedUDIDs() } catch {
             log("simulator list failed: \(error)")
+            return
+        }
+        await touch(stale.filter { booted.contains($0.udid.uppercased()) }, in: sims, at: date)
+        guard limit > 0 else {
+            idleSince = [:]
             return
         }
         let candidates = registered.intersection(booted)
@@ -95,6 +106,17 @@ actor SimulatorIdleShutdown {
                 log("could not shut down idle simulator \(udid): \(error)")
             }
         }
+    }
+
+    private func touch(_ entries: [SimRegistry.Entry], in sims: SimRegistry, at date: Date) async {
+        guard !entries.isEmpty else { return }
+        let failure = await onIO { () -> String? in
+            do {
+                for entry in entries { try sims.touch(udid: entry.udid, name: entry.name ?? "", now: date) }
+                return nil
+            } catch { return String(describing: error) }
+        }
+        if let failure { log("could not record a simulator's use: \(failure)") }
     }
 
     /// A lease that can't be probed counts as held.

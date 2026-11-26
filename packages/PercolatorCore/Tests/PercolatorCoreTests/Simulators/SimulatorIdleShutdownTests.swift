@@ -240,6 +240,34 @@ private final class Inputs: Sendable {
         }
     }
 
+    /// Whoever drives a booted private simulator, it is in use: never expired for lack of an xcslot run (#1019).
+    @Test(arguments: [20, 0]) func aBootedPrivateSimulatorsUseIsRecorded(minutes: Int) async throws {
+        try await Self.run(register: false) { rig in
+            let old = Date(timeIntervalSinceNow: -2 * 3600)
+            try rig.sims.register(udid: Self.mine, worktree: rig.temp.url.path, name: "ptr-p-w-iPhone 17", now: old)
+            try rig.sims.register(udid: Self.other, worktree: rig.temp.url.path, name: "ptr-p-w-iPad", now: old)
+            rig.inputs.minutes.withLock { $0 = minutes }
+            await rig.check()
+            let used = Dictionary(uniqueKeysWithValues: try rig.sims.entries().map { ($0.udid, $0.lastUsed ?? .distantPast) })
+            #expect((used[Self.mine] ?? .distantPast).timeIntervalSinceNow > -60)
+            #expect((used[Self.other] ?? .distantFuture).timeIntervalSinceNow < -3600, "shut down: not a use")
+        }
+    }
+
+    @Test func aUseThatCannotBeRecordedLeavesTheShutdownWorking() async throws {
+        try await Self.run(register: false) { rig in
+            try rig.sims.register(
+                udid: Self.mine, worktree: rig.temp.url.path, name: "ptr-p-w-iPhone 17", now: Date(timeIntervalSinceNow: -2 * 3600))
+            // A folder where the registry's lock goes: every write fails.
+            let lock = rig.sims.root.appending(path: ".sims.lock")
+            try FileManager.default.removeItem(at: lock)
+            try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+            await rig.check()
+            await rig.check(after: .seconds(20 * 60))
+            #expect(rig.simctl.shutdowns == [Self.mine])
+        }
+    }
+
     @Test func aFailedListSkipsTheCheck() async throws {
         try await Self.run { rig in
             await rig.check()

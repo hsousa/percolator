@@ -290,9 +290,14 @@ public final class Daemon: Sendable {
         let hostSettings = Self.makeHostSettings(
             paths: paths, loader: loader, slots: slots, store: store, agents: agents, probes: hostSettingsProbes)
         await agents.onProvidersChanged { [weak hostSettings] in await hostSettings?.refresh() }
+        // Before the manager: its cleanup never deletes a simulator the service holds (#1019).
+        let (simulators, lanes, simulatorStates) = await Self.makeSimulators(
+            simctl: simctl, workerFactory: simWorkerFactory, attachments: attachmentService, validator: simulatorIDValidator, encoders: frameEncoderFactory,
+            pollInterval: simulatorStatePollInterval, chrome: deviceChrome ?? NoDeviceChrome())
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
-            terminals: terminals, accounts: accounts, paths: paths, hostID: hostID, cleaner: Self.makeCleaner(environment: environment)
+            terminals: terminals, accounts: accounts, paths: paths, hostID: hostID,
+            cleaner: Self.makeCleaner(environment: environment, simulators: simulators, store: store)
         )
         // A disposable sweep (#801) skips a checkout an xcslot ticket is held or queued for.
         await manager.setTicketWorktrees { await slots.ticketWorktrees() }
@@ -330,9 +335,6 @@ public final class Daemon: Sendable {
         let shutdownRequests = ShutdownRequests()
         let linkPreviews = linkPreviewsOverride ?? Self.makeLinkPreviews(loader: loader, base: base, version: version)
         let files = FileService(store: store, watches: watches, hub: hub, touched: { [agents] in await agents.touchedPaths(in: $0) })
-        let (simulators, lanes, simulatorStates) = await Self.makeSimulators(
-            simctl: simctl, workerFactory: simWorkerFactory, attachments: attachmentService, validator: simulatorIDValidator, encoders: frameEncoderFactory,
-            pollInterval: simulatorStatePollInterval, chrome: deviceChrome ?? NoDeviceChrome())
         // Under this daemon's home (never `PercolatorHome.root()`): its reap must never reach another home's host.
         // One video stream id space per connection for simulator lanes and browser media (#317).
         let videoStreams = lanes.ids
@@ -665,8 +667,15 @@ public final class Daemon: Sendable {
     }
 
     /// Archive cleanup: the same lazily read environment as the monitor (`XCSLOT_HOME`, `HOME`, `XCSLOT_XCRUN`).
-    private static func makeCleaner(environment: (@Sendable () async -> [String: String])?) -> WorktreeArtifactCleaner {
-        WorktreeArtifactCleaner(environment: { await environment?() ?? ProcessInfo.processInfo.environment })
+    private static func makeCleaner(
+        environment: (@Sendable () async -> [String: String])?, simulators: SimulatorService, store: StateStore
+    ) -> WorktreeArtifactCleaner {
+        WorktreeArtifactCleaner(
+            environment: { await environment?() ?? ProcessInfo.processInfo.environment },
+            isInUse: { udid in
+                if await simulators.isInUse(udid: udid) { return true }
+                return await store.shownSimulatorUDIDs.contains { $0.uppercased() == udid.uppercased() }
+            })
     }
 
     /// The `xcslot` queue monitor: `XCSLOT_HOME` from the injected environment (tests), else this process's (launchd's for

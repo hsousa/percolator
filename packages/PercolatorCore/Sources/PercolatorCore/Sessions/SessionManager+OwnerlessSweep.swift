@@ -2,7 +2,7 @@ import Foundation
 import PercolatorProtocol
 
 /// Leftovers whose owner is gone (#802, ADR 0017): trash entries no cleanup owns, DerivedData of workspaces gone from
-/// Percolator's worktree folders, simulators of gone worktrees. Triggers: committed archive, each `pruneWorktreePools`
+/// Percolator's worktree folders, simulators of gone worktrees; plus expired private simulators (#1019). Triggers: committed archive, each `pruneWorktreePools`
 /// pass (startup, daily); the low-space monitor (#803) goes through `scheduleOwnerlessSweep` too. One queue, daemon-wide.
 extension SessionManager {
     /// Queues a sweep after the running one; one already queued and not started covers this request. Returns at once.
@@ -39,7 +39,11 @@ extension SessionManager {
         let remnants = claimUnownedTrash()
         let roots = await ownerlessRoots()
         async let trash: Void = deleteTrashEntries(remnants)
-        if let cleaner { await cleaner.sweepOwnerless(roots: roots) }
+        if let cleaner {
+            await cleaner.sweepOwnerless(roots: roots)
+            // And every checkout's private simulators nobody touched for `SimulatorExpiry.retention` (#1019).
+            await cleaner.deleteExpiredSimulators(nil)
+        }
         await trash
     }
 

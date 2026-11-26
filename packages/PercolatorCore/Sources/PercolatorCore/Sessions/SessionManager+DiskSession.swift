@@ -9,29 +9,33 @@ extension SessionManager {
     func sessionDiskUsage(session id: SessionID, in project: Project) async throws -> DiskUsage {
         let (checkout, all) = try await sessionCheckout(id, in: project)
         let rules = project.isGitRepository ? await configs.config(for: project).disposable : []
+        // Every checkout's path: artifacts go to the deepest one, so a nested worktree keeps its own DerivedData.
+        let own = await cleaner?.artifacts(of: all.map(\.path))[checkout.path] ?? CheckoutArtifacts()
+        // Expired private simulators are disposable with or without rules, where a prune can run at all (git).
+        let expired = project.isGitRepository ? own.expiredSimulators.map(\.directory.path) : []
         var root = checkout.url
-        // Nil = no rules, or what is in use can't be told (git or xcslot unreadable): never "nothing to delete".
+        // Nil = nothing declared nor expired, or what is in use can't be told (git or xcslot unreadable): never "nothing
+        // to delete".
         var disposable: [String]?
-        if !rules.isEmpty, let context = await disposableContext(project, rules: rules) {
+        if !rules.isEmpty || !expired.isEmpty, let context = await disposableContext(project, rules: rules) {
             let plan = await disposableSweeper.plan(checkout: checkout.url, rules: rules, protected: context.protected)
             root = plan.root
             disposable = DisposableSweeper.outermost(plan.targets, caseInsensitive: checkout.caseInsensitive)
         }
-        // Every checkout's path: artifacts go to the deepest one, so a nested worktree keeps its own DerivedData.
-        let own = await cleaner?.artifacts(of: all.map(\.path))[checkout.path] ?? CheckoutArtifacts()
         let sizes = await BlockingIO.runToCompletion { [root, disposable] in
             (
                 worktree: DiskSizer.allocatedBytes(of: checkout.path, skipNestedCheckouts: true),
                 derivedData: own.derivedData.map { DiskSizer.allocatedBytes(of: $0.path) }.reduce(0, +),
                 simulators: own.simulators.map { DiskSizer.allocatedBytes(of: $0.directory.path) }.reduce(0, +),
-                disposable: (disposable ?? []).map { DiskSizer.allocatedBytes(of: root.path + "/" + $0) }.reduce(0, +)
+                disposable: disposable == nil ? 0 : ((disposable ?? []).map { root.path + "/" + $0 } + expired)
+                    .map { DiskSizer.allocatedBytes(of: $0) }.reduce(0, +)
             )
         }
         // Only the caller's own id: a tool connection sees no other session (`ToolScope.filter`).
         let usage = DiskCheckoutUsage(
             path: checkout.path, sessionIDs: [id], slot: checkout.slot, worktreeBytes: sizes.worktree,
             derivedDataBytes: sizes.derivedData, simulatorBytes: sizes.simulators, disposableBytes: sizes.disposable,
-            disposablePaths: disposable.map { Array($0.prefix(DiskReclaimEntry.maxPaths)) }
+            disposablePaths: disposable.map { Array(($0 + expired).prefix(DiskReclaimEntry.maxPaths)) }
         )
         return DiskUsage(projectID: project.id, scannedAt: now(), volumes: await diskVolumes(of: [checkout.url]), checkouts: [usage])
     }
@@ -84,13 +88,15 @@ extension SessionManager {
         }
         guard !removingProjects.contains(project.id) else { return .failure(Self.noSuchProject(project.id)) }
         let checkout: DiskCheckout
+        let all: [DiskCheckout]
         do {
-            checkout = try await sessionCheckout(id, in: project).checkout
+            (checkout, all) = try await sessionCheckout(id, in: project)
         } catch {
             return .failure(error)
         }
         let rules = await configs.config(for: project).disposable
-        guard !rules.isEmpty else { return skipped("The project declares no disposable paths") }
+        let expired = await expiredSimulators(of: all)[checkout.path] ?? []
+        guard !rules.isEmpty || !expired.isEmpty else { return skipped("The project declares no disposable paths") }
         guard let context = await disposableContext(project, rules: rules) else {
             return skipped("Couldn't tell what is in use (git or xcslot unreadable)")
         }
@@ -106,10 +112,13 @@ extension SessionManager {
         let caseInsensitive = checkout.caseInsensitive
         if dryRun {
             let outer = DisposableSweeper.outermost(plan.targets, caseInsensitive: caseInsensitive)
-            guard !outer.isEmpty else { return skipped("Nothing to delete now") }
-            let bytes = await BlockingIO.runToCompletion { outer.map { DiskSizer.allocatedBytes(of: plan.root.path + "/" + $0) }.reduce(0, +) }
+            let devices = expired.map(\.directory.path)
+            guard !outer.isEmpty || !devices.isEmpty else { return skipped("Nothing to delete now") }
+            let bytes = await BlockingIO.runToCompletion {
+                (outer.map { plan.root.path + "/" + $0 } + devices).map { DiskSizer.allocatedBytes(of: $0) }.reduce(0, +)
+            }
             return .success(DiskReclaimEntry(
-                item: item, bytes: bytes, outcome: .candidate, paths: Array(outer.prefix(DiskReclaimEntry.maxPaths))))
+                item: item, bytes: bytes, outcome: .candidate, paths: Array((outer + devices).prefix(DiskReclaimEntry.maxPaths))))
         }
         // Planning awaited git: a queued build may have started since. Read again right before deleting.
         if let ticketWorktrees {
@@ -125,9 +134,11 @@ extension SessionManager {
         }
         guard !removingProjects.contains(project.id) else { return .failure(Self.noSuchProject(project.id)) }
         let result = await BlockingIO.runToCompletion { ReclaimDeletion.matches(plan.targets, in: plan.root) }
-        guard result.removedAny else { return skipped("Nothing to delete, or a build is using it") }
-        let removed = DisposableSweeper.outermost(result.removed, caseInsensitive: caseInsensitive)
+        let devices = await deleteExpiredSimulators(expired)
+        guard result.removedAny || !devices.paths.isEmpty else { return skipped("Nothing to delete, or a build is using it") }
+        let removed = DisposableSweeper.outermost(result.removed, caseInsensitive: caseInsensitive) + devices.paths
         return .success(DiskReclaimEntry(
-            item: item, bytes: result.bytes, outcome: .removed, paths: Array(removed.prefix(DiskReclaimEntry.maxPaths))))
+            item: item, bytes: result.bytes + devices.bytes, outcome: .removed,
+            paths: Array(removed.prefix(DiskReclaimEntry.maxPaths))))
     }
 }

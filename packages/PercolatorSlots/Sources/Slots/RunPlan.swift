@@ -230,9 +230,10 @@ public enum CLIParse {
         }
     }
 
-    /// Queued execution of a shimmed `command` (the real tool): xcode pool, weight 1, `XCSLOT_MAX_WAIT` rules of `run`.
-    public static func shimRunOptions(command: [String], environment: [String: String]) -> RunOptions {
-        var options = RunOptions(command: command)
+    /// Queued execution of a shimmed `command` (the real tool), run from `directory` in the checkout at `root`: xcode
+    /// pool, `ShimLabel`, that label's history weight (`auto:1`), `XCSLOT_MAX_WAIT` rules of `run`.
+    public static func shimRunOptions(command: [String], environment: [String: String], directory: String, root: String) -> RunOptions {
+        var options = RunOptions(autoWeight: true, label: ShimLabel.make(command: command, directory: directory, root: root), command: command)
         applyEnvironmentMaxWait(&options, environment: environment)
         applyLimits(&options, maxRun: nil, maxIdle: nil, environment: environment)
         return options

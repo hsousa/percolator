@@ -317,12 +317,20 @@ import Testing
     }
 
     @Test func shimRunOptionsMaxWait() {
-        let base = CLIParse.shimRunOptions(command: ["/x/swift", "build"], environment: [:])
-        #expect(base == RunOptions(pool: "xcode", weight: 1, label: nil, maxWait: .seconds(3600), maxRun: .seconds(3600), maxIdle: .seconds(600), command: ["/x/swift", "build"]))
-        let honoured = CLIParse.shimRunOptions(command: ["c"], environment: ["XCSLOT_MAX_WAIT": "5m"])
+        func options(_ command: [String], _ environment: [String: String] = [:]) -> RunOptions {
+            CLIParse.shimRunOptions(command: command, environment: environment, directory: "/w", root: "/w")
+        }
+        let base = options(["/x/swift", "build"])
+        #expect(
+            base == RunOptions(
+                pool: "xcode", weight: 1, autoWeight: true, label: "swift build", maxWait: .seconds(3600), maxRun: .seconds(3600),
+                maxIdle: .seconds(600), command: ["/x/swift", "build"]
+            )
+        )
+        let honoured = options(["c"], ["XCSLOT_MAX_WAIT": "5m"])
         #expect(honoured.maxWait == .seconds(300))
         #expect(honoured.ignoredMaxWait == nil)
-        let bad = CLIParse.shimRunOptions(command: ["c"], environment: ["XCSLOT_MAX_WAIT": "soon"])
+        let bad = options(["c"], ["XCSLOT_MAX_WAIT": "soon"])
         #expect(bad.maxWait == .seconds(3600))
         #expect(bad.ignoredMaxWait == "soon")
     }

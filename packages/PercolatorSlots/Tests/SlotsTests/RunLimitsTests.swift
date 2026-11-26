@@ -73,13 +73,14 @@ import Testing
     }
 
     @Test func shimRunOptionsUseEnvironmentAndDefaults() {
-        let plain = CLIParse.shimRunOptions(command: ["xcodebuild"], environment: [:])
+        func options(_ command: [String], _ environment: [String: String] = [:]) -> RunOptions {
+            CLIParse.shimRunOptions(command: command, environment: environment, directory: "/w", root: "/w")
+        }
+        let plain = options(["xcodebuild"])
         #expect(plain.maxRun == .seconds(3600) && plain.maxIdle == .seconds(600))
-        let env = CLIParse.shimRunOptions(
-            command: ["xcodebuild"], environment: ["XCSLOT_MAX_RUN": "3h", "XCSLOT_MAX_IDLE": "0"]
-        )
+        let env = options(["xcodebuild"], ["XCSLOT_MAX_RUN": "3h", "XCSLOT_MAX_IDLE": "0"])
         #expect(env.maxRun == .seconds(10_800) && env.maxIdle == .zero)
-        let bad = CLIParse.shimRunOptions(command: ["swift"], environment: ["XCSLOT_MAX_RUN": "x", "XCSLOT_MAX_IDLE": "y"])
+        let bad = options(["swift"], ["XCSLOT_MAX_RUN": "x", "XCSLOT_MAX_IDLE": "y"])
         #expect(bad.maxRun == .seconds(3600) && bad.ignoredMaxRun == "x" && bad.ignoredMaxIdle == "y")
     }
 

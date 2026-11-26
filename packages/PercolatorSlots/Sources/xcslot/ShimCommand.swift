@@ -22,7 +22,11 @@ struct ShimCommand {
             return ChildProcess.exec(command, mask: dispositions.inheritedMask)
         case .queue:
             // Fail-safe: a shim never stops the real tool, so a lock-order refusal runs it unqueued (still device-leased).
-            let options = CLIParse.shimRunOptions(command: command, environment: environment)
+            let directory = Paths.currentDirectory
+            let options = CLIParse.shimRunOptions(
+                command: command, environment: environment, directory: directory.path,
+                root: WorkspaceIdentity.detect(from: directory).worktree
+            )
             return await RunCommand(options: options, environment: environment, dispositions: dispositions, unqueuedOnRefusal: tool).execute()
         }
     }

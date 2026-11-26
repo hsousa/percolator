@@ -71,6 +71,33 @@ struct ShimCLITests {
         #expect(fixture.box.tickets().isEmpty, "ticket released")
     }
 
+    /// #1006: a shimmed run is labelled from its command, takes that label's history weight (1 until there is one) and,
+    /// admitted alone, records a run the next suggestion can sample.
+    @Test func shimmedRunPicksUpAHistorySuggestion() async throws {
+        let box = try CLISandbox(budget: 3)
+        let fixture = try await ShimFixture(box: box)
+        // A warm scratch folder: the seeded records are warm.
+        try Data().write(to: box.makeDir(".build").appending(path: "build.db"))
+        #expect(try await fixture.runShim("swift", ["build"]).status == 0)
+        let first = try #require(box.store.history.records().first)
+        #expect(first.label == "swift build" && first.weight == 1)
+        #expect(first.usedAtAdmission == 0 && first.cpuSeconds != nil && first.cold == false)
+
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        for seq in UInt64(100)..<105 {
+            let end = Date()
+            try box.store.history.append(RunRecord(
+                pool: "xcode", seq: seq, pid: 1, label: first.label, command: "c", project: first.project, worktree: first.worktree,
+                weight: 1, budget: 3, usedAtAdmission: 0, jobs: cores, cores: cores, enqueuedAt: end.addingTimeInterval(-60),
+                admittedAt: end.addingTimeInterval(-60), endedAt: end, exit: 0, cpuSeconds: 60 * Double(cores * 2) / 3,
+                peakMemoryBytes: nil
+            ))
+        }
+        #expect(try await fixture.runShim("swift", ["build", "--configuration", "debug"]).status == 0)
+        let last = try #require(box.store.history.records().last)
+        #expect(last.label == "swift build" && last.weight == 2)
+    }
+
     @Test func swiftPackageResolvePassesThroughWithoutTicket() async throws {
         let fixture = try await ShimFixture(box: CLISandbox())
         #expect(try await fixture.runShim("swift", ["package", "resolve"]).status == 0)

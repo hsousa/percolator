@@ -15,6 +15,9 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make(spawnClock: ManualClock())
         let project = try await f.manager.addProject(path: f.repo.path)
         let parent = try await f.rootSession(in: project.id, named: "epic")
+        // The child stays in its turn: one that ends or crashes prompts the parent, whose operation guard that delivery
+        // holds while a test archives it (`sessionBusy`).
+        try f.fake.enqueue(["#await", "#hang"])
         let created = try await f.manager.createSession(
             SessionCreateParams(projectID: project.id, name: "child", workspace: .root, prompt: "go"), parentID: parent.id
         )

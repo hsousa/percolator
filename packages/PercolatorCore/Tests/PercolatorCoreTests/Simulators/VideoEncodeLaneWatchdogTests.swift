@@ -423,7 +423,8 @@ import Testing
         #expect(await pollUntil { inbox.stops == [.unsupported] })
         #expect(await rig.lane.encoderCount == 0)
         #expect(await rig.lane.subscriberCount == 0)
-        #expect(rig.bank.all.allSatisfy { $0.isStopped })
+        // The lane drops the group and sends the stop before the encoder's own stop returns.
+        #expect(await pollUntil { rig.bank.all.allSatisfy { $0.isStopped } })
         #expect(await pollUntil { await !rig.lane.isWatchdogRunning })
         await rig.lane.detach()
     }

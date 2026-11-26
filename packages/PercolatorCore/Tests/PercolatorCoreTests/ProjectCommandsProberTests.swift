@@ -79,7 +79,8 @@ import Testing
             if case .projectUpserted(let stored) = event.event, stored.slashCommands?[.claude] == Self.commands { published = true; break }
         }
         #expect(published)
-        #expect(await r.store.slashCommandDetails[.claude]?.contains(Self.details[0]) == true)
+        // Merged after the project is published.
+        #expect(await waitFor { await r.store.slashCommandDetails[.claude]?.contains(Self.details[0]) == true })
         #expect(r.fake.launchDirectories() == [project.path])
         // `initialize` alone: no usage or settings request.
         #expect(await waitFor { await prober.finishedProbes == 1 })

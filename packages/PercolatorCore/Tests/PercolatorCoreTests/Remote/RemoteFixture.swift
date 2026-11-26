@@ -298,6 +298,10 @@ final class Peer {
         while let envelope = await next() {
             // `remote.status` follows nearly every remote change and reaches remote connections too (see `event`).
             if case .event(let sequenced) = envelope, case .remoteStatusUpdated = sequenced.event { continue }
+            // Turning remote access off or moving it cancels the invitation just before it closes the connections: the
+            // event may or may not get out first.
+            if case .event(let sequenced) = envelope, case .invitationResult(let result) = sequenced.event,
+               result.outcome == .cancelled { continue }
             Issue.record("expected the connection to close, got \(envelope)")
         }
         return true

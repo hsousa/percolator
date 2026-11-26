@@ -29,7 +29,8 @@ struct ClaudeAdapter {
     ]
 
     /// Top-level types that carry nothing a conversation renders (`rate_limit_event` has its own branch in `decode`).
-    /// `command_lifecycle`: a scheduled command (a `/loop` wakeup) changing state; its prompt arrives as its own line.
+    /// `command_lifecycle`: a queued command changing state, a scheduled one (a `/loop` wakeup, whose prompt arrives as
+    /// its own line) or a prompt sent with a `uuid` (the answering result says what the daemon needs).
     static let ignoredTypes: Set<String> = ["keep_alive", "command_lifecycle"]
 
     /// Longest elapsed time a `tool_progress` line may report (about 31 years); a larger one is clamped to it.
@@ -218,6 +219,9 @@ struct ClaudeAdapter {
             let window = contextWindow(json["modelUsage"]).map { [ProviderOutput.contextWindow($0.window, model: $0.model)] } ?? []
             // A turn a background task's notification woke the idle agent for (#484), said right before its end.
             var woken: [ProviderOutput] = json["origin"]?["kind"]?.stringValue == Self.taskNotificationOrigin ? [.taskNotificationTurn] : []
+            // The prompts this turn answered (#992): one Claude folded into a notification's turn is listed here.
+            let answered = json["user_message_uuids"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            if !answered.isEmpty { woken.append(.answeredPrompts(answered)) }
             // A turn refused for its model (#814): said right before its end, so the problem is recorded with it.
             if takeModelNotFound(json, isError: result.isError) { woken.append(.modelUnavailable) }
             // A turn refused by a usage limit: the limit first, so it is recorded before the turn ends.
@@ -824,7 +828,7 @@ struct ClaudeAdapter {
 
     static func userMessage(_ turn: TurnRequest) -> Data {
         guard !turn.attachments.isEmpty else {
-            return line(.object(["type": .string("user"), "message": .object(["role": .string("user"), "content": .string(turn.text)])]))
+            return userLine(.string(turn.text), promptID: turn.promptID)
         }
         var blocks: [JSONValue] = []
         func appendText(_ text: String) {
@@ -852,7 +856,14 @@ struct ClaudeAdapter {
                 ]))
             }
         }
-        return line(.object(["type": .string("user"), "message": .object(["role": .string("user"), "content": .array(blocks)])]))
+        return userLine(.array(blocks), promptID: turn.promptID)
+    }
+
+    /// `uuid` makes Claude name the prompt in the result that answers it (`user_message_uuids`).
+    private static func userLine(_ content: JSONValue, promptID: String?) -> Data {
+        var message: [String: JSONValue] = ["type": .string("user"), "message": .object(["role": .string("user"), "content": content])]
+        if let promptID { message["uuid"] = .string(promptID) }
+        return line(.object(message))
     }
 
     /// The answer to a `can_use_tool` request. `input` is the request's original tool input.

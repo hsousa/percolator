@@ -1,0 +1,1 @@
+FIXED: Fixed an agent turn that ran forever, ignoring Stop, when Claude folded your prompt into another. (#992)

@@ -12,6 +12,8 @@
 #   --then PROMPT        after the first result, send PROMPT as a second turn
 #   --idle SECS          after the last result, keep recording for SECS seconds (turns a background task wakes the idle
 #                        agent for, each a `result` with `origin.kind` "task-notification")
+#   --mid-turn PROMPT    send PROMPT at the first tool call of a turn after the first result (use with --idle and a PROMPT
+#                        whose background task wakes the agent into a turn with a tool call): Claude folds it into that turn
 #   --model MODEL        default: haiku
 #   --notes TEXT         AskUserQuestion answers also carry `annotations`: TEXT as each question's notes, plus the first
 #                        option's preview when it has one
@@ -31,7 +33,7 @@ set -euo pipefail
 root=${0:A:h:h}
 name=$1 prompt=$2
 shift 2
-mode="" deny=0 interrupt=0 stoptask=0 stopped=0 followup="" model=haiku notes="" transcript=0 idle=0 relaunch="" skill="" extra=()
+mode="" deny=0 interrupt=0 stoptask=0 stopped=0 followup="" model=haiku notes="" transcript=0 idle=0 relaunch="" skill="" midturn="" midsent=0 extra=()
 while (( $# )); do
   case $1 in
     --mode) mode=$2; shift 2 ;;
@@ -45,6 +47,7 @@ while (( $# )); do
     --transcript) transcript=1; shift ;;
     --relaunch) relaunch=$2; shift 2 ;;
     --skill) skill=$2; shift 2 ;;
+    --mid-turn) midturn=$2; shift 2 ;;
     --) shift; extra=("$@"); break ;;
     *) print -u2 "unknown option $1"; exit 2 ;;
   esac
@@ -77,10 +80,14 @@ args+=("${extra[@]}")
 
 # As the daemon launches it (`ClaudeLaunch.strippedVariables`): a recording made from inside a Claude session isn't a nested one.
 unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT
+# A prompt as the daemon sends it: with a `uuid`, which the answering result names (`user_message_uuids`).
+user_line() {
+  jq -cn --arg p "$1" --arg id "$(uuidgen | tr '[:upper:]' '[:lower:]')" '{type:"user",uuid:$id,message:{role:"user",content:$p}}'
+}
 record() {
   coproc command claude "${args[@]}" "${@:2}" 2>"$work/stderr"
   claude_pid=$!
-  jq -cn --arg p "$1" '{type:"user",message:{role:"user",content:$p}}' >&p
+  user_line "$1" >&p
   interrupted=0 results=0 deadline=0
   while true; do
     if (( deadline )); then
@@ -118,10 +125,15 @@ record() {
           jq -cn --arg id "$(print -r -- "$line" | jq -r '.task_id')" \
             '{type:"control_request",request_id:"recorder-stop-task",request:{subtype:"stop_task",task_id:$id}}' >&p
         fi ;;
+      assistant/)
+        if [[ -n $midturn ]] && (( results && !midsent )) && print -r -- "$line" | jq -e 'any(.message.content[]; .type == "tool_use")' >/dev/null; then
+          midsent=1
+          user_line "$midturn" >&p
+        fi ;;
       result/*)
         results=$((results + 1))
         if (( results == 1 )) && [[ -n $followup ]]; then
-          jq -cn --arg p "$followup" '{type:"user",message:{role:"user",content:$p}}' >&p
+          user_line "$followup" >&p
         elif (( results < ${results_wanted:-1} )); then
           # A result that may be the last one (`--relaunch`): wait for the next a while, not forever.
           (( deadline )) || deadline=$((SECONDS + 120))

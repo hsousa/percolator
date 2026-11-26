@@ -297,6 +297,17 @@ actor AgentRunner {
     private var wokenInterrupted = false
     /// The ending turn's result said a background task's notification started it (`ProviderOutput.taskNotificationTurn`).
     private var taskNotificationResult = false
+    /// The prompts the ending turn's result said it answered (`ProviderOutput.answeredPrompts`).
+    private var answeredPrompts: [String] = []
+    /// The id of the last prompt written (`TurnRequest.promptID`).
+    private var promptID: String?
+    /// The prompt whose turn `interruptGraceElapsed` ended: a result for it that arrives after all is dropped.
+    private var abandonedPrompt: String?
+    /// The last interrupt written (`ProviderConnection.interrupt(requestID:)`), whose success answer arms `interruptGrace`.
+    private var interruptRequestID: String?
+    private var interruptGraceTimer: Task<Void, Never>?
+    /// Identifies the armed grace; a timer that fires with a stale value does nothing.
+    private var interruptGraceGeneration = 0
     /// A background task stopped running since the last turn ended: the turn it wakes is news.
     private var taskEndedSinceTurn = false
     /// `startTurn` calls waiting for a woken turn that began under them to end (#484).
@@ -341,6 +352,9 @@ actor AgentRunner {
     static let defaultControlTimeout: Duration = .seconds(10)
     /// How long a control request waits for the provider's answer (a handshake step may say otherwise).
     private let controlTimeout: Duration
+    /// How long after an acknowledged interrupt a turn may stay silent, without a result, before the runner ends it (#992).
+    static let interruptGrace: Duration = .seconds(10)
+    private let clock: any Clock<Duration>
     /// The running process's control requests; replaced with each spawn.
     private var control: ControlChannel?
     /// A settings change failed on the running process: it is retired once idle, so the next prompt relaunches with the
@@ -359,13 +373,15 @@ actor AgentRunner {
     init(
         agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() },
         registry: ProcessGroupRegistry = .shared, turnLog: TurnLog? = nil, tasks: TaskBook? = nil, retirementGrace: Duration = .seconds(3),
-        controlTimeout: Duration = AgentRunner.defaultControlTimeout, makeConnection: @escaping @Sendable () -> any ProviderConnection = { ClaudeConnection() },
+        controlTimeout: Duration = AgentRunner.defaultControlTimeout, clock: any Clock<Duration> = ContinuousClock(),
+        makeConnection: @escaping @Sendable () -> any ProviderConnection = { ClaudeConnection() },
         report: @escaping Reporter
     ) {
         self.makeConnection = makeConnection
         connection = makeConnection()
         self.retirementGrace = retirementGrace
         self.controlTimeout = controlTimeout
+        self.clock = clock
         self.agentID = agentID
         self.hub = hub
         self.now = now
@@ -457,6 +473,8 @@ actor AgentRunner {
         interruptUnsent = false
         startFailure = nil
         turnCacheTTL = nil
+        cancelInterruptGrace()
+        answeredPrompts = []
         if kind == .idleCompaction {
             // First, so the owner knows before anything this turn reports (a launch failure too).
             silentTurn = true
@@ -537,7 +555,9 @@ actor AgentRunner {
         } else {
             requestID = "percolator-\(UUID().uuidString.lowercased())"
         }
-        let turn = TurnRequest(text: text, settings: processSettings, requestID: requestID, attachments: attachments)
+        let promptID = UUID().uuidString.lowercased()
+        self.promptID = promptID
+        let turn = TurnRequest(text: text, settings: processSettings, requestID: requestID, promptID: promptID, attachments: attachments)
         connection.beginTurn(idleCompaction: kind == .idleCompaction)
         do {
             try process.write(connection.prompt(turn))
@@ -647,13 +667,69 @@ actor AgentRunner {
 
     /// Writes the connection's interrupt; one it can't encode yet (empty) waits for the prompt's answer (`interruptUnsent`).
     private func sendInterrupt(to process: ManagedProcess) {
-        let message = connection.interrupt()
+        let requestID = "percolator-\(UUID().uuidString.lowercased())"
+        let message = connection.interrupt(requestID: requestID)
         guard !message.isEmpty else {
             interruptUnsent = true
             return
         }
+        interruptRequestID = requestID
         try? process.write(message)
     }
+
+    var isInterruptGraceArmed: Bool { interruptGraceTimer != nil }
+
+    /// Output that shows the turn itself still going; a subagent's, tool activity or a limit says nothing about it.
+    private static func isTurnOutput(_ event: AgentEvent) -> Bool {
+        switch event {
+        case .sessionStarted, .blockStarted, .blockDelta: true
+        case .userMessage(let message): message.parentToolUseID == nil
+        case .messageStarted(let start): start.parentToolUseID == nil
+        case .assistantBlocks(let blocks): blocks.parentToolUseID == nil
+        default: false
+        }
+    }
+
+    /// (Re)starts the wait for an acknowledged interrupt's result; the turn's own output restarts it.
+    private func armInterruptGrace(on source: ManagedProcess) {
+        cancelInterruptGrace()
+        let generation = interruptGraceGeneration
+        let clock = clock
+        interruptGraceTimer = Task { [weak self] in
+            do { try await clock.sleep(for: Self.interruptGrace) } catch { return }
+            await self?.interruptGraceElapsed(generation: generation, on: source)
+        }
+    }
+
+    private func cancelInterruptGrace() {
+        interruptGraceTimer?.cancel()
+        interruptGraceTimer = nil
+        interruptGraceGeneration += 1
+    }
+
+    /// The provider took the interrupt and then said nothing: it has no turn to end (a turn the runner holds open past
+    /// the provider's own, #992), so the runner ends it as interrupted. The process stays.
+    private func interruptGraceElapsed(generation: Int, on source: ManagedProcess) {
+        guard generation == interruptGraceGeneration, source === process, inTurn else { return }
+        Self.logger.log("\(self.name, privacy: .public) reported no result after an interrupt for \(self.agentID.local, privacy: .public); ending the turn")
+        let abandoned = wokenTurn == nil ? promptID : nil
+        // A quiet woken turn the person interrupted ends quiet, as with the result the provider would have sent.
+        taskNotificationResult = wokenTurn != nil
+        answeredPrompts = abandoned.map { [$0] } ?? []
+        abandonedPrompt = nil
+        let result = TurnResult(isError: true, subtype: "error_during_execution", text: nil, durationMs: nil, costUSD: nil)
+        apply(.event(.turnCompleted(result)), from: source)
+        abandonedPrompt = abandoned
+    }
+
+    /// Whether the ending result answers only a turn the runner already ended (`interruptGraceElapsed`). Never one that
+    /// ends a woken turn: Claude ran that prompt after all, and this is the only result closing it.
+    private var isAbandonedResult: Bool {
+        guard wokenTurn == nil, let abandonedPrompt, answeredPrompts.contains(abandonedPrompt) else { return false }
+        return promptID == abandonedPrompt || !answersCurrentPrompt
+    }
+
+    private var answersCurrentPrompt: Bool { promptID.map(answeredPrompts.contains) ?? false }
 
     /// A typed message declines what the agent asks (#930): while `requestID` is pending, interrupts the turn, then denies
     /// every pending request (interrupt first, so the agent never carries on from a denial). False, doing nothing, when it
@@ -1062,11 +1138,19 @@ actor AgentRunner {
     private func apply(_ message: ProviderOutput, from source: ManagedProcess) {
         // Never apply output from a process that has been replaced or retired.
         guard source === process else { return }
+        // Still talking: an interrupted turn may be winding down.
+        if case .event(let event) = message, interruptGraceTimer != nil, Self.isTurnOutput(event) { armInterruptGrace(on: source) }
         switch message {
-        case .event(.turnCompleted) where inTurn && wokenTurn == nil && taskNotificationResult:
+        case .event(.turnCompleted) where isAbandonedResult:
+            abandonedPrompt = nil
+            answeredPrompts = []
+            taskNotificationResult = false
+        case .event(.turnCompleted) where inTurn && wokenTurn == nil && taskNotificationResult && !answersCurrentPrompt:
             // A task notification Claude queued ahead of the prompt (#757: a relaunched process reporting a background
             // command the last one left running) ran as a turn of its own. Its result isn't the prompt's, which follows.
             taskNotificationResult = false
+            answeredPrompts = []
+            cancelInterruptGrace()
             Self.logger.log("\(self.name, privacy: .public) ran a task notification ahead of the prompt for \(self.agentID.local, privacy: .public); the turn goes on")
         case .event(let event):
             // A housekeeping turn shows no result row; its compaction notice (the first notice with an id) is logged at its end.
@@ -1094,6 +1178,11 @@ actor AgentRunner {
                 pendingOrder.removeAll()
                 publishTasks(tasks.endTurn(at: now()))
                 interruptUnsent = false
+                cancelInterruptGrace()
+                // An answer to this turn's interrupt read from here on says nothing about the next turn.
+                interruptRequestID = nil
+                if let abandonedPrompt, answeredPrompts.contains(abandonedPrompt) { self.abandonedPrompt = nil }
+                answeredPrompts = []
                 // Without a turn to end, nothing else clears the owner's summary.
                 if hadPending, !inTurn { enqueue(.pendingRequest(nil)) }
                 // A running task's progress (or the person's own interrupt of it): nothing the person needs to hear about.
@@ -1120,6 +1209,8 @@ actor AgentRunner {
                 sendInterrupt(to: source)
                 return
             }
+            // The turn now waits on the person, however long that takes.
+            cancelInterruptGrace()
             hub.publish(.permissionRequested(request), for: agentID)
             // Answers echo the provider's original input, not the capped copy clients saw.
             var original = request
@@ -1144,6 +1235,8 @@ actor AgentRunner {
             applyTaskChange { tasks.reconcile(live: live, at: now()) }
         case .taskNotificationTurn:
             taskNotificationResult = true
+        case .answeredPrompts(let prompts):
+            answeredPrompts = prompts
         case .modelUnavailable:
             // Nobody sees a housekeeping turn: its refusal comes back on the person's next turn.
             if !silentTurn { enqueue(.modelUnavailable(ran: lastSettings?.model)) }
@@ -1157,6 +1250,10 @@ actor AgentRunner {
         case let .usageWindows(fiveHour, sevenDay):
             enqueue(.usageWindows(fiveHour: fiveHour, sevenDay: sevenDay))
         case let .controlResponse(requestID, result):
+            if requestID == interruptRequestID, case .success(let answer) = result, inTurn, pending.isEmpty,
+               !connection.stillQueued(afterInterrupt: answer).contains(where: { $0 == promptID }) {
+                armInterruptGrace(on: source)
+            }
             guard let control else { return }
             Task { await control.resolve(requestID, result) }
         }
@@ -1232,6 +1329,9 @@ actor AgentRunner {
         reader = nil
         detachControl()
         cancelIdleTimer()
+        cancelInterruptGrace()
+        answeredPrompts = []
+        abandonedPrompt = nil
         publishTasks(tasks.endProcess(at: now()))
         // A housekeeping turn ending with its process leaves no stop or exit row (#449: a failure is only logged); its
         // `.housekeeping(false)` follows the exit below.
@@ -1342,6 +1442,7 @@ extension AgentRunner {
         interruptUnsent = false
         turnCacheTTL = nil
         cancelIdleTimer()
+        cancelInterruptGrace()
         enqueue(wokenTurn == .shown ? .turnStarted : .quietTurnStarted)
     }
 

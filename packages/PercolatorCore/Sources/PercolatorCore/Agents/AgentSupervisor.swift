@@ -708,7 +708,7 @@ actor AgentSupervisor {
         let sessionID = session.id
         let runner = AgentRunner(
             agentID: agentID, hub: hub, now: now, registry: registry, turnLog: turnLog(for: session), tasks: book(for: agentID, in: session),
-            controlTimeout: controlTimeout, makeConnection: { provider.makeConnection() },
+            controlTimeout: controlTimeout, clock: clock, makeConnection: { provider.makeConnection() },
             report: { [weak self] update in
                 // A provider that names its conversations reported this one from a live process.
                 if case .sessionIdentified(let id) = update, !provider.mintsConversationID { await self?.rememberLive(id, provider: provider.id) }

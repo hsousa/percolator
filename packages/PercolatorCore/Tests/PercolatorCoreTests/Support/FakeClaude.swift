@@ -8,7 +8,7 @@ import PercolatorProtocol
 /// Scenario steps are printed verbatim (one NDJSON line each), except for directives:
 /// `#await` reads one stdin line, past (but logging) any `initialize`/`get_settings` request it meets, so a scenario that doesn't answer the runner's startup requests still awaits the prompt; `#control JSON` reads one stdin line (a control request), logs it and answers it with a success `control_response` of the same `request_id` whose payload is JSON; `#control-error MESSAGE` answers with an error one (MESSAGE needs no JSON escaping); `#control-silent` reads one line and answers nothing; `#hang` reads stdin until it closes, then exits 0;
 /// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in), or exits 1 once orphaned (a killed test run); `#signal N` kills the fake with signal N; `#ignoreterm` ignores SIGTERM from then on (inherited by its children, so only SIGKILL ends it); `#touch NAME` creates `NAME` in the fake's directory: the steps before it (a trap, a printed line) are done, a test awaits `reached(NAME)` before it signals the fake or depends on them (#775); `#closestdin` closes its stdin (writes to it then fail); `#browser URL` runs `$BROWSER URL` (the CLI opening the sign-in page; nothing when BROWSER is unset). Each launch's working directory is logged (`launchDirectories()`), its `PATH` (`launchPaths()`), its `ZDOTDIR`/`PERCOLATOR_SHIMS_DIR` (`launchZshVariables()`), and so is its pid (`launchPIDs()`); a `--mcp-config` file is copied as `mcp-<n>.json` (`mcpConfigs()`), `PERCOLATOR_MCP_*` go to `env.log`. `@SESSION@` in a printed line becomes the session ID the fake was
-/// launched with (`--session-id` or `--resume`). After the last step the fake idles, logging stdin, until stdin closes,
+/// launched with (`--session-id` or `--resume`), `@PROMPT@` the `uuid` of the last prompt an `#await` read (in a `#control` payload too), `@REQUEST@` the `request_id` of the last control request one read. After the last step the fake idles, logging stdin, until stdin closes,
 /// refusing any `get_settings` control request it reads then.
 ///
 /// On a terminal (stdin is a tty) it is the TUI of a hand-off: it prints each argument as `TUI:<arg>`, then `READY`, and answers
@@ -46,7 +46,7 @@ struct FakeClaude {
       done
       exit 0
     fi
-    session=""
+    session="" prompt="" request=""
     for (( i = 1; i < $#; i++ )); do
       case ${@[i]} in --session-id|--resume) session=${@[i+1]} ;; esac
     done
@@ -61,11 +61,15 @@ struct FakeClaude {
           while IFS= read -r input || exit 0; do
             print -r -- "$input" >> "$dir/stdin.log"
             [[ $input == *'"subtype":"initialize"'* || $input == *'"subtype":"get_settings"'* ]] || break
-          done ;;
+          done
+          key='"uuid":"'
+          if [[ $input == *$key* ]]; then prompt=${input#*$key}; prompt=${prompt%%\"*}; fi
+          key='"request_id":"'
+          if [[ $input == *$key* ]]; then request=${input#*$key}; request=${request%%\"*}; fi ;;
         '#control '*)
           IFS= read -r input || exit 0; print -r -- "$input" >> "$dir/stdin.log"
           key='"request_id":"'; rid=${input#*$key}; rid=${rid%%\"*}
-          print -r -- "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":${step#'#control '}}}" ;;
+          print -r -- "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":${${step#'#control '}//@PROMPT@/$prompt}}}" ;;
         '#control-error '*)
           IFS= read -r input || exit 0; print -r -- "$input" >> "$dir/stdin.log"
           key='"request_id":"'; rid=${input#*$key}; rid=${rid%%\"*}
@@ -85,7 +89,7 @@ struct FakeClaude {
         '#stderr '*) print -r -u2 -- "${step#'#stderr '}" ;;
         '#browser '*) [[ -n ${BROWSER-} ]] && "$BROWSER" "${step#'#browser '}" ;;
         '#exit '*) exit ${step#'#exit '} ;;
-        *) print -r -- "${step//@SESSION@/$session}" ;;
+        *) step=${step//@SESSION@/$session}; step=${step//@REQUEST@/$request}; print -r -- "${step//@PROMPT@/$prompt}" ;;
       esac
     done
     # A get_settings past the scenario (the catalog probe's, #668) is refused, so a probe scenario that doesn't answer it
@@ -199,8 +203,13 @@ struct FakeClaude {
         try Data().write(to: directory.appending(path: name))
     }
 
-    /// Every line written to the fake's stdin so far, across launches.
+    /// Every line written to the fake's stdin so far, across launches, without a prompt's random `uuid`
+    /// (`rawStdinLines()` keeps it), so a test can compare whole lines.
     func stdinLines() -> [String] {
+        rawStdinLines().map { $0.replacing(/,"uuid":"[0-9a-f-]{36}"}$/, with: "}") }
+    }
+
+    func rawStdinLines() -> [String] {
         guard let log = try? String(contentsOf: directory.appending(path: "stdin.log"), encoding: .utf8) else { return [] }
         // Whole lines only: a long line the fake is still writing must not count (or match) as a line yet.
         var lines = log.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -332,6 +341,13 @@ enum FakeLine {
     /// The result of a turn a background task's notification woke the idle agent for (`origin.kind` "task-notification", #484).
     static func wokenResult(_ text: String, isError: Bool = false) -> String {
         #"{"type":"result","subtype":"success","is_error":\#(isError),"result":"\#(text)","duration_ms":5,"total_cost_usd":0,"origin":{"kind":"task-notification","producer":"session-task"}}"#
+    }
+
+    /// `wokenResult` naming the prompts it answered (`user_message_uuids`): a prompt Claude folded into a notification's
+    /// turn (#992). `@PROMPT@` is the prompt the daemon just sent.
+    static func absorbedResult(_ text: String, prompts: [String] = ["@PROMPT@"]) -> String {
+        let list = prompts.map { #""\#($0)""# }.joined(separator: ",")
+        return wokenResult(text).dropLast() + #","user_message_uuids":[\#(list)]}"#
     }
 
     /// A turn that failed with `text`, as `claude -p` reports an API error (an expired login, say).

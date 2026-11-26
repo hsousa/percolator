@@ -28,7 +28,15 @@ struct ClaudeConnection: ProviderConnection {
     }
 
     func interrupt() -> Data {
-        ClaudeAdapter.interrupt(requestID: Self.freshRequestID())
+        interrupt(requestID: Self.freshRequestID())
+    }
+
+    func interrupt(requestID: String) -> Data {
+        ClaudeAdapter.interrupt(requestID: requestID)
+    }
+
+    func stillQueued(afterInterrupt answer: JSONValue) -> [String] {
+        answer["still_queued"]?.arrayValue?.compactMap(\.stringValue) ?? []
     }
 
     func respond(requestID: String, decision: PermissionDecision, input: JSONValue) -> Data {

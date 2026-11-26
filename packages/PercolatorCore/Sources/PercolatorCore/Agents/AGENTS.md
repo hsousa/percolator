@@ -2,7 +2,7 @@
 
 Fixtures: agent tests use `FakeClaude` (`Tests/PercolatorCoreTests/Support`), no tokens; sign-in tests: `LoginFixture`. Refresh recordings with `scripts/record-claude-fixture.sh`; never hand-edit fixtures. Codex: `Providers/Codex/AGENTS.md`.
 
-Read `docs/internals/agents.md` before changing environment capture/retries, woken (task-notification) turns, task `isBackground`, the Claude project-files trust flag, the transcript fork cut, windows/loads, `ProjectCommandsProber`, catalog/usage probes, idle compaction, refused-model detection (#814; never text matching).
+Read `docs/internals/agents.md` before changing environment capture/retries, woken (task-notification) turns, task `isBackground`, the Claude project-files trust flag, the transcript fork cut, windows/loads, `ProjectCommandsProber`, catalog/usage probes, idle compaction, refused-model detection (#814; never text matching), prompt ids and interrupts (absorbed prompts, interrupt grace, #992).
 
 ## Provider boundary
 - Only `Agents/Providers/<id>/` knows its agent's format; everything else goes through `AgentProvider`/`ProviderConnection`. Enforced by `ProviderBoundaryTests`. `AgentProviders.default` = registry (Claude, Codex). `accountsProvider` (Claude) owns the account registry; accounts of another provider (`Account.provider`) go to that provider (identity reader, prober, sign-in), never Claude.

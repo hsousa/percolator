@@ -18,6 +18,9 @@ enum ProviderOutput: Equatable, Sendable {
     /// Right before a turn's `turnCompleted`: a background task's notification started that turn, not a prompt (Claude:
     /// the result's `origin.kind` "task-notification"; the idle agent was woken for it, #484).
     case taskNotificationTurn
+    /// Right before a turn's `turnCompleted`: the prompts (`TurnRequest.promptID`) that turn answered (Claude: the
+    /// result's `user_message_uuids`), one folded into a turn already running included (#992).
+    case answeredPrompts([String])
     /// Right before a turn's `turnCompleted`: the provider refused the turn's model as not found (Claude
     /// `model_not_found` / 404 `not_found_error`, Codex `modelNotFound`), never another error (#814). The supervisor
     /// names the model and its layer (`Agent.modelProblem`).
@@ -152,6 +155,8 @@ struct TurnRequest: Sendable, Equatable {
     /// The id the answer comes back under: from the runner's `ControlChannel` when the connection `answersPrompts`, else
     /// a fresh unregistered one.
     var requestID: String
+    /// The prompt's own id (a lowercase UUID), reported back with the result that answers it (`answeredPrompts`).
+    var promptID: String? = nil
     /// The prompt's attachments with their stored files (#130); providers send `parts`, never `text` alone, when non-empty.
     var attachments: [ResolvedAttachment] = []
 
@@ -213,6 +218,11 @@ protocol ProviderConnection: Sendable {
     func prompt(_ turn: TurnRequest) -> Data
     /// Asks the current turn to stop. Fire and forget: the id is fresh (`percolator-<uuid>`) and no answer is awaited.
     func interrupt() -> Data
+    /// `interrupt` under `requestID`, for a provider whose success answer means the request was taken but not that a
+    /// turn will end (Claude: idle, it answers and prints no result). The default ignores the id: nothing is watched.
+    func interrupt(requestID: String) -> Data
+    /// The prompts (`TurnRequest.promptID`) an interrupt's success answer says are still to run.
+    func stillQueued(afterInterrupt answer: JSONValue) -> [String]
     /// The answer to a permission request; `input` is the request's original (uncapped) input.
     func respond(requestID: String, decision: PermissionDecision, input: JSONValue) -> Data
     /// Refuses a provider request the daemon doesn't handle (`ProviderOutput.unsupportedControlRequest`).
@@ -256,6 +266,8 @@ protocol ProviderConnection: Sendable {
 
 extension ProviderConnection {
     mutating func processEnded(stopped: Bool) -> [AgentEvent] { [] }
+    func interrupt(requestID: String) -> Data { interrupt() }
+    func stillQueued(afterInterrupt answer: JSONValue) -> [String] { [] }
     mutating func beginTurn(idleCompaction: Bool) {}
     var hasAccountCheck: Bool { false }
     func accountCheck(requestID: String) -> Data? { nil }

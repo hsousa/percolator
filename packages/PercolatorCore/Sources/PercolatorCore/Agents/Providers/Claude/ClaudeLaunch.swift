@@ -47,16 +47,6 @@ enum ClaudeLaunch {
         )
     }
 
-    /// Arguments for the Claude TUI in a hand-off terminal: resume the agent's conversation with the model, permission
-    /// mode, system prompt and settings its structured runs use.
-    static func terminalArguments(
-        conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
-        mcp: ClaudeMcpConfig? = nil
-    ) -> [String] {
-        ["--resume", conversationID]
-            + configuredArguments(config: config, settings: settings, projectPath: projectPath, workspace: workspace, mcp: mcp)
-    }
-
     /// What `--append-system-prompt` says: config's `appendSystemPrompt` first, then the MCP server's hint; nil when neither.
     static func appendedSystemPrompt(user: String?, hint: String?) -> String? {
         guard let hint else { return user }
@@ -64,7 +54,7 @@ enum ClaudeLaunch {
         return user + "\n\n" + hint
     }
 
-    /// The flags every Claude launch gets, structured or in a terminal: the resolved settings, then config's own.
+    /// The flags every Claude launch gets: the resolved settings, then config's own.
     private static func configuredArguments(
         config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL, mcp: ClaudeMcpConfig?
     ) -> [String] {

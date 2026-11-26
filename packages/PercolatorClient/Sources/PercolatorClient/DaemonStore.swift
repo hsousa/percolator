@@ -1060,19 +1060,6 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     }
 
     @discardableResult
-    public func openAgentInTerminal(_ agent: AgentID, interrupt: Bool, cols: UInt16 = 80, rows: UInt16 = 24) async throws -> TerminalInfo {
-        let params = OpenInTerminalParams(agentID: agent, interrupt: interrupt, cols: cols, rows: rows)
-        guard case .terminal(let info) = try await send(.agentOpenInTerminal(params)) else { throw ClientError.unexpectedResponse }
-        return info
-    }
-
-    @discardableResult
-    public func returnAgentToRendered(_ agent: AgentID) async throws -> Session {
-        guard case .session(let session) = try await send(.agentReturnToRendered(AgentTarget(agentID: agent))) else { throw ClientError.unexpectedResponse }
-        return session
-    }
-
-    @discardableResult
     public func openTerminal(session: SessionID, preset: String? = nil, cols: UInt16 = 80, rows: UInt16 = 24) async throws -> TerminalInfo {
         let params = TerminalOpenParams(sessionID: session, preset: preset, cols: cols, rows: rows)
         guard case .terminal(let info) = try await send(.terminalOpen(params)) else { throw ClientError.unexpectedResponse }

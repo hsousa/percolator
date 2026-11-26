@@ -215,7 +215,7 @@ private struct AgentSurfaceHost: View, Equatable {
         let inputs = self.inputs
         let (scene, store, agentID, sessionID) = (actions.scene, actions.host.store, actions.agentID, actions.sessionID)
         AgentSurfaceView(
-            session: agentSession, activity: inputs.activity, onReturn: { scene.returnConfirmation = agentID },
+            session: agentSession, activity: inputs.activity,
             wantsFocus: inputs.wantsFocus,
             hasSurfaceFocus: inputs.hasSurfaceFocus,
             onFocusGained: {
@@ -246,16 +246,8 @@ private struct AgentSurfaceHost: View, Equatable {
             // Read by the status bar too (#630): `agent.context` ticks with every reply.
             context: { [weak store] in store?.context(ofAgent: agentID) },
             onPick: { settings in await StatusBarPicks.apply(settings, agentID: agentID, store: store, scene: scene) },
-            onOpenTerminal: !inputs.offersTerminal ? nil : {
-                // The session as it is when run, not as it was when this body ran. A running turn asks first
-                // (`scene.handoffConfirmation`); other refusals end in the window's alert.
-                Task {
-                    guard let current = store.session(sessionID) else { return }
-                    await WorkspaceActions(store: store, scene: scene).openAgentInTerminal(agentID, in: current)
-                }
-            },
             onClear: {
-                // A refusal (`turnActive`, `inTerminal`, …) throws into the composer, which shows it inline.
+                // A refusal (`turnActive`, …) throws into the composer, which shows it inline.
                 try await store.clearAgent(agentID)
             },
             sessionHooks: sessionHooks(store: store, scene: scene, sessionID: sessionID, agentID: agentID),
@@ -276,7 +268,7 @@ private struct AgentSurfaceHost: View, Equatable {
             linkPreviewer: linkPreviewer,
             files: transcriptFiles,
             // Fork from Here (#147): the palette's Fork Session step asks for the workspace and name. The surface offers it
-            // only for a provider that can fork, outside terminal mode.
+            // only for a provider that can fork.
             onFork: { target in
                 // The session as it is when clicked (its current name pre-fills the step).
                 guard let current = store.session(sessionID),

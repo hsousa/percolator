@@ -15,7 +15,7 @@ import Testing
     ]
 
     static func agent(_ local: String, _ provider: ProviderID?) -> Agent {
-        Agent(id: AgentID(host: host, local: local), conversationID: nil, previousConversationIDs: [], mode: .rendered, provider: provider)
+        Agent(id: AgentID(host: host, local: local), conversationID: nil, previousConversationIDs: [], provider: provider)
     }
 
     static func session(_ agents: [Agent], status: SessionStatus = .idle) -> Session {

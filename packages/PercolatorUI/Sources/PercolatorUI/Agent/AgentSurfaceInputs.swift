@@ -28,8 +28,6 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
     /// Why the agent can't take prompts (#235), from the host's raw provider list: never `providerInfo`, which reads an
     /// unavailable Claude as the built-in one.
     public let providerBlock: ProviderBlock?
-    /// `/terminal` and Open in Terminal launch the provider's binary: none while it can't run (#235).
-    public let offersTerminal: Bool
     /// The provider banner's Switch offer (#457); nil while the agent isn't in the session (no recovery at all).
     public let switchOffer: ProviderSwitchOffer?
     /// The session's folder on its host (#851): a diff block's file under it offers Open in Diff Pane; nil while the
@@ -75,7 +73,6 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
         self.startError = startError
         self.providerInfo = providerInfo
         self.providerBlock = providerBlock
-        offersTerminal = providerInfo.terminalHandoff && providerBlock == nil
         switchOffer = agent.map {
             ProviderSwitchOffer.offer(for: $0, in: session, providers: store.providers)
         }

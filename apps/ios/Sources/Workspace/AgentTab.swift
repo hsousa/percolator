@@ -4,7 +4,7 @@ import PercolatorUI
 import SwiftUI
 
 /// The agent tab (#982): leases the agent's shared `AgentSession` from the host's registry while on screen and shows the
-/// shared agent surface over it. Mac-only parts (links, files, attachments, terminal hand-off, the Tasks tab, account
+/// shared agent surface over it. Mac-only parts (links, files, attachments, the Tasks tab, account
 /// switching) are left out until their iOS twins land; the composer has no field until #437.
 struct AgentTab: View {
     let agentID: AgentID

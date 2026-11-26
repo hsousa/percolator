@@ -57,8 +57,7 @@ extension SessionManager {
     /// After `id` has been removed from the registry: projects defaulting to it inherit the global again, and the agents of
     /// non-archived sessions pinned to it are stopped, since their processes run under the removed login. Stopping is what
     /// archive does to idle agents (the process goes, a turn in flight ends interrupted); nothing is archived and the pins
-    /// stay, dangling, so prompts fail with `accountUnavailable` until the session is re-pinned. Hand-off terminals (the
-    /// person's own `claude --resume` TUI) are left alone: closing one would end their terminal under them.
+    /// stay, dangling, so prompts fail with `accountUnavailable` until the session is re-pinned.
     func releaseAccount(_ id: AccountID) async {
         await rememberedProjects.clearAccount(id)
         for project in await store.snapshot.projects where project.defaultAccountID == id {

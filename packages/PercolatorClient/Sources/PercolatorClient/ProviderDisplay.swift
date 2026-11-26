@@ -6,7 +6,7 @@ extension ProviderInfo {
     /// or reports Claude unavailable): the app keeps every Claude feature, as before providers existed.
     public static let claudeBuiltIn = ProviderInfo(
         id: .claude, displayName: "Claude", available: true,
-        terminalHandoff: true, liveSettings: true, backgroundTasks: true, slashCommands: true, askQuestion: true,
+        liveSettings: true, backgroundTasks: true, slashCommands: true, askQuestion: true,
         cost: true, loginNeedsCode: true, usageWindows: true, usageURL: URL(string: "https://claude.ai/settings/usage"),
         icon: "claude", fork: true
     )
@@ -14,7 +14,7 @@ extension ProviderInfo {
     /// The one rule for what a provider supports on screen: nil, or Claude's entry while it is unreported or
     /// unavailable, is `claudeBuiltIn`; any other entry is what the host reported, except that a Claude entry without
     /// a `usageURL` or `icon` (a protocol-39 daemon from before the field) gets the built-in one. Every capability gate (tasks,
-    /// cost, usage link, hand-off, slash commands) reads this, so no two places can disagree.
+    /// cost, usage link, slash commands) reads this, so no two places can disagree.
     public static func effective(_ info: ProviderInfo?) -> ProviderInfo {
         guard let info else { return .claudeBuiltIn }
         guard info.id == .claude else { return info }

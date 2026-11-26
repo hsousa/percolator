@@ -58,37 +58,4 @@ enum ClaudeTranscripts {
             logger.error("Couldn't copy transcript \(sessionID, privacy: .public): \(String(describing: error), privacy: .public)")
         }
     }
-
-    /// Claude cuts a folder name longer than this and appends a hash.
-    static let maxFolderNameLength = 200
-
-    /// The workspace's own folder, else (only for a name Claude would have shortened) every folder starting with the first
-    /// 200 characters of the name and a "-": that is where Claude puts a long path's transcripts. Unrelated folders are never listed.
-    private static func transcriptFolders(in projects: URL, workspace: URL) -> [URL] {
-        let name = folderName(forWorkspace: workspace)
-        let exact = projects.appending(path: name, directoryHint: .isDirectory)
-        let fileManager = FileManager.default
-        if fileManager.fileExists(atPath: exact.path) || name.count <= maxFolderNameLength { return [exact] }
-        let prefix = String(name.prefix(maxFolderNameLength)) + "-" // Claude appends "-<hash>"
-        let folders = (try? fileManager.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
-        return folders.filter { $0.lastPathComponent.hasPrefix(prefix) }
-    }
-
-    /// The ids of the transcripts in the workspace's folder that were created (not merely written) at or after `since` and
-    /// aren't in `excluding`: what a `/clear` or a fork inside the TUI leaves behind, but also any `claude` run by hand there
-    /// meanwhile. A transcript created earlier and written since (another conversation resumed) is never one.
-    static func created(in workspace: URL, environment: [String: String], since: Date, excluding: Set<String>) -> [String] {
-        let projects = configDirectory(environment: environment).appending(path: "projects", directoryHint: .isDirectory)
-        let files = transcriptFolders(in: projects, workspace: workspace).flatMap {
-            (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.creationDateKey])) ?? []
-        }
-        return files.compactMap { url -> String? in
-            guard url.pathExtension == "jsonl" else { return nil }
-            let id = url.deletingPathExtension().lastPathComponent
-            guard ClaudeLaunch.isValidSessionID(id), !excluding.contains(id),
-                  let date = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate,
-                  date >= since else { return nil }
-            return id
-        }
-    }
 }

@@ -465,10 +465,11 @@ import Testing
         let url = try #require(URL(string: try Self.text()))
         app.openURL(url)
         #expect(!scene.takeInvitation(from: app, active: false), "only the active window takes it")
-        scene.handoffConfirmation = AgentID(host: HostID(rawValue: "mac"), local: "a")
+        scene.confirmingAccountSwitch = SceneModel.AccountSwitch(
+            sessionID: SessionID(host: HostID(rawValue: "mac"), local: "s"), accountID: nil, accountName: "System")
         #expect(!scene.takeInvitation(from: app, active: true))
         #expect(app.pendingInvitation == url.absoluteString, "kept until the confirmation goes")
-        scene.handoffConfirmation = nil
+        scene.confirmingAccountSwitch = nil
         scene.setPresenting("alert", true)
         #expect(!scene.takeInvitation(from: app, active: true))
         scene.setPresenting("alert", false)

@@ -167,16 +167,6 @@ import PercolatorProtocol
         #expect(Self.prompts(rig.f.fake) == ["go"])
     }
 
-    @Test func aHandOffAgentIsNotResumed() async throws {
-        let rig = try await rig(enabled: true)
-        defer { rig.f.temp.remove() }
-        let past = AgentLimit(kind: .session, resetsAt: ManagerFixture.now.addingTimeInterval(-60))
-        try await rig.f.store.updateSession(rig.session.id) { $0.agents[0].limit = past; $0.agents[0].mode = .terminal }
-        await rig.f.agents.restoreLimits()
-        #expect(await TerminalProbe.eventually { await rig.f.store.session(rig.session.id)?.agents[0].limit == nil })
-        #expect(await staysFalse(for: .milliseconds(200)) { !Self.prompts(rig.f.fake).isEmpty })
-    }
-
     @Test func aNewerLimitIsLeftToItsOwnTimer() async throws {
         let rig = try await rig(enabled: true)
         defer { rig.f.temp.remove() }

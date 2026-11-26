@@ -87,7 +87,7 @@ public final class Daemon: Sendable {
     let hub: EventHub
     /// Internal for tests (conversation subscribers).
     let agents: AgentSupervisor
-    /// Internal for tests (a hand-off's TUI is typed into).
+    /// Internal for tests.
     let terminals: TerminalSupervisor
     private let accountService: AccountService
     private let systemAccountStatus: Bool
@@ -286,8 +286,6 @@ public final class Daemon: Sendable {
         )
         // A disposable sweep (#801) skips a checkout an xcslot ticket is held or queued for.
         await manager.setTicketWorktrees { await slots.ticketWorktrees() }
-        // Before any terminal is restored: an agent's TUI comes back with its command built again, and ends its hand-off on exit.
-        await manager.installTerminalHooks()
         // Before any prompt: a turn's end starts the agent's next queued prompt.
         await manager.installQueueHooks()
         let gitStatusService = GitStatusService(
@@ -821,10 +819,7 @@ public final class Daemon: Sendable {
                 )
             }
             #endif
-            // Hand-offs: mirrors first (a relaunched TUI may write at once), then the TUIs, then whatever didn't come back ends.
-            await manager.prepareHandoffs()
             await terminals.restoreAll()
-            await manager.resumeHandoffs()
             // Before the first Welcome: which agent CLIs this host has and can run, from the environment known now (never
             // waiting on the login shell; a capture that changes it publishes once it lands).
             await agents.refreshProviders(publish: false)
@@ -978,7 +973,6 @@ public final class Daemon: Sendable {
         if holdsLock { await manager.store.flush() }
         // First: once the server drains, its connections end, which must not read as clients abandoning new accounts.
         await accountService.beginShutdown()
-        // Before terminals stop: their exit notices must not end hand-offs (that would remove the terminals from disk).
         // Before the manager stops: a drain under way ends, its held queues stored to load running after a restart.
         await drainer.takeOver()
         await manager.beginShutdown()

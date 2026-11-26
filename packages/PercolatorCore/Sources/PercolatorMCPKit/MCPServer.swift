@@ -93,8 +93,7 @@ public struct MCPServer: Sendable {
         session's. When the person should look at something you opened or changed (a diff, a page, a terminal, a \
         simulator), reveal it (the open tools do by default; workspace_reveal otherwise): that selects the tab without \
         taking their keyboard focus. Don't close, move or resize tabs the person is using without a reason, and never \
-        close a terminal that runs something they need. Agent and tasks tabs, and a terminal running an agent's \
-        hand-off, can't be closed or moved. \
+        close a terminal that runs something they need. Agent and tasks tabs can't be closed or moved. \
         workspace_layout lists the tabs with the references the other tools take. \
         To show the person a file (a document, PDF or picture you wrote, in the workspace or outside it), open it with \
         workspace_open kind file and its path; an HTML page shows there as source, so open it rendered with \

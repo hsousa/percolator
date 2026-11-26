@@ -73,18 +73,12 @@ actor AgentSupervisor {
     /// Compacts idle conversations before their prompt cache expires (#449); its handler is `SessionManager.idleCompact`.
     let idleCompactor: IdleCompactor
     private let conversationIdleTimeout: Duration
-    private let transcriptPollInterval: Duration
     /// How long each runner waits for Claude to answer a control request (`AgentRunner.controlTimeout`).
     private let controlTimeout: Duration
     private var runners: [AgentID: AgentRunner] = [:]
     /// Per provider that names its own conversations (`mintsConversationID` false): the ids a process of this daemon run
     /// started or resumed, whose launch skips `hasConversation` (for Codex a short-lived app-server per relaunch).
     private var liveConversations: [ProviderID: Set<String>] = [:]
-    /// Agents whose TUI runs in a terminal, mirrored from their history (by their provider's `HistoryMirror`) into `hub`.
-    private var mirrors: [AgentID: any HistoryMirror] = [:]
-    /// The latest `startMirroring` call per agent; `stopMirroring`, `forget` or a newer call clears or replaces it, so a
-    /// call that suspended meanwhile installs nothing.
-    private var mirrorRequests: [AgentID: UUID] = [:]
     private(set) var shuttingDown = false
     /// Per agent: the `unread` its last turn held back while background work runs (#747, `+HeldUnread`).
     var heldUnreads: [AgentID: HeldUnread] = [:]
@@ -118,9 +112,6 @@ actor AgentSupervisor {
     let attachmentPrepareHook: (@Sendable () -> Void)?
     /// Gives each launch the percolator MCP server (#258); nil: agents launch without it.
     private let mcp: McpServerSetup?
-    /// Per agent: the MCP grant of its hand-off TUI (one TUI per agent at a time), released when the hand-off ends
-    /// (`stopMirroring`), on `forget` and at shutdown.
-    private var handoffGrants: [AgentID: McpGrant] = [:]
     /// History bytes a conversation load decodes first (#648, `AgentProvider.rebuildRecentHistory`); the rest loads when
     /// a page or the read scope needs it (`loadOlder`).
     static let defaultRecentHistoryBytes = 4 * 1024 * 1024
@@ -132,7 +123,7 @@ actor AgentSupervisor {
         store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider,
         now: @escaping @Sendable () -> Date = { Date() }, clock: any Clock<Duration> = ContinuousClock(),
         registry: ProcessGroupRegistry = .shared,
-        conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300),
+        conversationIdleTimeout: Duration = .seconds(600),
         controlTimeout: Duration = AgentRunner.defaultControlTimeout,
         hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil, hostCache: any HostCaching = NoHostCache(),
         providers: AgentProviders = .default, accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
@@ -156,7 +147,6 @@ actor AgentSupervisor {
         self.registry = registry
         self.conversationIdleTimeout = conversationIdleTimeout
         self.controlTimeout = controlTimeout
-        self.transcriptPollInterval = transcriptPollInterval
         self.store = store
         self.accounts = accounts
         self.configs = configs
@@ -294,19 +284,6 @@ actor AgentSupervisor {
     /// `ProviderInfo.unknown` gives as the reason.
     private static func unregistered(_ id: ProviderID) -> ProtocolError {
         ProtocolError(code: .providerUnavailable, message: ProviderInfo.unknown(id).unavailableReason ?? "Unknown provider")
-    }
-
-    private static let noConversationToResume = ProtocolError(
-        code: .invalidRequest, message: "There's no conversation to resume yet: send a prompt first.")
-
-    /// Whether `agent`'s provider binary resolves now for this session, in the environment its launches use (an unavailable
-    /// account's overlay counts as empty: the binary question is separate from the account's). False for an unregistered provider.
-    func providerResolves(for agent: Agent, in session: Session, project: Project) async -> Bool {
-        guard let provider = provider(for: agent) else { return false }
-        let overlay = (try? await accountOverlay(for: session.id, provider: provider)) ?? [:]
-        let config = await configs.config(for: project)
-        let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: overlay)
-        return provider.resolveBinary(config: config, environment: agentEnvironment) != nil
     }
 
     /// What `id` is on this host now, for `project` (its config, so a repo's `PATH` or binary path counts) or the global
@@ -524,20 +501,12 @@ actor AgentSupervisor {
         // The next start re-arms them from the turn logs (`restoreIdleCompactions`).
         await idleCompactor.cancelAll()
         let all = Array(runners.values)
-        let running = Array(mirrors.values)
-        mirrors.removeAll()
-        mirrorRequests.removeAll()
         await withTaskGroup(of: Void.self) { group in
             for runner in all {
                 group.addTask { await runner.stop(recordStop: false) }
             }
         }
-        // A mirror's last read publishes into the hub, which is harmless at shutdown.
-        for mirror in running { await mirror.stop() }
         // No tool connection outlives the agents (their config files went as their processes ended).
-        let grants = Array(handoffGrants.values)
-        handoffGrants.removeAll()
-        for grant in grants { await grant.release() }
         await mcp?.tokens.revokeAll()
     }
 
@@ -606,11 +575,7 @@ actor AgentSupervisor {
     func evictIdleConversations() async -> [AgentID] {
         var evicted: [AgentID] = []
         for agent in hub.idleAgents(idleFor: conversationIdleTimeout) {
-            // A mirrored conversation is live (its TUI appends to it) even with nobody following.
-            if mirrors[agent] != nil { continue }
             if await runners[agent]?.isProcessRunning == true { continue }
-            // Mirroring may have started during the await above.
-            if mirrors[agent] != nil { continue }
             // Re-checked under the hub lock: a subscribe or turn during the await above keeps the channel.
             if hub.evict(agent, idleFor: conversationIdleTimeout) {
                 evicted.append(agent)
@@ -635,8 +600,6 @@ actor AgentSupervisor {
             dropHeldUnread(agent: id)
             await idleCompactor.cancel(id)
             cacheTTLs[id] = nil
-            mirrorRequests[id] = nil
-            await mirrors.removeValue(forKey: id)?.stop()
             // A change in flight ends with the stop below (its control requests fail at once) and finds no runner after it.
             settingsQueue[id] = nil
             pendingWindows[id] = nil
@@ -646,8 +609,6 @@ actor AgentSupervisor {
             silentTurns.remove(id)
             runners[id] = nil
             books[id] = nil
-            // Every token of the agent (its processes' own went as they ended; this also catches the hand-off's).
-            await handoffGrants.removeValue(forKey: id)?.release()
             await mcp?.tokens.revoke(agent: id)
             if let session = await store.session(containingAgent: id) { dropQueue(id, in: session) } else { queues[id] = nil }
             hub.remove(id)
@@ -854,10 +815,10 @@ actor AgentSupervisor {
         return task
     }
 
-    /// The agent's resolved settings as stored now; nil for an agent that is gone, archived or not rendered.
+    /// The agent's resolved settings as stored now; nil for an agent that is gone or archived.
     private func storedSettings(agent agentID: AgentID, session sessionID: SessionID, config: ResolvedConfig? = nil) async -> AgentSettings? {
         guard let session = await store.session(sessionID), session.status != .archived,
-              let agent = session.agents.first(where: { $0.id == agentID }), agent.mode == .rendered,
+              let agent = session.agents.first(where: { $0.id == agentID }),
               let project = await store.project(session.projectID) else { return nil }
         let resolvedConfig: ResolvedConfig
         if let config { resolvedConfig = config } else { resolvedConfig = await configs.config(for: project) }
@@ -892,8 +853,7 @@ actor AgentSupervisor {
         let outcome = reconciled
         do {
             try await store.updateSession(sessionID) { session in
-                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }),
-                      session.agents[index].mode == .rendered else { return }
+                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
                 let effective = Self.effective(after: target, outcome: outcome, before: before, current: session.agents[index].effective)
                 session.agents[index].effective = effective.isEmpty ? nil : effective
                 // #814: another model (or layer change to another one) is no longer the refused one.
@@ -1059,10 +1019,10 @@ actor AgentSupervisor {
     /// `seed` ignores an agent that already has state, so racing loads can't clobber live events or each other. `epoch` is the
     /// agent's clear epoch from before `agent` was read: if a clear finished meanwhile, the rebuilt conversation is the old
     /// one and is dropped (seeding it would bring back what `finishClear` removed); the load starts over from the agent as
-    /// the store holds it now. The two callers that hold the session's operation guard (`startTurn`, `startMirroring`) pass no
-    /// epoch: a clear can't run beside them, so the epoch read here is enough.
+    /// the store holds it now. A caller holding the session's operation guard (`startTurn`) passes no
+    /// epoch: a clear can't run beside it, so the epoch read here is enough.
     private func loadConversation(
-        of agent: Agent, in session: Session, history: HistoryContext, replacingEffective: Bool = false, epoch: Int? = nil
+        of agent: Agent, in session: Session, history: HistoryContext, epoch: Int? = nil
     ) async {
         let epoch = epoch ?? clearEpochs[agent.id, default: 0]
         guard !hub.isLoaded(agent.id) else {
@@ -1077,7 +1037,7 @@ actor AgentSupervisor {
         await afterRebuild?()
         // No suspension between this check and `hub.seed`: a clear can't slip in between.
         guard clearEpochs[agent.id, default: 0] == epoch else {
-            await reloadAfterClear(agent.id, in: session.id, history: history, replacingEffective: replacingEffective)
+            await reloadAfterClear(agent.id, in: session.id, history: history)
             return
         }
         rebuilt.conversation.tasks = book(for: agent.id, in: session).tasks
@@ -1085,45 +1045,24 @@ actor AgentSupervisor {
         rebuilt.conversation.queue = queued.isEmpty ? nil : queued
         hub.seed(agent.id, with: rebuilt.conversation, older: rebuilt.older)
         await seedStatus(
-            from: rebuilt, agent: agent.id, session: session.id, conversationID: agent.conversationID, replacingEffective: replacingEffective)
+            from: rebuilt, agent: agent.id, session: session.id, conversationID: agent.conversationID)
     }
 
     /// A load found its agent cleared under it: reads the agent again (its Claude id is nil now) and loads that.
     private func reloadAfterClear(
-        _ agentID: AgentID, in sessionID: SessionID, history: HistoryContext, replacingEffective: Bool
+        _ agentID: AgentID, in sessionID: SessionID, history: HistoryContext
     ) async {
         let epoch = clearEpochs[agentID, default: 0]
         guard let session = await store.session(sessionID), let agent = session.agents.first(where: { $0.id == agentID }) else { return }
-        await loadConversation(of: agent, in: session, history: history, replacingEffective: replacingEffective, epoch: epoch)
+        await loadConversation(of: agent, in: session, history: history, epoch: epoch)
     }
 
-    /// After a hand-off adopted a transcript the TUI started: rebuilds the agent's conversation from it, and what it says
-    /// the TUI last ran with (model, effort, mode) replaces those fields of `effective` (the reconcile that follows keeps
-    /// them for any field no pick changed). Call after `discardConversation`, with the agent rendered and pointing at it.
-    func seedFromAdoptedTranscript(_ agentID: AgentID, in sessionID: SessionID) async {
-        let epoch = clearEpochs[agentID, default: 0]
-        guard !shuttingDown, let session = await store.session(sessionID), let project = await store.project(session.projectID),
-              let agent = session.agents.first(where: { $0.id == agentID }) else { return }
-        let config = await configs.config(for: project)
-        let history = await historyContext(for: agent, in: session, project: project, config: config)
-        await loadConversation(of: agent, in: session, history: history, replacingEffective: true, epoch: epoch)
-    }
-
-    /// Records the agent's resolved settings before a pick made while nothing reconciles it (a hand-off), unless an
-    /// earlier reconcile already left one: the reconcile at the hand-off's end then knows which fields the picks changed.
-    func noteSettingsBaseline(_ agentID: AgentID, _ previous: AgentSettings?) {
-        guard settingsBaselines[agentID] == nil, let previous else { return }
-        settingsBaselines[agentID] = previous
-    }
-
-    /// What the transcript says about a rebuilt agent: its last reply's context replaces the stored used tokens (turns run
-    /// in a hand-off TUI never reach `record`), keeping the stored window; its settings fill in an `effective` the agent
-    /// doesn't have yet (a restart from state older than the status line, or before its first report), or with
-    /// `replacingEffective` take precedence over it field-wise. `conversationID` is the id the conversation was rebuilt from;
-    /// the write is skipped once the agent points elsewhere.
+    /// What the transcript says about a rebuilt agent: its last reply's context replaces the stored used tokens, keeping
+    /// the stored window; its settings fill in an `effective` the agent doesn't have yet (a restart from state older than
+    /// the status line, or before its first report). `conversationID` is the id the conversation was rebuilt from; the
+    /// write is skipped once the agent points elsewhere.
     private func seedStatus(
-        from rebuilt: RebuiltConversation, agent agentID: AgentID, session sessionID: SessionID, conversationID: String?,
-        replacingEffective: Bool = false
+        from rebuilt: RebuiltConversation, agent agentID: AgentID, session sessionID: SessionID, conversationID: String?
     ) async {
         let info = rebuilt.conversation.info
         let settings = AgentSettings(model: info?.model, effort: info?.effort, permissionMode: info?.permissionMode)
@@ -1152,9 +1091,7 @@ actor AgentSupervisor {
             try await store.updateSession(sessionID) { session in
                 guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }),
                       session.agents[index].conversationID == conversationID else { return }
-                if replacingEffective, !settings.isEmpty {
-                    session.agents[index].effective = settings.over(session.agents[index].effective)
-                } else if session.agents[index].effective == nil, !settings.isEmpty {
+                if session.agents[index].effective == nil, !settings.isEmpty {
                     session.agents[index].effective = settings
                 }
             }
@@ -1209,7 +1146,7 @@ extension AgentSupervisor {
         var pending: [Task<Void, Never>] = []
         for id in await store.sessionIDs {
             guard let session = await store.session(id), session.status != .archived else { continue }
-            for agent in session.agents where agent.mode == .rendered && agent.modelProblem != nil {
+            for agent in session.agents where agent.modelProblem != nil {
                 pending.append(scheduleReconcile(agent: agent.id, session: session.id))
             }
         }
@@ -1454,10 +1391,10 @@ extension AgentSupervisor {
 
     /// At startup: arms the idle compaction of every agent whose last logged turn (`TurnLog`) qualifies and whose fire time
     /// is still ahead (`IdleCompactor`), from the context stored on the agent. An idle compaction or nothing after the turn,
-    /// archived sessions, hand-offs and providers without one arm nothing. Reads only the logs of agents with enough context.
+    /// archived sessions and providers without one arm nothing. Reads only the logs of agents with enough context.
     func restoreIdleCompactions() async {
         for session in await store.snapshot.sessions where session.status != .archived {
-            for agent in session.agents where agent.mode == .rendered && hasIdleCompaction(agent) {
+            for agent in session.agents where hasIdleCompaction(agent) {
                 guard let used = agent.context?.usedTokens, used >= IdleCompactor.minimumContextTokens,
                       let last = turnLog(for: session)?.lastTurn(agent.id) else { continue }
                 let arming = await idleCompactor.arm(agent.id, endedAt: last.at, cacheTTL: last.cacheTTL, contextTokens: used)
@@ -1534,47 +1471,6 @@ extension AgentSupervisor {
             await record(.exited(AgentExit(reason: .launchFailed, message: error.message, at: now())), agent: agentID, session: sessionID)
         }
         return error
-    }
-}
-
-// MARK: - Hand-off command
-
-// In this file for the actor's private provider lookup, MCP setup and hand-off grants.
-extension AgentSupervisor {
-    /// What resumes `agent`'s conversation in its provider's TUI: the binary, resolved like a structured launch, and its arguments.
-    func terminalCommand(for agent: Agent, in session: Session, project: Project) async throws -> TerminalProgram {
-        guard let provider = provider(for: agent) else { throw Self.unregistered(Self.providerID(of: agent)) }
-        guard let conversationID = agent.conversationID, provider.isValidConversationID(conversationID) else {
-            throw Self.noConversationToResume
-        }
-        let accountOverlay = try await self.accountOverlay(for: session.id, provider: provider)
-        let config = await configs.config(for: project)
-        let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: accountOverlay)
-        guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else {
-            throw ProtocolError(code: .launchFailed, message: provider.missingBinaryMessage)
-        }
-        let settings = AgentSettings.resolved(
-            agent: agent.settings, config: config, provider: await provider.info(config: config, environment: agentEnvironment))
-        let grant = await mcp?.grant(session: session.id, agent: agent.id)
-        // A provider may refuse an id it can't resume (the id was checked above, so this is its second opinion).
-        guard let program = provider.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: project.path,
-            workspace: session.workspace(in: project), accountOverlay: accountOverlay, mcp: grant?.launch
-        ) else {
-            await grant?.release()
-            throw Self.noConversationToResume
-        }
-        // One TUI per agent: a restart's (or a failed hand-off's) earlier grant goes now. Swapped without a suspension.
-        let previous = handoffGrants.removeValue(forKey: agent.id)
-        if let grant { handoffGrants[agent.id] = grant }
-        await previous?.release()
-        return program
-    }
-
-    /// Revokes the MCP token (and removes the config file) `terminalCommand` gave `agentID`'s TUI: the hand-off ended or was
-    /// refused before its TUI ran. Nothing without one.
-    func releaseHandoffGrant(_ agentID: AgentID) async {
-        await handoffGrants.removeValue(forKey: agentID)?.release()
     }
 }
 
@@ -1661,11 +1557,11 @@ extension AgentSupervisor {
 extension AgentSupervisor {
     /// What a drain still waits for among `sessions`' agents, in session then agent order: turns actively running
     /// (`AgentRunner.drainBlocker`), then each running task of the agent's book (background commands and sub-agents outlive
-    /// the turn). Agents handed off to a terminal never block (they restart with the terminals).
+    /// the turn).
     func drainBlockers(in sessions: [Session]) async -> [DrainBlocker] {
         var blockers: [DrainBlocker] = []
         for session in sessions where session.status != .archived {
-            for agent in session.agents where mirrors[agent.id] == nil {
+            for agent in session.agents {
                 if let kind = await runners[agent.id]?.drainBlocker {
                     blockers.append(DrainBlocker(kind: kind, sessionID: session.id, agentID: agent.id))
                 }
@@ -1684,78 +1580,6 @@ extension AgentSupervisor {
 }
 
 extension AgentSupervisor {
-    // MARK: Hand-off mirroring
-
-    /// While the agent's TUI runs in a terminal: keeps its conversation current from its transcript (read by its provider),
-    /// so the rendered view (read-only meanwhile) follows what happens in the terminal.
-    func startMirroring(_ agentID: AgentID, in session: Session, project: Project) async {
-        guard !shuttingDown, let agent = session.agents.first(where: { $0.id == agentID }), let conversationID = agent.conversationID,
-              let provider = provider(for: agent) else { return }
-        let request = UUID()
-        mirrorRequests[agentID] = request
-        // The TUI's own idle compaction governs the conversation now (#449).
-        await idleCompactor.cancel(agentID)
-        let config = await configs.config(for: project)
-        let history = await historyContext(for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agentID, in: session))
-        await loadConversation(of: agent, in: session, history: history)
-        // A newer call, `stopMirroring`, `forget` or shutdown during the awaits above wins.
-        guard !shuttingDown, mirrorRequests[agentID] == request else { return }
-        let hub = hub
-        let resolver = await attachmentResolver(for: agentID, in: session)
-        let mirror = await provider.makeMirror(
-            conversationID: conversationID, context: history, interval: transcriptPollInterval,
-            publish: { hub.publish(resolver?.resolve($0) ?? $0, for: agentID) }
-        )
-        // Checked again after making it: a mirror that lost the race was never started, so it is dropped as it is.
-        guard !shuttingDown, mirrorRequests[agentID] == request else { return }
-        // Swapped in before any await, so whatever runs during the awaits below sees (and can stop) the new mirror; a mirror
-        // stopped before it starts never starts.
-        let previous = mirrors.updateValue(mirror, forKey: agentID)
-        await previous?.stop()
-        await mirror.start()
-    }
-
-    /// Whether the agent's history is mirrored (or a `startMirroring` for it is under way).
-    func isMirroring(_ agentID: AgentID) -> Bool {
-        mirrors[agentID] != nil || mirrorRequests[agentID] != nil
-    }
-
-    func stopMirroring(_ agentID: AgentID) async {
-        mirrorRequests[agentID] = nil
-        await mirrors.removeValue(forKey: agentID)?.stop()
-        // The hand-off is over (or never started): its TUI's MCP token goes with it.
-        await releaseHandoffGrant(agentID)
-    }
-
-    /// After a TUI session: the one conversation started in the workspace since `since` (a `/clear` or a fork inside the
-    /// TUI, as its provider tells) that no agent knows yet. nil when there is none, or more than one (the CLI run by hand
-    /// there too): the agent then keeps its conversation rather than adopting someone else's.
-    func newerConversationID(for agent: Agent, in session: Session, project: Project, since: Date) async -> String? {
-        guard let provider = provider(for: agent) else { return nil }
-        let config = await configs.config(for: project)
-        let history = await historyContext(for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agent.id, in: session))
-        var known: Set<String> = []
-        for stored in await store.snapshot.sessions {
-            for other in stored.agents {
-                known.formUnion(other.previousConversationIDs)
-                if let id = other.conversationID { known.insert(id) }
-            }
-        }
-        let candidates = await provider.conversationsCreated(since: since, excluding: known, context: history)
-        guard candidates.count <= 1 else {
-            Self.logger.notice("\(candidates.count) new conversations after \(agent.id, privacy: .public)'s hand-off; keeping its conversation")
-            return nil
-        }
-        return candidates.first
-    }
-
-    /// Drops the agent's conversation and ends its followers' streams (they resubscribe and rebuild from the transcript the
-    /// agent points at now).
-    func discardConversation(_ agentID: AgentID) {
-        hub.remove(agentID)
-        touchedIndexes[agentID] = nil
-    }
-
     // MARK: Touched paths (ADR 0004)
 
     /// Every absolute path `sessionID`'s agents touched (`TouchedPaths`), from each agent's conversation as the hub holds it
@@ -1790,11 +1614,8 @@ extension AgentSupervisor {
     }
 
     /// First half of `/clear` (`SessionManager.clearAgent`, under the session's operation guard, with the agent idle): stops the
-    /// agent's process without recording anything, and ends its mirror (none in rendered mode, but a stale one must not outlive
-    /// the conversation). The agent lives on after a clear, so its settings queue is kept.
+    /// agent's process without recording anything. The agent lives on after a clear, so its settings queue is kept.
     func stopForClear(_ agentID: AgentID) async {
-        mirrorRequests[agentID] = nil
-        await mirrors.removeValue(forKey: agentID)?.stop()
         await runners[agentID]?.stop(recordStop: false)
     }
 
@@ -1823,6 +1644,13 @@ extension AgentSupervisor {
         dropQueue(agentID, in: session)
         hub.publish(.conversationCleared, for: agentID)
         discardConversation(agentID)
+    }
+
+    /// Drops the agent's conversation and ends its followers' streams (they resubscribe and rebuild from the transcript the
+    /// agent points at now).
+    func discardConversation(_ agentID: AgentID) {
+        hub.remove(agentID)
+        touchedIndexes[agentID] = nil
     }
 
     /// Runners alive (for tests).

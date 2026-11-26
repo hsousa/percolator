@@ -276,127 +276,6 @@ import Testing
         await daemon.stop()
     }
 
-    // MARK: hand-off
-
-    /// Whether `launch`'s token is live and its config file on disk (both or neither, once settled).
-    static func isLive(_ launch: McpServerLaunch, in rig: Rig) async -> Bool {
-        guard let token = launch.env[McpServerLaunch.tokenVariable] else { return false }
-        return await rig.tokens.scope(for: token) != nil && FileManager.default.fileExists(atPath: launch.configFile.path)
-    }
-
-    static func isGone(_ launch: McpServerLaunch, in rig: Rig) async -> Bool {
-        guard let token = launch.env[McpServerLaunch.tokenVariable] else { return false }
-        return await rig.tokens.scope(for: token) == nil && !FileManager.default.fileExists(atPath: launch.configFile.path)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func theHandoffsGrantLivesUntilTheAgentReturns() async throws {
-        let recorder = McpRecorder()
-        try await Self.withRig(providers: AgentProviders([CapturingMcpProvider(recorder: recorder)])) { rig in
-            let idle = try await idleAgent(rig.f)
-            _ = try await handOff(rig.f, idle.agent)
-            let tui = try #require(recorder.terminals.first)
-            #expect(await rig.tokens.scope(for: tui.env[McpServerLaunch.tokenVariable] ?? "") == ToolScope(sessionID: idle.session.id, agentID: idle.agent))
-            #expect(await Self.isLive(tui, in: rig))
-
-            _ = try await rig.f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
-            #expect(await Self.isGone(tui, in: rig))
-        }
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func theHandoffsGrantGoesWhenTheTuiExitsByItself() async throws {
-        let recorder = McpRecorder()
-        try await Self.withRig(providers: AgentProviders([CapturingMcpProvider(recorder: recorder)])) { rig in
-            let f = rig.f
-            let idle = try await idleAgent(f)
-            await f.manager.installTerminalHooks()
-            let info = try await handOff(f, idle.agent)
-            let tui = try #require(recorder.terminals.first)
-            #expect(await Self.isLive(tui, in: rig))
-
-            #expect(await TerminalProbe.eventually { await f.terminals.write(Data("exit 0\n".utf8), to: info.id) })
-            #expect(await TerminalProbe.eventually { await f.store.session(idle.session.id)?.agents[0].mode == .rendered })
-            #expect(await TerminalProbe.eventually { await Self.isGone(tui, in: rig) })
-        }
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func restartingTheTuiReplacesItsGrant() async throws {
-        let recorder = McpRecorder()
-        try await Self.withRig(providers: AgentProviders([CapturingMcpProvider(recorder: recorder)])) { rig in
-            let f = rig.f
-            let idle = try await idleAgent(f)
-            // The restart rebuilds the command as the daemon does; no exit handler, so the exited TUI stays handed off.
-            await f.terminals.setAgentCommandProvider { [agents = f.agents] agentID, session, project in
-                let agent = try #require(session.agents.first { $0.id == agentID })
-                return try await agents.terminalCommand(for: agent, in: session, project: project)
-            }
-            let info = try await handOff(f, idle.agent)
-            let first = try #require(recorder.terminals.first)
-            #expect(await TerminalProbe.eventually { await f.terminals.write(Data("exit 0\n".utf8), to: info.id) })
-            #expect(await TerminalProbe.eventually { await f.store.session(idle.session.id)?.terminals.first?.state == .exited })
-
-            _ = try await f.manager.restartTerminal(TerminalRestartParams(terminalID: info.id, cols: 80, rows: 24))
-            let second = try #require(recorder.terminals.dropFirst().first)
-            #expect(second.env[McpServerLaunch.tokenVariable] != first.env[McpServerLaunch.tokenVariable])
-            #expect(await Self.isGone(first, in: rig))
-            #expect(await Self.isLive(second, in: rig))
-
-            _ = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
-            #expect(await Self.isGone(second, in: rig))
-        }
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aProviderRefusingTheTuiReleasesItsGrant() async throws {
-        let recorder = McpRecorder()
-        try await Self.withRig(providers: AgentProviders([CapturingMcpProvider(recorder: recorder, refusesTerminal: true)])) { rig in
-            let idle = try await idleAgent(rig.f)
-            let error = await #expect(throws: ProtocolError.self) { try await handOff(rig.f, idle.agent) }
-            #expect(error?.code == .invalidRequest)
-            let tui = try #require(recorder.terminals.first)
-            #expect(await Self.isGone(tui, in: rig))
-        }
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aHandoffRefusedForARunningTurnReleasesItsGrant() async throws {
-        let recorder = McpRecorder()
-        try await Self.withRig(providers: AgentProviders([CapturingMcpProvider(recorder: recorder)])) { rig in
-            let f = rig.f
-            let idle = try await idleAgent(f)
-            try f.fake.enqueue(["#await", FakeLine.initialize(), FakeLine.text("partial", messageID: "msg_9"), "#hang"])
-            var events = f.hub.subscribe().makeAsyncIterator()
-            try await f.manager.prompt(AgentPromptParams(agentID: idle.agent, text: "long task"))
-            _ = await events.statuses(of: idle.session.id, from: .idle, until: .running)
-
-            let refused = await #expect(throws: ProtocolError.self) { try await handOff(f, idle.agent) }
-            #expect(refused?.code == .turnActive)
-            let tui = try #require(recorder.terminals.first)
-            #expect(await Self.isGone(tui, in: rig))
-            await f.agents.stop([idle.agent])
-        }
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aHandoffThatCantBeSavedReleasesItsGrant() async throws {
-        let recorder = McpRecorder()
-        try await Self.withRig(providers: AgentProviders([CapturingMcpProvider(recorder: recorder)])) { rig in
-            let f = rig.f
-            let idle = try await idleAgent(f)
-            // A read-only project directory makes the mode change's save fail.
-            let directory = f.paths.projectDirectory(idle.session.projectID)
-            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
-            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
-
-            let refused = await #expect(throws: ProtocolError.self) { try await handOff(f, idle.agent) }
-            #expect(refused?.code == .internalError)
-            let tui = try #require(recorder.terminals.first)
-            #expect(await Self.isGone(tui, in: rig))
-        }
-    }
-
     // MARK: end to end
 
     /// Runs `command` with `environment` as Claude would, sends `requests` (JSON-RPC lines), closes its input and returns
@@ -464,25 +343,20 @@ import Testing
     }
 }
 
-/// The `mcp` each structured launch and each hand-off command was given, in order.
+/// The `mcp` each structured launch was given, in order.
 final class McpRecorder: Sendable {
-    private let state = Mutex<(launches: [McpServerLaunch], terminals: [McpServerLaunch])>(([], []))
-    func addLaunch(_ mcp: McpServerLaunch?) { if let mcp { state.withLock { $0.launches.append(mcp) } } }
-    func addTerminal(_ mcp: McpServerLaunch?) { if let mcp { state.withLock { $0.terminals.append(mcp) } } }
-    var launches: [McpServerLaunch] { state.withLock { $0.launches } }
-    var terminals: [McpServerLaunch] { state.withLock { $0.terminals } }
+    private let state = Mutex<[McpServerLaunch]>([])
+    func addLaunch(_ mcp: McpServerLaunch?) { if let mcp { state.withLock { $0.append(mcp) } } }
+    var launches: [McpServerLaunch] { state.withLock { $0 } }
 }
 
-/// Claude, recording the MCP launches it is given; `refusesTerminal` makes it refuse every hand-off command (after
-/// recording what it was given), as a provider that can't resume an id would.
+/// Claude, recording the MCP launches it is given.
 private struct CapturingMcpProvider: AgentProvider {
     let recorder: McpRecorder
-    var refusesTerminal = false
     private let claude = ClaudeProvider()
 
-    init(recorder: McpRecorder, refusesTerminal: Bool = false) {
+    init(recorder: McpRecorder) {
         self.recorder = recorder
-        self.refusesTerminal = refusesTerminal
     }
 
     var id: ProviderID { .claude }
@@ -509,30 +383,9 @@ private struct CapturingMcpProvider: AgentProvider {
     func makeConnection() -> any ProviderConnection { claude.makeConnection() }
     func isValidConversationID(_ id: String) -> Bool { claude.isValidConversationID(id) }
     var mintsConversationID: Bool { claude.mintsConversationID }
-    func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
-        accountOverlay: [String: String], mcp: McpServerLaunch?
-    ) -> TerminalProgram? {
-        recorder.addTerminal(mcp)
-        guard !refusesTerminal else { return nil }
-        return claude.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, workspace: workspace,
-            accountOverlay: accountOverlay, mcp: mcp
-        )
-    }
 
     func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
         await claude.rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget)
-    }
-
-    func makeMirror(
-        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
-    ) async -> any HistoryMirror {
-        await claude.makeMirror(conversationID: conversationID, context: context, interval: interval, publish: publish)
-    }
-
-    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String] {
-        await claude.conversationsCreated(since: since, excluding: excluding, context: context)
     }
 
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {

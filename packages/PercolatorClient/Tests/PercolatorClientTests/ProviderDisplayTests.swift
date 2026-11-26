@@ -12,7 +12,7 @@ import Testing
         #expect(ProviderInfo.effective(.unknown(.claude)) == .claudeBuiltIn)
         let missing = ProviderInfo(id: .claude, displayName: "Claude", available: false, unavailableReason: "no binary")
         let effective = ProviderInfo.effective(missing)
-        #expect(effective.backgroundTasks && effective.cost && effective.terminalHandoff && effective.slashCommands)
+        #expect(effective.backgroundTasks && effective.cost && effective.slashCommands)
         #expect(effective.usageURL?.absoluteString == "https://claude.ai/settings/usage")
     }
 

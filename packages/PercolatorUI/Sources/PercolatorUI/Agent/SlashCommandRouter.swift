@@ -6,7 +6,6 @@ enum NativeCommand: Equatable, Sendable {
     case model(String?)
     case effort(String?)
     case permissions(String?)
-    case terminal
     case clear
     case archive
     /// The new title (the rest of the line), nil to ask for one.
@@ -22,11 +21,11 @@ enum NativeCommand: Equatable, Sendable {
 /// one: they act on a running session).
 public enum ComposerCommands {
     /// The names without the slash, alphabetical.
-    public static let builtIn = ["archive", "clear", "diff", "effort", "fork", "model", "permissions", "rename", "terminal"]
+    public static let builtIn = ["archive", "clear", "diff", "effort", "fork", "model", "permissions", "rename"]
 }
 
 /// The session-level commands a composer can run (`/archive`, `/rename`, `/diff`, `/fork`): the ones whose host hook exists.
-/// Without a hook a command is sent as a prompt, like `/terminal` and `/clear`.
+/// Without a hook a command is sent as a prompt, like `/clear`.
 struct SlashSessionCommands: OptionSet, Sendable {
     let rawValue: Int
 
@@ -65,7 +64,6 @@ enum SlashCommandRouter {
         case "model": return .native(.model(argument))
         case "effort": return .native(.effort(argument))
         case "permissions": return .native(.permissions(argument))
-        case "terminal": return .native(.terminal)
         case "clear": return .native(.clear)
         case "archive": return .native(.archive)
         case "rename": return .native(.rename(argument))
@@ -78,14 +76,13 @@ enum SlashCommandRouter {
     }
 
     /// The native commands the composer can run now (the popover lists these): the settings commands need the status bar's
-    /// data and pick hook, `/terminal` and `/clear` their closures.
+    /// data and pick hook, `/clear` its closure.
     static func availableNames(
-        hasStatus: Bool, canOpenTerminal: Bool, canClear: Bool, sessionCommands: SlashSessionCommands = []
+        hasStatus: Bool, canClear: Bool, sessionCommands: SlashSessionCommands = []
     ) -> [String] {
         NativeCommand.names.filter { name in
             switch name {
             case "clear": canClear
-            case "terminal": canOpenTerminal
             case "archive": sessionCommands.contains(.archive)
             case "rename": sessionCommands.contains(.rename)
             case "diff": sessionCommands.contains(.diff)
@@ -119,7 +116,6 @@ enum SlashAction: Equatable, Sendable {
     case choose(command: String, choices: [SlashChoice])
     /// A bad argument: show this inline and keep the draft.
     case reject(String)
-    case openTerminal
     case clear
     case archive
     /// The new title, nil to open the rename form.
@@ -138,7 +134,7 @@ enum SlashSettingsResolver {
         let settings: AgentSettings
     }
 
-    /// nil for `/terminal` and `/clear`, which have nothing to validate.
+    /// nil for `/clear` and the session commands, which have nothing to validate.
     static func resolve(_ command: NativeCommand, status: StatusBarModel) -> SlashAction? {
         switch command {
         case .model(let argument):
@@ -158,7 +154,7 @@ enum SlashSettingsResolver {
                     value: $0, label: status.label(forMode: $0), aliases: status.isClaude && $0 == "manual" ? ["default"] : [],
                     settings: status.pickMode($0))
             })
-        case .terminal, .clear, .archive, .rename, .diff, .fork:
+        case .clear, .archive, .rename, .diff, .fork:
             return nil
         }
     }
@@ -211,9 +207,9 @@ enum SlashCommandPlan {
     }
 
     /// `status` is nil when the composer has no status bar data or pick hook: settings commands are then sent as prompts, as
-    /// are `/terminal` and `/clear` without their closures.
+    /// is `/clear` without its closure.
     static func action(
-        for text: String, known: [String], status: StatusBarModel?, canOpenTerminal: Bool, canClear: Bool,
+        for text: String, known: [String], status: StatusBarModel?, canClear: Bool,
         sessionCommands: SlashSessionCommands = []
     ) -> SlashAction {
         switch SlashCommandRouter.route(text, known: known) {
@@ -223,7 +219,6 @@ enum SlashCommandPlan {
             return .sendWithNotice(name)
         case .native(let command):
             switch command {
-            case .terminal: return canOpenTerminal ? .openTerminal : .send
             case .clear: return canClear ? .clear : .send
             case .archive: return sessionCommands.contains(.archive) ? .archive : .send
             case .rename(let title): return sessionCommands.contains(.rename) ? .rename(title) : .send

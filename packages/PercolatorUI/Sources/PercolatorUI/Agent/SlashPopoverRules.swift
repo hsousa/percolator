@@ -285,8 +285,6 @@ enum SlashNativeDetails {
             .init(
                 name: name, description: String(localized: "Choose the permission mode", bundle: #bundle),
                 argumentHint: String(localized: "[mode]", bundle: #bundle, comment: "The argument hint of /permissions: a mode"))
-        case "terminal":
-            .init(name: name, description: String(localized: "Continue this conversation in a terminal", bundle: #bundle))
         default:
             .init(name: name)
         }

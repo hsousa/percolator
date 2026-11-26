@@ -304,68 +304,6 @@ extension ManagerFixture {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aPickInTerminalModeIsStoredForTheNextTerminalCommand() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        try await f.store.updateSession(session.id) {
-            $0.agents[0].mode = .terminal
-            $0.agents[0].conversationID = Self.claudeID
-        }
-        let agent = try await f.manager.setAgentSettings(
-            SetAgentSettingsParams(agentID: session.agents[0].id, settings: AgentSettings(model: "opus", permissionMode: "bypassPermissions"))
-        )
-        #expect(agent.settings == AgentSettings(model: "opus", permissionMode: "bypassPermissions"))
-        #expect(agent.effective == nil)
-        #expect(f.fake.stdinLines().isEmpty && f.fake.launches().isEmpty)
-        #expect(await f.agents.runnerCount == 0)
-
-        let stored = try #require(await f.store.session(session.id))
-        let project = try #require(await f.store.project(session.projectID))
-        let program = try await f.agents.terminalCommand(for: stored.agents[0], in: stored, project: project)
-        #expect(Array(program.arguments.prefix(6)) == [
-            "--resume", Self.claudeID, "--model=opus", "--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions",
-        ])
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func returningFromAHandoffShowsAPickMadeMeanwhile() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        let id = session.agents[0].id
-        try await f.store.updateSession(session.id) {
-            $0.agents[0].mode = .terminal
-            $0.agents[0].conversationID = Self.claudeID
-            $0.agents[0].effective = AgentSettings(model: "claude-test", permissionMode: "default")
-        }
-        let pick = AgentSettings(model: "opus", permissionMode: "bypassPermissions")
-        _ = try await f.manager.setAgentSettings(SetAgentSettingsParams(agentID: id, settings: pick))
-        #expect(await f.store.session(session.id)?.agents[0].effective == AgentSettings(model: "claude-test", permissionMode: "default"))
-
-        let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: id))
-        #expect(returned.agents[0].mode == .rendered)
-        #expect(returned.agents[0].effective == pick)
-        #expect(f.fake.launches().isEmpty)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func returningFromAHandoffWithoutAPickKeepsWhatWasReported() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        let id = session.agents[0].id
-        let reported = AgentSettings(model: "claude-test", effort: "high", permissionMode: "plan")
-        try await f.store.updateSession(session.id) {
-            $0.agents[0].mode = .terminal
-            $0.agents[0].conversationID = Self.claudeID
-            $0.agents[0].effective = reported
-        }
-        let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: id))
-        #expect(returned.agents[0].effective == reported)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
     func aProjectDefaultReachesAgentsWithoutTheirOwnPick() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
@@ -666,7 +604,7 @@ extension ManagerFixture {
         }
         _ = try await f.agents.subscribe(session.agents[0].id)
         let agent = try #require(await f.store.session(session.id)?.agents[0])
-        // The transcript's last reply is newer than what was recorded (a hand-off turn never reaches `record`).
+        // The transcript's last reply is newer than what was recorded (a turn run outside the daemon never reaches `record`).
         #expect(agent.context == ContextUsage(usedTokens: 17, windowTokens: 1000))
         #expect(agent.effective == AgentSettings(model: "haiku"))
     }

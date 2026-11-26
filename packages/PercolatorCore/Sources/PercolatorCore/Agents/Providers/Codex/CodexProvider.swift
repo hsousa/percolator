@@ -4,8 +4,7 @@ import PercolatorProtocol
 import Synchronization
 
 /// OpenAI Codex (`codex app-server`) as an `AgentProvider` (#224): the binary, the capability check, `ProviderInfo`, the
-/// launch, the connection, the hand-off program, the account overlay, and the thread's history (rebuild, hand-off mirror,
-/// adoption, the resume check) and the catalog probe through a short-lived app-server (`CodexAppServer`, `CodexHistory`).
+/// launch, the connection, the account overlay, and the thread's history (rebuild, the resume check) and the catalog probe through a short-lived app-server (`CodexAppServer`, `CodexHistory`).
 struct CodexProvider: AgentProvider {
     /// The `codex` versions the pinned schema bundle (`Fixtures/codex/schema/`) was generated from and the recordings were
     /// tested against (closed range). Informational: availability is the capability check (`info`), never the number; a
@@ -65,7 +64,7 @@ struct CodexProvider: AgentProvider {
                 searchedPath: kind == .notFound ? ProviderSearchPath.searched(configured: config.codexBinaryPath, environment: environment) : nil,
                 version: version,
                 permissionModes: Self.modes, effortLevels: Self.efforts,
-                terminalHandoff: true, liveSettings: false, backgroundTasks: false, slashCommands: false, askQuestion: false,
+                liveSettings: false, backgroundTasks: false, slashCommands: false, askQuestion: false,
                 cost: false, loginNeedsCode: false, usageWindows: true,
                 icon: "codex"
             )
@@ -211,62 +210,26 @@ struct CodexProvider: AgentProvider {
     /// Codex names its threads (`thread/start` answers the id).
     var mintsConversationID: Bool { false }
 
-    /// Letters, digits, `-` and `_` (a thread id is a UUID), starting with a letter or digit, bounded: it goes into argv
-    /// (`codex resume <id>`).
+    /// Letters, digits, `-` and `_` (a thread id is a UUID), starting with a letter or digit, bounded: it names the thread
+    /// to Codex.
     static func isValidConversationID(_ id: String) -> Bool {
         let alphanumeric = { (byte: UInt8) in (48 ... 57).contains(byte) || (65 ... 90).contains(byte) || (97 ... 122).contains(byte) }
-        // It goes into `codex resume <id>`: a leading `-` (or `_`) would read as a flag.
+        // A leading `-` (or `_`) would read as a flag wherever it reaches argv.
         guard let first = id.utf8.first, alphanumeric(first), id.utf8.count <= 64 else { return false }
         return id.utf8.allSatisfy { alphanumeric($0) || $0 == 45 || $0 == 95 }
     }
 
     func isValidConversationID(_ id: String) -> Bool { Self.isValidConversationID(id) }
 
-    // MARK: Hand-off
-
-    /// `codex resume [--model=<model>] -s <sandbox> -a <approval> -c approvals_reviewer="user"
-    /// -c check_for_update_on_startup=false [-c model_reasoning_effort="<effort>"] -- <id>`: the TUI continuing the thread
-    /// with the settings structured turns use (a Claude model or mode is left out or read as `auto`, as on a turn), the
-    /// person reviewing approvals and no update prompt. Explicit argv, no shell; `--` keeps the id an operand. nil for an
-    /// invalid id.
-    func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
-        accountOverlay: [String: String], mcp: McpServerLaunch?
-    ) -> TerminalProgram? {
-        guard isValidConversationID(conversationID) else { return nil }
-        return TerminalProgram(
-            executable: binary, arguments: Self.resumeArguments(conversationID: conversationID, settings: settings, mcp: mcp),
-            accountOverlay: accountOverlay, launchVariables: CodexMcpOverrides.environment(for: mcp), strippedVariables: strippedVariables
-        )
-    }
-
-    static func resumeArguments(conversationID: String, settings: AgentSettings?, mcp: McpServerLaunch? = nil) -> [String] {
-        let permissions = CodexPermissions.resolve(settings?.permissionMode)
-        var arguments = ["resume"]
-        // Attached, so a model id can never read as a flag of its own.
-        if let model = CodexSettings.model(settings?.model) { arguments.append("--model=\(model)") }
-        arguments += ["-s", permissions.sandbox, "-a", permissions.approvalPolicy]
-        // The person reviews approvals in the TUI too, whatever their config's `approvals_reviewer`; and the TUI never
-        // offers its self-update menu (its first entry runs `brew upgrade --cask codex` under a running daemon).
-        arguments += ["-c", #"approvals_reviewer="\#(CodexWire.approvalsReviewer)""#, "-c", "check_for_update_on_startup=false"]
-        // The value is parsed as TOML: only a level Codex offers is ever spliced into it.
-        if let effort = CodexSettings.effort(settings?.effort), efforts.contains(effort) {
-            arguments += ["-c", "model_reasoning_effort=\"\(effort)\""]
-        }
-        // Before `--`: the percolator MCP server (#258).
-        arguments += CodexMcpOverrides.arguments(for: mcp)
-        return arguments + ["--", conversationID]
-    }
-
     // MARK: History
 
-    /// How long each request of a short-lived app-server (history, mirror, thread check, adoption) may take by default.
+    /// How long each request of a short-lived app-server (history, thread check) may take by default.
     static let defaultHistoryTimeout: Duration = CodexConnection.defaultThreadTimeout
 
     /// The history requests' timeout this provider applies (a seam for tests).
     var historyTimeout: Duration = Self.defaultHistoryTimeout
 
-    /// What a one-off read (rebuild, adoption lookup, resume check) may take in all on top of two request timeouts
+    /// What a one-off read (rebuild, resume check) may take in all on top of two request timeouts
     /// (a seam for tests): past `historyDeadline` its pending and later requests fail, so it ends with what it read.
     var historySlack: Duration = .seconds(10)
 
@@ -275,10 +238,6 @@ struct CodexProvider: AgentProvider {
 
     /// Times the history requests and `historyDeadline` (a seam for tests: a `ManualClock`).
     var historyClock: any Clock<Duration> = ContinuousClock()
-
-    /// The hand-off mirror polls no more often than this, whatever interval the supervisor asks for (each poll is a
-    /// request to Codex, not a file read; a seam for tests).
-    var mirrorMinimumInterval: Duration = .seconds(1)
 
     /// One conversation window: a thread is paged from its end, never read whole.
     var historyByteBudget: Int { ConversationWindow.byteBudget }
@@ -301,33 +260,9 @@ struct CodexProvider: AgentProvider {
         }
     }
 
-    /// `CodexHistoryMirror` (nothing spawned until it starts); one that mirrors nothing without a binary or a valid id.
-    func makeMirror(
-        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
-    ) async -> any HistoryMirror {
-        guard isValidConversationID(conversationID), let configuration = historyServer(context) else { return CodexNoMirror() }
-        return CodexHistoryMirror(
-            configuration: configuration, threadID: conversationID, interval: max(interval, mirrorMinimumInterval), timeout: historyTimeout,
-            registry: context.registry, attachmentDirectory: context.attachmentDirectory,
-            publish: publish
-        )
-    }
-
-    /// The threads `thread/list` shows in the workspace (as given and with symlinks resolved) created since `since`;
-    /// [] on any failure.
-    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String] {
-        guard let configuration = historyServer(context) else { return [] }
-        var cwds = [context.workspace.path]
-        let resolved = context.workspace.resolvingSymlinksInPath().path
-        if resolved != cwds[0] { cwds.append(resolved) }
-        return await CodexAppServer.run(configuration, timeout: historyTimeout, deadline: historyDeadline, registry: context.registry, clock: historyClock) { server in
-            await CodexHistory.threadsCreated(since: since, cwds: cwds, excluding: excluding, server: server)
-        } ?? []
-    }
-
     /// Whether a launch should resume the thread rather than start a new one, asked of a short-lived app-server with a
     /// metadata-only `thread/read` (never a `thread/resume`: Codex refuses a second writer while the agent's own idle
-    /// server or a `codex resume` TUI holds the thread, and a read works from any process). Only a definite "gone" is
+    /// server or another process (the person's own `codex resume`) holds the thread, and a read works from any process). Only a definite "gone" is
     /// false: an error answer (`thread not loaded`), or Codex exiting during the check (a new thread then starts, the old
     /// id going to `previousConversationIDs`). Anything that leaves the thread possibly live is true (a timeout, a server
     /// that can't start or answer `initialize`, no binary): the launch then resumes, and fails visibly (`launchFailed`)
@@ -483,10 +418,4 @@ struct CodexProvider: AgentProvider {
     var authStatusArguments: [String] { [] }
     func authStatus(_ data: Data) -> AccountAuthStatus { .unreadable }
     func identity(fromConfigDirectory directory: URL) -> AccountIdentity? { nil }
-}
-
-/// Mirrors nothing: a thread with no binary to read it through, or an invalid id.
-struct CodexNoMirror: HistoryMirror {
-    func start() async {}
-    func stop() async {}
 }

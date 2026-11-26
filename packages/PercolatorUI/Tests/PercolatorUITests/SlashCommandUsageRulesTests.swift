@@ -8,7 +8,7 @@ import Testing
     static let known = ["compact", "ptr:issue"]
 
     private func used(_ text: String, known: [String] = Self.known, status: StatusBarModel? = StatusBarModelTests.model()) -> String? {
-        let action = SlashCommandPlan.action(for: text, known: known, status: status, canOpenTerminal: true, canClear: true)
+        let action = SlashCommandPlan.action(for: text, known: known, status: status, canClear: true)
         return SlashCommandPlan.usedCommand(for: text, known: known, action: action)
     }
 
@@ -19,7 +19,6 @@ import Testing
 
     @Test func nativeCommandsCountByTheirLowercasedName() {
         #expect(used("/clear") == "clear")
-        #expect(used("/terminal") == "terminal")
         #expect(used("/MODEL") == "model", "a choice list shows: the command ran")
         #expect(used("/model opus") == "model")
         #expect(used("/effort high") == "effort")

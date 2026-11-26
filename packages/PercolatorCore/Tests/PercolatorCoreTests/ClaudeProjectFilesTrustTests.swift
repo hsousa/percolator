@@ -173,22 +173,4 @@ import Testing
         let approved = f.loader.loadWithTrust(repositoryRoot: nil, approvedHash: result.trust.hash, userSettingsRoot: f.repo)
         #expect(!f.launchArguments(approved.config).contains("--setting-sources"))
     }
-
-    @Test func handOffTerminalFollowsTheSameRule() throws {
-        let f = try Fixture()
-        defer { f.temp.remove() }
-        try f.write(Self.settings, ".claude/settings.json")
-        let untrusted = f.loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil)
-        let args = ClaudeLaunch.terminalArguments(
-            conversationID: "00000000-0000-4000-8000-000000000001", config: untrusted.config, settings: nil, projectPath: f.repo.path,
-            workspace: f.repo
-        )
-        #expect(args.contains("--setting-sources"))
-        let approved = f.loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: untrusted.trust.hash)
-        let trustedArgs = ClaudeLaunch.terminalArguments(
-            conversationID: "00000000-0000-4000-8000-000000000001", config: approved.config, settings: nil, projectPath: f.repo.path,
-            workspace: f.repo
-        )
-        #expect(!trustedArgs.contains("--setting-sources"))
-    }
 }

@@ -97,7 +97,7 @@ public struct MessageActionContext: Sendable {
 
 /// What the host does for Fork from Here (#147): `perform` gets the reply's target (its `messageID`). Closures can't be
 /// compared, so the host bumps `revision` whenever what Fork means changes (the agent's turn starts or ends): the
-/// transcript table refreshes its cells when it does. The action appearing or disappearing (terminal mode, provider
+/// transcript table refreshes its cells when it does. The action appearing or disappearing (provider
 /// capability) is covered by the context's nil vs non-nil `fork`; `revision` bumps when a turn starts or ends.
 public struct ForkAction: Sendable {
     public var perform: @MainActor @Sendable (MessageTarget) -> Void
@@ -118,8 +118,7 @@ public struct QueueActions: Sendable {
     public var edit: @MainActor @Sendable (String) -> Void
     /// False while the composer holds text: Edit would overwrite the draft, so it shows disabled.
     public var canEdit: Bool
-    /// Why nothing can be sent (the composer's own reason): the conversation is open in a terminal (`AgentMode.terminal`:
-    /// the daemon refuses Send now, `inTerminal`) or its provider can't run on the host (#235). Send now and Edit show
+    /// Why nothing can be sent (the composer's own reason): its provider can't run on the host (#235). Send now and Edit show
     /// disabled with that reason; Cancel still works. Nil while sending works.
     public var locked: ComposerDisabledReason?
     public var revision: Int

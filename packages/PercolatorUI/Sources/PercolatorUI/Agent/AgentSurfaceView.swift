@@ -7,7 +7,6 @@ import SwiftUI
 public struct AgentSurfaceView: View {
     let session: AgentSession
     let activity: AgentActivity
-    let onReturn: (() -> Void)?
     let wantsFocus: Bool
     /// Whether this surface is the window's focused tab (the host's remembered focus); a pending request's bare-key
     /// shortcuts bind only then. Hosts without tabs leave it true.
@@ -24,7 +23,6 @@ public struct AgentSurfaceView: View {
     let slot: (@MainActor () -> SlotStatus?)?
     let context: (@MainActor () -> ContextUsage?)?
     let onPick: ((AgentSettings) async -> Void)?
-    let onOpenTerminal: (() -> Void)?
     let onClear: (() async throws -> Void)?
     let sessionHooks: SessionSlashHooks
     let projectCommands: [String]?
@@ -85,11 +83,11 @@ public struct AgentSurfaceView: View {
     /// (`LimitBannerModel.switchChoices`; a started session's switch asks first in the host; empty hides Switch account, as does a nil `onSwitchAccount`), and
     /// `onOpenURL` opens Get more usage's page (the app decides whether it really opens). `onOpenTasks` opens the Tasks
     /// tab, with a task selected when given a key (nil hides the tasks chip and "Open in Tasks").
-    /// The status bar under the composer shows `statusBar` (nil hides it, as does terminal mode) and sends its picks to
+    /// The status bar under the composer shows `statusBar` (nil hides it) and sends its picks to
     /// `onPick`, which surfaces a refusal itself (the Mac app puts it in the window's alert).
     /// `slot` (read by the status bar itself, so a queue push re-runs only it) replaces `statusBar.slot` when given;
     /// `context` (#630, read the same way: an `agent.context` tick re-runs only the bar) replaces `statusBar.agent.context`.
-    /// `onOpenTerminal` runs `/terminal` and the unknown-command notice's action; `onClear` runs `/clear` (a throw is shown
+    /// `onClear` runs `/clear` (a throw is shown
     /// inline in the composer); `sessionHooks` run `/archive`, `/rename`, `/diff` and `/fork` (`fork` is dropped where Fork isn't
     /// offered: `AgentSurfaceRules.offersFork`); nil hides/sends those commands as prompts. `projectCommands` (the project's last known slash
     /// commands, united with the agent's own) and `hostCommands` (used while both are empty) feed the composer's known
@@ -109,7 +107,7 @@ public struct AgentSurfaceView: View {
     /// `providerRecovery` (#457): the banner's Check Again, Open Settings and Switch.
     /// `state` (ADR 0016): the host's per-agent state object for this agent; nil keeps one with the view.
     public init(
-        session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
+        session: AgentSession, activity: AgentActivity,
         wantsFocus: Bool = false, hasSurfaceFocus: Bool = true, onFocusGained: (() -> Void)? = nil,
         draft: String = "", onDraftChange: @escaping (String) -> Void = { _ in },
         limitAccountName: String? = nil, accountChoices: [AccountPickerEntry] = [],
@@ -118,7 +116,7 @@ public struct AgentSurfaceView: View {
         statusBar: StatusBarModel.Input? = nil, slot: (@MainActor () -> SlotStatus?)? = nil,
         context: (@MainActor () -> ContextUsage?)? = nil,
         onPick: ((AgentSettings) async -> Void)? = nil,
-        onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
+        onClear: (() async throws -> Void)? = nil,
         sessionHooks: SessionSlashHooks = SessionSlashHooks(),
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         commandDetails: [String: SlashCommandDetail] = [:],
@@ -166,7 +164,6 @@ public struct AgentSurfaceView: View {
         self.slot = slot
         self.context = context
         self.onPick = onPick
-        self.onOpenTerminal = onOpenTerminal
         self.onClear = onClear
         self.sessionHooks = sessionHooks
         self.limitAccountName = limitAccountName
@@ -180,7 +177,6 @@ public struct AgentSurfaceView: View {
         self.hasSurfaceFocus = hasSurfaceFocus
         self.onFocusGained = onFocusGained
         self.activity = activity
-        self.onReturn = onReturn
     }
 
     /// The gauge menu's facts and commands (#935). Failures go to the toast: a command sent from here is not the composer's.
@@ -195,7 +191,7 @@ public struct AgentSurfaceView: View {
                 live: ComposerState.liveCommands(session.slashCommands, providerSlashCommands: info.slashCommands),
                 project: projectCommands, host: hostCommands),
             canClear: onClear != nil,
-            disabled: AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock),
+            disabled: AgentSurfaceRules.composerDisabled(block: providerBlock),
             isTurnActive: activity.isTurnActive,
             compact: {
                 Task { await toast.runSend({ await session.send(ContextMenuModel.compactPrompt) }, failure: { session.failure }) }
@@ -208,10 +204,9 @@ public struct AgentSurfaceView: View {
     public var body: some View {
         let facts = bodyFacts()
         let showsEmptyState = AgentSurfaceRules.showsEmptyState(
-            phase: facts.phase, hasItems: facts.hasItems, isTurnActive: activity.isTurnActive, mode: activity.mode
+            phase: facts.phase, hasItems: facts.hasItems, isTurnActive: activity.isTurnActive
         )
         VStack(spacing: 0) {
-            if activity.mode == .terminal { HandoffBanner(onReturn: onReturn) }
             if let providerBlock {
                 ProviderUnavailableBanner(
                     block: providerBlock,
@@ -298,9 +293,9 @@ public struct AgentSurfaceView: View {
             }
             Composer(
                 session: session, isTurnActive: activity.isTurnActive, focus: shown.focus($composerFocused, for: session.agentID),
-                disabled: AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock),
+                disabled: AgentSurfaceRules.composerDisabled(block: providerBlock),
                 initialText: draft, onSend: { [surface] in surface.follow(); onSent() }, onDraftChange: onDraftChange,
-                statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear,
+                statusBar: statusBar, onPick: onPick, onClear: onClear,
                 sessionHooks: composerSessionHooks, model: surface.composer,
                 projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
                 providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
@@ -315,7 +310,7 @@ public struct AgentSurfaceView: View {
             // responder while this surface wasn't the chosen one).
             .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
             .contentColumn()
-            if activity.mode != .terminal, let statusBar, let onPick {
+            if let statusBar, let onPick {
                 // Kept across agents (its menus are AppKit pop-ups): per-agent state in `surface.statusBar` (#794).
                 StatusBar(input: statusBar, slot: slot, context: context, onPick: onPick, state: surface.statusBar,
                           tasksChip: AgentTasksChip(session: session, provider: provider, onOpenTasks: onOpenTasks),
@@ -426,16 +421,16 @@ public struct AgentSurfaceView: View {
         Binding(get: { files?.viewing }, set: { files?.viewing = $0 })
     }
 
-    /// Fork from Here on this surface's agent; none while the conversation is in a terminal (read-only), the provider can't
+    /// Fork from Here on this surface's agent; none while the provider can't
     /// fork, or the host offers none. The revision follows the running turn, so cells refresh when a turn starts or ends.
     private var forkAction: ForkAction? {
-        guard let onFork, AgentSurfaceRules.offersFork(mode: activity.mode, provider: provider, block: providerBlock) else { return nil }
+        guard let onFork, AgentSurfaceRules.offersFork(provider: provider, block: providerBlock) else { return nil }
         return ForkAction(perform: onFork, revision: AgentSurfaceRules.forkRevision(isTurnActive: activity.isTurnActive))
     }
 
     /// The session commands the composer runs: `/fork` only where Fork from Here is offered.
     private var composerSessionHooks: SessionSlashHooks {
-        sessionHooks.offering(fork: AgentSurfaceRules.offersFork(mode: activity.mode, provider: provider, block: providerBlock))
+        sessionHooks.offering(fork: AgentSurfaceRules.offersFork(provider: provider, block: providerBlock))
     }
 
     /// Where this agent's composer text lives and is written (`ComposerModel.Target`).
@@ -447,8 +442,8 @@ public struct AgentSurfaceView: View {
     /// (after anything typed while it was answered) and focuses it; a message already dispatched is taken as nil and
     /// changes nothing.
     private var queueActions: QueueActions {
-        // Locked = nothing can be sent: a terminal hand-off or an unavailable provider (#235); the actions say which.
-        let locked = AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock)
+        // Locked = nothing can be sent: an unavailable provider (#235); the actions say why.
+        let locked = AgentSurfaceRules.composerDisabled(block: providerBlock)
         let surface = self.surface
         let edit = AgentSurfaceRules.queueEditState(composerEmpty: surface.composer.isEmpty, locked: locked)
         let target = composerTarget
@@ -462,7 +457,7 @@ public struct AgentSurfaceView: View {
             cancel: { [session] id in Task { await session.cancelQueued(id) } },
             edit: { [session] id in
                 // Re-checked when clicked: a cell may still show an Edit enabled a frame before the composer had text.
-                let locked = AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock)
+                let locked = AgentSurfaceRules.composerDisabled(block: providerBlock)
                 guard AgentSurfaceRules.queueEditState(composerEmpty: surface.composer.isEmpty, locked: locked).canEdit else { return }
                 Task {
                     guard surface.insert(taking: await session.takeQueued(id), in: target) else { return }
@@ -501,8 +496,8 @@ enum AgentSurfaceRules {
     static func blockInset(_ sizeClass: UserInterfaceSizeClass?) -> CGFloat { sizeClass == .compact ? Spacing.xl : Spacing.xxl }
 
     /// A live agent that has never said or been told anything: invite the first prompt instead of a blank transcript.
-    static func showsEmptyState(phase: AgentSession.Phase, hasItems: Bool, isTurnActive: Bool, mode: AgentMode) -> Bool {
-        phase == .live && !hasItems && !isTurnActive && mode != .terminal
+    static func showsEmptyState(phase: AgentSession.Phase, hasItems: Bool, isTurnActive: Bool) -> Bool {
+        phase == .live && !hasItems && !isTurnActive
     }
 
     /// What Retry sends: the last top-level prompt's text with its attachments (number and id; the daemon fills `info`).
@@ -511,42 +506,28 @@ enum AgentSurfaceRules {
         return (message.text, (message.attachments ?? []).map { PromptAttachment(number: $0.number, id: $0.id) })
     }
 
-    /// A terminal-mode conversation is read-only: no Retry on its transcript.
-    static func canRetry(mode: AgentMode) -> Bool { mode != .terminal }
-
-    /// Why the composer can't send (#235): a terminal hand-off first (it also hides Interrupt), else an unavailable provider.
-    static func composerDisabled(mode: AgentMode, block: ProviderBlock?) -> ComposerDisabledReason? {
-        if mode == .terminal { return .terminal }
-        return block == nil ? nil : .providerUnavailable
+    /// Why the composer can't send (#235): an unavailable provider.
+    static func composerDisabled(block: ProviderBlock?) -> ComposerDisabledReason? {
+        block == nil ? nil : .providerUnavailable
     }
 
-    /// Retry sends a prompt: never on a terminal conversation, nor while the provider can't run.
-    static func canRetry(mode: AgentMode, block: ProviderBlock?) -> Bool { block == nil && canRetry(mode: mode) }
-
-    /// Fork runs the provider's binary: none while it can't run (#235), else `offersFork(mode:provider:)`.
-    static func offersFork(mode: AgentMode, provider: ProviderInfo?, block: ProviderBlock?) -> Bool {
-        block == nil && offersFork(mode: mode, provider: provider)
+    /// Fork runs the provider's binary: none while it can't run (#235), nor when it can't fork (`effective` capability).
+    static func offersFork(provider: ProviderInfo?, block: ProviderBlock? = nil) -> Bool {
+        block == nil && ProviderInfo.effective(provider).fork
     }
 
     /// New Session…'s opening prompt: the conversation's last top-level prompt (loaded items only), else empty.
     static func newSessionPrompt(in conversation: Conversation) -> String { conversation.lastPrompt ?? "" }
 
-    /// Fork is offered only on a rendered conversation (in a terminal hand-off the transcript is read-only and its turns
-    /// aren't tracked: the daemon refuses the fork, `inTerminal`) and when the provider can fork (`effective` capability).
-    static func offersFork(mode: AgentMode, provider: ProviderInfo?) -> Bool {
-        mode != .terminal && ProviderInfo.effective(provider).fork
-    }
-
     /// What Fork's revision follows: whether a turn is running (the last reply only becomes a fork point when it ends).
     static func forkRevision(isTurnActive: Bool) -> Int { isTurnActive ? 1 : 0 }
 
     /// A queued message's Edit is offered only on an empty composer (it would overwrite a draft otherwise) and never while
-    /// sending is locked (terminal hand-off or unavailable provider; nor is Send now). The revision follows both inputs
+    /// sending is locked (unavailable provider; nor is Send now). The revision follows both inputs
     /// (each lock reason its own bit), so the transcript refreshes its cells exactly when Edit or Send now (or the reason
     /// they show) changes.
     static func queueEditState(composerEmpty: Bool, locked: ComposerDisabledReason?) -> (canEdit: Bool, revision: Int) {
         let lockBits = switch locked {
-        case .terminal: 2
         case .providerUnavailable: 4
         case nil: 0
         }

@@ -25,7 +25,7 @@ extension AgentSupervisor {
         }
     }
 
-    /// What rebuilt or mirrored user messages resolve their attachments against; nil without a store (events pass as they are).
+    /// What rebuilt user messages resolve their attachments against; nil without a store (events pass as they are).
     func attachmentResolver(for agentID: AgentID, in session: Session) async -> AttachmentResolver? {
         guard let attachmentStore, let location = try? attachmentStore.location(project: session.projectID, agent: agentID) else { return nil }
         return AttachmentResolver(index: await attachmentStore.index(in: location), directory: location.directory, aliases: await attachmentStore.aliases(in: location))

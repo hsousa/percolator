@@ -102,7 +102,7 @@ enum AttachmentResolution {
     }
 }
 
-/// An agent's store as rebuilt and mirrored user messages see it (`AttachmentResolution.resolve` with it).
+/// An agent's store as rebuilt user messages see it (`AttachmentResolution.resolve` with it).
 struct AttachmentResolver: Sendable {
     let index: [AttachmentID: AttachmentInfo]
     let directory: URL

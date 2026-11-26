@@ -127,11 +127,7 @@ final class SceneModel {
         state.setFilesState(value, for: session)
     }
     var errorMessage: String?
-    /// A hand-off was refused because the agent is working: asks whether to interrupt it.
-    var handoffConfirmation: AgentID?
-    /// "Return to Rendered" was pressed: asks before ending the Claude session running in the terminal.
-    var returnConfirmation: AgentID?
-    /// A tab close that asks first (`TabCloseConfirmation`): an agent tab, or a hand-off's terminal.
+    /// A tab close that asks first (`TabCloseConfirmation`): an agent tab.
     var closeConfirmation: TabCloseConfirmation?
     /// A way into New Session was taken (#866): the window opens its palette on the draft (`RootView`), then clears it.
     private(set) var newSessionRequest: NewSessionRequest?
@@ -539,8 +535,7 @@ final class SceneModel {
     /// Anything window-modal up besides the window's own sheet: an alert, a dialog, New Session, Fork, the folder panel,
     /// a person approval (#492: invitations, alerts and the pairing prompt wait for it).
     var hasOtherPresentation: Bool {
-        !presentations.isEmpty || errorMessage != nil || handoffConfirmation != nil || returnConfirmation != nil
-            || closeConfirmation != nil || confirmingArchive != nil || confirmingDetach != nil || dirtyArchive != nil
+        !presentations.isEmpty || errorMessage != nil || closeConfirmation != nil || confirmingArchive != nil || confirmingDetach != nil || dirtyArchive != nil
             || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
             || providerLoss != nil || personApprovalID != nil || diskReclaim != nil
     }
@@ -627,7 +622,7 @@ final class SceneModel {
     }
 
     /// Drops the transient state that names the previous host's ids (Diff selections, its trust review, New Session and tint
-    /// projects, the fork sheet, hand-off, return, close, archive, account-switch and remove-project confirmations, the
+    /// projects, the fork sheet, close, archive, account-switch and remove-project confirmations, the
     /// kept-worktrees alert): never leave it up over another host.
     private func clearHostState() {
         tasksModels.removeAll()
@@ -651,8 +646,6 @@ final class SceneModel {
         addProjectRequest = nil
         forkRequest = nil
         tintProject = nil
-        handoffConfirmation = nil
-        returnConfirmation = nil
         closeConfirmation = nil
         endTabDrag()
     }
@@ -865,8 +858,6 @@ final class SceneModel {
         if let pending = confirmingAccountSwitch, !sessionIDs.contains(pending.sessionID) { confirmingAccountSwitch = nil }
         if let pending = closeConfirmation, !sessionIDs.contains(pending.sessionID) { closeConfirmation = nil }
         if let fork = forkRequest, !sessionIDs.contains(fork.sessionID) || !agentIDs.contains(fork.agentID) { forkRequest = nil }
-        if let agent = handoffConfirmation, !agentIDs.contains(agent) { handoffConfirmation = nil }
-        if let agent = returnConfirmation, !agentIDs.contains(agent) { returnConfirmation = nil }
         tasksModels = tasksModels.filter { agentIDs.contains($0.key) }
         composerDrafts = composerDrafts.filter { agentIDs.contains($0.key) }
         surfaceStates = surfaceStates.filter { agentIDs.contains($0.key) }

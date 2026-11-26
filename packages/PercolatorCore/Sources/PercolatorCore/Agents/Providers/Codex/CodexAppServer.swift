@@ -3,8 +3,8 @@ import os
 import PercolatorProtocol
 import Synchronization
 
-/// A short-lived `codex app-server` the daemon talks to itself (history rebuild, the hand-off mirror, the thread check,
-/// the adoption lookup, the catalog probe): spawned through `ManagedProcess` with the provider's launch configuration
+/// A short-lived `codex app-server` the daemon talks to itself (history rebuild, the thread check,
+/// the catalog probe): spawned through `ManagedProcess` with the provider's launch configuration
 /// (the account overlay's `CODEX_HOME` included), `initialize` + `initialized` sent, then plain JSON-RPC requests, each
 /// answered under its own id or failed by its timeout. Server requests (none are expected) are refused with
 /// `methodNotFound` so Codex never waits; the latest `thread/tokenUsage/updated` is kept, should one come. None of its

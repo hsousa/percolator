@@ -251,8 +251,6 @@ import Testing
         model.dirtyArchive = SceneModel.PendingArchive(session: doomed, refusal: ArchiveRefusal(.uncommittedChanges, session: doomed))
         model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: doomed.id, accountID: nil, accountName: "System")
         model.closeConfirmation = TabCloseConfirmation(closing: .agent(agent), in: doomed)
-        model.handoffConfirmation = agent
-        model.returnConfirmation = agent
         model.confirmingRemoveProject = RemoveProjectConfirmation(project: Self.project, sessions: [doomed])
         model.removeProjectKept = RemoveProjectKept(projectName: "demo", worktrees: [KeptWorktree(path: "/w", reason: .dirty)])
         #expect(model.closeConfirmation != nil)
@@ -269,8 +267,6 @@ import Testing
         #expect(model.dirtyArchive == nil)
         #expect(model.confirmingAccountSwitch == nil)
         #expect(model.closeConfirmation == nil)
-        #expect(model.handoffConfirmation == nil)
-        #expect(model.returnConfirmation == nil)
         #expect(model.confirmingRemoveProject == nil)
         // The alert about the removal this window asked for stays up.
         #expect(model.removeProjectKept != nil)

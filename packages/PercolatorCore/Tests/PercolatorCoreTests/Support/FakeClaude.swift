@@ -10,9 +10,6 @@ import PercolatorProtocol
 /// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in), or exits 1 once orphaned (a killed test run); `#signal N` kills the fake with signal N; `#ignoreterm` ignores SIGTERM from then on (inherited by its children, so only SIGKILL ends it); `#touch NAME` creates `NAME` in the fake's directory: the steps before it (a trap, a printed line) are done, a test awaits `reached(NAME)` before it signals the fake or depends on them (#775); `#closestdin` closes its stdin (writes to it then fail); `#browser URL` runs `$BROWSER URL` (the CLI opening the sign-in page; nothing when BROWSER is unset). Each launch's working directory is logged (`launchDirectories()`), its `PATH` (`launchPaths()`), its `ZDOTDIR`/`PERCOLATOR_SHIMS_DIR` (`launchZshVariables()`), and so is its pid (`launchPIDs()`); a `--mcp-config` file is copied as `mcp-<n>.json` (`mcpConfigs()`), `PERCOLATOR_MCP_*` go to `env.log`. `@SESSION@` in a printed line becomes the session ID the fake was
 /// launched with (`--session-id` or `--resume`), `@PROMPT@` the `uuid` of the last prompt an `#await` read (in a `#control` payload too), `@REQUEST@` the `request_id` of the last control request one read. After the last step the fake idles, logging stdin, until stdin closes,
 /// refusing any `get_settings` control request it reads then.
-///
-/// On a terminal (stdin is a tty) it is the TUI of a hand-off: it prints each argument as `TUI:<arg>`, then `READY`, and answers
-/// `echo X`, `env NAME` and `exit N` read from the terminal (no scenario is used).
 struct FakeClaude {
     let directory: URL
 
@@ -33,19 +30,6 @@ struct FakeClaude {
     print -r -- "${BROWSER-}" >> "$dir/browser.log"
     print -r -- "${PATH-}" >> "$dir/path.log"
     print -r -- "${ZDOTDIR-}|${PERCOLATOR_SHIMS_DIR-}" >> "$dir/zsh.log"
-    if [[ -t 0 ]]; then
-      stty -echo
-      for arg in "$@"; do print -r -- "TUI:$arg"; done
-      print -r -- READY
-      while IFS= read -r line; do
-        case $line in
-          'echo '*) print -r -- "${line#echo }" ;;
-          'env '*) print -r -- "${(P)${line#env }}" ;;
-          'exit '*) exit ${line#exit } ;;
-        esac
-      done
-      exit 0
-    fi
     session="" prompt="" request=""
     for (( i = 1; i < $#; i++ )); do
       case ${@[i]} in --session-id|--resume) session=${@[i+1]} ;; esac

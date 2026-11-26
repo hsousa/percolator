@@ -22,7 +22,7 @@ import Testing
     static let codex = ProviderInfo(
         id: "codex", displayName: "Codex", available: false, unavailableReason: "codex not found", version: "0.50.0",
         permissionModes: [ModeInfo(value: "auto", label: "Auto", dangerous: false), ModeInfo(value: "full-access", label: "Full access", dangerous: true)],
-        effortLevels: ["low", "high"], terminalHandoff: true, liveSettings: false, backgroundTasks: false, slashCommands: false,
+        effortLevels: ["low", "high"], liveSettings: false, backgroundTasks: false, slashCommands: false,
         askQuestion: false, cost: false, loginNeedsCode: true, usageWindows: true
     )
 
@@ -72,7 +72,7 @@ import Testing
         #expect(info.displayName == "codex")
         #expect(!info.available)
         #expect(info.permissionModes.isEmpty && info.effortLevels.isEmpty)
-        #expect(!info.terminalHandoff && !info.liveSettings && !info.usageWindows)
+        #expect(!info.liveSettings && !info.usageWindows)
     }
 
     @Test func usageURLRoundTrips() throws {
@@ -112,7 +112,7 @@ import Testing
         #expect(!info.available)
         #expect(info.unavailableReason == "Unknown provider")
         #expect(info.permissionModes.isEmpty && info.effortLevels.isEmpty)
-        #expect(!info.terminalHandoff && !info.liveSettings && !info.backgroundTasks && !info.slashCommands)
+        #expect(!info.liveSettings && !info.backgroundTasks && !info.slashCommands)
         #expect(!info.askQuestion && !info.cost && !info.loginNeedsCode && !info.usageWindows)
     }
 

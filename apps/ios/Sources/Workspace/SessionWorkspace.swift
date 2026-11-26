@@ -168,11 +168,9 @@ struct SessionWorkspace: View {
         }
     }
 
-    /// Asks first where the shared rule says so (an agent tab, a hand-off terminal); closes at once otherwise.
+    /// Asks first where the shared rule says so (an agent tab); closes at once otherwise.
     private func confirmClose(_ surface: Surface) {
-        if let confirmation = TabCloseConfirmation(closing: surface, in: session, providerName: { [store = host.store] id in
-            ProviderDisplay.name(for: store.providerInfo(for: id))
-        }) {
+        if let confirmation = TabCloseConfirmation(closing: surface, in: session) {
             confirmingClose = confirmation
         } else {
             Task { await actions.close(surface) }

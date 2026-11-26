@@ -62,37 +62,6 @@ import Testing
         #expect(CodexMcpOverrides.environment(for: nil).isEmpty)
     }
 
-    @Test func theHandoffGetsTheServerBeforeTheThreadOperand() throws {
-        let id = "019e1234-abcd-7000-8000-0123456789ab"
-        let program = try #require(provider.terminalProgram(
-            binary: URL(fileURLWithPath: "/opt/codex"), conversationID: id, config: try config(), settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"),
-            accountOverlay: [:], mcp: launch()
-        ))
-        #expect(Array(program.arguments.suffix(Self.expectedOverrides.count + 2)) == Self.expectedOverrides + ["--", id])
-        #expect(!program.arguments.contains { $0.contains(Self.token) })
-        #expect(!program.displayCommand.contains(Self.token))
-        #expect(program.launchVariables == [McpServerLaunch.tokenVariable: Self.token])
-    }
-
-    @Test func theHandoffTerminalSetsTheTokenLastAndAPlainTerminalNever() throws {
-        let config = try config(#"{"env": {"PERCOLATOR_MCP_TOKEN": "config"}, "agent": {"env": {"PERCOLATOR_MCP_TOKEN": "agent"}}}"#)
-        let base = [McpServerLaunch.tokenVariable: "shell"]
-        let variables = [McpServerLaunch.tokenVariable: Self.token]
-        let agent = TerminalLaunch.environment(base: base, config: config, isAgent: true, launchVariables: variables)
-        #expect(agent[McpServerLaunch.tokenVariable] == Self.token)
-        let plain = TerminalLaunch.environment(base: base, config: config, isAgent: false, launchVariables: variables)
-        #expect(plain[McpServerLaunch.tokenVariable] == "config")
-    }
-
-    @Test func theHandoffWithoutMcpCarriesNoVariables() throws {
-        let program = try #require(provider.terminalProgram(
-            binary: URL(fileURLWithPath: "/opt/codex"), conversationID: "abc", config: try config(), settings: nil, projectPath: "/p",
-            workspace: URL(fileURLWithPath: "/p"), accountOverlay: [:], mcp: nil
-        ))
-        #expect(program.launchVariables.isEmpty)
-        #expect(!program.arguments.contains { $0.contains("env_vars") })
-    }
-
     @Test(arguments: [
         ("plain", #""plain""#),
         (#"a"b"#, #""a\"b""#),

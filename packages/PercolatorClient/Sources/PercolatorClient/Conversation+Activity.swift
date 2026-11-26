@@ -10,9 +10,6 @@ public struct AgentActivity: Equatable, Sendable {
     /// Why the last turn ended abnormally (crash, launch failure, daemon restart); nil after a normal turn.
     public var lastExit: AgentExit?
 
-    /// Where the conversation runs: rendered here, or handed off to a terminal (this view then follows it read-only).
-    public var mode: AgentMode
-
     /// The usage limit the agent's account has reached, if any. A wait, not a failure: the turn is not active. It may be
     /// past its reset until the daemon's timer clears it; `AgentLimit.isActive(at:)` tells. Anything derived
     /// from it (badges, notifications) is computed when built or synced, so it can lag the reset until the next snapshot.
@@ -26,13 +23,12 @@ public struct AgentActivity: Equatable, Sendable {
     public var modelProblem: AgentModelProblem?
 
     public init(
-        isTurnActive: Bool = false, lastExit: AgentExit? = nil, mode: AgentMode = .rendered, limit: AgentLimit? = nil,
+        isTurnActive: Bool = false, lastExit: AgentExit? = nil, limit: AgentLimit? = nil,
         isWaiting: Bool = false, turnStartedAt: Date? = nil, modelProblem: AgentModelProblem? = nil
     ) {
         self.modelProblem = modelProblem
         self.isTurnActive = isTurnActive
         self.lastExit = lastExit
-        self.mode = mode
         self.limit = limit
         self.isWaiting = isWaiting
         self.turnStartedAt = turnStartedAt
@@ -45,7 +41,7 @@ public struct AgentActivity: Equatable, Sendable {
             return
         }
         self.init(
-            isTurnActive: session.status == .running || session.status == .waiting, lastExit: agent.lastExit, mode: agent.mode,
+            isTurnActive: session.status == .running || session.status == .waiting, lastExit: agent.lastExit,
             limit: agent.limit, isWaiting: session.status == .waiting, turnStartedAt: agent.turnStartedAt,
             modelProblem: agent.modelProblem
         )

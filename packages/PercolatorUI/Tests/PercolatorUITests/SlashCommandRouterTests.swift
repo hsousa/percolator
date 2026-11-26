@@ -10,7 +10,6 @@ import Testing
         #expect(route("/model") == .native(.model(nil)))
         #expect(route("/effort") == .native(.effort(nil)))
         #expect(route("/permissions") == .native(.permissions(nil)))
-        #expect(route("/terminal") == .native(.terminal))
         #expect(route("/clear") == .native(.clear))
         #expect(route("/archive") == .native(.archive))
         #expect(route("/diff") == .native(.diff))
@@ -34,9 +33,8 @@ import Testing
         #expect(route("/model ") == .native(.model(nil)))
     }
 
-    @Test func terminalAndClearIgnoreTrailingText() {
+    @Test func clearIgnoresTrailingText() {
         #expect(route("/clear now please") == .native(.clear))
-        #expect(route("/terminal x") == .native(.terminal))
     }
 
     @Test func nativeNamesMatchCaseInsensitivelyAndBeatClaudesOwnList() {
@@ -82,22 +80,21 @@ import Testing
     }
 
     @Test func availableNamesFollowWhatTheComposerCanDo() {
-        #expect(SlashCommandRouter.availableNames(hasStatus: true, canOpenTerminal: true, canClear: true)
-            == ["clear", "effort", "model", "permissions", "terminal"])
-        #expect(SlashCommandRouter.availableNames(hasStatus: false, canOpenTerminal: true, canClear: false) == ["terminal"])
-        #expect(SlashCommandRouter.availableNames(hasStatus: false, canOpenTerminal: false, canClear: false).isEmpty)
+        #expect(SlashCommandRouter.availableNames(hasStatus: true, canClear: true) == ["clear", "effort", "model", "permissions"])
+        #expect(SlashCommandRouter.availableNames(hasStatus: false, canClear: true) == ["clear"])
+        #expect(SlashCommandRouter.availableNames(hasStatus: false, canClear: false).isEmpty)
     }
 
     @Test func sessionCommandsAreListedOnlyWithTheirHooks() {
         #expect(SlashCommandRouter.availableNames(
-            hasStatus: true, canOpenTerminal: true, canClear: true, sessionCommands: .all)
-            == ["archive", "clear", "diff", "effort", "fork", "model", "permissions", "rename", "terminal"])
+            hasStatus: true, canClear: true, sessionCommands: .all)
+            == ["archive", "clear", "diff", "effort", "fork", "model", "permissions", "rename"])
         #expect(SlashCommandRouter.availableNames(
-            hasStatus: false, canOpenTerminal: false, canClear: false, sessionCommands: [.diff, .rename]) == ["diff", "rename"])
+            hasStatus: false, canClear: false, sessionCommands: [.diff, .rename]) == ["diff", "rename"])
         #expect(SlashCommandRouter.availableNames(
-            hasStatus: false, canOpenTerminal: false, canClear: false, sessionCommands: [.archive]) == ["archive"])
+            hasStatus: false, canClear: false, sessionCommands: [.archive]) == ["archive"])
         #expect(SlashCommandRouter.availableNames(
-            hasStatus: false, canOpenTerminal: false, canClear: false, sessionCommands: [.fork]) == ["fork"])
+            hasStatus: false, canClear: false, sessionCommands: [.fork]) == ["fork"])
     }
 
     @Test func builtInNamesStayAlphabetical() {

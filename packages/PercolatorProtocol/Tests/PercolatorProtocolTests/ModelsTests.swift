@@ -126,39 +126,40 @@ import Testing
     }
 
     @Test func olderStateDecodesWithDefaultsForV7Fields() throws {
-        // A sessions.json entry and a project.json from before unread, mode, tint and agentID existed.
+        // A sessions.json entry and a project.json from before unread and tint existed.
         let session = try PercolatorJSON.decoder().decode(Session.self, from: Data(
             #"{"agents":[{"id":"studio:a1","previousConversationIDs":[]}],"createdAt":"2026-10-14T17:46:40Z","id":"studio:s1","lastActivityAt":"2026-10-14T17:46:40Z","name":"n","projectID":"studio:p1","status":"idle","terminals":[{"command":null,"createdAt":"2026-10-14T17:46:40Z","cwd":"/w","id":"studio:t1","name":"zsh","state":"running"}],"workspace":{"root":{}}}"#.utf8
         ))
         #expect(session.unread == false)
-        #expect(session.agents[0].mode == .rendered)
-        #expect(session.terminals[0].agentID == nil)
         let project = try PercolatorJSON.decoder().decode(Project.self, from: Data(#"{"id":"studio:p1","isGitRepository":true,"name":"snout","path":"/s"}"#.utf8))
         #expect(project.tint == nil)
     }
 
     @Test func v7FieldsRoundTrip() throws {
-        let agentID = AgentID(host: Self.host, local: "a1")
-        let terminal = TerminalInfo(
-            id: TerminalID(host: Self.host, local: "t1"), name: "claude", command: "claude --resume x", cwd: "/w",
-            createdAt: Self.date, agentID: agentID
-        )
-        var session = Session(
+        let session = Session(
             id: SessionID(host: Self.host, local: "s1"), projectID: ProjectID(host: Self.host, local: "p1"), name: "n",
             workspace: .root, status: .idle,
-            agents: [Agent(id: agentID, conversationID: "c1", previousConversationIDs: [], mode: .terminal)],
-            terminals: [terminal], createdAt: Self.date, lastActivityAt: Self.date, unread: true
+            agents: [Agent(id: AgentID(host: Self.host, local: "a1"), conversationID: "c1", previousConversationIDs: [])],
+            terminals: [], createdAt: Self.date, lastActivityAt: Self.date, unread: true
         )
         #expect(try PercolatorJSON.decoder().decode(Session.self, from: PercolatorJSON.encoder().encode(session)) == session)
-        session.agents[0].mode = .rendered
-        #expect(session.agents[0].mode == .rendered)
         let project = Project(id: ProjectID(host: Self.host, local: "p1"), name: "n", path: "/", isGitRepository: false)
         #expect(try PercolatorJSON.decoder().decode(Project.self, from: PercolatorJSON.encoder().encode(project)) == project)
     }
 
-    @Test func agentModeFromNewerPeerDecodesAsRendered() throws {
-        let agent = try PercolatorJSON.decoder().decode(Agent.self, from: Data(#"{"id":"studio:a1","mode":"hologram","previousConversationIDs":[]}"#.utf8))
-        #expect(agent.mode == .rendered)
+    /// 142 (#997): an older store's retired agent and terminal keys are ignored and never written back.
+    @Test func retiredTerminalModeKeysDecodeAndAreDropped() throws {
+        func keys(_ value: some Encodable) throws -> Set<String> {
+            Set((try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any] ?? [:]).keys)
+        }
+        let agent = try PercolatorJSON.decoder().decode(
+            Agent.self, from: Data(#"{"id":"studio:a1","conversationID":"c1","mode":"terminal","previousConversationIDs":[]}"#.utf8))
+        #expect(agent.conversationID == "c1")
+        #expect(try !keys(agent).contains("mode"))
+        let terminal = try PercolatorJSON.decoder().decode(TerminalInfo.self, from: Data(
+            #"{"agentID":"studio:a1","createdAt":"2026-10-14T17:46:40Z","cwd":"/w","id":"studio:t1","name":"claude","state":"running"}"#.utf8))
+        #expect(terminal.name == "claude")
+        #expect(try !keys(terminal).contains("agentID"))
     }
 
     @Test func agentTurnIsOptionalTolerantAndRoundTrips() throws {

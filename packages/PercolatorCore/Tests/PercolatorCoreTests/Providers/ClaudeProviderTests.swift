@@ -121,28 +121,6 @@ import Testing
         #expect(!provider.isValidConversationID("abc"))
     }
 
-    @Test func theTerminalProgramResumesWithTheConfiguredFlags() throws {
-        let config = try config(#"{"agent": {"model": "opus", "appendSystemPrompt": "be brief"}}"#)
-        let settings = AgentSettings(model: "sonnet", effort: "low", permissionMode: "plan")
-        let overlay = [AccountEnvironment.configVariable: "/accounts/work/config"]
-        for picked in [nil, settings] {
-            let program = provider.terminalProgram(
-                binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, config: config, settings: picked, projectPath: "/code/app", workspace: URL(fileURLWithPath: "/p"),
-                accountOverlay: overlay, mcp: nil
-            )
-            let arguments = ClaudeLaunch.terminalArguments(conversationID: Self.id, config: config, settings: picked, projectPath: "/code/app", workspace: URL(fileURLWithPath: "/code/app"))
-            #expect(program == TerminalProgram(
-                executable: URL(fileURLWithPath: "/bin/claude"), arguments: arguments, accountOverlay: overlay,
-                strippedVariables: ClaudeLaunch.strippedVariables
-            ))
-        }
-        for bad in ["", "--evil", "../x"] {
-            #expect(provider.terminalProgram(
-                binary: URL(fileURLWithPath: "/bin/claude"), conversationID: bad, config: config, settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"), accountOverlay: [:], mcp: nil
-            ) == nil)
-        }
-    }
-
     // MARK: History
 
     private static func history(_ workspace: URL, _ environment: [String: String]) throws -> HistoryContext {
@@ -205,26 +183,6 @@ import Testing
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: projects.path) }
         await provider.relocateConversation(Self.id, context: try Self.history(third, environment))
         #expect(!FileManager.default.fileExists(atPath: projects.appending(path: ClaudeTranscripts.folderName(forWorkspace: third)).path))
-    }
-
-    @Test func createdConversationsAreClaudeTranscriptsCreated() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let environment = ["CLAUDE_CONFIG_DIR": temp.url.path]
-        let workspace = temp.url.appending(path: "work", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-        let since = Date().addingTimeInterval(-60)
-        let own = temp.url.appending(path: "projects/\(ClaudeTranscripts.folderName(forWorkspace: workspace))", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-        let second = "00000000-0000-4000-8000-000000000002"
-        for name in [Self.id, second, "not-a-uuid"] { try Data().write(to: own.appending(path: "\(name).jsonl")) }
-        let context = try Self.history(workspace, environment)
-        for excluding in [Set<String>(), [Self.id]] {
-            let viaProvider = await provider.conversationsCreated(since: since, excluding: excluding, context: context)
-            #expect(viaProvider.sorted() == ClaudeTranscripts.created(in: workspace, environment: environment, since: since, excluding: excluding).sorted())
-        }
-        #expect(await provider.conversationsCreated(since: since, excluding: [Self.id], context: context) == [second])
-        #expect(await provider.conversationsCreated(since: Date().addingTimeInterval(60), excluding: [], context: context).isEmpty)
     }
 
     @Test func theHistoryIsClaudeAdapterInTranscriptModeOverTheTranscriptsTail() async throws {

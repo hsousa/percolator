@@ -94,15 +94,6 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func anAgentInATerminalIsRefused() async throws {
-        let f = try await Self.fixture()
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        try await f.store.updateSession(session.id) { $0.agents[0].mode = .terminal }
-        #expect(await Self.code { try await f.manager.setAgentProvider(Self.params(session.agents[0].id)) } == .inTerminal)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
     func aSessionWithAnotherAgentIsRefused() async throws {
         let f = try await Self.fixture()
         defer { f.temp.remove() }

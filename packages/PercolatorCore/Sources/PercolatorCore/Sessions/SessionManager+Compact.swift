@@ -12,12 +12,12 @@ extension SessionManager {
     static let limitResumePrompt = "The usage limit has reset. Continue where you left off."
 
     /// A usage limit with a known reset time passed and was cleared (#912, `agent.autoResumeOnLimit`): queues one continue
-    /// prompt like any other. Not for a hand-off, a missing or archived session, a draining daemon, a newer limit, an agent
+    /// prompt like any other. Not for a missing or archived session, a draining daemon, a newer limit, an agent
     /// that has a turn or prompts queued (the person already went on), or with the setting off.
     func resumeAfterLimit(_ agentID: AgentID, session sessionID: SessionID) async {
         guard !draining, !shuttingDown, let session = await store.session(sessionID), session.status != .archived,
               session.status != .missing, let agent = session.agents.first(where: { $0.id == agentID }),
-              agent.mode == .rendered, agent.limit == nil, let project = await store.project(session.projectID),
+              agent.limit == nil, let project = await store.project(session.projectID),
               await configs.config(for: project).autoResumeOnLimit else { return }
         guard await !agents.isInTurn(agentID), await agents.queue(of: agentID, in: session).isEmpty else { return }
         // A refusal (archived meanwhile, queue full) just means no resume: the person carries on by hand.
@@ -30,11 +30,11 @@ extension SessionManager {
     static let autoCompactCooldown: TimeInterval = 30 * 60
 
     /// A turn of `agentID` ended well (#905, `agent.autoCompactAfter`): when its context holds at least the threshold, queues
-    /// a compaction like the agent's own `session_compact`. Not for a hand-off, a missing workspace, a limited account, a
+    /// a compaction like the agent's own `session_compact`. Not for a missing workspace, a limited account, a
     /// draining daemon, an agent with prompts queued (they run first) or within `autoCompactCooldown` of the last one.
     func autoCompactIfLarge(_ agentID: AgentID, in session: Session) async {
         guard !draining, session.status != .archived, session.status != .missing,
-              let agent = session.agents.first(where: { $0.id == agentID }), agent.mode == .rendered, agent.limit == nil,
+              let agent = session.agents.first(where: { $0.id == agentID }), agent.limit == nil,
               let used = agent.context?.usedTokens, let project = await store.project(session.projectID) else { return }
         let threshold = await configs.config(for: project).autoCompactAfter
         guard threshold > 0, used >= threshold else { return }

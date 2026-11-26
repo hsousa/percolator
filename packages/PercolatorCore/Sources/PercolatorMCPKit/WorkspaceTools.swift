@@ -129,8 +129,7 @@ public enum WorkspaceTools {
         name: "workspace_close",
         description: """
             Close a tab of this Percolator session by its reference. Closing a terminal ends its shell; closing a browser \
-            tab removes it. A bottom or side region left without tabs collapses. Agent and tasks tabs, and a terminal running \
-            an agent's hand-off, can't be closed. \
+            tab removes it. A bottom or side region left without tabs collapses. Agent and tasks tabs can't be closed. \
             Don't close tabs the person is using without a reason.
             """,
         inputSchema: SimulatorTools.schema(["tab": tabProperty], required: ["tab"])
@@ -138,7 +137,7 @@ public enum WorkspaceTools {
         let args = try Arguments(arguments, allowed: ["tab"])
         let session = try await context.session()
         let surface = try WorkspaceTab.parse(try args.string("tab"), in: session)
-        try refuseAgentTabs(surface, "closed", in: session)
+        try refuseAgentTabs(surface, "closed")
         switch surface {
         case .settings, .unknown: throw ToolError("\(WorkspaceTab.reference(surface)) is the person's: it can't be closed by a tool")
         default: break
@@ -167,7 +166,7 @@ public enum WorkspaceTools {
         description: """
             Move a tab of this Percolator session to a region (main, bottom, side), at index (0 = first; default last). \
             A collapsed target region is shown; a bottom or side region left without tabs collapses. Agent and tasks tabs \
-            (and a terminal running an agent's hand-off) can't be moved.
+            can't be moved.
             """,
         inputSchema: SimulatorTools.schema([
             "tab": tabProperty, "region": regionProperty,
@@ -180,7 +179,7 @@ public enum WorkspaceTools {
         let index = try args.integer("index", in: 0...maxIndex)
         let session = try await context.session()
         let surface = try WorkspaceTab.parse(raw, in: session)
-        try refuseAgentTabs(surface, "moved", in: session)
+        try refuseAgentTabs(surface, "moved")
         let layout = session.effectiveLayout
         // `index` is the tab's final position: counted without it (TabMove inserts before `before` once it is removed).
         let target = layout.surfaces(in: region).filter { $0 != surface }
@@ -549,11 +548,9 @@ public enum WorkspaceTools {
         return agent
     }
 
-    private static func refuseAgentTabs(_ surface: Surface, _ verb: String, in session: Session) throws {
+    private static func refuseAgentTabs(_ surface: Surface, _ verb: String) throws {
         switch surface {
         case .agent, .tasks: throw ToolError("\(WorkspaceTab.reference(surface)) can't be \(verb): agent and tasks tabs stay where the person put them")
-        case .terminal(let id) where session.terminals.first(where: { $0.id == id })?.agentID != nil:
-            throw ToolError("\(WorkspaceTab.reference(surface)) can't be \(verb): it runs an agent's hand-off (the agent's own surface)")
         default: return
         }
     }

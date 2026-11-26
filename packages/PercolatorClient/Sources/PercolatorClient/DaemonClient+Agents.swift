@@ -19,26 +19,7 @@ extension DaemonClient {
         try await expectAccepted(.agentRespond(AgentRespondParams(agentID: agent, requestID: requestID, decision: decision)))
     }
 
-    /// Moves `agent`'s conversation into a terminal running `claude --resume`. Fails with `turnActive` while a turn runs
-    /// unless `interrupt` is true (which ends the turn).
-    public func openInTerminal(agent: AgentID, interrupt: Bool, cols: UInt16, rows: UInt16) async throws -> TerminalInfo {
-        switch try await request(.agentOpenInTerminal(OpenInTerminalParams(agentID: agent, interrupt: interrupt, cols: cols, rows: rows))) {
-        case .terminal(let info): return info
-        case .failure(let error): throw error
-        default: throw ClientError.unexpectedResponse
-        }
-    }
-
-    /// Ends the hand-off: the terminal goes away and the agent is rendered again.
-    public func returnToRendered(agent: AgentID) async throws -> Session {
-        switch try await request(.agentReturnToRendered(AgentTarget(agentID: agent))) {
-        case .session(let session): return session
-        case .failure(let error): throw error
-        default: throw ClientError.unexpectedResponse
-        }
-    }
-
-    /// `/clear`: the agent starts a fresh Claude session in the same tab. Refused with `inTerminal`, `turnActive`,
+    /// `/clear`: the agent starts a fresh Claude session in the same tab. Refused with `turnActive`,
     /// `invalidRequest` or `sessionBusy`; answers the agent as it is now (no Claude session id).
     public func clearAgent(agent: AgentID) async throws -> Agent {
         switch try await request(.agentClear(AgentTarget(agentID: agent))) {

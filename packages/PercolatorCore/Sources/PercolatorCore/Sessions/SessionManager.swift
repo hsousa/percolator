@@ -64,7 +64,7 @@ public actor SessionManager {
     /// Sessions with terminal opens/restarts in flight. These share the session (any number at once) but exclude the
     /// exclusive operations (prompt, archive), which in turn exclude them.
     private var openingTerminals: [SessionID: Int] = [:]
-    /// Internal work that must not be refused (a hand-off's exit notice, restart recovery) waiting for its session to be free.
+    /// Internal work that must not be refused (restart recovery and the like) waiting for its session to be free.
     private var operationWaiters: [SessionID: [CheckedContinuation<Void, Never>]] = [:]
     /// Test seam: runs after archive stopped the agents and halted the terminals, before the final dirty recheck.
     private var afterStop: (@Sendable () async -> Void)?
@@ -381,7 +381,6 @@ public actor SessionManager {
     /// Replaces the agent's own model/effort/mode (all nil clears them). Stored and published first, under the session's
     /// operation guard (waited for, never refused as busy); then, outside it, the agent is reconciled (queued behind any
     /// reconcile still in flight for it): a running Claude gets the fields whose resolved value changed since its launch.
-    /// In terminal mode nothing is sent: the next TUI launch and the return to the rendered view use the resolved flags.
     /// Answers the agent once the change has been applied.
     public func setAgentSettings(_ params: SetAgentSettingsParams) async throws -> Agent {
         guard let session = await store.session(containingAgent: params.agentID),
@@ -425,22 +424,17 @@ public actor SessionManager {
             throw ProtocolError(code: .internalError, message: "Couldn't save the agent's settings: \(error.localizedDescription)")
         }
         let stored = updated.agents.first { $0.id == params.agentID } ?? agent
-        guard stored.mode == .rendered else {
-            // Nothing runs it now; the reconcile at the hand-off's end compares against what it resolved to before.
-            await agents.noteSettingsBaseline(params.agentID, previous)
-            return (stored, nil)
-        }
         // The reconcile reads what is stored when it runs, so it can't apply a stale diff.
         return (stored, await agents.scheduleReconcile(agent: params.agentID, session: sessionID, previous: previous))
     }
 
     /// After the project's config (its layered settings) or default provider changed from `previousConfig` (its config
-    /// then): every non-archived, rendered agent in `sessions` (read before the write) is reconciled with what is stored
+    /// then): every non-archived agent in `sessions` (read before the write) is reconciled with what is stored
     /// now. Returns once the changes have been applied.
     func reconcileAgents(previousConfig: ResolvedConfig, sessions: [Session]) async {
         var pending: [Task<Void, Never>] = []
         for session in sessions where session.status != .archived {
-            for agent in session.agents where agent.mode == .rendered {
+            for agent in session.agents {
                 // Only consulted when nothing records what the agent last resolved to (after a restart).
                 let previous = await agents.resolvedSettings(for: agent, config: previousConfig)
                 pending.append(await agents.scheduleReconcile(agent: agent.id, session: session.id, previous: previous))
@@ -500,7 +494,7 @@ public actor SessionManager {
         for waiter in waiters { waiter.resume() }
     }
 
-    /// Called when the daemon starts stopping: hand-offs no longer end (their terminals stay `running` on disk to be restored).
+    /// Called when the daemon starts stopping.
     func beginShutdown() { shuttingDown = true }
 
     func operationWaiterCount(_ id: SessionID) -> Int { operationWaiters[id]?.count ?? 0 }
@@ -689,10 +683,8 @@ public actor SessionManager {
             $0.unread = false
             // An archived session is never renamed again, and unarchive must not bring a re-title back (#303).
             $0.retitle = nil
-            // A hand-off ends with the archive: its terminal goes below and `forget` stops its mirror.
             // Its tasks ended with its agents, and the archived session is never updated again to say so.
             for index in $0.agents.indices {
-                $0.agents[index].mode = .rendered
                 $0.agents[index].runningTasks = nil
             }
         }
@@ -862,9 +854,6 @@ public actor SessionManager {
         default:
             break
         }
-        if current.agents.first(where: { $0.id == params.agentID })?.mode == .terminal {
-            throw ProtocolError(code: .inTerminal, message: "\(current.name)'s conversation is open in a terminal; return to the rendered view first.")
-        }
         let checked = try await agents.checkAttachments(attachments, agent: params.agentID, in: current)
         try await deliver(
             params.text, attachments: checked, declining: params.declining, agent: params.agentID, in: current, project: project)
@@ -901,264 +890,12 @@ public actor SessionManager {
         guard current.status != .archived else {
             throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
         }
-        // An agent's terminal runs `claude --resume`: only while the agent is handed off to it, never next to a structured run.
-        if let agent = current.terminals.first(where: { $0.id == params.terminalID })?.agentID,
-           current.agents.first(where: { $0.id == agent })?.mode != .terminal {
-            throw ProtocolError(code: .invalidRequest, message: "This terminal's conversation is back in the rendered view; open it in a terminal again.")
-        }
         return try await terminals.restart(params.terminalID, cols: params.cols, rows: params.rows, session: current, project: project)
     }
 
-    // MARK: Hand-off
-
-    /// Ties the terminal supervisor to the hand-off: an agent terminal that exits by itself ends its hand-off, and a restored
-    /// or restarted one runs the resume command built again (refused unless its agent is still handed off to it). Call once,
-    /// before terminals are restored.
-    func installTerminalHooks() async {
-        await terminals.setAgentTerminalExitHandler { [weak self] agent, terminal in
-            await self?.handoffEnded(agent: agent, terminal: terminal)
-        }
-        await terminals.setAgentCommandProvider { [agents] agentID, session, project in
-            guard let agent = session.agents.first(where: { $0.id == agentID }), agent.mode == .terminal else {
-                throw ProtocolError(code: .invalidRequest, message: "its conversation is back in the rendered view")
-            }
-            return try await agents.terminalCommand(for: agent, in: session, project: project)
-        }
-    }
-
-    /// Moves the agent's conversation into a terminal running `claude --resume`: stops its structured process (a running turn
-    /// only with `interrupt`), starts the TUI in a terminal tab and keeps the rendered view current from Claude's transcript.
-    public func openAgentInTerminal(_ params: OpenInTerminalParams) async throws -> TerminalInfo {
-        guard let session = await store.session(containingAgent: params.agentID) else {
-            throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")
-        }
-        try await beginOperation(on: session.id)
-        defer { endOperation(on: session.id) }
-        // Re-read under the guard; the agent belongs to this session by construction.
-        guard let current = await store.session(session.id), let project = await store.project(current.projectID),
-              let agent = current.agents.first(where: { $0.id == params.agentID }) else {
-            throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")
-        }
-        switch current.status {
-        case .archived: throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
-        case .missing: throw ProtocolError(code: .invalidRequest, message: "\(current.name)'s workspace is missing")
-        default: break
-        }
-        guard agent.mode == .rendered else {
-            throw ProtocolError(code: .invalidRequest, message: "\(current.name)'s conversation is already open in a terminal")
-        }
-        // Everything that can fail without side effects comes first.
-        guard params.cols > 0, params.rows > 0 else {
-            throw ProtocolError(code: .invalidRequest, message: "Terminal size must be at least 1x1")
-        }
-        guard current.terminals.count < TerminalLaunch.maxTerminalsPerSession else {
-            throw ProtocolError(code: .invalidRequest, message: "\(current.name) already has \(TerminalLaunch.maxTerminalsPerSession) terminals")
-        }
-        let program = try await agents.terminalCommand(for: agent, in: current, project: project)
-        let handedOff: Session
-        do {
-            if await agents.isBusy([agent.id]), !params.interrupt {
-                throw ProtocolError(code: .turnActive, message: "\(current.name)'s agent is working; handing off ends its turn.")
-            }
-            // The structured process stops here (a running turn ends, leaving the session idle); the TUI continues from what
-            // Claude saved. Prompts are refused from the mode change on, and the operation guard holds them off until then.
-            await agents.stop([agent.id])
-            // Handed off on disk before the TUI exists: a crash from here on leaves a hand-off whose terminal is missing (the
-            // next start ends it), never a restored TUI next to an agent that takes prompts.
-            handedOff = try await setMode(.terminal, of: agent.id, in: current.id)
-        } catch {
-            // Refused before the TUI ran: the MCP token and config file `terminalCommand` made for it go now.
-            await agents.releaseHandoffGrant(agent.id)
-            throw error
-        }
-        // The mirror seeds the conversation and then follows the transcript from its current end, so it must be in place
-        // before the TUI can write anything.
-        await agents.startMirroring(agent.id, in: handedOff, project: project)
-        do {
-            return try await terminals.openHandoff(
-                agent: agent.id, program: program, cols: params.cols, rows: params.rows, session: handedOff, project: project
-            )
-        } catch {
-            await agents.stopMirroring(agent.id)
-            _ = try? await setMode(.rendered, of: agent.id, in: current.id)
-            throw error
-        }
-    }
-
-    /// Ends the hand-off: kills the TUI, removes its terminal and makes the agent rendered again. Idempotent.
-    public func returnAgentToRendered(_ target: AgentTarget) async throws -> Session {
-        guard let session = await store.session(containingAgent: target.agentID) else {
-            throw ProtocolError(code: .notFound, message: "No such agent \(target.agentID)")
-        }
-        try await beginOperation(on: session.id)
-        defer { endOperation(on: session.id) }
-        guard let current = await store.session(session.id), let agent = current.agents.first(where: { $0.id == target.agentID }) else {
-            throw ProtocolError(code: .notFound, message: "No such agent \(target.agentID)")
-        }
-        guard agent.mode == .terminal else { return current }
-        await endHandoff(agent.id, terminal: current.terminals.first { $0.agentID == agent.id }, in: current.id)
-        guard let returned = await store.session(current.id) else {
-            throw ProtocolError(code: .notFound, message: "No such agent \(target.agentID)")
-        }
-        return returned
-    }
-
-    /// Closes a terminal. The terminal of an agent's hand-off is that agent returning to the rendered view.
+    /// Closes a terminal.
     public func closeTerminal(_ id: TerminalID) async throws {
-        guard let session = await store.session(containingTerminal: id), session.terminals.contains(where: { $0.id == id && $0.agentID != nil }) else {
-            try await terminals.close(id)
-            return
-        }
-        // An explicit close can't be honoured while stopping (the hand-off stays for the next start): say so.
-        guard !shuttingDown else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
-        // Waits for a busy session rather than failing: the person asked for the terminal to go.
-        await waitForOperation(on: session.id)
-        defer { endOperation(on: session.id) }
-        // Shutdown may have begun while this waited: the hand-off stays for the next start.
-        guard !shuttingDown else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
-        guard let current = await store.session(session.id), let terminal = current.terminals.first(where: { $0.id == id }) else {
-            throw ProtocolError(code: .notFound, message: "No such terminal \(id)")
-        }
-        guard let agent = terminal.agentID, current.agents.first(where: { $0.id == agent })?.mode == .terminal else {
-            // Its hand-off is over already (a leftover): an ordinary close.
-            try await terminals.close(id)
-            return
-        }
-        await endHandoff(agent, terminal: terminal, in: current.id)
-    }
-
-    /// The TUI of a hand-off exited by itself (`TerminalSupervisor`'s exit handler): its terminal goes away and the agent is
-    /// rendered again. Waits for the session rather than being refused, and changes nothing if the notice is stale: the
-    /// terminal was restarted meanwhile, or the hand-off already ended (a later one may be running).
-    func handoffEnded(agent agentID: AgentID, terminal terminalID: TerminalID) async {
-        guard !shuttingDown, let session = await store.session(containingAgent: agentID) else { return }
-        await waitForOperation(on: session.id)
-        defer { endOperation(on: session.id) }
-        guard !shuttingDown, let current = await store.session(session.id), current.status != .archived,
-              current.agents.first(where: { $0.id == agentID })?.mode == .terminal else { return }
-        let terminal = current.terminals.first { $0.id == terminalID }
-        if let terminal {
-            guard terminal.state != .running else { return }
-        } else if current.terminals.contains(where: { $0.agentID == agentID }) {
-            return
-        }
-        await endHandoff(agentID, terminal: terminal, in: current.id)
-    }
-
-    /// Before terminals are restored (`Daemon.start`): mirrors each hand-off whose TUI is about to be relaunched, so nothing
-    /// it writes once it runs again is missed.
-    public func prepareHandoffs() async {
-        for session in await store.snapshot.sessions where session.status != .archived {
-            guard let project = await store.project(session.projectID) else { continue }
-            for agent in session.agents where agent.mode == .terminal {
-                guard session.terminals.contains(where: { $0.agentID == agent.id && $0.state == .running }) else { continue }
-                await agents.startMirroring(agent.id, in: session, project: project)
-            }
-        }
-    }
-
-    /// After terminals are restored (`Daemon.start`): a hand-off whose TUI came back is mirrored (if `prepareHandoffs`
-    /// didn't already); one whose terminal didn't (it exited, or couldn't be relaunched) is over.
-    public func resumeHandoffs() async {
-        for session in await store.snapshot.sessions where session.status != .archived && session.agents.contains(where: { $0.mode == .terminal }) {
-            await waitForOperation(on: session.id)
-            defer { endOperation(on: session.id) }
-            guard let current = await store.session(session.id), current.status != .archived,
-                  let project = await store.project(current.projectID) else { continue }
-            for agent in current.agents where agent.mode == .terminal {
-                let terminal = current.terminals.first { $0.agentID == agent.id }
-                if let terminal, terminal.state == .running {
-                    if await !agents.isMirroring(agent.id) {
-                        await agents.startMirroring(agent.id, in: current, project: project)
-                    }
-                } else {
-                    await endHandoff(agent.id, terminal: terminal, in: current.id)
-                }
-            }
-        }
-    }
-
-    /// Every hand-off ends here, under the session's guard: the TUI is killed and its terminal removed (so the transcript
-    /// stops changing), then the mirror stops after a last read, a transcript the TUI started (`/clear`, a fork) is adopted,
-    /// and the agent is rendered again. A TUI that couldn't start is recorded as the agent's last exit, so the rendered view
-    /// says why the hand-off ended.
-    private func endHandoff(_ agentID: AgentID, terminal: TerminalInfo?, in sessionID: SessionID) async {
-        guard !shuttingDown else { return }
-        // Read before the close forgets it.
-        let notRestored: String? = if let terminal { await terminals.notRestoredReason(of: terminal.id) } else { nil }
-        if let terminal {
-            do {
-                try await terminals.close(terminal.id)
-            } catch {
-                Self.logger.error("Couldn't close hand-off terminal \(terminal.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            }
-        }
-        // Stopped before the conversation can be discarded below: a live tail would publish into a fresh, unseeded channel.
-        await agents.stopMirroring(agentID)
-        guard let session = await store.session(sessionID), let project = await store.project(session.projectID),
-              let agent = session.agents.first(where: { $0.id == agentID }) else { return }
-        // Without its terminal there is no knowing when the TUI started, so nothing is adopted.
-        let newer: String? = if let since = terminal?.createdAt {
-            await agents.newerConversationID(for: agent, in: session, project: project, since: since)
-        } else {
-            nil
-        }
-        // A restore that refused to relaunch says why (a removed account, a missing claude…); a bare 127 from the
-        // terminal itself most likely means the binary couldn't be run.
-        let failure: AgentExit? = if let notRestored {
-            AgentExit(reason: .launchFailed, message: "Claude couldn't be restarted in its terminal: \(notRestored)", at: now())
-        } else if terminal?.exitCode == 127 {
-            AgentExit(reason: .launchFailed, message: await exit127Message(for: agent, in: session, project: project), at: now())
-        } else {
-            nil
-        }
-        do {
-            try await store.updateSession(sessionID) { session in
-                guard let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
-                session.agents[index].mode = .rendered
-                if let failure {
-                    session.agents[index].lastExit = failure
-                    if session.status != .missing, session.status != .archived { session.status = AgentSupervisor.status(of: session.agents) }
-                }
-                if let newer, session.agents[index].conversationID != newer {
-                    if let current = session.agents[index].conversationID { session.agents[index].previousConversationIDs.append(current) }
-                    session.agents[index].conversationID = newer
-                }
-            }
-        } catch {
-            Self.logger.error("Couldn't save the end of \(agentID, privacy: .public)'s hand-off: \(error.localizedDescription, privacy: .public)")
-            return
-        }
-        if newer != nil {
-            await agents.discardConversation(agentID)
-            await agents.seedFromAdoptedTranscript(agentID, in: sessionID)
-        }
-        // A pick made during the hand-off was only stored: `effective` now follows what the next launch will use. With
-        // nothing recorded about before, nothing counts as changed, so what Claude (or the transcript) reported is kept.
-        let config = await configs.config(for: project)
-        let resolved = await agents.resolvedSettings(for: agent, config: config)
-        await agents.scheduleReconcile(agent: agentID, session: sessionID, previous: resolved).value
-    }
-
-    /// A bare 127 means the program couldn't be run: `claude.binaryPath` is the suspect only when claude no longer resolves.
-    private func exit127Message(for agent: Agent, in session: Session, project: Project) async -> String {
-        let base = "Claude couldn't be started in its terminal (exit status 127)"
-        if await agents.providerResolves(for: agent, in: session, project: project) {
-            return base + "; check the working directory and the account's environment."
-        }
-        return base + "; check claude.binaryPath."
-    }
-
-    private func setMode(_ mode: AgentMode, of agentID: AgentID, in sessionID: SessionID) async throws -> Session {
-        do {
-            // Durable: the hand-off's callers undo it (release the grant, end the TUI) when this throws (#646).
-            return try await store.updateSession(sessionID, durable: true) { session in
-                guard let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
-                session.agents[index].mode = mode
-            }
-        } catch {
-            throw ProtocolError(code: .internalError, message: "Couldn't save the hand-off: \(error.localizedDescription)")
-        }
+        try await terminals.close(id)
     }
 
     /// Surfaces git failures (and launch failures such as a missing working directory) as the protocol's `gitFailed` domain error.

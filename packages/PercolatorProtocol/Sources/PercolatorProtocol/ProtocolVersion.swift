@@ -3,7 +3,7 @@
 /// kind, event name, envelope type, agent event type or data-frame layout. `WireSurfaceTests` pins each version's surface.
 /// 5: `layout.apply`, `Session.layout`
 /// 6: `agent.history`, `history`, agent events `truncated` and `streamDropped`, `ConversationSnapshot.firstIndex`/`hasMore`
-/// 7: `diff.subscribe`/`diff.unsubscribe`/`diff.file`, `diffSummary`/`diffFile` results, the `diff` envelope, `session.markSeen`, `agent.openInTerminal`/`agent.returnToRendered`, `project.setTint`; `Session.unread`, `Agent.mode`, `TerminalInfo.agentID`, `Project.tint`; error codes `notAGitRepo`, `turnActive`, `inTerminal`, `invalidTint`
+/// 7: `diff.subscribe`/`diff.unsubscribe`/`diff.file`, `diffSummary`/`diffFile` results, the `diff` envelope, `session.markSeen`, `project.setTint` (and the since-removed terminal move, 142); `Session.unread`, `Project.tint`; error codes `notAGitRepo`, `turnActive`, `invalidTint`
 /// 8: `account.list`/`account.create`/`account.rename`/`account.remove`/`account.refresh`/`account.loginTerminal`, `session.setAccount`, `project.setDefaultAccount`, `accounts`/`account` results, the `accounts` event; `Account`, `Session.accountID`, `Project.defaultAccountID`, `Snapshot.accounts`, `SessionCreateParams.accountID`; error codes `accountLocked`, `accountUnavailable`, `accountExists`
 /// 9: error code `accountInUse`
 /// 10: `account.login`/`account.loginSubmitCode`/`account.loginCancel`, the `accountLoginURL` result, the `account.loginNeedsCode`/`account.loginResult` events, `AccountLoginParams`/`AccountLoginCodeParams`/`AccountLoginResult`; `account.loginTerminal` removed
@@ -177,6 +177,8 @@
 /// 140: `Welcome.lanSubnets` (optional, #969): the LAN subnets of the host's address routes; the pairing link carries them
 ///     too (`s=`), so clients skip a LAN address on a network they aren't on
 /// 141: `HostSettings.name` (optional) + `HostSettingKey.hostName` (`host.name`, string|unset, #974): the daemon's own name
+/// 142: an agent's conversation no longer moves to a terminal (ADR 0026, #997): its two requests, `Agent.mode`,
+///     the terminal's agent id, its error code and its provider capability are gone
 public enum ProtocolVersion {
-    public static let current = 141
+    public static let current = 142
 }

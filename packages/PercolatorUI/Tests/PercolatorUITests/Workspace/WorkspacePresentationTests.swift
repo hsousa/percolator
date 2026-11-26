@@ -22,8 +22,8 @@ import Testing
             id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "s",
             workspace: .root, status: .idle,
             agents: [
-                Agent(id: core, conversationID: nil, previousConversationIDs: [], mode: .rendered),
-                Agent(id: second, conversationID: nil, previousConversationIDs: [], mode: .rendered),
+                Agent(id: core, conversationID: nil, previousConversationIDs: []),
+                Agent(id: second, conversationID: nil, previousConversationIDs: []),
             ],
             terminals: [
                 TerminalInfo(id: zsh, name: "zsh", command: nil, cwd: "/", createdAt: created),

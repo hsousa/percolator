@@ -11,10 +11,9 @@ Sequences and app-server calls. Invariants: `packages/PercolatorCore/Sources/Per
 - Launch resumes with `thread/resume`; an error answer -> `thread/start`, except "already has an active writer" -> `launchFailed` with Codex's message, `ProviderFailure.conflict`, never forks.
 - `hasConversation`: metadata-only `thread/read` via a short-lived server before launch resumes; only an error answer (`thread not loaded`) or Codex exiting starts a new thread (old id -> `previousConversationIDs`); timeout/unstartable server = resumable. Threads started/resumed by this daemon run skip the check (`liveConversations`).
 
-## History and mirror
+## History
 
 - Rebuild takes model/effort from `thread/read` (no context usage), pages `thread/items/list` newest first to budget (keeps newest item), turn results from `thread/turns/list` (`hasTurnResults` only when every item's turn was listed). Bounded by `historyDeadline` (requests and deadline on `historyClock`; tests inject a `ManualClock`).
-- `CodexHistoryMirror` (hand-off; TUI is the writer, so no resume/read): pages forward from the thread's end at start (`asc` from newest page's `backwardsCursor`, which repeats that item -> skipped; never `nextCursor`), every `max(interval, 1 s)`. A running tool item holds its cursor only while its turn is newest. Once caught up re-anchors at the newest item. Adoption = `thread/list` by cwd and `createdAt`.
 
 ## Catalog, identity, pre-turn check
 

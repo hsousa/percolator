@@ -63,49 +63,4 @@ import PercolatorProtocol
         #expect(stored.agents[0].lastExit?.reason == .launchFailed)
         #expect(stored.agents[0].lastExit?.message?.contains("gone") == true)
     }
-
-    @Test(.timeLimit(.minutes(1)))
-    func theHandoffTerminalRunsUnderTheAccount() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        try writeConfig(f)
-        let account = try await f.accounts.create(label: "Work")
-        let pinned = try await pinnedSession(f, to: account.id)
-        let session = try await f.store.updateSession(pinned.id) { $0.agents[0].conversationID = "00000000-0000-4000-8000-000000000001" }
-        let project = try #require(await f.store.project(session.projectID))
-
-        let program = try await f.agents.terminalCommand(for: session.agents[0], in: session, project: project)
-        let configDirectory = (await f.accounts.configDirectory(account.id)).path
-        #expect(program.accountOverlay[AccountEnvironment.configVariable] == configDirectory)
-
-        let info = try await f.terminals.openHandoff(agent: session.agents[0].id, program: program, cols: 80, rows: 24, session: session, project: project)
-        let attachment = try await f.terminals.attach(info.id)
-        let probe = TerminalProbe()
-        probe.sink(attachment.replay)
-        let subscriber = attachment.subscriber
-        Task {
-            await subscriber.drain { delivery in
-                if case let .bytes(_, data) = delivery { probe.sink(data) }
-            }
-            probe.finish()
-        }
-        #expect(await probe.waitFor("READY"))
-        #expect(await f.terminals.write(Data("env CLAUDE_CONFIG_DIR\n".utf8), to: info.id))
-        #expect(await probe.waitFor(configDirectory))
-        try await f.terminals.close(info.id)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func theHandoffCommandForAnUnknownPinIsRefused() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        try writeConfig(f)
-        let pinned = try await pinnedSession(f, to: "gone")
-        let session = try await f.store.updateSession(pinned.id) { $0.agents[0].conversationID = "00000000-0000-4000-8000-000000000001" }
-        let project = try #require(await f.store.project(session.projectID))
-        let error = await #expect(throws: ProtocolError.self) {
-            try await f.agents.terminalCommand(for: session.agents[0], in: session, project: project)
-        }
-        #expect(error?.code == .accountUnavailable)
-    }
 }

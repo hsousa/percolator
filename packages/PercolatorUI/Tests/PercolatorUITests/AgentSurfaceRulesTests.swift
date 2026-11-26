@@ -6,24 +6,20 @@ import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct AgentSurfaceRulesTests {
     @Test func aLiveAgentWithNoItemsShowsTheEmptyState() {
-        #expect(AgentSurfaceRules.showsEmptyState(phase: .live, hasItems: false, isTurnActive: false, mode: .rendered))
+        #expect(AgentSurfaceRules.showsEmptyState(phase: .live, hasItems: false, isTurnActive: false))
     }
 
     @Test func itemsHideTheEmptyState() {
-        #expect(!AgentSurfaceRules.showsEmptyState(phase: .live, hasItems: true, isTurnActive: false, mode: .rendered))
+        #expect(!AgentSurfaceRules.showsEmptyState(phase: .live, hasItems: true, isTurnActive: false))
     }
 
     @Test func aRunningTurnHidesTheEmptyState() {
-        #expect(!AgentSurfaceRules.showsEmptyState(phase: .live, hasItems: false, isTurnActive: true, mode: .rendered))
-    }
-
-    @Test func aTerminalHandOffHidesTheEmptyState() {
-        #expect(!AgentSurfaceRules.showsEmptyState(phase: .live, hasItems: false, isTurnActive: false, mode: .terminal))
+        #expect(!AgentSurfaceRules.showsEmptyState(phase: .live, hasItems: false, isTurnActive: true))
     }
 
     @Test(arguments: [AgentSession.Phase.loading, .reconnecting, .unavailable])
     func aSessionThatIsNotLiveShowsNoEmptyState(phase: AgentSession.Phase) {
-        #expect(!AgentSurfaceRules.showsEmptyState(phase: phase, hasItems: false, isTurnActive: false, mode: .rendered))
+        #expect(!AgentSurfaceRules.showsEmptyState(phase: phase, hasItems: false, isTurnActive: false))
     }
 
     /// #718: the transcript, banners and request cards line up 16 pt in at compact width, 24 pt otherwise (the Mac
@@ -39,38 +35,30 @@ import Testing
         #expect(AgentSurfaceRules.blockInset(nil) == Spacing.xxl)
     }
 
-    @Test func theForkRevisionFollowsTheRunningTurnAndForkHidesInATerminal() {
+    @Test func theForkRevisionFollowsTheRunningTurn() {
         #expect(AgentSurfaceRules.forkRevision(isTurnActive: false) != AgentSurfaceRules.forkRevision(isTurnActive: true))
-        #expect(AgentSurfaceRules.offersFork(mode: .rendered, provider: nil))
-        #expect(!AgentSurfaceRules.offersFork(mode: .terminal, provider: nil))
     }
 
     @Test func forkFollowsTheProviderCapability() {
         let noFork = ProviderInfo(id: ProviderID("codex"), displayName: "Codex", available: true, fork: false)
         let canFork = ProviderInfo(id: ProviderID("codex"), displayName: "Codex", available: true, fork: true)
-        #expect(AgentSurfaceRules.offersFork(mode: .rendered, provider: nil))  // effective(nil) = Claude built-in, fork true
-        #expect(AgentSurfaceRules.offersFork(mode: .rendered, provider: .claudeBuiltIn))
-        #expect(!AgentSurfaceRules.offersFork(mode: .rendered, provider: noFork))
-        #expect(AgentSurfaceRules.offersFork(mode: .rendered, provider: canFork))
-        #expect(!AgentSurfaceRules.offersFork(mode: .terminal, provider: canFork))
+        #expect(AgentSurfaceRules.offersFork(provider: nil))  // effective(nil) = Claude built-in, fork true
+        #expect(AgentSurfaceRules.offersFork(provider: .claudeBuiltIn))
+        #expect(!AgentSurfaceRules.offersFork(provider: noFork))
+        #expect(AgentSurfaceRules.offersFork(provider: canFork))
     }
 
     static let block = ProviderBlock(provider: ProviderID("codex"), name: "Codex", reason: "codex not found")
 
-    /// #235: a terminal hand-off decides first (it also hides Interrupt); otherwise an unavailable provider disables.
-    @Test func theComposerIsDisabledByATerminalOrABlock() {
-        #expect(AgentSurfaceRules.composerDisabled(mode: .rendered, block: nil) == nil)
-        #expect(AgentSurfaceRules.composerDisabled(mode: .terminal, block: nil) == .terminal)
-        #expect(AgentSurfaceRules.composerDisabled(mode: .rendered, block: Self.block) == .providerUnavailable)
-        #expect(AgentSurfaceRules.composerDisabled(mode: .terminal, block: Self.block) == .terminal)
+    /// #235: an unavailable provider disables the composer.
+    @Test func theComposerIsDisabledByABlock() {
+        #expect(AgentSurfaceRules.composerDisabled(block: nil) == nil)
+        #expect(AgentSurfaceRules.composerDisabled(block: Self.block) == .providerUnavailable)
     }
 
-    @Test func retryAndForkNeedTheProvider() {
-        #expect(AgentSurfaceRules.canRetry(mode: .rendered, block: nil))
-        #expect(!AgentSurfaceRules.canRetry(mode: .rendered, block: Self.block))
-        #expect(!AgentSurfaceRules.canRetry(mode: .terminal, block: nil))
-        #expect(AgentSurfaceRules.offersFork(mode: .rendered, provider: nil, block: nil))
-        #expect(!AgentSurfaceRules.offersFork(mode: .rendered, provider: nil, block: Self.block))
+    @Test func forkNeedsTheProvider() {
+        #expect(AgentSurfaceRules.offersFork(provider: nil, block: nil))
+        #expect(!AgentSurfaceRules.offersFork(provider: nil, block: Self.block))
     }
 
     /// New Session...'s prompt: the last top-level prompt; none sent yet -> empty.

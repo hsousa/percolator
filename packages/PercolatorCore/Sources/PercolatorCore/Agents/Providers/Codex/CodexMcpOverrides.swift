@@ -1,7 +1,7 @@
 import Foundation
 
 /// The percolator MCP server as Codex is told about it (#258): `-c mcp_servers.<name>.command|args|env` overrides on
-/// `codex app-server` and the hand-off's `codex resume` (verified on 0.166.0: `codex mcp get --json` reads them, a live
+/// `codex app-server` (verified on 0.166.0: `codex mcp get --json` reads them, a live
 /// app-server's `mcpServerStatus/list` starts the server and lists its tools). Codex parses each value as TOML (a value
 /// that doesn't parse is taken as a raw string), so every value is encoded here, never spliced.
 ///
@@ -16,7 +16,7 @@ enum CodexMcpOverrides {
     /// The launch variables kept off argv.
     static let forwardedVariables: Set<String> = [McpServerLaunch.tokenVariable]
 
-    /// The variables the Codex process (app-server or hand-off TUI) carries for `launch`; none for nil.
+    /// The variables the Codex process carries for `launch`; none for nil.
     static func environment(for launch: McpServerLaunch?) -> [String: String] {
         launch?.env.filter { forwardedVariables.contains($0.key) } ?? [:]
     }

@@ -34,7 +34,6 @@ import Testing
         #expect(inputs.switchOffer != nil)
         #expect(inputs.provider == .claude)
         #expect(inputs.providerBlock == nil, "no list yet: nothing is blocked")
-        #expect(inputs.offersTerminal)
     }
 
     @Test func anAgentBeingRemovedHasNeither() {
@@ -45,7 +44,7 @@ import Testing
         #expect(inputs.provider == .claude)
     }
 
-    @Test func anUnavailableProviderBlocksTheComposerAndTheTerminal() async {
+    @Test func anUnavailableProviderBlocksTheComposer() async {
         let link = HostScopeProvidersTests.ProvidersLink(providers: [Self.claudeUp, Self.codexDown])
         let hosts = HostFixtures.hosts(local: HostScopeProvidersTests.SequenceConnector([link]))
         let store = hosts.local!.store
@@ -56,7 +55,6 @@ import Testing
         let inputs = Self.inputs(Self.session(agents: [agent]), store: store)
         #expect(inputs.provider == Self.codex)
         #expect(inputs.providerBlock?.provider == Self.codex)
-        #expect(!inputs.offersTerminal)
         await hosts.stopAll()
     }
 

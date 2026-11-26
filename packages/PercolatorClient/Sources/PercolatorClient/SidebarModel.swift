@@ -520,14 +520,13 @@ extension SidebarModel {
 
 extension SidebarModel {
     /// An agent of the session has been used: it has a conversation (now, or before a `/clear`), a turn in flight or a
-    /// last exit, or runs in terminal mode, or the session is running, waiting or stopped. The agent `session.create`
+    /// last exit, or the session is running, waiting or stopped. The agent `session.create`
     /// makes is unused until its first prompt.
     static func hasUsedAgent(_ session: Session) -> Bool {
         guard !session.agents.isEmpty else { return false }
         if [.running, .waiting, .stopped].contains(session.status) { return true }
         return session.agents.contains {
             $0.conversationID != nil || !$0.previousConversationIDs.isEmpty || $0.turn != nil || $0.lastExit != nil
-                || $0.mode == .terminal
         }
     }
 }

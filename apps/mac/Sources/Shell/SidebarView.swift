@@ -783,13 +783,6 @@ struct SidebarView: View {
                 .disabled(!RenameSessionModel.canRename(session))
                 .accessibilityIdentifier("session-menu-rename")
             Button("New Session…") { scene.requestNewSession(in: session.projectID) }
-            if let agent = session.agents.first {
-                Button("Open Agent in Terminal") {
-                    let actions = WorkspaceActions(store: store, scene: scene)
-                    Task { await actions.openAgentInTerminal(agent.id, in: session) }
-                }
-                .disabled(!session.canOpenAgentInTerminal(providers: store.providers))
-            }
             // The path is on the host's Mac: only This Mac's can be revealed here.
             if host.ref == .local, case let .worktree(path, _, _, _) = session.workspace {
                 Button("Reveal Worktree in Finder") {

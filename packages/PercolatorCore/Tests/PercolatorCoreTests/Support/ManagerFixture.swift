@@ -30,13 +30,11 @@ struct ManagerFixture {
         agentNow: (@Sendable () -> Date)? = nil,
         agentClock: any Clock<Duration> = ContinuousClock(),
         environment: (@Sendable () async -> [String: String])? = nil,
-        terminalEnvironment: (@Sendable () async -> [String: String])? = nil,
         subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
         flushInterval: Duration = TerminalSupervisor.flushInterval,
         flushMaxStaleness: Duration = TerminalSupervisor.flushMaxStaleness,
         flushClock: any Clock<Duration> = ContinuousClock(),
         conversationIdleTimeout: Duration = .seconds(600),
-        transcriptPollInterval: Duration = .milliseconds(20),
         controlTimeout: Duration = AgentRunner.defaultControlTimeout,
         conversationCut: @escaping ConversationHub.WindowCut = { ConversationWindow.latest(of: $0, context: $1) },
         pageCut: @escaping ConversationHub.PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3, context: $4) },
@@ -76,7 +74,6 @@ struct ManagerFixture {
             now: agentNow ?? { now },
             clock: agentClock,
             conversationIdleTimeout: conversationIdleTimeout,
-            transcriptPollInterval: transcriptPollInterval,
             controlTimeout: controlTimeout,
             hub: ConversationHub(cut: conversationCut, pageCut: pageCut),
             paths: recordTurns ? paths : nil,
@@ -96,7 +93,7 @@ struct ManagerFixture {
         let terminals = TerminalSupervisor(
             store: store,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: terminalEnvironment ?? { CoverageEnvironment.adding(to: ["PATH": "/usr/bin:/bin", "HOME": home]) },
+            environment: { CoverageEnvironment.adding(to: ["PATH": "/usr/bin:/bin", "HOME": home]) },
             shell: shell.executable, registry: registry, paths: paths, flushInterval: flushInterval, flushMaxStaleness: flushMaxStaleness, flushClock: flushClock, subscriberPendingLimit: subscriberPendingLimit,
             now: { now }
         )

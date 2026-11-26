@@ -409,27 +409,6 @@ import Testing
         #expect(!actions.commandContext.browserFocused, "no browser tab has focus")
     }
 
-    @Test func openingTheAgentInATerminalNeedsARenderedAgent() {
-        var session = Self.session
-        #expect(!session.canOpenAgentInTerminal(providers: []))
-        session.agents = [Agent(id: AgentID(host: Self.host, local: "a"), conversationID: nil, previousConversationIDs: [])]
-        #expect(session.canOpenAgentInTerminal(providers: []))
-        session.agents[0].mode = .terminal
-        #expect(!session.canOpenAgentInTerminal(providers: []))
-    }
-
-    /// The hand-off launches the provider's own binary (#235): not while it can't run here.
-    @Test func openingTheAgentInATerminalNeedsItsProvider() {
-        var session = Self.session
-        let codex = ProviderID("codex")
-        session.agents = [Agent(
-            id: AgentID(host: Self.host, local: "a"), conversationID: nil, previousConversationIDs: [], mode: .rendered, provider: codex)]
-        let claude = ProviderInfo(id: .claude, displayName: "Claude", available: true)
-        #expect(!session.canOpenAgentInTerminal(providers: [claude, ProviderInfo(id: codex, displayName: "Codex", available: false)]))
-        #expect(!session.canOpenAgentInTerminal(providers: [claude]))
-        #expect(session.canOpenAgentInTerminal(providers: [claude, ProviderInfo(id: codex, displayName: "Codex", available: true)]))
-    }
-
     /// #866: a way into New Session is a one-shot request (taken once); a host switch or its project going drops it.
     @Test func aNewSessionRequestIsTakenOnceAndDroppedWithItsHostOrProject() {
         let model = SceneModel()
@@ -955,8 +934,6 @@ import Testing
         model.trustReview = Self.review
         model.requestNewSession(in: session.projectID)
         model.tintProject = session.projectID
-        model.handoffConfirmation = agent
-        model.returnConfirmation = agent
         model.closeConfirmation = TabCloseConfirmation(closing: .agent(agent), in: session)
         model.confirmingArchive = session
         model.dirtyArchive = SceneModel.PendingArchive(session: session, refusal: ArchiveRefusal(.uncommittedChanges, session: session))
@@ -969,7 +946,7 @@ import Testing
     static func holdsHostState(_ model: SceneModel) -> [Bool] {
         [
             model.trustReview != nil, model.newSessionRequest != nil, model.tintProject != nil,
-            model.handoffConfirmation != nil, model.returnConfirmation != nil, model.closeConfirmation != nil,
+            model.closeConfirmation != nil,
             model.confirmingArchive != nil, model.dirtyArchive != nil, model.confirmingAccountSwitch != nil,
             model.forkRequest != nil,
         ]

@@ -133,6 +133,19 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func archivingAfterTheTerminalsShutDownStillRemovesTheirEntries() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        _ = try await f.manager.openTerminal(openParams(session))
+        await f.manager.beginShutdown()
+        await f.terminals.shutdown()
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
+        #expect(archived.terminals.isEmpty, "restoreAll skips archived sessions, so nothing may stay behind")
+        #expect(try #require(await f.store.session(session.id)).terminals.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func theSeventeenthTerminalIsRejected() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

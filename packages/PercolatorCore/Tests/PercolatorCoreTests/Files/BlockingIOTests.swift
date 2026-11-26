@@ -42,10 +42,6 @@ extension ScreenshotCache {
     func isolatedQueueLabel() -> String { currentQueueLabel() }
 }
 
-extension TranscriptTail {
-    func isolatedQueueLabel() -> String { currentQueueLabel() }
-}
-
 extension ShellEnvironment {
     func isolatedQueueLabel() -> String { currentQueueLabel() }
 }
@@ -160,8 +156,6 @@ extension ShellEnvironment {
         #expect(await remembered.isolatedQueueLabel() == RememberedProjects.queueLabel)
         let screenshots = ScreenshotCache(root: temp.url.appending(path: "shots"))
         #expect(await screenshots.isolatedQueueLabel() == ScreenshotCache.queueLabel)
-        let tail = TranscriptTail(locate: { nil }, publish: { _ in })
-        #expect(await tail.isolatedQueueLabel() == TranscriptTail.queueLabel)
         let shell = ShellEnvironment(startupFiles: [])
         #expect(await shell.isolatedQueueLabel() == ShellEnvironment.queueLabel)
     }

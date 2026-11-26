@@ -121,7 +121,7 @@ import Testing
         #expect(draft.workspace == .projectDefault)
     }
 
-    @Test(arguments: ["", "  \n ", "/clear", "/model opus", "/terminal"])
+    @Test(arguments: ["", "  \n ", "/clear", "/model opus", "/diff"])
     func aPromptThatCantStartASessionIsRefusedInline(prompt: String) async {
         let draft = draft()
         #expect(await draft.create(prompt: prompt) == false)

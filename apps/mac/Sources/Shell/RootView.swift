@@ -78,20 +78,6 @@ struct RootView: View {
         } message: {
             Text(scene.errorMessage ?? "")
         }
-        .alert("Stop the running turn?", isPresented: handoffBinding) {
-            Button("Open in Terminal", role: .destructive) {
-                guard let agent = scene.handoffConfirmation,
-                      let session = host.store.sessions.first(where: { $0.agents.contains { $0.id == agent } })
-                else { return }
-                scene.handoffConfirmation = nil
-                let actions = WorkspaceActions(store: host.store, scene: scene)
-                Task { await actions.openAgentInTerminal(agent, interrupt: true, in: session) }
-            }
-            .accessibilityIdentifier("handoff-confirm")
-            Button("Cancel", role: .cancel) { scene.handoffConfirmation = nil }
-        } message: {
-            Text("The agent is working. Handing off ends its turn; the conversation continues in the terminal.")
-        }
         .alert(
             Text(scene.closeConfirmation?.title ?? ""), isPresented: closeBinding, presenting: scene.closeConfirmation
         ) { confirmation in
@@ -166,25 +152,7 @@ struct RootView: View {
         } message: { kept in
             Text(kept.message)
         }
-        .alert("Return to the rendered view?", isPresented: returnBinding) {
-            Button("Return") {
-                guard let agent = scene.returnConfirmation else { return }
-                scene.returnConfirmation = nil
-                let actions = WorkspaceActions(store: host.store, scene: scene)
-                Task { await actions.returnToRendered(agent) }
-            }
-            .accessibilityIdentifier("return-confirm")
-            Button("Cancel", role: .cancel) { scene.returnConfirmation = nil }
-        } message: {
-            Text("This ends the \(returnProviderName) session running in the terminal.")
-        }
         .providerLossAlert(scene: scene, app: app)
-    }
-
-    /// The provider of the agent whose hand-off the person is returning from.
-    private var returnProviderName: String {
-        let provider = scene.returnConfirmation.flatMap { host.store.provider(ofAgent: $0) }
-        return ProviderDisplay.name(for: host.store.providerInfo(for: provider))
     }
 
     private var detachBinding: Binding<Bool> {
@@ -269,10 +237,6 @@ struct RootView: View {
         })
     }
 
-    private var handoffBinding: Binding<Bool> {
-        Binding(get: { scene.handoffConfirmation != nil }, set: { if !$0 { scene.handoffConfirmation = nil } })
-    }
-
     private var closeBinding: Binding<Bool> {
         Binding(get: { scene.closeConfirmation != nil }, set: { if !$0 { scene.closeConfirmation = nil } })
     }
@@ -287,10 +251,6 @@ struct RootView: View {
 
     private var removeProjectKeptBinding: Binding<Bool> {
         Binding(get: { scene.removeProjectKept != nil }, set: { if !$0 { scene.removeProjectKept = nil } })
-    }
-
-    private var returnBinding: Binding<Bool> {
-        Binding(get: { scene.returnConfirmation != nil }, set: { if !$0 { scene.returnConfirmation = nil } })
     }
 
     private var errorBinding: Binding<Bool> {

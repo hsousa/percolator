@@ -255,9 +255,10 @@ enum PairingFixtures {
         scene.errorMessage = "boom"
         #expect(!scene.canPresentPairing(showingPairing: false))
         scene.errorMessage = nil
-        scene.handoffConfirmation = AgentID(host: HostID(rawValue: "mac"), local: "a")
+        scene.confirmingAccountSwitch = SceneModel.AccountSwitch(
+            sessionID: SessionID(host: HostID(rawValue: "mac"), local: "s"), accountID: nil, accountName: "System")
         #expect(!scene.canPresentPairing(showingPairing: false))
-        scene.handoffConfirmation = nil
+        scene.confirmingAccountSwitch = nil
         scene.setPresenting("sidebar-folder-picker", true)
         #expect(!scene.canPresentPairing(showingPairing: false))
         scene.setPresenting("sidebar-folder-picker", false)

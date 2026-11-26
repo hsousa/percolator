@@ -58,7 +58,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 ## Composer (`Agent/Composer*`, `Agent/Attachments/`, `Agent/SlashCommandRouter.swift`)
 - Field = `ComposerTextView` (TextKit 2 `ComposerNSTextView`); `text` = model string with `[Image #n]`/`[File #n]` tokens, display = one U+FFFC chip per token. Selection: `ComposerSelection` (model UTF-16); code replacing text sets selection itself. All offset math: `ComposerTokenText` (model <-> display). Copy/cut/drag write model text. Id `composer-field` on the text view only.
 - Read `docs/internals/composer.md` before changing composer state, undo, key routing (incl. type-ahead #600: printable keys with no key-taking focus go to the field), the image size menu, slash popover placement, typed Markdown (#129: styling = attributes only; shortcuts, list keys).
-- Focus: `Binding<Bool>` (`@State`, NOT `@FocusState`: `.focused` on the representable hung main). `ComposerDisabledReason` (`.terminal` wins over `.providerUnavailable`, `AgentSurfaceRules.composerDisabled`): both disable send/slash/attach/queue Edit+Send now; only `.terminal` hides Interrupt.
+- Focus: `Binding<Bool>` (`@State`, NOT `@FocusState`: `.focused` on the representable hung main). `ComposerDisabledReason` (`.providerUnavailable`, `AgentSurfaceRules.composerDisabled`) disables send/slash/attach/queue Edit+Send now; Interrupt stays.
 - Only composer sends (`sendTyped`) decline a pending request (#930). A send under way shows in the transcript (`.sending`), never the composer.
 - Per-agent state: `ComposerModel` (#792; edits via its `Target`, never `onChange`). Draft: `ComposerDraft` (host-owned, per window+agent); field text IS `draft.text` (#395); `seedDraft` sets an existing draft too. Decisions pure in `ComposerAttachmentFlow`; Max 20 attachments; `/...` sends ignore them.
 - Drop: `ComposerDropTarget.DropView` NSView overlay over the capsule, never SwiftUI `dropDestination` (AppKit routes by registered types, by conformance; the field takes file URLs, never file promises (tab drags carry them); no SwiftUI destination over it: `apps/mac/AGENTS.md`). Paste: `ComposerPasteMonitor` takes files/images only when the first pasteboard item is image/no string, else field `paste:`.
@@ -67,7 +67,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - Gauge menu (#935): item = `ContextMenuModel` + `ContextActions`; failures -> `AgentSurfaceState.toast`, never the composer notice (`ui.md` Gauge menu).
 
 ## Capability-driven UI (#222)
-- Gates: `/terminal` `terminalHandoff`; tasks UI `backgroundTasks` (`TasksGating`); turn cost `cost`; `limit-usage` `ProviderInfo.usageURL`. `ProviderChoices` = shared picker rule; Claude status-bar modes always `StatusBarModel.claudeModes`.
+- Gates: tasks UI `backgroundTasks` (`TasksGating`); turn cost `cost`; `limit-usage` `ProviderInfo.usageURL`. `ProviderChoices` = shared picker rule; Claude status-bar modes always `StatusBarModel.claudeModes`.
 - Provider facts only via `DaemonStore.providerInfo(for:)` + `ProviderInfo.effective(_:)`; `AgentSurfaceView(provider:)` publishes `\.providerInfo` (into table cells via `TranscriptTable.Input.providerInfo`). New provider-specific UI: capability flag on `ProviderInfo` (wire addition), gate in UI, fallback for nil/absent; never branch on provider id.
 
 ## Sidebar (`Sidebar/`)

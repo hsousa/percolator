@@ -16,7 +16,6 @@ enum IdleCompactionSkip: Equatable, Sendable {
     case disabled
     /// Archived, or its workspace is missing.
     case unavailable
-    case inTerminal
     case inTurn
     case noConversation
     /// Prompts wait in the agent's queue: they run first, on the warm cache.
@@ -37,7 +36,6 @@ enum IdleCompactionRules {
     static func skip(session: Session, agent: Agent, enabled: Bool, usage: AccountUsage?, now: Date) -> IdleCompactionSkip? {
         guard enabled else { return .disabled }
         guard session.status != .archived, session.status != .missing else { return .unavailable }
-        guard agent.mode == .rendered else { return .inTerminal }
         guard agent.turn == nil else { return .inTurn }
         guard agent.conversationID != nil else { return .noConversation }
         guard agent.limit == nil else { return .nearUsageLimit }

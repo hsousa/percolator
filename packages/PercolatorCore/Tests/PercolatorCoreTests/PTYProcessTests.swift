@@ -162,7 +162,7 @@ private final class Counter: Sendable {
     }
 
     /// The kernel agrees: the controlling terminal is this pty's slave, and the child's group is its foreground group.
-    /// A program spawned directly (a hand-off's `claude`) gets one too, and no descriptor beyond stdio (the helper's
+    /// A program spawned directly gets one too, and no descriptor beyond stdio (the helper's
     /// status pipe is close-on-exec).
     @Test func aDirectProgramHasThePTYAsControllingTerminalAndOnlyStdio() async throws {
         let dir = try TempDir()
@@ -228,7 +228,7 @@ private final class Counter: Sendable {
         await h.cleanUp()
     }
 
-    /// A program started directly as the terminal's process (a hand-off's `claude`) learns its new size only from
+    /// A program started directly as the terminal's process learns its new size only from
     /// SIGWINCH, which the kernel sends its group as the terminal's foreground group (`resize` sends nothing itself).
     @Test func resizeSendsSIGWINCHToADirectProgram() async throws {
         let dir = try TempDir()

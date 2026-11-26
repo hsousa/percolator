@@ -26,58 +26,37 @@ import Testing
 
 }
 
-@Suite(.timeLimit(.minutes(1))) struct TerminalModeControlsTests {
-    @Test func terminalModeHidesInterruptAndRetry() {
-        #expect(ComposerState.showsInterrupt(isTurnActive: true, isDisabled: false))
-        #expect(!ComposerState.showsInterrupt(isTurnActive: true, isDisabled: true))
-        #expect(!ComposerState.showsInterrupt(isTurnActive: false, isDisabled: false))
-        #expect(AgentSurfaceRules.canRetry(mode: .rendered))
-        #expect(!AgentSurfaceRules.canRetry(mode: .terminal))
-    }
-
-    /// An unavailable provider still lets the person stop a running turn; a terminal hand-off doesn't (#235).
-    @Test func aBlockedProviderKeepsInterrupt() {
-        #expect(ComposerState.showsInterrupt(isTurnActive: true, disabled: .providerUnavailable))
-        #expect(!ComposerState.showsInterrupt(isTurnActive: true, disabled: .terminal))
-        #expect(ComposerState.showsInterrupt(isTurnActive: true, disabled: nil))
-        #expect(!ComposerState.showsInterrupt(isTurnActive: false, disabled: .providerUnavailable))
-    }
-
-    /// Esc in the field interrupts wherever Interrupt shows; other keys and an idle or terminal-mode agent leave it alone.
-    @Test func escapeInTheFieldInterruptsOnlyWhereInterruptShows() {
-        func action(_ key: ComposerKey, _ active: Bool, _ disabled: ComposerDisabledReason?) -> ComposerEscape {
-            ComposerState.escapeAction(key, isTurnActive: active, disabled: disabled, windowFullScreen: false)
+@Suite(.timeLimit(.minutes(1))) struct ComposerInterruptTests {
+    /// Esc in the field interrupts a running turn; other keys and an idle agent leave it alone.
+    @Test func escapeInTheFieldInterruptsOnlyARunningTurn() {
+        func action(_ key: ComposerKey, _ active: Bool) -> ComposerEscape {
+            ComposerState.escapeAction(key, isTurnActive: active, windowFullScreen: false)
         }
-        #expect(action(.escape, true, nil) == .interrupt)
-        #expect(action(.escape, true, .providerUnavailable) == .interrupt)
-        #expect(action(.escape, true, .terminal) == .none)
-        #expect(action(.escape, false, nil) == .none)
+        #expect(action(.escape, true) == .interrupt)
+        #expect(action(.escape, false) == .none)
         for key in [ComposerKey.up, .down, .tab, .returnKey] {
-            #expect(action(key, true, nil) == .none)
+            #expect(action(key, true) == .none)
         }
     }
 
     /// #895: in a full-screen window the Esc that would interrupt leaves full screen instead; the next one interrupts.
-    /// Where Esc wouldn't interrupt (idle, terminal hand-off, another key) full screen changes nothing.
+    /// Where Esc wouldn't interrupt (idle, another key) full screen changes nothing.
     @Test func escapeInAFullScreenWindowLeavesFullScreenBeforeItInterrupts() {
-        func action(_ key: ComposerKey, _ active: Bool, _ disabled: ComposerDisabledReason?) -> ComposerEscape {
-            ComposerState.escapeAction(key, isTurnActive: active, disabled: disabled, windowFullScreen: true)
+        func action(_ key: ComposerKey, _ active: Bool) -> ComposerEscape {
+            ComposerState.escapeAction(key, isTurnActive: active, windowFullScreen: true)
         }
-        #expect(action(.escape, true, nil) == .exitFullScreen)
-        #expect(action(.escape, true, .providerUnavailable) == .exitFullScreen)
-        #expect(action(.escape, true, .terminal) == .none)
-        #expect(action(.escape, false, nil) == .none)
-        #expect(action(.returnKey, true, nil) == .none)
+        #expect(action(.escape, true) == .exitFullScreen)
+        #expect(action(.escape, false) == .none)
+        #expect(action(.returnKey, true) == .none)
     }
 
     /// Outside the field Esc binds only on the focused surface, never while the field (whose Esc meets the popover first)
     /// has focus.
     @Test func escapeShortcutBindsOnTheFocusedSurfaceOutsideTheField() {
-        #expect(ComposerState.bindsEscapeShortcut(isTurnActive: true, disabled: nil, fieldFocused: false, surfaceHasFocus: true))
-        #expect(!ComposerState.bindsEscapeShortcut(isTurnActive: true, disabled: nil, fieldFocused: true, surfaceHasFocus: true))
-        #expect(!ComposerState.bindsEscapeShortcut(isTurnActive: true, disabled: nil, fieldFocused: false, surfaceHasFocus: false))
-        #expect(!ComposerState.bindsEscapeShortcut(isTurnActive: false, disabled: nil, fieldFocused: false, surfaceHasFocus: true))
-        #expect(!ComposerState.bindsEscapeShortcut(isTurnActive: true, disabled: .terminal, fieldFocused: false, surfaceHasFocus: true))
+        #expect(ComposerState.bindsEscapeShortcut(isTurnActive: true, fieldFocused: false, surfaceHasFocus: true))
+        #expect(!ComposerState.bindsEscapeShortcut(isTurnActive: true, fieldFocused: true, surfaceHasFocus: true))
+        #expect(!ComposerState.bindsEscapeShortcut(isTurnActive: true, fieldFocused: false, surfaceHasFocus: false))
+        #expect(!ComposerState.bindsEscapeShortcut(isTurnActive: false, fieldFocused: false, surfaceHasFocus: true))
     }
 }
 
@@ -169,10 +148,10 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct ComposerQueueTests {
     /// #982: with no text field there is nothing to send, so the capsule shows only to interrupt or to say something.
     @Test func aComposerWithoutAFieldShowsOnlyWhenItHasSomethingToDo() {
-        #expect(ComposerState.showsCapsule(hasField: true, showsInterrupt: false, hasMessage: false))
-        #expect(!ComposerState.showsCapsule(hasField: false, showsInterrupt: false, hasMessage: false))
-        #expect(ComposerState.showsCapsule(hasField: false, showsInterrupt: true, hasMessage: false))
-        #expect(ComposerState.showsCapsule(hasField: false, showsInterrupt: false, hasMessage: true))
+        #expect(ComposerState.showsCapsule(hasField: true, isTurnActive: false, hasMessage: false))
+        #expect(!ComposerState.showsCapsule(hasField: false, isTurnActive: false, hasMessage: false))
+        #expect(ComposerState.showsCapsule(hasField: false, isTurnActive: true, hasMessage: false))
+        #expect(ComposerState.showsCapsule(hasField: false, isTurnActive: false, hasMessage: true))
     }
 
     @Test func sendShowsBesideInterruptOnlyWithTextWhileATurnRuns() {
@@ -220,15 +199,14 @@ import Testing
         #expect(empty.revision != typed.revision)
     }
 
-    /// While locked (terminal, or an unavailable provider, #235) Edit is never offered, and every change of the lock
-    /// (either reason) changes the revision whatever the composer holds, so the cells' Send now and Edit (and their
+    /// While locked (an unavailable provider, #235) Edit is never offered, and every change of the lock changes the revision whatever the composer holds, so the cells' Send now and Edit (and their
     /// reason) refresh.
     @Test func editIsNeverOfferedWhileLockedAndTheRevisionFollowsTheLock() {
-        let locks: [ComposerDisabledReason?] = [nil, .terminal, .providerUnavailable]
+        let locks: [ComposerDisabledReason?] = [nil, .providerUnavailable]
         let states = locks.flatMap { lock in
             [true, false].map { AgentSurfaceRules.queueEditState(composerEmpty: $0, locked: lock) }
         }
-        #expect(states.map(\.canEdit) == [true, false, false, false, false, false])
+        #expect(states.map(\.canEdit) == [true, false, false, false])
         #expect(Set(states.map(\.revision)).count == states.count)
     }
 
@@ -237,10 +215,8 @@ import Testing
         #expect(ComposerState.liveCommands(["review", "init"], providerSlashCommands: false).isEmpty)
     }
 
-    @Test func theUnknownCommandNoticeMentionsTheTerminalOnlyWhenOneCanOpen() {
-        #expect(ComposerNotice.unknownCommandMessage("foo", canOpenTerminal: true)
-            == "/foo isn't a command this agent lists. It was sent as a message; the terminal may know it.")
-        #expect(ComposerNotice.unknownCommandMessage("foo", canOpenTerminal: false)
+    @Test func theUnknownCommandNoticeSaysItWasSentAsAMessage() {
+        #expect(ComposerNotice.unknownCommandMessage("foo")
             == "/foo isn't a command this agent lists. It was sent as a message.")
     }
 }

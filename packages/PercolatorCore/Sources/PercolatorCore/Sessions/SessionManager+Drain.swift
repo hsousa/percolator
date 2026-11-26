@@ -101,7 +101,7 @@ extension SessionManager {
 /// Which cut turns are continued (pure): still the agent's last word (no turn since: a turn start clears `lastExit`).
 enum ContinuationRules {
     static func continues(session: Session, agent: Agent) -> Bool {
-        session.status != .archived && session.status != .missing && agent.mode == .rendered && agent.conversationID != nil
+        session.status != .archived && session.status != .missing && agent.conversationID != nil
             && agent.limit == nil && agent.turn == nil && agent.lastExit?.reason == .daemonRestart
     }
 }

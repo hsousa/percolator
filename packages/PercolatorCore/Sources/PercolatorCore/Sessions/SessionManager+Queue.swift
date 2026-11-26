@@ -7,7 +7,7 @@ private let queueLogger = Logger(subsystem: "dev.percolator.daemon", category: "
 /// The prompt queue's dispatcher (#148): a prompt sent while the agent works (or while others wait) is queued, and each turn
 /// that ends successfully starts the next one. A turn that ends any other way pauses the queue; a new prompt or Send now
 /// resumes it. Everything that may start a turn holds the session's operation guard, so a dispatch never collides with an
-/// archive, a clear, a hand-off or another prompt, and re-reads the session under it.
+/// archive, a clear or another prompt, and re-reads the session under it.
 extension SessionManager {
     /// Makes the supervisor tell this manager of every settled turn. Call once, before any prompt.
     func installQueueHooks() async {
@@ -101,7 +101,7 @@ extension SessionManager {
 
     /// Makes queued prompt `target.id` the next turn. While a turn runs it is interrupted, and its end (whatever the outcome)
     /// starts this prompt if it is still queued then; otherwise the prompt starts now, and a start that fails answers with
-    /// its error (the prompt back at the head, the queue paused). `notFound` if it isn't queued, `inTerminal` during a hand-off.
+    /// its error (the prompt back at the head, the queue paused). `notFound` if it isn't queued.
     public func queueSendNow(_ target: QueuedPromptTarget) async throws {
         let session = try await sessionForQueue(target.agentID)
         try await beginOperation(on: session.id)
@@ -121,9 +121,6 @@ extension SessionManager {
         case .archived: throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
         case .missing: throw ProtocolError(code: .invalidRequest, message: "\(current.name)'s workspace is missing")
         default: break
-        }
-        if agent.mode == .terminal {
-            throw ProtocolError(code: .inTerminal, message: "\(current.name)'s conversation is open in a terminal; return to the rendered view first.")
         }
         try await agents.moveQueuedToHead(target.id, agent: agent.id, in: current)
         // Draining (#494): first in line after the restart, but nothing interrupted or started now.
@@ -161,7 +158,7 @@ extension SessionManager {
     /// A turn of `agentID` settled (`AgentSupervisor.setTurnSettledHandler`). With prompts queued: an armed Send now whose
     /// prompt is still queued starts that prompt (any end); otherwise a successful end of an unpaused queue starts the head,
     /// and any other end pauses the queue (so a Send now whose prompt was cancelled or taken meanwhile sends nothing else). A session that is gone
-    /// or archived changes nothing; a hand-off or a missing workspace only pauses. Waits for the session's guard rather than
+    /// or archived changes nothing; a missing workspace only pauses. Waits for the session's guard rather than
     /// being refused, but only when there is something to do, so an empty queue never holds a prompt off. (A prompt that joins
     /// the queue after this found it empty starts the head itself: `deliver` checks the turn again.)
     func turnSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool = false) async {
@@ -204,7 +201,7 @@ extension SessionManager {
         }
         guard !shuttingDown, let current = await store.session(sessionID), current.status != .archived,
               let project = await store.project(current.projectID),
-              let agent = current.agents.first(where: { $0.id == agentID }) else {
+              current.agents.contains(where: { $0.id == agentID }) else {
             sendNowArmed.removeValue(forKey: agentID)
             return
         }
@@ -214,8 +211,8 @@ extension SessionManager {
         let armed = sendNowArmed.removeValue(forKey: agentID)
         let queue = await agents.queue(of: agentID, in: current)
         guard !queue.isEmpty else { return }
-        // A hand-off, or a workspace found missing since the turn ended: nothing can start, so the queue waits paused.
-        guard agent.mode == .rendered, current.status != .missing else {
+        // A workspace found missing since the turn ended: nothing can start, so the queue waits paused.
+        guard current.status != .missing else {
             await agents.setQueuePaused(true, agent: agentID, in: current)
             return
         }
@@ -234,7 +231,7 @@ extension SessionManager {
     }
 
     /// Sends the head of a queue a drain held (#494: after its restart, or once it is cancelled), as a successful turn end
-    /// would: under the session's guard, only while the queue runs, the agent is idle and rendered and its session usable.
+    /// would: under the session's guard, only while the queue runs, the agent is idle and its session usable.
     /// A start that fails pauses the queue (`dispatchHead`), logged only.
     func startHeldQueue(_ agentID: AgentID) async {
         guard !shuttingDown, !draining, let session = await store.session(containingAgent: agentID), session.status != .archived else { return }
@@ -245,12 +242,12 @@ extension SessionManager {
             endOperation(on: session.id)
         }
         guard !shuttingDown, !draining, let current = await store.session(session.id), current.status != .archived,
-              let project = await store.project(current.projectID), let agent = current.agents.first(where: { $0.id == agentID }),
+              let project = await store.project(current.projectID), current.agents.contains(where: { $0.id == agentID }),
               await !agents.isInTurn(agentID) else { return }
         let queue = await agents.queue(of: agentID, in: current)
         guard !queue.isEmpty, !queue.paused else { return }
-        // A hand-off or a missing workspace: nothing can start, so the queue waits paused (as a settle leaves it).
-        guard agent.mode == .rendered, current.status != .missing else {
+        // A missing workspace: nothing can start, so the queue waits paused (as a settle leaves it).
+        guard current.status != .missing else {
             await agents.setQueuePaused(true, agent: agentID, in: current)
             return
         }

@@ -17,7 +17,6 @@ import Testing
     func newTerminal() { entries.append("newTerminal") }
     func newBrowserTab() { entries.append("newBrowserTab") }
     func newSimulatorTab() { entries.append("newSimulatorTab") }
-    func openAgentInTerminal() { entries.append("openAgentInTerminal") }
     func openDiff() { entries.append("openDiff") }
     func openFiles() { entries.append("openFiles") }
     func openTasks() { entries.append("openTasks") }
@@ -66,7 +65,7 @@ extension CommandContext {
         let groups = registry.menu(.session).map { $0.map { "\($0.title(.session)) \($0.shortcut?.displayText ?? "-")" } }
         #expect(groups == [
             ["Command Palette… ⌘K"],
-            ["Rename Session… -", "New Terminal ⌘T", "New Browser Tab ⌘T", "New Simulator Tab -", "Open Agent in Terminal ⇧⌘T", "Show Diff ⌘D",
+            ["Rename Session… -", "New Terminal ⌘T", "New Browser Tab ⌘T", "New Simulator Tab -", "Show Diff ⌘D",
              "Show Files ⇧⌘E", "Show Tasks -"],
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
              "Show Web Inspector ⌥⌘I"],
@@ -94,7 +93,7 @@ extension CommandContext {
         #expect(enabled(in: .window) == ["new-window", "add-host", "new-session", "command-palette"])
     }
 
-    @Test func aSessionEnablesItsCommandsButNotTheBrowsersOrAgentHandOff() {
+    @Test func aSessionEnablesItsCommandsButNotTheBrowsers() {
         let window: Set = ["new-window", "add-host", "new-session", "command-palette"]
         #expect(enabled(in: .session) == window.union(Self.sessionCommands))
     }
@@ -106,13 +105,12 @@ extension CommandContext {
 
     @Test func flagsGateTheirOwnCommands() throws {
         var context = CommandContext.browser
-        context.canOpenAgentInTerminal = true
         context.canOpenPageExternally = true
         context.canToggleWebInspector = true
         context.canOpenTasks = true
         context.canRenameSession = true
         #expect(enabled(in: context).subtracting(enabled(in: .browser))
-            == ["open-agent-in-terminal", "open-page-in-default-browser", "toggle-web-inspector", "show-tasks", "rename-session"])
+            == ["open-page-in-default-browser", "toggle-web-inspector", "show-tasks", "rename-session"])
     }
 
     @Test func theWebInspectorTitleFollowsTheFocusedTab() throws {

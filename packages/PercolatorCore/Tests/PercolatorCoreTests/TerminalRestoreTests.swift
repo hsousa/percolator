@@ -211,6 +211,59 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         #expect(second.registry.live.count == 1)
     }
 
+    /// Records an older daemon left (#997): a terminal that ran an agent's TUI keeps its command for display only. A
+    /// restore starts no shell under its name, a restart runs a plain one, and the agent's retired `mode` is ignored.
+    @Test(.timeLimit(.minutes(1)))
+    func aStoredCommandWithoutAPresetIsNeverRunAgain() async throws {
+        let rig = try await Rig.make()
+        defer { rig.temp.remove() }
+        let first = try await rig.start()
+        let (client, _) = try await rig.connect()
+        let session = try await rig.session(client)
+        let info = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
+        var (_, reader) = try await replay(client, info.id)
+        #expect(await reader.until("READY"))
+        await client.close()
+        await first.daemon.stop()
+
+        let file = rig.paths.projectDirectory(session.projectID).appending(path: "sessions.json")
+        var root = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var sessions = try #require(root["sessions"] as? [[String: Any]])
+        var terminals = try #require(sessions[0]["terminals"] as? [[String: Any]])
+        var agents = try #require(sessions[0]["agents"] as? [[String: Any]])
+        terminals[0]["command"] = "claude --resume old"
+        terminals[0]["agentID"] = session.agents[0].id.description
+        agents[0]["mode"] = "terminal"
+        sessions[0]["terminals"] = terminals
+        sessions[0]["agents"] = agents
+        root["sessions"] = sessions
+        try JSONSerialization.data(withJSONObject: root).write(to: file)
+
+        let second = try await rig.start()
+        defer { Task { await second.daemon.stop() } }
+        let (client2, welcome) = try await rig.connect()
+        defer { Task { await client2.close() } }
+        let restored = try #require(welcome.snapshot.sessions.first { $0.id == session.id })
+        #expect(restored.agents.map(\.id) == session.agents.map(\.id))
+        #expect(restored.terminals.map(\.state) == [.exited])
+        #expect(restored.terminals.map(\.exitCode) == [127])
+        #expect(second.registry.live.isEmpty)
+        var (_, again) = try await replay(client2, info.id)
+        await again.drain()
+        #expect(again.text.contains("terminal not restored: its command is never run again"))
+        #expect(!again.text.contains("RUN:"))
+
+        guard case let .terminal(back) = try await client2.request(.terminalRestart(TerminalRestartParams(terminalID: info.id, cols: 80, rows: 24))) else {
+            Issue.record("no restart"); return
+        }
+        #expect(back.command == nil)
+        var (_, restarted) = try await replay(client2, info.id)
+        // Only the new shell answers this, after whatever it printed on start.
+        try await client2.sendInput(Data("printf new-shell-\\141nswered\n".utf8), to: info.id)
+        #expect(await restarted.until("new-shell-answered"))
+        #expect(!restarted.text.contains("RUN:"))
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func anExitedTerminalStaysExitedKeepsItsScrollbackAndIsNotRespawned() async throws {
         let rig = try await Rig.make()

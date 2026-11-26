@@ -257,7 +257,6 @@ import Testing
 
     @Test func thePlaceholderSaysWhyTheFieldIsDisabled() {
         #expect(Composer.placeholder(for: nil) == "Message the agent")
-        #expect(Composer.placeholder(for: .terminal) == "The conversation is open in a terminal")
         #expect(Composer.placeholder(for: .providerUnavailable) == "This agent's provider isn't available")
     }
 

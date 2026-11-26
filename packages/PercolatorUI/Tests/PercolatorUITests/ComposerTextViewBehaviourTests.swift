@@ -486,9 +486,9 @@ import Testing
         #expect(stand.field.accessibilityValue() == "a [Image #1] b")
         #expect(stand.field.accessibilityLabel() == ComposerNSTextView.accessibilityName)
         #expect(stand.field.accessibilityPlaceholderValue() == "Message the agent")
-        stand.field.placeholderString = "The conversation is open in a terminal"
+        stand.field.placeholderString = "This agent's provider isn't available"
         #expect(stand.field.accessibilityLabel() == ComposerNSTextView.accessibilityName)
-        #expect(stand.field.accessibilityPlaceholderValue() == "The conversation is open in a terminal")
+        #expect(stand.field.accessibilityPlaceholderValue() == "This agent's provider isn't available")
         #expect(stand.field.isAccessibilityEnabled())
         stand.window.makeFirstResponder(stand.field)
         #expect(stand.field.isAccessibilityFocused())
@@ -519,7 +519,7 @@ import Testing
             VStack(spacing: 0) {
                 ComposerTextView(
                     text: $model.text, selection: $model.selection,
-                    placeholder: model.isDisabled ? "The conversation is open in a terminal" : "Message the agent",
+                    placeholder: model.isDisabled ? "This agent's provider isn't available" : "Message the agent",
                     isDisabled: model.isDisabled, chipStyles: [:], focus: $focused, maxLines: model.maxLines,
                     onSubmit: { model.submits += 1 },
                     onKey: { key in
@@ -576,7 +576,7 @@ import Testing
         #expect(hosted.field.isEditable && hosted.field.isSelectable)
         model.isDisabled = true
         try await Self.settle { hosted.field.placeholderString != "Message the agent" }
-        #expect(hosted.field.placeholderString == "The conversation is open in a terminal")
+        #expect(hosted.field.placeholderString == "This agent's provider isn't available")
         #expect(!hosted.field.isEditable)
         #expect(!hosted.field.isSelectable)
         #expect(hosted.window.firstResponder !== hosted.field)

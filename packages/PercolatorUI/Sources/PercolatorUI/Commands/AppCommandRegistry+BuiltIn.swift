@@ -51,10 +51,6 @@ extension AppCommandRegistry {
                 id: "new-simulator-tab", title: text("New Simulator Tab"), keywords: ["ios", "iphone"], symbol: "iphone",
                 menu: menu(1), accessibilityID: "menu-new-simulator-tab", isEnabled: session) { $0.newSimulatorTab() },
             AppCommand(
-                id: "open-agent-in-terminal", title: text("Open Agent in Terminal"), keywords: ["hand off", "cli"],
-                symbol: "apple.terminal", shortcut: CommandShortcut("t", [.command, .shift]), menu: menu(1),
-                isEnabled: { $0.canOpenAgentInTerminal }, run: { $0.openAgentInTerminal() }),
-            AppCommand(
                 id: "show-diff", title: text("Show Diff"), keywords: ["changes", "git"], symbol: "plusminus",
                 shortcut: CommandShortcut("d"), menu: menu(1), isEnabled: session) { $0.openDiff() },
             AppCommand(

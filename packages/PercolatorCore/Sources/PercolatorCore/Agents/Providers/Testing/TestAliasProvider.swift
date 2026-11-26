@@ -22,7 +22,7 @@ public enum TestProviderSwitch {
     }
 }
 
-/// Claude under another id, offering a Codex-like capability set (no hand-off, live settings, tasks, slash commands,
+/// Claude under another id, offering a Codex-like capability set (no live settings, tasks, slash commands,
 /// questions, cost or usage windows): the second provider of UI tests. Launch and everything else is Claude's, so the
 /// harness's stub `claude` serves it.
 struct TestAliasProvider: AgentProvider {
@@ -72,16 +72,6 @@ struct TestAliasProvider: AgentProvider {
     func makeConnection() -> any ProviderConnection { claude.makeConnection() }
     func isValidConversationID(_ id: String) -> Bool { claude.isValidConversationID(id) }
     var mintsConversationID: Bool { claude.mintsConversationID }
-    func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
-        accountOverlay: [String: String], mcp: McpServerLaunch?
-    ) -> TerminalProgram? {
-        claude.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, workspace: workspace,
-            accountOverlay: accountOverlay, mcp: mcp
-        )
-    }
-
     var historyByteBudget: Int { claude.historyByteBudget }
     func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
         await claude.rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget)
@@ -93,16 +83,6 @@ struct TestAliasProvider: AgentProvider {
 
     func rebuildOlderHistory(conversationID: String, context: HistoryContext, older: OlderHistory) async -> RebuiltHistory? {
         await claude.rebuildOlderHistory(conversationID: conversationID, context: context, older: older)
-    }
-
-    func makeMirror(
-        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
-    ) async -> any HistoryMirror {
-        await claude.makeMirror(conversationID: conversationID, context: context, interval: interval, publish: publish)
-    }
-
-    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String] {
-        await claude.conversationsCreated(since: since, excluding: excluding, context: context)
     }
 
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {

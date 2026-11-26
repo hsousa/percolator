@@ -377,7 +377,7 @@ final class PTYProcess: Sendable {
     // MARK: Control
 
     /// Sets the window size. The terminal is the child's controlling terminal, so the kernel sends SIGWINCH to its
-    /// foreground job (the shell, a job it runs, or a hand-off's `claude`), and only when the size changed.
+    /// foreground job (the shell, or a job it runs), and only when the size changed.
     func resize(_ size: PTYSize) throws {
         var window = winsize(ws_row: size.rows, ws_col: size.cols, ws_xpixel: 0, ws_ypixel: 0)
         try master.withLock { fd in

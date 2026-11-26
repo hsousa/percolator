@@ -55,7 +55,6 @@ public enum ErrorMessage {
         case .launchFailed: String(localized: "The process could not be started.", bundle: #bundle)
         case .notAGitRepo: String(localized: "This project isn't a git repository.", bundle: #bundle)
         case .turnActive: String(localized: "The agent is working.", bundle: #bundle)
-        case .inTerminal: String(localized: "The agent's conversation is open in a terminal.", bundle: #bundle)
         case .invalidTint: String(localized: "That isn't a valid colour.", bundle: #bundle)
         case .configFileInvalid: String(localized: "A settings file can't be edited.", bundle: #bundle)
         case .accountLocked: String(localized: "The session's account can't change once it has a conversation.", bundle: #bundle)

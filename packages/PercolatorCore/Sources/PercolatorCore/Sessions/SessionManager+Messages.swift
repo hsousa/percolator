@@ -5,7 +5,7 @@ import PercolatorProtocol
 private let messageLogger = Logger(subsystem: "dev.percolator.daemon", category: "session-messages")
 
 /// Session messages (#701, ADR 0012): `session.list` shows every live session on the host as metadata; `session.send` hands
-/// text to another live session on the same host, delivered as a turn on its rendered agent (`TurnKind.sessionMessage`: an
+/// text to another live session on the same host, delivered as a turn on its agent (`TurnKind.sessionMessage`: an
 /// info-notice row naming the sender, framed as information, never the person's message). Messages wait in memory per
 /// recipient (lost with the daemon), batched while it runs and delivered once a turn settles successfully, like child events.
 /// The hop guard holds a message for the person (`session.messageHeld`) when its chain is too deep or its sender too chatty.
@@ -53,7 +53,7 @@ extension SessionManager {
         }
         guard let recipient = await store.session(params.to) else { throw ProtocolError(code: .notFound, message: "No such session \(params.to)") }
         guard recipient.status != .archived, recipient.status != .missing, recipient.status != .creating,
-              recipient.agents.contains(where: { $0.mode == .rendered }) else {
+              !recipient.agents.isEmpty else {
             throw ProtocolError(code: .invalidRequest, message: "Session \(PersonOnly.quoted(recipient.name, or: "that session")) can't take a message now")
         }
         let message = SessionMessage(
@@ -154,13 +154,13 @@ extension SessionManager {
     /// daemon drains, or nothing can start. `turnSettled` calls it only after a successful end.
     func deliverSessionMessages(to recipient: SessionID) async {
         guard !shuttingDown, !draining, sessionMessages[recipient]?.isEmpty == false else { return }
-        guard let session = await store.session(recipient), session.status != .archived, session.status != .missing, let agent = session.agents.first(where: { $0.mode == .rendered }),
+        guard let session = await store.session(recipient), session.status != .archived, session.status != .missing, let agent = session.agents.first,
               await !agents.isInTurn(agent.id) else { return }
         await waitForOperation(on: recipient)
         defer { endOperation(on: recipient) }
         guard !shuttingDown, !draining, let current = await store.session(recipient), current.status != .archived, current.status != .missing,
               let project = await store.project(current.projectID), let live = current.agents.first(where: { $0.id == agent.id }),
-              live.mode == .rendered, await !agents.isInTurn(agent.id) else { return }
+              await !agents.isInTurn(agent.id) else { return }
         let messages = sessionMessages.removeValue(forKey: recipient) ?? []
         guard !messages.isEmpty, let prompt = await agents.continuationPrompt(SessionMessage.body(for: messages), for: live) else { return }
         // The turn's own sends are one hop deeper than the deepest message that started it.

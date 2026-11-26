@@ -54,11 +54,6 @@ import Testing
         #expect(TranscriptBuilder.rows(from: conversation, activity: Self.running).map(\.id) == ["u"])
     }
 
-    @Test func theIndicatorShowsInTerminalMode() {
-        let activity = AgentActivity(isTurnActive: true, mode: .terminal)
-        #expect(Self.rows(Conversation(items: [Builder.user("u", "go")]), activity).last?.id == TurnActivity.rowID)
-    }
-
     // MARK: Compaction (#910)
 
     @Test func aRunningCompactionReplacesWorkingWithTheCompactingStatusAndItsOwnStart() {

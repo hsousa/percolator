@@ -165,13 +165,6 @@ import PercolatorProtocol
         #expect(session.firstPendingRequest?.request.requestID == "q")
     }
 
-    @Test func anAgentInTerminalModeCountsAsUsed() {
-        var session = Fixtures.session("term", in: Self.project)
-        session.agents[0].mode = .terminal
-        #expect(Self.row(session).hasAgent)
-        #expect(Self.row(session).isAlive)
-    }
-
     @Test func turnStartIsTheEarliestAcrossAgentsAndNilWhenNoneRuns() {
         var session = Fixtures.session("t", in: Self.project, status: .running)
         var other = session.agents[0]

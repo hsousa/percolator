@@ -24,17 +24,7 @@ private struct MarkedProvider: AgentProvider {
     func makeConnection() -> any ProviderConnection { ClaudeConnection() }
     func isValidConversationID(_ id: String) -> Bool { false }
     var mintsConversationID: Bool { true }
-    func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
-        accountOverlay: [String: String], mcp: McpServerLaunch?
-    ) -> TerminalProgram? { nil }
     func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? { nil }
-    func makeMirror(
-        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
-    ) async -> any HistoryMirror {
-        await claude.makeMirror(conversationID: conversationID, context: context, interval: interval, publish: publish)
-    }
-    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String] { [] }
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool { false }
     func probeConfiguration(
         binary: URL, config: ResolvedConfig, baseEnvironment: [String: String], accountOverlay: [String: String], home: URL
@@ -82,14 +72,6 @@ private struct MarkedProvider: AgentProvider {
         #expect(try #require(registry["x"]).missingBinaryMessage == "first")
         #expect(try #require(registry["y"]).missingBinaryMessage == "other")
         #expect(registry.ids == ["x", "y"])
-    }
-
-    @Test func shellQuotingSingleQuotesEveryWord() {
-        let expected = ["": "''", "plain": "'plain'", "a b": "'a b'", "'": #"''\'''"#, "$(rm -rf /)": "'$(rm -rf /)'", "--model=x": "'--model=x'"]
-        for (word, quoted) in expected {
-            #expect(ShellQuoting.quote(word) == quoted)
-        }
-        #expect(ShellQuoting.quote("it's") == #"'it'\''s'"#)
     }
 
     /// ADR 0004: a provider that says nothing about its tool calls touches no paths through them; the test alias

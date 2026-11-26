@@ -5,9 +5,9 @@ import PercolatorProtocol
 /// transcript marks (`TranscriptBuilder.rows(markingForkPoints:)`: the last finished reply of each finished turn).
 public enum ForkPoint {
     /// What Fork Session… forks for `agent` of `session`: its latest forkable reply, only while Fork is offered at all (a
-    /// rendered conversation, a provider that can fork: `AgentSurfaceRules.offersFork`).
+    /// provider that can fork: `AgentSurfaceRules.offersFork`).
     public static func request(session: Session, agent: Agent, conversation: Conversation, provider: ProviderInfo?) -> ForkRequest? {
-        guard AgentSurfaceRules.offersFork(mode: agent.mode, provider: provider),
+        guard AgentSurfaceRules.offersFork(provider: provider),
               let target = latest(in: conversation, activity: AgentActivity(agent: agent.id, in: session)) else { return nil }
         return ForkRequest(session: session, agentID: agent.id, target: target)
     }

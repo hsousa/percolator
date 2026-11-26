@@ -397,25 +397,6 @@ import PercolatorProtocol
         await r.stop()
     }
 
-    // 12
-    @Test(.timeLimit(.minutes(1)))
-    func aTurnSettlingDuringAHandOffNeverDispatches() async throws {
-        let r = try await rig(Self.scenario())
-        defer { r.f.temp.remove() }
-        try await r.start()
-        try await r.prompt("two")
-        // The conversation went to a terminal meanwhile (as a hand-off records it).
-        try await r.f.store.updateSession(r.session.id) { $0.agents[0].mode = .terminal }
-        try r.f.fake.touch("r1")
-        #expect(await r.eventually { await r.queue().paused })
-        #expect(await r.queuedTexts() == ["two"])
-        #expect(r.sentPrompts() == ["one"])
-        let id = try #require(await r.queue().items.first?.id)
-        await expectError(.inTerminal) { try await r.f.manager.queueSendNow(r.target(id)) }
-        #expect(await r.queuedTexts() == ["two"])
-        await r.stop()
-    }
-
     // 13
     @Test(.timeLimit(.minutes(1)))
     func archivingDropsTheQueueAndNothingIsDispatchedAfterwards() async throws {

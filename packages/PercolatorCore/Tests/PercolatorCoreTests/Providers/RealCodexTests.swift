@@ -6,7 +6,7 @@ import Testing
 @testable import PercolatorCore
 
 /// The Codex provider (#224) end to end against the REAL `codex` CLI through a real `Daemon` (its `SessionManager`,
-/// `AgentSupervisor`, `AgentRunner`, `CodexConnection`, the Codex catalog prober, the PTY hand-off and history readers).
+/// `AgentSupervisor`, `AgentRunner`, `CodexConnection`, the Codex catalog prober, and history readers).
 ///
 /// It SPENDS CODEX TOKENS (a dozen short turns at low effort on the cheapest listed model, a few cents) and uses the
 /// person's own Codex login (the default `CODEX_HOME`, `~/.codex`; threads land in `~/.codex/sessions`, and Codex records
@@ -18,12 +18,10 @@ import Testing
 /// `PERCOLATOR_REAL_CODEX_BINARY` overrides the binary (default `/opt/homebrew/bin/codex`); `PERCOLATOR_REAL_CODEX_LOG`
 /// names a file the observations are also written to (they are always printed, `[real-codex]` lines). One test drives
 /// every scenario in one workspace, in order (each records PASS/FAIL/NOT-DRIVEN and the run goes on after a failure):
-/// version gate, catalog probe, a turn, tools and approvals, interrupt, resume, writer conflict, hand-off, rebuild after
+/// version gate, catalog probe, a turn, tools and approvals, interrupt, resume, writer conflict, rebuild after
 /// a daemon restart. Assertions are about structure (thread ids, results, rows), never the model's exact wording.
 ///
-/// The hand-off types into Codex's TUI only once its plain composer shows: a menu (its update prompt, whose first entry
-/// "Update now" runs `brew upgrade --cask codex`, or a trust prompt) makes the scenario NOT-DRIVEN with nothing typed. Any
-/// codex version is expected available (the capability check); one outside `CodexProvider.testedVersions` is noted.
+/// Any codex version is expected available (the capability check); one outside `CodexProvider.testedVersions` is noted.
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_REAL_CODEX"] == "1"), .timeLimit(.minutes(20)))
 struct RealCodexTests {
     static let binary = ProcessInfo.processInfo.environment["PERCOLATOR_REAL_CODEX_BINARY"] ?? "/opt/homebrew/bin/codex"
@@ -34,47 +32,6 @@ struct RealCodexTests {
         defer { run.cleanUp() }
         await run.all()
         run.finish()
-    }
-}
-
-/// Whether a Codex TUI screen shows anything but the plain composer: a menu or prompt that Return (or typed text) would
-/// answer. Matched with whitespace removed (cursor moves between letters come out as spaces, or nothing): known phrases of
-/// the update and trust prompts, and any selected numbered entry (`› 1.`, `❯ 2.`), whatever the menu is.
-enum CodexTUIGuard {
-    static let phrases = [
-        "Updateavailable", "Updatenow", "brewupgrade", "npminstall", "Skipuntilnextversion", "Releasenotes",
-        "Doyoutrust", "Trustthis", "Pressentertocontinue", "Pressentertoconfirm",
-    ]
-
-    /// What blocks typing, or nil for a plain composer.
-    static func blocker(in screen: String) -> String? {
-        let flat = String(screen.filter { !$0.isWhitespace })
-        if let phrase = phrases.first(where: { flat.localizedCaseInsensitiveContains($0) }) { return phrase }
-        if let range = flat.range(of: #"[›❯]\d+\."#, options: .regularExpression) { return String(flat[range]) }
-        return nil
-    }
-}
-
-/// Always runs: the hand-off guard is pure.
-@Suite(.timeLimit(.minutes(1))) struct CodexTUIGuardTests {
-    @Test func theUpdateMenuBlocks() {
-        let screen = "  ✨ Update available! 0.165.0 -> 0.166.0\n\n› 1. Update now (runs `brew upgrade --cask codex`)\n  2. Skip\n"
-        #expect(CodexTUIGuard.blocker(in: screen) != nil)
-    }
-
-    @Test func splitWordsStillBlock() {
-        #expect(CodexTUIGuard.blocker(in: "U p d a t e  n o w") == "Updatenow")
-        #expect(CodexTUIGuard.blocker(in: "Do you\n trust the files in this folder?") == "Doyoutrust")
-    }
-
-    @Test func anySelectedNumberedEntryBlocks() {
-        #expect(CodexTUIGuard.blocker(in: "Pick one\n❯ 2. Something new") == "❯2.")
-        #expect(CodexTUIGuard.blocker(in: "›  12. Other") == "›12.")
-    }
-
-    @Test func aPlainComposerDoesNotBlock() {
-        let screen = "› Reply with exactly: resumed\n\n• resumed\n\n› Reply with exactly: ping\n\n  GPT-6.1-Sol low · 100% context left"
-        #expect(CodexTUIGuard.blocker(in: screen) == nil)
     }
 }
 
@@ -128,8 +85,6 @@ private final class Run: Sendable {
         var effort: String?
         /// Prompts Codex never got (refused before a turn), so a rebuild can't show them.
         var refusedPrompts: [String] = []
-        /// Prompts typed into a hand-off TUI: the mirror publishes no turn result for them, a rebuild does.
-        var handoffPrompts: [String] = []
     }
 
     private init(temp: TempDir, paths: PercolatorPaths, repo: URL, environment: [String: String], configHash: Data?) {
@@ -359,7 +314,6 @@ private final class Run: Sendable {
         await scenario(5, "Interrupt") { try await interrupt() }
         await scenario(6, "Resume after the runner is torn down") { try await resume() }
         await scenario(9, "Writer conflict: another writer holds the thread") { try await writerConflict() }
-        await scenario(8, "Hand-off: codex resume TUI, mirror, return") { try await handoff() }
         await scenario(7, "Rebuild after a daemon restart") { try await rebuild() }
         if let daemon = daemon.withLock({ $0 }) { await daemon.stop() }
     }
@@ -552,7 +506,7 @@ private final class Run: Sendable {
         let listParams: [String: JSONValue] = [
             "cwd": .array([.string(repo.path)]), "limit": .number(50), "sortKey": .string("created_at"), "sortDirection": .string("desc"),
         ]
-        let threadsBefore = await holder.request(CodexWire.threadList, params: listParams)?["data"]?.arrayValue?.compactMap { $0["id"]?.stringValue }
+        let threadsBefore = await holder.request("thread/list", params: listParams)?["data"]?.arrayValue?.compactMap { $0["id"]?.stringValue }
         let held = await holder.send(CodexWire.threadResume, params: ["threadId": .string(thread), "excludeTurns": .bool(true)])
         switch held {
         case .success: note("the holder resumed the thread (it is now its writer)")
@@ -577,7 +531,7 @@ private final class Run: Sendable {
         note("after: thread \(agent?.conversationID ?? "nil"), previous \(agent?.previousConversationIDs ?? []), lastExit \(String(describing: agent?.lastExit))")
         check(agent?.conversationID == thread, "the thread is unchanged")
         check(agent?.previousConversationIDs.isEmpty == true, "no new thread replaced it")
-        let threadsAfter = await holder.request(CodexWire.threadList, params: listParams)?["data"]?.arrayValue?.compactMap { $0["id"]?.stringValue }
+        let threadsAfter = await holder.request("thread/list", params: listParams)?["data"]?.arrayValue?.compactMap { $0["id"]?.stringValue }
         note("threads in the workspace before \(threadsBefore ?? []) after \(threadsAfter ?? [])")
         if let threadsBefore, let threadsAfter { check(Set(threadsAfter) == Set(threadsBefore), "Codex has no new thread in the workspace (not forked)") }
         await holder.close()
@@ -585,84 +539,6 @@ private final class Run: Sendable {
 
         let resumed = try await turn("Reply with exactly: resumed")
         check(resumed.result?.subtype == "success", "once the other writer is gone the prompt resumes the thread")
-        check(try await self.agent()?.conversationID == thread, "still the same thread")
-    }
-
-    func handoff() async throws {
-        let daemon = try current
-        let agentID = try agentID()
-        guard let thread = state.withLock({ $0.thread }) else { throw NotDriven(reason: "no thread") }
-        let before = try await conversation()
-        let info = try await daemon.manager.openAgentInTerminal(OpenInTerminalParams(agentID: agentID, interrupt: false, cols: 120, rows: 40))
-        note("TUI terminal \(info.id): \(info.command ?? "nil") in \(info.cwd), state \(info.state)")
-        check(info.command?.contains("resume") == true && info.command?.contains(thread) == true, "the terminal runs codex resume of the thread")
-        check(try await self.agent()?.mode == .terminal, "the agent is in terminal mode")
-        // While the TUI holds the thread, a rendered prompt is refused before anything starts.
-        do {
-            try await daemon.manager.prompt(AgentPromptParams(agentID: agentID, text: "rendered during the hand-off"))
-            check(false, "a rendered prompt is refused during the hand-off")
-        } catch let error as ProtocolError {
-            check(error.code == .inTerminal, "a rendered prompt is refused inTerminal (\(error.code))")
-        }
-
-        let terminals = daemon.terminals
-        @Sendable func screen() async -> String {
-            guard let attachment = try? await terminals.attach(info.id) else { return "" }
-            attachment.detach()
-            return Run.plain(attachment.replay)
-        }
-        // Ready: output arrived and stopped changing for 2 s.
-        let lastLength = Mutex((length: -1, since: ContinuousClock.now))
-        let ready = await eventually {
-            let length = await screen().count
-            return lastLength.withLock { last in
-                if length != last.length { last = (length, ContinuousClock.now); return false }
-                return length > 0 && ContinuousClock.now - last.since > .seconds(2)
-            }
-        }
-        note("TUI screen after start (tail): \(Self.excerpt(String(await screen().suffix(600)), 600))")
-        // Never type into a menu the TUI put up (Return there picks its first entry: Codex's update prompt's is "Update
-        // now", which runs `brew upgrade --cask codex`). Anything but the plain composer: hand back and stop.
-        let blocker = CodexTUIGuard.blocker(in: await screen())
-        guard ready, blocker == nil else {
-            _ = try await daemon.manager.returnAgentToRendered(AgentTarget(agentID: agentID))
-            throw NotDriven(reason: ready ? "the TUI showed a menu (\(blocker ?? "")); nothing typed into it" : "the TUI never settled")
-        }
-        let prompt = "Reply with exactly: ping"
-        check(await terminals.write(Data(prompt.utf8), to: info.id), "typed the prompt into the TUI")
-        let echoed = await eventually { await screen().contains(prompt) }
-        guard check(echoed, "the TUI shows the typed prompt") else {
-            _ = try await daemon.manager.returnAgentToRendered(AgentTarget(agentID: agentID))
-            throw NotDriven(reason: "the typed prompt never showed in the TUI's composer; Return not pressed")
-        }
-        // Once more right before Return: a menu that came up late (a background update check) must never get it.
-        if let late = CodexTUIGuard.blocker(in: await screen()) {
-            _ = try await daemon.manager.returnAgentToRendered(AgentTarget(agentID: agentID))
-            throw NotDriven(reason: "the TUI showed a menu (\(late)) after the prompt was typed; Return not pressed")
-        }
-        check(await terminals.write(Data("\r".utf8), to: info.id), "pressed Return")
-        state.withLock { $0.handoffPrompts.append(prompt) }
-        let mirroredPrompt = await eventually {
-            Run.userTexts(await daemon.agents.conversation(of: agentID).items.dropFirst(before.items.count)).contains { $0.contains("ping") }
-        }
-        let mirroredReply = await eventually {
-            Run.assistantTexts(await daemon.agents.conversation(of: agentID).items.dropFirst(before.items.count)).contains { $0.lowercased().contains("ping") }
-        }
-        let during = try await conversation()
-        note("mirrored rows \(Self.kinds(during.items.dropFirst(before.items.count)))")
-        note("TUI screen after the turn (tail): \(Self.excerpt(String(await screen().suffix(800)), 800))")
-        check(mirroredPrompt, "the mirror published the TUI's user message")
-        check(mirroredReply, "the mirror published the TUI's reply")
-        check(Array(during.items.prefix(before.items.count)) == before.items, "the history the conversation had isn't repeated or changed")
-
-        let returned = try await daemon.manager.returnAgentToRendered(AgentTarget(agentID: agentID))
-        note("returned: mode \(returned.agents[0].mode), thread \(returned.agents[0].conversationID ?? "nil"), previous \(returned.agents[0].previousConversationIDs), terminals \(returned.terminals.count)")
-        check(returned.agents[0].mode == .rendered, "the agent is rendered again")
-        check(returned.agents[0].conversationID == thread, "the thread is unchanged (none adopted)")
-        check(returned.terminals.isEmpty, "the TUI's terminal is gone")
-        let back = try await turn("Reply with exactly: back")
-        check(back.result?.subtype == "success", "a rendered prompt after the hand-off resumes the thread (no active-writer error)")
-        check(back.reply.lowercased().contains("back"), "the reply says back")
         check(try await self.agent()?.conversationID == thread, "still the same thread")
     }
 
@@ -701,21 +577,17 @@ private final class Run: Sendable {
         check(rebuiltTools.allSatisfy { rebuilt.toolResults[$0] != nil }, "every rebuilt tool row has a result")
         let liveResults = Self.results(live.items).map(\.subtype), rebuiltResults = Self.results(rebuilt.items).map(\.subtype)
         note("live results \(liveResults), rebuilt results \(rebuiltResults)")
-        let handoffTurns = state.withLock { $0.handoffPrompts.count }
-        check(rebuiltResults.count == liveResults.count + handoffTurns, "one result per turn (the live ones, plus each hand-off turn's)")
-        // Turn by turn. Known, expected differences: a hand-off turn has a result only once rebuilt (the mirror publishes
-        // none), and live-only rows (Codex notifications Percolator doesn't map, process exits) aren't history.
-        let handoff = state.withLock { $0.handoffPrompts }
+        check(rebuiltResults.count == liveResults.count, "one result per live turn")
+        // Turn by turn. Known, expected differences: live-only rows (Codex notifications Percolator doesn't map, process
+        // exits) aren't history.
         let liveKept = live.items.filter { item in
             guard case .assistant(let message) = item, !message.blocks.isEmpty else { return true }
             return !message.blocks.allSatisfy { if case .toolUse(let use) = $0 { declined.contains(use.id) } else { false } }
         }
         let liveTurns = Self.turns(liveKept, dropping: ["processExit", "unrecognized"])
-        let rebuiltTurns = Self.turns(rebuilt.items, dropping: []).map { turn -> (prompt: String, kinds: [String]) in
-            handoff.contains(turn.prompt) ? (turn.prompt, turn.kinds.filter { !$0.hasPrefix("result:") }) : turn
-        }
+        let rebuiltTurns = Self.turns(rebuilt.items, dropping: [])
         let liveOnly = Self.kinds(live.items).filter { $0 == "unrecognized" || $0 == "processExit" }.count
-        note("live-only rows left out of the comparison: \(liveOnly); hand-off turns compared without their result: \(handoff.count)")
+        note("live-only rows left out of the comparison: \(liveOnly)")
         let liveMatched = liveTurns.filter { !refused.contains($0.prompt) }
         for (index, pair) in zip(liveMatched, rebuiltTurns).enumerated() where pair.0.kinds != pair.1.kinds || pair.0.prompt != pair.1.prompt {
             note("turn \(index) differs: live \(pair.0.kinds) rebuilt \(pair.1.kinds)")
@@ -748,12 +620,5 @@ private final class Run: Sendable {
             }
         }
         return turns
-    }
-
-    /// The bytes a TUI wrote, without escape sequences.
-    static func plain(_ data: Data) -> String {
-        let text = String(decoding: data, as: UTF8.self)
-        let patterns = [#"\x{1B}\][^\x{07}\x{1B}]*(\x{07}|\x{1B}\\)"#, #"\x{1B}\[[0-9;?<>=!]*[ -/]*[@-~]"#, #"\x{1B}[@-Z\\-_]"#]
-        return patterns.reduce(text) { $0.replacingOccurrences(of: $1, with: " ", options: .regularExpression) }
     }
 }

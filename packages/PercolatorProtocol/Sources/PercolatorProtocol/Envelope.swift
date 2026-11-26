@@ -109,8 +109,6 @@ public enum Request: Sendable, Equatable {
     case agentSubscribe(AgentTarget)
     case agentUnsubscribe(AgentTarget)
     case agentHistory(AgentHistoryParams)
-    case agentOpenInTerminal(OpenInTerminalParams)
-    case agentReturnToRendered(AgentTarget)
     /// `agent.clear`: the agent starts a fresh Claude session in the same tab; answered with `.agent`. Added in 30.
     case agentClear(AgentTarget)
     /// `agent.setProvider`: move an agent that has no conversation to another provider; answered with `.agent`. Added in 85
@@ -332,8 +330,6 @@ public enum Request: Sendable, Equatable {
         case .agentSubscribe: "agent.subscribe"
         case .agentUnsubscribe: "agent.unsubscribe"
         case .agentHistory: "agent.history"
-        case .agentOpenInTerminal: "agent.openInTerminal"
-        case .agentReturnToRendered: "agent.returnToRendered"
         case .agentClear: "agent.clear"
         case .agentSetProvider: "agent.setProvider"
         case .agentCompact: "agent.compact"
@@ -498,8 +494,6 @@ public enum Request: Sendable, Equatable {
         case .agentSubscribe(let params): try container.encode(params, forKey: key)
         case .agentUnsubscribe(let params): try container.encode(params, forKey: key)
         case .agentHistory(let params): try container.encode(params, forKey: key)
-        case .agentOpenInTerminal(let params): try container.encode(params, forKey: key)
-        case .agentReturnToRendered(let params): try container.encode(params, forKey: key)
         case .agentClear(let params): try container.encode(params, forKey: key)
         case .agentSetProvider(let params): try container.encode(params, forKey: key)
         case .agentCompact(let params): try container.encode(params, forKey: key)
@@ -645,8 +639,6 @@ public enum Request: Sendable, Equatable {
         case "agent.subscribe": .agentSubscribe(try container.decode(AgentTarget.self, forKey: key))
         case "agent.unsubscribe": .agentUnsubscribe(try container.decode(AgentTarget.self, forKey: key))
         case "agent.history": .agentHistory(try container.decode(AgentHistoryParams.self, forKey: key))
-        case "agent.openInTerminal": .agentOpenInTerminal(try container.decode(OpenInTerminalParams.self, forKey: key))
-        case "agent.returnToRendered": .agentReturnToRendered(try container.decode(AgentTarget.self, forKey: key))
         case "agent.clear": .agentClear(try container.decode(AgentTarget.self, forKey: key))
         case "agent.setProvider": .agentSetProvider(try container.decode(AgentSetProviderParams.self, forKey: key))
         case "agent.compact": .agentCompact(try container.decode(AgentCompactParams.self, forKey: key))

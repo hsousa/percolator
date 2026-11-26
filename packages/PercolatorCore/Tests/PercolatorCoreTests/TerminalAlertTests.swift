@@ -63,37 +63,6 @@ private func send(_ supervisor: TerminalSupervisor, _ id: TerminalID, _ command:
         await f.terminals.shutdown()
     }
 
-    @Test func anAgentsTerminalRaisesNoAlertButAPlainShellStillDoes() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let alerts = Alerts()
-        alerts.install(on: f.terminals)
-        let session = try await f.rootSession()
-        let project = try #require(await f.store.project(session.projectID))
-        // An agent CLI printing OSC 9 itself: the daemon's own waiting/finished notification covers the session.
-        let program = TerminalProgram(
-            executable: URL(filePath: "/bin/sh"), arguments: ["-c", #"printf '\033]9;from agent\a'; echo AGENTDONE; sleep 30"#],
-            strippedVariables: []
-        )
-        let handoff = try await f.terminals.openHandoff(
-            agent: session.agents[0].id, program: program, cols: 80, rows: 24, session: session, project: project
-        )
-        let agentProbe = watch(try await f.terminals.attach(handoff.id))
-        await agentProbe.waitFor("AGENTDONE")
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(alerts.all.isEmpty)
-
-        let shell = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
-        let probe = watch(try await f.terminals.attach(shell.id))
-        await probe.waitFor("READY")
-        await send(f.terminals, shell.id, #"printf \033]9;from shell\aSHELLDONE"#)
-        await probe.waitFor("SHELLDONE")
-        #expect(await TerminalProbe.eventually { alerts.all.count == 1 })
-        #expect(alerts.all.first?.terminal == shell.id)
-        #expect(alerts.all.first?.body == "from shell")
-        await f.terminals.shutdown()
-    }
-
     @Test func aRestartedShellStartsFromAFreshScanner() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

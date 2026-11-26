@@ -362,19 +362,14 @@ import PercolatorProtocol
         #expect(try await restore(rig, context: 250_000) { try $0.append(compaction, at: now - 300, for: agent) }.isEmpty)
     }
 
-    @Test func aRestartArmsNothingForAHandOffOrAnArchivedSession() async throws {
+    @Test func aRestartArmsNothingForAnArchivedSession() async throws {
         let rig = try await rig()
         defer { rig.f.temp.remove() }
         let agent = rig.agent
         let ended = ManagerFixture.now - 600
         let result = ConversationRebuildTests.result("hi")
-        try await rig.f.store.updateSession(rig.session.id) { $0.agents[0].mode = .terminal }
+        try await rig.f.store.updateSession(rig.session.id) { $0.status = .archived }
         #expect(try await restore(rig, context: 250_000) { try $0.append(result, at: ended, cacheTTL: 3600, for: agent) }.isEmpty)
-        try await rig.f.store.updateSession(rig.session.id) {
-            $0.agents[0].mode = .rendered
-            $0.status = .archived
-        }
-        #expect(try await restore(rig, context: 250_000) { _ in }.isEmpty)
     }
 }
 
@@ -403,7 +398,7 @@ import PercolatorProtocol
         )
     }
 
-    @Test func anIdleRenderedAgentWithAConversationIsCompacted() {
+    @Test func anIdleAgentWithAConversationIsCompacted() {
         #expect(skip() == nil)
         #expect(skip(usage: Self.usage(fiveHour: 0.89, sevenDay: 0.5)) == nil)
     }
@@ -413,9 +408,6 @@ import PercolatorProtocol
         #expect(skip(enabled: false) == .disabled)
         #expect(skip(status: .archived) == .unavailable)
         #expect(skip(status: .missing) == .unavailable)
-        agent.mode = .terminal
-        #expect(skip(agent) == .inTerminal)
-        agent = Self.agent
         agent.turn = .running
         #expect(skip(agent) == .inTurn)
         agent = Self.agent

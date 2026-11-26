@@ -243,7 +243,7 @@ public struct RequestHandler: RequestHandling {
             case .personApprovalAnswer:
                 // Answered by the person gate (`PersonConnections.admit`); without one nothing raises approvals.
                 return .failure(ProtocolError(code: .notFound, message: "No such approval"))
-            case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .agentOpenInTerminal, .agentReturnToRendered, .agentClear,
+            case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .agentClear,
                 .agentSetProvider, .agentSetSettings, .agentCompact, .taskOutput, .taskStop:
                 return try await handleAgent(request)
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
@@ -325,7 +325,7 @@ public struct RequestHandler: RequestHandling {
         }
     }
 
-    /// An agent's turns, history, terminal hand-off, provider and settings, and its background tasks.
+    /// An agent's turns, history, provider and settings, and its background tasks.
     private func handleAgent(_ request: Request) async throws -> Response {
         switch request {
         case .agentPrompt(let params):
@@ -339,10 +339,6 @@ public struct RequestHandler: RequestHandling {
             return .accepted
         case .agentHistory(let params):
             return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
-        case .agentOpenInTerminal(let params):
-            return .terminal(try await manager.openAgentInTerminal(params))
-        case .agentReturnToRendered(let target):
-            return .session(try await manager.returnAgentToRendered(target))
         case .agentClear(let target):
             return .agent(try await manager.clearAgent(target))
         case .agentSetProvider(let params):
@@ -415,7 +411,7 @@ public struct RequestHandler: RequestHandling {
     /// later, is refused. Allowed: the agent browser tools' requests (`allowsBrowser`); `layout.apply` on its own session
     /// whose ops (at least one) all pass `toolMayApply`; `layout.reveal` and `preview.open` (#475) of its own session (#67, ADR 0001);
     /// `terminal.open` in its own session (shell or preset, the params carry no command) and `terminal.close` of a
-    /// terminal its session holds, never a hand-off's; read-only `diff.file`/`files.*` of its own session; the agent
+    /// terminal its session holds; read-only `diff.file`/`files.*` of its own session; the agent
     /// simulator tools' requests (`allowsSimulator`); `disk.usage` and `disk.reclaim` (`automatic` items only) scoped to its
     /// own session (#810, ADR 0018); `agent.compact` of its own agent (#905).
     private func allows(_ request: Request, for scope: ToolScope) async -> Bool {
@@ -457,9 +453,7 @@ public struct RequestHandler: RequestHandling {
         case .terminalOpen(let params):
             return params.sessionID == scope.sessionID
         case .terminalClose(let target):
-            // A hand-off terminal (an agent's TUI) is an agent surface: closing it would end the hand-off.
-            guard let session = await store.session(containingTerminal: target.terminalID), session.id == scope.sessionID else { return false }
-            return session.terminals.first { $0.id == target.terminalID }?.agentID == nil
+            return await store.session(containingTerminal: target.terminalID)?.id == scope.sessionID
         case .diffFile(let params):
             return params.sessionID == scope.sessionID
         case .filesList(let params), .filesRead(let params):
@@ -495,10 +489,9 @@ public struct RequestHandler: RequestHandling {
 
     /// One op of a tool's batch, against `layout` (the session's as the batch's earlier ops leave it). Open: diff, files,
     /// the tool's own agent's tasks while not open (opening an open tab moves it), a browser/simulator/preview tab the session
-    /// holds (terminals open through `terminal.open`). Move: any of those plus plain terminals, settings and home. Close:
+    /// holds (terminals open through `terminal.open`). Move: any of those plus terminals, settings and home. Close:
     /// like open, minus tasks (terminals close through `terminal.close`, which ends the shell). Region size and collapse:
-    /// always. Agent, tasks and hand-off terminal (`TerminalInfo.agentID`: an agent's TUI) tabs are never closed or
-    /// moved, and settings and surface kinds this daemon doesn't know are never opened or closed (a new `Surface`
+    /// always. Agent and tasks tabs are never closed or moved, and settings and surface kinds this daemon doesn't know are never opened or closed (a new `Surface`
     /// kind decides here).
     static func toolMayApply(_ op: LayoutOp, in session: Session, layout: SessionLayout, agent: AgentID) -> Bool {
         func holds(_ surface: Surface) -> Bool {
@@ -518,7 +511,7 @@ public struct RequestHandler: RequestHandling {
         case .moveTab(let surface, _, _):
             switch surface {
             case .agent, .tasks, .unknown: return false
-            case .terminal(let id): return session.terminals.contains { $0.id == id && $0.agentID == nil }
+            case .terminal(let id): return session.terminals.contains { $0.id == id }
             case .settings: return true
             default: return holds(surface)
             }

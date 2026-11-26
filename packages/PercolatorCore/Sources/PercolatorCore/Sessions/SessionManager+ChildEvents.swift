@@ -69,13 +69,13 @@ extension SessionManager {
     /// daemon drains, or nothing can start. `turnSettled` calls it only after a successful end.
     func deliverChildEvents(to parent: SessionID) async {
         guard !shuttingDown, !draining, childEvents[parent]?.isEmpty == false else { return }
-        guard let session = await store.session(parent), session.status != .archived, session.status != .missing, let agent = session.agents.first(where: { $0.mode == .rendered }),
+        guard let session = await store.session(parent), session.status != .archived, session.status != .missing, let agent = session.agents.first,
               await !agents.isInTurn(agent.id) else { return }
         await waitForOperation(on: parent)
         defer { endOperation(on: parent) }
         guard !shuttingDown, !draining, let current = await store.session(parent), current.status != .archived, current.status != .missing,
               let project = await store.project(current.projectID), let live = current.agents.first(where: { $0.id == agent.id }),
-              live.mode == .rendered, await !agents.isInTurn(agent.id) else { return }
+              await !agents.isInTurn(agent.id) else { return }
         // Events about children this parent no longer has are stale; a detach notice is the one about exactly that.
         var events: [ChildEvent] = []
         for event in childEvents.removeValue(forKey: parent) ?? [] {

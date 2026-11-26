@@ -130,9 +130,6 @@ import Testing
         var running = Self.session()
         running.status = .running
         #expect(Self.inputs(running, store: store) != base, "the activity")
-        var handedOff = Self.session()
-        handedOff.agents[0].mode = .terminal
-        #expect(Self.inputs(handedOff, store: store) != base, "terminal mode")
         #expect(Self.inputs(Self.session(), store: store, startError: "No") != base, "the start error")
         #expect(Self.inputs(Self.session(agents: []), store: store).statusBar == nil, "an agent being removed has no status bar")
         #expect(Self.inputs(Self.session(agents: []), store: store).switchOffer == nil, "nor a provider recovery")

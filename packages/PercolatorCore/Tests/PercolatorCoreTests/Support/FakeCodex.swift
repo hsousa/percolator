@@ -3,8 +3,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// A stand-in `codex` executable that replays recorded `codex app-server` runs (`Fixtures/codex/*.jsonl`, never edited:
-/// `scenario(_:)` turns a recording into steps at replay time). Each launch but a hand-off TUI (`resume`, which only logs
-/// the terminal's lines) takes the next queued scenario and logs its
+/// `scenario(_:)` turns a recording into steps at replay time). Each launch takes the next queued scenario and logs its
 /// arguments, `CODEX_HOME`, working directory, pid and every stdin line, so tests drive Codex turns without tokens.
 ///
 /// Steps, one per line: a printed line (one JSON-RPC message, verbatim except that `@ID:<method>@` becomes the id of
@@ -42,12 +41,6 @@ struct FakeCodex {
     { print -r -- '--- launch'; [[ -n ${CODEX_HOME-} ]] && print -r -- "CODEX_HOME=$CODEX_HOME" } >> "$dir/env.log"
     print -r -- "$PWD" >> "$dir/cwd.log"
     print -r -- $$ >> "$dir/pid.log"
-    # A hand-off TUI (`codex resume`) takes no scenario: it starts beside the mirror's app-server, and which of two
-    # concurrent launches took the queue's head was up to the scheduler (#496). It logs the terminal's lines until closed.
-    if [[ $1 == resume ]]; then
-      while IFS= read -r input; do print -r -- "$input" >> "$dir/stdin.log"; done
-      exit 0
-    fi
     # Claimed by rename: of two launches racing for the head, the loser takes the next one.
     while true; do
       scenarios=("$dir"/*.scenario(N))

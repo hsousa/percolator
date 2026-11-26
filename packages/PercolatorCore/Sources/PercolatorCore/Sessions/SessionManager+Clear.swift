@@ -3,7 +3,7 @@ import PercolatorProtocol
 
 extension SessionManager {
     /// `/clear`: the agent gets a fresh Claude session in the same tab. Refused for an archived or missing session
-    /// (`invalidRequest`), an agent in a terminal (`inTerminal`) and a busy agent, running or waiting on an approval
+    /// (`invalidRequest`) and a busy agent, running or waiting on an approval
     /// (`turnActive`; it never interrupts). An agent with no Claude conversation yet is returned unchanged. The old Claude id
     /// moves to `previousConversationIDs` (which grows with every clear, as it does for claude's own `/clear` and a fork) and
     /// its transcript stays on disk; the next prompt mints a new id. With no id the session's account pin is unlocked again,
@@ -58,12 +58,9 @@ extension SessionManager {
         if session.status != .missing, session.status != .archived { session.status = AgentSupervisor.status(of: session.agents) }
     }
 
-    /// `clearAgent`'s refusals for agents about to be cleared, checked for all of them before anything changes: one in a
-    /// terminal is `inTerminal`, one busy (running, or waiting on an approval) `turnActive`.
+    /// `clearAgent`'s refusal for agents about to be cleared, checked for all of them before anything changes: one busy
+    /// (running, or waiting on an approval) is `turnActive`.
     func checkClearable(_ agents: [Agent], of session: Session) async throws {
-        guard agents.allSatisfy({ $0.mode == .rendered }) else {
-            throw ProtocolError(code: .inTerminal, message: "\(session.name)'s conversation is open in a terminal; return to the rendered view first.")
-        }
         if await self.agents.isBusy(agents.map(\.id)) {
             throw ProtocolError(code: .turnActive, message: "\(session.name)'s agent is working; wait for it to finish or interrupt it first.")
         }

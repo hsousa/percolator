@@ -107,8 +107,6 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
     public var version: String?
     public var permissionModes: [ModeInfo]
     public var effortLevels: [String]
-    /// The agent's conversation can move to its own TUI in a terminal tab.
-    public var terminalHandoff: Bool
     /// Model, effort and mode changes apply to a running agent.
     public var liveSettings: Bool
     public var backgroundTasks: Bool
@@ -134,7 +132,7 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
         id: ProviderID, displayName: String, available: Bool, unavailableReason: String? = nil,
         unavailableKind: ProviderUnavailableKind? = nil, searchedPath: [String]? = nil, version: String? = nil,
         permissionModes: [ModeInfo] = [], effortLevels: [String] = [],
-        terminalHandoff: Bool = false, liveSettings: Bool = false, backgroundTasks: Bool = false, slashCommands: Bool = false,
+        liveSettings: Bool = false, backgroundTasks: Bool = false, slashCommands: Bool = false,
         askQuestion: Bool = false, cost: Bool = false, loginNeedsCode: Bool = false, usageWindows: Bool = false,
         usageURL: URL? = nil, icon: String? = nil, fork: Bool = false
     ) {
@@ -147,7 +145,6 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
         self.version = version
         self.permissionModes = permissionModes
         self.effortLevels = effortLevels
-        self.terminalHandoff = terminalHandoff
         self.liveSettings = liveSettings
         self.backgroundTasks = backgroundTasks
         self.slashCommands = slashCommands
@@ -167,7 +164,7 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, displayName, available, unavailableReason, unavailableKind, searchedPath, version, permissionModes, effortLevels
-        case terminalHandoff, liveSettings, backgroundTasks, slashCommands, askQuestion, cost, loginNeedsCode, usageWindows, usageURL, icon, fork
+        case liveSettings, backgroundTasks, slashCommands, askQuestion, cost, loginNeedsCode, usageWindows, usageURL, icon, fork
     }
 
     /// Tolerant: every field but `id` may be missing (a flag reads as off, a list as empty, the name as the id).
@@ -183,7 +180,6 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
         permissionModes = try container.decodeIfPresent([ModeInfo].self, forKey: .permissionModes) ?? []
         effortLevels = try container.decodeIfPresent([String].self, forKey: .effortLevels) ?? []
         func flag(_ key: CodingKeys) throws -> Bool { try container.decodeIfPresent(Bool.self, forKey: key) ?? false }
-        terminalHandoff = try flag(.terminalHandoff)
         liveSettings = try flag(.liveSettings)
         backgroundTasks = try flag(.backgroundTasks)
         slashCommands = try flag(.slashCommands)

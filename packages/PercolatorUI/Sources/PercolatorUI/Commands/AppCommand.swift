@@ -61,7 +61,6 @@ public struct CommandContext: Hashable, Sendable {
     public var hasWindow: Bool
     public var hasSession: Bool
     public var browserFocused: Bool
-    public var canOpenAgentInTerminal: Bool
     public var canOpenPageExternally: Bool
     public var canToggleWebInspector: Bool
     /// The session has an agent whose provider runs background tasks (the Tasks tab, #865).
@@ -79,15 +78,13 @@ public struct CommandContext: Hashable, Sendable {
     public var quickSwitchNames: [String]
 
     public init(
-        hasWindow: Bool = false, hasSession: Bool = false, browserFocused: Bool = false, canOpenAgentInTerminal: Bool = false,
-        canOpenPageExternally: Bool = false, canToggleWebInspector: Bool = false, webInspectorTitle: String? = nil,
+        hasWindow: Bool = false, hasSession: Bool = false, browserFocused: Bool = false, canOpenPageExternally: Bool = false, canToggleWebInspector: Bool = false, webInspectorTitle: String? = nil,
         quickSwitchNames: [String] = [], canOpenTasks: Bool = false, canRenameSession: Bool = false,
         canGoBack: Bool = false, canGoForward: Bool = false, canCycleSessions: Bool = false
     ) {
         self.hasWindow = hasWindow
         self.hasSession = hasSession
         self.browserFocused = browserFocused
-        self.canOpenAgentInTerminal = canOpenAgentInTerminal
         self.canOpenPageExternally = canOpenPageExternally
         self.canToggleWebInspector = canToggleWebInspector
         self.canOpenTasks = canOpenTasks
@@ -113,7 +110,6 @@ public struct CommandContext: Hashable, Sendable {
     func newTerminal()
     func newBrowserTab()
     func newSimulatorTab()
-    func openAgentInTerminal()
     func openDiff()
     func openFiles()
     func openTasks()

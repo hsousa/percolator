@@ -145,7 +145,6 @@ public enum MessageActions {
     @MainActor
     private static func queueActions(queuedID: String, queue: QueueActions) -> [MessageAction] {
         let lockDetail: String? = switch queue.locked {
-        case .terminal: String(localized: "The conversation is open in a terminal; return to the rendered view first.", bundle: #bundle)
         case .providerUnavailable:
             String(localized: "This agent's provider isn't available on this host, so nothing can be sent.", bundle: #bundle)
         case nil: nil

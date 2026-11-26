@@ -66,15 +66,12 @@ import Testing
     }
 
     @Test func newRequestsRoundTrip() throws {
-        let agent = AgentID(host: Self.host, local: "a")
         let project = ProjectID(host: Self.host, local: "p")
         let requests: [Request] = [
             .sessionMarkSeen(SessionTarget(sessionID: Self.session)),
             .diffSubscribe(SessionTarget(sessionID: Self.session)),
             .diffUnsubscribe(SessionTarget(sessionID: Self.session)),
             .diffFile(DiffFileParams(sessionID: Self.session, path: "A.swift")),
-            .agentOpenInTerminal(OpenInTerminalParams(agentID: agent, interrupt: true, cols: 100, rows: 30)),
-            .agentReturnToRendered(AgentTarget(agentID: agent)),
             .projectUpdateSetting(UpdateProjectSettingParams(projectID: project, key: .tint, user: .set(.string("#112233")))),
             .projectUpdateSetting(UpdateProjectSettingParams(projectID: project, key: .tint, user: .remove)),
         ]
@@ -95,7 +92,7 @@ import Testing
     }
 
     @Test func newErrorCodesRoundTripAndUnknownCodesStayTolerant() throws {
-        for code in [ProtocolError.Code.notAGitRepo, .turnActive, .inTerminal, .invalidTint, .invalidBranchName] {
+        for code in [ProtocolError.Code.notAGitRepo, .turnActive, .invalidTint, .invalidBranchName] {
             let data = try PercolatorJSON.encoder().encode(ProtocolError(code: code, message: "m"))
             #expect(try PercolatorJSON.decoder().decode(ProtocolError.self, from: data).code == code)
         }

@@ -34,13 +34,7 @@ import Testing
         workspace: .root, status: .idle, agents: [], createdAt: .now, lastActivityAt: .now)
     private static let conversation = Conversation(items: [B.user("u1", "one"), B.finished("m1", [.text("a")]), B.done])
 
-    @Test func aTerminalHandOffOffersNoFork() {
-        var agent = Agent(id: AgentID(host: HostID(rawValue: "h"), local: "a"), conversationID: nil, previousConversationIDs: [])
-        agent.mode = .terminal
-        #expect(ForkPoint.request(session: Self.session, agent: agent, conversation: Self.conversation, provider: nil) == nil)
-    }
-
-    @Test func aRenderedConversationForksAtItsLatestReply() {
+    @Test func aConversationForksAtItsLatestReply() {
         let agent = Agent(id: AgentID(host: HostID(rawValue: "h"), local: "a"), conversationID: nil, previousConversationIDs: [])
         let request = ForkPoint.request(session: Self.session, agent: agent, conversation: Self.conversation, provider: nil)
         #expect(request?.messageID == "m1" && request?.id == "m1" && request?.agentID == agent.id)

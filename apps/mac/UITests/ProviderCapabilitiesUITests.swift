@@ -1,7 +1,7 @@
 import XCTest
 
 /// Provider capability gating (#222) with a second provider (`extraProviders`: Claude-backed "Codex" that has no usage
-/// windows, background tasks, slash commands, hand-off or live settings and its own modes and efforts). The same ids exist
+/// windows, background tasks, slash commands or live settings and its own modes and efforts). The same ids exist
 /// for Claude. Both agents run the control-answering fake `claude`.
 final class ProviderCapabilitiesUITests: PercolatorUITestCase {
     override func makeDaemon() throws -> TestDaemon { try TestDaemon(extraProviders: ["codex"]) }
@@ -43,22 +43,19 @@ final class ProviderCapabilitiesUITests: PercolatorUITestCase {
         row.click()
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
 
-        // The popover offers the composer's own commands (still marked Built in) but no /terminal: Codex has no hand-off.
+        // The popover offers the composer's own commands, still marked Built in.
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()
         field.typeText("/")
         XCTAssertTrue(element("slash-command-clear").waitForExistence(timeout: 10), "no slash popover for Codex")
         XCTAssertEqual(element("slash-command-clear").value as? String, "builtIn", "Codex's /clear isn't marked Built in")
-        XCTAssertFalse(element("slash-command-terminal").exists, "/terminal is offered without hand-off")
         field.typeKey(.delete, modifierFlags: [])
 
-        // `/terminal` is not Codex's command here: it is sent as a prompt, with no "open it in a terminal" notice and
-        // no unknown-command note (Codex has no slash commands, so every `/word` is a prompt).
-        send("/terminal")
+        // Codex has no slash commands, so any other `/word` is a prompt, with no unknown-command note.
+        send("/nonsense")
         waitForReply()
-        XCTAssertFalse(element("composer-open-terminal").exists, "/terminal was held back as an unknown command")
-        XCTAssertFalse(element("composer-unknown-command").exists, "Codex's /terminal got the unknown-command note")
+        XCTAssertFalse(element("composer-unknown-command").exists, "Codex's /nonsense got the unknown-command note")
 
         XCTAssertTrue(element("status-bar").waitForExistence(timeout: 10))
         XCTAssertFalse(element("status-usage").exists, "a provider without usage windows shows the usage button")

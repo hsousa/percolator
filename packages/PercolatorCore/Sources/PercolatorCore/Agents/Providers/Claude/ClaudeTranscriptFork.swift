@@ -13,8 +13,8 @@ enum ClaudeTranscriptFork {
         /// The account's Claude config dir (`ClaudeTranscripts.configDirectory`).
         var configDirectory: URL
 
-        /// `<config>/projects/<folder>/<sessionID>.jsonl`, the folder named by Claude's rule for `cwd`. Claude shortens
-        /// names over `ClaudeTranscripts.maxFolderNameLength` with a hash this can't compute: such a fork is found by
+        /// `<config>/projects/<folder>/<sessionID>.jsonl`, the folder named by Claude's rule for `cwd`. Claude cuts names
+        /// over 200 characters and appends a hash this can't compute: such a fork is found by
         /// Percolator but maybe not by `claude --resume`.
         var url: URL {
             configDirectory.appending(path: "projects", directoryHint: .isDirectory)

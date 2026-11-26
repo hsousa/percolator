@@ -44,7 +44,7 @@ struct ClaudeProvider: AgentProvider {
                 ModeInfo(value: mode, label: Self.modeLabels[mode] ?? mode, dangerous: mode == "bypassPermissions")
             },
             effortLevels: AgentSettings.effortLevels,
-            terminalHandoff: true, liveSettings: capabilities.liveSettings, backgroundTasks: capabilities.backgroundTasks,
+            liveSettings: capabilities.liveSettings, backgroundTasks: capabilities.backgroundTasks,
             slashCommands: true, askQuestion: capabilities.askQuestion, cost: true, loginNeedsCode: true, usageWindows: true,
             usageURL: URL(string: "https://claude.ai/settings/usage"), icon: "claude", fork: true
         )
@@ -112,21 +112,6 @@ struct ClaudeProvider: AgentProvider {
         ClaudeLaunch.isValidSessionID(id)
     }
 
-    // MARK: Hand-off
-
-    /// `claude --resume <id>` with `ClaudeLaunch.terminalArguments`; nil for an id that isn't a UUID.
-    func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
-        accountOverlay: [String: String], mcp: McpServerLaunch?
-    ) -> TerminalProgram? {
-        guard isValidConversationID(conversationID) else { return nil }
-        let arguments = ClaudeLaunch.terminalArguments(
-            conversationID: conversationID, config: config, settings: settings, projectPath: projectPath,
-            workspace: workspace, mcp: mcp.flatMap(ClaudeMcpConfig.write)
-        )
-        return TerminalProgram(executable: binary, arguments: arguments, accountOverlay: accountOverlay, strippedVariables: strippedVariables)
-    }
-
     // MARK: History
 
     /// The tail of the transcript `ClaudeTranscripts.find` finds (any folder), decoded by `ClaudeTranscripts.history`.
@@ -156,25 +141,8 @@ struct ClaudeProvider: AgentProvider {
         return ClaudeTranscripts.history(from: lines)
     }
 
-    /// A `TranscriptTail` over the transcript `ClaudeTranscripts.find` finds (looked up again on every poll: the TUI may
-    /// create it after the hand-off starts).
     /// What Claude read before the budget was per provider.
     var historyByteBudget: Int { ClaudeTranscripts.readLimit }
-    func makeMirror(
-        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
-    ) async -> any HistoryMirror {
-        let (workspace, environment) = (context.workspace, context.environment)
-        return TranscriptTail(
-            locate: { ClaudeTranscripts.find(sessionID: conversationID, workspace: workspace, environment: environment) },
-            interval: interval, publish: publish
-        )
-    }
-
-    /// `ClaudeTranscripts.created`.
-    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String] {
-        ClaudeTranscripts.created(in: context.workspace, environment: context.environment, since: since, excluding: excluding)
-    }
-
     /// Whether `ClaudeTranscripts.find` finds the transcript.
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {
         ClaudeTranscripts.find(

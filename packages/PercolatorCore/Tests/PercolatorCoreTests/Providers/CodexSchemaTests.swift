@@ -154,10 +154,8 @@ import Testing
         let thread = "01a193b7-e60f-78a3-8e1e-4affa8ca2d6e"
         messages += [
             CodexWire.request(id: "h-1", method: CodexWire.threadRead, params: CodexHistory.readParams(threadID: thread)),
-            CodexWire.request(id: "h-2", method: CodexWire.threadItemsList, params: CodexHistory.itemsParams(threadID: thread, descending: true, cursor: "c")),
-            CodexWire.request(id: "h-3", method: CodexWire.threadItemsList, params: CodexHistory.itemsParams(threadID: thread, descending: false, cursor: "c")),
+            CodexWire.request(id: "h-2", method: CodexWire.threadItemsList, params: CodexHistory.itemsParams(threadID: thread, cursor: "c")),
             CodexWire.request(id: "h-4", method: CodexWire.threadTurnsList, params: CodexHistory.turnsParams(threadID: thread, cursor: "c")),
-            CodexWire.request(id: "h-5", method: CodexWire.threadList, params: CodexHistory.threadListParams(cwds: ["/w", "/private/w"], cursor: "c")),
             CodexWire.request(id: "h-6", method: CodexWire.modelList, params: CodexHistory.modelListParams(cursor: "c")),
             // The account app-server's requests (`CodexAccountClient`).
             CodexWire.request(id: "a-1", method: CodexWire.accountRead, params: CodexAccountClient.readParams(refreshToken: true)),

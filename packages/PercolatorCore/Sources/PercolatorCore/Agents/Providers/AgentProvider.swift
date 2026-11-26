@@ -76,20 +76,8 @@ struct OlderHistory: Hashable, Sendable {
     var end: UInt64
 }
 
-/// Follows a conversation's history while the agent's TUI runs in a terminal, publishing what it adds. `start()` follows
-/// from what the history holds now (that part is in the conversation already); `stop()` makes one last read, so what was
-/// written just before isn't lost, and nothing is published once it returns. A stopped mirror never starts again.
-///
-/// Lifecycle contract: `AgentProvider.makeMirror` acquires nothing (files, processes and subscriptions are taken in
-/// `start()`), so the supervisor may drop a mirror that lost a race without ever starting or stopping it. `stop()` before
-/// `start()` publishes nothing and releases whatever exists.
-protocol HistoryMirror: Sendable {
-    func start() async
-    func stop() async
-}
-
 /// Everything the daemon needs to run one kind of agent CLI, apart from talking to a running process
-/// (`ProviderConnection`): finding and launching it, its hand-off terminal, its history, the catalog probe and its
+/// (`ProviderConnection`): finding and launching it, its history, the catalog probe and its
 /// accounts. Stateless; one value per provider, looked up in `AgentProviders`.
 protocol AgentProvider: Sendable {
     /// The registry key.
@@ -130,15 +118,6 @@ protocol AgentProvider: Sendable {
     /// the provider's rebuilt history shows it as the continuation notice where it can.
     func continuationPrompt(_ body: String) -> String
 
-    // MARK: Hand-off
-
-    /// The interactive CLI resuming `conversationID` in a terminal with the flags structured runs use; nil when the id
-    /// is invalid or the provider has no terminal hand-off. `mcp` as for `launch`.
-    func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
-        accountOverlay: [String: String], mcp: McpServerLaunch?
-    ) -> TerminalProgram?
-
     // MARK: History
 
     /// How many bytes of a conversation's history `rebuildHistory` is asked to read at most (`byteBudget`): what this
@@ -153,14 +132,6 @@ protocol AgentProvider: Sendable {
     func rebuildRecentHistory(conversationID: String, context: HistoryContext, byteBudget: Int, recentBytes: Int) async -> RebuiltHistory?
     /// The part of the history `older` names, decoded on its own; nil when it can't be read as it was (gone, shortened).
     func rebuildOlderHistory(conversationID: String, context: HistoryContext, older: OlderHistory) async -> RebuiltHistory?
-    /// A mirror of `conversationID`'s history for a hand-off, polling every `interval` and publishing each event it reads.
-    /// Acquires nothing: it may be dropped unstarted (see `HistoryMirror`).
-    func makeMirror(
-        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
-    ) async -> any HistoryMirror
-    /// The ids of the conversations started in the context's workspace at or after `since` (a `/clear` or a fork inside
-    /// the TUI), minus `excluding`.
-    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String]
     /// Whether `conversationID` has history a launch can continue. `searchAllFolders` false looks only where the
     /// context's workspace keeps its own (for an id that never ran).
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool

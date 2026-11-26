@@ -1,6 +1,6 @@
 import XCTest
 
-/// Slash commands in the composer (#122): `/clear`, `/model`, `/effort`, `/permissions`, an unknown command, `/terminal` and the
+/// Slash commands in the composer (#122): `/clear`, `/model`, `/effort`, `/permissions`, an unknown command and the
 /// popover, over the recorded text turn (`installRecordedFakeClaude`), the control-answering fake (`installControlFakeClaude`,
 /// for the status bar's catalog; it replays the turn for every prompt) and a turn that never ends. The recorded turn's `init`
 /// lists `compact`, `context` and `review`, so once a turn has run claude's command list is known (to that agent, and to
@@ -192,7 +192,6 @@ final class SlashCommandsUITests: PercolatorUITestCase {
 
         submit("/nonsense hi")
         XCTAssertTrue(element("composer-unknown-command").waitForExistence(timeout: 10))
-        XCTAssertTrue(element("composer-open-terminal").exists)
         XCTAssertTrue(transcript().staticTexts["/nonsense hi"].waitForExistence(timeout: 20), "the text is sent as a prompt")
         typeInComposer("x")
         waitUntilGone("composer-unknown-command")
@@ -219,35 +218,6 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         XCTAssertTrue(newSessionPage().exists, "Esc closed the palette before the popover")
         field.typeKey(.escape, modifierFlags: [])
         waitUntilGone("palette-new-session")
-    }
-
-    func testTheUnknownCommandNoticeOffersToOpenTheTerminal() async throws {
-        try installControlFakeClaude()
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        openMain()
-        submit("hello")
-        XCTAssertTrue(reply().waitForExistence(timeout: 20))
-
-        submit("/nonsense")
-        XCTAssertTrue(element("composer-unknown-command").waitForExistence(timeout: 10))
-        // The control fake answers every prompt, so the turn the notice's message started ends: no hand-off confirmation.
-        waitUntilGone("composer-interrupt", timeout: 20)
-        element("composer-open-terminal").click()
-        XCTAssertTrue(element("handoff-banner").waitForExistence(timeout: 20))
-        XCTAssertTrue(element("terminal-surface").waitForExistence(timeout: 30))
-    }
-
-    func testTerminalHandsTheConversationOff() async throws {
-        try installRecordedFakeClaude()
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        openMain()
-        submit("hello")
-        XCTAssertTrue(reply().waitForExistence(timeout: 20))
-
-        submit("/terminal")
-        XCTAssertTrue(element("handoff-banner").waitForExistence(timeout: 20))
-        XCTAssertTrue(element("terminal-surface").waitForExistence(timeout: 30))
-        XCTAssertFalse(element("composer-field").isEnabled)
     }
 
     func testThePopoverMarksTheComposersOwnCommandsBuiltIn() async throws {

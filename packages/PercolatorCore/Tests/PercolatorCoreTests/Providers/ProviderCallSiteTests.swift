@@ -55,23 +55,7 @@ struct StubAccountsProvider: AgentProvider {
     func isValidConversationID(_ id: String) -> Bool { claude.isValidConversationID(id) }
     var mintsConversationID: Bool { claude.mintsConversationID }
 
-    func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
-        accountOverlay: [String: String], mcp: McpServerLaunch?
-    ) -> TerminalProgram? {
-        claude.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, workspace: workspace,
-            accountOverlay: accountOverlay, mcp: mcp
-        )
-    }
-
     func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? { nil }
-    func makeMirror(
-        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
-    ) async -> any HistoryMirror {
-        await claude.makeMirror(conversationID: conversationID, context: context, interval: interval, publish: publish)
-    }
-    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String] { [] }
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool { false }
 
     func probeConfiguration(
@@ -345,37 +329,5 @@ final class ProbedConfigurations: Sendable {
 
     @Test func noBinaryFallsBackToTheProvidersConfigIdentity() async throws {
         try await expectConfigFallback(runner: StubRunner(status: 0, stdout: "signed in"), binary: nil)
-    }
-
-    // MARK: Terminals
-
-    @Test func aPlainTerminalsEnvironmentIgnoresStrippedVariables() throws {
-        let base = ["PATH": "/bin", "CLAUDECODE": "1", StubAccountsProvider.nestedVariable: "1"]
-        let plain = TerminalLaunch.environment(base: base, config: Self.emptyConfig, strippedVariables: [StubAccountsProvider.nestedVariable])
-        #expect(plain == TerminalLaunch.environment(base: base, config: Self.emptyConfig))
-        #expect(plain["CLAUDECODE"] == "1" && plain[StubAccountsProvider.nestedVariable] == "1")
-    }
-
-    @Test func anAgentTerminalStripsItsProgramsVariables() throws {
-        let base = ["PATH": "/bin", "CLAUDECODE": "1", StubAccountsProvider.nestedVariable: "1"]
-        let program = TerminalProgram(
-            executable: StubAccountsProvider.binaryURL, arguments: [], strippedVariables: [StubAccountsProvider.nestedVariable]
-        )
-        let agent = TerminalLaunch.environment(
-            base: base, config: Self.emptyConfig, isAgent: true, accountOverlay: program.accountOverlay, strippedVariables: program.strippedVariables
-        )
-        #expect(agent[StubAccountsProvider.nestedVariable] == nil)
-        #expect(agent["CLAUDECODE"] == "1")
-        #expect(agent["PATH"] == "/bin")
-    }
-
-    @Test func claudesHandoffProgramCarriesClaudesStrippedVariables() throws {
-        let provider = ClaudeProvider()
-        let program = try #require(provider.terminalProgram(
-            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: "11111111-2222-3333-4444-555555555555", config: Self.emptyConfig,
-            settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"), accountOverlay: [:], mcp: nil
-        ))
-        #expect(program.strippedVariables == provider.strippedVariables)
-        #expect(program.strippedVariables.contains("CLAUDECODE"))
     }
 }

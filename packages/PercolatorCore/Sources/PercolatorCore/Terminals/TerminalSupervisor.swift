@@ -38,8 +38,6 @@ actor TerminalSupervisor: TerminalAttaching {
         var size: PTYSize
         var closing = false
         var watcher: Task<Void, Never>?
-        /// Why `restoreAll` couldn't bring this terminal back (it is then `exited(127)`); see `notRestoredReason(of:)`.
-        var notRestoredReason: String?
         let scrollback: ScrollbackStore?
     }
 
@@ -65,7 +63,6 @@ actor TerminalSupervisor: TerminalAttaching {
     private let now: @Sendable () -> Date
     private var entries: [TerminalID: Entry] = [:]
     private var shuttingDown = false
-    var isShuttingDown: Bool { shuttingDown }
     // `close` and `teardown` work during shutdown on purpose: an explicit close or archive must still remove terminals. A clean
     // stop leaves them on disk because `shutdown()` terminates processes without going through `teardown`.
     /// Terminals `restoreAll` has yet to start. A close that gets there first removes the id, so the restore skips it.
@@ -84,14 +81,6 @@ actor TerminalSupervisor: TerminalAttaching {
     var afterRestoreQueued: (@Sendable () async -> Void)?
     var afterClosing: (@Sendable () async -> Void)?
     #endif
-    /// Runs when an agent's terminal exits on its own (see `recordExit`); never for a close, an archive or a shutdown.
-    private var onAgentTerminalExit: (@Sendable (AgentID, TerminalID) async -> Void)?
-    /// Builds an agent terminal's program again when it is restored or restarted, so it never re-runs a stale binary path
-    /// or flags. Throwing refuses the relaunch (the agent isn't in its terminal any more, or claude can't be found). An
-    /// agent terminal is never relaunched without one: its stored `command` is for display only.
-    typealias AgentCommandProvider = @Sendable (AgentID, Session, Project) async throws -> TerminalProgram
-    private var agentCommand: AgentCommandProvider?
-
     init(
         store: StateStore,
         configs: ProjectConfigs,
@@ -146,30 +135,14 @@ actor TerminalSupervisor: TerminalAttaching {
             preset = nil
         }
         return try await start(
-            name: preset?.name ?? shell.lastPathComponent, program: .shell(command: preset?.command), preset: preset?.name, agent: nil,
+            name: preset?.name ?? shell.lastPathComponent, command: preset?.command, preset: preset?.name,
             size: PTYSize(cols: params.cols, rows: params.rows), session: session, project: project, config: config
         )
     }
 
-    /// Starts the Claude TUI for `agent` (the hand-off): a terminal whose process is `program` itself (no shell), in the
-    /// session's workspace and tied to the agent. `SessionManager.openAgentInTerminal` calls this under the session's
-    /// operation guard.
-    func openHandoff(agent: AgentID, program: TerminalProgram, cols: UInt16, rows: UInt16, session: Session, project: Project) async throws -> TerminalInfo {
-        try ensureRunning()
-        guard cols > 0, rows > 0 else {
-            throw ProtocolError(code: .invalidRequest, message: "Terminal size must be at least 1x1")
-        }
-        guard session.terminals.count < TerminalLaunch.maxTerminalsPerSession else { throw Self.tooMany(session) }
-        let config = await configs.config(for: project)
-        return try await start(
-            name: "Claude", program: .direct(program), preset: nil, agent: agent, size: PTYSize(cols: cols, rows: rows),
-            session: session, project: project, config: config
-        )
-    }
-
-    /// Persists and starts a terminal in `session`'s workspace: `open` and `openHandoff` differ only in what they pass.
+    /// Persists and starts a terminal in `session`'s workspace.
     private func start(
-        name: String, program: Launch, preset: String?, agent: AgentID?, size: PTYSize,
+        name: String, command: String?, preset: String?, size: PTYSize,
         session: Session, project: Project, config: ResolvedConfig
     ) async throws -> TerminalInfo {
         let workspace = session.workspace(in: project)
@@ -179,21 +152,16 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         let base = await environment()
         let configuration = ptyConfiguration(
-            program, environment: TerminalLaunch.environment(
-                base: base, config: config, isAgent: agent != nil, accountOverlay: program.accountOverlay,
-                strippedVariables: program.strippedVariables, launchVariables: program.launchVariables
-            ),
-            workspace: workspace, size: size, isAgent: agent != nil
+            command: command, environment: TerminalLaunch.environment(base: base, config: config), workspace: workspace, size: size
         )
         let info = TerminalInfo(
             id: TerminalID(host: session.id.host),
             name: name,
-            command: program.displayCommand,
+            command: command,
             cwd: workspace.path,
             state: .running,
             createdAt: now(),
-            preset: preset,
-            agentID: agent
+            preset: preset
         )
         let id = info.id
 
@@ -231,62 +199,13 @@ actor TerminalSupervisor: TerminalAttaching {
         return info
     }
 
-    /// What a terminal's process is: the login shell (with a preset's command line, which comes from trusted config), or
-    /// a hand-off's program spawned directly.
-    enum Launch {
-        case shell(command: String?)
-        case direct(TerminalProgram)
-
-        var displayCommand: String? {
-            switch self {
-            case let .shell(command): command
-            case let .direct(program): program.displayCommand
-            }
-        }
-
-        /// The agent's account variables: a hand-off program carries its session's (`AgentSupervisor.terminalCommand`).
-        var accountOverlay: [String: String] {
-            switch self {
-            case .shell: [:]
-            case let .direct(program): program.accountOverlay
-            }
-        }
-
-        /// The variables a hand-off program's launch needs off argv (`TerminalProgram.launchVariables`).
-        var launchVariables: [String: String] {
-            switch self {
-            case .shell: [:]
-            case let .direct(program): program.launchVariables
-            }
-        }
-
-        /// The agent's provider's nesting markers, which its terminal drops: a hand-off program carries them.
-        var strippedVariables: Set<String> {
-            switch self {
-            case .shell: []
-            case let .direct(program): program.strippedVariables
-            }
-        }
-    }
-
-    /// `isAgent`: an agent's own terminal (hand-off / terminal mode) runs at utility QoS like its structured runs (#644);
-    /// the person's shells at default.
-    private func ptyConfiguration(
-        _ launch: Launch, environment: [String: String], workspace: URL, size: PTYSize, isAgent: Bool
-    ) -> PTYConfiguration {
-        let qos: SpawnQoS = isAgent ? .utility : .default
-        return switch launch {
-        case let .shell(command):
-            PTYConfiguration(
-                executable: shell, arguments: TerminalLaunch.arguments(command: command), environment: environment,
-                currentDirectory: workspace, size: size, qos: qos
-            )
-        case let .direct(program):
-            PTYConfiguration(
-                executable: program.executable, arguments: program.arguments, environment: environment,
-                currentDirectory: workspace, size: size, qos: qos
-            )
-        }
+    /// The login shell, with a preset's command line (which comes from trusted config). No QoS attribute: the person's
+    /// shells run at default.
+    private func ptyConfiguration(command: String?, environment: [String: String], workspace: URL, size: PTYSize) -> PTYConfiguration {
+        PTYConfiguration(
+            executable: shell, arguments: TerminalLaunch.arguments(command: command), environment: environment,
+            currentDirectory: workspace, size: size, qos: .default
+        )
     }
 
     /// Starts the shell and registers the terminal (entry, watcher, output into the hub). Never suspends; the hub channel
@@ -295,12 +214,10 @@ actor TerminalSupervisor: TerminalAttaching {
         let id = info.id
         // A scanner per launch (#194): only the process's own bytes are scanned, never seeded scrollback or the
         // restored/restarted markers (those go straight to the hub), and a restart starts from a clean state.
-        // None for an agent's own terminal (hand-off / terminal mode): the agent CLI may print OSC 9 itself, which would
-        // duplicate the daemon's waiting/finished notification for the same session.
-        let scanner = info.agentID == nil ? OSCNotificationScanner() : nil
+        let scanner = OSCNotificationScanner()
         let process = try PTYProcess.launch(configuration, registry: registry) { [hub, alerts] data in
             hub.append(data, to: id)
-            if let scanner { alerts.route(scanner.feed(data), session: sessionID, terminal: id) }
+            alerts.route(scanner.feed(data), session: sessionID, terminal: id)
         }
         entries[id] = Entry(
             process: process, sessionID: sessionID, info: info, size: configuration.size, scrollback: scrollbackStore(projectID)
@@ -340,17 +257,9 @@ actor TerminalSupervisor: TerminalAttaching {
         }
     }
 
-    func setAgentTerminalExitHandler(_ handler: (@Sendable (AgentID, TerminalID) async -> Void)?) {
-        onAgentTerminalExit = handler
-    }
-
     /// Where OSC 9/777 notifications go (#194): called on a pty reader thread with sanitized text, so it must not block.
     nonisolated func setTerminalAlertHandler(_ handler: TerminalAlertRouter.Handler?) {
         alerts.setHandler(handler)
-    }
-
-    func setAgentCommandProvider(_ provider: AgentCommandProvider?) {
-        agentCommand = provider
     }
 
     // MARK: Restart
@@ -368,18 +277,15 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         let config = await configs.config(for: project)
         var info = entry.info
-        var program = Launch.shell(command: info.command)
+        // Only a preset's command is ever run, as it says now: a stored `command` is for display.
+        var command: String?
         if let name = info.preset {
             guard let match = config.terminals.first(where: { $0.name == name }) else {
                 throw ProtocolError(code: .invalidRequest, message: "No terminal preset named \(name) anymore")
             }
-            program = .shell(command: match.command)
+            command = match.command
         }
-        if let agent = info.agentID {
-            guard let agentCommand else { throw ProtocolError(code: .invalidRequest, message: "\(info.name) can't be restarted") }
-            do { program = .direct(try await agentCommand(agent, session, project)) } catch { throw Self.protocolError(error) }
-        }
-        info.command = program.displayCommand
+        info.command = command
         let workspace = session.workspace(in: project)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -387,11 +293,8 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         let base = await environment()
         let configuration = ptyConfiguration(
-            program, environment: TerminalLaunch.environment(
-                base: base, config: config, isAgent: info.agentID != nil, accountOverlay: program.accountOverlay,
-                strippedVariables: program.strippedVariables, launchVariables: program.launchVariables
-            ),
-            workspace: workspace, size: PTYSize(cols: cols, rows: rows), isAgent: info.agentID != nil
+            command: command, environment: TerminalLaunch.environment(base: base, config: config), workspace: workspace,
+            size: PTYSize(cols: cols, rows: rows)
         )
         info.state = .running
         info.exitCode = nil
@@ -445,10 +348,10 @@ actor TerminalSupervisor: TerminalAttaching {
 
     // MARK: Exit
 
-    private func watch(_ id: TerminalID, _ process: PTYProcess, scanner: OSCNotificationScanner?) async {
+    private func watch(_ id: TerminalID, _ process: PTYProcess, scanner: OSCNotificationScanner) async {
         let termination = await process.waitForExit()
         // A partial OSC left by the dead process must not outlive it.
-        scanner?.reset()
+        scanner.reset()
         await recordExit(of: id, termination)
     }
 
@@ -474,19 +377,7 @@ actor TerminalSupervisor: TerminalAttaching {
         } catch {
             Self.logger.error("Couldn't record exit of terminal \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
-        if entries[id]?.closing == false, !shuttingDown {
-            hub.finish(id, .exited)
-            // In its own task: the handler removes this very terminal, and a close waits for this watcher to finish.
-            if let agent = entry.info.agentID, let handler = onAgentTerminalExit {
-                // A stop that begins before the task runs must not end the hand-off: that would remove the terminal from disk.
-                // `SessionManager.shuttingDown` guards the same thing from the manager's side (the daemon tells it first); both are
-                // needed because a notice can be in flight on either side of the moment the other one learns of the stop.
-                Task { [weak self] in
-                    guard await self?.isShuttingDown == false else { return }
-                    await handler(agent, id)
-                }
-            }
-        }
+        if entries[id]?.closing == false, !shuttingDown { hub.finish(id, .exited) }
     }
 
     // MARK: Close
@@ -629,28 +520,27 @@ actor TerminalSupervisor: TerminalAttaching {
         return true
     }
 
-    /// The terminals among `ids` running a job that stopping them would cut short (#836): a preset command or a hand-off
+    /// The terminals among `ids` running a job that stopping them would cut short (#836): a preset command
     /// still running, or a shell with a foreground job. An idle shell, an exited or closing terminal runs none.
     func runningJobs(_ ids: [TerminalID]) -> [TerminalInfo] {
         ids.compactMap { id in
             guard let entry = entries[id], !entry.closing, entry.info.state == .running, let process = entry.process,
                   process.termination == nil
             else { return nil }
-            let runsJob = entry.info.command != nil || entry.info.agentID != nil || process.hasForegroundJob
+            let runsJob = entry.info.command != nil || process.hasForegroundJob
             return runsJob ? entry.info : nil
         }
     }
 
-    /// Process roots of every session's running terminals for port attribution (#257): the shell (or program) pid, sourced to
-    /// the terminal, or to its agent for a hand-off terminal; sorted by pid. Exited or closing terminals have none (their pid
+    /// Process roots of every session's running terminals for port attribution (#257): the shell pid, sourced to
+    /// the terminal; sorted by pid. Exited or closing terminals have none (their pid
     /// may be reused); sessions without a running terminal are absent.
     func processesBySession() -> [SessionID: [SessionRoot]] {
         var roots: [SessionID: [SessionRoot]] = [:]
         for entry in entries.values {
             guard !entry.closing, entry.info.state == .running, let process = entry.process, process.termination == nil
             else { continue }
-            let source: ServerSource = entry.info.agentID.map { .agent($0) } ?? .terminal(entry.info.id)
-            roots[entry.sessionID, default: []].append(SessionRoot(pid: process.pid, source: source))
+            roots[entry.sessionID, default: []].append(SessionRoot(pid: process.pid, source: .terminal(entry.info.id)))
         }
         return roots.mapValues { $0.sorted { $0.pid < $1.pid } }
     }
@@ -780,9 +670,8 @@ extension TerminalSupervisor {
     }
 
     /// For every non-archived session's terminal: reload its scrollback, mark the restart, and start a new shell for the
-    /// ones that were `running` (same id, command and workspace, 80x24 until a client resizes; an agent's terminal gets its
-    /// command built again by the `AgentCommandProvider`, and none if that refuses). A terminal whose
-    /// workspace is gone (a missing session's, say) or whose shell won't start becomes `exited(127)` with the reason in
+    /// ones that were `running` (same id and workspace, its preset's command, 80x24 until a client resizes). A terminal
+    /// with a command but no preset, whose workspace is gone (a missing session's, say) or whose shell won't start becomes `exited(127)` with the reason in
     /// its scrollback. Exited terminals keep their scrollback and aren't respawned. Run it before clients can connect.
     func restoreAll() async {
         guard !shuttingDown else { return }
@@ -838,34 +727,23 @@ extension TerminalSupervisor {
             var isDirectory: ObjCBool = false
             if let project, let workspace, FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue {
                 let (config, base) = await restoreInputs(for: project, &context)
-                // Run what the preset says now, not what it said when the terminal was opened.
-                var program = Launch.shell(command: info.command)
+                // Only a preset's command is ever run, as it says now: a stored `command` is for display.
+                var command: String?
                 if let name = info.preset {
                     if let match = config.terminals.first(where: { $0.name == name }) {
-                        program = .shell(command: match.command)
+                        command = match.command
                     } else {
                         failure = "the terminal preset \(name) no longer exists"
                     }
-                }
-                if failure == nil, let agent = info.agentID {
-                    if let agentCommand {
-                        do {
-                            program = .direct(try await agentCommand(agent, session, project))
-                        } catch {
-                            failure = (error as? ProtocolError)?.message ?? "\(error)"
-                        }
-                    } else {
-                        failure = "its agent's command can't be built"
-                    }
+                } else if info.command != nil {
+                    // No shell either: it would sit under the name of a program that isn't running.
+                    failure = "its command is never run again"
                 }
                 if failure == nil {
-                    info.command = program.displayCommand
+                    info.command = command
                     configuration = ptyConfiguration(
-                        program, environment: TerminalLaunch.environment(
-                            base: base, config: config, isAgent: info.agentID != nil, accountOverlay: program.accountOverlay,
-                            strippedVariables: program.strippedVariables, launchVariables: program.launchVariables
-                        ),
-                        workspace: workspace, size: PTYSize(cols: 80, rows: 24), isAgent: info.agentID != nil
+                        command: command, environment: TerminalLaunch.environment(base: base, config: config),
+                        workspace: workspace, size: PTYSize(cols: 80, rows: 24)
                     )
                 }
             } else {
@@ -910,7 +788,6 @@ extension TerminalSupervisor {
         exited.signal = nil
         hub.append(Data("[percolator: terminal not restored: \(failure)]\r\n".utf8), to: id)
         entries[id] = Entry(process: nil, sessionID: session.id, info: exited, size: PTYSize(cols: 80, rows: 24), scrollback: scrollback)
-        entries[id]?.notRestoredReason = failure
         hub.finish(id, .exited)
         do {
             try await store.updateSession(session.id) { session in
@@ -922,13 +799,6 @@ extension TerminalSupervisor {
         } catch {
             Self.logger.error("Couldn't record failed restore of \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
-    }
-
-    /// Why `restoreAll` couldn't restart this terminal (a removed account, a missing claude or workspace…); nil when it
-    /// was restored, exited on its own, or isn't known here. A hand-off that ends because of it reports this
-    /// (`SessionManager.endHandoff`).
-    func notRestoredReason(of id: TerminalID) -> String? {
-        entries[id]?.notRestoredReason
     }
 
     /// Records that the terminal came back (and which command it now runs). Failing to save only loses the flag.

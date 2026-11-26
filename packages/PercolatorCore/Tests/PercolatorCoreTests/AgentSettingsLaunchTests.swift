@@ -121,17 +121,6 @@ import PercolatorProtocol
         #expect(arguments(configured, nil).contains("--allow-dangerously-skip-permissions"))
     }
 
-    @Test func theTerminalGetsTheSameFlags() throws {
-        let config = try config(#"{"agent": {"appendSystemPrompt": "be brief"}}"#)
-        let settings = AgentSettings(model: "opus", effort: "max", permissionMode: "bypassPermissions")
-        #expect(ClaudeLaunch.terminalArguments(conversationID: Self.id, config: config, settings: settings, projectPath: "/code/app", workspace: URL(fileURLWithPath: "/code/app")) == [
-            "--resume", Self.id, "--model=opus", "--effort", "max", "--permission-mode", "bypassPermissions",
-            "--allow-dangerously-skip-permissions", "--append-system-prompt", "be brief",
-        ])
-        #expect(ClaudeLaunch.terminalArguments(conversationID: Self.id, config: config, settings: nil, projectPath: "/code/app",
-            workspace: URL(fileURLWithPath: "/code/app")) == ["--resume", Self.id, "--append-system-prompt", "be brief"])
-    }
-
     @Test func liveChangesAreTheFieldsThatChanged() {
         let old = AgentSettings(model: "opus", effort: "high", permissionMode: "plan")
         #expect(AgentSettings.changes(from: old, to: old) == SettingsChange(send: AgentSettings(), cleared: false))

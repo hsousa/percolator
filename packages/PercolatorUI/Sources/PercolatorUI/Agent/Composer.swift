@@ -4,8 +4,6 @@ import SwiftUI
 
 /// Why nothing can be sent from the composer (also locks a queued message's Edit and Send now, `QueueActions.locked`).
 public enum ComposerDisabledReason: Equatable, Sendable {
-    /// The conversation runs in a terminal tab (read-only here): no Interrupt either.
-    case terminal
     /// The agent's provider can't run on the host (#235): a running turn can still be interrupted.
     case providerUnavailable
 }
@@ -34,31 +32,19 @@ enum ComposerState {
     /// the text an attach or Edit left, raised together with its notice).
     static func dismissesNotice(newText: String, heldFor: String?) -> Bool { !newText.isEmpty && newText != heldFor }
 
-    /// Interrupt replaces Send only while a turn runs here; a terminal-mode conversation can't be interrupted from the composer.
-    static func showsInterrupt(isTurnActive: Bool, isDisabled: Bool) -> Bool { isTurnActive && !isDisabled }
-
-    /// Interrupt by disabled reason: only a terminal hand-off takes it away.
-    static func showsInterrupt(isTurnActive: Bool, disabled: ComposerDisabledReason?) -> Bool {
-        showsInterrupt(isTurnActive: isTurnActive, isDisabled: disabled == .terminal)
-    }
-
     /// Esc interrupts wherever Interrupt shows, as the CLI's does: in the field, a bare Esc the slash popover leaves
     /// (`handleSlashKey` first: an open popover only closes). In a full-screen window that Esc leaves full screen
     /// instead (#895); the next one interrupts. Where Esc wouldn't interrupt, full screen changes nothing.
-    static func escapeAction(
-        _ key: ComposerKey, isTurnActive: Bool, disabled: ComposerDisabledReason?, windowFullScreen: Bool
-    ) -> ComposerEscape {
-        guard key == .escape, showsInterrupt(isTurnActive: isTurnActive, disabled: disabled) else { return .none }
+    static func escapeAction(_ key: ComposerKey, isTurnActive: Bool, windowFullScreen: Bool) -> ComposerEscape {
+        guard key == .escape, isTurnActive else { return .none }
         return windowFullScreen ? .exitFullScreen : .interrupt
     }
 
     /// Esc outside the field (transcript, empty space) is a window shortcut, bound only on the window's focused surface
     /// (another agent or a terminal in the window keeps it) and never while the field has focus (its own Esc goes through
     /// the popover first).
-    static func bindsEscapeShortcut(
-        isTurnActive: Bool, disabled: ComposerDisabledReason?, fieldFocused: Bool, surfaceHasFocus: Bool
-    ) -> Bool {
-        showsInterrupt(isTurnActive: isTurnActive, disabled: disabled) && !fieldFocused && surfaceHasFocus
+    static func bindsEscapeShortcut(isTurnActive: Bool, fieldFocused: Bool, surfaceHasFocus: Bool) -> Bool {
+        isTurnActive && !fieldFocused && surfaceHasFocus
     }
 
     /// What the field becomes once a command run with `ranWith` finishes: emptied only while it still holds that text; nil
@@ -75,8 +61,8 @@ enum ComposerState {
 
     /// Whether the composer draws at all: always with a field. Without one (iOS until #437) only while it has something
     /// to offer or say: Interrupt, a notice or a failure.
-    static func showsCapsule(hasField: Bool, showsInterrupt: Bool, hasMessage: Bool) -> Bool {
-        hasField || showsInterrupt || hasMessage
+    static func showsCapsule(hasField: Bool, isTurnActive: Bool, hasMessage: Bool) -> Bool {
+        hasField || isTurnActive || hasMessage
     }
 
     /// Nothing but whitespace: nothing a queued message's Edit would overwrite.
@@ -123,7 +109,7 @@ struct ComposerInsertion: Equatable {
 /// and mode live in the `StatusBar` below it.
 ///
 /// A `/word` first goes through `SlashCommandPlan`: `/model`, `/effort`, `/permissions` (validated against `statusBar`, sent to
-/// `onPick`), `/terminal` (`onOpenTerminal`), `/clear` (`onClear`) and `/archive`, `/rename`, `/diff`, `/fork` (`sessionHooks`) run here; a command claude lists — the agent's united
+/// `onPick`), `/clear` (`onClear`) and `/archive`, `/rename`, `/diff`, `/fork` (`sessionHooks`) run here; a command claude lists — the agent's united
 /// with the caller's `projectCommands`, else its `hostCommands` — is a prompt; any other `/word` is sent after an inline notice. A capability whose hook
 /// is nil sends its command as a prompt.
 struct Composer: View {
@@ -132,7 +118,7 @@ struct Composer: View {
     let isTurnActive: Bool
     /// The field is first responder, both ways (`ComposerTextView.focus`: a plain Bool, not `FocusState`).
     let focus: Binding<Bool>
-    /// Why nothing can be sent from here (a terminal hand-off, an unavailable provider); nil: enabled.
+    /// Why nothing can be sent from here (an unavailable provider); nil: enabled.
     var disabled: ComposerDisabledReason?
     var isDisabled: Bool { disabled != nil }
     /// Called as a prompt is sent, before the daemon echoes it.
@@ -143,8 +129,6 @@ struct Composer: View {
     /// are needed for those commands to run here.
     var statusBar: StatusBarModel.Input?
     var onPick: ((AgentSettings) async -> Void)?
-    /// `/terminal` and the notice's "Open in terminal".
-    var onOpenTerminal: (() -> Void)?
     /// `/clear`; a throw is shown inline.
     var onClear: (() async throws -> Void)?
     /// `/archive`, `/rename`, `/diff` and `/fork`.
@@ -200,7 +184,7 @@ struct Composer: View {
         session: any ComposerAgent, isTurnActive: Bool, focus: Binding<Bool>, disabled: ComposerDisabledReason? = nil,
         initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in },
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
-        onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
+        onClear: (() async throws -> Void)? = nil,
         sessionHooks: SessionSlashHooks = SessionSlashHooks(), model: ComposerModel,
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         providerSlashCommands: Bool = true, attachments: ComposerAttachmentsInput? = nil,
@@ -225,7 +209,6 @@ struct Composer: View {
         self.onDraftChange = onDraftChange
         self.statusBar = statusBar
         self.onPick = onPick
-        self.onOpenTerminal = onOpenTerminal
         self.onClear = onClear
         self.sessionHooks = sessionHooks
         self.model = model
@@ -287,7 +270,7 @@ struct Composer: View {
         let rows = SlashPopoverRules.rows(
             for: token.query, provider: providerID, commands: knownCommands,
             native: SlashCommandRouter.availableNames(
-                hasStatus: hasSettingsCommands, canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil,
+                hasStatus: hasSettingsCommands, canClear: onClear != nil,
                 sessionCommands: sessionHooks.commands),
             details: commandDetails, usage: commandUsage.mapValues { $0.score(at: .now) })
         let key = SlashDismissal(text: text, range: token.range)
@@ -312,7 +295,7 @@ struct Composer: View {
         let anchor = anchorOffset.map { SlashAnchorRules.anchor(for: slashAnchorReport, offset: $0, in: text) }
             .map { $0.offsetBy(dx: slashFieldFrame.minX, dy: slashFieldFrame.minY) } ?? .pending
         let drawn = ComposerState.showsCapsule(
-            hasField: Self.hasField, showsInterrupt: showsInterrupt, hasMessage: notice != nil || session.failure != nil)
+            hasField: Self.hasField, isTurnActive: isTurnActive, hasMessage: notice != nil || session.failure != nil)
         attachmentHandling(Group { if drawn { capsule(slashAnchor: anchorOffset) } })
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashCapsuleFrame = $0 }
             .preference(key: SlashPopoverRequestKey.self, value: state.map { state in
@@ -348,7 +331,7 @@ struct Composer: View {
     private func capsule(slashAnchor: Int?) -> some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             if let notice {
-                ComposerNoticeView(notice: notice, onOpenTerminal: onOpenTerminal, onChoose: { apply($0.settings) })
+                ComposerNoticeView(notice: notice, onChoose: { apply($0.settings) })
                     .transition(.opacity)
             }
             if let failure = session.failure {
@@ -370,7 +353,7 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: ComposerMetrics.inputGap) {
                 if attachmentsInput != nil { attachMenu }
                 field(slashAnchor: slashAnchor)
-                if showsInterrupt {
+                if isTurnActive {
                     if showsSendWhileBusy {
                         sendButton.transition(.opacity.combined(with: .scale))
                     }
@@ -390,7 +373,7 @@ struct Composer: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
         // Outside the glass, so the capsule's height eases with the strip instead of jumping while the strip slides.
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsInterrupt && showsSendWhileBusy)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: isTurnActive && showsSendWhileBusy)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: attachments.isEmpty)
         .overlay { dropTarget }
         .overlay {
@@ -411,10 +394,8 @@ struct Composer: View {
         .accessibilityIdentifier("composer")
     }
 
-    /// The status bar draws under the composer (the surface hides it in terminal mode): the capsule's bottom gap shrinks.
-    private var showsStatusBar: Bool { hasSettingsCommands && disabled != .terminal }
-
-    private var showsInterrupt: Bool { ComposerState.showsInterrupt(isTurnActive: isTurnActive, disabled: disabled) }
+    /// The status bar draws under the composer: the capsule's bottom gap shrinks.
+    private var showsStatusBar: Bool { hasSettingsCommands }
 
     private func interrupt() { Task { await session.interrupt() } }
 
@@ -422,7 +403,7 @@ struct Composer: View {
     /// own (false).
     func handleEscape(_ key: ComposerKey) -> Bool {
         perform(ComposerState.escapeAction(
-            key, isTurnActive: isTurnActive, disabled: disabled, windowFullScreen: PlatformServices.keyWindowIsFullScreen))
+            key, isTurnActive: isTurnActive, windowFullScreen: PlatformServices.keyWindowIsFullScreen))
     }
 
     /// Esc outside the field: bound only where it interrupts, so it always does something.
@@ -441,7 +422,7 @@ struct Composer: View {
     /// window shortcut (the visible Interrupt keeps ⌘.).
     private var escapeShortcut: some View {
         let binds = ComposerState.bindsEscapeShortcut(
-            isTurnActive: isTurnActive, disabled: disabled, fieldFocused: focus.wrappedValue, surfaceHasFocus: surfaceHasFocus)
+            isTurnActive: isTurnActive, fieldFocused: focus.wrappedValue, surfaceHasFocus: surfaceHasFocus)
         return Button(action: escapeOutsideField) { EmptyView() }
             .buttonStyle(.plain)
             .keyboardShortcut(binds ? KeyboardShortcut(.escape, modifiers: []) : nil)
@@ -450,6 +431,7 @@ struct Composer: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
+
     private var showsSendWhileBusy: Bool { ComposerState.showsSendWhileBusy(text: text, isTurnActive: isTurnActive) }
 
     /// Send, alone while idle; beside Interrupt while a turn runs and there is text (the daemon queues it).
@@ -513,7 +495,7 @@ struct Composer: View {
         let action = SlashCommandPlan.action(
             for: prompt, known: known,
             status: hasSettingsCommands ? statusBar.map { StatusBarModel($0, now: .now) } : nil,
-            canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil, sessionCommands: sessionHooks.commands)
+            canClear: onClear != nil, sessionCommands: sessionHooks.commands)
         if let used = SlashCommandPlan.usedCommand(for: prompt, known: known, action: action) { onSlashCommandUsed?(used) }
         switch action {
         case .send:
@@ -528,10 +510,6 @@ struct Composer: View {
             model.notice = .choices(command: command, choices)
         case .apply(let settings):
             apply(settings)
-        case .openTerminal:
-            model.notice = nil
-            onOpenTerminal?()
-            model.clear(ifStill: prompt, in: target)
         case .clear:
             model.run(typed: prompt, in: target) { [onClear] in try await onClear?() }
         case .archive:

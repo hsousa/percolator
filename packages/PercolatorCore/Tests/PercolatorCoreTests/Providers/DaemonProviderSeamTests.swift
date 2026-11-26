@@ -73,7 +73,7 @@ import Testing
         #expect(info.permissionModes.map(\.value) == ["read-only", "auto", "full-access"])
         #expect(info.permissionModes.map(\.dangerous) == [false, false, true])
         #expect(info.effortLevels == ["low", "high"])
-        #expect(!info.terminalHandoff && !info.liveSettings && !info.backgroundTasks && !info.slashCommands)
+        #expect(!info.liveSettings && !info.backgroundTasks && !info.slashCommands)
         #expect(!info.askQuestion && !info.cost && !info.loginNeedsCode && !info.usageWindows)
         #expect(info.usageURL == nil)
     }

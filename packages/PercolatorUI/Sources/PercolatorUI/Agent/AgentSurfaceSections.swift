@@ -60,7 +60,7 @@ struct AgentTranscriptSection: View {
             isTurnActive: activity.isTurnActive,
             hasPendingAsk: !session.pendingRequests.isEmpty || !PendingQuestionInsertion.inRows(spawnApprovals).isEmpty
                 || !PendingQuestionInsertion.inRows(heldMessages).isEmpty,
-            retry: AgentSurfaceRules.canRetry(mode: activity.mode, block: providerBlock) ? retry : nil,
+            retry: providerBlock == nil ? retry : nil,
             hasMore: session.hasMore,
             isLoadingOlder: session.isLoadingOlder,
             loadOlder: { [session] in await session.loadOlder() },

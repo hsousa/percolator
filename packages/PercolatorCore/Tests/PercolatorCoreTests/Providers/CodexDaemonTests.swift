@@ -14,11 +14,11 @@ import Testing
         var store: StateStore { base.store }
         var agents: AgentSupervisor { base.agents }
 
-        /// The daemon's providers with `codex` (its mirror polling at the supervisor's own interval by default).
+        /// The daemon's providers with `codex`.
         static func make(
             version: String? = nil, allowUntested: Bool = false, appServer: Bool = true, conversationIdleTimeout: Duration = .seconds(600),
             hostCache: any HostCaching = NoHostCache(),
-            codex provider: CodexProvider = { var provider = CodexProvider.patient; provider.mirrorMinimumInterval = .zero; return provider }()
+            codex provider: CodexProvider = .patient
         ) async throws -> Fixture {
             let base = try await ManagerFixture.make(
                 conversationIdleTimeout: conversationIdleTimeout, hostCache: hostCache, providers: AgentProviders([ClaudeProvider(), provider])
@@ -489,7 +489,6 @@ import Testing
         var codex = CodexProvider.patient
         codex.historyTimeout = .milliseconds(300)
         codex.historyClock = clock
-        codex.mirrorMinimumInterval = .zero
         let f = try await Fixture.make(codex: codex)
         defer { f.base.temp.remove() }
         let session = try await sessionWithStoredThread(f)
@@ -559,7 +558,7 @@ import Testing
         await f.agents.stop([agentID])
     }
 
-    // MARK: History and hand-off
+    // MARK: History
 
     @Test(.timeLimit(.minutes(1)))
     func anEvictedConversationIsRebuiltFromCodexsPagedHistory() async throws {
@@ -593,124 +592,7 @@ import Testing
         #expect(agent.context == context)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func aHandoffMirrorsWhatTheTuiAddsAndEndsCleanly() async throws {
-        let f = try await Fixture.make()
-        defer { f.base.temp.remove() }
-        let session = try await f.codexSession()
-        let agentID = session.agents[0].id
-        try f.codex.enqueue(fixture: "resume", launch: 0)
-        var events = f.base.hub.subscribe().makeAsyncIterator()
-        try await f.prompt(session, "remember 42")
-        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
-        let thread = try #require(await f.agent(session)?.conversationID)
-        let before = await f.conversation(session)
-
-        // The mirror's server (it reads the thread's newest page, then pages forward) and the TUI (no scenario: the fake
-        // TUI only logs), started in either order.
-        let newest = try CodexRecorded.entries()
-        try f.codex.enqueue(try CodexHistoryTests.mirrorScript(newest: newest, backwards: "anchor"))
-        try f.codex.answer("page", with: CodexRecorded.served(CodexRecorded.page([newest[0]])))
-        let info = try await f.manager.openAgentInTerminal(OpenInTerminalParams(agentID: agentID, interrupt: false, cols: 100, rows: 30))
-        #expect(info.agentID == agentID)
-        #expect(await f.eventually { f.codex.launches().count == 3 })
-        let started = Array(f.codex.launches().dropFirst())
-        let tui = try #require(started.first { $0.first == "resume" })
-        #expect(Array(tui.suffix(2)) == ["--", thread])
-        #expect(started.contains(["app-server", "--listen", "stdio://"]))
-        #expect(await f.store.session(session.id)?.agents[0].mode == .terminal)
-
-        // A turn in the TUI reaches the rendered view.
-        let prompt = try CodexRecorded.entry("userMessage", id: "user-tui", turn: "t-tui", text: "asked in the TUI")
-        let reply = try CodexRecorded.entry("agentMessage", id: "msg-tui", turn: "t-tui", text: "answered in the TUI")
-        try f.codex.answer("page", with: CodexRecorded.served(CodexRecorded.page([newest[0], prompt, reply])))
-        #expect(await f.eventually { CodexHistoryTests.assistantTexts(await f.conversation(session)).last == "answered in the TUI" })
-        #expect(await f.conversation(session).items.count == before.items.count + 2, "history the conversation had isn't repeated")
-
-        // The return: the TUI goes, the mirror reads once more and goes, no newer thread is adopted.
-        let last = try CodexRecorded.entry("agentMessage", id: "msg-tui-2", turn: "t-tui", text: "just before the return")
-        try f.codex.answer("page", with: CodexRecorded.served(CodexRecorded.page([newest[0], prompt, reply, last])))
-        try f.codex.enqueue(try CodexRecorded.preamble() + ["#request thread/list", CodexRecorded.answer("thread/list", CodexRecorded.page([]))])
-        let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: agentID))
-        #expect(returned.agents[0].mode == .rendered)
-        #expect(returned.agents[0].conversationID == thread)
-        #expect(returned.agents[0].previousConversationIDs.isEmpty)
-        #expect(returned.terminals.isEmpty)
-        #expect(CodexHistoryTests.assistantTexts(await f.conversation(session)).suffix(2) == ["answered in the TUI", "just before the return"])
-        let tuiLaunch = try #require(f.codex.launches().firstIndex { $0.first == "resume" })
-        #expect(f.codex.launchHasExited(3 - tuiLaunch), "the mirror's server is gone")
-        #expect(await f.eventually { f.codex.launchHasExited(tuiLaunch) }, "the TUI is gone")
-        #expect(await f.eventually { f.codex.launchHasExited(3) }, "the adoption lookup is gone")
-        let lookup = try #require(f.codex.stdinMessages().last { $0["method"] == .string("thread/list") })
-        #expect(lookup["params"]?["cwd"]?.arrayValue?.isEmpty == false)
-        // The mirror's server is gone and its polling ended with the return: nothing can read the thread any more.
-        let settled = await f.conversation(session).items.count
-        let reads = f.codex.sentMethods().filter { $0 == "thread/items/list" }.count
-        try f.codex.answer("page", with: CodexRecorded.served(CodexRecorded.page([newest[0], prompt, reply, last, try CodexRecorded.entry(
-            "agentMessage", id: "msg-late", turn: "t-tui", text: "late"
-        )])))
-        #expect(f.codex.sentMethods().filter { $0 == "thread/items/list" }.count == reads)
-        #expect(await f.conversation(session).items.count == settled)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aThreadTheTuiStartedBecomesTheAgentsThread() async throws {
-        let f = try await Fixture.make()
-        defer { f.base.temp.remove() }
-        let session = try await f.codexSession()
-        let agentID = session.agents[0].id
-        try f.codex.enqueue(fixture: "resume", launch: 0)
-        var events = f.base.hub.subscribe().makeAsyncIterator()
-        try await f.prompt(session, "remember 42")
-        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
-        let thread = try #require(await f.agent(session)?.conversationID)
-
-        try f.codex.enqueue(try CodexHistoryTests.mirrorScript(newest: [], backwards: nil))
-        try f.codex.answer("page", with: CodexRecorded.served(CodexRecorded.page([])))
-        _ = try await f.manager.openAgentInTerminal(OpenInTerminalParams(agentID: agentID, interrupt: false, cols: 100, rows: 30))
-        #expect(await f.eventually { f.codex.launches().count == 3 })
-
-        // `/clear` in the TUI started a thread there; the lookup reports it (and the agent's own thread is excluded).
-        let created = try #require(await f.store.session(session.id)?.terminals.first?.createdAt)
-        let fresh = try CodexHistoryTests.listedThread("01a19999-0000-7000-8000-000000000001", createdAt: created.addingTimeInterval(1))
-        let own = try CodexHistoryTests.listedThread(thread, createdAt: created.addingTimeInterval(1))
-        try f.codex.enqueue(try CodexRecorded.preamble() + ["#request thread/list", CodexRecorded.answer("thread/list", CodexRecorded.page([fresh, own]))])
-        // The adopted thread is rebuilt: empty.
-        try f.codex.enqueue(try CodexRecorded.preamble() + CodexRecorded.read() + [
-            "#request thread/items/list", CodexRecorded.answer("thread/items/list", CodexRecorded.page([])),
-            "#request thread/turns/list", CodexRecorded.answer("thread/turns/list", CodexRecorded.page([])),
-        ])
-        let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: agentID))
-        #expect(returned.agents[0].conversationID == "01a19999-0000-7000-8000-000000000001")
-        #expect(returned.agents[0].previousConversationIDs == [thread])
-        #expect(await f.eventually { await f.conversation(session).items.isEmpty })
-    }
-
     // MARK: Accounts
-
-    @Test(.timeLimit(.minutes(1)))
-    func theHandoffOfACodexAgentPinnedToACodexAccountRunsUnderItsCodexHome() async throws {
-        let f = try await Fixture.make()
-        defer { f.base.temp.remove() }
-        let shared = f.base.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
-        try Data("model = \"x\"".utf8).write(to: shared.appending(path: "config.toml"))
-        try Data("login".utf8).write(to: shared.appending(path: "auth.json"))
-        let account = try await f.base.accounts.create(label: "Codex work", provider: .codex)
-        let created = try await f.codexSession(accountID: account.id)
-        let session = try await f.store.updateSession(created.id) { $0.agents[0].conversationID = Self.turnThread }
-        let project = try await f.project()
-
-        let program = try await f.agents.terminalCommand(for: session.agents[0], in: session, project: project)
-        let directory = await f.base.accounts.credentialDirectory(account.id)
-        #expect(program.accountOverlay == ["CODEX_HOME": directory.path])
-        // Seeded from the shared ~/.codex: the config is linked, the login never is.
-        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: directory.appending(path: "config.toml").path) == shared.appending(path: "config.toml").path)
-        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "auth.json").path))
-        #expect(program.executable.path == f.codex.executable.path)
-        #expect(program.arguments.first == "resume")
-        #expect(program.arguments.last == Self.turnThread)
-    }
 
     @Test(.timeLimit(.minutes(1)))
     func aLaunchRecreatesADeletedCodexAccountDirectoryAndRunsUnderIt() async throws {

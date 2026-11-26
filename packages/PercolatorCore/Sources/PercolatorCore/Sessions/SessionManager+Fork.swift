@@ -14,7 +14,7 @@ extension SessionManager {
               let agent = source.agents.first(where: { $0.id == params.agentID }) else {
             throw ProtocolError(code: .notFound, message: "No agent \(params.agentID) in session \(params.sessionID)")
         }
-        try Self.checkForkable(source, agent: agent)
+        try Self.checkForkable(source)
         // Counted with no suspension after the lookup, like `createSession`: a removal marked before refuses it.
         guard let project = await store.project(source.projectID), beginProjectCreate(project.id) else {
             throw ProtocolError(code: .notFound, message: "No such project \(source.projectID)")
@@ -74,22 +74,18 @@ extension SessionManager {
         return SessionCreated(session: await store.session(session.id) ?? session)
     }
 
-    /// The refusals that depend only on the source as read: archived (`invalidRequest`) and an agent in a terminal
-    /// (`inTerminal`: a TUI turn never sets `Agent.turn`, so an open turn can't be told from a finished one).
-    private static func checkForkable(_ source: Session, agent: Agent) throws {
+    /// The refusal that depends only on the source as read: archived (`invalidRequest`).
+    private static func checkForkable(_ source: Session) throws {
         guard source.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(source.name) is archived") }
-        guard agent.mode == .rendered else {
-            throw ProtocolError(code: .inTerminal, message: "\(source.name)'s conversation is open in a terminal; return to the rendered view first.")
-        }
     }
 
     /// Re-reads the source right before the fork is inserted: it may have been archived (or its worktree removed) while
     /// the transcript and worktree were being made. Same codes as the early checks.
     func recheckForkSource(_ sessionID: SessionID, agentID: AgentID) async throws {
-        guard let source = await store.session(sessionID), let agent = source.agents.first(where: { $0.id == agentID }) else {
+        guard let source = await store.session(sessionID), source.agents.contains(where: { $0.id == agentID }) else {
             throw ProtocolError(code: .notFound, message: "No agent \(agentID) in session \(sessionID)")
         }
-        try Self.checkForkable(source, agent: agent)
+        try Self.checkForkable(source)
         if case let .worktree(path, _, _, _) = source.workspace, !FileManager.default.fileExists(atPath: path) {
             throw ProtocolError(code: .worktreeMissing, message: "\(source.name)'s worktree was removed")
         }

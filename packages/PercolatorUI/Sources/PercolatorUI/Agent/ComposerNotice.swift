@@ -22,36 +22,24 @@ enum ComposerNotice: Equatable {
         }
     }
 
-    /// The unknown-command note: it points at the terminal only when "Open in terminal" is offered.
-    static func unknownCommandMessage(_ name: String, canOpenTerminal: Bool) -> String {
-        canOpenTerminal
-            ? String(localized: "/\(name) isn't a command this agent lists. It was sent as a message; the terminal may know it.", bundle: .module)
-            : String(localized: "/\(name) isn't a command this agent lists. It was sent as a message.", bundle: .module)
+    static func unknownCommandMessage(_ name: String) -> String {
+        String(localized: "/\(name) isn't a command this agent lists. It was sent as a message.", bundle: .module)
     }
 }
 
 struct ComposerNoticeView: View {
     let notice: ComposerNotice
-    /// nil hides "Open in terminal".
-    let onOpenTerminal: (() -> Void)?
     let onChoose: (SlashChoice) -> Void
 
     var body: some View {
         switch notice {
         case .unknownCommand(let name):
-            HStack(spacing: Spacing.m) {
-                Label {
-                    Text(verbatim: ComposerNotice.unknownCommandMessage(name, canOpenTerminal: onOpenTerminal != nil))
-                } icon: {
-                    Image(systemName: "info.circle")
-                }
-                .font(.caption).foregroundStyle(.secondary)
-                if let onOpenTerminal {
-                    Button(action: onOpenTerminal) { Text("Open in terminal", bundle: .module) }
-                        .linkButtonStyle().font(.caption)
-                        .accessibilityIdentifier("composer-open-terminal")
-                }
+            Label {
+                Text(verbatim: ComposerNotice.unknownCommandMessage(name))
+            } icon: {
+                Image(systemName: "info.circle")
             }
+            .font(.caption).foregroundStyle(.secondary)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("composer-unknown-command")
         case .invalid(let message):

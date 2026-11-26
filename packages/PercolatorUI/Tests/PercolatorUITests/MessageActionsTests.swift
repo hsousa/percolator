@@ -159,22 +159,7 @@ import Testing
         #expect(actions.filter { $0.id != "edit" }.allSatisfy { $0.isEnabled })
     }
 
-    /// In a terminal nothing can be sent and the composer is disabled: Send now and Edit show disabled with the reason,
-    /// Cancel (and Copy) still work.
-    @Test func inATerminalOnlyCancelAndCopyStayEnabled() throws {
-        let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: true)))
-        for canEdit in [true, false] {
-            let actions = MessageActions.actions(for: target, context: queueContext(QueueRecorder(), canEdit: canEdit, locked: .terminal))
-            #expect(actions.map(\.id) == ["copy", "edit", "cancel", "send-now"])
-            #expect(actions.filter(\.isEnabled).map(\.id) == ["copy", "cancel"])
-            for id in ["edit", "send-now"] {
-                let action = try #require(actions.first { $0.id == id })
-                #expect(action.detail == "The conversation is open in a terminal; return to the rendered view first.")
-            }
-        }
-    }
-
-    /// An unavailable provider (#235) locks Edit and Send now the same way, and says why: not the terminal wording.
+    /// An unavailable provider (#235) locks Edit and Send now and says why; Cancel (and Copy) still work.
     @Test func whileTheProviderIsUnavailableOnlyCancelAndCopyStayEnabledWithItsReason() throws {
         let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: true)))
         for canEdit in [true, false] {

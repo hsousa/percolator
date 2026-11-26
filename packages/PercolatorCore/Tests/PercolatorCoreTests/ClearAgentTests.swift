@@ -234,17 +234,6 @@ private actor Once {
     // MARK: Refusals
 
     @Test(.timeLimit(.minutes(1)))
-    func aConversationInATerminalIsRefusedWithInTerminal() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let idle = try await idleAgent(f)
-        _ = try await handOff(f, idle.agent)
-        let error = await #expect(throws: ProtocolError.self) { try await f.manager.clearAgent(AgentTarget(agentID: idle.agent)) }
-        #expect(error?.code == .inTerminal)
-        #expect(try #require(await f.store.session(idle.session.id)).agents[0].conversationID == idle.claudeID)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
     func aRunningTurnIsRefusedWithTurnActiveAndNothingChanges() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

@@ -445,7 +445,7 @@ public struct ProjectBranches: Codable, Hashable, Sendable {
 public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringConvertible {
     public enum Code: String, Codable, Hashable, Sendable, CaseIterable {
         case invalidRequest, notFound, gitFailed, workspaceDirty, versionMismatch, internalError, sessionBusy, launchFailed
-        case notAGitRepo, turnActive, inTerminal, invalidTint
+        case notAGitRepo, turnActive, invalidTint
         case accountLocked, accountUnavailable, accountExists, accountInUse
         case pairingBusy, notPaired
         case invitationInvalid, invitationExpired, invitationUsed, remoteUnavailable, invalidBranchName
@@ -760,22 +760,6 @@ public struct DiffFileParams: Codable, Hashable, Sendable {
     public init(sessionID: SessionID, path: String) {
         self.sessionID = sessionID
         self.path = path
-    }
-}
-
-/// `agent.openInTerminal`: moves the agent's conversation into a terminal tab running `claude --resume`.
-public struct OpenInTerminalParams: Codable, Hashable, Sendable {
-    public var agentID: AgentID
-    /// Stop a running turn to hand off. Without it a running turn is refused with `turnActive`.
-    public var interrupt: Bool
-    public var cols: UInt16
-    public var rows: UInt16
-
-    public init(agentID: AgentID, interrupt: Bool, cols: UInt16, rows: UInt16) {
-        self.agentID = agentID
-        self.interrupt = interrupt
-        self.cols = cols
-        self.rows = rows
     }
 }
 

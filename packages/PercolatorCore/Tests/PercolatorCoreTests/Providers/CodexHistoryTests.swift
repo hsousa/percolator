@@ -120,7 +120,7 @@ enum CodexRecorded {
 }
 
 /// `CodexProvider`'s history through a short-lived app-server, against `FakeCodex`: the rebuild (paging, budget, turn
-/// results, failures), the thread check, the hand-off mirror, the adoption lookup and the catalog probe.
+/// results, failures), the thread check and the catalog probe.
 @Suite(.timeLimit(.minutes(1))) struct CodexHistoryTests {
     typealias Recorded = CodexRecorded
 
@@ -134,8 +134,6 @@ enum CodexRecorded {
             temp = try TempDir()
             fake = try FakeCodex.make(in: temp.url)
             provider.historyTimeout = timeout
-            // The mirror tests poll at their own pace.
-            provider.mirrorMinimumInterval = .zero
         }
 
         var context: HistoryContext { context(attachments: nil) }
@@ -267,30 +265,6 @@ enum CodexRecorded {
             #expect(resolved.attachments == (expected == nil ? nil : [PromptAttachment(number: 2, id: image.id, info: image)]))
             rig.expectEveryLaunchGone()
         }
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aMirrorPublishesStoreImagesWhenGivenTheAttachmentDirectory() async throws {
-        let (store, directory) = try AttachmentResolutionTests.makeStore()
-        defer { store.remove() }
-        let image = AttachmentResolutionTests.image
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        let old = try Recorded.entry("agentMessage", id: "msg-old", turn: "t0", text: "already shown")
-        try rig.fake.enqueue(try Self.mirrorScript(newest: [old], backwards: "anchor"))
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([old])))
-        let published = Published()
-        let mirror = await rig.provider.makeMirror(
-            conversationID: Recorded.thread, context: rig.context(attachments: directory), interval: .milliseconds(20), publish: published.publish
-        )
-        await mirror.start()
-        let prompt = try Recorded.entry("userMessage", id: "user-1", turn: "t1", text: "see [Image #1]", images: [Self.path(directory, image, "shot.png")])
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([old, prompt])))
-        #expect(await TerminalProbe.eventually { Self.userTexts(published.conversation) == ["see [Image #1]"] })
-        let message = published.all.compactMap { event -> UserMessage? in if case .userMessage(let message) = event { message } else { nil } }.first
-        #expect(message?.attachments == [Self.placeholder(image, 1)])
-        await mirror.stop()
-        rig.expectEveryLaunchGone()
     }
 
     static func conversation(_ history: RebuiltHistory) -> Conversation {
@@ -547,7 +521,6 @@ enum CodexRecorded {
         var context = rig.context
         context.binary = nil
         #expect(await rig.provider.rebuildHistory(conversationID: Recorded.thread, context: context, byteBudget: 1 << 20) == nil)
-        #expect(await rig.provider.conversationsCreated(since: .distantPast, excluding: [], context: context).isEmpty)
         #expect(await !rig.provider.hasConversation("-h", context: rig.context, searchAllFolders: true))
         #expect(await rig.provider.rebuildHistory(conversationID: "--x", context: rig.context, byteBudget: 1 << 20) == nil)
         #expect(rig.fake.launchPIDs().isEmpty)
@@ -628,291 +601,6 @@ enum CodexRecorded {
             }
         }
         #expect(order == ["user-0", "msg-0", "exec-0", "result:interrupted", "user-1", "msg-1", "result:success", "user-2", "result:success"])
-    }
-
-    // MARK: Hand-off mirror
-
-    /// A mirror script: the server opens and, with nothing in between (no resume: 0.165.0 refuses one while the TUI
-    /// writes the thread, and lists it all the same), lists its newest page (`newest`, with `next` beside `backwards`
-    /// as Codex gives both), then answers every forward page from the file `page`.
-    static func mirrorScript(newest: [JSONValue], backwards: String?, next: String? = nil) throws -> [String] {
-        try Recorded.preamble() + [
-            "#request thread/items/list", Recorded.answer("thread/items/list", Recorded.page(newest, next: next, backwards: backwards)),
-            "#serve thread/items/list page",
-        ]
-    }
-
-    final class Published: Sendable {
-        let events = Mutex<[AgentEvent]>([])
-        var publish: @Sendable (AgentEvent) -> Void { { event in self.events.withLock { $0.append(event) } } }
-        var all: [AgentEvent] { events.withLock { $0 } }
-        var conversation: Conversation {
-            var conversation = Conversation()
-            for event in all { conversation.apply(event) }
-            return conversation
-        }
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aMirrorPublishesWhatTheTuiAddsFromTheThreadsEndAndStopsCleanly() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        let old = try Recorded.entry("agentMessage", id: "msg-old", turn: "t0", text: "already shown")
-        try rig.fake.enqueue(try Self.mirrorScript(newest: [old], backwards: "anchor"))
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([old])))
-        let published = Published()
-        let mirror = await rig.provider.makeMirror(conversationID: Recorded.thread, context: rig.context, interval: .milliseconds(20), publish: published.publish)
-        #expect(rig.fake.launchPIDs().isEmpty, "nothing runs before start")
-
-        await mirror.start()
-        #expect(rig.fake.launchPIDs().count == 1)
-        #expect(await TerminalProbe.eventually { rig.requests("thread/items/list").count >= 3 })
-        #expect(published.all.isEmpty, "what the thread held at start is already in the conversation")
-
-        // The TUI runs a turn: its prompt, a command still running, then its reply.
-        let prompt = try Recorded.entry("userMessage", id: "user-1", turn: "t1", text: "from the TUI")
-        let running = try Recorded.entry("commandExecution", id: "exec-1", turn: "t1", status: "inProgress")
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([old, prompt, running])))
-        #expect(await TerminalProbe.eventually { Self.userTexts(published.conversation) == ["from the TUI"] })
-        #expect(published.conversation.toolResults.isEmpty, "a running command waits")
-        let done = try Recorded.entry("commandExecution", id: "exec-1", turn: "t1")
-        let reply = try Recorded.entry("agentMessage", id: "msg-1", turn: "t1", text: "done in the TUI")
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([old, prompt, done, reply])))
-        #expect(await TerminalProbe.eventually { Self.assistantTexts(published.conversation) == ["done in the TUI"] })
-        #expect(published.conversation.toolResults["exec-1"]?.isError == false)
-        // Forward from the newest item's position, oldest first (the newest item listed has no cursor to re-anchor at).
-        let forward = rig.requests("thread/items/list").dropFirst().filter { $0["sortDirection"] == .string("asc") }
-        #expect(forward.allSatisfy { $0["cursor"] == .string("anchor") })
-        #expect(rig.requests("thread/items/list").first?["sortDirection"] == .string("desc"))
-
-        await mirror.stop()
-        #expect(rig.fake.launchHasExited(0))
-        #expect(rig.fake.sentMethods().filter { $0 != "thread/items/list" } == ["initialize", "initialized"], "it only lists items: no resume, no read")
-        rig.expectEveryLaunchGone()
-        // Its polling ended and its server is gone: nothing reads the thread any more.
-        let count = published.all.count
-        let reads = rig.requests("thread/items/list").count
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([old, prompt, done, reply, try Recorded.entry("agentMessage", id: "msg-2", turn: "t2", text: "late")])))
-        #expect(rig.requests("thread/items/list").count == reads)
-        #expect(published.all.count == count, "nothing is published once stop returns")
-        // Each item once.
-        #expect(Self.userTexts(published.conversation) == ["from the TUI"])
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aMirrorsStopReadsWhatWasWrittenJustBefore() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        try rig.fake.enqueue(try Self.mirrorScript(newest: [], backwards: nil))
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([])))
-        let published = Published()
-        // No poll before the stop: only its final read can see the reply.
-        let mirror = await rig.provider.makeMirror(conversationID: Recorded.thread, context: rig.context, interval: .seconds(600), publish: published.publish)
-        await mirror.start()
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([try Recorded.entry("agentMessage", id: "msg-1", turn: "t1", text: "last words")])))
-        await mirror.stop()
-        #expect(Self.assistantTexts(published.conversation) == ["last words"])
-        // An empty thread is read forward from its start.
-        #expect(rig.requests("thread/items/list").last?["cursor"] == nil)
-        rig.expectEveryLaunchGone()
-        await mirror.start()
-        #expect(rig.fake.launchPIDs().count == 1, "a stopped mirror never starts again")
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aMirrorStoppedBeforeItStartsOrDroppedSpawnsNothing() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        let published = Published()
-        let stopped = await rig.provider.makeMirror(conversationID: Recorded.thread, context: rig.context, interval: .milliseconds(10), publish: published.publish)
-        await stopped.stop()
-        await stopped.start()
-        do {
-            _ = await rig.provider.makeMirror(conversationID: Recorded.thread, context: rig.context, interval: .milliseconds(10), publish: published.publish)
-        }
-        // Making one acquires nothing and only `start()` spawns: there is nothing to wait for.
-        #expect(rig.fake.launchPIDs().isEmpty)
-        #expect(published.all.isEmpty)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aMirrorWhoseFirstReadIsRefusedStopsWithoutPolling() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        // What 0.165.0 answers `thread/items/list` for a thread it doesn't have.
-        try rig.fake.enqueue(try Recorded.preamble() + [
-            "#request thread/items/list", Recorded.refusal("thread/items/list", "thread/items/list is not supported yet", code: -32_601),
-        ])
-        let published = Published()
-        let mirror = await rig.provider.makeMirror(conversationID: Recorded.thread, context: rig.context, interval: .milliseconds(10), publish: published.publish)
-        await mirror.start()
-        await mirror.stop()
-        #expect(rig.requests("thread/items/list").count == 1, "no poll and no final read")
-        #expect(!rig.fake.sentMethods().contains("thread/resume"))
-        #expect(published.all.isEmpty)
-        rig.expectEveryLaunchGone()
-    }
-
-    /// As observed against 0.165.0: a `desc` page gives a `backwardsCursor` (that includes its newest item) and a
-    /// `nextCursor` (that doesn't); an `asc` read from the `backwardsCursor` starts with that newest item again.
-    @Test(.timeLimit(.minutes(1)))
-    func aMirrorReadsForwardFromTheBackwardsCursorAndSkipsTheAnchorItLists() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        let older = try Recorded.entry("agentMessage", id: "msg-older", turn: "t0", text: "older")
-        // The newest item is a command an ended turn left running: it is the anchor, seen, and never waited on.
-        let anchor = try Recorded.entry("commandExecution", id: "exec-anchor", turn: "t0", status: "inProgress")
-        try rig.fake.enqueue(try Self.mirrorScript(newest: [anchor, older], backwards: "back-anchor", next: "next-older"))
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([anchor])))
-        let published = Published()
-        let mirror = await rig.provider.makeMirror(conversationID: Recorded.thread, context: rig.context, interval: .milliseconds(20), publish: published.publish)
-        await mirror.start()
-        #expect(await TerminalProbe.eventually { rig.requests("thread/items/list").count >= 3 })
-        #expect(published.all.isEmpty, "the anchor the forward page includes is already in the conversation")
-
-        let prompt = try Recorded.entry("userMessage", id: "user-1", turn: "t1", text: "from the TUI")
-        let reply = try Recorded.entry("agentMessage", id: "msg-1", turn: "t1", text: "done in the TUI")
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([anchor, prompt, reply])))
-        #expect(await TerminalProbe.eventually { Self.assistantTexts(published.conversation) == ["done in the TUI"] })
-        await mirror.stop()
-
-        let conversation = published.conversation
-        #expect(Self.userTexts(conversation) == ["from the TUI"])
-        #expect(!CodexDaemonTests.hasToolUse("exec-anchor", in: conversation), "the anchor is never published")
-        #expect(conversation.toolResults["exec-anchor"] == nil)
-        let forward = rig.requests("thread/items/list").filter { $0["sortDirection"] == .string("asc") }
-        #expect(!forward.isEmpty)
-        #expect(forward.allSatisfy { $0["cursor"] != .string("next-older") }, "never the nextCursor, which reads away from the end")
-        #expect(forward.first?["cursor"] == .string("back-anchor"))
-        rig.expectEveryLaunchGone()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aCommandLeftRunningByAnEndedTurnNeverStallsTheMirror() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        try rig.fake.enqueue(try Self.mirrorScript(newest: [], backwards: nil))
-        // Turn t1 left its command running (no `item/completed` ever comes); t2 follows, filling the page; one more
-        // item is on the next page.
-        let running = try Recorded.entry("commandExecution", id: "exec-1", turn: "t1", status: "inProgress")
-        let next = try Recorded.entry("userMessage", id: "user-2", turn: "t2", text: "next turn")
-        let replies = try (0 ..< CodexHistory.pageSize - 2).map { try Recorded.entry("agentMessage", id: "msg-\($0)", turn: "t2", text: "reply \($0)") }
-        let last = try Recorded.entry("agentMessage", id: "msg-last", turn: "t3", text: "one more")
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([running, next] + replies, next: "p2")))
-        try rig.fake.answer("page", when: #""cursor":"p2""#, with: Recorded.served(Recorded.page([last])))
-        let published = Published()
-        let mirror = await rig.provider.makeMirror(conversationID: Recorded.thread, context: rig.context, interval: .seconds(600), publish: published.publish)
-        await mirror.start()
-        await mirror.stop()
-
-        let conversation = published.conversation
-        #expect(Self.userTexts(conversation) == ["next turn"])
-        #expect(Self.assistantTexts(conversation).filter { $0.hasPrefix("reply ") }.count == replies.count)
-        #expect(Self.assistantTexts(conversation).last == "one more")
-        #expect(CodexDaemonTests.hasToolUse("exec-1", in: conversation))
-        #expect(conversation.toolResults["exec-1"] == CodexItemMapper.unfinished(toolUseID: "exec-1", reason: .turnEnded(status: nil)))
-        rig.expectEveryLaunchGone()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aCaughtUpMirrorReanchorsAtTheNewestItemWithoutLosingOne() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        let old = try Recorded.entry("agentMessage", id: "msg-old", turn: "t0", text: "already shown")
-        try rig.fake.enqueue(try Self.mirrorScript(newest: [old], backwards: "anchor"))
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([old])))
-        let published = Published()
-        let mirror = await rig.provider.makeMirror(conversationID: Recorded.thread, context: rig.context, interval: .milliseconds(20), publish: published.publish)
-        let desc = #""sortDirection":"desc""#
-        @Sendable func forward(_ cursor: String) -> Int {
-            rig.requests("thread/items/list").filter { $0["sortDirection"] == .string("asc") && $0["cursor"] == .string(cursor) }.count
-        }
-        @Sendable func reanchors() -> Int { rig.requests("thread/items/list").filter { $0["limit"] == .number(1) }.count }
-        await mirror.start()
-        #expect(await TerminalProbe.eventually { forward("anchor") >= 3 })
-        #expect(reanchors() == 0, "re-reading the one anchor item asks for nothing more")
-
-        // m1 arrives; by the re-anchoring read m2 has come too: the mirror hasn't seen it, so it keeps its cursor.
-        let first = try Recorded.entry("agentMessage", id: "msg-1", turn: "t1", text: "first")
-        let second = try Recorded.entry("agentMessage", id: "msg-2", turn: "t1", text: "second")
-        try rig.fake.answer("page", when: desc, with: Recorded.served(Recorded.page([second], backwards: "a2")))
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([old, first])))
-        #expect(await TerminalProbe.eventually { reanchors() >= 2 })
-        #expect(Self.assistantTexts(published.conversation) == ["first"])
-        #expect(forward("a2") == 0)
-
-        // m2 reaches the forward read: published, then the mirror re-anchors at it.
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([old, first, second])))
-        #expect(await TerminalProbe.eventually { forward("a2") >= 1 })
-        // From there Codex lists the anchor alone: one item per poll, no more re-anchoring.
-        try rig.fake.answer("page", with: Recorded.served(Recorded.page([second])))
-        let seenFrom = forward("a2")
-        #expect(await TerminalProbe.eventually { forward("a2") >= seenFrom + 2 })
-        let settled = reanchors()
-        #expect(await TerminalProbe.eventually { forward("a2") >= seenFrom + 5 })
-        #expect(reanchors() == settled)
-        await mirror.stop()
-        #expect(Self.assistantTexts(published.conversation) == ["first", "second"], "each once, none lost")
-        rig.expectEveryLaunchGone()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aStopDuringAHungStartReturnsAtOnce() async throws {
-        let rig = try Rig(timeout: .seconds(30))
-        defer { rig.temp.remove() }
-        try rig.fake.enqueue(try Recorded.preamble() + ["#request thread/items/list", "#hang"])
-        let published = Published()
-        let mirror = await rig.provider.makeMirror(conversationID: Recorded.thread, context: rig.context, interval: .milliseconds(20), publish: published.publish)
-        let starting = Task { await mirror.start() }
-        #expect(try await rig.fake.waitForStdinLine(containing: #""thread/items/list""#) != nil)
-        let stopping = ContinuousClock.now
-        await mirror.stop()
-        await starting.value
-        #expect(ContinuousClock.now - stopping < .seconds(28), "not the first read's 30 s timeout")
-        #expect(rig.requests("thread/items/list").count == 1, "no poll and no final read")
-        #expect(published.all.isEmpty)
-        rig.expectEveryLaunchGone()
-    }
-
-    // MARK: Adoption
-
-    static func listedThread(_ id: String, createdAt: Date) throws -> JSONValue {
-        let recorded = try #require(try Recorded.answers("thread/resume").first?["result"]?["thread"])
-        return Recorded.with(recorded, ["id": .string(id), "createdAt": .number(createdAt.timeIntervalSince1970.rounded(.down))])
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func theThreadsCreatedSinceTheHandoffAreTheNewOnesNotExcluded() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        let since = Date(timeIntervalSince1970: 1_793_479_700.4)
-        let threads = [
-            try Self.listedThread("thread-new", createdAt: since.addingTimeInterval(5)),
-            try Self.listedThread("thread-same-second", createdAt: since),
-            try Self.listedThread("thread-known", createdAt: since.addingTimeInterval(3)),
-            try Self.listedThread("thread-old", createdAt: since.addingTimeInterval(-60)),
-        ]
-        try rig.fake.enqueue(try Recorded.preamble() + [
-            "#request thread/list", Recorded.answer("thread/list", Recorded.page(threads, next: "more")),
-        ])
-        let created = await rig.provider.conversationsCreated(since: since, excluding: ["thread-known"], context: rig.context)
-        #expect(created == ["thread-new", "thread-same-second"])
-        // Older threads end the lookup: no second page.
-        let requests = rig.requests("thread/list")
-        #expect(requests.count == 1)
-        #expect(requests.first?["cwd"]?.arrayValue?.contains(.string(rig.temp.url.path)) == true)
-        #expect(requests.first?["sortKey"] == .string("created_at"))
-        #expect(requests.first?["sortDirection"] == .string("desc"))
-        rig.expectEveryLaunchGone()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aThreadListCodexRefusesAdoptsNothing() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        try rig.fake.enqueue(try Recorded.preamble() + ["#request thread/list", Recorded.refusal("thread/list", "unknown method")])
-        #expect(await rig.provider.conversationsCreated(since: .distantPast, excluding: [], context: rig.context).isEmpty)
-        rig.expectEveryLaunchGone()
     }
 
     // MARK: Catalog probe

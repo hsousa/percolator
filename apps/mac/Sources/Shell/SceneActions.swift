@@ -7,16 +7,6 @@ import SwiftUI
 /// What the menu commands can do in a window. The focused value is the window's `SceneModel` (a reference type, so it
 /// doesn't change every body evaluation); `SessionCommands` builds this on demand, and each action resolves the
 /// selected session when it runs.
-extension Session {
-    /// The "Open Agent in Terminal" commands apply to a rendered agent whose provider can run on the host (#235: the
-    /// hand-off launches its binary; `ProviderAvailability.composerBlock`, nil before providers are reported). One already
-    /// in a terminal has nothing to open.
-    func canOpenAgentInTerminal(providers: [ProviderInfo]) -> Bool {
-        guard let agent = agents.first, agent.mode != .terminal else { return false }
-        return ProviderAvailability.composerBlock(provider: agent.resolvedProvider, providers: providers) == nil
-    }
-}
-
 @MainActor
 struct SceneActions {
     let scene: SceneModel
@@ -29,7 +19,6 @@ struct SceneActions {
     var pasteboard: NSPasteboard = .general
 
     var hasSession: Bool { scene.selectedSessionID != nil }
-    var canOpenAgentInTerminal: Bool { current?.canOpenAgentInTerminal(providers: store.providers) ?? false }
 
     private var workspace: WorkspaceActions { WorkspaceActions(store: store, scene: scene) }
     private var current: Session? { scene.selectedSession(in: store) }
@@ -42,11 +31,6 @@ struct SceneActions {
     func newTerminal() {
         guard let session = current else { return }
         Task { await workspace.openTerminal(in: session) }
-    }
-
-    func openAgentInTerminal() {
-        guard let session = current, session.canOpenAgentInTerminal(providers: store.providers), let agent = session.agents.first else { return }
-        Task { await workspace.openAgentInTerminal(agent.id, in: session) }
     }
 
     func toggleBottom() {
@@ -183,7 +167,7 @@ struct SceneActions {
     var commandContext: CommandContext {
         CommandContext(
             hasWindow: true, hasSession: hasSession, browserFocused: focusedBrowser != nil,
-            canOpenAgentInTerminal: canOpenAgentInTerminal, canOpenPageExternally: canOpenPageExternally,
+            canOpenPageExternally: canOpenPageExternally,
             canToggleWebInspector: canToggleWebInspector, webInspectorTitle: webInspectorTitle,
             quickSwitchNames: scene.quickSwitch.map(\.name), canOpenTasks: canOpenTasks,
             canRenameSession: canRenameSession, canGoBack: scene.canGoBack, canGoForward: scene.canGoForward,
@@ -234,7 +218,6 @@ struct SceneActions {
     func newTerminal() { actions?.newTerminal() }
     func newBrowserTab() { actions?.newBrowserTab() }
     func newSimulatorTab() { actions?.newSimulatorTab() }
-    func openAgentInTerminal() { actions?.openAgentInTerminal() }
     func openDiff() { actions?.openDiff() }
     func openFiles() { actions?.openFiles() }
     func openTasks() { actions?.openTasks() }

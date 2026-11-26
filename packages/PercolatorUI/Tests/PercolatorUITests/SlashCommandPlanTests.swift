@@ -9,9 +9,9 @@ import Testing
     func status(_ agent: Agent = StatusBarModelTests.agent()) -> StatusBarModel { StatusBarModelTests.model(agent) }
 
     func plan(
-        _ text: String, status: StatusBarModel? = StatusBarModelTests.model(), terminal: Bool = true, clear: Bool = true
+        _ text: String, status: StatusBarModel? = StatusBarModelTests.model(), clear: Bool = true
     ) -> SlashAction {
-        SlashCommandPlan.action(for: text, known: Self.known, status: status, canOpenTerminal: terminal, canClear: clear)
+        SlashCommandPlan.action(for: text, known: Self.known, status: status, canClear: clear)
     }
 
     // MARK: Routing into actions
@@ -26,7 +26,7 @@ import Testing
         // The popover completes `/word`s anywhere (#269); only a message starting with one routes as a command.
         #expect(plan("run /clear please") == .send)
         #expect(plan("then /model opus") == .send)
-        #expect(plan("try /terminal") == .send)
+        #expect(plan("try /archive") == .send)
         #expect(plan("run /plugin now") == .send, "an unknown mid-prompt command gets no notice")
     }
 
@@ -43,34 +43,32 @@ import Testing
     }
 
     @Test func noNoticeWhileClaudeHasListedNoCommands() {
-        let action = SlashCommandPlan.action(for: "/plugin", known: [], status: nil, canOpenTerminal: true, canClear: true)
+        let action = SlashCommandPlan.action(for: "/plugin", known: [], status: nil, canClear: true)
         #expect(action == .send)
     }
 
     @Test func theHostsCommandsStandInWhileTheAgentAndProjectHaveNone() {
         let known = SlashCommandSource.known(live: [], project: nil, host: ["compact"])
-        let action = SlashCommandPlan.action(for: "/plugin", known: known, status: nil, canOpenTerminal: true, canClear: true)
+        let action = SlashCommandPlan.action(for: "/plugin", known: known, status: nil, canClear: true)
         #expect(action == .sendWithNotice("plugin"))
-        #expect(SlashCommandPlan.action(for: "/compact", known: known, status: nil, canOpenTerminal: true, canClear: true) == .send)
+        #expect(SlashCommandPlan.action(for: "/compact", known: known, status: nil, canClear: true) == .send)
     }
 
     @Test func aProjectCommandTheAgentsListOmitsGetsNoNotice() {
         let known = SlashCommandSource.known(live: ["compact"], project: ["deploy"], host: [])
-        #expect(SlashCommandPlan.action(for: "/deploy", known: known, status: nil, canOpenTerminal: true, canClear: true) == .send)
-        #expect(SlashCommandPlan.action(for: "/compact", known: known, status: nil, canOpenTerminal: true, canClear: true) == .send)
+        #expect(SlashCommandPlan.action(for: "/deploy", known: known, status: nil, canClear: true) == .send)
+        #expect(SlashCommandPlan.action(for: "/compact", known: known, status: nil, canClear: true) == .send)
     }
 
-    @Test func terminalAndClearNeedTheirHooksElseTheyAreSentAsPrompts() {
-        #expect(plan("/terminal") == .openTerminal)
+    @Test func clearNeedsItsHookElseItIsSentAsAPrompt() {
         #expect(plan("/clear") == .clear)
-        #expect(plan("/terminal", terminal: false) == .send)
         #expect(plan("/clear", clear: false) == .send)
     }
 
     @Test func sessionCommandsNeedTheirHooksElseTheyAreSentAsPrompts() {
         func plan(_ text: String, _ commands: SlashSessionCommands) -> SlashAction {
             SlashCommandPlan.action(
-                for: text, known: Self.known, status: nil, canOpenTerminal: false, canClear: false, sessionCommands: commands)
+                for: text, known: Self.known, status: nil, canClear: false, sessionCommands: commands)
         }
         #expect(plan("/archive", .all) == .archive)
         #expect(plan("/diff", .all) == .openDiff)
@@ -93,7 +91,7 @@ import Testing
 
     @Test func sessionCommandsCountAsUsedUnlessTheyWereSentAsPrompts() {
         let action = SlashCommandPlan.action(
-            for: "/archive", known: Self.known, status: nil, canOpenTerminal: false, canClear: false, sessionCommands: .all)
+            for: "/archive", known: Self.known, status: nil, canClear: false, sessionCommands: .all)
         #expect(SlashCommandPlan.usedCommand(for: "/archive", known: Self.known, action: action) == "archive")
         #expect(SlashCommandPlan.usedCommand(for: "/RENAME x", known: Self.known, action: .rename("x")) == "rename")
     }
@@ -205,17 +203,15 @@ import Testing
         #expect(plan("/model claude-opus-4-1-20250805", status: claude) == .apply(AgentSettings(model: "claude-opus-4-1-20250805")))
     }
 
-    @Test func terminalWithoutItsHookIsSentAsAPromptWhateverTheProvider() {
-        #expect(plan("/terminal", status: other(), terminal: false) == .send)
-        #expect(plan("/terminal", status: other(), terminal: false, clear: true) == .send)
+    @Test func clearRunsWhateverTheProvider() {
         #expect(plan("/clear", status: other()) == .clear)
     }
 
     @Test func anEmptyKnownListPassesEveryWordThroughWithNoNotice() {
-        let action = SlashCommandPlan.action(for: "/anything", known: [], status: other(), canOpenTerminal: false, canClear: true)
+        let action = SlashCommandPlan.action(for: "/anything", known: [], status: other(), canClear: true)
         #expect(action == .send)
-        #expect(SlashCommandPlan.action(for: "/CLEAR", known: [], status: other(), canOpenTerminal: false, canClear: true) == .clear)
-        #expect(SlashCommandPlan.action(for: "/Model GPT 5", known: [], status: other(), canOpenTerminal: false, canClear: true)
+        #expect(SlashCommandPlan.action(for: "/CLEAR", known: [], status: other(), canClear: true) == .clear)
+        #expect(SlashCommandPlan.action(for: "/Model GPT 5", known: [], status: other(), canClear: true)
             == .apply(AgentSettings(model: "gpt-5")))
     }
 }

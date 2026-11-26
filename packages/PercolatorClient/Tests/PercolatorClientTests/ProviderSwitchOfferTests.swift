@@ -11,8 +11,8 @@ import Testing
     static let codex = ProviderInfo(id: .codex, displayName: "Codex", available: true)
     static let other = ProviderInfo(id: "other", displayName: "Other", available: false)
 
-    static func agent(conversation: String? = nil, previous: [String] = [], mode: AgentMode = .rendered, local: String = "a") -> Agent {
-        Agent(id: AgentID(host: host, local: local), conversationID: conversation, previousConversationIDs: previous, mode: mode, provider: .claude)
+    static func agent(conversation: String? = nil, previous: [String] = [], local: String = "a") -> Agent {
+        Agent(id: AgentID(host: host, local: local), conversationID: conversation, previousConversationIDs: previous, provider: .claude)
     }
 
     static func session(_ agents: [Agent]) -> Session {
@@ -40,7 +40,6 @@ import Testing
 
     @Test func nothingToSwitchToOrNoWayToSwitchIsNone() {
         #expect(offer(Self.agent(), providers: [Self.claude, Self.other]) == .none)
-        #expect(offer(Self.agent(mode: .terminal)) == .none)
         let two = Self.session([Self.agent(), Self.agent(local: "b")])
         #expect(offer(Self.agent(), session: two) == .none)
     }

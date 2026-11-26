@@ -32,7 +32,7 @@ import PercolatorProtocol
             #expect((tool["description"]?.stringValue ?? "").count > 40)
         }
         let close = try #require(tools.first { $0["name"] == .string("workspace_close") })
-        #expect(close["description"]?.stringValue?.contains("Agent and tasks tabs, and a terminal running") == true)
+        #expect(close["description"]?.stringValue?.contains("Agent and tasks tabs can't be closed") == true)
         let open = try #require(tools.first { $0["name"] == .string("workspace_open") })
         #expect(open["inputSchema"]?["properties"]?["kind"]?["enum"]?.arrayValue?.contains(.string("file")) == true)
         #expect(open["inputSchema"]?["properties"]?["path"]?["type"] == .string("string"))
@@ -387,21 +387,6 @@ import PercolatorProtocol
         let result = await run(context, "workspace_close", arguments)
         #expect(result.isError == true)
         #expect(result.text?.contains(message) == true, "\(result.text ?? "")")
-        #expect(await context.workspaceCalls.isEmpty)
-    }
-
-    /// A hand-off terminal runs an agent's TUI: neither closed nor moved (the daemon denies it too).
-    @Test func aHandoffTerminalIsNeitherClosedNorMoved() async throws {
-        let context = FakeToolContext()
-        try await context.place([.terminal(Self.terminal)], in: .bottom, collapsed: false)
-        var session = try await context.session()
-        session.terminals[0].agentID = Self.agent
-        await context.setSession(session)
-        for (tool, arguments) in [("workspace_close", #"{"tab": "terminal:t9"}"#), ("workspace_move", #"{"tab": "terminal:t9", "region": "side"}"#)] {
-            let result = await run(context, tool, arguments)
-            #expect(result.isError == true, "\(tool)")
-            #expect(result.text?.contains("runs an agent's hand-off") == true, "\(tool): \(result.text ?? "")")
-        }
         #expect(await context.workspaceCalls.isEmpty)
     }
 

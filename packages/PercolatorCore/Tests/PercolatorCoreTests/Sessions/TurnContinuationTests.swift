@@ -57,9 +57,6 @@ import PercolatorProtocol
         var missing = base
         missing.status = .missing
         #expect(!ContinuationRules.continues(session: missing, agent: agent))
-        var terminal = agent
-        terminal.mode = .terminal
-        #expect(!ContinuationRules.continues(session: base, agent: terminal))
         var fresh = agent
         fresh.conversationID = nil
         #expect(!ContinuationRules.continues(session: base, agent: fresh))
@@ -201,7 +198,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make(recordTurns: true)
         defer { f.temp.remove() }
         let created = try await f.rootSession()
-        let session = try await f.store.updateSession(created.id) { $0.agents[0].mode = .terminal }
+        let session = try await f.store.updateSession(created.id) { $0.accountID = "gone" }
         let agent = session.agents[0].id
         let log = try #require(await f.agents.queueLog(for: session))
         try log.write(PromptQueue(items: [QueuedPrompt(id: "q1", text: "held", queuedAt: ManagerFixture.now)]), for: agent, resume: true)

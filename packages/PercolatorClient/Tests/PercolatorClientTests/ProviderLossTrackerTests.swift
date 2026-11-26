@@ -26,7 +26,7 @@ import Testing
     static func session(_ local: String, _ provider: ProviderID?, status: SessionStatus = .idle) -> Session {
         let created = Date(timeIntervalSince1970: 0)
         let agent = Agent(
-            id: AgentID(host: host, local: "a-\(local)"), conversationID: nil, previousConversationIDs: [], mode: .rendered, provider: provider)
+            id: AgentID(host: host, local: "a-\(local)"), conversationID: nil, previousConversationIDs: [], provider: provider)
         return Session(
             id: SessionID(host: host, local: local), projectID: ProjectID(host: host, local: "p"), name: local, workspace: .root,
             status: status, agents: [agent], terminals: [], createdAt: created, lastActivityAt: created)

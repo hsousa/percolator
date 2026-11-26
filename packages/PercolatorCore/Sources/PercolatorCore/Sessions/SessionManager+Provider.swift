@@ -8,7 +8,7 @@ extension SessionManager {
     /// The agent's own picks (`settings`, `effective`) and its account's `limit` go; the session is re-pinned to what a new session of the provider
     /// would get (`accountForNewSession`). Refused: archived/missing session (`invalidRequest`), a session with another
     /// agent (its pin would change under it; `invalidRequest`), an unregistered or unavailable target
-    /// (`providerUnavailable`), an agent in a terminal (`inTerminal`) or busy (`turnActive`). The same provider is a no-op.
+    /// (`providerUnavailable`) or a busy agent (`turnActive`). The same provider is a no-op.
     public func setAgentProvider(_ params: AgentSetProviderParams) async throws -> Agent {
         guard let session = await store.session(containingAgent: params.agentID) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")

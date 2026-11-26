@@ -368,21 +368,6 @@ private actor HookRecorder {
         #expect(await f.agents.isBusy([agent]) == false)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func aForcedRemovalStopsAnAgentHandedOffToATerminal() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let idle = try await idleAgent(f)
-        let terminal = try await handOff(f, idle.agent)
-        #expect(await f.store.session(idle.session.id)?.agents[0].mode == .terminal)
-
-        #expect(await code { try await remove(f, idle.session.projectID) } == .sessionBusy)
-        _ = try await remove(f, idle.session.projectID, force: true)
-        #expect(await f.store.project(idle.session.projectID) == nil)
-        #expect(await f.terminals.write(Data("\n".utf8), to: terminal.id) == false)
-        #expect(await f.agents.isMirroring(idle.agent) == false)
-    }
-
     /// Requests that need a session's guard while the removal holds it are refused at once, not left waiting.
     @Test(.timeLimit(.minutes(1)))
     func guardedRequestsDuringTheRemovalAreRefused() async throws {

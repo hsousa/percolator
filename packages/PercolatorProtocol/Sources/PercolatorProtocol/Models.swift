@@ -240,16 +240,6 @@ public struct AgentExit: Codable, Hashable, Sendable {
     }
 }
 
-/// Who runs an agent's conversation: the daemon's structured Claude process, or a Claude TUI in a terminal tab.
-public enum AgentMode: String, Codable, Hashable, Sendable {
-    case rendered, terminal
-
-    /// Tolerant: a mode from a newer peer decodes as `rendered`.
-    public init(from decoder: any Decoder) throws {
-        self = AgentMode(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .rendered
-    }
-}
-
 /// Where an agent is in a turn; an agent between turns has none (`Agent.turn == nil`).
 public enum AgentTurnState: String, Codable, Hashable, Sendable {
     case running, waiting
@@ -307,8 +297,6 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var previousConversationIDs: [String]
     /// Set when the last turn ended abnormally; nil after a normal turn.
     public var lastExit: AgentExit?
-    /// `.terminal` while the agent's conversation runs in a hand-off terminal; the rendered view is read-only then.
-    public var mode: AgentMode
     /// Set while a turn is in flight (running, or waiting on the person); the session's status follows its agents'.
     public var turn: AgentTurnState?
     /// The usage limit this agent's account last hit; nil when none. Added in 23.
@@ -339,7 +327,7 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public static let unreadableProvider = ProviderID("unknown")
 
     public init(
-        id: AgentID, conversationID: String?, previousConversationIDs: [String], lastExit: AgentExit? = nil, mode: AgentMode = .rendered,
+        id: AgentID, conversationID: String?, previousConversationIDs: [String], lastExit: AgentExit? = nil,
         turn: AgentTurnState? = nil, limit: AgentLimit? = nil,
         settings: AgentSettings? = nil, effective: AgentSettings? = nil, context: ContextUsage? = nil, runningTasks: Int? = nil,
         provider: ProviderID? = nil, turnStartedAt: Date? = nil, pendingRequest: PendingRequestSummary? = nil,
@@ -349,7 +337,6 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         self.conversationID = conversationID
         self.previousConversationIDs = previousConversationIDs
         self.lastExit = lastExit
-        self.mode = mode
         self.turn = turn
         self.limit = limit
         self.settings = settings
@@ -363,13 +350,13 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, conversationID, previousConversationIDs, lastExit, mode, turn, limit, settings, effective, context, runningTasks, provider
+        case id, conversationID, previousConversationIDs, lastExit, turn, limit, settings, effective, context, runningTasks, provider
         case turnStartedAt, pendingRequest, modelProblem
         /// Read only: the names before #220, still found in older state files and from older peers.
         case legacyConversationID = "claudeSessionID", legacyPreviousConversationIDs = "previousClaudeSessionIDs"
     }
 
-    /// Tolerant: state files and peers that predate `mode` decode it as `.rendered`, and ones that predate `turn` as between turns.
+    /// Tolerant: state files and peers that predate `turn` read as between turns.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(AgentID.self, forKey: .id)
@@ -378,7 +365,6 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         previousConversationIDs = try container.decodeIfPresent([String].self, forKey: .previousConversationIDs)
             ?? container.decodeIfPresent([String].self, forKey: .legacyPreviousConversationIDs) ?? []
         lastExit = try container.decodeIfPresent(AgentExit.self, forKey: .lastExit)
-        mode = try container.decodeIfPresent(AgentMode.self, forKey: .mode) ?? .rendered
         // A state a newer peer added reads as between turns rather than failing the whole snapshot.
         turn = (try? container.decodeIfPresent(AgentTurnState.self, forKey: .turn)) ?? nil
         limit = (try? container.decodeIfPresent(AgentLimit.self, forKey: .limit)) ?? nil
@@ -405,7 +391,6 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(conversationID, forKey: .conversationID)
         try container.encode(previousConversationIDs, forKey: .previousConversationIDs)
         try container.encodeIfPresent(lastExit, forKey: .lastExit)
-        try container.encode(mode, forKey: .mode)
         try container.encodeIfPresent(turn, forKey: .turn)
         try container.encodeIfPresent(limit, forKey: .limit)
         try container.encodeIfPresent(settings, forKey: .settings)

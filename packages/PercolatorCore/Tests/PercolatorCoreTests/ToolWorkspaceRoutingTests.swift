@@ -119,21 +119,6 @@ import PercolatorProtocol
         }
     }
 
-    /// A hand-off terminal runs an agent's TUI: closing it ends the hand-off, so a tool may neither close nor move it.
-    @Test func aHandoffTerminalIsNeitherClosedNorMoved() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let idle = try await idleAgent(f)
-        let other = try await f.rootSession(named: "other")
-        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
-        let rig = Rig(f: f, handler: handler, mine: idle.session, other: other, scope: ToolScope(sessionID: idle.session.id, agentID: idle.agent))
-        let info = try await handOff(f, idle.agent)
-        routing.expectDenied(await routing.scoped(rig, .terminalClose(TerminalTarget(terminalID: info.id))), "close")
-        routing.expectDenied(await apply(rig, [.moveTab(.terminal(info.id), to: .side, at: nil)]), "move")
-        #expect(await f.store.session(idle.session.id)?.terminals.map(\.id) == [info.id])
-        _ = try? await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
-    }
-
     @Test func terminalOpenAndCloseAreItsOwnSessionsOnly() async throws {
         let rig = try await ToolScopeRoutingTests.rig()
         defer { rig.f.temp.remove() }

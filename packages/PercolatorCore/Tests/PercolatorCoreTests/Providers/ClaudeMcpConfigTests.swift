@@ -75,18 +75,6 @@ import Testing
         #expect(launch.environment[McpServerLaunch.tokenVariable] == nil)
     }
 
-    @Test func theHandoffTerminalGetsTheSameFlags() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let mcp = try launch(in: temp)
-        let program = try #require(ClaudeProvider().terminalProgram(
-            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, config: try config(), settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"),
-            accountOverlay: [:], mcp: mcp
-        ))
-        #expect(program.arguments == ["--resume", Self.id, "--append-system-prompt", McpServerLaunch.browserHint, "--mcp-config", mcp.configFile.path])
-        #expect(FileManager.default.fileExists(atPath: mcp.configFile.path))
-    }
-
     @Test func withoutMcpNothingChanges() throws {
         let config = try config(#"{"agent": {"appendSystemPrompt": "be brief"}}"#)
         let launch = ClaudeProvider().launch(
@@ -95,11 +83,6 @@ import Testing
         )
         #expect(!launch.arguments.contains("--mcp-config"))
         #expect(launch.arguments.suffix(2) == ["--append-system-prompt", "be brief"])
-        let program = try #require(ClaudeProvider().terminalProgram(
-            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, config: config, settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"),
-            accountOverlay: [:], mcp: nil
-        ))
-        #expect(program.arguments == ["--resume", Self.id, "--append-system-prompt", "be brief"])
     }
 
     @Test func aFileThatCantBeWrittenLaunchesWithoutMcp() throws {

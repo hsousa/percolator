@@ -189,19 +189,6 @@ import Testing
         #expect(await f.allSessions().count == before)
     }
 
-    @Test func anAgentInATerminalCantBeForked() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let source = try await f.rootSession()
-        try await f.installForkSource(source)
-        try await f.store.updateSession(source.id) { $0.agents[0].mode = .terminal }
-        let before = await f.allSessions().count
-        #expect(await forkErrorCode { try await f.fork(source) } == .inTerminal)
-        #expect(await f.allSessions().count == before)
-        try await f.store.updateSession(source.id) { $0.agents[0].mode = .rendered }
-        _ = try await f.fork(source)
-    }
-
     @Test func aSourceArchivedMidForkIsRefusedAndTheWrittenTranscriptRemoved() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

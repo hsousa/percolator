@@ -228,20 +228,6 @@ import PercolatorProtocol
         await f.agents.stop([agent])
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func aRestartSwitchIsRefusedInTerminalMode() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let home = try await f.accounts.create(label: "Home").id
-        let idle = try await idleAgent(f)
-        _ = try await handOff(f, idle.agent)
-        let before = try await Self.pinned(f, idle.session.id)
-
-        await expectAccountError(.inTerminal) { try await Self.switchAccount(f, idle.session, to: home) }
-        #expect(try await Self.pinned(f, idle.session.id) == before)
-        #expect(before.conversationIDs == [idle.claudeID])
-    }
-
     @Test(.timeLimit(.minutes(1)), arguments: [SessionStatus.archived, SessionStatus.missing])
     func anArchivedOrMissingSessionIsRefusedWithInvalidRequest(status: SessionStatus) async throws {
         let f = try await ManagerFixture.make()

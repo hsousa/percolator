@@ -9,7 +9,7 @@ private struct RecordingProvider: AgentProvider {
     let log: ProviderCallLog
     /// False makes the provider say it has no binary.
     var binaryResolves = true
-    /// When set, every rebuilt record and every mirrored event is followed by this event.
+    /// When set, every rebuilt record is followed by this event.
     var marker: JSONValue?
     /// False makes the provider name its own conversations (reported by the process), as Codex does.
     var mintsConversationID = true
@@ -62,17 +62,6 @@ private struct RecordingProvider: AgentProvider {
         return claude.isValidConversationID(id)
     }
 
-    func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
-        accountOverlay: [String: String], mcp: McpServerLaunch?
-    ) -> TerminalProgram? {
-        log.add("terminalProgram")
-        return claude.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, workspace: workspace,
-            accountOverlay: accountOverlay, mcp: mcp
-        )
-    }
-
     func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
         log.add("rebuildHistory")
         guard var history = await claude.rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget) else { return nil }
@@ -80,23 +69,6 @@ private struct RecordingProvider: AgentProvider {
             history.records = history.records.map { HistoryRecord(events: $0.events + [.unrecognized(marker)], timestamp: $0.timestamp) }
         }
         return history
-    }
-
-    func makeMirror(
-        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
-    ) async -> any HistoryMirror {
-        log.add("makeMirror")
-        let (log, marker) = (log, marker)
-        return await claude.makeMirror(conversationID: conversationID, context: context, interval: interval) { event in
-            log.add("mirrored")
-            publish(event)
-            if let marker { publish(.unrecognized(marker)) }
-        }
-    }
-
-    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String] {
-        log.add("conversationsCreated")
-        return await claude.conversationsCreated(since: since, excluding: excluding, context: context)
     }
 
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {
@@ -163,28 +135,9 @@ private struct OverlayProvider: AgentProvider {
     func makeConnection() -> any ProviderConnection { claude.makeConnection() }
     func isValidConversationID(_ id: String) -> Bool { claude.isValidConversationID(id) }
     var mintsConversationID: Bool { claude.mintsConversationID }
-    func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
-        accountOverlay: [String: String], mcp: McpServerLaunch?
-    ) -> TerminalProgram? {
-        claude.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, workspace: workspace,
-            accountOverlay: accountOverlay, mcp: mcp
-        )
-    }
 
     func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
         await claude.rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget)
-    }
-
-    func makeMirror(
-        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
-    ) async -> any HistoryMirror {
-        await claude.makeMirror(conversationID: conversationID, context: context, interval: interval, publish: publish)
-    }
-
-    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String] {
-        await claude.conversationsCreated(since: since, excluding: excluding, context: context)
     }
 
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {
@@ -305,31 +258,6 @@ private struct OverlayProvider: AgentProvider {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func theHandoffAndItsMirrorGoThroughTheProvider() async throws {
-        let log = ProviderCallLog()
-        let f = try await ManagerFixture.make(providers: AgentProviders([RecordingProvider(log: log)]))
-        defer { f.temp.remove() }
-        let idle = try await idleAgent(f)
-        log.reset()
-
-        let info = try await handOff(f, idle.agent)
-        #expect(info.command == "'\(f.fake.executable.path)' '--resume' '\(idle.claudeID)'")
-        #expect(log.contains("terminalProgram"))
-        let before = await f.agents.conversation(of: idle.agent).items.count
-        let lines = try String(contentsOf: ClaudeFixtures.url("transcript-interrupt-then-deny"), encoding: .utf8)
-        let handle = try FileHandle(forWritingTo: f.transcriptURL(for: idle.claudeID))
-        try handle.seekToEnd()
-        try handle.write(contentsOf: Data(lines.utf8))
-        try handle.close()
-        #expect(await Self.eventually { await f.agents.conversation(of: idle.agent).items.count > before })
-        #expect(log.contains("makeMirror"))
-        #expect(log.contains("mirrored"))
-
-        _ = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
-        #expect(log.contains("conversationsCreated"))
-    }
-
-    @Test(.timeLimit(.minutes(1)))
     func aRebuildAfterEvictionSeedsFromTheProvidersHistory() async throws {
         let log = ProviderCallLog()
         let f = try await ManagerFixture.make(conversationIdleTimeout: .zero, providers: AgentProviders([RecordingProvider(log: log)]))
@@ -343,19 +271,6 @@ private struct OverlayProvider: AgentProvider {
         let (snapshot, _) = try await f.agents.subscribe(idle.agent)
         #expect(!snapshot.conversation.items.isEmpty)
         #expect(log.all.filter { $0 == "rebuildHistory" } == ["rebuildHistory"])
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func whetherTheBinaryResolvesIsTheProvidersAnswer() async throws {
-        let log = ProviderCallLog()
-        let f = try await ManagerFixture.make(providers: AgentProviders([RecordingProvider(log: log)]))
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        let project = try #require(await f.store.project(session.projectID))
-        // The create asked too (`providerInfo`); only the check's own calls count here.
-        log.reset()
-        #expect(await f.agents.providerResolves(for: session.agents[0], in: session, project: project))
-        #expect(log.all == ["launchEnvironment", "resolveBinary"])
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -383,7 +298,6 @@ private struct OverlayProvider: AgentProvider {
         let f = try await ManagerFixture.make(providers: AgentProviders([provider]))
         defer { f.temp.remove() }
         let session = try await f.rootSession()
-        let project = try #require(await f.store.project(session.projectID))
         let error = await #expect(throws: ProtocolError.self) {
             try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "go"))
         }
@@ -391,7 +305,6 @@ private struct OverlayProvider: AgentProvider {
         #expect(f.fake.launches().isEmpty)
         let stored = try #require(await f.store.session(session.id))
         #expect(stored.agents[0].conversationID == nil)
-        #expect(await f.agents.providerResolves(for: stored.agents[0], in: stored, project: project) == false)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -410,27 +323,10 @@ private struct OverlayProvider: AgentProvider {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aMirroredConversationShowsTheProvidersMirrorOutput() async throws {
-        var provider = RecordingProvider(log: ProviderCallLog())
-        provider.marker = .string("mirror-marker")
-        let f = try await ManagerFixture.make(providers: AgentProviders([provider]))
-        defer { f.temp.remove() }
-        let idle = try await idleAgent(f)
-        _ = try await handOff(f, idle.agent)
-        let lines = try String(contentsOf: ClaudeFixtures.url("transcript-interrupt-then-deny"), encoding: .utf8)
-        let handle = try FileHandle(forWritingTo: f.transcriptURL(for: idle.claudeID))
-        try handle.seekToEnd()
-        try handle.write(contentsOf: Data(lines.utf8))
-        try handle.close()
-        #expect(await Self.eventually { await f.agents.conversation(of: idle.agent).items.contains(.unrecognized(.string("mirror-marker"))) })
-    }
-
-    @Test(.timeLimit(.minutes(1)))
     func anUnregisteredProviderFailsTheLaunchAsUnavailable() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let session = try await Self.unregisteredAgentSession(f)
-        let project = try #require(await f.store.project(session.projectID))
         let error = await #expect(throws: ProtocolError.self) {
             try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "go"))
         }
@@ -441,14 +337,6 @@ private struct OverlayProvider: AgentProvider {
         #expect(stored.agents[0].lastExit?.message == Self.unknownProvider)
         #expect(stored.agents[0].conversationID == nil)
         #expect(f.fake.launches().isEmpty)
-
-        #expect(await f.agents.providerResolves(for: stored.agents[0], in: stored, project: project) == false)
-        var withID = stored.agents[0]
-        withID.conversationID = UUID().uuidString.lowercased()
-        let terminalError = await #expect(throws: ProtocolError.self) {
-            try await f.agents.terminalCommand(for: withID, in: stored, project: project)
-        }
-        #expect(terminalError == ProtocolError(code: .providerUnavailable, message: Self.unknownProvider))
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -470,11 +358,10 @@ private struct OverlayProvider: AgentProvider {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func anUnregisteredProviderReadsNoTranscriptAndMirrorsNothing() async throws {
+    func anUnregisteredProviderReadsNoTranscript() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let session = try await Self.unregisteredAgentSession(f)
-        let project = try #require(await f.store.project(session.projectID))
         let agentID = session.agents[0].id
         // A conversation id and a transcript that Claude would have read.
         let conversationID = UUID().uuidString.lowercased()
@@ -488,11 +375,7 @@ private struct OverlayProvider: AgentProvider {
         let (snapshot, _) = try await f.agents.subscribe(agentID)
         #expect(snapshot.conversation.items.isEmpty)
 
-        #expect(await f.agents.newerConversationID(for: agent, in: stored, project: project, since: .distantPast) == nil)
-
-        await f.agents.startMirroring(agentID, in: stored, project: project)
-        #expect(await f.agents.isMirroring(agentID) == false)
-
+        let project = try #require(await f.store.project(session.projectID))
         let config = await ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()).config(for: project)
         let plain = ["PATH": "/usr/bin:/bin", "HOME": f.temp.url.path]
         #expect(await f.agents.readingEnvironment(for: agent, in: session.id, config: config) == plain)

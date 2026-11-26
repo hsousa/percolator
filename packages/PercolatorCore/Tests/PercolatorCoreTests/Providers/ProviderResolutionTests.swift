@@ -62,28 +62,9 @@ struct AliasProvider: AgentProvider {
     func makeConnection() -> any ProviderConnection { claude.makeConnection() }
     func isValidConversationID(_ id: String) -> Bool { claude.isValidConversationID(id) }
     var mintsConversationID: Bool { claude.mintsConversationID }
-    func terminalProgram(
-        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL,
-        accountOverlay: [String: String], mcp: McpServerLaunch?
-    ) -> TerminalProgram? {
-        claude.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, workspace: workspace,
-            accountOverlay: accountOverlay, mcp: mcp
-        )
-    }
 
     func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
         await claude.rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget)
-    }
-
-    func makeMirror(
-        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
-    ) async -> any HistoryMirror {
-        await claude.makeMirror(conversationID: conversationID, context: context, interval: interval, publish: publish)
-    }
-
-    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String] {
-        await claude.conversationsCreated(since: since, excluding: excluding, context: context)
     }
 
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {
@@ -158,7 +139,7 @@ struct AliasProvider: AgentProvider {
                 ModeInfo(value: "dontAsk", label: "Don't ask"),
             ],
             effortLevels: ["low", "medium", "high", "xhigh", "max"],
-            terminalHandoff: true, liveSettings: true, backgroundTasks: true, slashCommands: true, askQuestion: true, cost: true,
+            liveSettings: true, backgroundTasks: true, slashCommands: true, askQuestion: true, cost: true,
             loginNeedsCode: true, usageWindows: true, usageURL: URL(string: "https://claude.ai/settings/usage"),
             icon: "claude", fork: true
         ))
@@ -173,7 +154,7 @@ struct AliasProvider: AgentProvider {
         #expect(!info.available)
         #expect(info.unavailableReason == Self.missingBinary)
         // What it supports doesn't depend on the binary.
-        #expect(info.permissionModes.count == 6 && info.terminalHandoff)
+        #expect(info.permissionModes.count == 6 && info.liveSettings)
     }
 
     @Test func theRegistryAnswersUnknownForAnUnregisteredID() async throws {

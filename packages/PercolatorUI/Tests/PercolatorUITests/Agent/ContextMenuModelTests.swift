@@ -38,7 +38,7 @@ import Testing
 
     @Test func noClearHookHidesClear() { #expect(make(canClear: false).clear == nil) }
 
-    @Test(arguments: [ComposerDisabledReason.terminal, .providerUnavailable])
+    @Test(arguments: [ComposerDisabledReason.providerUnavailable])
     func watchOnlyDisablesBoth(reason: ComposerDisabledReason) {
         let menu = make(disabled: reason)
         #expect(menu.compact?.enabled == false)

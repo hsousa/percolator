@@ -11,7 +11,7 @@ import Testing
     /// The types only `Agents/Providers/Claude/` may name.
     static let claudeOnly = [
         "ClaudeAdapter", "ClaudeLaunch", "ClaudeTranscripts", "LimitDetector", "ClaudeOutput", "AuthFailureDetector", "AccountIdentityReader",
-        "CatalogProbe", "AccountEnvironment", "AccountLoginService", "LoginOutput", "ClaudeTranscriptDecoder", "TranscriptTail",
+        "CatalogProbe", "AccountEnvironment", "AccountLoginService", "LoginOutput", "ClaudeTranscriptDecoder",
         "ClaudeMcpConfig",
     ]
     /// Names in `claudeOnly` no source defines any more, kept so they don't come back outside the folder.
@@ -122,7 +122,6 @@ import Testing
             #expect(outside[known] != nil, "\(known) wasn't scanned")
         }
         #expect(inside[Self.claudeFolder + "ClaudeProvider.swift"] != nil)
-        #expect(inside[Self.claudeFolder + "TranscriptTail.swift"] != nil)
 
         let found = Self.violations(in: files, outside: Self.claudeFolder, of: Self.claudeOnly, allowed: Self.allowed)
         for (path, named) in found.sorted(by: { $0.key < $1.key }) {
@@ -133,8 +132,8 @@ import Testing
 
     /// The symmetric scan: Codex's own types stay in `Agents/Providers/Codex/` (ProviderID/registry/config names are fine).
     static let codexOnly = [
-        "CodexProvider", "CodexConnection", "CodexVersion", "CodexNoMirror", "CodexWire", "CodexItemMapper", "CodexPermissions",
-        "CodexSettings", "CodexConnectionState", "CodexAppServer", "CodexHistory", "CodexHistoryMirror", "CodexMcpOverrides", "CodexToml",
+        "CodexProvider", "CodexConnection", "CodexVersion", "CodexWire", "CodexItemMapper", "CodexPermissions",
+        "CodexSettings", "CodexConnectionState", "CodexAppServer", "CodexHistory", "CodexMcpOverrides", "CodexToml",
     ]
     static let codexFolder = "Agents/Providers/Codex/"
     /// Files outside the Codex folder that may name one of `codexOnly`, with the reason.
@@ -181,8 +180,8 @@ import Testing
             ["ClaudeTranscripts", "ClaudeOutput", "AuthFailureDetector"])
         #expect(Self.mentions(in: "ClaudeProvider(), ClaudeConnection(), ModelInfo, ClaudeAdapters, MyClaudeLaunch").isEmpty)
         // `_`, digits and non-ASCII letters are word characters, as for `\b`; other punctuation isn't.
-        #expect(Self.mentions(in: "ClaudeAdapter_x, _ClaudeLaunch, LimitDetector2, éCatalogProbe, TranscriptTailé").isEmpty)
-        #expect(Self.mentions(in: "(ClaudeAdapter)<ClaudeLaunch>[LimitDetector]{CatalogProbe}\"TranscriptTail\"") ==
-            ["ClaudeAdapter", "ClaudeLaunch", "LimitDetector", "CatalogProbe", "TranscriptTail"])
+        #expect(Self.mentions(in: "ClaudeAdapter_x, _ClaudeLaunch, LimitDetector2, éCatalogProbe, ClaudeMcpConfigé").isEmpty)
+        #expect(Self.mentions(in: "(ClaudeAdapter)<ClaudeLaunch>[LimitDetector]{CatalogProbe}\"ClaudeMcpConfig\"") ==
+            ["ClaudeAdapter", "ClaudeLaunch", "LimitDetector", "CatalogProbe", "ClaudeMcpConfig"])
     }
 }

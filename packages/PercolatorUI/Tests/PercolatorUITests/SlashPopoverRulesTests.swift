@@ -271,7 +271,6 @@ import PercolatorProtocol
         #expect(SlashNativeDetails.detail(for: "model").argumentHint == "[model]")
         #expect(SlashNativeDetails.detail(for: "permissions").argumentHint == "[mode]")
         #expect(SlashNativeDetails.detail(for: "clear").argumentHint == nil)
-        #expect(SlashNativeDetails.detail(for: "terminal").argumentHint == nil)
     }
 
     @Test func duplicatesOnceAndEmptyNamesFiltered() {

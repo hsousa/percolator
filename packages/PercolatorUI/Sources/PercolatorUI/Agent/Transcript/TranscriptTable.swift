@@ -34,8 +34,8 @@ struct TranscriptTable: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         let coordinator = context.coordinator
         context.environment.composerTypeAheadLink?.transcript = scrollView
-        coordinator.jumpPill = $jumpPill
-        coordinator.environmentReducesMotion = context.environment.accessibilityReduceMotion
+        coordinator.core.jumpPill = $jumpPill
+        coordinator.core.environmentReducesMotion = context.environment.accessibilityReduceMotion
         coordinator.textMotion = context.environment.textMotion
         coordinator.setObscuredTop(obscuredTop)
         coordinator.update(TranscriptTableCoordinator.Input(
@@ -66,8 +66,11 @@ struct TranscriptTable: NSViewRepresentable {
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: TranscriptTableCoordinator) { coordinator.dismantle() }
 }
 
-/// The table's data source and delegate. Table row 0 is a fixed spacer (the transcript's top inset); item `i` is table
-/// row `i + 1`, and the last item is the `bottom` spacer.
+/// The table's data source and delegate: the NSTableView adapter over the shared `TranscriptHostCore` (#983), which
+/// holds the items, layouts, pin and decisions; this side measures and moves the table (`TranscriptViewport`) and owns
+/// what only AppKit has (cells, chrome, wake, the geometry check, the fade mask, the text selection, hosted rows).
+/// Table row 0 is a fixed spacer (the transcript's top inset); item `i` is table row `i + 1`, and the last item is the
+/// `bottom` spacer.
 @MainActor
 final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, TranscriptMemoryHolder {
     struct Input {
@@ -96,29 +99,23 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var pendingQuestionHost: PendingQuestionHost?
     }
 
-    /// The top spacer's height and the bottom item's: with a message row's own `TranscriptRowInsets.standard` above and
-    /// below, the content starts and ends `Spacing.xl` from the edges (a tool line or thought at an edge, 3 pt closer).
-    static let edgeInset = Double(Spacing.xl - Spacing.l / 2)
-    /// The least a live resize lays out above and below the viewport per step.
-    static let prefetchMargin = 240.0
+    typealias Counters = TranscriptHostCore.Counters
+    typealias RowKind = TranscriptHostCore.RowKind
+    typealias LayoutState = TranscriptHostCore.LayoutState
 
-    var jumpPill: Binding<JumpPillState.Mirror>?
-    /// Reduce Motion as the environment says.
-    var environmentReducesMotion = false
-    var reduceMotion: Bool { reduceMotionOverride ?? environmentReducesMotion }
+    static var edgeInset: Double { TranscriptHostCore.edgeInset }
+    static var prefetchMargin: Double { TranscriptHostCore.prefetchMargin }
+
+    /// The shared state and decisions (#983).
+    let core: TranscriptHostCore
+
+    var reduceMotion: Bool { core.reduceMotion }
     /// Text arriving animates (`EnvironmentValues.textMotion`, #233): off under `-UITesting`.
-    var textMotion = true
-    /// Streamed chunks fade in and the pinned view slides to follow (`Motion.animatesText`).
-    var animatesText: Bool { Motion.animatesText(reduceMotion: reduceMotion, textMotion: textMotion) }
+    var textMotion: Bool {
+        get { core.textMotion }
+        set { core.textMotion = newValue }
+    }
 
-    private var store = TranscriptItemStore()
-    var items: [TranscriptItem] { store.items }
-    var versions: [Int] { store.versions }
-    var indexByID: [String: Int] { store.indexByID }
-    private(set) var rows = TranscriptRows()
-    /// The generation of the rows applied last and whether Load earlier led them: the next rows' change hint applies
-    /// only on top of exactly those (#628).
-    private var appliedGeneration = 0, appliedLeading = 0
     private(set) var retry: (() -> Void)?
     private var loadOlder: (@MainActor @Sendable () async -> Bool)?
     private(set) var openTask: ((String) -> Void)?
@@ -136,83 +133,20 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var isLoadingOlder = false
     var linksFiles: Bool { transcriptFiles != nil }
 
-    /// The agent's layouts (ADR 0014); nil: `ownLayoutStore`.
-    private(set) var layoutSource: TranscriptLayoutSource?
-    /// Used without a source: `init`'s (tests: one laying out nothing keeps rows waiting), else its own.
-    private(set) lazy var ownLayoutStore = givenLayoutStore ?? TranscriptLayoutStore()
-    private let givenLayoutStore: TranscriptLayoutStore?
-    /// What rows showed and asked for (`TranscriptTable+Layouts.swift`).
-    var layouts = LayoutState()
-
-    private(set) var scroller = TranscriptScroller()
-    let rowState = TranscriptRowState()
-
     private(set) weak var tableView: TranscriptTableView?
     private(set) weak var scrollView: NSScrollView?
     /// A vertical wheel over a code block scrolls the transcript (#550).
     let wheelRouter = TranscriptWheelRouter()
-
-    private var hasUpdated = false
-    /// Content rows shown (not only the activity line; a new session's first prompt under it isn't a send), or a send
-    /// from this surface (a follow request) before them: until then nothing enters live.
-    private var hasFilled = false, sentBeforeFill = false
-    /// The requests of the last update (readable: tests check a request reached the table).
-    private(set) var lastFollowRequest = 0
-    private(set) var lastJumpRequest = 0
-    private var lastTurnActive = false
-    private var lastPromptID: String?
-    /// The shown agent's memory (#795): written when the table leaves the agent (`keepInMemory`).
-    private(set) var memory: TranscriptMemory?
-    /// Set by Load earlier: the row that was first keeps the top once older rows land above it.
-    private var loadEarlierAnchor: TranscriptScroller.Anchor?
-    /// The load returned true: the next update is the last that may use `loadEarlierAnchor`.
-    private var loadEarlierFinished = false
-    /// Our own scrolling and height changes: bounds changes they cause are not the person's.
-    var isAdjusting = false
-    var isAnimatingScroll = false
-    var scrollAnimation: Timer?
-    /// The update under way may slide a pinned view to rows it adds (#233): not a first update.
-    private var commitSlides = false
-    /// Ids of rows inserted live into a following table, until their cell takes them (#856: a reply sweeps in, a sent
-    /// prompt springs in). Loaded history, a retarget's rows and rows added to a reading position never enter.
-    var enteringLive: Set<String> = []
-    /// Ids of rows a catch-up (`Input.catchesUp`) added or changed, until their current layout shows: drawn as laid
-    /// out, never fading in from what the cell showed before.
-    var quietRows: Set<String> = []
-    /// The last update was a catch-up (`Input.catchesUp`): until the next one, landings snap and a follow never stops at a tall reply.
-    private(set) var isCatchingUp = false
-    /// The pinned view sliding to a new bottom (#233, `TranscriptTable+Follow`), its frames, and its clock (tests).
-    var bottomFollow = ScrollFollow()
-    var followLink: CADisplayLink?
-    var followClock: any Clock<Duration> = ContinuousClock() {
-        didSet { followNow = MotionTime.elapsed(on: followClock) }
-    }
-    var followNow: () -> Duration = MotionTime.elapsed(on: ContinuousClock())
-    /// The bottom spacer's transient extra height after a collapse while pinned (#913): only shrinks, see
-    /// `TranscriptBottomPadding`. Cleared by `retarget`.
-    var bottomPadding = TranscriptBottomPadding()
-    private(set) var publishedPinned = true
     let fadeMask = TranscriptBottomFadeMask()
-    /// What the pill was last told (#850).
-    private(set) var publishedPill = JumpPillState.Mirror()
+    /// The pinned view's slide frames (#233, `TranscriptHostCore+Follow`).
+    var followLink: CADisplayLink?
     private var lastWidth = 0.0
-    private var lastViewportHeight = 0.0
-    var pendingHeightChanges = Set<String>()
-    /// Rows whose expansion changed, and when: the height pass that moves their height animates it.
-    var expansions: [String: Date] = [:]
-    var heightPassScheduled = false
     private var widthPassScheduled = false
     /// A live resize noted only the rows around the viewport.
     private var needsFullHeightNote = false
 
     /// Ends the session switch this transcript was made (or retargeted) for once it has drawn rows (#626, #793).
     private var switchWatch: SessionSwitchWatch
-    /// Bumped by each retarget: work begun for an earlier agent (a landing, a Load earlier, a height animation) checks
-    /// it and does nothing.
-    private(set) var agentEpoch = 0
-    /// Animated height changes not yet ended, whichever agent started them: the table settles their rows' geometry at
-    /// the end, so a retarget meanwhile reloads (#816).
-    var heightAnimationsRunning = 0
     /// Whether a window shows now (its occlusion state; tests inject it), and whether the table's window did when last
     /// told (#888, `TranscriptTable+Wake`).
     var isWindowVisible: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) }
@@ -222,10 +156,11 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     var geometryCheck = GeometryCheckState()  // #944, `TranscriptTable+Geometry`
 
     init(switchProbe: SessionSwitchProbe = .shared, layoutStore: TranscriptLayoutStore? = nil) {
-        givenLayoutStore = layoutStore
+        core = TranscriptHostCore(layoutStore: layoutStore)
         switchWatch = SessionSwitchWatch(probe: switchProbe)
         super.init()
-        rowState.onChange = { [weak self] id in self?.rowStateChanged(id) }
+        core.viewport = self
+        core.memoryHolderOverride = self
     }
 
     // MARK: Setup
@@ -284,7 +219,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     func dismantle() {
         Perf.client.emitEvent(Perf.Name.viewTeardown, "transcript")
-        keepInMemory()
         let center = NotificationCenter.default
         let names: [Notification.Name] = [
             NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification,
@@ -292,10 +226,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         ]
         for name in names { center.removeObserver(self, name: name, object: nil) }
         stopObservingWindow()
-        endScrollAnimation()
-        stopFollow()
+        core.close()
         wheelRouter.stop()
-        rowState.onChange = nil
         chrome.pointerInWindow = nil
         linkPreviewer?.hover.hover(nil, by: self)
     }
@@ -307,42 +239,16 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         defer { Perf.transcript.endInterval(Perf.Name.transcriptUpdate, signpost) }
         counters.updates += 1
         // Another agent (ADR 0016): everything below runs as a new table's first update.
-        let retargets = hasUpdated && input.transcriptLayouts?.agent != layoutSource?.agent
+        let retargets = core.hasUpdated && input.transcriptLayouts?.agent != core.layoutSource?.agent
         if retargets { retarget() }
-        // The first update for this agent (a new table, or retargeted): where it was left, before its rows are applied.
-        var resumed: TranscriptScroller.Anchor?
-        // Not in a first update (a made or retargeted table opens at the bottom at once) nor a warm agent's catch-up.
-        if hasUpdated, !hasFilled, input.followRequest != lastFollowRequest { sentBeforeFill = true }
-        commitSlides = hasUpdated && (hasFilled || sentBeforeFill) && !input.catchesUp
-        isCatchingUp = input.catchesUp
-        defer { commitSlides = false }
-        if !hasUpdated {
-            resumed = resume(input)
-        } else if input.memory !== memory {
-            input.memory?.holder = self  // the same agent's new state object: this table keeps into it
-        }
-        memory = input.memory
+        let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
+        let begun = core.begin(TranscriptHostCore.Update(
+            rows: input.rows, isTurnActive: input.isTurnActive, followRequest: input.followRequest,
+            jumpRequest: input.jumpRequest, memory: input.memory, catchesUp: input.catchesUp, showsLoadEarlier: leading == 1))
         if !input.rows.isEmpty { switchWatch.mark(.transcriptFill) }
         // Before anything below queues a run-loop block: the switch ends ahead of them (#785).
         let endsSwitch = switchWatch.firstRows(!input.rows.isEmpty)
         if endsSwitch, let scrollView { switchWatch.endWithCommit(of: scrollView) }
-        let promptID = input.rows.last { if case .prompt = $0 { true } else { false } }?.id
-        var follow = false
-        var jump = false
-        if hasUpdated {
-            follow = input.followRequest != lastFollowRequest || (input.isTurnActive && !lastTurnActive)
-                || (promptID != nil && promptID != lastPromptID)
-            jump = input.jumpRequest != lastJumpRequest
-        }
-        hasUpdated = true
-        lastFollowRequest = input.followRequest
-        lastJumpRequest = input.jumpRequest
-        lastTurnActive = input.isTurnActive
-        lastPromptID = promptID
-        if follow || jump {
-            scroller.follow()
-            loadEarlierAnchor = nil
-        }
 
         let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
             || (input.openTask == nil) != (openTask == nil) || input.taskKeys != taskKeys
@@ -365,186 +271,36 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         transcriptFiles = input.transcriptFiles
         messageActionContext = input.messageActionContext
         isLoadingOlder = input.isLoadingOlder
-        layoutSource = input.transcriptLayouts
-        let landsSent = PromptSpring.landsSent(from: rows, to: input.rows)
-        rows = input.rows
-        let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
+        core.layoutSource = input.transcriptLayouts
+        core.linksFiles = linksFiles
+        core.providerInfo = providerInfo
+        core.diffRoot = diffOpener?.root
+        let landsSent = PromptSpring.landsSent(from: core.rows, to: input.rows)
         pendingQuestions.host = input.pendingQuestionHost  // before the rows: a cell made for them shows it
-        let diff = applyRows(input.rows, leading: leading, replacing: retargets, resuming: resumed)
-        if landsSent, let promptID { enteringLive.remove(promptID) }
+        let diff = core.applyRows(input.rows, leading: leading, replacing: retargets, resuming: begun.resumed)
+        if landsSent, let promptID = begun.promptID { core.enteringLive.remove(promptID) }
         updatePendingQuestions()
-        if !hasFilled { hasFilled = TranscriptScroller.hasContent(items) }
-        if loadEarlierFinished { // The page has landed (this update or the prepending one): the anchor waits no more.
-            loadEarlierFinished = false
-            loadEarlierAnchor = nil
-        }
+        core.rowsApplied()
         // A full replace reloaded every cell with this context already: only the chrome is left to tell.
         if contextChanged, diff.isFullReplace { chromeContextChanged() } else if contextChanged { refreshCells() }
-        requestLayoutsIfStale()
-        if jump { jumpToLatest() } else if follow && diff.isEmpty { scrollToBottom(animated: false) }
-        publishPin()
+        core.requestLayoutsIfStale()
+        core.finish(begun, diff: diff)
         scheduleChromeRefresh()
         if endsSwitch { switchWatch.endAfterCommit() }
     }
 
-    /// The table is shown another agent (ADR 0016, #793): it starts over as a new one would, in the update that calls
-    /// this. The previous agent's position, pin, expanded rows and request baselines go to its memory first (`keepInMemory`,
-    /// #795); then nothing of it stays here (row state, selection, hover, what its rows drew) or is still to come
-    /// (`agentEpoch`: its landings, Load earlier, height animations), and the update resumes the new agent where it was
-    /// left (`resume`). The agent's store keeps its layouts. New per-agent state of the coordinator is kept in the
-    /// memory or cleared here.
+    /// The table is shown another agent (ADR 0016, #793): the core starts over (`TranscriptHostCore.retarget`) and so
+    /// does what only the table holds (the switch watch, hosted rows, the text selection, hover, the geometry log).
     private func retarget() {
-        keepInMemory()
-        agentEpoch += 1
+        core.retarget()
         switchWatch = SessionSwitchWatch(probe: switchWatch.probe)
         switchWatch.mark(.transcriptMake)
-        pendingHeightChanges.removeAll()
-        expansions.removeAll()
-        layouts.drawn.removeAll()
-        layouts.pendingLandings.removeAll()
-        endScrollAnimation()  // nothing waits for it now
-        stopFollow()
-        bottomPadding.clear()
-        // A scroll the person has under way is the scroll view's, not the agent's.
-        let userScrolling = scroller.pin.userScrolling
-        scroller = TranscriptScroller()
-        scroller.pin.userScrolling = userScrolling
-        hasUpdated = false
-        hasFilled = false
-        sentBeforeFill = false
-        quietRows.removeAll()
-        loadEarlierAnchor = nil
-        loadEarlierFinished = false
         needsFullHeightNote = false
         for cell in pendingQuestions.cells.values { cell.removeFromSuperview() }
         pendingQuestions.cells.removeAll()
-        rowState.reset()
         textSelection.select(nil)
         resetChrome()
         geometryRetargeted()
-    }
-
-    /// The table leaves the shown agent (another agent, the table goes away, or another table takes its memory): the
-    /// memory takes where it was left. Only while this table holds it: one made for the agent since (a moved tab, made
-    /// before this one is dismantled) has the memory from then on.
-    func keepInMemory() {
-        guard hasUpdated, let memory, memory.holder === self else { return }
-        memory.kept = TranscriptScroller.kept(currentAnchor())
-        memory.rows = rowState.snapshot()
-        memory.followRequest = lastFollowRequest
-        memory.jumpRequest = lastJumpRequest
-        memory.holder = nil
-    }
-
-    /// The table shows an agent (first update since a retarget or since it was made): its expanded rows before any is
-    /// laid out, and the anchor to restore (`TranscriptScroller.resuming`; nil: the bottom) for this update's commit, so
-    /// the first frame showing the agent shows where it was left. Another table still holding the memory keeps into it
-    /// first.
-    private func resume(_ input: Input) -> TranscriptScroller.Anchor? {
-        guard let memory = input.memory else { return nil }
-        if let holder = memory.holder, holder !== self { holder.keepInMemory() }
-        memory.holder = self
-        let ids = memory.rows.isEmpty ? nil : TranscriptRowState.ids(in: input.rows)
-        if let ids { rowState.restore(memory.rows, keeping: ids) }
-        let requested = input.followRequest != memory.followRequest || input.jumpRequest != memory.jumpRequest
-        let rows = input.rows
-        let showsLoadEarlier = input.showsLoadEarlier && input.loadOlder != nil
-        let anchor = TranscriptScroller.resuming(memory.kept, requested: requested) { id in
-            id == TranscriptItem.bottomID || (id == TranscriptItem.loadEarlierID && showsLoadEarlier)
-                || (ids?.contains(id) ?? rows.reversed().contains { $0.id == id })
-        }
-        if anchor != nil { scroller.release() }
-        return anchor
-    }
-
-    /// Brings the items in line with `rows`: nothing for the rows applied last, their hint's rows when they follow them (#628), else every item compared.
-    /// `replacing` (a retarget): every item replaced, whatever ids the rows share with the last ones.
-    /// `resuming`: the anchor the commit restores instead of the current one (the agent shown again where it was left).
-    private func applyRows(_ rows: TranscriptRows, leading: Int, replacing: Bool, resuming: TranscriptScroller.Anchor?) -> TranscriptItemDiff {
-        defer { (appliedGeneration, appliedLeading) = (tableView == nil ? 0 : rows.generation, leading) }
-        if replacing {
-            // Another agent's rows: none is the row it shares an id with.
-            let newItems = TranscriptItem.items(rows: rows, showsLoadEarlier: leading == 1)
-            let diff = TranscriptItemDiff.fullReplace(items, newItems)
-            commit(diff, keepingRowViews: heightAnimationsRunning == 0, resuming: resuming) { store.replace(with: newItems) }
-            return diff
-        }
-        let follows = rows.generation != 0 && leading == appliedLeading && tableView != nil
-        if follows, rows.generation == appliedGeneration { return TranscriptItemDiff() }
-        if follows, rows.changes?.previous == appliedGeneration,
-           let patch = TranscriptItemDiff.following(items, rows: rows, leading: leading, indexOf: { indexByID[$0] }) {
-            counters.itemsCompared += patch.compared
-            if !patch.diff.isEmpty { commit(patch.diff, resuming: resuming) { store.apply(patch) } }
-            return patch.diff
-        }
-        let newItems = TranscriptItem.items(rows: rows, showsLoadEarlier: leading == 1)
-        let diff = TranscriptItemDiff.between(items, newItems)
-        counters.itemsCompared += newItems.count
-        if !diff.isEmpty { commit(diff, resuming: resuming) { store.replace(with: newItems) } }
-        return diff
-    }
-
-    /// Makes the change to the items (`change`) and updates the table, keeping the reading position.
-    /// `keepingRowViews` (a retarget's full replace, #816): the shown row views take the new rows instead of a reload.
-    private func commit(
-        _ diff: TranscriptItemDiff, keepingRowViews: Bool = false, resuming: TranscriptScroller.Anchor? = nil,
-        change: () -> TranscriptItemStore.Previous
-    ) {
-        guard let tableView else { return }
-        let current = currentAnchor()
-        isAdjusting = true
-        let shownRow = diff.inserted.isEmpty ? nil : firstShownRowID()
-        let previous = change()
-        let anchor = loadEarlierAnchorIfPrepending(diff) ?? resuming ?? current
-        enteringLive.formIntersection(indexByID.keys)
-        quietRows.formIntersection(indexByID.keys)
-        if commitSlides, !diff.isFullReplace, animatesText, scroller.pin.isPinned {
-            for index in diff.inserted where items.indices.contains(index) { enteringLive.insert(items[index].id) }
-        } else if isCatchingUp, !diff.isFullReplace {
-            for index in diff.inserted.union(diff.reloaded) where items.indices.contains(index) { quietRows.insert(items[index].id) }
-        }
-        if diff.isFullReplace || !diff.removed.isEmpty {
-            let ids = Set(indexByID.keys)
-            pruneLayouts(keeping: ids)
-            rowState.prune(keeping: TranscriptRowState.ids(in: rows))
-        }
-        // Before the table asks for heights: rows the store has laid out show drawn at once (a warm agent: every row).
-        requestLayouts(diff.isFullReplace ? nil : diff.inserted.union(diff.reloaded))
-        // Rows coming above the top shown one (Load earlier), or in its place: the table is not told where (#991).
-        let insertsAbove = shownRow.map { id in indexByID[id].map { shown in diff.inserted.contains { $0 < shown } } ?? true } ?? false
-        // During an animated height change only a reload will do (#816): the table settles its rows by index at its end.
-        let renumbers = diff.isFullReplace ? keepingRowViews : insertsAbove && heightAnimationsRunning == 0
-        withoutAnimation {
-            if renumbers {
-                renumberKeepingRowViews(tableView)
-            } else if diff.isFullReplace || insertsAbove {
-                counters.fullReloads += 1
-                tableView.reloadData()
-            } else {
-                tableView.beginUpdates()
-                if !diff.removed.isEmpty { tableView.removeRows(at: Self.tableRows(diff.removed), withAnimation: []) }
-                if !diff.inserted.isEmpty { tableView.insertRows(at: Self.tableRows(diff.inserted), withAnimation: []) }
-                tableView.endUpdates()
-                if !diff.reloaded.isEmpty {
-                    // In place: drawn rows keep their last layout until the new one lands.
-                    refreshDrawnCells(Self.tableRows(diff.reloaded))
-                    tableView.noteHeightOfRows(withIndexesChanged: Self.tableRows(diff.reloaded))
-                }
-            }
-        }
-        noteGeometryCommit(diff, keepingRowViews: keepingRowViews)
-        fitDocument()
-        // Rows added or changed in place slide into view while pinned; a full replace (first fill, retarget) snaps.
-        restore(anchor, eligible: previous.existed, slides: commitSlides && !diff.isFullReplace)
-        isAdjusting = false
-        observeGeometry()
-    }
-
-    /// Load earlier's anchor, once rows land above its row (an append while the page loads must not use it up).
-    private func loadEarlierAnchorIfPrepending(_ diff: TranscriptItemDiff) -> TranscriptScroller.Anchor? {
-        guard let anchor = loadEarlierAnchor, let row = indexByID[anchor.id], let first = diff.inserted.first, first < row else { return nil }
-        loadEarlierAnchor = nil
-        return anchor
     }
 
     static func tableRows(_ items: IndexSet) -> IndexSet { IndexSet(items.map { $0 + 1 }) }
@@ -554,7 +310,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     func numberOfRows(in tableView: NSTableView) -> Int { items.count + 1 }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        if row == 0 { return Self.edgeInset + obscuredTop }
+        if row == 0 { return core.topInset }
         guard row <= items.count else { return Self.edgeInset }
         return height(ofItem: row - 1)
     }
@@ -586,21 +342,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) { scheduleChromeRefresh() }
 
-    // MARK: Heights
-
-    func height(ofItem index: Int) -> Double {
-        switch items[index] {
-        case .bottom: return Self.edgeInset + bottomPadding.height
-        case .loadEarlier: return TranscriptLoadEarlierCell.height
-        case .row: break
-        }
-        switch kind(ofItem: index) {
-        case .hosted(let pending): return pendingQuestionHeight(pending)
-        case .drawn(let layout), .waiting(.some(let layout)): return layout.height(expansion(of: layout))
-        case .waiting(.none): return TranscriptColumn.placeholderHeight
-        }
-    }
-
     // MARK: Cells
 
     /// The Load earlier row's cell (reused, else made), showing whether a page loads.
@@ -630,217 +371,21 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     /// How far the scroll view runs under a top bar (#886): the top spacer grows by it and the scroller starts below
     /// it, so the first row opens clear of the bar and scrolls under it.
-    private(set) var obscuredTop = 0.0
-
     func setObscuredTop(_ inset: Double) {
         let inset = max(0, inset.rounded())
-        guard inset != obscuredTop else { return }
-        obscuredTop = inset
+        guard inset != core.obscuredTop else { return }
         scrollView?.scrollerInsets.top = inset
-        // Before the first update the table has no rows laid out yet: its first pass reads the new height.
-        if hasUpdated { changeHeights(IndexSet(integer: 0)) }
-    }
-
-    var visibleTop: Double { Double(scrollView?.contentView.bounds.minY ?? 0) }
-
-    private func top(ofItem index: Int) -> Double { Double(tableView?.rect(ofRow: index + 1).minY ?? 0) }
-
-    /// The first visible item now, unless pinned (then nil: keep the bottom).
-    func currentAnchor() -> TranscriptScroller.Anchor? {
-        guard !scroller.pin.isPinned, let tableView, !items.isEmpty else { return nil }
-        let row = tableView.row(at: NSPoint(x: 0, y: visibleTop))
-        let index = row < 1 ? (row == 0 ? 0 : items.count - 1) : min(row - 1, items.count - 1)
-        return scroller.anchor(visibleTop: visibleTop, itemTops: [(items[index].id, top(ofItem: index))])
-    }
-
-    /// Scrolls so the anchor keeps its place (or to the bottom without one). `eligible` limits which rows may stand in
-    /// for an anchor row that is gone. `slides`: landed content, so a pinned view slides to the bottom (#233);
-    /// anything else that keeps the bottom snaps there (and ends a slide). Under the task card landings snap
-    /// (`TranscriptScroller.landingsSlide`); `revealing` (the card unfolded) slides anyway.
-    func restore(_ anchor: TranscriptScroller.Anchor?, eligible: ((String) -> Bool)?, slides: Bool = false, revealing: Bool = false) {
-        guard let tableView, let scrollView else { return }
-        let slides = revealing || (slides && TranscriptScroller.landingsSlide(lastRow: rows.last))
-        // Jump to latest is on its way to the bottom and tracks it each step: jumping there now would jitter.
-        if isAnimatingScroll && anchor == nil { return }
-        if anchor == nil, holdAtReply() { return }
-        if anchor == nil, scroller.pin.isPinned, slides || followIsLive(), slideToBottom() { return }
-        stopFollow()
-        var tops: [(id: String, top: Double)] = []
-        var members: [String: [String]] = [:]
-        if let anchor {
-            if let index = indexByID[anchor.id] {
-                tops = [(anchor.id, top(ofItem: index))]
-            } else {
-                members = TranscriptScroller.groups(in: items, holdingCallOf: anchor.id)
-                for (index, item) in items.enumerated() where eligible?(item.id) ?? true || members[item.id] != nil { tops.append((item.id, top(ofItem: index))) }
-            }
-        }
-        let offset = scroller.offset(
-            restoring: anchor, itemTops: tops, members: members, contentHeight: Double(tableView.frame.height),
-            viewportHeight: Double(scrollView.contentView.bounds.height)
-        )
-        scroll(to: offset)
-    }
-
-    func scroll(to offset: Double) {
-        guard let scrollView else { return }
-        let clip = scrollView.contentView
-        guard abs(Double(clip.bounds.minY) - offset) >= 0.5 else { return }
-        counters.scrolls += 1
-        let wasAdjusting = isAdjusting
-        isAdjusting = true
-        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: offset))
-        scrollView.reflectScrolledClipView(clip)
-        isAdjusting = wasAdjusting
-        updateBottomFade()
-    }
-
-    var bottomOffset: Double {
-        guard let tableView, let scrollView else { return 0 }
-        return max(0, Double(tableView.frame.height - scrollView.contentView.bounds.height))
-    }
-
-    func scrollToBottom(animated: Bool) {
-        guard let scrollView else { return }
-        stopFollow()
-        guard animated, !reduceMotion, scrollView.window != nil else {
-            if isAnimatingScroll { endScrollAnimation() }
-            scroll(to: bottomOffset)
-            observeGeometry()
-            return
-        }
-        // Stepped by a run-loop timer rather than the clip view's animator: the target (the bottom) can move while it
-        // runs, and every step goes through `scroll(to:)`, so nothing mistakes it for the person's scrolling.
-        scrollAnimation?.invalidate()
-        isAnimatingScroll = true
-        let start = visibleTop
-        let began = Date()
-        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
-            // A coordinator gone without `dismantle` must not leave its timer firing.
-            guard let self else { return timer.invalidate() }
-            MainActor.assumeIsolated { self.stepScrollAnimation(from: start, began: began) }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        scrollAnimation = timer
-    }
-
-    static let jumpDuration = 0.25
-
-    private func stepScrollAnimation(from start: Double, began: Date) {
-        counters.animationSteps += 1
-        let progress = min(1, Date().timeIntervalSince(began) / Self.jumpDuration)
-        let eased = 1 - pow(1 - progress, 3)
-        // Only down, capped by the bottom: that can move up under it (a row inserted off screen is sized by the table's
-        // own guess until it scrolls in).
-        scroll(to: min(bottomOffset, max(visibleTop, start + (bottomOffset - start) * eased)))
-        guard progress >= 1 else { return }
-        endScrollAnimation()
-        scroll(to: bottomOffset)
-        observeGeometry()
-        // Height changes that arrived while it animated.
-        runHeightPass()
-    }
-
-    /// Stops a Jump to latest. Height changes that waited for it get their pass however it ended (finished, cut short by
-    /// a plain scroll to the bottom, or by the person scrolling).
-    func endScrollAnimation() {
-        scrollAnimation?.invalidate()
-        scrollAnimation = nil
-        isAnimatingScroll = false
-        scheduleLandingPassIfNeeded()
-        if !pendingHeightChanges.isEmpty, !heightPassScheduled {
-            heightPassScheduled = true
-            onNextTurn { $0.runHeightPass() }
-        }
-    }
-
-    /// The Jump to latest pill: follow again and scroll to the bottom, animated unless Reduce Motion is on.
-    func jumpToLatest() {
-        scroller.follow()
-        loadEarlierAnchor = nil
-        scrollToBottom(animated: true)
-        publishPin()
-    }
-
-    func geometry() -> TranscriptPin.Geometry {
-        // A slide trailing the bottom (#233) is following: the pin sees its target.
-        let offset = bottomFollow.pinOffset(visibleTop)
-        return TranscriptPin.Geometry(
-            offset: offset, contentHeight: Double(tableView?.frame.height ?? 0),
-            containerHeight: Double(scrollView?.contentView.bounds.height ?? 0)
-        )
-    }
-
-    /// Records the geometry our own change left (no follow: we just placed it).
-    func observeGeometry() {
-        shrinkBottomPadding()
-        _ = scroller.observe(geometry())
-        publishPin()
-    }
-
-    /// Keeps only the padding the view's position still needs (it only shrinks).
-    func shrinkBottomPadding() {
-        guard bottomPadding.isActive else { return }
-        if bottomPadding.observe(offset: visibleTop, realMax: realBottomOffset) { applyBottomPadding() }
-    }
-
-    /// Tells the table the spacer's height changed.
-    func applyBottomPadding() {
-        guard let tableView, tableView.numberOfRows > 0 else { return }
-        let wasAdjusting = isAdjusting
-        isAdjusting = true
-        withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: tableView.numberOfRows - 1)) }
-        fitDocument()
-        isAdjusting = wasAdjusting
-    }
-
-    /// Unpinned by the table itself (a tall reply, #856), the pill told.
-    func stopFollowing() { scroller.stopFollowing(); publishPin() }
-
-    /// The newest row that counts for the pill's "N new" (#850).
-    private func lastCountedRowID() -> String? {
-        for item in items.reversed() {
-            if case .row(let row) = item, JumpPillState.counts(row) { return row.id }
-        }
-        return nil
-    }
-
-    private func publishPin() {
-        updateBottomFade()
-        let pinned = scroller.pin.isPinned
-        publishedPinned = pinned
-        // Following (the hot path: every scroll tick and streamed chunk) with nothing to tell.
-        if pinned && !publishedPill.isAway { return }
-        let geometry = geometry()
-        let next = JumpPillState.next(
-            publishedPill, isPinned: pinned, distance: max(0, geometry.contentHeight - geometry.offset - geometry.containerHeight),
-            lastRowID: lastCountedRowID()
-        )
-        guard next != publishedPill else { return }
-        publishedPill = next
-        onNextTurn { coordinator in
-            guard let binding = coordinator.jumpPill, binding.wrappedValue != next else { return }
-            withAnimation(Motion.toggle(reduceMotion: coordinator.reduceMotion)) { binding.wrappedValue = next }
-        }
+        _ = core.setObscuredTop(inset)
     }
 
     @objc private func boundsDidChange(_ notification: Notification) {
         // Every scroll, ours too: other rows in view (their strips), other rows under a still pointer.
         scheduleChromeRefresh()
-        guard !isAdjusting else { return }
-        shrinkBottomPadding()
-        let follow = scroller.observe(geometry())
-        publishPin()
-        // The person scrolled away mid-slide: it stops where they took it.
-        if !scroller.pin.isPinned { stopFollow() }
-        // An animated scroll (Jump to latest) is already on its way down; following would cut it short. A slide never
-        // asks (the pin sees its target).
-        guard !isAnimatingScroll else { return }
-        if follow, !holdAtReply() { scrollToBottom(animated: false) }
+        core.scrolled()
     }
 
     @objc private func frameDidChange(_ notification: Notification) {
-        viewportHeightChanged()
+        core.viewportHeightChanged()
         updateBottomFade()
         scheduleChromeRefresh()
         // A width change lays rows out at the new column: at most one pass per turn while a live resize sends a frame
@@ -848,21 +393,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         guard abs(width - lastWidth) >= 0.5, !widthPassScheduled else { return }
         widthPassScheduled = true
         onNextTurn { $0.runWidthPass() }
-    }
-
-    /// The viewport got taller or shorter (something below the transcript grew or shrank, often animated, so once per
-    /// frame): the clip view keeps its top, which keeps the anchor row in place but lets the bottom slide out of view.
-    /// While pinned it goes back to the bottom now, inside the same layout pass, so no frame shows it elsewhere.
-    private func viewportHeightChanged() {
-        guard let scrollView else { return }
-        let height = Double(scrollView.contentView.bounds.height)
-        guard abs(height - lastViewportHeight) >= 0.5 else { return }
-        lastViewportHeight = height
-        guard !isAnimatingScroll else { return }
-        if scroller.pin.isPinned {
-            scroll(to: bottomOffset)
-            observeGeometry()
-        }
     }
 
     /// The width changed: rows take their layouts at the new column (each keeps the one it drew until its own lands) and
@@ -883,16 +413,16 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         } else {
             needsFullHeightNote = false
         }
-        isAdjusting = true
+        core.isAdjusting = true
         counters.widthNotedRows += rows.count
         noteGeometryChange("width \(width) \(rows.count) rows")
         withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: rows) }
         fitDocument()
-        restore(anchor, eligible: nil)
-        isAdjusting = false
-        if !isInLiveResize && layouts.requestedPartially { layouts.requestedContext = nil }  // the rows the resize steps skipped
-        requestLayoutsIfStale()
-        observeGeometry()
+        core.restore(anchor, eligible: nil)
+        core.isAdjusting = false
+        if !isInLiveResize && core.layouts.requestedPartially { core.layouts.requestedContext = nil }  // the rows the resize steps skipped
+        core.requestLayoutsIfStale()
+        core.observeGeometry()
     }
 
     /// The live resize ended: rows the resize steps skipped take their heights at the final width.
@@ -901,49 +431,23 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         runWidthPass()
     }
 
-    @objc private func willStartLiveScroll(_ notification: Notification) {
-        scroller.pin.userScrolling = true
-        // The person takes over: a Jump to latest still on its way stops where it is.
-        if isAnimatingScroll {
-            endScrollAnimation()
-            runHeightPass()
-        }
-    }
+    @objc private func willStartLiveScroll(_ notification: Notification) { core.liveScrollStarted() }
 
-    @objc private func didEndLiveScroll(_ notification: Notification) { scroller.pin.userScrolling = false }
+    @objc private func didEndLiveScroll(_ notification: Notification) { core.liveScrollEnded() }
 
     // MARK: Load earlier
 
     /// The Load earlier button: stop following, load the older page, and keep the row that was first at the top.
     /// Returns the load (tests wait for it).
-    @discardableResult func loadEarlier() -> Task<Void, Never>? {
-        guard let loadOlder else { return nil }
-        scroller.release()
-        publishPin()
-        loadEarlierFinished = false
-        if let index = items.firstIndex(where: { if case .row = $0 { true } else { false } }) {
-            loadEarlierAnchor = TranscriptScroller.Anchor(id: items[index].id, offsetFromTop: 0, top: top(ofItem: index))
-        }
-        return Task { [weak self, epoch = agentEpoch] in
-            // Nothing prepended (failure, stale page, cancellation): leave the scroll position alone.
-            let loaded = await loadOlder()
-            // Another agent's table since: the anchor there is not this load's.
-            guard let self, self.agentEpoch == epoch else { return }
-            if !loaded {
-                self.loadEarlierAnchor = nil
-            } else if self.loadEarlierAnchor != nil {
-                self.loadEarlierFinished = true
-            }
-        }
-    }
+    @discardableResult func loadEarlier() -> Task<Void, Never>? { core.loadEarlier(loadOlder) }
 
     // MARK: Test hooks
 
-    // Package tests only: see what the table did, force what the system decides (Reduce Motion, live resize).
-    var counters = Counters()
-
     /// Replaces the environment's Reduce Motion when set (the system setting must not decide a test).
-    var reduceMotionOverride: Bool?
+    var reduceMotionOverride: Bool? {
+        get { core.reduceMotionOverride }
+        set { core.reduceMotionOverride = newValue }
+    }
 
     /// Replaces the scroll view's `inLiveResize` when set (a test can't start a live resize).
     var liveResizeOverride: Bool?

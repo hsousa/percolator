@@ -30,7 +30,7 @@ extension TranscriptDrawnCell {
             for case .image(let slot) in placed.layout.decorations {
                 // Where the picture draws, cut as the piece is (a fold, a clamp).
                 guard let path = slot.path, case .image(let image)? = thumbnail(for: path),
-                      let fitted = Self.fitted(image, in: slot.rect),
+                      let fitted = TranscriptRowPainter.fitted(image, in: slot.rect),
                       let shown = rowLayout.shownRect(fitted, of: placed, in: geometry) else { continue }
                 frames.append((path, shown.offsetBy(dx: x, dy: 0)))
             }

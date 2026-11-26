@@ -1,0 +1,107 @@
+#if os(macOS)
+import AppKit
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+/// #983: the shared painter draws a row exactly as the Mac cell does (same pixels), so an iOS host painting through it
+/// draws what the Mac draws.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(1))) struct TranscriptRowPainterTests {
+    typealias Layouts = ToolRowLayoutTests
+
+    static let width = 760.0
+    static let scale = 2.0
+    static let context = TranscriptLayoutContext(width: TranscriptColumn.contentWidth(forColumn: width),
+                                                 bodySize: TranscriptType.defaultBodySize, linkingFiles: false)
+
+    static let prose = TranscriptRow.text(
+        id: "p", text: "# Heading\n\nSome **bold** and `code` text with a [link](https://example.com).\n\n"
+            + "> quoted line\n> and another\n\n- item one\n- item two\n\n---\n\n~~gone~~ End.",
+        isStreaming: false)
+    static let code = TranscriptRow.text(id: "c", text: "Code:\n\n```swift\nlet a = \"text\" // note\nfunc f() -> Int { 1 }\n```",
+                                         isStreaming: false)
+    static let edit = TranscriptRow.tool(Layouts.tool(
+        "Edit", id: "e", input: .object(["file_path": .string("/a.swift"), "old_string": .string("let a = 1"),
+                                          "new_string": .string("let a = 2")]),
+        result: Layouts.result("ok", id: "e")))
+    static let bash = TranscriptRow.tool(Layouts.tool(id: "u", result: Layouts.result(
+        (1 ... 60).map { "line \($0)" }.joined(separator: "\n"), id: "u")))
+
+    /// Each case: a row and whether its folds are open.
+    nonisolated static let names = ["prose", "code", "edit-closed", "edit-open", "bash-open"]
+    static let cases: [(name: String, row: TranscriptRow, open: Bool)] = [
+        ("prose", prose, false), ("code", code, false), ("edit-closed", edit, false), ("edit-open", edit, true),
+        ("bash-open", bash, true),
+    ]
+
+    static func layout(_ row: TranscriptRow) -> RowLayout {
+        TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache(),
+                                       markdown: MarkdownBlockCache(countLimit: 50))
+    }
+
+    static func cell(_ layout: RowLayout, open: Bool) -> TranscriptDrawnCell {
+        let expansion = layout.expansion { _, _ in open }
+        let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: width, height: 10))
+        cell.appearance = NSAppearance(named: .aqua)
+        cell.show(layout, expansion: expansion)
+        cell.setFrameSize(NSSize(width: width, height: layout.height(expansion)))
+        return cell
+    }
+
+    /// RGBA bytes of `draw` into a flipped bitmap the size of `size` at `scale`, as AppKit draws a flipped view, in
+    /// the light appearance.
+    static func render(_ size: CGSize, _ draw: (CGContext) -> Void) throws -> Data {
+        let pixelsWide = Int(size.width * scale), pixelsHigh = Int(size.height * scale)
+        let context = try #require(CGContext(
+            data: nil, width: pixelsWide, height: pixelsHigh, bitsPerComponent: 8, bytesPerRow: pixelsWide * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: 0, y: size.height)
+        context.scaleBy(x: 1, y: -1)
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        defer { NSGraphicsContext.current = previous }
+        try #require(NSAppearance(named: .aqua)).performAsCurrentDrawingAppearance { draw(context) }
+        let image = try #require(context.makeImage())
+        let data = try #require(image.dataProvider?.data as Data?)
+        return data
+    }
+
+    static func cellPixels(_ cell: TranscriptDrawnCell) throws -> Data {
+        try render(cell.bounds.size) { _ in cell.draw(cell.bounds) }
+    }
+
+    /// The painter alone, given the cell's shown state, draws the cell's pixels: what another host paints through it is
+    /// what the Mac draws.
+    @Test(arguments: names) func thePainterDrawsTheCellsPixels(_ name: String) throws {
+        let entry = try #require(Self.cases.first { $0.name == name })
+        let cell = Self.cell(Self.layout(entry.row), open: entry.open)
+        let row = try #require(cell.paintedRow)
+        let painted = try Self.render(cell.bounds.size) { context in
+            TranscriptRowPainter.paint(row, dirty: cell.bounds, passes: StreamingReveal().passes(at: .zero), palette: .appKit(),
+                                       symbols: AppKitTranscriptSymbols(), in: context)
+        }
+        let drawn = try Self.cellPixels(cell)
+        #expect(drawn.contains { $0 != 0 }, "the cell drew something")
+        #expect(painted == drawn, "\(name): painter and cell differ")
+    }
+
+    /// A shown piece follows the drawn state: an expanded-only piece only while open, a folded-away one never.
+    @Test func whatIsShownFollowsTheExpansion() throws {
+        let layout = Self.layout(Self.bash)
+        let open = layout.expansion { _, _ in true }, closed = layout.expansion { _, _ in false }
+        let shownOpen = layout.pieces.filter { TranscriptRowPainter.isShown($0, in: layout, expansion: open) }.count
+        let shownClosed = layout.pieces.filter { TranscriptRowPainter.isShown($0, in: layout, expansion: closed) }.count
+        #expect(shownOpen > shownClosed, "open \(shownOpen), closed \(shownClosed)")
+    }
+
+    /// A row painted with nothing selected and no thumbnails: no highlight, every file image a loading card.
+    @Test func aRowDefaultsToNoSelectionAndLoadingImages() {
+        let row = TranscriptRowPainter.Row(layout: Self.layout(Self.prose), width: Self.width, expansion: [:])
+        #expect(row.highlights.isEmpty && !row.selectionEmphasized)
+        #expect(row.thumbnail("/tmp/a.png") == nil)
+    }
+}
+#endif

@@ -1,0 +1,358 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+/// #983: the transcript host's shared core, driven through a fake viewport (no table): landings batch per turn and
+/// drop when stale, a retarget starts over, a resume restores where the agent was left, heights per row kind, commits.
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct TranscriptHostCoreTests {
+    /// A viewport over a column of items at the heights last noted (the core's at the time), top inset first.
+    final class FakeViewport: TranscriptViewport {
+        weak var core: TranscriptHostCore?
+        var noted: [Double] = []
+        var visibleTop = 0.0
+        var viewportHeight = 300.0
+        var viewportWidth = 700.0
+        var isInWindow = false
+        var isInLiveResize = false
+        var hasView = true
+        var blocks: [@MainActor () -> Void] = []
+        var applied: [TranscriptCommitMode] = []
+        var heightNotes: [IndexSet] = []
+        var refreshed: [IndexSet?] = []
+        var loadEarlierHeight = 30.0
+        var hostedHeights: [String: Double] = [:]
+
+        var topInset: Double { core?.topInset ?? 0 }
+        var contentHeight: Double { topInset + noted.reduce(0, +) }
+
+        func top(ofItem index: Int) -> Double { topInset + noted.prefix(index).reduce(0, +) }
+        func shownHeight(ofItem index: Int) -> Double { noted.indices.contains(index) ? noted[index] : 0 }
+        func hit(atOffset y: Double) -> TranscriptViewportHit {
+            if y < topInset { return .above }
+            for index in noted.indices where y < top(ofItem: index) + noted[index] { return .item(index) }
+            return .none
+        }
+        func itemsInView() -> Range<Int> {
+            let shown = noted.indices.filter { top(ofItem: $0) + noted[$0] > visibleTop && top(ofItem: $0) < visibleTop + viewportHeight }
+            guard let first = shown.first, let last = shown.last else { return 0 ..< 0 }
+            return first ..< last + 1
+        }
+        func itemsNearView() -> IndexSet { IndexSet(noted.indices) }
+        func hostedHeight(_ pending: PendingQuestion) -> Double { hostedHeights[pending.id] ?? 1 }
+
+        func setOffset(_ offset: Double) { visibleTop = offset }
+        func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode) {
+            applied.append(mode)
+            noteAll()
+        }
+        func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
+            heightNotes.append(items)
+            guard let core else { return }
+            for index in items where noted.indices.contains(index) { noted[index] = core.height(ofItem: index) }
+            completion?()
+        }
+        func fitDocument() {}
+        func refreshCells(_ items: IndexSet?, turning: Bool) { refreshed.append(items) }
+        func perform(nextTurn work: @escaping @MainActor () -> Void) { blocks.append(work) }
+        func startFollowFrames() {}
+        func stopFollowFrames() {}
+        func noteGeometryChange(_ event: String) {}
+        func heightsChanged(animating: Bool) {}
+        func heightAnimationEnded(sameAgent: Bool) {}
+        func positionChanged() {}
+        func pruned(keeping ids: Set<String>) {}
+
+        func noteAll() {
+            guard let core else { return }
+            noted = core.items.indices.map(core.height(ofItem:))
+        }
+
+        /// Runs the blocks queued for the next turn (and those they queue).
+        func drain() {
+            while !blocks.isEmpty {
+                let now = blocks
+                blocks.removeAll()
+                now.forEach { $0() }
+            }
+        }
+    }
+
+    static func make(store: TranscriptLayoutStore = TranscriptLayoutStore()) -> (TranscriptHostCore, FakeViewport) {
+        let core = TranscriptHostCore(layoutStore: store)
+        let viewport = FakeViewport()
+        viewport.core = core
+        core.viewport = viewport
+        return (core, viewport)
+    }
+
+    static func text(_ id: String, _ text: String = "Some reply text.") -> TranscriptRow {
+        .text(id: id, text: text, isStreaming: false)
+    }
+
+    /// One update: begun, rows applied, finished.
+    @discardableResult
+    static func update(_ core: TranscriptHostCore, _ rows: [TranscriptRow], memory: TranscriptMemory? = nil, follow: Int = 0,
+                       replacing: Bool = false, loadEarlier: Bool = false) -> (TranscriptHostCore.Begun, TranscriptItemDiff) {
+        let update = TranscriptHostCore.Update(rows: TranscriptRows(rows), followRequest: follow, memory: memory,
+                                               showsLoadEarlier: loadEarlier)
+        let begun = core.begin(update)
+        let diff = core.applyRows(update.rows, leading: loadEarlier ? 1 : 0, replacing: replacing, resuming: begun.resumed)
+        core.rowsApplied()
+        core.requestLayoutsIfStale()
+        core.finish(begun, diff: diff)
+        return (begun, diff)
+    }
+
+    static func waitForLandings(_ core: TranscriptHostCore, _ count: Int) async -> Bool {
+        await waitFor { core.layouts.pendingLandings.count >= count }
+    }
+
+    // MARK: Landings
+
+    /// Layouts landing over several store callbacks apply in one pass on the next turn: one block queued, one height
+    /// note holding every landed row, and until then the rows keep what they showed.
+    @Test func landingsApplyTogetherOnTheNextTurn() async {
+        let (core, viewport) = Self.make()
+        Self.update(core, ["a", "b", "c"].map { Self.text($0) })
+        viewport.drain()
+        #expect(await Self.waitForLandings(core, 3))
+        #expect(viewport.blocks.count == 1, "one landing pass for every landing")
+        for index in 0 ..< 3 {
+            guard case .waiting(nil) = core.kind(ofItem: index) else {
+                Issue.record("row \(index) shows its layout before the pass")
+                continue
+            }
+        }
+        let notesBefore = viewport.heightNotes.count
+        viewport.drain()
+        #expect(viewport.heightNotes.count == notesBefore + 1)
+        #expect(viewport.heightNotes.last == IndexSet(0 ..< 3))
+        #expect(core.counters.landings == 3)
+        for index in 0 ..< 3 {
+            guard case .drawn = core.kind(ofItem: index) else {
+                Issue.record("row \(index) not drawn after the pass")
+                continue
+            }
+        }
+    }
+
+    /// A landing for a row gone before its pass, and one begun for an agent left since, change nothing.
+    @Test func staleLandingsAreDropped() async {
+        let (core, viewport) = Self.make()
+        Self.update(core, [Self.text("a"), Self.text("b")])
+        #expect(await Self.waitForLandings(core, 2))
+        Self.update(core, [Self.text("a")])
+        viewport.drain()
+        #expect(core.layouts.drawn["b"] == nil, "the gone row's layout is not kept")
+        #expect(core.counters.landings == 1)
+
+        // Another agent: the old agent's landings never land.
+        let (other, otherViewport) = Self.make()
+        Self.update(other, [Self.text("x")])
+        other.retarget()
+        let store = other.layoutStore
+        #expect(await waitFor { store.layout(id: "x", version: other.versions.first ?? 0, in: other.layoutContext) != nil })
+        otherViewport.drain()
+        #expect(other.layouts.pendingLandings.isEmpty)
+        #expect(other.counters.landings == 0)
+    }
+
+    /// While Jump to latest animates, landings wait; its end runs them.
+    @Test func landingsWaitForJumpToLatest() async {
+        let (core, viewport) = Self.make()
+        Self.update(core, [Self.text("a")])
+        #expect(await Self.waitForLandings(core, 1))
+        core.isAnimatingScroll = true
+        viewport.drain()
+        #expect(core.counters.landings == 0)
+        #expect(core.layouts.pendingLandings == ["a"])
+        core.endScrollAnimation()
+        viewport.drain()
+        #expect(core.counters.landings == 1)
+    }
+
+    // MARK: Retarget and resume
+
+    /// A retarget clears every per-agent state and bumps the epoch; the memory takes where the agent was left.
+    @Test func aRetargetStartsOver() {
+        let (core, viewport) = Self.make()
+        let memory = TranscriptMemory()
+        Self.update(core, [Self.text("a"), Self.text("b")], memory: memory)
+        viewport.drain()
+        core.scroller.release()
+        core.scroller.pin.userScrolling = true
+        core.quietRows = ["a"]
+        core.expansions["a"] = Date()
+        core.pendingHeightChanges = ["a"]
+        core.loadEarlierAnchor = TranscriptScroller.Anchor(id: "a", offsetFromTop: 0, top: 0)
+        core.bottomPadding.grant(offset: 100, realMax: 0)
+        core.rowState.toggle("a", default: false)
+        let epoch = core.agentEpoch
+
+        core.retarget()
+
+        #expect(core.agentEpoch == epoch + 1)
+        #expect(!core.hasUpdated && !core.hasFilled)
+        #expect(core.scroller.pin.isPinned, "pinned again")
+        #expect(core.scroller.pin.userScrolling, "a live scroll is the view's, kept")
+        #expect(core.quietRows.isEmpty && core.expansions.isEmpty && core.pendingHeightChanges.isEmpty)
+        #expect(core.loadEarlierAnchor == nil && !core.bottomPadding.isActive)
+        #expect(core.layouts.drawn.isEmpty && core.layouts.pendingLandings.isEmpty)
+        #expect(!core.rowState.isExpanded("a", default: false))
+        #expect(memory.kept != nil, "kept into the agent's memory")
+        #expect(memory.holder == nil)
+    }
+
+    /// The first update showing an agent restores where it was left: the reading row unpinned, else the bottom.
+    @Test func aResumeRestoresTheReadingPositionOrThePin() {
+        let rows = [Self.text("a"), Self.text("b")]
+        let reading = TranscriptMemory()
+        reading.kept = .reading(id: "b", offsetFromTop: 12)
+        let (core, viewport) = Self.make()
+        viewport.viewportHeight = 10  // shorter than the rows: the restored offset isn't the bottom (which re-pins)
+        let (begun, _) = Self.update(core, rows, memory: reading)
+        #expect(begun.resumed?.id == "b")
+        #expect(begun.resumed?.offsetFromTop == 12)
+        #expect(!core.scroller.pin.isPinned)
+        #expect(reading.holder === core)
+        #expect(viewport.applied == [.reload], "the resuming update's commit showed the rows")
+
+        let pinned = TranscriptMemory()
+        pinned.kept = .pinned
+        let (other, _) = Self.make()
+        #expect(Self.update(other, rows, memory: pinned).0.resumed == nil)
+        #expect(other.scroller.pin.isPinned)
+
+        // The row is gone, or a follow was asked while away: the bottom.
+        let gone = TranscriptMemory()
+        gone.kept = .reading(id: "z", offsetFromTop: 0)
+        #expect(Self.update(Self.make().0, rows, memory: gone).0.resumed == nil)
+        let asked = TranscriptMemory()
+        asked.kept = .reading(id: "b", offsetFromTop: 0)
+        #expect(Self.update(Self.make().0, rows, memory: asked, follow: 1).0.resumed == nil)
+    }
+
+    /// Another host taking an agent's memory asks the one holding it to keep first.
+    @Test func aSecondHostTakesTheMemoryFromTheFirst() {
+        let memory = TranscriptMemory()
+        let (first, firstViewport) = Self.make()
+        Self.update(first, [Self.text("a")], memory: memory)
+        firstViewport.drain()
+        #expect(memory.holder === first)
+        let (second, _) = Self.make()
+        Self.update(second, [Self.text("a")], memory: memory)
+        #expect(memory.holder === second)
+        #expect(memory.kept == .pinned, "the first kept where it was")
+    }
+
+    // MARK: Heights
+
+    /// Each item kind's height: the spacers', Load earlier's and the hosted row's from the view, a waiting row's
+    /// placeholder, a drawn row its layout's in its expansion.
+    @Test func heightsPerKind() async throws {
+        let (core, viewport) = Self.make()
+        let pending = PendingQuestion(request: PendingQuestionInsertionTests.request("q", tool: "t"))
+        viewport.hostedHeights[pending.id] = 120
+        Self.update(core, [Self.text("a"), .pendingQuestion(pending)], loadEarlier: true)
+        let ids = core.items.map(\.id)
+        let a = try #require(ids.firstIndex(of: "a")), hosted = try #require(ids.firstIndex(of: pending.id))
+        #expect(core.height(ofItem: 0) == viewport.loadEarlierHeight)
+        #expect(core.height(ofItem: a) == TranscriptColumn.placeholderHeight)
+        #expect(core.height(ofItem: hosted) == 120)
+        #expect(core.height(ofItem: core.items.count - 1) == TranscriptHostCore.edgeInset)
+        core.bottomPadding.grant(offset: 50, realMax: 0)
+        #expect(core.height(ofItem: core.items.count - 1) == TranscriptHostCore.edgeInset + 50)
+
+        #expect(await Self.waitForLandings(core, 1))
+        viewport.drain()
+        guard case .drawn(let layout) = core.kind(ofItem: a) else {
+            Issue.record("not drawn")
+            return
+        }
+        #expect(core.height(ofItem: a) == layout.height(core.expansion(of: layout)))
+    }
+
+    // MARK: Commits
+
+    /// How the view shows a change: a first fill reloads, an append goes row by row, rows inserted above the first
+    /// shown row renumber the views (#991), a retarget renumbers them (#816).
+    @Test func commitModes() {
+        let (core, viewport) = Self.make()
+        Self.update(core, [Self.text("b"), Self.text("c")])
+        #expect(viewport.applied.last == .reload)
+        Self.update(core, [Self.text("b"), Self.text("c"), Self.text("d")])
+        #expect(viewport.applied.last == .incremental)
+        Self.update(core, [Self.text("a"), Self.text("b"), Self.text("c"), Self.text("d")])
+        #expect(viewport.applied.last == .renumber, "inserted above the first shown row")
+        core.retarget()
+        Self.update(core, [Self.text("x")], replacing: true)
+        #expect(viewport.applied.last == .renumber)
+    }
+
+    /// Load earlier keeps the first row's place once the page lands; a load that prepends nothing leaves no anchor.
+    @Test func loadEarlierAnchorsTheFirstRow() async {
+        let (core, viewport) = Self.make()
+        Self.update(core, [Self.text("b")], loadEarlier: true)
+        let failed = core.loadEarlier { false }
+        #expect(core.loadEarlierAnchor?.id == "b")
+        #expect(!core.scroller.pin.isPinned)
+        await failed?.value
+        #expect(core.loadEarlierAnchor == nil)
+
+        let loaded = core.loadEarlier { true }
+        await loaded?.value
+        #expect(core.loadEarlierFinished)
+        Self.update(core, [Self.text("a"), Self.text("b")], loadEarlier: true)
+        #expect(core.loadEarlierAnchor == nil && !core.loadEarlierFinished, "spent by the update that prepended")
+        #expect(core.loadEarlier(nil) == nil, "no load to run")
+        withExtendedLifetime(viewport) {}  // the core holds its viewport weakly
+    }
+
+    // MARK: Scrolling
+
+    /// The person starting a live scroll stops a Jump to latest where it is, and the height changes it held run.
+    @Test func aLiveScrollStopsJumpToLatest() {
+        let (core, viewport) = Self.make()
+        Self.update(core, [Self.text("a")])
+        viewport.drain()
+        core.isAnimatingScroll = true
+        core.pendingHeightChanges = ["a"]
+        let passes = core.counters.heightPasses
+        core.liveScrollStarted()
+        #expect(!core.isAnimatingScroll)
+        #expect(core.scroller.pin.userScrolling)
+        #expect(core.counters.heightPasses > passes && core.pendingHeightChanges.isEmpty)
+        core.liveScrollEnded()
+        #expect(!core.scroller.pin.userScrolling)
+    }
+
+    /// Scrolled away from rows none of which counts for the pill (the activity line only): away, nothing to count.
+    @Test func thePillCountsNoRowWithoutCountedRows() {
+        let (core, viewport) = Self.make()
+        viewport.viewportHeight = 10
+        let update = TranscriptHostCore.Update(rows: TranscriptRows([.activity(TurnActivity(status: .working, startedAt: nil))]))
+        _ = core.begin(update)
+        _ = core.applyRows(update.rows, leading: 0, replacing: false, resuming: nil)
+        viewport.noted = [400, TranscriptHostCore.edgeInset]
+        core.scroller.release()
+        core.publishPin()
+        #expect(core.publishedPill.isAway)
+        #expect(!core.publishedPinned)
+    }
+
+    /// A height pass asked for before a viewport is attached isn't lost: nothing is marked scheduled, so the next ask,
+    /// with a viewport, queues it.
+    @Test func aHeightPassWithoutAViewportStaysAskable() {
+        let core = TranscriptHostCore(layoutStore: TranscriptLayoutStore())
+        core.scheduleHeightPass(for: "a")
+        #expect(!core.heightPassScheduled, "nothing queued, nothing marked")
+        let viewport = FakeViewport()
+        viewport.core = core
+        core.viewport = viewport
+        core.scheduleHeightPass(for: "a")
+        #expect(core.heightPassScheduled)
+        #expect(viewport.blocks.count == 1)
+    }
+}

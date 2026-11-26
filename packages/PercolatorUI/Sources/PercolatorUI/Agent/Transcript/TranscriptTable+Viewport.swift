@@ -1,11 +1,99 @@
 #if os(macOS)
 import AppKit
 
-/// The table's geometry around the viewport, helpers and test hooks.
-extension TranscriptTableCoordinator {
+/// The table as the core's viewport (#983): item `i` is table row `i + 1` (row 0 is the top spacer).
+extension TranscriptTableCoordinator: TranscriptViewport {
+    var hasView: Bool { tableView != nil && scrollView != nil }
+
+    var visibleTop: Double { Double(scrollView?.contentView.bounds.minY ?? 0) }
+
+    var contentHeight: Double { Double(tableView?.frame.height ?? 0) }
+
+    var viewportHeight: Double { Double(scrollView?.contentView.bounds.height ?? 0) }
+
+    var viewportWidth: Double { width }
+
+    var isInWindow: Bool { scrollView?.window != nil }
+
     var width: Double { Double(scrollView?.contentView.bounds.width ?? 0) }
 
     var isInLiveResize: Bool { liveResizeOverride ?? scrollView?.inLiveResize ?? false }
+
+    func top(ofItem index: Int) -> Double { Double(tableView?.rect(ofRow: index + 1).minY ?? 0) }
+
+    func shownHeight(ofItem index: Int) -> Double { Double(tableView?.rect(ofRow: index + 1).height ?? 0) }
+
+    func hit(atOffset y: Double) -> TranscriptViewportHit {
+        guard let tableView else { return .none }
+        let row = tableView.row(at: NSPoint(x: 0, y: y))
+        return row == 0 ? .above : row < 0 ? .none : .item(row - 1)
+    }
+
+    func itemsInView() -> Range<Int> {
+        guard let tableView else { return 0 ..< 0 }
+        let shown = tableView.rows(in: tableView.visibleRect)
+        return max(0, shown.lowerBound - 1) ..< max(0, shown.upperBound - 1)
+    }
+
+    /// Items near the viewport (a live resize asks for these per step, the rest when it ends).
+    func itemsNearView() -> IndexSet {
+        guard let tableView else { return IndexSet() }
+        let near = tableView.rows(in: nearViewport)
+        return IndexSet((near.lowerBound ..< near.upperBound).filter { $0 > 0 && $0 <= items.count }.map { $0 - 1 })
+    }
+
+    func hostedHeight(_ pending: PendingQuestion) -> Double { pendingQuestionHeight(pending) }
+
+    var loadEarlierHeight: Double { TranscriptLoadEarlierCell.height }
+
+    func setOffset(_ offset: Double) {
+        guard let scrollView else { return }
+        let clip = scrollView.contentView
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: offset))
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode) {
+        guard let tableView else { return }
+        withoutAnimation {
+            switch mode {
+            case .renumber:
+                renumberKeepingRowViews(tableView)
+            case .reload:
+                tableView.reloadData()
+            case .incremental:
+                tableView.beginUpdates()
+                if !diff.removed.isEmpty { tableView.removeRows(at: Self.tableRows(diff.removed), withAnimation: []) }
+                if !diff.inserted.isEmpty { tableView.insertRows(at: Self.tableRows(diff.inserted), withAnimation: []) }
+                tableView.endUpdates()
+                if !diff.reloaded.isEmpty {
+                    // In place: drawn rows keep their last layout until the new one lands.
+                    refreshDrawnCells(Self.tableRows(diff.reloaded))
+                    tableView.noteHeightOfRows(withIndexesChanged: Self.tableRows(diff.reloaded))
+                }
+            }
+        }
+        noteGeometryCommit(diff, keepingRowViews: mode == .renumber)
+    }
+
+    func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
+        guard let tableView else { return }
+        var rows = Self.tableRows(items)
+        if includingTop { rows.insert(0) }
+        guard duration > 0 else {
+            withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: rows) }
+            completion?()
+            return
+        }
+        let ended = UncheckedCompletion(completion)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = Self.heightTiming
+            tableView.noteHeightOfRows(withIndexesChanged: rows)
+        } completionHandler: {
+            MainActor.assumeIsolated { ended.work?() }
+        }
+    }
 
     /// The document is the table; after heights change its frame must match the rows before scrolling against it.
     func fitDocument() {
@@ -14,6 +102,41 @@ extension TranscriptTableCoordinator {
         if abs(tableView.frame.height - rowsHeight) >= 0.5 { tableView.tile() }
     }
 
+    func refreshCells(_ items: IndexSet?, turning: Bool) {
+        refreshDrawnCells(items.map(Self.tableRows), turning: turning)
+    }
+
+    /// Runs `work` on the main run loop's next pass, in every common mode (so live scrolling and resizing don't hold it
+    /// back). A run-loop block rather than the main queue: it also runs inside a nested run of the loop.
+    func perform(nextTurn work: @escaping @MainActor () -> Void) {
+        let work = UncheckedCompletion(work)
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated { work.work?() }
+        }
+    }
+
+    func startFollowFrames() {
+        guard followLink == nil, let scrollView else { return }
+        let link = scrollView.displayLink(target: self, selector: #selector(followFrame(_:)))
+        link.add(to: .main, forMode: .common)
+        followLink = link
+    }
+
+    func stopFollowFrames() {
+        followLink?.invalidate()
+        followLink = nil
+    }
+
+    func heightsChanged(animating: Bool) { chromeHeightsChanged(animating: animating) }
+
+    func heightAnimationEnded(sameAgent: Bool) {
+        if sameAgent { chromeHeightAnimationEnded() }
+    }
+
+    func positionChanged() { updateBottomFade() }
+
+    func pruned(keeping ids: Set<String>) { textSelection.retain(ids: ids) }
+
     /// The viewport and one viewport (at least the prefetch margin) above and below it: a live resize lays these out
     /// per step.
     var nearViewport: NSRect {
@@ -21,23 +144,73 @@ extension TranscriptTableCoordinator {
         let visible = scrollView.contentView.bounds
         return visible.insetBy(dx: 0, dy: -max(visible.height, Self.prefetchMargin))
     }
+}
 
-    /// The bottom without the padding (#913).
-    var realBottomOffset: Double {
-        guard let tableView, let scrollView else { return 0 }
-        return max(0, Double(tableView.frame.height - scrollView.contentView.bounds.height) - bottomPadding.height)
+/// A main-actor block handed through an API that takes a plain one (the run loop, an animation's completion).
+private struct UncheckedCompletion: @unchecked Sendable {
+    let work: (@MainActor () -> Void)?
+    init(_ work: (@MainActor () -> Void)?) { self.work = work }
+}
+
+/// The core's state and decisions under the names the table's extensions and tests use.
+extension TranscriptTableCoordinator {
+    var items: [TranscriptItem] { core.items }
+    var versions: [Int] { core.versions }
+    var indexByID: [String: Int] { core.indexByID }
+    var rowState: TranscriptRowState { core.rowState }
+    var scroller: TranscriptScroller { core.scroller }
+    var counters: Counters {
+        get { core.counters }
+        set { core.counters = newValue }
     }
+    var layouts: LayoutState {
+        get { core.layouts }
+        set { core.layouts = newValue }
+    }
+    var enteringLive: Set<String> { core.enteringLive }
+    var quietRows: Set<String> { core.quietRows }
+    var bottomFollow: ScrollFollow { core.bottomFollow }
+    var followClock: any Clock<Duration> {
+        get { core.followClock }
+        set { core.followClock = newValue }
+    }
+    var bottomPadding: TranscriptBottomPadding {
+        get { core.bottomPadding }
+        set { core.bottomPadding = newValue }
+    }
+    var heightAnimationsRunning: Int { core.heightAnimationsRunning }
+    var isAnimatingScroll: Bool { core.isAnimatingScroll }
+    var pendingHeightChanges: Set<String> { core.pendingHeightChanges }
+    var heightPassScheduled: Bool { core.heightPassScheduled }
+    var agentEpoch: Int { core.agentEpoch }
+    var publishedPinned: Bool { core.publishedPinned }
+    var publishedPill: JumpPillState.Mirror { core.publishedPill }
+    var lastFollowRequest: Int { core.lastFollowRequest }
+    var lastJumpRequest: Int { core.lastJumpRequest }
+
+    var layoutStore: TranscriptLayoutStore { core.layoutStore }
+    var layoutContext: TranscriptLayoutContext { core.layoutContext }
+    var hasPendingLandings: Bool { core.hasPendingLandings }
+    func kind(ofItem index: Int) -> RowKind { core.kind(ofItem: index) }
+    func height(ofItem index: Int) -> Double { core.height(ofItem: index) }
+    func expansion(of layout: RowLayout) -> Expansion { core.expansion(of: layout) }
+
+    var bottomOffset: Double { core.bottomOffset }
+    var realBottomOffset: Double { core.realBottomOffset }
+    func geometry() -> TranscriptPin.Geometry { core.geometry() }
+    func currentAnchor() -> TranscriptScroller.Anchor? { core.currentAnchor() }
+    func scroll(to offset: Double) { core.scroll(to: offset) }
+    func jumpToLatest() { core.jumpToLatest() }
+    func applyBottomPadding() { core.applyBottomPadding() }
+    func keepInMemory() { core.keepInMemory() }
 
     // MARK: Helpers
 
-    /// Runs `work` on the main run loop's next pass, in every common mode (so live scrolling and resizing don't hold it
-    /// back). A run-loop block rather than the main queue: it also runs inside a nested run of the loop.
+    /// Runs `work` on the next run-loop turn (counted: `nextTurnBlocks`).
     func onNextTurn(_ work: @escaping @MainActor @Sendable (TranscriptTableCoordinator) -> Void) {
         counters.nextTurnBlocks += 1
-        RunLoop.main.perform(inModes: [.common]) { [weak self] in
-            MainActor.assumeIsolated {
-                if let self { work(self) }
-            }
+        perform { [weak self] in
+            if let self { work(self) }
         }
     }
 
@@ -57,34 +230,5 @@ extension TranscriptTableCoordinator {
 
     /// Item id → table row.
     func tableRow(forID id: String) -> Int? { indexByID[id].map { $0 + 1 } }
-
-    /// How much work the table has done: a count that keeps rising while nothing changes is a feedback loop.
-    struct Counters {
-        var updates = 0, heightPasses = 0, heightChanges = 0, viewRequests = 0
-        var scrolls = 0, nextTurnBlocks = 0, animationSteps = 0, placeholders = 0
-        /// Slides to a new bottom begun while pinned (#233), and their frames.
-        var followSlides = 0, followFrames = 0
-        /// Height changes noted inside an animation, and the duration of the last one.
-        var heightAnimations = 0, lastHeightAnimationDuration = 0.0
-        /// Rows a width pass told the table about.
-        var widthNotedRows = 0
-        /// Items compared to find what an update changed (#628): all of them without a change hint.
-        var itemsCompared = 0
-        /// Drawn cells made (ADR 0014).
-        var drawnCellsMade = 0
-        /// Drawn cells handed to the table, and times a drawn cell took the surface's context: equal while no cell is
-        /// configured twice (#793).
-        var drawnCellsShown = 0, cellConfigures = 0
-        /// Rows asked of the layout store, and layouts applied as they landed.
-        var layoutRequests = 0, landings = 0
-        /// `reloadData` calls: every row view purged and made again (a first fill, a clear; a retarget only during an
-        /// animated height change, #816).
-        var fullReloads = 0
-        /// The window shown again (#888), and what it found then: placeholders whose layout had landed, drawn cells
-        /// holding no drawing.
-        var wakes = 0, wakeStalePlaceholders = 0, wakeUndrawnCells = 0
-        /// Shown rows found out of step with their rects or layouts (#944, `checkGeometry`), each counted once.
-        var geometryMismatches = 0
-    }
 }
 #endif

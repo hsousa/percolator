@@ -88,7 +88,7 @@ final class TranscriptClipView: NSScrollView {
                 context.setFillColor(highlightColor.cgColor)
                 highlights.forEach { context.fill($0) }
             }
-            TranscriptDrawnCell.drawContent(piece, at: .zero, dirty: dirtyRect, in: context)
+            TranscriptRowPainter.drawContent(piece, at: .zero, dirty: dirtyRect, palette: .appKit(), in: context)
         }
     }
 }

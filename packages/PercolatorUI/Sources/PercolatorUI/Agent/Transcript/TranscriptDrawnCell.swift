@@ -10,14 +10,7 @@ final class TranscriptDrawnCell: NSView {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("transcript-drawn-cell")
 
     /// A file image's thumbnail as the cell has it.
-    enum Thumbnail: Equatable {
-        case loading
-        case image(CGImage)
-        /// Unreadable, or no `files`: "Image unavailable" inside the slot.
-        case unavailable
-
-        var isImage: Bool { if case .image = self { true } else { false } }
-    }
+    typealias Thumbnail = TranscriptThumbnail
 
     private(set) var rowLayout: RowLayout?
     /// The row's expansion (the table's `TranscriptRowState`, per key of its folds or its one toggle).
@@ -306,13 +299,8 @@ final class TranscriptDrawnCell: NSView {
     /// Whether a piece draws in the row's current state (expanded-only and collapsed-only pieces swap once the row is
     /// back at its collapsed height: a collapse wipes the expanded pieces first); a folded-away piece doesn't.
     func isShown(_ piece: RowLayout.PlacedPiece) -> Bool {
-        if piece.expandedOnly { return drawsExpandedPieces }
-        if piece.collapsedOnly { return !drawsExpandedPieces }
-        if let condition = piece.shownWhen {
-            let fold = rowLayout?.folds.first { $0.key == condition.key }
-            guard (shownExpansion[condition.key] ?? fold?.expandsByDefault ?? false) == condition.expanded else { return false }
-        }
-        return !geometry.hides(top: piece.origin.y, bottom: piece.origin.y + piece.layout.height)
+        guard let rowLayout else { return false }
+        return TranscriptRowPainter.isShown(piece, in: rowLayout, expansion: shownExpansion)
     }
 
     /// Retry, the spinners, Open in Tasks and the tiles where the layout put them (hidden when it has none, Retry also
@@ -577,8 +565,8 @@ final class TranscriptDrawnCell: NSView {
     /// The expanded-only pieces draw: expanded, or collapsing while the row is still taller than collapsed (the row
     /// shrinks over them, clipped: a wipe, never a blank that shrinks).
     var drawsExpandedPieces: Bool {
-        guard let rowLayout, rowLayout.collapsedHeight != nil else { return false }
-        return shownExpansion[rowLayout.expansionID] ?? false
+        guard let rowLayout else { return false }
+        return TranscriptRowPainter.drawsExpandedPieces(rowLayout, expansion: shownExpansion)
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -593,12 +581,6 @@ final class TranscriptDrawnCell: NSView {
             placeSubviews()
             needsDisplay = true
         }
-    }
-
-    /// Where the layout's x = 0 falls in a cell `width` wide.
-    static func contentX(width: Double) -> Double {
-        let column = min(width, Double(ContentWidth.conversation))
-        return (width - column) / 2 + TranscriptColumn.horizontalPadding / 2
     }
 
     // MARK: Thumbnails
@@ -690,7 +672,8 @@ final class TranscriptDrawnCell: NSView {
             }
             let (key, rect) = placements[index]
             view.isHidden = false
-            view.image = Self.symbol("chevron.right", size: rect.height, color: .secondaryLabelColor, weight: .semibold)
+            view.image = AppKitTranscriptSymbols.symbol("chevron.right", size: rect.height, color: .secondaryLabelColor,
+                                                        weight: .semibold)
             view.frameCenterRotation = 0
             view.frame = rect
             // Clockwise on screen in this flipped view, as SwiftUI's `rotationEffect(.degrees(90))`.
@@ -727,103 +710,23 @@ final class TranscriptDrawnCell: NSView {
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let rowLayout, let context = NSGraphicsContext.current?.cgContext else { return }
-        let x = Self.contentX(width: Double(bounds.width))
+        guard let row = paintedRow, let context = NSGraphicsContext.current?.cgContext else { return }
+        // A streamed chunk's new text fading in (#233): the settled part opaque, each band at its opacity.
+        TranscriptRowPainter.paint(row, dirty: dirtyRect, passes: revealPasses(), palette: .appKit(),
+                                   symbols: AppKitTranscriptSymbols(), in: context)
         context.saveGState()
         defer { context.restoreGState() }
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        // A streamed chunk's new text fading in (#233): the settled part opaque, each band at its opacity.
-        for pass in revealPasses() {
-            context.saveGState()
-            if let after = pass.after { context.clip(to: after.after.map { $0.offsetBy(dx: x, dy: 0) }) }
-            if let through = pass.through { context.clip(to: through.through.map { $0.offsetBy(dx: x, dy: 0) }) }
-            let faded = pass.alpha < 1 || pass.sweep != nil
-            if faded {
-                context.setAlpha(pass.alpha)
-                context.beginTransparencyLayer(auxiliaryInfo: nil)
-            }
-            drawRow(rowLayout, at: x, dirtyRect: dirtyRect, in: context, pass: pass)
-            if let sweep = pass.sweep { applySweepMask(sweep, in: context) }
-            if faded { context.endTransparencyLayer() }
-            context.restoreGState()
-        }
-        drawElapsed(at: x, in: context)
+        drawElapsed(at: Self.contentX(width: Double(bounds.width)), in: context)
     }
 
-    /// A large chunk's sweep (#856): the pass's drawing kept opaque above `front - edge`, cleared below `front`, linear
-    /// between (a soft vertical mask over the transparency layer).
-    private func applySweepMask(_ sweep: StreamingReveal.Sweep.Mask, in context: CGContext) {
-        let colours = [CGColor(gray: 1, alpha: 1), CGColor(gray: 1, alpha: 0)] as CFArray
-        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(), colors: colours, locations: [0, 1]) else { return }
-        context.saveGState()
-        context.setBlendMode(.destinationIn)
-        context.drawLinearGradient(
-            gradient, start: CGPoint(x: 0, y: sweep.front - sweep.edge), end: CGPoint(x: 0, y: sweep.front),
-            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-        context.restoreGState()
-    }
-
-    /// The row's backdrops and shown pieces (the whole of `draw` but the elapsed time), in the current clip: only
-    /// what can fall in `pass`'s lines (each fading band draws its few lines, not the row).
-    private func drawRow(_ rowLayout: RowLayout, at x: Double, dirtyRect: NSRect, in context: CGContext, pass: StreamingReveal.Pass) {
-        let geometry = self.geometry
-        // The selection's highlight (#740), under each piece's text.
-        let highlights = selectionHighlights
-        for backdrop in rowLayout.backdrops {
-            let rect = geometry.rect(backdrop.rect).offsetBy(dx: x, dy: 0)
-            guard rect.height > 0.5, rect.intersects(dirtyRect), pass.touches(top: rect.minY, bottom: rect.maxY) else { continue }
-            Self.draw(backdrop, in: rect, context: context)
-        }
-        for placed in rowLayout.pieces where isShown(placed) {
-            let top = placed.origin.y
-            // A fold cutting the piece (a clamped output): drawn to the cut, fading out above it.
-            let cut = geometry.clipHeight(top: top, bottom: top + placed.layout.height)
-            let pieceX = x + placed.origin.x, pieceY = geometry.y(top)
-            guard CGRect(x: 0, y: pieceY - placed.quoteBarAbove, width: bounds.width,
-                         height: placed.layout.height + placed.quoteBarAbove).intersects(dirtyRect),
-                  pass.touches(top: pieceY - placed.quoteBarAbove, bottom: pieceY + placed.layout.height) else { continue }
-            context.saveGState()
-            if let clip = [placed.clipHeight, cut].compactMap({ $0 }).min() {
-                context.clip(to: CGRect(x: 0, y: pieceY, width: bounds.width, height: clip))
-            }
-            // A dimmed piece (a queued prompt) composites as one group, as SwiftUI's `.opacity` on the block does.
-            let grouped = placed.opacity < 1
-            if grouped {
-                context.setAlpha(placed.opacity)
-                context.beginTransparencyLayer(auxiliaryInfo: nil)
-            }
-            for decoration in placed.layout.decorations {
-                draw(decoration, at: CGPoint(x: pieceX, y: pieceY), in: context)
-            }
-            if let bar = placed.layout.quoteBar {
-                context.setFillColor(Self.quoteBarColor.cgColor)
-                // Up into the space above when the row above carries the same bar: one continuous bar.
-                context.fill(CGRect(x: pieceX + bar.minX, y: pieceY + bar.minY - placed.quoteBarAbove,
-                                    width: bar.width, height: bar.height + placed.quoteBarAbove))
-            }
-            let fade = placed.layout.decorations.lazy.compactMap { if case .fade(let rect) = $0 { rect } else { nil } }.first
-                ?? cut.map { cut in
-                    let height = min(PromptBubbleMetrics.fadeHeight, cut)
-                    return CGRect(x: 0, y: cut - height, width: bounds.width, height: height)
-                }
-            let band = pieceY..<(pieceY + placed.layout.height)
-            let pieceHighlights = highlights.filter { band.contains($0.midY) }
-            if !pieceHighlights.isEmpty {
-                context.setFillColor(selectionColor.cgColor)
-                pieceHighlights.forEach { context.fill($0.offsetBy(dx: x, dy: 0)) }
-            }
-            if fade != nil { context.beginTransparencyLayer(auxiliaryInfo: nil) }
-            for text in placed.layout.texts {
-                Self.drawText(text.layout, at: CGPoint(x: pieceX + text.origin.x, y: pieceY + text.origin.y),
-                              marker: text.role == .marker, dirty: dirtyRect, in: context)
-            }
-            if let fade {
-                Self.fadeOut(fade.offsetBy(dx: pieceX, dy: pieceY), in: context)
-                context.endTransparencyLayer()
-            }
-            if grouped { context.endTransparencyLayer() }
-            context.restoreGState()
-        }
+    /// What the painter draws now (#983): the shown state, the selection, the thumbnails.
+    var paintedRow: TranscriptRowPainter.Row? {
+        guard let rowLayout else { return nil }
+        let thumbnails = self.thumbnails
+        return TranscriptRowPainter.Row(
+            layout: rowLayout, width: Double(bounds.width), expansion: shownExpansion, highlights: selectionHighlights,
+            selectionEmphasized: selectionEmphasized, thumbnail: { thumbnails[$0 ?? ""] })
     }
 
     /// The activity row's time in its slot (tertiary, monospaced digits), as of now.
@@ -835,101 +738,6 @@ final class TranscriptDrawnCell: NSView {
         let line = CTLineCreateWithAttributedString(string)
         context.textPosition = CGPoint(x: x + piece.origin.x + slot.x, y: piece.origin.y + slot.baseline)
         CTLineDraw(line, context)
-    }
-
-    private func draw(_ decoration: PieceLayout.Decoration, at origin: CGPoint, in context: CGContext) {
-        switch decoration {
-        case .rule(let rect):
-            context.setFillColor(Self.ruleColor.cgColor)
-            context.fill(rect.offsetBy(dx: origin.x, dy: origin.y))
-        case .thoughtBar(let rect):
-            context.setFillColor(Self.thoughtBarColor.cgColor)
-            context.fill(rect.offsetBy(dx: origin.x, dy: origin.y))
-        case .chevron:
-            break  // its own view (`chevron`), so its turn animates
-        case .image(let slot):
-            drawImage(slot, in: slot.rect.offsetBy(dx: origin.x, dy: origin.y))
-        case .bubble(let rect):
-            let radius = PromptBubbleMetrics.cornerRadius
-            context.setFillColor(Self.bubbleColor.cgColor)
-            context.addPath(CGPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y), cornerWidth: radius,
-                                   cornerHeight: radius, transform: nil))
-            context.fillPath()
-        case .symbol(let slot):
-            let size = slot.pointSize ?? slot.rect.width / StatusRowLayout.symbolWidthRatio
-            guard let image = Self.symbol(slot.name, size: size, color: Self.color(slot.tint)) else { return }
-            let rect = slot.rect.offsetBy(dx: origin.x, dy: origin.y)
-            let imageSize = image.size
-            image.draw(in: CGRect(x: rect.midX - imageSize.width / 2, y: rect.midY - imageSize.height / 2,
-                                  width: imageSize.width, height: imageSize.height),
-                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        case .fill(let rect, let radius, let style):
-            Self.fill(rect.offsetBy(dx: origin.x, dy: origin.y), radius: radius, color: Self.color(style), in: context)
-        case .picture(let slot):
-            drawPicture(slot, in: slot.rect.offsetBy(dx: origin.x, dy: origin.y), context: context)
-        case .border(let rect, let radius, let style):
-            Self.stroke(rect.offsetBy(dx: origin.x, dy: origin.y), radius: radius, color: Self.color(style), in: context)
-        case .languageMark(let rect, let mark):
-            Self.drawMark(mark, in: rect.offsetBy(dx: origin.x, dy: origin.y))
-        // The text pass applies the fade; native views (clip views, Copy) and the time draw the rest.
-        case .fade, .attachments, .retry, .spinner, .indeterminateBar, .elapsed, .openInTasks, .clip, .copyCode, .openDiff:
-            break
-        }
-    }
-
-    /// A tool result's picture in its slot (decoded once per slot, `ToolResultPictures`).
-    private func drawPicture(_ slot: PictureSlot, in rect: CGRect, context: CGContext) {
-        guard let image = ToolResultPictures.image(slot.picture, slot: slot.slot) else { return }
-        context.saveGState()
-        defer { context.restoreGState() }
-        // CGImage draws bottom-up: flipped back within its frame.
-        context.translateBy(x: rect.minX, y: rect.maxY)
-        context.scaleBy(x: 1, y: -1)
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
-    }
-
-    /// Where a thumbnail draws in its slot `rect`: aspect-fit, leading, centred vertically; nil: an empty image.
-    static func fitted(_ image: CGImage, in rect: CGRect) -> CGRect? {
-        guard image.width > 0, image.height > 0 else { return nil }
-        let scale = min(rect.width / Double(image.width), rect.height / Double(image.height))
-        let size = CGSize(width: Double(image.width) * scale, height: Double(image.height) * scale)
-        return CGRect(x: rect.minX, y: rect.midY - size.height / 2, width: size.width, height: size.height)
-    }
-
-    /// The thumbnail fitted in the slot (leading, centred vertically, rounded), else a placeholder card while it loads,
-    /// else "Image unavailable" at the slot's top: always inside the slot (`InlineFileImage`'s states).
-    private func drawImage(_ slot: InlineImageSlot, in rect: CGRect) {
-        let radius = Self.imageCornerRadius
-        switch thumbnails[slot.path ?? ""] {
-        case .image(let image):
-            guard let frame = Self.fitted(image, in: rect), let context = NSGraphicsContext.current?.cgContext else { return }
-            context.saveGState()
-            defer { context.restoreGState() }
-            context.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
-            context.clip()
-            // CGImage draws bottom-up: flipped back within its frame.
-            context.translateBy(x: frame.minX, y: frame.maxY)
-            context.scaleBy(x: 1, y: -1)
-            context.draw(image, in: CGRect(origin: .zero, size: frame.size))
-        case .unavailable:
-            let font = NSFont.preferredFont(forTextStyle: .callout)
-            let midY = rect.minY + InlineImageMetrics.unavailableHeight / 2
-            var x = rect.minX
-            if let symbol = Self.symbol("photo.badge.exclamationmark", size: font.pointSize, color: .secondaryLabelColor) {
-                let size = symbol.size
-                symbol.draw(in: NSRect(x: x, y: midY - size.height / 2, width: size.width, height: size.height), from: .zero,
-                            operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-                x += size.width + Double(Spacing.s)
-            }
-            let text = NSAttributedString(string: String(localized: "Image unavailable", bundle: .module),
-                                          attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
-            text.draw(at: CGPoint(x: x, y: midY - text.size().height / 2))
-        case .loading, nil:
-            let card = CGRect(x: rect.minX, y: rect.minY, width: min(rect.height * 4 / 3, rect.width), height: rect.height)
-            NSColor.quaternaryLabelColor.setFill()
-            NSBezierPath(roundedRect: card, xRadius: radius, yRadius: radius).fill()
-        }
     }
 }
 #endif

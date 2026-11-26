@@ -1,0 +1,205 @@
+import Foundation
+import PercolatorProtocol
+
+/// Rows over layouts (ADR 0014, #733): what each row shows (drawn or waiting for its layout), asking the agent's store
+/// for layouts and applying them as they land, together, keeping the pinned bottom or the reading position.
+extension TranscriptHostCore {
+    /// How a row shows now.
+    enum RowKind {
+        /// Laid out at its content and the column: a drawn cell at the layout's height.
+        case drawn(RowLayout)
+        /// Not laid out yet at its content or the column: the layout it last drew (until its own lands), else an empty
+        /// placeholder at `TranscriptColumn.placeholderHeight`.
+        case waiting(RowLayout?)
+        /// The one hosted row (#939): the request's own cell at its card's height, never its empty layout (#952: a kept
+        /// row view's drawn cell took it and drew nothing).
+        case hosted(PendingQuestion)
+    }
+
+    struct LayoutState {
+        /// The layout each drawn row last showed (any version or column): shown until its current one lands.
+        var drawn: [String: RowLayout] = [:]
+        var pendingLandings = Set<String>(), landingPassScheduled = false
+        /// The context and store every row was last asked in (weak: a dropped store's successor may reuse its
+        /// address); partially: a live resize step asked only rows near the viewport.
+        var requestedContext: TranscriptLayoutContext?, requestedPartially = false
+        weak var requestedStore: TranscriptLayoutStore?
+    }
+
+    /// The store the host asks to lay out: the agent's (looked up per use, made if none), else one of its own.
+    var layoutStore: TranscriptLayoutStore { layoutSource?.store ?? ownLayoutStore }
+
+    /// The store rows are read from: never made by a read (nil: the agent has none now, every row waits).
+    var readableLayoutStore: TranscriptLayoutStore? { layoutSource.map(\.existingStore) ?? ownLayoutStore }
+
+    /// The width rows lay out in (0: not sized yet).
+    var width: Double { viewport?.viewportWidth ?? 0 }
+
+    var isInLiveResize: Bool { viewport?.isInLiveResize ?? false }
+
+    /// What every row's layout depends on now. Before the view has a width: the conversation column's.
+    var layoutContext: TranscriptLayoutContext {
+        TranscriptLayoutContext(
+            width: TranscriptColumn.contentWidth(forColumn: width > 0 ? width : Double(ContentWidth.conversation)),
+            bodySize: TranscriptType.defaultBodySize, linkingFiles: linksFiles, actionStrip: TranscriptColumn.messageStrip,
+            showsCost: ProviderInfo.showsCost(providerInfo), diffRoot: diffRoot
+        )
+    }
+
+    /// Layouts landed but not applied yet.
+    var hasPendingLandings: Bool { !layouts.pendingLandings.isEmpty || layouts.landingPassScheduled }
+
+    /// How row `index` (an item that is a `.row`) shows now.
+    func kind(ofItem index: Int) -> RowKind {
+        if case .row(.pendingQuestion(let pending)) = items[index] { return .hosted(pending) }
+        let id = items[index].id
+        // Landed but not applied (a Jump to latest holds it): the row stays as shown, whatever the view asks when (it
+        // asks a row's height lazily, as it scrolls into view): the landing pass moves it.
+        if layouts.pendingLandings.contains(id) { return .waiting(layouts.drawn[id]) }
+        if let layout = readableLayoutStore?.layout(id: id, version: versions[index], in: layoutContext) { return .drawn(layout) }
+        return .waiting(layouts.drawn[id])
+    }
+
+    /// Item `index`'s height: its kind's (a drawn row its layout's in its expansion), the spacers' and Load earlier's.
+    func height(ofItem index: Int) -> Double {
+        switch items[index] {
+        case .bottom: return Self.edgeInset + bottomPadding.height
+        case .loadEarlier: return viewport?.loadEarlierHeight ?? 0
+        case .row: break
+        }
+        switch kind(ofItem: index) {
+        case .hosted(let pending): return viewport?.hostedHeight(pending) ?? 1
+        case .drawn(let layout), .waiting(.some(let layout)): return layout.height(expansion(of: layout))
+        case .waiting(.none): return TranscriptColumn.placeholderHeight
+        }
+    }
+
+    /// The view's top inset: the top spacer, under a top bar too (#886).
+    var topInset: Double { Self.edgeInset + obscuredTop }
+
+    /// Asks the store for the layouts of `indices` (nil: every row, and the rows are then all asked in this context and
+    /// store), newest first.
+    func requestLayouts(_ indices: IndexSet?) {
+        if indices == nil { noteAllRequested() }
+        let rows: [(TranscriptRow, Int)] = (indices.map(Array.init) ?? Array(items.indices)).compactMap { index in
+            guard index < items.count, case .row(let row) = items[index] else { return nil }
+            return (row, versions[index])
+        }
+        guard !rows.isEmpty else { return }
+        counters.layoutRequests += rows.count
+        // A landing for an agent the host has left since is not its row's (the ids may be shared).
+        layoutStore.request(rows, in: layoutContext, for: self) { [weak self, epoch = agentEpoch] id in
+            if let self, self.agentEpoch == epoch { self.layoutLanded(id) }
+        }
+    }
+
+    /// The column, the file linking or the store changed (a dropped store's successor included): every row is asked for
+    /// again and shown cells follow. During a live resize only rows near the viewport; the rest once it ends.
+    func requestLayoutsIfStale() {
+        let store = layoutStore
+        guard layouts.requestedContext != layoutContext || layouts.requestedStore !== store else { return }
+        viewport?.noteGeometryChange("context")
+        if isInLiveResize {
+            requestLayouts(viewport?.itemsNearView() ?? IndexSet())
+            layouts.requestedContext = layoutContext
+            layouts.requestedStore = store
+            layouts.requestedPartially = true
+        } else {
+            requestLayouts(nil)
+        }
+        viewport?.refreshCells(nil, turning: false)
+        // A context shown before (#944: file linking off and on again): the store's layouts in it show at once and are
+        // never delivered as landings, so their rows take their heights here. A live resize's width pass notes its own.
+        if !isInLiveResize { noteChangedHeights() }
+    }
+
+    /// Rows whose height (`height(ofItem:)`) is no longer the view's take it, the anchor or the bottom kept.
+    private func noteChangedHeights() {
+        guard let viewport, viewport.hasView else { return }
+        var changed = IndexSet()
+        for index in items.indices {
+            guard case .row = items[index] else { continue }
+            if abs(height(ofItem: index) - viewport.shownHeight(ofItem: index)) >= 0.5 { changed.insert(index) }
+        }
+        changeHeights(changed)
+    }
+
+    /// Every row has been asked for in the current context and store.
+    private func noteAllRequested() {
+        layouts.requestedContext = layoutContext
+        layouts.requestedStore = layoutStore
+        layouts.requestedPartially = false
+    }
+
+    /// A layout landed (on main, from the store): applied with any others on the next turn, in one height pass.
+    func layoutLanded(_ id: String) {
+        layouts.pendingLandings.insert(id)
+        scheduleLandingPassIfNeeded()
+    }
+
+    /// Landings waiting (a Jump to latest held them) get their pass.
+    func scheduleLandingPassIfNeeded() {
+        guard !layouts.pendingLandings.isEmpty, !layouts.landingPassScheduled, let viewport else { return }
+        layouts.landingPassScheduled = true
+        viewport.perform { [weak self] in self?.applyLandings() }
+    }
+
+    /// The landing pass: rows whose layouts landed since the last one take them, in one height change.
+    func applyLandings() {
+        layouts.landingPassScheduled = false
+        // Jump to latest's target is the bottom as it is: heights moving under it wait for it to end
+        // (`scheduleLandingPassIfNeeded`).
+        guard !isAnimatingScroll else { return }
+        let ids = layouts.pendingLandings
+        layouts.pendingLandings.removeAll()
+        var changed = IndexSet()
+        // A newer version of a row drawn at this width (a streamed chunk, a tool's result) slides a pinned view (#233);
+        // a placeholder's first layout or a resize's snaps, unless a slide is under way.
+        var grows = false
+        for id in ids {
+            // A row gone, or a landing for a column left behind since: nothing to show.
+            guard let index = indexByID[id], case .drawn(let layout) = kind(ofItem: index) else { continue }
+            // A catch-up's row lands as loaded ones do, even after the update that ended the catch-up.
+            if let shown = layouts.drawn[id], shown.context == layout.context, shown.version != layout.version,
+               !quietRows.contains(id) { grows = true }
+            layouts.drawn[id] = layout
+            changed.insert(index)
+        }
+        guard !changed.isEmpty else { return }
+        counters.landings += changed.count
+        viewport?.noteGeometryChange("landings \(changed.count)")
+        viewport?.refreshCells(changed, turning: false)
+        // A catch-up's rows land as loaded ones do: snapped.
+        changeHeights(changed, slides: grows && !isCatchingUp)
+    }
+
+    /// A drawn row's expansion (`TranscriptRowState`, each key's default: thoughts and prompts start collapsed, a tool
+    /// per `ToolSummary.opensExpanded`).
+    func expansion(of layout: RowLayout) -> Expansion {
+        layout.expansion { rowState.isExpanded($0, default: $1) }
+    }
+
+    /// Whether row `id` draws without a reveal: a catch-up's row whose current version hasn't shown yet.
+    func isQuiet(_ id: String) -> Bool { quietRows.contains(id) }
+
+    /// Item `index` showed `layout`: at its current version, its catch-up is spent (later chunks are live again).
+    func spendQuiet(_ index: Int, shown layout: RowLayout) {
+        if layout.version == versions[index] { quietRows.remove(items[index].id) }
+    }
+
+    /// Row `id` shows `layout` now (a cell took it): kept until its current one lands; an entering row's entrance spent.
+    /// Returns whether it entered live (#856).
+    func shows(_ layout: RowLayout, id: String) -> Bool {
+        layouts.drawn[id] = layout
+        counters.drawnCellsShown += 1
+        return enteringLive.remove(id) != nil
+    }
+
+    /// Forgets layouts and kinds of rows that are gone, here and in the agent's store (unless another window shows them).
+    func pruneLayouts(keeping ids: Set<String>) {
+        readableLayoutStore?.retain(ids: ids, for: self)
+        layouts.drawn = layouts.drawn.filter { ids.contains($0.key) }
+        layouts.pendingLandings.formIntersection(ids)
+        viewport?.pruned(keeping: ids)
+    }
+}

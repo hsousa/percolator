@@ -4,6 +4,9 @@ import AppKit
 
 /// The platform's bitmap image, for views that decode bytes themselves (`ProjectTile`).
 typealias PlatformImage = NSImage
+/// The platform's colour and font (`TranscriptPalette` hosts, #983).
+typealias PlatformColor = NSColor
+typealias PlatformFont = NSFont
 
 extension Image {
     init(platformImage: PlatformImage) { self.init(nsImage: platformImage) }
@@ -30,6 +33,9 @@ import UIKit
 
 /// The platform's bitmap image, for views that decode bytes themselves (`ProjectTile`).
 typealias PlatformImage = UIImage
+/// The platform's colour and font (`TranscriptPalette` hosts, #983).
+typealias PlatformColor = UIColor
+typealias PlatformFont = UIFont
 
 extension Image {
     init(platformImage: PlatformImage) { self.init(uiImage: platformImage) }

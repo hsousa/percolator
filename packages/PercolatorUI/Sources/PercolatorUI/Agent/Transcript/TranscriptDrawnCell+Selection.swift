@@ -115,10 +115,10 @@ extension TranscriptDrawnCell: NSUserInterfaceValidations {
     // MARK: Drawing
 
     /// The highlight colour: the system's while this row has focus in the key window, else the unemphasized one.
-    var selectionColor: NSColor {
-        window?.isKeyWindow == true && window?.firstResponder === self
-            ? .selectedTextBackgroundColor : .unemphasizedSelectedTextBackgroundColor
-    }
+    var selectionColor: NSColor { AppKitTranscriptColours.color(.selection(emphasized: selectionEmphasized)) }
+
+    /// This row has focus in the key window.
+    var selectionEmphasized: Bool { window?.isKeyWindow == true && window?.firstResponder === self }
 
     /// The highlight of the row's own texts (row coordinates).
     var selectionHighlights: [CGRect] {

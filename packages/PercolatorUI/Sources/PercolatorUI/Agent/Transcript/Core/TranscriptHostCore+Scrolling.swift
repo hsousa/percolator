@@ -1,0 +1,403 @@
+import Foundation
+import SwiftUI
+
+/// Heights and scrolling: rows changing height (an expansion toggled, a landing, a resize) told to the view in one pass,
+/// the anchor or the bottom kept; an expansion toggled while pinned unpins (grows downward) or pads below on a collapse
+/// (#913), except the task card's (#363): it is the last row, so a pinned view keeps the bottom and an expand reveals
+/// it. Jump to latest, the pin, the pill.
+extension TranscriptHostCore {
+    // MARK: Geometry
+
+    var visibleTop: Double { viewport?.visibleTop ?? 0 }
+
+    func top(ofItem index: Int) -> Double { viewport?.top(ofItem: index) ?? 0 }
+
+    var bottomOffset: Double {
+        guard let viewport, viewport.hasView else { return 0 }
+        return max(0, viewport.contentHeight - viewport.viewportHeight)
+    }
+
+    /// The bottom without the padding (#913).
+    var realBottomOffset: Double {
+        guard let viewport, viewport.hasView else { return 0 }
+        return max(0, viewport.contentHeight - viewport.viewportHeight - bottomPadding.height)
+    }
+
+    func geometry() -> TranscriptPin.Geometry {
+        // A slide trailing the bottom (#233) is following: the pin sees its target.
+        let offset = bottomFollow.pinOffset(visibleTop)
+        return TranscriptPin.Geometry(
+            offset: offset, contentHeight: viewport?.contentHeight ?? 0, containerHeight: viewport?.viewportHeight ?? 0
+        )
+    }
+
+    /// The first visible item now, unless pinned (then nil: keep the bottom).
+    func currentAnchor() -> TranscriptScroller.Anchor? {
+        guard !scroller.pin.isPinned, let viewport, viewport.hasView, !items.isEmpty else { return nil }
+        let index: Int
+        switch viewport.hit(atOffset: visibleTop) {
+        case .above: index = 0
+        case .item(let item): index = min(item, items.count - 1)
+        case .none: index = items.count - 1
+        }
+        return scroller.anchor(visibleTop: visibleTop, itemTops: [(items[index].id, top(ofItem: index))])
+    }
+
+    // MARK: Heights
+
+    /// Tells the view that `changed` items (and the top inset, `includingTop`) changed height and keeps the anchor (or
+    /// the bottom) in place, in one pass. With a `duration` (an expansion, not under Reduce Motion) the rows slide to
+    /// their new frames; the view's geometry, which the anchor and the bottom are kept against, is the new one at once.
+    /// `collapses` (id → height lost) are rows an expansion toggle shrank: one holding the anchor keeps its bottom.
+    /// `slides` (landed content): a pinned view slides to the new bottom (`slideToBottom`) instead of snapping.
+    /// `keepsBottom`: the toggle was the bottom-pinned task card's (`TranscriptScroller.togglesKeepBottom`).
+    func changeHeights(_ changed: IndexSet, includingTop: Bool = false, duration: Double = 0, toggled: Bool = false,
+                       collapses: [String: Double] = [:], slides: Bool = false, keepsBottom: Bool = false) {
+        guard let viewport, viewport.hasView, !changed.isEmpty || includingTop else { return }
+        counters.heightChanges += 1
+        let count = changed.count + (includingTop ? 1 : 0)
+        viewport.noteGeometryChange("heights \(count) rows\(duration > 0 ? " animated" : "")")
+        // #913: an expansion toggled while pinned never keeps the bottom: it unpins so the rows above stay (it grows
+        // downward), and a collapse pads below instead of letting the view clamp. The task card (#363) keeps it.
+        let keepsPin = toggled && keepsBottom && scroller.pin.isPinned
+        let padsCollapse = toggled && !keepsPin && scroller.pin.isPinned && !collapses.isEmpty
+        if toggled, !keepsPin, scroller.pin.isPinned { stopFollowing() }
+        let anchor = scroller.anchor(currentAnchor(), keepingBottomOf: collapses)
+        let keptTop = keepsPin ? visibleTop : nil
+        isAdjusting = true
+        if duration > 0 {
+            counters.heightAnimations += 1
+            counters.lastHeightAnimationDuration = duration
+            heightAnimationsRunning += 1
+            viewport.noteHeights(ofItems: changed, includingTop: includingTop, duration: duration) { [weak self, epoch = agentEpoch] in
+                self?.heightAnimationEnded(startedIn: epoch)
+            }
+        } else {
+            viewport.noteHeights(ofItems: changed, includingTop: includingTop, duration: 0, completion: nil)
+        }
+        viewport.fitDocument()
+        if padsCollapse, let anchor { padCollapse(keeping: anchor) }
+        if keepsPin, !collapses.isEmpty, duration > 0, let top = keptTop {
+            // The card folding at the bottom (#363): padded so nothing snaps, then the view scrolls up to the new
+            // bottom with the fold, the padding consumed as it goes.
+            bottomPadding.grant(offset: top, realMax: realBottomOffset)
+            applyBottomPadding()
+            scroll(to: top)
+            animateScroll(to: { [weak self] in self?.realBottomOffset ?? 0 }, duration: duration)
+        } else {
+            restore(anchor, eligible: nil, slides: slides && duration == 0, revealing: keepsPin)
+        }
+        isAdjusting = false
+        observeGeometry()
+        viewport.heightsChanged(animating: duration > 0)
+    }
+
+    /// Scrolls to `target` (asked each step: it may move) over `duration`, ease-out, through `scroll(to:)` like the jump,
+    /// consuming bottom padding as it goes (#363: the task card folding at the bottom). Landings wait as for the jump.
+    func animateScroll(to target: @escaping @MainActor () -> Double, duration: Double) {
+        stopFollow()
+        scrollAnimation?.invalidate()
+        isAnimatingScroll = true
+        let start = visibleTop
+        let began = Date()
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated {
+                let progress = min(1, Date().timeIntervalSince(began) / duration)
+                let eased = 1 - pow(1 - progress, 3)
+                self.scroll(to: start + (target() - start) * eased)
+                self.shrinkBottomPadding()
+                guard progress >= 1 else { return }
+                self.endScrollAnimation()
+                self.scroll(to: target())
+                self.shrinkBottomPadding()
+                self.observeGeometry()
+                self.runHeightPass()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        scrollAnimation = timer
+    }
+
+    /// A collapse shortened the document under a view that keeps `anchor` in place: pads the bottom by what the
+    /// document lost below the view, so nothing moves (#913).
+    private func padCollapse(keeping anchor: TranscriptScroller.Anchor) {
+        guard let viewport, viewport.hasView, let index = indexByID[anchor.id] else { return }
+        let wanted = scroller.offset(
+            restoring: anchor, itemTops: [(anchor.id, top(ofItem: index))],
+            contentHeight: .greatestFiniteMagnitude, viewportHeight: viewport.viewportHeight
+        )
+        let before = bottomPadding.height
+        bottomPadding.grant(offset: wanted, realMax: realBottomOffset)
+        if bottomPadding.height != before { applyBottomPadding() }
+    }
+
+    /// An animated height change finished: the document and, while pinned, the bottom are checked against the final
+    /// frames (the view may have clamped while it resized). One started for an agent the host has left since (`epoch`)
+    /// is not counted among this agent's (the strips).
+    func heightAnimationEnded(startedIn epoch: Int) {
+        heightAnimationsRunning -= 1
+        viewport?.heightAnimationEnded(sameAgent: epoch == agentEpoch)
+        guard let viewport, viewport.hasView, !isAnimatingScroll else { return }
+        isAdjusting = true
+        viewport.fitDocument()
+        if scroller.pin.isPinned, !followIsLive(), !holdAtReply() { scroll(to: bottomOffset) }
+        isAdjusting = false
+        observeGeometry()
+    }
+
+    /// An expansion changed (`id` may be a nested row's or a derived key): the top-level row holding it takes its other
+    /// height (both states are laid out).
+    func rowStateChanged(_ id: String) {
+        let key = TranscriptRowState.owner(ofKey: id)
+        let owner = rows.first { TranscriptRowState.ids(in: [$0]).contains(key) }
+        guard let owner, let index = indexByID[owner.id] else { return }
+        viewport?.refreshCells(IndexSet(integer: index), turning: !reduceMotion)  // drawn: other state now, height in the pass
+        expansions[owner.id] = Date()
+        scheduleHeightPass(for: owner.id)
+    }
+
+    /// Height changes land on the next run-loop turn, together.
+    func scheduleHeightPass(for id: String) {
+        pendingHeightChanges.insert(id)
+        guard !heightPassScheduled else { return }
+        heightPassScheduled = onNextTurn { $0.runHeightPass() }
+    }
+
+    func runHeightPass() {
+        heightPassScheduled = false
+        counters.heightPasses += 1
+        // Kept while Jump to latest animates: the animation's end runs the pass.
+        guard !isAnimatingScroll else { return }
+        let ids = pendingHeightChanges
+        pendingHeightChanges.removeAll()
+        let now = Date()
+        expansions = expansions.filter { now.timeIntervalSince($0.value) < Self.expansionWindow }
+        var changed = IndexSet()
+        var animates = false
+        var collapses: [String: Double] = [:]
+        let hasView = viewport?.hasView ?? false
+        for id in ids {
+            guard let index = indexByID[id] else { continue }
+            // The pass that moves an expanded row's height animates.
+            if expansions[id] != nil, hasView {
+                let shrink = (viewport?.shownHeight(ofItem: index) ?? 0) - height(ofItem: index)
+                if abs(shrink) >= 0.5 {
+                    animates = true
+                    expansions[id] = nil
+                    if shrink > 0 { collapses[id] = shrink }
+                }
+            }
+            changed.insert(index)
+        }
+        changeHeights(
+            changed, duration: animates ? Motion.toggleDuration(reduceMotion: reduceMotion) : 0, toggled: animates, collapses: collapses,
+            keepsBottom: TranscriptScroller.togglesKeepBottom(ids)
+        )
+    }
+
+    /// The top bar's inset changed (#886): the top inset grows by it (pin or anchor kept).
+    func setObscuredTop(_ inset: Double) -> Bool {
+        let inset = max(0, inset.rounded())
+        guard inset != obscuredTop else { return false }
+        obscuredTop = inset
+        // Before the first update the view has no rows laid out yet: its first pass reads the new height.
+        if hasUpdated { changeHeights(IndexSet(), includingTop: true) }
+        return true
+    }
+
+    // MARK: Scrolling
+
+    /// Scrolls so the anchor keeps its place (or to the bottom without one). `eligible` limits which rows may stand in
+    /// for an anchor row that is gone. `slides`: landed content, so a pinned view slides to the bottom (#233);
+    /// anything else that keeps the bottom snaps there (and ends a slide). Under the task card landings snap
+    /// (`TranscriptScroller.landingsSlide`); `revealing` (the card unfolded) slides anyway.
+    func restore(_ anchor: TranscriptScroller.Anchor?, eligible: ((String) -> Bool)?, slides: Bool = false, revealing: Bool = false) {
+        guard let viewport, viewport.hasView else { return }
+        let slides = revealing || (slides && TranscriptScroller.landingsSlide(lastRow: rows.last))
+        // Jump to latest is on its way to the bottom and tracks it each step: jumping there now would jitter.
+        if isAnimatingScroll && anchor == nil { return }
+        if anchor == nil, holdAtReply() { return }
+        if anchor == nil, scroller.pin.isPinned, slides || followIsLive(), slideToBottom() { return }
+        stopFollow()
+        var tops: [(id: String, top: Double)] = []
+        var members: [String: [String]] = [:]
+        if let anchor {
+            if let index = indexByID[anchor.id] {
+                tops = [(anchor.id, top(ofItem: index))]
+            } else {
+                members = TranscriptScroller.groups(in: items, holdingCallOf: anchor.id)
+                for (index, item) in items.enumerated() where eligible?(item.id) ?? true || members[item.id] != nil { tops.append((item.id, top(ofItem: index))) }
+            }
+        }
+        let offset = scroller.offset(
+            restoring: anchor, itemTops: tops, members: members, contentHeight: viewport.contentHeight,
+            viewportHeight: viewport.viewportHeight
+        )
+        scroll(to: offset)
+    }
+
+    func scroll(to offset: Double) {
+        guard let viewport, viewport.hasView else { return }
+        guard abs(viewport.visibleTop - offset) >= 0.5 else { return }
+        counters.scrolls += 1
+        let wasAdjusting = isAdjusting
+        isAdjusting = true
+        viewport.setOffset(offset)
+        isAdjusting = wasAdjusting
+        viewport.positionChanged()
+    }
+
+    func scrollToBottom(animated: Bool) {
+        guard let viewport, viewport.hasView else { return }
+        stopFollow()
+        guard animated, !reduceMotion, viewport.isInWindow else {
+            if isAnimatingScroll { endScrollAnimation() }
+            scroll(to: bottomOffset)
+            observeGeometry()
+            return
+        }
+        // Stepped by a run-loop timer rather than an animator: the target (the bottom) can move while it runs, and
+        // every step goes through `scroll(to:)`, so nothing mistakes it for the person's scrolling.
+        scrollAnimation?.invalidate()
+        isAnimatingScroll = true
+        let start = visibleTop
+        let began = Date()
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            // A host gone without `close` must not leave its timer firing.
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.stepScrollAnimation(from: start, began: began) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        scrollAnimation = timer
+    }
+
+    private func stepScrollAnimation(from start: Double, began: Date) {
+        counters.animationSteps += 1
+        let progress = min(1, Date().timeIntervalSince(began) / Self.jumpDuration)
+        let eased = 1 - pow(1 - progress, 3)
+        // Only down, capped by the bottom: that can move up under it (a row inserted off screen is sized by the view's
+        // own guess until it scrolls in).
+        scroll(to: min(bottomOffset, max(visibleTop, start + (bottomOffset - start) * eased)))
+        guard progress >= 1 else { return }
+        endScrollAnimation()
+        scroll(to: bottomOffset)
+        observeGeometry()
+        // Height changes that arrived while it animated.
+        runHeightPass()
+    }
+
+    /// Stops a Jump to latest. Height changes that waited for it get their pass however it ended (finished, cut short by
+    /// a plain scroll to the bottom, or by the person scrolling).
+    func endScrollAnimation() {
+        scrollAnimation?.invalidate()
+        scrollAnimation = nil
+        isAnimatingScroll = false
+        scheduleLandingPassIfNeeded()
+        if !pendingHeightChanges.isEmpty, !heightPassScheduled {
+            heightPassScheduled = onNextTurn { $0.runHeightPass() }
+        }
+    }
+
+    /// The Jump to latest pill: follow again and scroll to the bottom, animated unless Reduce Motion is on.
+    func jumpToLatest() {
+        scroller.follow()
+        loadEarlierAnchor = nil
+        scrollToBottom(animated: true)
+        publishPin()
+    }
+
+    /// Records the geometry our own change left (no follow: we just placed it).
+    func observeGeometry() {
+        shrinkBottomPadding()
+        _ = scroller.observe(geometry())
+        publishPin()
+    }
+
+    /// Keeps only the padding the view's position still needs (it only shrinks).
+    func shrinkBottomPadding() {
+        guard bottomPadding.isActive else { return }
+        if bottomPadding.observe(offset: visibleTop, realMax: realBottomOffset) { applyBottomPadding() }
+    }
+
+    /// Tells the view the bottom spacer's height changed.
+    func applyBottomPadding() {
+        guard let viewport, viewport.hasView, !items.isEmpty else { return }
+        let wasAdjusting = isAdjusting
+        isAdjusting = true
+        viewport.noteHeights(ofItems: IndexSet(integer: items.count - 1), includingTop: false, duration: 0, completion: nil)
+        viewport.fitDocument()
+        isAdjusting = wasAdjusting
+    }
+
+    /// Unpinned by the host itself (a tall reply, #856), the pill told.
+    func stopFollowing() { scroller.stopFollowing(); publishPin() }
+
+    /// The newest row that counts for the pill's "N new" (#850).
+    private func lastCountedRowID() -> String? {
+        for item in items.reversed() {
+            if case .row(let row) = item, JumpPillState.counts(row) { return row.id }
+        }
+        return nil
+    }
+
+    func publishPin() {
+        viewport?.positionChanged()
+        let pinned = scroller.pin.isPinned
+        publishedPinned = pinned
+        // Following (the hot path: every scroll tick and streamed chunk) with nothing to tell.
+        if pinned && !publishedPill.isAway { return }
+        let geometry = geometry()
+        let next = JumpPillState.next(
+            publishedPill, isPinned: pinned, distance: max(0, geometry.contentHeight - geometry.offset - geometry.containerHeight),
+            lastRowID: lastCountedRowID()
+        )
+        guard next != publishedPill else { return }
+        publishedPill = next
+        onNextTurn { core in
+            guard let binding = core.jumpPill, binding.wrappedValue != next else { return }
+            withAnimation(Motion.toggle(reduceMotion: core.reduceMotion)) { binding.wrappedValue = next }
+        }
+    }
+
+    /// The view scrolled (ours too): unless it was ours, the pin follows the person (a scroll up unpins, stopping a
+    /// slide; back at the bottom re-pins and keeps following).
+    func scrolled() {
+        guard !isAdjusting else { return }
+        shrinkBottomPadding()
+        let follow = scroller.observe(geometry())
+        publishPin()
+        // The person scrolled away mid-slide: it stops where they took it.
+        if !scroller.pin.isPinned { stopFollow() }
+        // An animated scroll (Jump to latest) is already on its way down; following would cut it short. A slide never
+        // asks (the pin sees its target).
+        guard !isAnimatingScroll else { return }
+        if follow, !holdAtReply() { scrollToBottom(animated: false) }
+    }
+
+    /// The viewport got taller or shorter (something below the transcript grew or shrank, often animated, so once per
+    /// frame): the view keeps its top, which keeps the anchor row in place but lets the bottom slide out of view. While
+    /// pinned it goes back to the bottom now, inside the same layout pass, so no frame shows it elsewhere.
+    func viewportHeightChanged() {
+        guard let viewport, viewport.hasView else { return }
+        let height = viewport.viewportHeight
+        guard abs(height - lastViewportHeight) >= 0.5 else { return }
+        lastViewportHeight = height
+        guard !isAnimatingScroll else { return }
+        if scroller.pin.isPinned {
+            scroll(to: bottomOffset)
+            observeGeometry()
+        }
+    }
+
+    /// The person started a live scroll: a Jump to latest still on its way stops where it is.
+    func liveScrollStarted() {
+        scroller.pin.userScrolling = true
+        if isAnimatingScroll {
+            endScrollAnimation()
+            runHeightPass()
+        }
+    }
+
+    func liveScrollEnded() { scroller.pin.userScrolling = false }
+}

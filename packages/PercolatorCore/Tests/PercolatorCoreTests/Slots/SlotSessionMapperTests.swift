@@ -166,6 +166,69 @@ import Testing
         #expect(snapshot.jobs.map(\.memoryWait) == [nil, nil, .warn, nil, .warn])
     }
 
+    /// A ticket labelled as `test-vm.sh` labels both of a VM run's tickets.
+    static func vmRun(_ seq: UInt64, pool: String, worktree: String = "/x", label: String = "ui vm", admitted: Bool = true) -> Ticket {
+        var ticket = ticket(seq, pool: pool, worktree: worktree, admitted: admitted)
+        ticket.label = label
+        return ticket
+    }
+
+    static func vmQueue(vm: [Ticket] = [], vmWaiting: [Ticket] = [], tests: [Ticket] = [], testsWaiting: [Ticket] = []) -> SlotSnapshot {
+        map(
+            store([
+                StoreSnapshot.Pool(name: "vm", budget: 2, running: vm, waiting: vmWaiting),
+                StoreSnapshot.Pool(name: "tests", budget: 64, running: tests, waiting: testsWaiting),
+            ])
+        )
+    }
+
+    private static func map(_ snapshot: StoreSnapshot) -> SlotSnapshot {
+        SlotSessionMapper.map(snapshot, sessions: [], projects: [], caseInsensitive: { _ in false })
+    }
+
+    /// #963: a VM UI-test run holds a `vm` seat and, inside it, a `tests` ticket for its test step: one job.
+    @Test func aVMRunsTestStepIsNotASecondJob() {
+        let snapshot = Self.vmQueue(vm: [Self.vmRun(1, pool: "vm")], tests: [Self.vmRun(2, pool: "tests")])
+        #expect(snapshot.jobs.map(\.id) == ["vm:1"])
+        #expect(snapshot.jobs.count { $0.state == .running } == 1)
+        // The pools stay as the store has them.
+        #expect(snapshot.pools == [SlotPool(name: "vm", budget: 2, used: 1), SlotPool(name: "tests", budget: 64, used: 1)])
+    }
+
+    @Test func eachVMSeatAbsorbsOneTestStep() {
+        let pair = Self.vmQueue(
+            vm: [Self.vmRun(1, pool: "vm"), Self.vmRun(2, pool: "vm")],
+            tests: [Self.vmRun(3, pool: "tests"), Self.vmRun(4, pool: "tests")]
+        )
+        #expect(pair.jobs.map(\.id) == ["vm:1", "vm:2"])
+        let extra = Self.vmQueue(vm: [Self.vmRun(1, pool: "vm")], tests: [Self.vmRun(3, pool: "tests"), Self.vmRun(4, pool: "tests")])
+        #expect(extra.jobs.map(\.id) == ["vm:1", "tests:4"])
+    }
+
+    @Test func aTestStepWithoutARunningVMSeatOfItsOwnStays() {
+        let step = Self.vmRun(2, pool: "tests")
+        // The seat ended (killed) and left its step behind, or there never was one.
+        #expect(Self.vmQueue(tests: [step]).jobs.map(\.id) == ["tests:2"])
+        #expect(Self.vmQueue(vmWaiting: [Self.vmRun(1, pool: "vm", admitted: false)], tests: [step]).jobs.map(\.id) == ["vm:1", "tests:2"])
+        #expect(Self.vmQueue(vm: [Self.vmRun(1, pool: "vm", worktree: "/y")], tests: [step]).jobs.map(\.id) == ["vm:1", "tests:2"])
+        #expect(Self.vmQueue(vm: [Self.vmRun(1, pool: "vm", label: "other")], tests: [step]).jobs.map(\.id) == ["vm:1", "tests:2"])
+        // Only the `tests` pool is a VM run's test step.
+        let build = Self.map(Self.store([
+            StoreSnapshot.Pool(name: "vm", budget: 2, running: [Self.vmRun(1, pool: "vm")], waiting: []),
+            StoreSnapshot.Pool(name: "xcode", budget: 2, running: [Self.vmRun(2, pool: "xcode")], waiting: []),
+        ]))
+        #expect(build.jobs.map(\.id) == ["vm:1", "xcode:2"])
+    }
+
+    @Test func aFoldedWaitingTestStepLeavesNoGapInThePositions() {
+        let snapshot = Self.vmQueue(
+            vm: [Self.vmRun(1, pool: "vm")],
+            testsWaiting: [Self.vmRun(2, pool: "tests", admitted: false), Self.vmRun(3, pool: "tests", label: "test --ios", admitted: false)]
+        )
+        #expect(snapshot.jobs.map(\.id) == ["vm:1", "tests:3"])
+        #expect(snapshot.jobs.map(\.position) == [nil, 1])
+    }
+
     @Test func caseIsIgnoredOnlyWhenTheVolumeIgnoresIt() {
         let wt = Self.session("wt", Self.worktree("/nonexistent-percolator-slots/Snout-WT"))
         let pools = Self.store([StoreSnapshot.Pool(name: "xcode", budget: 1, running: [], waiting: [Self.ticket(1, worktree: "/NONEXISTENT-percolator-slots/snout-wt/App")])])

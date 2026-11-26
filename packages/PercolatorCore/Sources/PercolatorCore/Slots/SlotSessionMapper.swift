@@ -17,7 +17,8 @@ enum SlotSessionMapper {
     /// clone or linked worktree, e.g. an outside tool's worktree under the project) matches only a session rooted exactly
     /// there, never one around it. Pools in store order, each running jobs then waiting ones; `position` 1-based among
     /// the pool's waiting jobs; `memoryWait` = `StoreSnapshot.Pool.memoryHold` at `now` (#696), `folderWait` = `folderHold`
-    /// (#815); `revision` 0 (the monitor numbers pushes).
+    /// (#815); `revision` 0 (the monitor numbers pushes). A VM run's test step (`testStepsOfVMRuns`) is no job of its own
+    /// (#963); pool counts keep it.
     static func map(
         _ snapshot: StoreSnapshot, sessions: [Session], projects: [Project], now: Date = Date(),
         caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume },
@@ -26,13 +27,15 @@ enum SlotSessionMapper {
         let roots = roots(sessions: sessions, projects: projects, caseInsensitive: caseInsensitive)
         var pools: [SlotPool] = []
         var jobs: [SlotJob] = []
+        let folded = testStepsOfVMRuns(snapshot)
+        func isListed(_ ticket: Ticket) -> Bool { !folded.contains(jobID(pool: ticket.pool, seq: ticket.seq)) }
         for pool in snapshot.pools {
             pools.append(SlotPool(name: pool.name, budget: pool.budget, used: pool.used))
-            for ticket in pool.running {
+            for ticket in pool.running.filter(isListed) {
                 let session = match(ticket.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
                 jobs.append(job(ticket, state: .running, position: nil, session: session))
             }
-            for (index, ticket) in pool.waiting.enumerated() {
+            for (index, ticket) in pool.waiting.filter(isListed).enumerated() {
                 let session = match(ticket.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
                 var waiting = job(ticket, state: .waiting, position: index + 1, session: session)
                 waiting.memoryWait = pool.memoryHold(ticket, now: now).flatMap { SlotMemoryPressure(rawValue: $0.rawValue) }
@@ -46,6 +49,20 @@ enum SlotSessionMapper {
     }
 
     static func jobID(pool: String, seq: UInt64) -> String { "\(pool):\(seq)" }
+
+    /// Job ids of the `tests` tickets that belong to a running `vm` ticket: `scripts/test-vm.sh` wraps its guest test step
+    /// in one with the same worktree and label. Each `vm` ticket takes at most one (running before waiting).
+    private static func testStepsOfVMRuns(_ snapshot: StoreSnapshot) -> Set<String> {
+        func pools(_ name: String) -> [StoreSnapshot.Pool] { snapshot.pools.filter { $0.name == name } }
+        var steps = pools(PoolConfig.testsPool).flatMap { $0.running + $0.waiting }
+        var folded: Set<String> = []
+        for run in pools(PoolConfig.vmPool).flatMap(\.running) {
+            guard let index = steps.firstIndex(where: { $0.worktree == run.worktree && $0.label == run.label }) else { continue }
+            let step = steps.remove(at: index)
+            folded.insert(jobID(pool: step.pool, seq: step.seq))
+        }
+        return folded
+    }
 
     /// The session each of `worktrees` maps to by `map`'s rules (unmatched ones absent); `slots.timelines` (#706).
     static func sessionIDs(

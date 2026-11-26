@@ -1,0 +1,1 @@
+FIXED: A VM UI-test run showed twice in the build queue; it now shows once. (#963)

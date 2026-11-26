@@ -181,6 +181,8 @@
 ///     the terminal's agent id, its error code and its provider capability are gone
 /// 143: `ToolResult.omittedBytes` (optional, #868: tool output cut to head + tail), `DiskUsage.databaseBytes` +
 ///     `databaseBackupBytes` (optional, #868: the daemon database and its backups)
+/// 144: `HostSettings.xcslotSimIsolation` (optional) + `HostSettingKey.xcslotSimIsolation` (`xcslot.simIsolation`, bool,
+///     #1016): per-checkout simulators for shimmed test runs
 public enum ProtocolVersion {
-    public static let current = 143
+    public static let current = 144
 }

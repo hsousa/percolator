@@ -140,6 +140,14 @@ actor TerminalSupervisor: TerminalAttaching {
         )
     }
 
+    /// A shell's environment in `session`: `base` with its checkout, then the config's `env`.
+    private nonisolated func launchEnvironment(
+        _ base: [String: String], session: Session, project: Project, config: ResolvedConfig
+    ) -> [String: String] {
+        TerminalLaunch.environment(
+            base: CheckoutEnvironment.adding(to: base, session: session, project: project, config: config), config: config)
+    }
+
     /// Persists and starts a terminal in `session`'s workspace.
     private func start(
         name: String, command: String?, preset: String?, size: PTYSize,
@@ -152,7 +160,7 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         let base = await environment()
         let configuration = ptyConfiguration(
-            command: command, environment: TerminalLaunch.environment(base: base, config: config), workspace: workspace, size: size
+            command: command, environment: launchEnvironment(base, session: session, project: project, config: config), workspace: workspace, size: size
         )
         let info = TerminalInfo(
             id: TerminalID(host: session.id.host),
@@ -293,7 +301,7 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         let base = await environment()
         let configuration = ptyConfiguration(
-            command: command, environment: TerminalLaunch.environment(base: base, config: config), workspace: workspace,
+            command: command, environment: launchEnvironment(base, session: session, project: project, config: config), workspace: workspace,
             size: PTYSize(cols: cols, rows: rows)
         )
         info.state = .running
@@ -742,7 +750,7 @@ extension TerminalSupervisor {
                 if failure == nil {
                     info.command = command
                     configuration = ptyConfiguration(
-                        command: command, environment: TerminalLaunch.environment(base: base, config: config),
+                        command: command, environment: launchEnvironment(base, session: session, project: project, config: config),
                         workspace: workspace, size: PTYSize(cols: 80, rows: 24)
                     )
                 }

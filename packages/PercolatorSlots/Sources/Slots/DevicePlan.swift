@@ -9,20 +9,13 @@ public enum DevicePlan {
     /// UDIDs to lease for `command` (argv including the tool): upper-cased, deduplicated, sorted (the lease order, so two
     /// multi-device runs never deadlock). Empty unless the tool's base name is `xcodebuild`.
     public static func udids(command: [String]) -> [String] {
-        guard let tool = command.first, URL(fileURLWithPath: tool).lastPathComponent == ShimTool.xcodebuild.rawValue else { return [] }
+        guard runsOnDevice(command: command) else { return [] }
         let arguments = command.dropFirst()
-        guard !arguments.contains(where: ShimPlan.xcodebuildInfoFlags.contains),
-              // Like `ShimPlan`: a bare action word anywhere counts (flag-value parsing can't be exact).
-              arguments.contains(where: deviceActions.contains) else { return [] }
         var udids = Set<String>()
         var iterator = arguments.makeIterator()
         while let argument = iterator.next() {
             guard argument == "-destination", let value = iterator.next() else { continue }
-            let pairs = value.split(separator: ",").compactMap { pair -> (key: String, value: String)? in
-                let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-                guard parts.count == 2 else { return nil }
-                return (parts[0].trimmingCharacters(in: .whitespaces), parts[1].trimmingCharacters(in: .whitespaces))
-            }
+            let pairs = pairs(value)
             // The host Mac (`platform=macOS,id=…`) is no simulator: concurrent Mac test runs stay the pool's call.
             if pairs.contains(where: { $0.key == "platform" && $0.value.lowercased().hasPrefix("macos") }) { continue }
             for pair in pairs where pair.key == "id" {
@@ -31,6 +24,23 @@ public enum DevicePlan {
             }
         }
         return udids.sorted()
+    }
+
+    /// An `xcodebuild` run of a device action (no info flag).
+    static func runsOnDevice(command: [String]) -> Bool {
+        guard let tool = command.first, URL(fileURLWithPath: tool).lastPathComponent == ShimTool.xcodebuild.rawValue else { return false }
+        let arguments = command.dropFirst()
+        // Like `ShimPlan`: a bare action word anywhere counts (flag-value parsing can't be exact).
+        return !arguments.contains(where: ShimPlan.xcodebuildInfoFlags.contains) && arguments.contains(where: deviceActions.contains)
+    }
+
+    /// A `-destination` value's `key=value` pairs, trimmed.
+    static func pairs(_ value: String) -> [(key: String, value: String)] {
+        value.split(separator: ",").compactMap { pair in
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2 else { return nil }
+            return (parts[0].trimmingCharacters(in: .whitespaces), parts[1].trimmingCharacters(in: .whitespaces))
+        }
     }
 
     /// `udids(command:)` minus the devices this process already holds (`XCSLOT_DEVICES`, set by an outer run).

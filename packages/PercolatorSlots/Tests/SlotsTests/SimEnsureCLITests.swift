@@ -13,7 +13,9 @@ import Testing
             #!/bin/sh
             echo "$*" >> "$FAKE_SIM_DIR/log"
             case "$2" in
-              list) cat "$FAKE_SIM_DIR/list.json" ;;
+              list)
+                if [ -e "$FAKE_SIM_DIR/list-hangs" ]; then exec sleep 20; fi
+                cat "$FAKE_SIM_DIR/list.json" ;;
               create)
                 if [ -e "$FAKE_SIM_DIR/create-fails" ]; then echo "simctl create exploded" >&2; exit 3; fi
                 cat "$FAKE_SIM_DIR/new-udid" ;;
@@ -22,7 +24,7 @@ import Testing
             esac
 
             """
-        let dir = FileManager.default.temporaryDirectory.appending(path: "xcslot-fake-xcrun-v1")
+        let dir = FileManager.default.temporaryDirectory.appending(path: "xcslot-fake-xcrun-v2")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let path = dir.appending(path: "xcrun").path
         if (try? String(contentsOfFile: path, encoding: .utf8)) != script || !FileManager.default.isExecutableFile(atPath: path) {

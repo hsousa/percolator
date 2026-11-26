@@ -23,6 +23,7 @@ public struct ResolvedLinkPreviews: Sendable, Equatable {
 
 public struct ResolvedXcslot: Sendable, Equatable {
     public var shims: Bool = true
+    public var simIsolation: Bool = true
 }
 
 public struct ResolvedAutoName: Sendable, Equatable {
@@ -194,7 +195,7 @@ public struct ResolvedConfig: Sendable, Equatable {
             invitationOnly: config.remote?.invitationOnly ?? false, networks: config.remote?.networks ?? []
         )
         linkPreviews = ResolvedLinkPreviews(generic: config.linkPreviews?.generic ?? true, ghBinaryPath: config.linkPreviews?.ghBinaryPath)
-        xcslot = ResolvedXcslot(shims: config.xcslot?.shims ?? true)
+        xcslot = ResolvedXcslot(shims: config.xcslot?.shims ?? true, simIsolation: config.xcslot?.simIsolation ?? true)
     }
 
     /// `path` with `~` expanded and `.`/`..` resolved, or nil when it isn't absolute: a relative path would resolve against

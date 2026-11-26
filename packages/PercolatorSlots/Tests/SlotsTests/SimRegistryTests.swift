@@ -73,6 +73,37 @@ import Testing
         #expect(try sims.entries().map(\.udid) == ["A", "B"])
     }
 
+    @Test func anOldEntryHasNoNameOrLastUse() throws {
+        try Data(#"[{"udid":"A","worktree":"/r/a","registeredAt":"2026-01-01T00:00:00Z"}]"#.utf8).write(to: file)
+        let entry = try #require(try sims.entries().first)
+        #expect(entry.name == nil && entry.lastUsed == nil)
+    }
+
+    @Test func registerAndTouchRoundTripNameAndLastUse() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try sims.register(udid: "A", worktree: "/r/a", name: "ptr-a-iPhone", now: start)
+        #expect(try sims.entries().first?.name == "ptr-a-iPhone")
+        #expect(try sims.entries().first?.lastUsed == start)
+        try sims.touch(udid: "A", name: "ptr-a-iPhone", now: start + 60)
+        let touched = try #require(try sims.entries().first)
+        #expect(touched.lastUsed == start + 60 && touched.registeredAt == start)
+    }
+
+    @Test func touchFillsAMissingNameAndNeverRegisters() throws {
+        try sims.register(udid: "A", worktree: "/r/a")
+        try sims.touch(udid: "A", name: "ptr-a-iPhone")
+        try sims.touch(udid: "OTHER", name: "n")
+        #expect(try sims.entries().map(\.udid) == ["A"])
+        #expect(try sims.entries().first?.name == "ptr-a-iPhone")
+    }
+
+    /// `sim register` (no name) on a private simulator keeps the name its fast path finds it by.
+    @Test func reRegisterWithoutANameKeepsIt() throws {
+        try sims.register(udid: "A", worktree: "/r/a", name: "ptr-a-iPhone")
+        try sims.register(udid: "A", worktree: "/r/a")
+        #expect(try sims.entries().first?.name == "ptr-a-iPhone")
+    }
+
     @Test func aWorktreeOnAnUnmountedVolumeIsNotGone() {
         let dirs: Set<String> = ["/r/here", "/Volumes/Mounted"]
         let isDirectory = { dirs.contains($0) }

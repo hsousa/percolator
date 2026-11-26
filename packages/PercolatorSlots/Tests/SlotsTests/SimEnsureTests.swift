@@ -71,6 +71,15 @@ import Testing
         #expect(throws: (any Error).self) { try SimCatalog.parse(Data("[]".utf8)) }
     }
 
+    /// Simulator isolation rewrites only names that are a device type's (never an identifier or a device's own name).
+    @Test func onlyADeviceTypeNameIsOne() throws {
+        let catalog = try Self.catalog(devices: #"{"rt-27-0":[\#(Self.device("My Phone", "U-1"))]}"#)
+        #expect(SimDestination.isDeviceType("iPhone 17", in: catalog))
+        #expect(!SimDestination.isDeviceType(Self.iPhone17, in: catalog))
+        #expect(!SimDestination.isDeviceType("My Phone", in: catalog))
+        #expect(!SimDestination.isDeviceType("iPhone", in: catalog))
+    }
+
     @Test func versionsCompareAsNumbers() {
         #expect(SimEnsure.versionKey("27.10") > SimEnsure.versionKey("27.2"))
         #expect(SimEnsure.versionKey("com.apple.CoreSimulator.SimRuntime.iOS-27-10") > SimEnsure.versionKey("com.apple.CoreSimulator.SimRuntime.iOS-27-2"))

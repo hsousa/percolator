@@ -1404,7 +1404,7 @@ extension WireSurfaceTests {
         125: messageFieldSurfaces120,
         126: messageFieldSurfaces120,
         127: messageFieldSurfaces120,
-        128: messageFieldSurfaces128, 129: messageFieldSurfaces129, 130: messageFieldSurfaces129, 131: messageFieldSurfaces131, 132: messageFieldSurfaces132, 133: messageFieldSurfaces133, 134: messageFieldSurfaces134, 135: messageFieldSurfaces135, 136: messageFieldSurfaces136, 137: messageFieldSurfaces137, 138: messageFieldSurfaces138, 139: messageFieldSurfaces139, 140: messageFieldSurfaces140, 141: messageFieldSurfaces141, 142: messageFieldSurfaces141, 143: messageFieldSurfaces143,
+        128: messageFieldSurfaces128, 129: messageFieldSurfaces129, 130: messageFieldSurfaces129, 131: messageFieldSurfaces131, 132: messageFieldSurfaces132, 133: messageFieldSurfaces133, 134: messageFieldSurfaces134, 135: messageFieldSurfaces135, 136: messageFieldSurfaces136, 137: messageFieldSurfaces137, 138: messageFieldSurfaces138, 139: messageFieldSurfaces139, 140: messageFieldSurfaces140, 141: messageFieldSurfaces141, 142: messageFieldSurfaces141, 143: messageFieldSurfaces143, 144: messageFieldSurfaces144,
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {
@@ -1537,7 +1537,7 @@ extension WireSurfaceTests {
             Self.messageFields88(), Self.messageFields89(), Self.messageFields90(), Self.messageFields91(), Self.messageFields93(), Self.messageFields94(),
             Self.messageFields95(), Self.messageFields96(), Self.messageFields97(), Self.messageFields107(), Self.messageFields108(), Self.messageFields112(),
             Self.messageFields113(), Self.messageFields114(), Self.messageFields119(), Self.messageFields120(), Self.messageFields128(), Self.messageFields129(),
-            Self.messageFields131(), Self.messageFields132(), Self.messageFields133(), Self.messageFields134(), Self.messageFields135(), Self.messageFields136(), Self.messageFields137(), Self.messageFields138(), Self.messageFields139(), Self.messageFields140(), Self.messageFields141(), Self.messageFields143(),
+            Self.messageFields131(), Self.messageFields132(), Self.messageFields133(), Self.messageFields134(), Self.messageFields135(), Self.messageFields136(), Self.messageFields137(), Self.messageFields138(), Self.messageFields139(), Self.messageFields140(), Self.messageFields141(), Self.messageFields143(), Self.messageFields144(),
         ]
         #expect(Self.messageFieldSurfaces[ProtocolVersion.current] == added.reduce(current) { $0.merging($1) { _, new in new } })
     }

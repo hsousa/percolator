@@ -35,6 +35,9 @@ public struct HostSettings: Codable, Hashable, Sendable {
     public var autoName: AutoName
     /// `xcslot.shims`: the daemon puts its `xcodebuild`/`swift` queue shims first on agent and terminal PATH.
     public var xcslotShims: Bool
+    /// `xcslot.simIsolation`: shimmed test runs from a session use their checkout's own simulators (nil = on: an older
+    /// daemon, or malformed). Added in 144 (#1016).
+    public var xcslotSimIsolation: Bool?
     /// Read-only: whether the user-level shims (`xcslot shims install`) are installed on the host; nil = unknown.
     public var userShimsInstalled: Bool?
     /// Read-only: whether the on-device model (`apple`) can answer now (Apple Intelligence on, model downloaded); nil = unknown.
@@ -83,7 +86,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         cliDefaults: [ProviderID: AgentSettings]? = nil, legacyAgentDefaults: AgentSettings? = nil,
         autoCompactAfter: Int? = nil, idleCompaction: Bool? = nil, autoResumeOnLimit: Bool? = nil,
         spawnBudget: Int? = nil, unavailableModels: [ProviderID: [String]]? = nil, browserPublicSites: BrowserPublicSites? = nil,
-        name: String? = nil
+        name: String? = nil, xcslotSimIsolation: Bool? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -100,10 +103,11 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.unavailableModels = unavailableModels
         self.browserPublicSites = browserPublicSites
         self.name = name
+        self.xcslotSimIsolation = xcslotSimIsolation
     }
 
     private enum CodingKeys: String, CodingKey {
-        case autoName, xcslotShims, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
+        case autoName, xcslotShims, xcslotSimIsolation, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
         case autoCompactAfter, idleCompaction, autoResumeOnLimit, spawnBudget, unavailableModels, browserPublicSites, name
     }
 
@@ -111,6 +115,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         autoName = try container.decodeIfPresent(AutoName.self, forKey: .autoName) ?? AutoName(enabled: true, model: [])
         xcslotShims = try container.decodeIfPresent(Bool.self, forKey: .xcslotShims) ?? true
+        xcslotSimIsolation = (try? container.decodeIfPresent(Bool.self, forKey: .xcslotSimIsolation)) ?? nil
         userShimsInstalled = try container.decodeIfPresent(Bool.self, forKey: .userShimsInstalled)
         appleModelAvailable = try container.decodeIfPresent(Bool.self, forKey: .appleModelAvailable)
         binaryPaths = try? container.decodeIfPresent([ProviderID: String].self, forKey: .binaryPaths)
@@ -130,6 +135,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(autoName, forKey: .autoName)
         try container.encode(xcslotShims, forKey: .xcslotShims)
+        try container.encodeIfPresent(xcslotSimIsolation, forKey: .xcslotSimIsolation)
         try container.encodeIfPresent(userShimsInstalled, forKey: .userShimsInstalled)
         try container.encodeIfPresent(appleModelAvailable, forKey: .appleModelAvailable)
         try container.encodeIfPresent(binaryPaths, forKey: .binaryPaths)
@@ -207,6 +213,8 @@ public enum HostSettingKey {
     public static let autoNameInstructions = "sessions.autoName.instructions"
     public static let autoNameReferences = "sessions.autoName.references"
     public static let xcslotShims = "xcslot.shims"
+    /// `xcslot.simIsolation`: a bool (default on). Added in 144 (#1016).
+    public static let xcslotSimIsolation = "xcslot.simIsolation"
     /// `agent.autoCompactAfter`: an int, 0 or within `AutoCompactRules.range`, or unset (the built-in). Added in 121 (#911).
     public static let autoCompactAfter = "agent.autoCompactAfter"
     /// `agent.idleCompaction`: a bool, or unset (on). Added in 121 (#911).

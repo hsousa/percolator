@@ -5,7 +5,7 @@ import Slots
 /// `xcslot run` (spec §1 CLI): queue, wait (change-driven wait lines), spawn the child in its own process group with
 /// `XCSLOT_*` env, relay signals, release, exit with the child's status. Unqueued paths `exec` the command.
 struct RunCommand {
-    let options: RunOptions
+    var options: RunOptions
     let environment: [String: String]
     let dispositions: SignalDispositions
     /// Shim mode (`xcslot shim <tool>`): a lock-order refusal prints a note and runs the tool unqueued instead of
@@ -25,6 +25,15 @@ struct RunCommand {
         if case .refuse(let message) = nesting, let tool = unqueuedOnRefusal {
             Console.error("\(message); running \(tool.rawValue) unqueued")
         }
+        // Before the device lease and the cold probe, so both see the rewritten destinations (#1016). The label stays the
+        // caller's command's: history is keyed by it.
+        var run = self
+        run.options.label = label
+        run.options.command = SimIsolation.command(options.command, environment: environment)
+        return await run.queueAndRun(nesting)
+    }
+
+    private func queueAndRun(_ nesting: NestingDecision) async -> Int32 {
         let udids = DevicePlan.toLease(command: options.command, environment: environment)
         let queued = nesting == .acquire
         // Only where a wait happens, and only when the variable was actually consulted (no --max-wait / --no-wait).

@@ -233,7 +233,9 @@ actor AgentSupervisor {
                 let grant = await self.mcp?.grant(session: sessionID, agent: agentID)
                 let configuration = provider.launch(
                     binary: binary, conversation: conversation, config: config, settings: settings,
-                    projectPath: project.path, workspace: workspace, baseEnvironment: shell, accountOverlay: accountOverlay,
+                    projectPath: project.path, workspace: workspace,
+                    baseEnvironment: CheckoutEnvironment.adding(to: shell, session: session, project: project, config: config),
+                    accountOverlay: accountOverlay,
                     mcp: grant?.launch
                 )
                 let release: (@Sendable () async -> Void)? = if let grant { { await grant.release() } } else { nil }

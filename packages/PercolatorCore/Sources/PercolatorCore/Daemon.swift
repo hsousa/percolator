@@ -563,7 +563,8 @@ public final class Daemon: Sendable {
     /// without waiting (`knownBase`): the login shell's (or injected) environment with inherited account variables cleared
     /// (a daemon started from an account's terminal must not run default-account agents and terminals under that account:
     /// Claude's config directories, Codex's `CODEX_HOME`), then the xcslot shims first on PATH while global `xcslot.shims`
-    /// is on (read per call; off → removed, `DaemonShims`).
+    /// is on (read per call; off → removed, `DaemonShims`). An inherited checkout is cleared too: only a session's own
+    /// launches get one (`CheckoutEnvironment`).
     private static func baseEnvironments(
         providers: AgentProviders, paths: PercolatorPaths, environment: (@Sendable () async -> [String: String])?,
         knownEnvironment: (@Sendable () async -> KnownEnvironment)?, xcslotBinary: URL?, loader: ConfigLoader
@@ -577,7 +578,7 @@ public final class Daemon: Sendable {
         let shims = DaemonShims(directory: paths.xcslotShims, zshDirectory: paths.xcslotZsh, binary: xcslotBinary)
         let prepare: @Sendable ([String: String]) -> [String: String] = { environment in
             shims.apply(
-                to: providers.clearingInheritedAccounts(environment, accountsRoot: accountsRoot),
+                to: CheckoutEnvironment.clearing(providers.clearingInheritedAccounts(environment, accountsRoot: accountsRoot)),
                 enabled: loader.load(repositoryRoot: nil).config.xcslot.shims
             )
         }

@@ -352,6 +352,16 @@ import Testing
         #expect(PercolatorConfig.CodingKeys(stringValue: "xcslot") != nil)
     }
 
+    @Test func xcslotSimIsolationIsOnUnlessTurnedOff() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.xcslot.simIsolation)
+        try f.write(#"{"xcslot": {"simIsolation": false}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(issues.isEmpty)
+        #expect(config.xcslot == ResolvedXcslot(shims: true, simIsolation: false))
+    }
+
     @Test func xcslotShimsDefaultToOn() throws {
         let f = try Fixture()
         defer { f.temp.remove() }

@@ -84,6 +84,20 @@ import Testing
         #expect(try decode(Snapshot.self, json(snapshot)).hostSettings == Self.sample)
     }
 
+    @Test func simIsolationGolden() throws {
+        #expect(HostSettingKey.xcslotSimIsolation == "xcslot.simIsolation")
+        let settings = HostSettings(autoName: HostSettings.AutoName(enabled: false, model: []), xcslotShims: true, xcslotSimIsolation: false)
+        let text = try json(settings)
+        #expect(text.contains(#""xcslotSimIsolation":false"#))
+        #expect(try decode(HostSettings.self, text) == settings)
+    }
+
+    /// An older daemon (nil = on) and a malformed value.
+    @Test(arguments: [#"{"xcslotShims":true}"#, #"{"xcslotSimIsolation":"no"}"#])
+    func simIsolationMissingOrMalformedIsUnknown(_ text: String) throws {
+        #expect(try decode(HostSettings.self, text).xcslotSimIsolation == nil)
+    }
+
     @Test func budgetKeysName() {
         #expect(HostSettingKey.poolBudget("xcode") == "xcslot.pool.xcode.budget")
         #expect(HostSettingKey.pool(fromBudgetKey: "xcslot.pool.xcode.budget") == "xcode")

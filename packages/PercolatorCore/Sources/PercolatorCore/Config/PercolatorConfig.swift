@@ -263,11 +263,13 @@ public struct LinkPreviewsConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case generic, ghBinaryPath }
 }
 
-/// Global-only: `shims` (default true) lets the daemon install `xcodebuild`/`swift` shims first on agent and terminal PATH.
+/// Global-only: `shims` (default true) lets the daemon install `xcodebuild`/`swift` shims first on agent and terminal PATH;
+/// `simIsolation` (default true) lets shimmed test runs from a session use its checkout's private simulators (#1016).
 public struct XcslotConfig: Codable, Sendable, Equatable {
     public var shims: Bool?
+    public var simIsolation: Bool?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case shims }
+    enum CodingKeys: String, CodingKey, CaseIterable { case shims, simIsolation }
 }
 
 /// `attachments`: how attached images are sent (#271). `imageSize` is an `ImageSizePreset` raw value; clients read it from
@@ -525,7 +527,9 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 generic: overlay.linkPreviews?.generic ?? linkPreviews?.generic,
                 ghBinaryPath: overlay.linkPreviews?.ghBinaryPath ?? linkPreviews?.ghBinaryPath
             ),
-            xcslot: XcslotConfig(shims: overlay.xcslot?.shims ?? xcslot?.shims),
+            xcslot: XcslotConfig(
+                shims: overlay.xcslot?.shims ?? xcslot?.shims, simIsolation: overlay.xcslot?.simIsolation ?? xcslot?.simIsolation
+            ),
             attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize),
             disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace),
             browser: BrowserConfig(publicSites: overlay.browser?.publicSites ?? browser?.publicSites),

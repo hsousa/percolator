@@ -323,6 +323,22 @@ final class HostSettingsPublished: Sendable {
         #expect(published.all.map(\.xcslotShims) == [false, false])
     }
 
+    @Test func xcslotSimIsolationIsOnByDefaultAndSettable() async throws {
+        #expect(await service.current().xcslotSimIsolation == true)
+        try await set(HostSettingKey.xcslotSimIsolation, .bool(false))
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.xcslot.simIsolation == false)
+        #expect(published.last?.xcslotSimIsolation == false)
+        #expect(published.last?.xcslotShims == true)
+        try await set(HostSettingKey.xcslotSimIsolation, .bool(true))
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.xcslot.simIsolation == true)
+    }
+
+    @Test func xcslotSimIsolationTakesOnlyABool() async {
+        await expectInvalid(HostSettingKey.xcslotSimIsolation, .int(0))
+        await expectInvalid(HostSettingKey.xcslotSimIsolation, .unset)
+        #expect(configText() == nil)
+    }
+
     @Test func poolBudgetWritesXcslotConfig() async throws {
         try FileManager.default.createDirectory(at: slotsConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"pools":{"vm":{"budget":2}}}"#.utf8).write(to: slotsConfig)

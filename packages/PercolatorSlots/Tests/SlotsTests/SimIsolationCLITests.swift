@@ -1,0 +1,191 @@
+import Darwin
+import Foundation
+import Slots
+import Testing
+
+/// `xcslot run`/`shim` simulator isolation (#1016) end to end: `SimEnsureCLITests`' fake `xcrun`, a fake `xcodebuild`
+/// that echoes its destinations, and a temp CoreSimulator devices root.
+@Suite(.serialized, .timeLimit(.minutes(1)))
+struct SimIsolationCLITests {
+    static let privateName = "ptr-app-wt-1-iPhone 17"
+    static let destination = "platform=iOS Simulator,name=iPhone 17"
+
+    struct Fixture {
+        let sim: SimEnsureCLITests.Fixture
+        let devices: URL
+
+        init(simulators: String = "{}") throws {
+            sim = try SimEnsureCLITests.Fixture(devices: simulators)
+            devices = try sim.box.makeDir("devices")
+        }
+
+        var box: CLISandbox { sim.box }
+
+        var environment: [String: String] {
+            [
+                "XCSLOT_XCRUN": SimEnsureCLITests.fakeXcrun, "FAKE_SIM_DIR": sim.sims.path,
+                "XCSLOT_CHECKOUT": sim.worktree.path, "XCSLOT_CHECKOUT_LABEL": "app-wt-1",
+                "XCSLOT_SIM_DEVICES_ROOT": devices.path,
+            ]
+        }
+
+        /// The script prints its argv (after the script itself) and `XCSLOT_DEVICES`, then exits `status`.
+        func command(_ destination: String = SimIsolationCLITests.destination, status: Int = 0) throws -> [String] {
+            [try box.fakeXcodebuild(), "-c", #"echo "args=$0 $1 $2"; echo "leased=$XCSLOT_DEVICES"; exit \#(status)"#,
+             "test", "-destination", destination]
+        }
+
+        func run(
+            _ command: [String], env extra: [String: String] = [:], removing: [String] = []
+        ) async throws -> (status: Int32?, job: CLIJob) {
+            var env = environment.merging(extra) { $1 }
+            for key in removing { env[key] = nil }
+            return try await box.run(["run", "--"] + command, env: env)
+        }
+
+        func addDevicePlist(_ udid: String) throws {
+            let dir = devices.appending(path: udid)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data().write(to: dir.appending(path: "device.plist"))
+        }
+    }
+
+    @Test func createsThePrivateSimulatorRewritesTheArgvAndLeasesIt() async throws {
+        let fixture = try Fixture()
+        let result = try await fixture.run(fixture.command())
+        #expect(result.status == 0)
+        #expect(result.job.stdout == "args=test -destination platform=iOS Simulator,id=NEW-UDID\nleased=NEW-UDID\n")
+        #expect(result.job.stderr == "xcslot: name=iPhone 17 -> id=NEW-UDID (\(Self.privateName))\n")
+        #expect(fixture.sim.calls == ["simctl list -j", "simctl create \(Self.privateName) type-17 rt-27"])
+        let entry = try #require(try fixture.sim.registry().first)
+        #expect(entry.udid == "NEW-UDID" && entry.worktree == fixture.sim.worktree.path)
+        #expect(entry.name == Self.privateName && entry.lastUsed != nil)
+    }
+
+    @Test func aRegisteredSimulatorWithItsPlistNeedsNoSimctl() async throws {
+        let fixture = try Fixture()
+        let old = Date(timeIntervalSince1970: 1_000_000)
+        try fixture.box.store.sims.register(udid: "KNOWN", worktree: fixture.sim.worktree.path, name: Self.privateName, now: old)
+        try fixture.addDevicePlist("KNOWN")
+        let result = try await fixture.run(fixture.command())
+        #expect(result.status == 0)
+        #expect(result.job.stdout.contains("id=KNOWN\n"))
+        #expect(fixture.sim.calls.isEmpty)
+        #expect(try #require(try fixture.sim.registry().first?.lastUsed) > old)
+    }
+
+    @Test func anEntryWithoutItsPlistGoesThroughEnsure() async throws {
+        let fixture = try Fixture()
+        try fixture.box.store.sims.register(udid: "GONE", worktree: fixture.sim.worktree.path, name: Self.privateName)
+        let result = try await fixture.run(fixture.command())
+        #expect(result.job.stdout.contains("id=NEW-UDID\n"))
+        #expect(fixture.sim.calls.first == "simctl list -j")
+    }
+
+    /// `OS=` runs leave one simulator per runtime under the name: `simctl` says which is newest.
+    @Test func severalSimulatorsOfTheNameGoThroughEnsureForTheNewestRuntime() async throws {
+        let fixture = try Fixture(simulators: #"""
+            {"rt-26":[{"name":"\#(Self.privateName)","udid":"ON-26","isAvailable":true}],
+             "rt-27":[{"name":"\#(Self.privateName)","udid":"ON-27","isAvailable":true}]}
+            """#)
+        for udid in ["ON-26", "ON-27"] {
+            try fixture.box.store.sims.register(udid: udid, worktree: fixture.sim.worktree.path, name: Self.privateName)
+            try fixture.addDevicePlist(udid)
+        }
+        let result = try await fixture.run(fixture.command())
+        #expect(result.job.stdout.contains("id=ON-27\n"))
+        #expect(fixture.sim.calls == ["simctl list -j"])
+    }
+
+    @Test func anOSSpecAlwaysAsksSimctlAndAnExistingSimulatorIsReused() async throws {
+        let fixture = try Fixture(simulators: #"{"rt-27":[{"name":"\#(Self.privateName)","udid":"OLD","isAvailable":true}]}"#)
+        try fixture.box.store.sims.register(udid: "OLD", worktree: fixture.sim.worktree.path, name: Self.privateName,
+                                            now: Date(timeIntervalSince1970: 1_000_000))
+        try fixture.addDevicePlist("OLD")
+        let result = try await fixture.run(fixture.command(Self.destination + ",OS=27.0"))
+        #expect(result.job.stdout.contains("id=OLD\n"))
+        #expect(fixture.sim.calls == ["simctl list -j"])
+        #expect(try #require(try fixture.sim.registry().first?.lastUsed).timeIntervalSinceNow > -60)
+    }
+
+    @Test(arguments: [
+        ("platform=iOS Simulator,name=My Phone", "'My Phone' is not a device type"),
+        ("platform=iOS Simulator,name=iPhone 17,OS=12.0", "no available simulator runtime matches '12.0'"),
+    ])
+    func whatCannotBeIsolatedRunsUntouchedWithANote(destination: String, why: String) async throws {
+        let fixture = try Fixture()
+        let result = try await fixture.run(fixture.command(destination, status: 7))
+        #expect(result.status == 7)
+        #expect(result.job.stdout == "args=test -destination \(destination)\nleased=\n")
+        #expect(result.job.stderr == "xcslot: simulator isolation skipped: \(why)\n")
+        #expect(fixture.sim.calls == ["simctl list -j"])
+    }
+
+    @Test func aSimctlFailureFailsOpen() async throws {
+        let fixture = try Fixture()
+        FileManager.default.createFile(atPath: fixture.sim.sims.appending(path: "create-fails").path, contents: nil)
+        let result = try await fixture.run(fixture.command(status: 3))
+        #expect(result.status == 3)
+        #expect(result.job.stdout.hasPrefix("args=test -destination \(Self.destination)\n"))
+        #expect(result.job.stderr == "xcslot: simulator isolation skipped: xcrun simctl create failed (simctl create exploded)\n")
+        #expect(try fixture.sim.registry().isEmpty)
+    }
+
+    @Test func aHungSimctlIsKilledAndFailsOpen() async throws {
+        let fixture = try Fixture()
+        FileManager.default.createFile(atPath: fixture.sim.sims.appending(path: "list-hangs").path, contents: nil)
+        let result = try await fixture.run(fixture.command(), env: ["XCSLOT_SIMCTL_TIMEOUT": "1"])
+        #expect(result.status == 0)
+        #expect(result.job.stdout.hasPrefix("args=test -destination \(Self.destination)\n"))
+        #expect(result.job.stderr.contains("xcslot: simulator isolation skipped: xcrun simctl list failed (timed out after 1s)"))
+    }
+
+    @Test func aHeldEnsureLockIsGivenUpOn() async throws {
+        let fixture = try Fixture()
+        let root = fixture.box.home.appending(path: "v1")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let fd = open(root.appending(path: SimEnsure.lockName(for: Self.privateName)).path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+        #expect(fd >= 0 && flock(fd, LOCK_EX) == 0)
+        defer { close(fd) }
+        let result = try await fixture.run(fixture.command(), env: ["XCSLOT_SIM_ENSURE_WAIT": "1"])
+        #expect(result.status == 0)
+        #expect(result.job.stdout.hasPrefix("args=test -destination \(Self.destination)\n"))
+        #expect(result.job.stderr == "xcslot: simulator isolation skipped: gave up after 1s waiting for another "
+            + "'sim ensure' of \(Self.privateName)\n")
+        #expect(fixture.sim.calls.isEmpty)
+    }
+
+    @Test func anUnusableStoreStillIsolates() async throws {
+        let fixture = try Fixture()
+        // XCSLOT_HOME is a regular file: no lock, no registry.
+        let file = fixture.box.dir.appending(path: "not-a-dir")
+        try Data().write(to: file)
+        let result = try await fixture.run(fixture.command(), env: ["XCSLOT_HOME": file.path])
+        #expect(result.status == 0)
+        #expect(result.job.stdout.hasPrefix("args=test -destination platform=iOS Simulator,id=NEW-UDID\n"))
+        #expect(result.job.stderr.contains("could not register \(Self.privateName) (NEW-UDID)"))
+        #expect(result.job.stderr.contains("xcslot: name=iPhone 17 -> id=NEW-UDID"))
+    }
+
+    @Test(arguments: [(["XCSLOT_SIM_ISOLATION": "0"], [String]()), ([:], ["XCSLOT_CHECKOUT"])])
+    func offOrWithoutACheckoutNothingHappens(extra: [String: String], removing: [String]) async throws {
+        let fixture = try Fixture()
+        let result = try await fixture.run(fixture.command(), env: extra, removing: removing)
+        #expect(result.status == 0)
+        #expect(result.job.stdout == "args=test -destination \(Self.destination)\nleased=\n")
+        #expect(result.job.stderr.isEmpty)
+        #expect(fixture.sim.calls.isEmpty)
+    }
+
+    @Test func theShimRewritesToo() async throws {
+        let fixture = try Fixture()
+        _ = try fixture.box.fakeXcodebuild()
+        let command = try fixture.command()
+        let result = try await fixture.box.run(
+            ["shim", "xcodebuild", "--"] + command.dropFirst(),
+            env: fixture.environment.merging(["PATH": "\(fixture.box.dir.path)/bin:/usr/bin:/bin"]) { $1 })
+        #expect(result.status == 0)
+        #expect(result.job.stdout.contains("id=NEW-UDID\nleased=NEW-UDID\n"))
+        #expect(result.job.stderr.contains("xcslot: name=iPhone 17 -> id=NEW-UDID"))
+    }
+}

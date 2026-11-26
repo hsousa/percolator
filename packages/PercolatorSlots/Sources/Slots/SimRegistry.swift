@@ -8,11 +8,17 @@ public struct SimRegistry: Sendable {
         public var udid: String
         public var worktree: String
         public var registeredAt: Date
+        /// The simulator's name; nil from `sim register` and older writers (#1016).
+        public var name: String?
+        /// When it was last registered or used for a run; nil from older writers (#1016).
+        public var lastUsed: Date?
 
-        public init(udid: String, worktree: String, registeredAt: Date) {
+        public init(udid: String, worktree: String, registeredAt: Date, name: String? = nil, lastUsed: Date? = nil) {
             self.udid = udid
             self.worktree = worktree
             self.registeredAt = registeredAt
+            self.name = name
+            self.lastUsed = lastUsed
         }
     }
 
@@ -23,11 +29,21 @@ public struct SimRegistry: Sendable {
     var file: URL { root.appending(path: "sims.json") }
     var lockPath: String { root.appending(path: ".sims.lock").path }
 
-    /// Adds `udid`, replacing an existing entry for it.
-    public func register(udid: String, worktree: String) throws {
+    /// Adds `udid`, replacing an existing entry for it (whose name stays when `name` is nil).
+    public func register(udid: String, worktree: String, name: String? = nil, now: Date = Date()) throws {
         try mutate { entries in
+            let name = name ?? entries.first { $0.udid == udid }?.name
             entries.removeAll { $0.udid == udid }
-            entries.append(Entry(udid: udid, worktree: worktree, registeredAt: Date()))
+            entries.append(Entry(udid: udid, worktree: worktree, registeredAt: now, name: name, lastUsed: now))
+        }
+    }
+
+    /// Records a use of `udid` under `name`. An unregistered one stays unregistered.
+    public func touch(udid: String, name: String, now: Date = Date()) throws {
+        try mutate { entries in
+            guard let index = entries.firstIndex(where: { $0.udid == udid }) else { return }
+            entries[index].name = name
+            entries[index].lastUsed = now
         }
     }
 

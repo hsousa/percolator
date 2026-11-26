@@ -62,7 +62,8 @@ import PercolatorProtocol
         try run.f.fake.touch("go")
         let kinds = await run.notifications { $0.unread }
         #expect(kinds == [.finished])
-        #expect(await run.f.agents.heldUnreadCount == 0)
+        // The hold is dropped after the store publishes the turn's unread.
+        #expect(await waitFor { await f.agents.heldUnreadCount == 0 })
         await run.finish()
     }
 

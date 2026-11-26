@@ -1,0 +1,1 @@
+FIXED mac: Switching sessions no longer leaves a transcript's end cut off until you scroll. (#991)

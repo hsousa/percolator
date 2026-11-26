@@ -23,6 +23,7 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 
 ## Transcript (`Agent/Transcript/`)
 - `TranscriptTable` (macOS) = NSTableView of `TranscriptDrawnCell`s at their layout's height, never measured (#742: no hosting root per row but the pending question, #939; Load earlier = `TranscriptLoadEarlierCell`; unlaid row = `TranscriptPlaceholderCell`, `TranscriptColumn.placeholderHeight`). Context via `TranscriptTable.Input`, closures by `revision`/`!==`. AppKit-free shared: `TranscriptItem(Diff)`, `TranscriptColumn`, `TranscriptRowState`, `TranscriptScroller`.
+- No `insertRows` above a shown row (#991): `renumberKeepingRowViews`.
 - Custom-drawn rows (ADR 0014): `Agent/TranscriptLayout/` = CoreText, off main, colourless (`TextRole`); the builder lays out every row kind (a new `TranscriptRow` case needs its layout + tests). Read `docs/internals/transcript-layout.md` before changing it, row kinds, selection, retarget.
 - Rows (`IncrementalTranscript`, #628), surface body never reads `session.conversation` (#638): `docs/internals/transcript-incremental.md`.
 - Row state surviving cell reuse (expansion etc.) lives in `TranscriptRowState`, never row `@State`. Per agent (#795): the table writes position/pin/expansion to `TranscriptMemory` on leaving an agent and restores it in the first update showing it; new per-agent coordinator state = kept there or cleared in `retarget`. A pure cache of the row's input (`MarkdownBlock`'s `StreamingMarkdown`) may be `@State` (on reuse it sees other text, starts over).

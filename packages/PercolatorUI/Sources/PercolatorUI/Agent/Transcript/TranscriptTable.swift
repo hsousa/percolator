@@ -493,7 +493,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         guard let tableView else { return }
         let current = currentAnchor()
         isAdjusting = true
-        let oldCount = items.count
+        let shownRow = diff.inserted.isEmpty ? nil : firstShownRowID()
         let previous = change()
         let anchor = loadEarlierAnchorIfPrepending(diff) ?? resuming ?? current
         enteringLive.formIntersection(indexByID.keys)
@@ -510,10 +510,14 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         }
         // Before the table asks for heights: rows the store has laid out show drawn at once (a warm agent: every row).
         requestLayouts(diff.isFullReplace ? nil : diff.inserted.union(diff.reloaded))
+        // Rows coming above the top shown one (Load earlier), or in its place: the table is not told where (#991).
+        let insertsAbove = shownRow.map { id in indexByID[id].map { shown in diff.inserted.contains { $0 < shown } } ?? true } ?? false
+        // During an animated height change only a reload will do (#816): the table settles its rows by index at its end.
+        let renumbers = diff.isFullReplace ? keepingRowViews : insertsAbove && heightAnimationsRunning == 0
         withoutAnimation {
-            if diff.isFullReplace, keepingRowViews {
-                replaceKeepingRowViews(tableView, oldCount: oldCount)
-            } else if diff.isFullReplace {
+            if renumbers {
+                renumberKeepingRowViews(tableView)
+            } else if diff.isFullReplace || insertsAbove {
                 counters.fullReloads += 1
                 tableView.reloadData()
             } else {
@@ -536,59 +540,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         observeGeometry()
     }
 
-    /// Every item replaced without `reloadData` (#816: it frees every row view and cell, and the table makes them again).
-    /// The new items line up with the old ones from the bottom (a retarget ends there): the old ones above them go, or
-    /// the new ones above them come, in one update; the rest keep their row views and show their new rows.
-    private func replaceKeepingRowViews(_ tableView: NSTableView, oldCount: Int) {
-        let newCount = items.count
-        tableView.beginUpdates()
-        if oldCount > newCount { tableView.removeRows(at: Self.tableRows(IndexSet(integersIn: 0 ..< oldCount - newCount)), withAnimation: []) }
-        if newCount > oldCount { tableView.insertRows(at: Self.tableRows(IndexSet(integersIn: 0 ..< newCount - oldCount)), withAnimation: []) }
-        tableView.endUpdates()
-        let kept = Self.tableRows(IndexSet(integersIn: newCount - min(oldCount, newCount) ..< newCount))
-        guard !kept.isEmpty else { return }
-        reshow(kept, in: tableView)
-        tableView.noteHeightOfRows(withIndexesChanged: kept)
-    }
-
-    /// The shown views of `tableRows` take their (new) items: a drawn cell its row, Load earlier its state; a view of
-    /// the wrong kind (a placeholder for a laid-out row, Load earlier for a row, anything but its own cell for the
-    /// hosted row) is replaced. The bottom lines up with the bottom: no view either side.
-    private func reshow(_ tableRows: IndexSet, in tableView: NSTableView) {
-        var replace = IndexSet()
-        tableView.enumerateAvailableRowViews { rowView, row in
-            guard tableRows.contains(row) else { return }
-            let view = rowView.view(atColumn: 0)
-            switch items[row - 1] {
-            case .bottom: break
-            case .loadEarlier:
-                if let cell = view as? TranscriptLoadEarlierCell {
-                    configure(cell)
-                } else {
-                    replace.insert(row)
-                }
-            case .row:
-                switch kind(ofItem: row - 1) {
-                case .drawn(let layout), .waiting(.some(let layout)):
-                    if let cell = view as? TranscriptDrawnCell {
-                        prepare(cell, layout, id: items[row - 1].id)
-                    } else {
-                        replace.insert(row)
-                    }
-                case .waiting(.none):
-                    if view is TranscriptPlaceholderCell {
-                        counters.placeholders += 1
-                    } else {
-                        replace.insert(row)
-                    }
-                case .hosted(let pending):
-                    if (view as? NSView) !== pendingQuestionCell(pending) { replace.insert(row) }
-                }
-            }
-        }
-        if !replace.isEmpty { tableView.reloadData(forRowIndexes: replace, columnIndexes: IndexSet(integer: 0)) }
-    }
-
     /// Load earlier's anchor, once rows land above its row (an append while the page loads must not use it up).
     private func loadEarlierAnchorIfPrepending(_ diff: TranscriptItemDiff) -> TranscriptScroller.Anchor? {
         guard let anchor = loadEarlierAnchor, let row = indexByID[anchor.id], let first = diff.inserted.first, first < row else { return nil }
@@ -596,7 +547,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         return anchor
     }
 
-    private static func tableRows(_ items: IndexSet) -> IndexSet { IndexSet(items.map { $0 + 1 }) }
+    static func tableRows(_ items: IndexSet) -> IndexSet { IndexSet(items.map { $0 + 1 }) }
 
     // MARK: Data source and delegate
 
@@ -660,7 +611,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         return cell
     }
 
-    private func configure(_ cell: TranscriptLoadEarlierCell) {
+    func configure(_ cell: TranscriptLoadEarlierCell) {
         cell.isLoading = isLoadingOlder
         cell.onPress = { [weak self] in self?.loadEarlier() }
     }

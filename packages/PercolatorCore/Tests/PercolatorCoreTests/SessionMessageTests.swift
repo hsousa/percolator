@@ -198,15 +198,26 @@ import PercolatorProtocol
     }
 
     @Test func aRecipientThatDiesRightAfterTheSendEndsItsMessageTurnWithoutARetryLoop() async throws {
-        // The process exits before reading its prompt: the send was handed over (delivered), the turn ends unsuccessfully,
-        // the message turn's hops are cleared and nothing relaunches the agent by itself.
-        let rig = try await rig(recipientScript: ["#exit 1"])
+        // The process exits as soon as it has read its prompt: the send was handed over (delivered), the turn ends
+        // unsuccessfully, the message turn's hops are cleared and nothing relaunches the agent by itself. It must read
+        // first: exiting sooner can beat the prompt's write, which is the next test's case.
+        let rig = try await rig(recipientScript: ["#await", "#exit 1"])
         defer { Task { await stop(rig) } }
         #expect(try await send(rig, "try me").status == .delivered)
         let ended = await waitFor { await rig.f.manager.messageTurnHops(of: rig.recipient.id) == nil }
         #expect(ended)
         #expect(await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) == 0)
         #expect(await staysFalse(for: .milliseconds(300)) { rig.f.fake.launches().count > 1 })
+    }
+
+    @Test func aMessageWhoseTurnCannotStartStaysQueuedWithoutARetryLoop() async throws {
+        let rig = try await rig(recipientScript: nil)
+        defer { Task { await stop(rig) } }
+        try FileManager.default.removeItem(at: rig.f.fake.executable)
+        #expect(try await send(rig, "try me").status == .queued)
+        #expect(await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) == 1)
+        #expect(await rig.f.manager.messageTurnHops(of: rig.recipient.id) == nil)
+        #expect(await staysFalse(for: .milliseconds(300)) { await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) != 1 })
     }
 
     // MARK: Hop guard

@@ -115,9 +115,9 @@ enum SimCommand {
             return .success(Ensured(udid: udid, created: false))
         case .create(let typeID, let runtimeID, let runtimeName):
             onCreate(runtimeName.isEmpty ? runtimeID : runtimeName)
-            let created = run(xcrun, ["simctl", "create", name, typeID, runtimeID], timeout: timeout)
-            let udid = String(decoding: created.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard created.status == 0, !udid.isEmpty, !udid.contains(where: \.isWhitespace) else {
+            let created = run(
+                xcrun, SimEnsure.createArguments(name: name, typeID: typeID, runtimeID: runtimeID), timeout: timeout)
+            guard created.status == 0, let udid = SimEnsure.createdUDID(created.stdout) else {
                 return failed("xcrun simctl create failed (\(created.failureDetail))")
             }
             register(udid, name: name, worktree: worktree, sims: sims)

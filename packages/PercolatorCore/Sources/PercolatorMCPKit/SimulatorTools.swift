@@ -5,7 +5,8 @@ import PercolatorProtocol
 /// tab. Coordinates are normalised 0–1 of the displayed screen (origin top left), the space `simulator_ui_tree` prints.
 /// Every argument is checked here (a bad one never reaches the daemon); the daemon validates again and its refusal is the
 /// tool's error text. `udid` is optional everywhere but `simulator_close` (a shutdown is never guessed): omitted = the
-/// one booted simulator (none or several → an error naming `simulator_list`).
+/// session checkout's own simulator (#1017; `simulator_open` boots or creates it), never another session's; with the
+/// host's isolation off, the one booted simulator.
 public enum SimulatorTools {
     public static let all: [ToolDefinition] = [
         list, open, close, screenshot, tap, swipe, type, button, uiTree, settings, app, fold,
@@ -30,8 +31,9 @@ public enum SimulatorTools {
     static let list = ToolDefinition(
         name: "simulator_list",
         description: """
-            List this Mac's iOS simulators, one per line: udid, name, (runtime), state (Booted, Shutdown, …). The other \
-            simulator tools take a udid from here; omitted, they use the one booted simulator.
+            List this Mac's iOS simulators, one per line: udid, name, (runtime), state (Booted, Shutdown, …), "(this \
+            session)" on this session's own. The other simulator tools take a udid from here; omitted, they use this \
+            session's booted simulator.
             """,
         inputSchema: schema([:])
     ) { arguments, context in
@@ -44,7 +46,7 @@ public enum SimulatorTools {
         description: """
             Boot an iOS simulator if it isn't booted (waits until it is), and show it in this Percolator session's \
             simulator tab next to the conversation. Returns the device line (udid, name, runtime, state). Without udid it \
-            uses the one booted simulator: a shut-down simulator needs its udid from simulator_list to be booted. Booting \
+            opens this session's own simulator, creating one if it has none: pass a udid only for another one. Booting \
             may take a while: if the answer says it is still booting, call simulator_open again to keep waiting. Shows the \
             tab to the person (reveal) unless reveal is false.
             """,
@@ -52,7 +54,7 @@ public enum SimulatorTools {
     ) { arguments, context in
         let args = try Arguments(arguments, allowed: ["udid", "reveal"])
         let reveal = try args.optionalBool("reveal") ?? true
-        let udid = try await resolve(args, context)
+        let udid = try await openTarget(args, context)
         let opened = try await context.openSimulator(udid: udid)
         let note = reveal ? await WorkspaceTools.revealNote(.simulator(opened.tab), context: context) : ""
         return ToolResult(text: "Opened \(SimulatorFormat.device(opened.device)), shown in this session's simulator tab (\(WorkspaceTab.reference(.simulator(opened.tab))))\(note).")
@@ -358,18 +360,59 @@ public enum SimulatorTools {
 
     // MARK: device resolution
 
-    /// The `udid` argument, or the one booted simulator.
+    /// The `udid` argument, or the session's booted simulator (isolation off: the one booted simulator).
     static func resolve(_ args: Arguments, _ context: any ToolContext) async throws -> String {
-        if let udid = try args.optionalString("udid") {
-            let allowed = udid.utf8.allSatisfy { byte in
-                (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte) || byte == UInt8(ascii: "-")
-            }
-            guard !udid.isEmpty, udid.utf8.count <= maxUDIDLength, allowed else {
-                throw ToolError("udid must be a simulator udid from simulator_list")
-            }
-            return udid
+        if let udid = try givenUDID(args) { return udid }
+        let devices = try await context.simulators()
+        guard try await context.simulatorIsolation() else { return try onlyBooted(devices) }
+        guard let udid = try ownBooted(devices) else {
+            throw ToolError("No simulator of this session is booted. Call simulator_open (no udid) to open this session's.")
         }
-        let booted = try await context.simulators().filter { $0.state == .booted }
+        return udid
+    }
+
+    /// `simulator_open`'s device: as `resolve`, but with none booted the session's one simulator, created when it has none.
+    static func openTarget(_ args: Arguments, _ context: any ToolContext) async throws -> String {
+        if let udid = try givenUDID(args) { return udid }
+        let devices = try await context.simulators()
+        guard try await context.simulatorIsolation() else { return try onlyBooted(devices) }
+        if let udid = try ownBooted(devices) { return udid }
+        let owned = devices.filter { $0.ownedBySession == true }.map(\.udid)
+        switch owned.count {
+        case 0:
+            return try await context.ensureSimulator().udid
+        case 1:
+            return owned[0]
+        default:
+            let ids = owned.joined(separator: ", ")
+            throw ToolError("This session has \(owned.count) simulators, none booted (\(ids)): pass udid (simulator_list lists them).")
+        }
+    }
+
+    private static func givenUDID(_ args: Arguments) throws -> String? {
+        guard let udid = try args.optionalString("udid") else { return nil }
+        let allowed = udid.utf8.allSatisfy { byte in
+            (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte) || byte == UInt8(ascii: "-")
+        }
+        guard !udid.isEmpty, udid.utf8.count <= maxUDIDLength, allowed else {
+            throw ToolError("udid must be a simulator udid from simulator_list")
+        }
+        return udid
+    }
+
+    /// The session's booted simulator; nil when none is, an error when several are.
+    private static func ownBooted(_ devices: [SimulatorDevice]) throws -> String? {
+        let booted = devices.filter { $0.ownedBySession == true && $0.state == .booted }.map(\.udid)
+        guard booted.count <= 1 else {
+            let ids = booted.joined(separator: ", ")
+            throw ToolError("\(booted.count) of this session's simulators are booted (\(ids)): pass udid (simulator_list lists them).")
+        }
+        return booted.first
+    }
+
+    /// Isolation off: the one booted simulator on this Mac.
+    private static func onlyBooted(_ devices: [SimulatorDevice]) throws -> String {
+        let booted = devices.filter { $0.state == .booted }
         switch booted.count {
         case 0:
             throw ToolError("No simulator is booted. Call simulator_list to see the simulators, then simulator_open with one's udid.")
@@ -385,7 +428,8 @@ public enum SimulatorTools {
 
     static let udidProperty: JSONValue = .object([
         "type": .string("string"),
-        "description": .string("The simulator's udid from simulator_list; omitted = the one booted simulator."),
+        "description": .string(
+            "The simulator's udid from simulator_list; omitted = this session's own (the one booted one when isolation is off)."),
     ])
 
     static let closeUDIDProperty: JSONValue = .object([

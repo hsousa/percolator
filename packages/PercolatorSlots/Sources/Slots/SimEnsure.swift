@@ -131,6 +131,26 @@ public enum SimEnsure {
         return .create(typeID: deviceType.identifier, runtimeID: chosen.identifier, runtimeName: chosen.name)
     }
 
+    /// The type an ensure without one gets: the last `iPhone…` device type (Apple lists newest last) the newest available
+    /// iOS runtime supports.
+    public static func defaultType(in catalog: SimCatalog) -> String? {
+        let newest = catalog.runtimes.filter { $0.isAvailable && $0.platform == "iOS" }
+            .max { versionKey($0.version) < versionKey($1.version) }
+        let supported = Set(newest?.supportedDeviceTypes ?? [])
+        return catalog.deviceTypes.last { $0.name.hasPrefix("iPhone") && supported.contains($0.identifier) }?.name
+    }
+
+    /// `xcrun` arguments creating the simulator.
+    public static func createArguments(name: String, typeID: String, runtimeID: String) -> [String] {
+        ["simctl", "create", name, typeID, runtimeID]
+    }
+
+    /// The UDID `simctl create` printed; nil when it printed none.
+    public static func createdUDID(_ output: Data) -> String? {
+        let udid = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return udid.isEmpty || udid.contains(where: \.isWhitespace) ? nil : udid
+    }
+
     /// `--runtime` spec: the identifier, the version (`27.0`) or the name (`iOS 27.0`).
     static func matches(_ runtime: SimCatalog.Runtime, _ spec: String) -> Bool {
         runtime.identifier == spec || runtime.version == spec || runtime.name == spec

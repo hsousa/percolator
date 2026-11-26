@@ -198,7 +198,7 @@ import PercolatorProtocol
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
         let simulatorSamples = Self.simulatorSamples(rig.mine.id, agent: nil)
-        #expect(simulatorSamples.count == 22)
+        #expect(simulatorSamples.count == 23)
         // Every simulator kind of `samples` is among them (none missed).
         let kinds = Set(Self.samples(rig).filter { $0.method.hasPrefix("simulator.") }.map(Self.kind(of:)))
         #expect(kinds == Set(simulatorSamples.map(Self.kind(of:))))
@@ -443,6 +443,7 @@ import PercolatorProtocol
             .simulatorFold(SimulatorFoldParams(sessionID: session, udid: "UDID", angle: 90)),
             .simulatorFrameImage(SimulatorFrameImageParams(sessionID: session, udid: "UDID", frameID: "f")),
             .simulatorScreenshotRead(SimulatorScreenshotReadParams(sessionID: session, udid: "UDID", id: "a", offset: 0, length: 1)),
+            .simulatorEnsure(SimulatorEnsureParams(sessionID: session, type: "iPhone 17")),
         ]
     }
 
@@ -450,10 +451,10 @@ import PercolatorProtocol
     static let allowedSimulatorMethods: Set<String> = [
         "simulator.list", "simulator.boot", "simulator.shutdown", "simulator.attach", "simulator.detach", "simulator.input",
         "simulator.button", "simulator.control", "simulator.screenshot", "simulator.uiTree", "simulator.app", "simulator.text",
-        "simulator.fold", "simulator.openTab", "simulator.frameImage",
+        "simulator.fold", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
-    static let kindCount = 161
+    static let kindCount = 162
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -611,6 +612,7 @@ import PercolatorProtocol
         case .browserMediaAttach: 118
         case .browserMediaDetach: 119
         case .simulatorFrameImage: 120
+        case .simulatorEnsure: 161
         case .browserCdp: 121
         case .browserSitesList: 122
         case .browserSitesRevoke: 123

@@ -21,11 +21,17 @@ DEBUG-only UI-test overrides (`SimulatorOverride`; empty/non-executable path or 
 ## Read `docs/internals/simulators.md` before changing
 simctl runner limits; controls; worker timeouts/wedge/crash/fuse; ring, holds, warm grace, rotate/fold, input batching, read-back; device frames; agent ops limits; video lane encoder/pump/watchdog; state push; screenshot (`--display`, full-capture cache), `app` validation.
 
+## Ownership (#1017, ADR 0027; `SimulatorOwnership`)
+
+- Owned = registered in xcslot's `sims.json` (`XCSLOT_HOME`/`HOME`) with `worktree` == the session root `CheckoutEnvironment.checkout` gives (= `XCSLOT_CHECKOUT`). `simulator.list` sets `ownedBySession` per request (never on `SimulatorState` pushes); unreadable registry -> none.
+- `simulator.ensure{type?}`: name `SimDestination.privateName`, default type `SimEnsure.defaultType`, `SimEnsure.plan` under xcslot's per-name lock (30 s, injected clock). Must stay in step with `SimCommand.ensureLocked`: same name, ownership refusal, registration. Create + register run unstructured (a cancelled caller never leaves an unregistered device). Global `xcslot.simIsolation` off -> `invalidRequest`; every other failure `simulatorUnavailable`; unknown/archived session `notFound`.
+- Tools read the isolation setting from `hostSettings`: a tool connection gets it redacted to `xcslotSimIsolation`, in the welcome and on `host.settings` (`ToolScope.redacted`; nothing else host-level may join it).
+
 ## Daemon gate
 
 - Every `simulator.*` request must name a session (`Request.simulatorSessionID`); nil → `invalidRequest` (fails closed). A new `simulator.*` case must be added to that switch (`ToolScopeRoutingTests.everySimulatorRequestNamesItsSession`).
 - `simulatorRefusal`: remote without `sub session:<id>` → `notSubscribed`; screenshot `attachTo` agent outside the session → `notFound`; no attachment service → `unavailable`.
-- Tool-scoped (`.tool`): `RequestHandler.allowsSimulator` allowlist (list, boot, shutdown, attach, detach, input, button, control, screenshot, uiTree, app, text, fold, openTab, frameImage) with `simulatorSessionID == scope.sessionID`; everything else denied (subscribe, unsubscribe, recover, rotate, erase, setTabDevice, screenshot.read). Tool attach holds without a ring; devices are host-wide, so attaching a udid held elsewhere makes it a holder too. New wire method ⇒ update the allowlist and `ToolScopeRoutingTests`.
+- Tool-scoped (`.tool`): `RequestHandler.allowsSimulator` allowlist (list, boot, shutdown, attach, detach, input, button, control, screenshot, uiTree, app, text, fold, openTab, frameImage, ensure) with `simulatorSessionID == scope.sessionID`; everything else denied (subscribe, unsubscribe, recover, rotate, erase, setTabDevice, screenshot.read). Tool attach holds without a ring; devices are host-wide, so attaching a udid held elsewhere makes it a holder too. New wire method ⇒ update the allowlist and `ToolScopeRoutingTests`.
 
 ## Tests
 

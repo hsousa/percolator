@@ -9,9 +9,11 @@ import PercolatorProtocol
 /// The simulator tools (#291) over `MCPServer` with a scripted context: schemas, argument checks (a bad one never reaches
 /// the context), device resolution, result text, swipe batches, image content.
 @Suite(.timeLimit(.minutes(1))) struct SimulatorToolsTests {
-    static let booted = SimulatorDevice(udid: "AAAA-1", name: "iPhone 18 Pro", runtime: "iOS 27.0", state: .booted, isAvailable: true)
+    static let booted = SimulatorDevice(
+        udid: "AAAA-1", name: "iPhone 18 Pro", runtime: "iOS 27.0", state: .booted, isAvailable: true, ownedBySession: true)
     static let off = SimulatorDevice(udid: "BBBB-2", name: "iPhone 17", runtime: "iOS 27.0", state: .shutdown, isAvailable: true)
-    static let alsoBooted = SimulatorDevice(udid: "CCCC-3", name: "iPad", runtime: "iOS 27.0", state: .booted, isAvailable: true)
+    static let alsoBooted = SimulatorDevice(
+        udid: "CCCC-3", name: "iPad", runtime: "iOS 27.0", state: .booted, isAvailable: true, ownedBySession: true)
     static let simulatorToolNames = [
         "simulator_list", "simulator_open", "simulator_close", "simulator_screenshot", "simulator_tap", "simulator_swipe",
         "simulator_type", "simulator_button", "simulator_ui_tree", "simulator_settings", "simulator_app",
@@ -59,7 +61,7 @@ import PercolatorProtocol
         #expect(try tool("simulator_ui_tree")["description"]?.stringValue?.contains("tap=(x,y)") == true)
         #expect(try tool("simulator_screenshot")["description"]?.stringValue?.contains("PNG") == true)
         let open = try tool("simulator_open")["description"]?.stringValue ?? ""
-        #expect(open.contains("shut-down simulator needs its udid from simulator_list"), "\(open)")
+        #expect(open.contains("creating one if it has none"), "\(open)")
         #expect(open.contains("still booting") && open.contains("call simulator_open again"), "\(open)")
         await harness.finish()
     }
@@ -148,7 +150,7 @@ import PercolatorProtocol
         let context = await Self.context([Self.booted, Self.alsoBooted])
         let harness = MCPHarness(context: context)
         let result = await harness.callTool(id: 1, "simulator_fold", arguments: #"{"pose": "open"}"#)
-        #expect(result.isError == true && result.text?.contains("2 simulators are booted") == true)
+        #expect(result.isError == true && result.text?.contains("2 of this session's simulators are booted") == true)
         #expect(await context.deviceCalls.isEmpty)
         await harness.finish()
     }
@@ -160,7 +162,7 @@ import PercolatorProtocol
         let context = await Self.context([Self.booted, SimulatorDevice(udid: "D-4", name: "Odd\nName", runtime: "iOS 27.0", state: .unknown, isAvailable: true)])
         let harness = MCPHarness(context: context)
         let result = await harness.callTool(id: 1, "simulator_list")
-        #expect(result.text == "AAAA-1 iPhone 18 Pro (iOS 27.0) Booted\nD-4 Odd Name (iOS 27.0) unknown")
+        #expect(result.text == "AAAA-1 iPhone 18 Pro (iOS 27.0) Booted (this session)\nD-4 Odd Name (iOS 27.0) unknown")
         #expect(result.isError == false)
         await context.setDevices([])
         #expect(await harness.callTool(id: 2, "simulator_list").text == "No iOS simulators are installed on this Mac.")
@@ -190,8 +192,9 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func noBootedSimulatorIsAnErrorNamingSimulatorList() async {
+    func withIsolationOffNoBootedSimulatorIsAnErrorNamingSimulatorList() async {
         let context = await Self.context([Self.off])
+        await context.setIsolation(false)
         let harness = MCPHarness(context: context)
         for (id, tool) in ["simulator_screenshot", "simulator_ui_tree", "simulator_open"].enumerated() {
             let result = await harness.callTool(id: id, tool)
@@ -222,7 +225,7 @@ import PercolatorProtocol
         let harness = MCPHarness(context: context)
         let result = await harness.callTool(id: 1, "simulator_button", arguments: #"{"button": "home"}"#)
         #expect(result.isError == true)
-        #expect(result.text == "2 simulators are booted (AAAA-1, CCCC-3): pass udid (simulator_list lists them).")
+        #expect(result.text == "2 of this session's simulators are booted (AAAA-1, CCCC-3): pass udid (simulator_list lists them).")
         #expect(await context.deviceCalls.isEmpty)
         let named = await harness.callTool(id: 2, "simulator_button", arguments: #"{"button": "home", "udid": "CCCC-3"}"#)
         #expect(named.text == "Pressed home on CCCC-3.")

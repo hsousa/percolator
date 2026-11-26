@@ -14,19 +14,29 @@ public struct ToolScope: Hashable, Sendable {
     }
 
     /// The welcome snapshot as a scoped connection sees it: its session only (if it still exists); no projects,
-    /// accounts, usage, providers, catalogs or host state.
+    /// accounts, usage, providers, catalogs or host state but the one host setting the tools read (`redacted`).
     func filter(_ snapshot: Snapshot) -> Snapshot {
-        Snapshot(projects: [], sessions: snapshot.sessions.filter { $0.id == sessionID })
+        Snapshot(
+            projects: [], sessions: snapshot.sessions.filter { $0.id == sessionID },
+            hostSettings: snapshot.hostSettings.map(Self.redacted))
+    }
+
+    /// Host settings as a tool sees them: `xcslotSimIsolation` alone (#1017); every other field is empty.
+    static func redacted(_ settings: HostSettings) -> HostSettings {
+        HostSettings(
+            autoName: HostSettings.AutoName(enabled: false, model: []), xcslotShims: false,
+            xcslotSimIsolation: settings.xcslotSimIsolation)
     }
 
     /// Whether a hub event reaches a scoped connection: its own session's upserts and browser tab states (#319, sent
-    /// without `contextID`). Default deny, so an event kind added later stays hidden until allowed here.
+    /// without `contextID`), and host settings (sent `redacted`, #1017). Default deny, so an event kind added later stays hidden until allowed here.
     func admits(_ event: Event) -> Bool {
         switch event {
         case .sessionUpserted(let session): session.id == sessionID
         case .browserTabState(let state): state.sessionID == sessionID
         case .browserViewer: false // #323: viewer-only, the agent reads pages over cdp
         case .layoutRevealed: false // #67: a UI hint for windows; the tool shows nothing
+        case .hostSettingsUpdated: true
         default: false
         }
     }

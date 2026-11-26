@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// `<root>/sims.json`: simulators created for a worktree, deleted when it goes away. Mutations run under
 /// `<root>/.sims.lock`; writes are atomic. A corrupt file reads as empty (bad entries are dropped, good ones kept) and
@@ -82,8 +83,7 @@ public struct SimRegistry: Sendable {
         sleep: (Duration) -> Void = { Thread.sleep(forTimeInterval: Double($0.components.seconds) + Double($0.components.attoseconds) / 1e18) },
         _ body: () throws -> T
     ) throws -> T {
-        try StoreFiles.createDirectory(root)
-        let fd = try FileLock.open(root.appending(path: SimEnsure.lockName(for: name)).path, flags: O_RDWR | O_CREAT)
+        let fd = try openEnsureLock(name: name)
         defer { FileLock.close(fd) }
         var waited = Duration.zero
         while try !FileLock.tryLock(fd) {
@@ -93,6 +93,34 @@ public struct SimRegistry: Sendable {
             waited += poll
         }
         return try body()
+    }
+
+    /// A held ensure lock; released by `release()` or when dropped.
+    public final class EnsureLock: Sendable {
+        private let descriptor: Mutex<Int32?>
+
+        init(_ descriptor: Int32) { self.descriptor = Mutex(descriptor) }
+
+        deinit { release() }
+
+        public func release() {
+            descriptor.withLock { held in
+                if let descriptor = held { FileLock.close(descriptor) }
+                held = nil
+            }
+        }
+    }
+
+    /// The ensure lock of `name` without waiting (for an async caller that polls); nil while another holder has it.
+    public func tryEnsureLock(name: String) throws -> EnsureLock? {
+        let fd = try openEnsureLock(name: name)
+        let lock = EnsureLock(fd)
+        return try FileLock.tryLock(fd) ? lock : nil
+    }
+
+    private func openEnsureLock(name: String) throws -> Int32 {
+        try StoreFiles.createDirectory(root)
+        return try FileLock.open(root.appending(path: SimEnsure.lockName(for: name)).path, flags: O_RDWR | O_CREAT)
     }
 
     public func remove(udids: Set<String>) throws {

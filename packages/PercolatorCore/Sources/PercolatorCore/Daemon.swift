@@ -340,7 +340,8 @@ public final class Daemon: Sendable {
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
-            fullDiskAccess: fullDiskAccess, simulators: simulators, hostSettings: hostSettings, browser: browser, visibility: visibility,
+            fullDiskAccess: fullDiskAccess, simulators: simulators,
+            simulatorOwnership: Self.makeSimulatorOwnership(environment: environment, loader: loader), hostSettings: hostSettings, browser: browser, visibility: visibility,
             simulatorStreamID: { await lanes.allocateStreamID(connection: $0, udid: $1, sessionID: $2) }
         )
         self.hostSettings = hostSettings
@@ -635,6 +636,15 @@ public final class Daemon: Sendable {
                 userAgent: "Percolator/\(version) (link preview)"
             ),
         ])
+    }
+
+    /// `simulator.list` ownership and `simulator.ensure` (#1017): the monitor's store, global `xcslot.simIsolation`.
+    private static func makeSimulatorOwnership(
+        environment: (@Sendable () async -> [String: String])?, loader: ConfigLoader
+    ) -> SimulatorOwnership {
+        SimulatorOwnership(
+            environment: { await environment?() ?? ProcessInfo.processInfo.environment },
+            isolationEnabled: { loader.load(repositoryRoot: nil).config.xcslot.simIsolation })
     }
 
     /// Archive cleanup: the same lazily read environment as the monitor (`XCSLOT_HOME`, `HOME`, `XCSLOT_XCRUN`).

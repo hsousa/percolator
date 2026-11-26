@@ -328,6 +328,7 @@ actor FakeToolContext: ToolContext {
         case button(String, SimulatorButton), uiTree(String), control(String, SimulatorSetting, String)
         case app(String, SimulatorAppAction, String)
         case fold(String, Double)
+        case ensure
     }
 
     var devices: [SimulatorDevice] = []
@@ -373,6 +374,24 @@ actor FakeToolContext: ToolContext {
     }
 
     func closeSimulator(udid: String) async throws { try record(.close(udid)) }
+
+    var isolation = true
+    func setIsolation(_ isolation: Bool) { self.isolation = isolation }
+    func simulatorIsolation() async throws -> Bool { isolation }
+
+    /// What `ensureSimulator` creates (listed from then on).
+    var ensuredDevice = SimulatorDevice(udid: "NEW-1", name: "ptr-x-iPhone", runtime: "iOS 27.0", state: .shutdown, isAvailable: true, ownedBySession: true)
+    private var ensureFailure: (any Error)?
+    func failNextEnsure(_ error: any Error) { ensureFailure = error }
+    func ensureSimulator() async throws -> SimulatorDevice {
+        try record(.ensure)
+        if let once = ensureFailure {
+            ensureFailure = nil
+            throw once
+        }
+        devices.append(ensuredDevice)
+        return ensuredDevice
+    }
 
     func simulatorScreenshot(udid: String) async throws -> Data {
         try record(.screenshot(udid))

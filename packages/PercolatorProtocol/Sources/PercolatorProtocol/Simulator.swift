@@ -17,11 +17,45 @@ public struct SimulatorDevice: Codable, Hashable, Sendable, Identifiable {
     public var runtime: String
     public var state: SimulatorBootState
     public var isAvailable: Bool
+    /// True when the device is registered to the checkout of the session that sent `simulator.list` (or `simulator.ensure`);
+    /// omitted otherwise. Added in 145 (#1017).
+    public var ownedBySession: Bool?
     public var id: String { udid }
 
-    public init(udid: String, name: String, runtime: String, state: SimulatorBootState, isAvailable: Bool) {
+    public init(udid: String, name: String, runtime: String, state: SimulatorBootState, isAvailable: Bool, ownedBySession: Bool? = nil) {
         self.udid = udid; self.name = name; self.runtime = runtime; self.state = state; self.isAvailable = isAvailable
+        self.ownedBySession = ownedBySession
     }
+
+    private enum CodingKeys: String, CodingKey { case udid, name, runtime, state, isAvailable, ownedBySession }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        udid = try container.decode(String.self, forKey: .udid)
+        name = try container.decode(String.self, forKey: .name)
+        runtime = try container.decode(String.self, forKey: .runtime)
+        state = try container.decode(SimulatorBootState.self, forKey: .state)
+        isAvailable = try container.decode(Bool.self, forKey: .isAvailable)
+        ownedBySession = (try? container.decodeIfPresent(Bool.self, forKey: .ownedBySession)) ?? nil
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(udid, forKey: .udid)
+        try container.encode(name, forKey: .name)
+        try container.encode(runtime, forKey: .runtime)
+        try container.encode(state, forKey: .state)
+        try container.encode(isAvailable, forKey: .isAvailable)
+        if ownedBySession == true { try container.encode(true, forKey: .ownedBySession) }
+    }
+}
+
+/// `simulator.ensure`: the session checkout's private simulator of device type `type` (a name; nil = the daemon's default),
+/// created when missing. Added in 145 (#1017).
+public struct SimulatorEnsureParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var type: String?
+    public init(sessionID: SessionID, type: String? = nil) { self.sessionID = sessionID; self.type = type }
 }
 
 /// A live setting the controls panel can change. `value` strings: toggles `"on"`/`"off"`; `appearance`

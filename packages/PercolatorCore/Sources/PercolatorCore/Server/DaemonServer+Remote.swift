@@ -91,6 +91,7 @@ extension DaemonServer {
         if unverifiedPage, case .browserViewer = event { return nil }
         var own: Event?
         if remote, case .devicesUpdated(let devices) = event { own = .devicesUpdated(markCurrent(devices, deviceID: deviceID())) }
+        if scoped, case .hostSettingsUpdated(let settings) = event { own = .hostSettingsUpdated(ToolScope.redacted(settings)) }
         if hidesInvitation, let stripped = withoutInvitation(own ?? event) { own = stripped }
         let stripsContext = remote || scoped || unverifiedPage
         guard let own else { return try shared.frame(stripsContext ? .withoutBrowserContext : .full) }
@@ -418,6 +419,7 @@ extension Request {
         case .simulatorText(let params): params.sessionID
         case .simulatorFold(let params): params.sessionID
         case .simulatorFrameImage(let params): params.sessionID
+        case .simulatorEnsure(let params): params.sessionID
         case .simulatorScreenshotRead(let params): params.sessionID
         case .simulatorSetTabDevice(let params): params.sessionID
         default: nil

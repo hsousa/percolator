@@ -37,7 +37,7 @@ struct McpServerLaunch: Sendable, Hashable {
     /// The built-in hint for the simulator tools (#291).
     static let simulatorHint = """
         To run or check an iOS app in a simulator, use the percolator simulator tools: `simulator_list` lists devices, \
-        `simulator_open` boots one and shows it to the person in this session's simulator tab, `simulator_app` launches an \
+        `simulator_open` boots this session's own (creating it when needed) and shows it to the person in its simulator tab, `simulator_app` launches an \
         app or opens a URL, `simulator_ui_tree` lists the on-screen elements with tap coordinates (cheaper than \
         `simulator_screenshot`), `simulator_tap`, `simulator_swipe`, `simulator_type` and `simulator_button` act on the \
         screen (coordinates are fractions 0-1 of the screen, origin top left), `simulator_settings` changes appearance, \

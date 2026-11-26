@@ -456,7 +456,7 @@ actor SimulatorService {
     /// Whether an `axStatus` is outstanding for `udid` (test seam).
     func isReadingAX(udid: String) -> Bool { axReads[udid] != nil }
 
-    private func changed() async { await onChange?() }
+    func changed() async { await onChange?() }
 
     /// The connections holding `udid` (test seam).
     func holders(udid: String) -> Set<UUID> { Set((holders[udid] ?? []).map(\.connection)) }

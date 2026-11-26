@@ -183,6 +183,7 @@
 ///     `databaseBackupBytes` (optional, #868: the daemon database and its backups)
 /// 144: `HostSettings.xcslotSimIsolation` (optional) + `HostSettingKey.xcslotSimIsolation` (`xcslot.simIsolation`, bool,
 ///     #1016): per-checkout simulators for shimmed test runs
+/// 145: `simulator.ensure` (+ result `simulatorDevice`) and `SimulatorDevice.ownedBySession` (optional, #1017)
 public enum ProtocolVersion {
-    public static let current = 144
+    public static let current = 145
 }

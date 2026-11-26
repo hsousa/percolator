@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import Slots
 import Synchronization
 import Testing
 @testable import PercolatorMCPKit
@@ -109,8 +110,14 @@ import Testing
         let temp = try TempDir()
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        // Both devices belong to the session's checkout, so an omitted udid resolves among them (#1017).
+        var values = await StubClaude.environment()
+        values["XCSLOT_HOME"] = temp.url.appending(path: "slots").path
+        let environment = values
+        let sims = await SlotMonitor.resolveStore(environment: { environment }).sims
+        for device in [Self.udid, Self.other] { try sims.register(udid: device, worktree: repo.canonicalized.path) }
         let daemon = try await Daemon(
-            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
+            paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),
             simctl: simctl, simWorkerFactory: { _ in worker }, simulatorStatePollInterval: .seconds(3600)
         )
         try await daemon.start()
@@ -149,7 +156,7 @@ import Testing
             let tabs = await rig.daemon.manager.store.session(rig.session)?.simulatorTabs ?? []
             #expect(tabs.map(\.udid) == [Self.udid])
             let tab = tabs.first?.id.local ?? "?"
-            #expect(opened.text == "Opened \(Self.udid) iPhone 6A (iOS 27.0) Booted, shown in this session's simulator tab (simulator:\(tab)).")
+            #expect(opened.text == "Opened \(Self.udid) iPhone 6A (iOS 27.0) Booted (this session), shown in this session's simulator tab (simulator:\(tab)).")
             #expect(await session.heldSimulators() == [Self.udid: 0])
             // Opening again reuses the tab and boots nothing.
             _ = await harness.callTool(id: 2, "simulator_open")

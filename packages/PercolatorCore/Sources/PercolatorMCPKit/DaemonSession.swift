@@ -34,6 +34,10 @@ public actor DaemonSession: ToolContext {
     private var tabs: [BrowserTab] = []
     /// The session as last seen: welcome, `session.upserted`, and answers carrying it (#67).
     private var current: Session?
+    /// The host's `xcslot.simIsolation` (welcome and `host.settings`); an older daemon says nothing = on.
+    private var isolation = true
+    /// udid → how long ensuring it took, taken out of the boot wait of the `openSimulator` that follows.
+    private var ensureSpent: [String: Duration] = [:]
     public nonisolated let agentID: AgentID?
 
     /// `tabWait`: how long `openBrowser` waits for the opened tab to arrive in a `session.upserted` before answering
@@ -342,12 +346,14 @@ public actor DaemonSession: ToolContext {
         holds = [:]
         current = welcome.snapshot.sessions.first { $0.id == sessionID }
         tabs = current?.browserTabs ?? []
+        isolation = welcome.snapshot.hostSettings?.xcslotSimIsolation ?? true
         eventsTask?.cancel()
         eventsTask = Task { [weak self] in
             for await sequenced in client.events {
                 switch sequenced.event {
                 case .sessionUpserted(let session): await self?.apply(session, from: client)
                 case .browserTabState(let state): await self?.apply(state, from: client)
+                case .hostSettingsUpdated(let settings): await self?.apply(settings, from: client)
                 default: continue
                 }
             }
@@ -358,6 +364,11 @@ public actor DaemonSession: ToolContext {
         guard source === client, session.id == sessionID else { return }
         current = session
         tabs = session.browserTabs ?? []
+    }
+
+    private func apply(_ settings: HostSettings, from source: DaemonClient) {
+        guard source === client else { return }
+        isolation = settings.xcslotSimIsolation ?? true
     }
 
     /// A tab's live state (#319: `agentActive`, loading, history): replaces the cached tab, if listed.
@@ -483,6 +494,23 @@ public actor DaemonSession: ToolContext {
         return devices
     }
 
+    public func simulatorIsolation() async throws -> Bool {
+        _ = try await connected()
+        return isolation
+    }
+
+    /// Resent after a lost connection: a second ensure finds the first one's simulator.
+    public func ensureSimulator() async throws -> SimulatorDevice {
+        let start = ContinuousClock.now
+        let response = try await send(.simulatorEnsure(SimulatorEnsureParams(sessionID: sessionID)))
+        guard case .simulatorDevice(let device) = response else { throw Self.unexpected(response) }
+        ensureSpent[device.udid] = ContinuousClock.now - start
+        return device
+    }
+
+    /// What is left of `wait` for a boot once the ensure before it took `spent`.
+    static func bootBudget(_ wait: Duration, spent: Duration?) -> Duration { max(.zero, wait - (spent ?? .zero)) }
+
     /// Boots the device unless it is booted or booting, waits ≤ `bootWait` for Booted, then holds it and opens (or
     /// reuses) the session's simulator tab for it.
     public func openSimulator(udid: String) async throws -> SimulatorOpened {
@@ -595,7 +623,7 @@ public actor DaemonSession: ToolContext {
     /// Polls until Booted, at most `bootWait` (then "still booting: call again", which waits on without a second boot).
     /// Shutdown on `shutdownPolls` consecutive polls = the boot fell through: fail now rather than wait it out.
     private func waitUntilBooted(_ udid: String) async throws -> SimulatorDevice {
-        let deadline = ContinuousClock.now + bootWait
+        let deadline = ContinuousClock.now + Self.bootBudget(bootWait, spent: ensureSpent.removeValue(forKey: udid))
         var shutdownSeen = 0
         while true {
             let device = try await self.device(udid)

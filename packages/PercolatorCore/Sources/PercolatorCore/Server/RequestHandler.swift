@@ -77,6 +77,7 @@ public struct RequestHandler: RequestHandling {
     let fullDiskAccess: FullDiskAccessProbe?
     /// Nil: simulators aren't available (tests that build a bare handler).
     let simulators: SimulatorService?
+    let simulatorOwnership: SimulatorOwnership?
     /// Video lane stream id for a `simulator.attach` from (connection, udid, session): `Daemon` passes
     /// `SimulatorLanes.allocateStreamID`; the default (bare test handlers) is a fixed video stream id.
     let simulatorStreamID: @Sendable (UUID, String, SessionID) async -> UInt32
@@ -94,7 +95,7 @@ public struct RequestHandler: RequestHandling {
         diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, slots: (any SlotSubscribing)? = nil,
         accounts: AccountService? = nil, remote: RemoteService? = nil, hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
         linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil,
-        simulators: SimulatorService? = nil, hostSettings: HostSettingsService? = nil, browser: BrowserService? = nil,
+        simulators: SimulatorService? = nil, simulatorOwnership: SimulatorOwnership? = nil, hostSettings: HostSettingsService? = nil, browser: BrowserService? = nil,
         visibility: SessionVisibility? = nil, drainClock: any Clock<Duration> = ContinuousClock(),
         simulatorStreamID: @escaping @Sendable (UUID, String, SessionID) async -> UInt32 = { _, _, _ in SimulatorWire.streamFlag | 1 }
     ) {
@@ -117,6 +118,7 @@ public struct RequestHandler: RequestHandling {
         self.linkPreviews = linkPreviews
         self.fullDiskAccess = fullDiskAccess
         self.simulators = simulators
+        self.simulatorOwnership = simulatorOwnership
         self.simulatorStreamID = simulatorStreamID
         self.hostSettings = hostSettings
         self.browser = browser
@@ -262,7 +264,7 @@ public struct RequestHandler: RequestHandling {
                 return try await handleSlots(request)
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
                 .simulatorInput, .simulatorScreenshot, .simulatorScreenshotRead, .simulatorRecover, .simulatorButton, .simulatorRotate,
-                .simulatorErase, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage:
+                .simulatorErase, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage, .simulatorEnsure:
                 return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: isTool)
             case .simulatorOpenTab, .simulatorSetTabDevice:
                 return try await handleSimulatorTab(request)
@@ -538,7 +540,7 @@ public struct RequestHandler: RequestHandling {
     }
 
     /// A scoped connection's `simulator.*` (#291): list, boot, shutdown, attach, detach, input, button, control,
-    /// screenshot, uiTree, app, text, fold, openTab, frameImage (read-only), each naming the scope's session. A screenshot's
+    /// screenshot, uiTree, app, text, fold, openTab, frameImage (read-only), ensure, each naming the scope's session. A screenshot's
     /// `attachTo` agent must be in that session too (tool connections skip the read loop's `simulatorRefusal`).
     /// Subscribe/unsubscribe (server streams), recover, rotate, erase, setTabDevice and `screenshot.read` (full-resolution
     /// bytes are for UI clients; a tool gets the inline copy and the attachment) stay denied.
@@ -547,7 +549,7 @@ public struct RequestHandler: RequestHandling {
         switch request {
         case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorInput, .simulatorButton,
              .simulatorControl, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold,
-             .simulatorOpenTab, .simulatorFrameImage:
+             .simulatorOpenTab, .simulatorFrameImage, .simulatorEnsure:
             return true
         case .simulatorScreenshot(let params):
             guard let agent = params.attachTo else { return true }
@@ -567,7 +569,8 @@ public struct RequestHandler: RequestHandling {
     private func handleSimulator(_ request: Request, connection: UUID?, isRemote: Bool, isTool: Bool) async throws -> Response {
         guard let simulators else { return .failure(ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available")) }
         switch request {
-        case .simulatorList: return .simulators(try await simulators.list())
+        case .simulatorList(let target): return .simulators(await markingOwned(try await simulators.list(), session: target.sessionID))
+        case .simulatorEnsure(let params): return try await ensureSimulator(params, in: simulators)
         case .simulatorBoot(let params): try await simulators.boot(params)
         case .simulatorShutdown(let params): try await simulators.shutdown(params)
         case .simulatorAttach(let params):
@@ -604,6 +607,37 @@ public struct RequestHandler: RequestHandling {
         default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a simulator request"))
         }
         return .accepted
+    }
+
+    /// `devices` with `ownedBySession` set on those registered to `session`'s checkout.
+    private func markingOwned(_ devices: [SimulatorDevice], session: SessionID) async -> [SimulatorDevice] {
+        guard let simulatorOwnership, let checkout = await simulatorCheckout(session) else { return devices }
+        let owned = await simulatorOwnership.udids(of: checkout.worktree)
+        return devices.map { device in
+            var device = device
+            if owned.contains(device.udid) { device.ownedBySession = true }
+            return device
+        }
+    }
+
+    private func ensureSimulator(_ params: SimulatorEnsureParams, in simulators: SimulatorService) async throws -> Response {
+        guard let simulatorOwnership else {
+            return .failure(ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available"))
+        }
+        guard simulatorOwnership.isolationEnabled() else {
+            return .failure(ProtocolError(code: .invalidRequest, message: "simulator isolation is off"))
+        }
+        guard let checkout = await simulatorCheckout(params.sessionID) else {
+            return .failure(ProtocolError(code: .notFound, message: "No such session"))
+        }
+        return .simulatorDevice(try await simulators.ensure(type: params.type, checkout: checkout, ownership: simulatorOwnership))
+    }
+
+    /// nil for an unknown or archived session.
+    private func simulatorCheckout(_ id: SessionID) async -> SimulatorOwnership.Checkout? {
+        guard let session = await store.session(id), session.status != .archived,
+              let project = await store.project(session.projectID) else { return nil }
+        return CheckoutEnvironment.checkout(session: session, project: project)
     }
 
     /// `files.*` one-shot requests, split out of `route` to keep it within the lint length limit.

@@ -539,6 +539,11 @@ actor AgentSupervisor {
         )
     }
 
+    /// `history.search` (#870): reads the conversation store only, off the actor.
+    nonisolated func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults {
+        try await conversations.search(params)
+    }
+
     /// Loads the agent and registers a subscriber, leaving the cut to the caller.
     func attach(_ agentID: AgentID) async throws -> ConversationHub.Attachment {
         try await ensureLoaded(agentID)

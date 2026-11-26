@@ -61,4 +61,4 @@ Read `docs/internals/agents.md` before changing environment capture/retries, wok
 - Seam `AgentProvider.forkConversation(from:messageID:into:context:)` -> `ConversationFork`; default `providerUnavailable`; `turnOpen` -> `forkPointNotFound`; a source transcript missing/unreadable and none holding the reply -> `conversationUnavailable` (#869). The store copies the rows (`ConversationLog.fork`); `AgentSupervisor.forkConversation` copies the attachment store (`Attachments/AGENTS.md`).
 
 ## Conversation store (#868, ADR 0026/0028)
-- Rows come only via `ConversationHub.publish`; store failures never fail agent work. Read `docs/internals/conversation-store.md` before changing hub publish/remove, deletes, fork or the output cut.
+- Rows come only via `ConversationHub.publish`; store failures never fail agent work. Read `docs/internals/conversation-store.md` before changing hub publish/remove, deletes, fork, search (`history.search`, what is indexed) or the output cut.

@@ -28,21 +28,17 @@ enum ConversationRows {
     static func row(_ item: ConversationItem, at position: Int) throws -> StoredItem {
         let payload = try encoder().encode(item)
         var row = StoredItem(position: position, kind: kind(of: item), payload: payload)
+        let columns = searchColumns(item)
+        row.text = columns.text
+        row.toolNames = columns.toolNames
+        row.toolInputs = columns.toolInputs
         switch item {
         case .user(let message):
             row.time = message.sentAt
             row.messageID = message.id
-            row.text = message.text
         case .assistant(let message):
             row.time = message.sentAt
             row.messageID = message.id
-            let texts = message.blocks.compactMap { if case .text(let text) = $0 { text } else { nil } }
-            row.text = texts.isEmpty ? nil : texts.joined(separator: "\n")
-            let uses = message.blocks.compactMap { if case .toolUse(let use) = $0 { use } else { nil } }
-            if !uses.isEmpty {
-                row.toolNames = uses.map(\.name).joined(separator: " ")
-                row.toolInputs = uses.compactMap { try? String(decoding: encoder().encode($0.input), as: UTF8.self) }.joined(separator: "\n")
-            }
         case .turnResult(let result):
             row.text = result.text
         case .processExit(let exit):
@@ -54,6 +50,36 @@ enum ConversationRows {
             break
         }
         return row
+    }
+
+    /// What `history.search` finds in an item (#870): a prompt, a reply's text, its tool calls' names and the string
+    /// values of their inputs. Nothing of a subagent's items, nor of the other kinds (the index skips them by kind).
+    static func searchColumns(_ item: ConversationItem) -> StoredSearchColumns {
+        switch item {
+        case .user(let message) where message.parentToolUseID == nil:
+            return StoredSearchColumns(text: message.text.isEmpty ? nil : message.text)
+        case .assistant(let message) where message.parentToolUseID == nil:
+            let texts = message.blocks.compactMap { if case .text(let text) = $0 { text } else { nil } }
+            let uses = message.blocks.compactMap { if case .toolUse(let use) = $0 { use } else { nil } }
+            let inputs = uses.flatMap { strings(in: $0.input) }
+            return StoredSearchColumns(
+                text: texts.isEmpty ? nil : texts.joined(separator: "\n"),
+                toolNames: uses.isEmpty ? nil : uses.map(\.name).joined(separator: " "),
+                toolInputs: inputs.isEmpty ? nil : inputs.joined(separator: "\n")
+            )
+        case .user, .assistant, .turnResult, .processExit, .notice, .unrecognized:
+            return StoredSearchColumns()
+        }
+    }
+
+    /// The string values of a tool input, object keys in order (a snippet of raw JSON is unreadable).
+    private static func strings(in value: JSONValue) -> [String] {
+        switch value {
+        case .string(let string): string.isEmpty ? [] : [string]
+        case .array(let values): values.flatMap(strings(in:))
+        case .object(let fields): fields.sorted { $0.key < $1.key }.flatMap { strings(in: $0.value) }
+        default: []
+        }
     }
 
     static func kind(of item: ConversationItem) -> String {

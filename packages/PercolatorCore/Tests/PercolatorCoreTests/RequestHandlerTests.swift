@@ -96,6 +96,19 @@ import PercolatorProtocol
         #expect(error.code == .notFound)
     }
 
+    @Test func historySearchAnswersHits() async throws {
+        let f = try await ManagerFixture.make(recordConversations: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        await f.agents.conversations.start { _, _ in }
+        f.agents.hub.publish(.userMessage(UserMessage(id: "u", text: "a needle", parentToolUseID: nil)), for: agent)
+        f.agents.conversations.recorder.finish(agent)
+        let response = await handler(f).handle(.historySearch(HistorySearchParams(query: "needle", sessionID: session.id)))
+        guard case let .historySearch(results) = response else { Issue.record("expected results, got \(response)"); return }
+        #expect(results.hits.map(\.agentID) == [agent])
+    }
+
     @Test func sessionCreateAnswersSessionCreatedWithoutAPromptError() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

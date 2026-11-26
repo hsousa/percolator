@@ -87,6 +87,7 @@ import Testing
         case .agentSubscribe: "agent.subscribe"
         case .agentUnsubscribe: "agent.unsubscribe"
         case .agentHistory: "agent.history"
+        case .historySearch: "history.search"
         case .agentClear: "agent.clear"
         case .agentSetProvider: "agent.setProvider"
         case .agentCompact: "agent.compact"
@@ -228,6 +229,7 @@ import Testing
         case .accepted: "accepted"
         case .conversation: "conversation"
         case .history: "history"
+        case .historySearch: "historySearch"
         case .taskOutput: "taskOutput"
         case .queueTaken: "queueTaken"
         case .attachmentUpload: "attachmentUpload"
@@ -500,6 +502,7 @@ import Testing
         145: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         146: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         147: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        148: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -605,6 +608,7 @@ import Testing
         145: ["mac", "ios", "cli", "test", "tool"],
         146: ["mac", "ios", "cli", "test", "tool"],
         147: ["mac", "ios", "cli", "test", "tool"],
+        148: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -707,6 +711,7 @@ import Testing
         145: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         146: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         147: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
+        148: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -772,6 +777,7 @@ import Testing
             .agentSubscribe(target),
             .agentUnsubscribe(target),
             .agentHistory(AgentHistoryParams(agentID: agent, before: 0, limit: nil)),
+            .historySearch(HistorySearchParams(query: "q")),
             .agentClear(target),
             .agentSetProvider(AgentSetProviderParams(agentID: agent, provider: .codex)),
             .agentCompact(AgentCompactParams(agentID: agent, focus: nil, minTokens: nil)),
@@ -928,6 +934,7 @@ import Testing
             .accepted,
             .conversation(ConversationSnapshot(agentID: agent, conversation: Conversation(), seq: 0)),
             .history(AgentHistoryPage(agentID: agent, firstIndex: 0, items: [], toolResults: [:], hasMore: false)),
+            .historySearch(HistorySearchResults(hits: [])),
             .taskOutput(TaskOutput(text: "", nextOffset: 0, running: false, truncated: false)),
             .queueTaken(QueueTaken(text: "")),
             .attachmentUpload(AttachmentUpload(uploadID: 1)),
@@ -1204,6 +1211,7 @@ import Testing
         145: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         146: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         147: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        148: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1377,5 +1385,6 @@ extension WireSurfaceTests {
         145: [64, 96, 96],
         146: [64, 96, 96],
         147: [64, 96, 96],
+        148: [64, 96, 96],
     ]
 }

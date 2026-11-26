@@ -335,6 +335,6 @@ import Testing
         #expect(odd.kind == "unrecognized" && odd.text == nil)
         let use = ToolUse(id: "t", name: "Bash", input: .object(["command": .string("ls")]))
         let reply = try ConversationRows.row(.assistant(AssistantMessage(id: "m", parentToolUseID: nil, blocks: [.text("hi"), .toolUse(use)])), at: 1)
-        #expect(reply.toolNames == "Bash" && reply.toolInputs == #"{"command":"ls"}"# && reply.text == "hi" && reply.messageID == "m")
+        #expect(reply.toolNames == "Bash" && reply.toolInputs == "ls" && reply.text == "hi" && reply.messageID == "m")
     }
 }

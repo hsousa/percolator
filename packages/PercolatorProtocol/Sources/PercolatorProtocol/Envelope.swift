@@ -109,6 +109,8 @@ public enum Request: Sendable, Equatable {
     case agentSubscribe(AgentTarget)
     case agentUnsubscribe(AgentTarget)
     case agentHistory(AgentHistoryParams)
+    /// Full-text search over the stored conversations (#870).
+    case historySearch(HistorySearchParams)
     /// `agent.clear`: the agent starts a fresh Claude session in the same tab; answered with `.agent`. Added in 30.
     case agentClear(AgentTarget)
     /// `agent.setProvider`: move an agent that has no conversation to another provider; answered with `.agent`. Added in 85
@@ -332,6 +334,7 @@ public enum Request: Sendable, Equatable {
         case .agentSubscribe: "agent.subscribe"
         case .agentUnsubscribe: "agent.unsubscribe"
         case .agentHistory: "agent.history"
+        case .historySearch: "history.search"
         case .agentClear: "agent.clear"
         case .agentSetProvider: "agent.setProvider"
         case .agentCompact: "agent.compact"
@@ -497,6 +500,7 @@ public enum Request: Sendable, Equatable {
         case .agentSubscribe(let params): try container.encode(params, forKey: key)
         case .agentUnsubscribe(let params): try container.encode(params, forKey: key)
         case .agentHistory(let params): try container.encode(params, forKey: key)
+        case .historySearch(let params): try container.encode(params, forKey: key)
         case .agentClear(let params): try container.encode(params, forKey: key)
         case .agentSetProvider(let params): try container.encode(params, forKey: key)
         case .agentCompact(let params): try container.encode(params, forKey: key)
@@ -643,6 +647,7 @@ public enum Request: Sendable, Equatable {
         case "agent.subscribe": .agentSubscribe(try container.decode(AgentTarget.self, forKey: key))
         case "agent.unsubscribe": .agentUnsubscribe(try container.decode(AgentTarget.self, forKey: key))
         case "agent.history": .agentHistory(try container.decode(AgentHistoryParams.self, forKey: key))
+        case "history.search": .historySearch(try container.decode(HistorySearchParams.self, forKey: key))
         case "agent.clear": .agentClear(try container.decode(AgentTarget.self, forKey: key))
         case "agent.setProvider": .agentSetProvider(try container.decode(AgentSetProviderParams.self, forKey: key))
         case "agent.compact": .agentCompact(try container.decode(AgentCompactParams.self, forKey: key))
@@ -819,6 +824,7 @@ public enum Response: Sendable, Equatable {
     case accepted
     case conversation(ConversationSnapshot)
     case history(AgentHistoryPage)
+    case historySearch(HistorySearchResults)
     case taskOutput(TaskOutput)
     /// `agent.queueTake`'s answer: the text of the prompt taken out of the queue. Added in 33.
     case queueTaken(QueueTaken)
@@ -913,6 +919,7 @@ public enum Response: Sendable, Equatable {
             try container.encode("accepted", forKey: kindKey)
         case .conversation(let value): try put("conversation", value)
         case .history(let value): try put("history", value)
+        case .historySearch(let value): try put("historySearch", value)
         case .taskOutput(let value): try put("taskOutput", value)
         case .queueTaken(let value): try put("queueTaken", value)
         case .attachmentUpload(let value): try put("attachmentUpload", value)
@@ -987,6 +994,7 @@ public enum Response: Sendable, Equatable {
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
+        case "historySearch": .historySearch(try container.decode(HistorySearchResults.self, forKey: key))
         case "taskOutput": .taskOutput(try container.decode(TaskOutput.self, forKey: key))
         case "queueTaken": .queueTaken(try container.decode(QueueTaken.self, forKey: key))
         case "attachmentUpload": .attachmentUpload(try container.decode(AttachmentUpload.self, forKey: key))

@@ -1,0 +1,1 @@
+INTERNAL: Added a full-text search request over the stored conversation history. (#870)

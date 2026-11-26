@@ -1,7 +1,7 @@
 internal import GRDB
 
 /// The numbered migrations, in order. Append only: a shipped migration is never edited, renamed or removed (`1-conversations`
-/// was edited once, for #869, before any database left dev builds: the #890 epic shipped as one).
+/// was edited for #869 and #870, before any database was in use: the #890 epic ships as one).
 enum Schema {
     static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -72,6 +72,34 @@ enum Schema {
                 PRIMARY KEY (resultID, sha256)
             );
             CREATE INDEX blobRef_blob ON blobRef(sha256);
+            """)
+        try search(db)
+    }
+
+    /// The full-text index over item rows (#870), keyed by `item.id`. Contentless (it stores no text: snippets come from
+    /// the item's columns); triggers keep it in step with every item write, fork copy and cascading delete.
+    private static func search(_ db: Database) throws {
+        // Only what a person typed, an agent replied and the tools it called; the caller leaves the columns of the rest
+        // (subagent items) empty.
+        let insert = """
+            INSERT INTO search (rowid, text, toolNames, toolInputs)
+            SELECT new.id, new.text, new.toolNames, new.toolInputs
+            WHERE new.kind IN ('user', 'assistant') AND coalesce(new.text, new.toolNames, new.toolInputs) IS NOT NULL;
+            """
+        try db.execute(sql: """
+            CREATE VIRTUAL TABLE search USING fts5(
+                text, toolNames, toolInputs, content='', contentless_delete=1, tokenize='trigram remove_diacritics 1'
+            );
+            CREATE TRIGGER search_insert AFTER INSERT ON item BEGIN
+                \(insert)
+            END;
+            CREATE TRIGGER search_update AFTER UPDATE ON item BEGIN
+                DELETE FROM search WHERE rowid = old.id;
+                \(insert)
+            END;
+            CREATE TRIGGER search_delete AFTER DELETE ON item BEGIN
+                DELETE FROM search WHERE rowid = old.id;
+            END;
             """)
     }
 }

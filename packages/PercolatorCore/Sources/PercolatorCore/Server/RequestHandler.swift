@@ -245,7 +245,7 @@ public struct RequestHandler: RequestHandling {
             case .personApprovalAnswer:
                 // Answered by the person gate (`PersonConnections.admit`); without one nothing raises approvals.
                 return .failure(ProtocolError(code: .notFound, message: "No such approval"))
-            case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .agentClear,
+            case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .historySearch, .agentClear,
                 .agentSetProvider, .agentSetSettings, .agentCompact, .taskOutput, .taskStop:
                 return try await handleAgent(request)
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
@@ -327,7 +327,7 @@ public struct RequestHandler: RequestHandling {
         }
     }
 
-    /// An agent's turns, history, provider and settings, and its background tasks.
+    /// An agent's turns, history (and the search over every stored one), provider and settings, and its background tasks.
     private func handleAgent(_ request: Request) async throws -> Response {
         switch request {
         case .agentPrompt(let params):
@@ -341,6 +341,8 @@ public struct RequestHandler: RequestHandling {
             return .accepted
         case .agentHistory(let params):
             return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
+        case .historySearch(let params):
+            return .historySearch(try await agents.searchHistory(params))
         case .agentClear(let target):
             return .agent(try await manager.clearAgent(target))
         case .agentSetProvider(let params):

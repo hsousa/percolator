@@ -22,8 +22,9 @@ actor ConversationLog {
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     nonisolated let recorder = ConversationRecorder()
+    nonisolated let searcher = HistorySearcher()
     nonisolated let database: DaemonDatabase?
-    private let store: ConversationStore?
+    let store: ConversationStore?
     private let backups: URL?
     /// Said once to every agent that writes, when set: the database is missing or was restored.
     private let problem: String?

@@ -1,6 +1,6 @@
 # Conversation store
 
-ADR 0026 (one daemon database), ADR 0028 (schema). Code: `PercolatorStore` (`DaemonDatabase`, `Schema`, `ConversationStore`, `DatabaseMaintenance`), Core `Agents/Conversations/` (`ConversationRecorder`, `ConversationLog`, `ConversationRows`).
+ADR 0026 (one daemon database), ADR 0028 (schema). Code: `PercolatorStore` (`DaemonDatabase`, `Schema`, `ConversationStore`, `ConversationSearch`, `DatabaseMaintenance`), Core `Agents/Conversations/` (`ConversationRecorder`, `ConversationLog` (+`Search`), `ConversationRows`).
 
 ## Invariants
 
@@ -26,11 +26,11 @@ ADR 0026 (one daemon database), ADR 0028 (schema). Code: `PercolatorStore` (`Dae
 
 ## Schema (migration `1-conversations`)
 
-- `conversation(id TEXT PK, agentID, sessionID, projectID, provider, providerConversationID?, parentID? -> conversation ON DELETE SET NULL, cutPosition?, startedAt, endedAt?, info?)`; `info` = the last `AgentSessionInfo` JSON (#869, edited into migration 1 in place: the epoch shipped as one; a dev `daemon.sqlite` from before needs deleting once). Unique `(provider, providerConversationID)` when set (a clash is ignored: `UPDATE OR IGNORE`); unique open conversation per agent (`endedAt IS NULL`).
+- `conversation(id TEXT PK, agentID, sessionID, projectID, provider, providerConversationID?, parentID? -> conversation ON DELETE SET NULL, cutPosition?, startedAt, endedAt?, info?)`; `info` = the last `AgentSessionInfo` JSON. `info` (#869) and the search index (#870) were edited into migration 1 in place, before any database was in use (the epic ships as one): a dev `daemon.sqlite` from before needs deleting once. Later changes are new migrations. Unique `(provider, providerConversationID)` when set (a clash is ignored: `UPDATE OR IGNORE`); unique open conversation per agent (`endedAt IS NULL`).
 - `item(id INTEGER PK, conversationID -> CASCADE, position, seq, kind, time?, messageID?, text?, toolNames?, toolInputs?, payload)`, unique `(conversationID, position)`.
 - `toolResult(id INTEGER PK, conversationID -> CASCADE, toolUseID, seq, isError, text?, payload)`, unique `(conversationID, toolUseID)`.
 - `blob(sha256 PK, mime, data)`; `blobRef(resultID -> toolResult CASCADE, sha256 -> blob)`. A blob goes when no ref is left (checked on conversation deletes and on a result rewrite that drops one).
-- `payload` = `ConversationItem` JSON (`PercolatorJSON`, sorted keys) / `ConversationRows.ResultPayload` (`ToolResult` without image bytes + `images: [{sha256, mimeType, width, height}]`). Everything else is derived; FTS (#870) comes as a later migration.
+- `payload` = `ConversationItem` JSON (`PercolatorJSON`, sorted keys) / `ConversationRows.ResultPayload` (`ToolResult` without image bytes + `images: [{sha256, mimeType, width, height}]`). Everything else is derived, rebuildable from payloads (`ConversationLog.rebuildSearchIndex`, `user`/`assistant` rows only).
 - `seq` is per conversation, across items and results (daemon order); first seq 0; kept on rewrite and in fork copies.
 - Integer row ids are rowid aliases: `VACUUM` keeps them.
 
@@ -46,6 +46,14 @@ ADR 0026 (one daemon database), ADR 0028 (schema). Code: `PercolatorStore` (`Dae
 ## Fork
 
 `SessionManager.forkSession` before the fork's insert (a prompt sent the moment the fork appears must find its open conversation; a failed insert deletes the session's rows): `ConversationLog.fork` finds the newest item with the reply's `messageID` among the source agent's conversations, cuts at the first `turnResult`/`processExit` at or after it or the item before the next top-level `.user` (`parentToolUseID == nil`), whichever is first (neither: the last item), and copies items with `position <= cut` plus results with `seq < cut item's seq` (blob refs too) into a new open conversation (parent + cut, the fork's provider id). Not found -> an empty open conversation with the provider id.
+
+## Search (#870, `history.search`)
+
+- `search` = FTS5 `trigram remove_diacritics 1` (substrings inside identifiers; terms need 3 characters), contentless with `contentless_delete=1`, rowid = `item.id`, columns `text`, `toolNames`, `toolInputs`. Triggers on `item` insert/update/delete keep it (rewrites, fork copies, cascades), for `user`/`assistant` rows with a non-null column.
+- What is searchable is decided by `ConversationRows.searchColumns`: top-level prompts, reply text, tool names, the string values of tool inputs; nil for subagent items. Tool output, notices and results are never indexed. A change there needs the migration that adds it to rebuild the index.
+- Query: whitespace/control-separated terms, each a quoted FTS5 string (no query syntax), ANDed; 1-2 character terms only filter (`instr`, ASCII case), alone they match nothing. Order `bm25(10, 4, 1)`, then newest. Cursor `<offset>.<newest item id of page 1>`: newer rows are left out, but they still shift bm25 statistics, so a later page can repeat or miss a hit (clients drop repeats by conversation + position). Fork copies are separate hits; archived and cleared conversations are searched.
+- Hit `position` = ordinal (as in Reads); `current` false (cleared conversation) = `agent.history` can't page it. Role `tool` = no long term in the reply's own text. Snippet <= 160 characters on one line, ranges UTF-16.
+- `ConversationLog.search` syncs, then reads on `HistorySearcher` (never on the log actor): one search at a time, so searches can't take every pool reader (default 5) the log's synchronous reads need. The newest item of a running turn isn't written yet. No database -> `invalidRequest`. Person only (tools denied); no topic gate; each host searches its own store.
 
 ## Reads (#869)
 

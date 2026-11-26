@@ -188,6 +188,7 @@
 ///     (`xcslot.simIdleShutdownMinutes`, int|unset, #1018): idle per-checkout simulators are shut down
 /// 147: `TurnResult.endedAt` + `cacheTTL` (optional, #869: history served from the daemon database), error code
 ///     `conversationUnavailable` (#869: fork after the provider deleted its copy)
+/// 148: `history.search` (`HistorySearchParams`) -> `.historySearch` (`HistorySearchResults`, #870)
 public enum ProtocolVersion {
-    public static let current = 147
+    public static let current = 148
 }

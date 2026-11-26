@@ -1,0 +1,163 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+/// #871: the host scrolls to a revealed row, expands its group and flashes it.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TranscriptHostCoreRevealTests {
+    typealias Core = TranscriptHostCoreTests
+
+    static let rows = (0 ..< 40).map { Core.text("r\($0)") }
+
+    static func tool(_ id: String) -> ToolRow {
+        ToolRow(id: id, name: "Bash", input: .object(["command": .string("ls")]), result: nil, children: [])
+    }
+
+    @discardableResult
+    static func update(
+        _ core: TranscriptHostCore, _ rows: [TranscriptRow], reveal: TranscriptReveal?, turnActive: Bool = false,
+        memory: TranscriptMemory? = nil
+    ) -> TranscriptItemDiff {
+        let update = TranscriptHostCore.Update(rows: TranscriptRows(rows), isTurnActive: turnActive, memory: memory, reveal: reveal)
+        let begun = core.begin(update)
+        let diff = core.applyRows(update.rows, leading: 0, replacing: false, resuming: begun.resumed)
+        core.rowsApplied()
+        core.requestLayoutsIfStale()
+        core.finish(begun, diff: diff)
+        return diff
+    }
+
+    func top(_ core: TranscriptHostCore, _ id: String) throws -> Double {
+        core.top(ofItem: try #require(core.indexByID[id]))
+    }
+
+    @Test func aRevealUnpinsScrollsToTheRowAndFlashesIt() throws {
+        let (core, viewport) = Core.make()
+        Self.update(core, Self.rows, reveal: nil)
+        viewport.drain()
+        let reveal = TranscriptReveal(rowID: "r10")
+        Self.update(core, Self.rows, reveal: reveal)
+        viewport.drain()
+        #expect(reveal.isDone)
+        #expect(!core.scroller.pin.isPinned)
+        #expect(viewport.visibleTop == (try top(core, "r10")))
+        #expect(viewport.highlighted == ["r10"])
+    }
+
+    @Test func aDoneRevealNeverMovesAgain() {
+        let (core, viewport) = Core.make()
+        let reveal = TranscriptReveal(rowID: "r10")
+        Self.update(core, Self.rows, reveal: reveal)
+        viewport.drain()
+        viewport.visibleTop = 0
+        Self.update(core, Self.rows, reveal: reveal)
+        viewport.drain()
+        #expect(viewport.visibleTop == 0)
+        #expect(viewport.highlighted == ["r10"])
+    }
+
+    /// A first update (the table made for the agent) restores where it was left; the reveal wins.
+    @Test func aRevealBeatsTheKeptPosition() throws {
+        let memory = TranscriptMemory()
+        let (first, firstViewport) = Core.make()
+        Self.update(first, Self.rows, reveal: nil, memory: memory)
+        firstViewport.drain()
+        first.scroller.release()
+        firstViewport.visibleTop = 5
+        first.close()
+        let (core, viewport) = Core.make()
+        Self.update(core, Self.rows, reveal: TranscriptReveal(rowID: "r20"), memory: memory)
+        viewport.drain()
+        #expect(viewport.visibleTop == (try top(core, "r20")))
+    }
+
+    /// A turn starting in the same update would re-pin; later landings keep the row where it was put.
+    @Test func aRevealBeatsFollowAndHoldsThroughLandings() async throws {
+        let (core, viewport) = Core.make()
+        Self.update(core, Self.rows, reveal: nil)
+        viewport.drain()
+        Self.update(core, Self.rows, reveal: TranscriptReveal(rowID: "r10"), turnActive: true)
+        viewport.drain()
+        #expect(await Core.waitForLandings(core, 1))
+        viewport.drain()
+        #expect(!core.scroller.pin.isPinned)
+        #expect(viewport.visibleTop == (try top(core, "r10")))
+    }
+
+    @Test func aRevealWaitsForItsRow() throws {
+        let (core, viewport) = Core.make()
+        let reveal = TranscriptReveal(rowID: "r0")
+        Self.update(core, Array(Self.rows.dropFirst()), reveal: reveal)
+        viewport.drain()
+        #expect(!reveal.isDone)
+        Self.update(core, Self.rows, reveal: reveal)
+        viewport.drain()
+        #expect(reveal.isDone)
+        #expect(viewport.visibleTop == (try top(core, "r0")))
+    }
+
+    @Test func aCallInACollapsedGroupExpandsTheGroup() throws {
+        let (core, viewport) = Core.make()
+        let group = ToolGroup(tools: [Self.tool("t1"), Self.tool("t2")])
+        let rows = Array(Self.rows.prefix(10)) + [TranscriptRow.toolGroup(group)] + Array(Self.rows.dropFirst(10))
+        let reveal = TranscriptReveal(rowID: "t2")
+        Self.update(core, rows, reveal: reveal)
+        viewport.drain()
+        #expect(core.rowState.isExpanded(group.id, default: false))
+        #expect(viewport.visibleTop == (try top(core, group.id)))
+        #expect(viewport.highlighted == [group.id])
+    }
+
+    @Test func thePersonScrollingLetsGoOfTheRow() throws {
+        let (core, viewport) = Core.make()
+        Self.update(core, Self.rows, reveal: TranscriptReveal(rowID: "r10"))
+        viewport.drain()
+        viewport.visibleTop = 3
+        core.scrolled()
+        core.changeHeights(IndexSet(integer: 0))
+        #expect(viewport.visibleTop == 3)
+    }
+
+    /// The last screenful: the view is at the bottom, which must not re-pin it.
+    @Test func aRevealNearTheEndStaysOnItsRow() throws {
+        let (core, viewport) = Core.make()
+        Self.update(core, Self.rows, reveal: nil)
+        viewport.drain()
+        Self.update(core, Self.rows, reveal: TranscriptReveal(rowID: "r39"))
+        viewport.drain()
+        core.changeHeights(IndexSet(integer: 0))
+        #expect(!core.scroller.pin.isPinned)
+        Self.update(core, Self.rows + (40 ..< 60).map { Core.text("r\($0)") }, reveal: nil)
+        viewport.drain()
+        #expect(viewport.visibleTop <= (try top(core, "r39")))
+    }
+
+    @Test func aCallDeepInAGroupScrollsToTheCall() async throws {
+        let (core, viewport) = Core.make()
+        let group = ToolGroup(tools: (0 ..< 30).map { Self.tool("t\($0)") })
+        let rows = Array(Self.rows.prefix(10)) + [TranscriptRow.toolGroup(group)] + Array(Self.rows.dropFirst(10))
+        Self.update(core, rows, reveal: nil)
+        viewport.drain()
+        #expect(await Core.waitForLandings(core, rows.count))
+        viewport.drain()
+        Self.update(core, rows, reveal: TranscriptReveal(rowID: "t25"))
+        viewport.drain()
+        let index = try #require(core.indexByID[group.id])
+        let offset = viewport.visibleTop - core.top(ofItem: index)
+        #expect(offset > core.height(ofItem: index) / 2)
+        #expect(offset < core.height(ofItem: index))
+    }
+
+    /// A pending question hides its call: its card is what there is to show.
+    @Test func aHiddenQuestionCallShowsItsCard() throws {
+        let (core, viewport) = Core.make()
+        let request = PermissionRequest(
+            id: "q", toolName: "AskUserQuestion", toolUseID: "ask", input: .object([:]), description: nil, questions: nil)
+        let card = TranscriptRow.pendingQuestion(PendingQuestion(request: request))
+        let reveal = TranscriptReveal(rowID: "ask")
+        Self.update(core, Self.rows + [card], reveal: reveal)
+        viewport.drain()
+        #expect(reveal.isDone)
+        #expect(viewport.highlighted == [card.id])
+    }
+}

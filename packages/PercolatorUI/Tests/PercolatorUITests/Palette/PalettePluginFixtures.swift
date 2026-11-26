@@ -38,6 +38,14 @@ enum PaletteFixtures {
     var files: [String]? = []
     private(set) var searched: [String] = []
 
+    var hits: [HostRef: [HistorySearchHit]] = [:]
+    private(set) var historySearches: [HistorySearchParams] = []
+
+    func searchHistory(_ params: HistorySearchParams, on host: HostRef) async -> [HistorySearchHit]? {
+        historySearches.append(params)
+        return hits[host] ?? []
+    }
+
     func sessions(on host: HostRef) -> [Session] { sessions[host] ?? [] }
     func projects(on host: HostRef) -> [Project] { projects[host] ?? [] }
     func agentDefaults(on host: HostRef) -> [PaletteAgentDefaults] { defaults[host] ?? [] }
@@ -81,6 +89,10 @@ enum PaletteFixtures {
 
     func setAgentDefault(_ field: HostSettingKey.AgentDefaultField, _ value: String?, provider: ProviderID, on host: HostRef) {
         log.append("default \(provider.rawValue).\(field.rawValue)=\(value ?? "nil") \(host.rawValue)")
+    }
+
+    func openTranscript(_ target: TranscriptTarget, agent: AgentID, in session: SessionID, on host: HostRef) {
+        log.append("transcript \(agent) \(session) \(host.rawValue) @\(target.position) \(target.terms.joined(separator: "+"))")
     }
 
     func openFile(_ path: String, in session: SessionID, on host: HostRef, reveal: Bool) {

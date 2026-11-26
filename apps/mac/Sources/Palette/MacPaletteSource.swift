@@ -32,6 +32,12 @@ import SwiftUI
         guard let client = store(host)?.client else { return nil }
         return try? await client.searchFiles(session: session, query: query).paths
     }
+
+    /// A failed search (a host without a conversation database) shows nothing.
+    func searchHistory(_ params: HistorySearchParams, on host: HostRef) async -> [HistorySearchHit]? {
+        guard let client = store(host)?.client else { return nil }
+        return try? await client.searchHistory(params).hits
+    }
 }
 
 /// What the built-in plugins' rows do (#865), on the window that opened the palette. A row of another host's session
@@ -188,6 +194,16 @@ import SwiftUI
             } catch {
                 scene?.errorMessage = ErrorMessage.text(for: error)
             }
+        }
+    }
+
+    func openTranscript(_ target: TranscriptTarget, agent: AgentID, in session: SessionID, on host: HostRef) {
+        guard let (scene, actions) = workspace(on: host), let found = app.scope(for: host)?.store.session(session) else { return }
+        scene.selectedSessionID = session
+        // Asked only of a tab that shows, so a refused open leaves nothing to jump to later. After the host switch,
+        // which drops the previous host's surface states.
+        Task {
+            if await actions.openAgentTab(agent, in: found) { scene.surfaceState(for: agent).show(target) }
         }
     }
 

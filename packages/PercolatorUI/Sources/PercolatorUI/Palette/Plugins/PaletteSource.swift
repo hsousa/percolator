@@ -47,6 +47,8 @@ public struct PaletteSettingsPane: Hashable, Sendable {
     func agentDefaults(on host: HostRef) -> [PaletteAgentDefaults]
     /// `files.search` in `session` on `host`: workspace-relative paths; nil when it failed (nothing to show).
     func searchFiles(_ query: String, in session: SessionID, on host: HostRef) async -> [String]?
+    /// `history.search` on `host`; nil when it failed (nothing to show).
+    func searchHistory(_ params: HistorySearchParams, on host: HostRef) async -> [HistorySearchHit]?
 }
 
 /// What the built-in plugins' rows do (#865). The app performs them on its windows, stores and Settings.
@@ -78,6 +80,8 @@ public struct PaletteSettingsPane: Hashable, Sendable {
     func setAgentDefault(_ field: HostSettingKey.AgentDefaultField, _ value: String?, provider: ProviderID, on host: HostRef)
     /// A workspace file: a preview tab, or revealed in the Files tab.
     func openFile(_ path: String, in session: SessionID, on host: HostRef, reveal: Bool)
+    /// Shows the agent's tab (its session and host first) and scrolls its transcript to `target`.
+    func openTranscript(_ target: TranscriptTarget, agent: AgentID, in session: SessionID, on host: HostRef)
 }
 
 /// Localized palette text.

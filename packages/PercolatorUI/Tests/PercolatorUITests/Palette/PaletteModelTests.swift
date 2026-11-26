@@ -18,6 +18,7 @@ import Testing
     var delays: [HostRef: Duration] = [:]
     var clock: ManualClock?
     private(set) var asked: [String] = []
+    private(set) var askedScopes: [String?] = []
 
     init(id: String = "stub", sections: [PaletteSection]) {
         self.id = id
@@ -29,6 +30,7 @@ import Testing
 
     func asyncItems(matching query: String, on host: HostRef, in context: PaletteContext) async -> [PaletteItem] {
         asked.append("\(query)@\(host.rawValue)")
+        askedScopes.append(context.scope)
         if let delay = delays[host], let clock { try? await clock.sleep(for: delay) }
         return results[host] ?? []
     }

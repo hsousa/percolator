@@ -82,3 +82,12 @@ ADR 0014, epic #729 (#732 core). Every row kind is drawn (#742): the builder is 
 ## Bottom fade (#949)
 
 The scroll view's layer carries a gradient mask while content lies below its bottom edge (`TranscriptBottomFade`; off when pinned), re-laid when strength or size changes; the scroller's strip stays opaque, the blank bottom spacer doesn't count, and the table's own scrolls (`scroll(to:)`) update it. Flipped layer contents have their visual bottom at unit y = 1. On the Mac the composer's top padding is 0 only with no banner or error above it (`ComposerMetrics.topPadding(meetsTranscript:)`). iOS has no fade yet.
+
+## Jump to a message (#871)
+
+- Chain: `AgentSurfaceState.show(TranscriptTarget)` (replaces a jump under way) -> `AgentTranscriptSection.task(id: jumpToRow?.id)` runs `TranscriptJump.run` -> `finishJump`: `.found` sets `reveal` (`TranscriptReveal`, done once: a reference, so a retarget or a new table never replays it), `.unreachable` and `.timedOut` toast (gone / didn't load), `.cancelled` (the surface left the agent) keeps the request, run again on return.
+- `TranscriptJump.run`: waits for `.live`, pages `loadOlder(limit: 1000)` until `position >= baseIndex` (a resubscribe replacing the window pages again), `.unreachable`: nothing older, or the item has no row; `.timedOut`: 3 failed loads, 100 waits of 100 ms with no page landing (position past the end, e.g. cleared meanwhile), or 600 waits not live (counted apart: a cold agent or slow host).
+- Row (`rowID(for:in:)`): a prompt's own; else the reply text block (`.assistant`) or tool call (`.tool`) holding most terms, the first when none does. Todo calls (the task card), thoughts, results, notices, subagent items have none.
+- Host (`TranscriptHostCore.show`, at the end of `finish`, so it beats resume and follow): unpins, stops slide and Jump to latest, expands the group holding a call and scrolls to that call (its region's y through `FoldGeometry`), else scrolls the row to the top; a call hidden by a pending question shows its card; `viewport.highlight(rowID:)` (the whole row). `revealedRowID` is the anchor (`currentAnchor`) through landings and height changes, and keeps the pin released even at the bottom (`observeGeometry`), until the person scrolls, a follow/jump, Load earlier or a retarget.
+- Highlight (`TranscriptTable+Highlight`): a tint view of the table's own over the row, 1.6 s then a fade (Reduce Motion: no fade), timed by `highlightClock`. iOS: no reveal until it has a table host.
+

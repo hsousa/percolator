@@ -143,7 +143,7 @@ public struct PaletteFooter: Sendable {
 
     public init(
         plugins: [any PalettePlugin], context: PaletteContext, usage: [String: Double] = [:], recents: [String] = [],
-        clock: any Clock<Duration> = ContinuousClock(), debounce: Duration = .milliseconds(150), page opening: PalettePage? = nil
+        clock: any Clock<Duration> = ContinuousClock(), debounce: Duration = .milliseconds(150), page opening: PalettePage? = nil, scope: String? = nil
     ) {
         self.plugins = plugins
         self.context = context
@@ -157,6 +157,7 @@ public struct PaletteFooter: Sendable {
             savedQueries = [""]
             loadForm()
         }
+        self.scope = scope.flatMap { id in plugins.flatMap(\.scopes).first { $0.id == id } }
         refresh(resettingSelection: true)
     }
 
@@ -360,7 +361,7 @@ public struct PaletteFooter: Sendable {
     public func perform(_ action: PaletteAction, of item: PaletteItem) {
         switch action.effect {
         case .run(let run):
-            if let picked = pages.isEmpty ? item.id : pushedFrom { onUsed?(picked) }
+            if let picked = pages.isEmpty ? (item.recordsUse ? item.id : nil) : pushedFrom { onUsed?(picked) }
             run()
             close()
         case .apply(let apply):
@@ -547,9 +548,10 @@ public struct PaletteFooter: Sendable {
     /// Asks every plugin on every target host, after the debounce; merges each answer as it arrives, dropping any that
     /// arrives after the next keystroke.
     private func startSearch() {
-        guard page == nil, !query.isEmpty, orderedSections.contains(where: \.isAsync) else { return }
-        let generation = generation, query = query, context = context, clock = clock, debounce = debounce
-        let asyncPlugins = plugins.filter { $0.sections.contains(where: \.isAsync) }
+        let asked = Set(orderedSections.filter(\.isAsync).map(\.id))
+        guard page == nil, !query.isEmpty, !asked.isEmpty else { return }
+        let generation = generation, query = query, context = context.searching(in: scope?.id), clock = clock, debounce = debounce
+        let asyncPlugins = plugins.filter { $0.sections.contains { asked.contains($0.id) } }
         let jobs = context.targetHosts.flatMap { host in asyncPlugins.map { PaletteSearchJob(plugin: $0, host: host) } }
         isSearching = true
         search = Task { [weak self] in

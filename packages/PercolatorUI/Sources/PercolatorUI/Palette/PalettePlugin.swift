@@ -59,6 +59,8 @@ public struct PaletteContext: Sendable {
     public let session: SessionID?
     public let agent: AgentID?
     public internal(set) var hostScope: PaletteHostScope
+    /// The scope an async search runs in (`PaletteScope.id`); nil at the root.
+    public internal(set) var scope: String?
 
     public init(windowHost: HostRef, hosts: [PaletteHost], session: SessionID? = nil, agent: AgentID? = nil) {
         self.windowHost = windowHost
@@ -68,12 +70,50 @@ public struct PaletteContext: Sendable {
         self.hostScope = .host(windowHost)
     }
 
+    func searching(in scope: String?) -> PaletteContext {
+        var context = self
+        context.scope = scope
+        return context
+    }
+
     /// The hosts async sections ask: the scoped one, or every host for All hosts.
     public var targetHosts: [HostRef] {
         switch hostScope {
         case .host(let ref): [ref]
         case .all: hosts.map(\.ref)
         }
+    }
+}
+
+/// A row's matched line, shown in place of its title with `matches` (UTF-16 ranges) emphasised.
+public struct PaletteSnippet: Hashable, Sendable {
+    public let text: String
+    public let matches: [HistorySearchMatch]
+
+    public init(text: String, matches: [HistorySearchMatch]) {
+        self.text = text
+        self.matches = matches
+    }
+
+    /// `text` cut into runs, each matched or not. A range that is out of bounds, overlaps an earlier one or splits a
+    /// surrogate pair is skipped.
+    public var runs: [(text: String, isMatch: Bool)] {
+        let units = text.utf16
+        var result: [(text: String, isMatch: Bool)] = []
+        var done = text.startIndex
+        for match in matches where match.start >= 0 && match.length > 0 && match.start < units.count
+            && match.length <= units.count - match.start {
+            let from = units.index(units.startIndex, offsetBy: match.start)
+            let to = units.index(from, offsetBy: match.length)
+            // nil: the offset falls inside a surrogate pair.
+            guard let start = from.samePosition(in: text.unicodeScalars), let end = to.samePosition(in: text.unicodeScalars),
+                  start >= done else { continue }
+            if start > done { result.append((String(text[done ..< start]), false)) }
+            result.append((String(text[start ..< end]), true))
+            done = end
+        }
+        if done < text.endIndex { result.append((String(text[done...]), false)) }
+        return result
     }
 }
 
@@ -91,10 +131,14 @@ public struct PaletteItem: Identifiable, Sendable {
     /// The key chord that runs the row's command outside the palette (`CommandShortcut.displayText`), at the row's end.
     public let shortcut: String?
     public let actions: [PaletteAction]
+    public let snippet: PaletteSnippet?
+    /// Choosing the row counts for `PaletteRecents`; false for one-off results.
+    public let recordsUse: Bool
 
     public init(
         id: String, title: String, subtitle: String? = nil, symbol: String? = nil, section: String, keywords: [String] = [],
-        host: HostRef? = nil, shortcut: String? = nil, actions: [PaletteAction]
+        host: HostRef? = nil, shortcut: String? = nil, actions: [PaletteAction], snippet: PaletteSnippet? = nil,
+        recordsUse: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -105,6 +149,8 @@ public struct PaletteItem: Identifiable, Sendable {
         self.host = host
         self.shortcut = shortcut
         self.actions = actions
+        self.snippet = snippet
+        self.recordsUse = recordsUse
     }
 }
 

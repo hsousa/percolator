@@ -123,6 +123,48 @@ import Testing
         await store.stop()
     }
 
+    // MARK: A transcript jump's tab (#871)
+
+    @Test func aClosedAgentTabIsOpenedSelectedAndFocused() async {
+        let session = Self.session(SessionLayout(main: [.settings]))
+        let link = LayoutLink(session: session)
+        let store = await Self.connectedStore(link)
+        let scene = SceneModel()
+        #expect(await WorkspaceActions(store: store, scene: scene).openAgentTab(Self.agent, in: session))
+        let region = session.effectiveLayout.openingRegion(for: .agent(Self.agent))
+        #expect(link.requests == [.layoutApply(LayoutApplyParams(sessionID: session.id, op: .openTab(.agent(Self.agent), in: region, at: nil)))])
+        #expect(scene.errorMessage == nil)
+        await store.stop()
+    }
+
+    @Test func aRefusedOpenIsReportedAndSelectsNothing() async {
+        let session = Self.session(SessionLayout(main: [.settings]))
+        let link = LayoutLink(session: session, refuses: true)
+        let store = await Self.connectedStore(link)
+        let scene = SceneModel()
+        #expect(await !WorkspaceActions(store: store, scene: scene).openAgentTab(Self.agent, in: session))
+        #expect(scene.errorMessage != nil)
+        #expect(scene.state.focus(in: session) != .agent(Self.agent))
+        await store.stop()
+    }
+
+    /// An archived session's layout can't change: a shown tab is selected without a request, a closed one says why.
+    @Test func anArchivedSessionSelectsOnlyATabAlreadyThere() async {
+        var session = Self.session(SessionLayout(main: [.settings, .agent(Self.agent)]))
+        session.status = .archived
+        let link = LayoutLink(session: session)
+        let store = await Self.connectedStore(link)
+        let scene = SceneModel()
+        let actions = WorkspaceActions(store: store, scene: scene)
+        await actions.openAgentTab(Self.agent, in: session)
+        #expect(scene.state.focus(in: session) == .agent(Self.agent))
+        #expect(scene.errorMessage == nil)
+        await actions.openAgentTab(AgentID(host: Self.host, local: "closed"), in: session)
+        #expect(scene.errorMessage != nil)
+        #expect(link.requests.isEmpty)
+        await store.stop()
+    }
+
     @Test func aRefusedRevealIsReportedAndSelectsNothing() async {
         let session = Self.session(SessionLayout(main: [.settings], side: [.files, .agent(Self.agent)], sideCollapsed: true))
         let link = LayoutLink(session: session, refuses: true)

@@ -63,6 +63,8 @@ import Testing
         func heightAnimationEnded(sameAgent: Bool) {}
         func positionChanged() {}
         func pruned(keeping ids: Set<String>) {}
+        var highlighted: [String] = []
+        func highlight(rowID: String) { highlighted.append(rowID) }
 
         func noteAll() {
             guard let core else { return }

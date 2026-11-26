@@ -171,7 +171,13 @@ struct SceneActions {
             canToggleWebInspector: canToggleWebInspector, webInspectorTitle: webInspectorTitle,
             quickSwitchNames: scene.quickSwitch.map(\.name), canOpenTasks: canOpenTasks,
             canRenameSession: canRenameSession, canGoBack: scene.canGoBack, canGoForward: scene.canGoForward,
-            canCycleSessions: scene.canCycleSessions)
+            canCycleSessions: scene.canCycleSessions, agentFocused: focusedAgent != nil)
+    }
+
+    /// The agent whose tab has focus.
+    var focusedAgent: AgentID? {
+        guard let session = current, case .agent(let id)? = scene.focusedSurface(in: session) else { return nil }
+        return id
     }
 }
 
@@ -212,6 +218,12 @@ struct SceneActions {
     func toggleCommandPalette() {
         guard let actions else { return }
         PaletteLauncher.toggle(app: app, scene: actions.scene, window: NSApp.keyWindow, target: self)
+    }
+
+    func searchTranscript() {
+        guard let actions, actions.focusedAgent != nil else { return }
+        PaletteLauncher.toggle(
+            app: app, scene: actions.scene, window: NSApp.keyWindow, target: self, scope: TranscriptsPalettePlugin.agentScope)
     }
 
     func renameSession() { actions?.renameSession() }

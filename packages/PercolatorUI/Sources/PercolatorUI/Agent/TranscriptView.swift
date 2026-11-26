@@ -80,7 +80,7 @@ public struct TranscriptView: View {
         TranscriptTable(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: hasMore, isLoadingOlder: isLoadingOlder,
             loadOlder: loadOlder, followRequest: requests.followRequest, jumpRequest: requests.jumpRequest,
-            memory: requests.transcript, obscuredTop: obscuredTop, jumpPill: $jumpPill
+            memory: requests.transcript, reveal: requests.reveal, obscuredTop: obscuredTop, jumpPill: $jumpPill
         )
         // On the table's scroll view only: the pill above is a sibling, so a query for `transcript` never matches it.
         .accessibilityIdentifier("transcript")

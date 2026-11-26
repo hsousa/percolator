@@ -71,6 +71,11 @@ struct AgentTranscriptSection: View {
             context.fork = fork
         }
         .overlay { LinkHoverBubbleLayer(hover: linkPreviewer?.hover) }
+        // A jump from the palette (#871): left asked for when the surface leaves the agent, run again on return.
+        .task(id: state.jumpToRow?.id) { [session, state] in
+            guard let jump = state.jumpToRow else { return }
+            state.finishJump(jump.id, await TranscriptJump.run(jump.target, in: session))
+        }
         .environment(\.pendingQuestionHost, pendingQuestionHost)
         .environment(\.transcriptCatchesUp, session.isCatchingUp)
         .environment(\.taskKeysByToolUse, Dictionary(

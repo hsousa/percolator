@@ -19,6 +19,8 @@ struct TranscriptTable: NSViewRepresentable {
     let jumpRequest: Int
     /// Where the agent's transcript was left (#795): kept when the table leaves the agent, restored when it shows it.
     let memory: TranscriptMemory?
+    /// The row a jump found, to scroll to once.
+    var reveal: TranscriptReveal?
     /// How far the scroll view runs under a top bar (#886): added to the top spacer, the scroller starts below it.
     var obscuredTop = 0.0
     /// Mirrors "not pinned" and the pill's visibility for the pill (#850); written on the next run-loop turn, never
@@ -49,7 +51,7 @@ struct TranscriptTable: NSViewRepresentable {
             transcriptFiles: context.environment.transcriptFiles,
             transcriptLayouts: context.environment.transcriptLayouts,
             catchesUp: context.environment.transcriptCatchesUp,
-            pendingQuestionHost: context.environment.pendingQuestionHost
+            pendingQuestionHost: context.environment.pendingQuestionHost, reveal: reveal
         ))
     }
 
@@ -97,6 +99,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var catchesUp = false
         /// What the hosted pending question rows need (#939); nil: they show nothing.
         var pendingQuestionHost: PendingQuestionHost?
+        var reveal: TranscriptReveal?
     }
 
     typealias Counters = TranscriptHostCore.Counters
@@ -154,6 +157,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// The window whose occlusion the table follows.
     weak var observedWindow: NSWindow?
     var geometryCheck = GeometryCheckState()  // #944, `TranscriptTable+Geometry`
+    var highlightState = HighlightState()  // #871, `TranscriptTable+Highlight`
+    /// Times the highlight (tests).
+    var highlightClock: any Clock<Duration> = ContinuousClock()
 
     init(switchProbe: SessionSwitchProbe = .shared, layoutStore: TranscriptLayoutStore? = nil) {
         core = TranscriptHostCore(layoutStore: layoutStore)
@@ -244,7 +250,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
         let begun = core.begin(TranscriptHostCore.Update(
             rows: input.rows, isTurnActive: input.isTurnActive, followRequest: input.followRequest,
-            jumpRequest: input.jumpRequest, memory: input.memory, catchesUp: input.catchesUp, showsLoadEarlier: leading == 1))
+            jumpRequest: input.jumpRequest, memory: input.memory, catchesUp: input.catchesUp, showsLoadEarlier: leading == 1,
+            reveal: input.reveal))
         if !input.rows.isEmpty { switchWatch.mark(.transcriptFill) }
         // Before anything below queues a run-loop block: the switch ends ahead of them (#785).
         let endsSwitch = switchWatch.firstRows(!input.rows.isEmpty)
@@ -300,6 +307,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         pendingQuestions.cells.removeAll()
         textSelection.select(nil)
         resetChrome()
+        clearHighlight()
         geometryRetargeted()
     }
 

@@ -34,6 +34,11 @@ extension AppCommandRegistry {
             AppCommand(
                 id: "command-palette", title: text("Command Palette…"), shortcut: CommandShortcut("k"), menu: menu(0),
                 inPalette: false, accessibilityID: "menu-command-palette", isEnabled: window) { $0.toggleCommandPalette() },
+            // Not a palette row: it opens a palette scoped to the focused agent.
+            AppCommand(
+                id: "search-transcript", title: text("Search Transcript…"), symbol: "text.magnifyingglass",
+                shortcut: CommandShortcut("f"), shortcutScope: .agentFocused, menu: menu(0), inPalette: false,
+                accessibilityID: "menu-search-transcript", isEnabled: { $0.agentFocused }, run: { $0.searchTranscript() }),
             // Not a palette row: "This Session" lists Rename Session… (the same step).
             AppCommand(
                 id: "rename-session", title: text("Rename Session…"), keywords: ["name", "branch"], symbol: "pencil", menu: menu(1),

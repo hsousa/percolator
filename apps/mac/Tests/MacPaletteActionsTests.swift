@@ -78,6 +78,14 @@ import Testing
         #expect(opened == 1)
     }
 
+    /// #871: nothing to jump to for a session the host doesn't list.
+    @Test func aHitOfAnUnknownSessionAsksForNothing() {
+        let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
+        let target = TranscriptTarget(position: 3, role: .user, terms: ["x"])
+        actions().openTranscript(target, agent: agent, in: Self.session, on: .local)
+        #expect(scene.selectedSessionID == nil)
+    }
+
     @Test func copyPutsTheTextOnThePasteboard() {
         actions().copy("fix-login")
         #expect(pasteboard.string(forType: .string) == "fix-login")

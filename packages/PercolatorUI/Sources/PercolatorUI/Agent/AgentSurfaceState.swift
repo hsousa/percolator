@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import PercolatorProtocol
 
@@ -11,6 +12,16 @@ public final class AgentSurfaceState {
     public private(set) var followRequest = 0
     /// Bumped by the Jump to latest pill.
     private(set) var jumpRequest = 0
+    /// The jump asked for and not yet done.
+    private(set) var jumpToRow: JumpToRow?
+    /// The row the last jump found, for the transcript to scroll to.
+    private(set) var reveal: TranscriptReveal?
+
+    struct JumpToRow: Equatable {
+        let id = UUID()
+        let target: TranscriptTarget
+    }
+
     /// The composer's text, selection, notice, sends and draft write (#792).
     @ObservationIgnored let composer: ComposerModel
     /// The status bar's pick in flight and usage popover (#794).
@@ -29,6 +40,24 @@ public final class AgentSurfaceState {
 
     /// Asks the agent's transcript to jump to its latest output.
     public func jump() { jumpRequest += 1 }
+
+    /// Asks the agent's transcript to load and show `target`; replaces a jump under way.
+    public func show(_ target: TranscriptTarget) {
+        jumpToRow = JumpToRow(target: target)
+        reveal = nil
+    }
+
+    /// A jump ended; ignored unless it is still the one asked for. A cancelled one stays asked for.
+    func finishJump(_ id: UUID, _ outcome: TranscriptJump.Outcome) {
+        guard jumpToRow?.id == id else { return }
+        switch outcome {
+        case .found(let rowID): reveal = TranscriptReveal(rowID: rowID)
+        case .unreachable: toast.show(String(localized: "That message can't be shown anymore.", bundle: #bundle))
+        case .timedOut: toast.show(String(localized: "The transcript didn't load in time.", bundle: #bundle))
+        case .cancelled: return
+        }
+        jumpToRow = nil
+    }
 
     /// Puts what a queued message's Edit took into the agent's composer (`ComposerModel.restore`), shown or not. False
     /// (nothing changes) when the message was already dispatched or gone.

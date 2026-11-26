@@ -14,6 +14,7 @@ import Testing
     func addHost() { entries.append("addHost") }
     func toggleCommandPalette() { entries.append("toggleCommandPalette") }
     func renameSession() { entries.append("renameSession") }
+    func searchTranscript() { entries.append("searchTranscript") }
     func newTerminal() { entries.append("newTerminal") }
     func newBrowserTab() { entries.append("newBrowserTab") }
     func newSimulatorTab() { entries.append("newSimulatorTab") }
@@ -64,7 +65,7 @@ extension CommandContext {
     @Test func theSessionMenuKeepsItsItemsShortcutsAndDividers() {
         let groups = registry.menu(.session).map { $0.map { "\($0.title(.session)) \($0.shortcut?.displayText ?? "-")" } }
         #expect(groups == [
-            ["Command Palette… ⌘K"],
+            ["Command Palette… ⌘K", "Search Transcript… ⌘F"],
             ["Rename Session… -", "New Terminal ⌘T", "New Browser Tab ⌘T", "New Simulator Tab -", "Show Diff ⌘D",
              "Show Files ⇧⌘E", "Show Tasks -"],
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
@@ -74,6 +75,34 @@ extension CommandContext {
             ["Back ⌘[", "Forward ⌘]", "Next Session ⇧⌘]", "Previous Session ⇧⌘["],
             (1 ... 9).map { "Session \($0) ⌘\($0)" },
         ])
+    }
+
+    @Test func searchTranscriptIsLiveOnlyOnAnAgentTab() throws {
+        let command = try command("search-transcript")
+        let agent = CommandContext(hasWindow: true, hasSession: true, agentFocused: true)
+        #expect(command.isEnabled(agent))
+        #expect(!command.isEnabled(.session))
+        #expect(!command.isEnabled(.browser))
+        #expect(registry.activeShortcut(for: command, in: agent)?.displayText == "⌘F")
+        #expect(registry.activeShortcut(for: command, in: .browser) == nil)
+        #expect(!command.inPalette)
+        let log = CommandLog()
+        command.run(log)
+        #expect(log.entries == ["searchTranscript"])
+    }
+
+    /// An agent tab isn't a browser tab: one chord can't mean both there.
+    @Test func anAgentShortcutCollidesWithANotBrowserOne() {
+        func make(_ id: String, _ scope: ShortcutScope) -> AppCommand {
+            AppCommand(id: id, title: id, shortcut: CommandShortcut("f"), shortcutScope: scope) { _ in }
+        }
+        #expect(throws: AppCommandRegistry.Conflict.self) {
+            _ = try AppCommandRegistry([make("a", .agentFocused), make("b", .notBrowserFocused)])
+        }
+        #expect(throws: AppCommandRegistry.Conflict.self) {
+            _ = try AppCommandRegistry([make("a", .notBrowserFocused), make("b", .agentFocused)])
+        }
+        #expect(throws: Never.self) { _ = try AppCommandRegistry([make("a", .agentFocused), make("b", .browserFocused)]) }
     }
 
     @Test func menuItemsKeepTheirAccessibilityIDs() throws {

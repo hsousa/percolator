@@ -18,6 +18,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         /// `follow` and `unsubscribe` calls in order.
         var calls: [String] = []
         var historyBefores: [Int] = []
+        var historyLimits: [Int?] = []
         var stops: [String] = []
         var outputOffsets: [Int?] = []
         /// `sendNow:<id>`, `cancel:<id>`, `take:<id>` in call order.
@@ -93,7 +94,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     }
 
     func history(agent: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage {
-        state.withLock { $0.historyBefores.append(before) }
+        state.withLock { $0.historyBefores.append(before); $0.historyLimits.append(limit) }
         while holdHistory.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
         guard let next = pages.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) else { throw ClientError.unexpectedResponse }
         return try next.get()

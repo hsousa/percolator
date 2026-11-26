@@ -58,3 +58,12 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 ## Pending approvals (#941)
 - Mac rows: `PendingQuestionInsertion` appends `.pendingQuestion(PendingQuestion)` for questions, tool approvals (`Payload.request`, its call stays visible), spawn approvals (`.spawn`, id `pending-spawn-<id>`) and held messages (`.held`, `pending-held-<id>`), in that order; nothing is pinned over the composer (iOS pins all). Views `PendingSpawnRow`/`PendingHeldRow`/`PendingToolApprovalRow` on `PendingApprovalCard`; words/ids pure in `PendingApprovalContent`. Spawn/held keys (⌘⌫/⌘↩) go to `PendingQuestionHost.shortcutOwner` (oldest spawn, else held; none while a request waits).
 - Marks: `AgentSession.decisions` (`DecisionLog`, memory only, lost on restart): tool approvals by tool-use id; a spawn/held answer (after the daemon took it, `PendingQuestionHost.recordingSpawn|Held`) marks the newest open `session_create`/`session_spawn`/`session_send` call without a result. `DecisionMarkInsertion` (between `TodoCardInsertion` and `PendingQuestionInsertion`) sets `ToolRow.decision` on the newest 300 rows; `ToolLayout.Header.trailing` draws `DecisionMark.label`, red for Denied, also on a group member's line. `allowedAlways` has no producer yet (no "always" decision exists).
+
+## Transcript search in the palette (#871)
+
+- `TranscriptsPalettePlugin` ("In transcripts", async, after Files): `history.search` per host in scope, 10 hits at the root, 50 scoped. Dropped: `current == false` hits, sessions or agents the client doesn't know, repeats by conversation + position. Archived sessions say "Archived". Only terms under 3 characters: nothing at the root, a hint row scoped (once across hosts).
+- Scopes: `transcripts` (⇥) and `transcripts-agent` (⌘F, `PaletteModel(scope:)`; ⌫/Esc widen to the root). `PaletteContext.scope` is set only for async searches; plugins with no async section in scope aren't asked.
+- ⌘F = `search-transcript` command, `ShortcutScope.agentFocused` (elsewhere the key stays the terminal's or page's).
+- A pick: `PaletteActions.openTranscript` shows the session, opens the agent tab (`WorkspaceActions.openAgentTab`; archived: only a tab already shown, layouts are frozen) then, only if it shows, calls `AgentSurfaceState.show` (`transcript-layout.md` Jump to a message).
+- Rows with a `PaletteSnippet` draw it over the subtitle; `recordsUse: false` keeps them out of Recent. UI test `TranscriptSearchUITests`.
+

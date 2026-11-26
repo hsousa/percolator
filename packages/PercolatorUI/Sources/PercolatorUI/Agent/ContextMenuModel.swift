@@ -52,6 +52,8 @@ final class ActionToastModel {
 
     func dismiss() { message = nil }
 
+    func show(_ text: String) { message = text }
+
     /// Runs a send that answers false when refused: the refusal's text (`failure`, else a generic one) shows.
     func runSend(_ send: @MainActor () async -> Bool, failure: @MainActor () -> String?) async {
         await run {

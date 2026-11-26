@@ -279,6 +279,23 @@ import Testing
         await session.stop()
     }
 
+    /// A jump (#871) asks for big pages; Load earlier leaves the size to the daemon.
+    @Test(.timeLimit(.minutes(1)))
+    func loadOlderPassesItsPageLimit() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Self.window(["u2"], from: 2, hasMore: true), stream))
+        source.enqueuePage(Self.page(["u1"], from: 1, hasMore: true))
+        source.enqueuePage(Self.page(["u0"], from: 0, hasMore: false))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        #expect(await session.loadOlder(limit: 1000))
+        #expect(await session.loadOlder())
+        #expect(source.recorded.historyLimits == [1000, nil])
+        await session.stop()
+    }
+
     /// The daemon loads a long transcript's recent part first and puts the rest at negative indices (#648): the page
     /// that reaches it is longer than the window's base (#781: it was refused, so Load earlier never got past it).
     @Test(.timeLimit(.minutes(1)))

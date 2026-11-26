@@ -17,8 +17,8 @@ import SwiftUI
     /// The recents under `-UITesting` (never the developer's defaults).
     private static var testRecents = PaletteRecents()
 
-    /// `target` = the window's commands (its context is read as the palette opens).
-    static func toggle(app: AppModel, scene: SceneModel, window: NSWindow?, target: MacCommandTarget) {
+    /// `target` = the window's commands (its context is read as the palette opens); `scope` opens inside it (⌘F).
+    static func toggle(app: AppModel, scene: SceneModel, window: NSWindow?, target: MacCommandTarget, scope: String? = nil) {
         guard let window = window ?? NSApp.keyWindow else { return }
         PalettePresenter.shared.toggle(over: window) {
             let connected = app.scopes.filter { scope in
@@ -30,12 +30,12 @@ import SwiftUI
             let context = PaletteContext(
                 windowHost: windowHost,
                 hosts: hosts.contains { $0.ref == windowHost } ? hosts : [PaletteHost(ref: windowHost, name: "")] + hosts,
-                session: scene.selectedSessionID)
+                session: scene.selectedSessionID, agent: target.actions?.focusedAgent)
             let testing = app.options.isUITesting
             var recents = testing ? testRecents : PaletteRecents(data: UserDefaults.standard.data(forKey: recentsKey))
             let model = PaletteModel(
                 plugins: plugins(app: app, scene: scene, target: target), context: context, usage: recents.usage(at: .now),
-                recents: recents.ids)
+                recents: recents.ids, scope: scope)
             model.onUsed = { id in
                 recents.record(id, at: .now)
                 if testing { testRecents = recents } else { UserDefaults.standard.set(recents.encoded(), forKey: recentsKey) }
@@ -167,6 +167,7 @@ import SwiftUI
             SettingsPalettePlugin(panes: SettingsTab.palettePanes.map(\.pane), source: source, actions: actions),
             HostsPalettePlugin(actions: actions),
             FilesPalettePlugin(source: source, actions: actions),
+            TranscriptsPalettePlugin(source: source, actions: actions),
         ]
         return (app.options.isUITesting ? [UITestPalettePlugin(scene: scene)] : []) + builtIn
     }

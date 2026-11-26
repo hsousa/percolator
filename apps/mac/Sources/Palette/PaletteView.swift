@@ -193,10 +193,20 @@ private struct PaletteRowView: View {
             if let symbol = row.item.symbol {
                 Image(systemName: symbol).frame(width: 18)
             }
-            Text(Self.emphasised(row.item.title, offsets: row.match.offsets))
-                .lineLimit(1)
-            if let subtitle = row.item.subtitle {
-                Text(subtitle).foregroundStyle(.secondary).lineLimit(1)
+            if let snippet = row.item.snippet {
+                // A transcript hit: its matched line over who said it and where.
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    Text(Self.emphasised(snippet)).lineLimit(1)
+                    if let subtitle = row.item.subtitle {
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            } else {
+                Text(Self.emphasised(row.item.title, offsets: row.match.offsets))
+                    .lineLimit(1)
+                if let subtitle = row.item.subtitle {
+                    Text(subtitle).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer()
             if showsHost, let hostName {
@@ -215,6 +225,17 @@ private struct PaletteRowView: View {
         .accessibilityValue(row.item.shortcut ?? "")
         .accessibilityIdentifier("palette-row-\(row.id)")
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    static func emphasised(_ snippet: PaletteSnippet) -> AttributedString {
+        snippet.runs.reduce(into: AttributedString()) { result, run in
+            var piece = AttributedString(run.text)
+            if run.isMatch {
+                piece.font = .body.bold()
+                piece.backgroundColor = Color.accentColor.opacity(0.25)
+            }
+            result += piece
+        }
     }
 
     static func emphasised(_ title: String, offsets: [Int]) -> AttributedString {

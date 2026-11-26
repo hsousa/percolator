@@ -127,13 +127,19 @@ extension TranscriptTableCoordinator: TranscriptViewport {
         followLink = nil
     }
 
-    func heightsChanged(animating: Bool) { chromeHeightsChanged(animating: animating) }
+    func heightsChanged(animating: Bool) {
+        chromeHeightsChanged(animating: animating)
+        placeHighlight()
+    }
 
     func heightAnimationEnded(sameAgent: Bool) {
         if sameAgent { chromeHeightAnimationEnded() }
     }
 
-    func positionChanged() { updateBottomFade() }
+    func positionChanged() {
+        updateBottomFade()
+        placeHighlight()
+    }
 
     func pruned(keeping ids: Set<String>) { textSelection.retain(ids: ids) }
 

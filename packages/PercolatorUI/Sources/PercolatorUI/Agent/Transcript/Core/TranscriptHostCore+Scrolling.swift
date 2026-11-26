@@ -34,6 +34,9 @@ extension TranscriptHostCore {
     /// The first visible item now, unless pinned (then nil: keep the bottom).
     func currentAnchor() -> TranscriptScroller.Anchor? {
         guard !scroller.pin.isPinned, let viewport, viewport.hasView, !items.isEmpty else { return nil }
+        if let id = revealedRowID, let index = indexByID[id] {
+            return TranscriptScroller.Anchor(id: id, offsetFromTop: 0, top: top(ofItem: index))
+        }
         let index: Int
         switch viewport.hit(atOffset: visibleTop) {
         case .above: index = 0
@@ -220,6 +223,7 @@ extension TranscriptHostCore {
         if anchor == nil, holdAtReply() { return }
         if anchor == nil, scroller.pin.isPinned, slides || followIsLive(), slideToBottom() { return }
         stopFollow()
+        if let anchor, anchor.id == revealedRowID, let index = indexByID[anchor.id] { return scrollToRevealed(index) }
         var tops: [(id: String, top: Double)] = []
         var members: [String: [String]] = [:]
         if let anchor {
@@ -301,16 +305,66 @@ extension TranscriptHostCore {
 
     /// The Jump to latest pill: follow again and scroll to the bottom, animated unless Reduce Motion is on.
     func jumpToLatest() {
+        revealedRowID = nil
         scroller.follow()
         loadEarlierAnchor = nil
         scrollToBottom(animated: true)
         publishPin()
     }
 
+    /// Scrolls the row holding `reveal`'s (its own, the group of calls with it, expanded and scrolled to the call, or the
+    /// question card hiding it) to the top and flashes it; nothing until the items hold it.
+    func show(_ reveal: TranscriptReveal) {
+        guard let viewport, viewport.hasView else { return }
+        var index = indexByID[reveal.rowID]
+        var groupID: String?
+        if index == nil {
+            for (offset, item) in items.enumerated() {
+                guard case .row(.toolGroup(let group)) = item, group.tools.contains(where: { $0.id == reveal.rowID }) else { continue }
+                (index, groupID) = (offset, group.id)
+                break
+            }
+        }
+        index = index ?? items.firstIndex { item in
+            guard case .row(.pendingQuestion(let pending)) = item else { return false }
+            return pending.request?.toolUseID == reveal.rowID
+        }
+        guard let index else { return }
+        reveal.isDone = true
+        endScrollAnimation()
+        stopFollow()
+        loadEarlierAnchor = nil
+        scroller.release()
+        let id = items[index].id
+        revealedRowID = id
+        revealedCallID = groupID == nil ? nil : reveal.rowID
+        if let groupID { rowState.setExpanded(groupID, true) }
+        scrollToRevealed(index)
+        viewport.highlight(rowID: id)
+    }
+
+    private func scrollToRevealed(_ index: Int) {
+        scroll(to: min(top(ofItem: index) + revealedCallOffset(inItem: index), bottomOffset))
+    }
+
+    /// How far into its group row the revealed call starts; 0 without one, or until the row is laid out.
+    private func revealedCallOffset(inItem index: Int) -> Double {
+        guard let call = revealedCallID else { return 0 }
+        let layout: RowLayout
+        switch kind(ofItem: index) {
+        case .drawn(let drawn), .waiting(.some(let drawn)): layout = drawn
+        case .waiting(.none), .hosted: return 0
+        }
+        guard let region = layout.regions.first(where: { $0.key == call || $0.id == "tool-line-\(call)" }) else { return 0 }
+        return FoldGeometry(folds: layout.folds, expansion: expansion(of: layout)).y(region.rect.minY)
+    }
+
     /// Records the geometry our own change left (no follow: we just placed it).
     func observeGeometry() {
         shrinkBottomPadding()
         _ = scroller.observe(geometry())
+        // A revealed row near the end leaves the view at the bottom: that must not follow it away.
+        if revealedRowID != nil { scroller.release() }
         publishPin()
     }
 
@@ -364,6 +418,7 @@ extension TranscriptHostCore {
     /// slide; back at the bottom re-pins and keeps following).
     func scrolled() {
         guard !isAdjusting else { return }
+        revealedRowID = nil
         shrinkBottomPadding()
         let follow = scroller.observe(geometry())
         publishPin()

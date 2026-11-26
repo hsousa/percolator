@@ -111,6 +111,34 @@ struct WorkspaceActions {
         await show(surface, in: session)
     }
 
+    /// Shows and focuses `agent`'s tab for a transcript jump (#871): a closed one opens, a collapsed region shows. An
+    /// archived session's layout can't change: only a tab already on screen is selected, else the window says why.
+    /// False: the tab couldn't be shown.
+    @discardableResult
+    func openAgentTab(_ agent: AgentID, in session: Session) async -> Bool {
+        let surface = Surface.agent(agent)
+        let layout = session.effectiveLayout
+        var target = session
+        if session.status == .archived {
+            guard let region = layout.region(of: surface), !layout.isCollapsed(region) else {
+                scene.errorMessage = String(localized: "Restore \(session.name) to open that agent's tab.")
+                return false
+            }
+        } else {
+            let ops = TabOpening.ops(for: surface, in: layout)
+            if !ops.isEmpty {
+                do {
+                    target = try await store.applyLayout(ops, to: session.id)
+                } catch {
+                    scene.errorMessage = ErrorMessage.text(for: error)
+                    return false
+                }
+            }
+        }
+        scene.select(surface, in: target)
+        return true
+    }
+
     /// Selects and focuses `surface`, revealing its region first when it is collapsed.
     func show(_ surface: Surface, in session: Session) async {
         var target = session

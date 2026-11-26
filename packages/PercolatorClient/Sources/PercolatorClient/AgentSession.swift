@@ -314,13 +314,13 @@ public final class AgentSession {
     /// daemon has nothing older, or without a connection. A page that no longer joins the conversation (a resubscribe
     /// replaced the window meanwhile) is dropped; the person can ask again. True only if a page was prepended.
     @discardableResult
-    public func loadOlder() async -> Bool {
+    public func loadOlder(limit: Int? = nil) async -> Bool {
         guard hasMore, !isLoadingOlder, let source = provider() else { return false }
         isLoadingOlder = true
         defer { isLoadingOlder = false }
         let before = state.baseIndex
         do {
-            let page = try await source.history(agent: agentID, before: before, limit: nil)
+            let page = try await source.history(agent: agentID, before: before, limit: limit)
             guard state.baseIndex == before, page.firstIndex + page.items.count == before else { return false }
             // Pending events note item indexes against the window they land in: fold them before it grows.
             fold()

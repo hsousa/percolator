@@ -38,6 +38,7 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 - Open cost (#456): cells only around the viewport, each row asked of the layout store once per context; a width above the conversation column changes nothing. `TranscriptOpenCostTests`, `TranscriptOpenBenchmark`.
 - Metric types (`TranscriptRowInsets`, `PromptBubbleMetrics`, `CodeBlockMetrics`, `ToolBodyMetrics`, `RawJSONTileMetrics`, `QuestionRecordMetrics`, `TurnActivityMetrics`) are shared by the layouts and the SwiftUI rows: a change moves both.
 - Hosted tests suspend (`runMainLoop(for:)`, `Task.sleep`), never `RunLoop.main.run` (#452) or `performClick` (#825: run exits 0); polls have no deadline. Windows: `Support/TestWindow` (#883); beeps: `SystemBeep`.
+- Jump to a message (#871: `AgentSurfaceState.show`): read `docs/internals/transcript-layout.md` Jump to a message before changing it.
 - UI tests: `app.scrollViews["transcript"].firstMatch`, scope lookups to it. Hitch run `scripts/perf.sh`: policy `apps/mac/UITests/AGENTS.md`.
 - User prompt = right-aligned bubble (`PromptBlock`); `[Image|File #n]` tokens = runs in the one `Text` (`PromptTokenRuns`, regex = `ComposerAttachments.tokenRegex`); Copy/retry use raw `message.text`. Subagent rows (`messageActionsEnabled` off): `SubagentPrompt`, never a bubble. Attachment tiles under the bubble outside its clamp (`PromptAttachmentRow`: no-`info` entries dropped, first per number wins).
 
@@ -53,7 +54,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 ## Terminal (`Terminal/`)
 - Parse off main (#642), views park (#635): `docs/internals/terminal-output.md`.
 - Never assign SwiftTerm `font` directly after `configure()`: its setter resizes -> soft reset (DECSTR) of a running TUI. Use `setFontKeepingTerminalState` (pinned by `TerminalFontApplyTests`; re-check on SwiftTerm bump). Font via `TerminalFontSetting`.
-- `NerdFontGlyphFallback.table` = exact cmap of bundled `Resources/Fonts/SymbolsNerdFontMono-Regular.ttf` (unmodified, license beside it); `tableMatchesTheBundledFontsCmapExactly`: replacing the font = regenerate the table. Deliberately unclaimed: U+2630, 2665, 26A1, 276C-2771.
+- `NerdFontGlyphFallback.table` = exact cmap of bundled `Resources/Fonts/SymbolsNerdFontMono-Regular.ttf` (unmodified, license beside it): replacing the font = regenerate it. Unclaimed on purpose: U+2630, 2665, 26A1, 276C-2771.
 
 ## Composer (`Agent/Composer*`, `Agent/Attachments/`, `Agent/SlashCommandRouter.swift`)
 - Field = `ComposerTextView` (TextKit 2 `ComposerNSTextView`); `text` = model string with `[Image #n]`/`[File #n]` tokens, display = one U+FFFC chip per token. Selection: `ComposerSelection` (model UTF-16); code replacing text sets selection itself. All offset math: `ComposerTokenText` (model <-> display). Copy/cut/drag write model text. Id `composer-field` on the text view only.

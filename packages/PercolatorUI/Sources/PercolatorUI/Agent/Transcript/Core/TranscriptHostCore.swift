@@ -81,6 +81,11 @@ import SwiftUI
     var isAdjusting = false
     var isAnimatingScroll = false
     var scrollAnimation: Timer?
+    /// The row a jump put at the top: it stays there through landings and height changes until the person scrolls or
+    /// the view follows again.
+    var revealedRowID: String?
+    /// The call within that row (a group) the view is kept at.
+    var revealedCallID: String?
     /// The update under way may slide a pinned view to rows it adds (#233): not a first update.
     var commitSlides = false
     /// The reply a follow may stop at (#856): the newest one added or changed live since the last width change.
@@ -157,6 +162,8 @@ import SwiftUI
         var catchesUp = false
         /// Load earlier leads the rows (shown, and a load to run).
         var showsLoadEarlier = false
+        /// A row to scroll to and highlight, once its rows hold it.
+        var reveal: TranscriptReveal?
     }
 
     /// The first part of an update: where a resumed agent was left, and whether the update follows or jumps.
@@ -165,11 +172,13 @@ import SwiftUI
         var follow = false
         var jump = false
         var promptID: String?
+        var reveal: TranscriptReveal?
     }
 
     /// An update's decisions before its rows apply. A retarget (another agent) runs first (`retarget`).
     func begin(_ update: Update) -> Begun {
         var begun = Begun()
+        begun.reveal = update.reveal
         // Not in a first update (a made or retargeted table opens at the bottom at once) nor a warm agent's catch-up.
         if hasUpdated, !hasFilled, update.followRequest != lastFollowRequest { sentBeforeFill = true }
         commitSlides = hasUpdated && (hasFilled || sentBeforeFill) && !update.catchesUp
@@ -195,6 +204,7 @@ import SwiftUI
         if begun.follow || begun.jump {
             scroller.follow()
             loadEarlierAnchor = nil
+            revealedRowID = nil
         }
         return begun
     }
@@ -211,6 +221,7 @@ import SwiftUI
     /// The update's end: a jump or follow it asked for, the pin told.
     func finish(_ begun: Begun, diff: TranscriptItemDiff) {
         if begun.jump { jumpToLatest() } else if begun.follow && diff.isEmpty { scrollToBottom(animated: false) }
+        if let reveal = begun.reveal, !reveal.isDone { show(reveal) }
         publishPin()
         commitSlides = false
     }
@@ -241,6 +252,7 @@ import SwiftUI
         holdableReply = nil
         loadEarlierAnchor = nil
         loadEarlierFinished = false
+        revealedRowID = nil
         rowState.reset()
     }
 
@@ -377,6 +389,7 @@ import SwiftUI
     /// (tests wait for it); nil: no load to run.
     @discardableResult func loadEarlier(_ loadOlder: (@MainActor @Sendable () async -> Bool)?) -> Task<Void, Never>? {
         guard let loadOlder else { return nil }
+        revealedRowID = nil
         scroller.release()
         publishPin()
         loadEarlierFinished = false

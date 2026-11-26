@@ -1,0 +1,1 @@
+INTERNAL: Daemon database groundwork: a store target on GRDB with migrations that refuse a newer schema, full-text search and checked backups. (#998)

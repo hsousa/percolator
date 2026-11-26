@@ -37,8 +37,16 @@ import Testing
     static let simWorkerTargets = ["PercolatorSimWorkerKit", "percolator-sim-worker"]
     static let simWorkerKitAllowedImports: Set<String> = []
     static let allowedToolTargetImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorMCPKit", "PercolatorUIHarnessKit"]
+    /// The daemon database (ADR 0026, #998): `PercolatorStore` is the only module importing GRDB (the one third-party
+    /// dependency outside PercolatorUI); Core imports `PercolatorStore`, never GRDB. Its tests (`PercolatorStoreTests`,
+    /// own module: GRDB's operators slow every file of a module importing it) are the only test files that may import it.
+    static let storeTarget = "PercolatorStore"
+    static let storeAllowedImports: Set<String> = ["GRDB"]
+    static let storeTestsDirectory = "packages/PercolatorCore/Tests/PercolatorStoreTests"
+    /// Core's only remote packages.
+    static let coreRemotePackages: Set<String> = ["SwiftLintPlugins", "GRDB.swift"]
     /// Module names the import parser collects besides `Percolator*`.
-    static let otherGuardedModules: Set<String> = ["Slots"]
+    static let otherGuardedModules: Set<String> = ["Slots", "GRDB"]
     static let allowedAppImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorUI"]
     /// Client apps (`apps/<name>`, ADR 0002) held to `allowedAppImports`, each with its own module names, which excuse
     /// only themselves. Mac: the app in each configuration (`@testable import Percolator_Dev` in the unit tests) and the
@@ -281,10 +289,86 @@ import Testing
 
     @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageSourcesImportOnlyLowerLayers(package: String) throws {
-        let skipped = package == "PercolatorCore" ? (Self.coreToolTargets + Self.simWorkerTargets).map { "packages/PercolatorCore/Sources/\($0)" } : []
-        try Self.expectImports(
-            in: "packages/\(package)/Sources", within: (Self.allowedSourceImports[package] ?? []).union([package]), skipping: skipped
-        )
+        let skipped = package == "PercolatorCore"
+            ? (Self.coreToolTargets + Self.simWorkerTargets + [Self.storeTarget]).map { "packages/PercolatorCore/Sources/\($0)" } : []
+        var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
+        if package == "PercolatorCore" { allowed.insert(Self.storeTarget) }
+        try Self.expectImports(in: "packages/\(package)/Sources", within: allowed, skipping: skipped)
+    }
+
+    @Test func storeTargetImportsOnlyGRDB() throws {
+        try Self.expectImports(in: "packages/PercolatorCore/Sources/\(Self.storeTarget)", within: Self.storeAllowedImports)
+    }
+
+    @Test func storeTestsImportOnlyTheStoreAndGRDB() throws {
+        try Self.expectImports(in: Self.storeTestsDirectory, within: Self.storeAllowedImports.union([Self.storeTarget]))
+    }
+
+    @Test func coreMayNotImportGRDB() {
+        let source = "import PercolatorStore\nimport GRDB\n"
+        let allowed = (Self.allowedSourceImports["PercolatorCore"] ?? []).union(["PercolatorCore", Self.storeTarget])
+        #expect(Self.importedModules(in: source).subtracting(allowed) == ["GRDB"])
+    }
+
+    /// Third-party packages: GRDB only in Core's manifest (for `PercolatorStore`), and Core takes nothing else but the
+    /// lint plugin.
+    @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
+    func remotePackagesStayWhereAllowed(package: String) throws {
+        let manifest = try String(contentsOf: Self.repo.appending(path: "packages/\(package)/Package.swift"), encoding: .utf8)
+        let remote = Self.remotePackageNames(in: manifest)
+        if package == "PercolatorCore" {
+            #expect(remote == Self.coreRemotePackages)
+        } else {
+            #expect(!remote.contains("GRDB.swift"), "\(package) depends on GRDB")
+        }
+    }
+
+    @Test func remotePackageParserReadsRepositoryNames() {
+        let manifest = """
+            .package(path: "../PercolatorProtocol"),
+            .package(url: "https://github.com/groue/GRDB.swift", exact: "7.12.0"),
+            .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins.git", exact: "0.63.2"),
+        """
+        #expect(Self.remotePackageNames(in: manifest) == ["GRDB.swift", "SwiftLintPlugins"])
+        let split = """
+            .package(
+                url: "https://github.com/groue/GRDB.swift.git",
+                exact: "7.12.0"
+            ),
+        """
+        #expect(Self.remotePackageNames(in: split) == ["GRDB.swift"])
+    }
+
+    /// `@_exported import GRDB` (or `public import GRDB`) would put GRDB's types and operators in every Core file.
+    @Test func storeNeverReexportsGRDB() throws {
+        for file in Self.swiftFiles(under: Self.repo.appending(path: "packages/PercolatorCore/Sources/\(Self.storeTarget)")) {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            #expect(!Self.reexportsGRDB(source), "\(file.lastPathComponent) re-exports GRDB")
+        }
+    }
+
+    @Test func reexportCheckFindsExportedAndPublicImports() {
+        #expect(Self.reexportsGRDB("@_exported import GRDB\n"))
+        #expect(Self.reexportsGRDB("public import GRDB\n"))
+        #expect(!Self.reexportsGRDB("import GRDB\n// @_exported import GRDB\ninternal import GRDB\n"))
+    }
+
+    static func reexportsGRDB(_ source: String) -> Bool {
+        blankingCommentsAndStrings(in: source).split(separator: "\n").contains { line in
+            let words = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            guard let index = words.firstIndex(of: "import"), words.index(after: index) < words.endIndex,
+                  words[words.index(after: index)].split(separator: ".").first == "GRDB" else { return false }
+            return words[..<index].contains { $0 == "@_exported" || $0 == "public" }
+        }
+    }
+
+    /// The last path component (minus a `.git` suffix) of every `.package(url:)`, however it is wrapped.
+    static func remotePackageNames(in manifest: String) -> Set<String> {
+        Set(manifest.matches(of: #/\.package\(\s*url:\s*"([^"]+)"/#).map { match in
+            var name = String(match.1.split(separator: "/").last ?? "")
+            if name.hasSuffix(".git") { name.removeLast(4) }
+            return name
+        })
     }
 
     @Test(arguments: LayeringGuardTests.coreToolTargets)
@@ -313,8 +397,12 @@ import Testing
     @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageTestsImportOnlyLowerLayers(package: String) throws {
         var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
-        if package == "PercolatorCore" { allowed.formUnion(["PercolatorClient", "PercolatorMCPKit", "PercolatorSimWorkerKit", "PercolatorUIHarnessKit"]) }
-        try Self.expectImports(in: "packages/\(package)/Tests", within: allowed)
+        if package == "PercolatorCore" {
+            allowed.formUnion(["PercolatorClient", "PercolatorMCPKit", "PercolatorSimWorkerKit", "PercolatorUIHarnessKit", Self.storeTarget])
+        }
+        try Self.expectImports(
+            in: "packages/\(package)/Tests", within: allowed, skipping: package == "PercolatorCore" ? [Self.storeTestsDirectory] : []
+        )
     }
 
     /// A package directory that yields no Swift files fails rather than silently passing. Files under `skipping`

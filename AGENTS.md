@@ -49,11 +49,11 @@ scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release
 
 - `PercolatorProtocol`: wire models, envelopes, frame codec, transport, Noise. No deps.
 - `PercolatorSlots`: library `Slots` + `xcslot` CLI. No deps; only Core may depend on it.
-- `PercolatorCore`: daemon logic + `percolatord`. Deps: Protocol, Slots. `percolator-mcp`, `percolator-ui-harness` (+ their kits) = daemon clients: Protocol + Client only, never Core. `PercolatorSimWorkerKit` (+`percolator-sim-worker`): Apple frameworks only, no Percolator module; Core never imports it (only `PercolatorCoreTests`).
+- `PercolatorCore`: daemon logic + `percolatord`. Deps: Protocol, Slots, `PercolatorStore` (ADR 0026: daemon DB, sole GRDB user, API GRDB-free). `percolator-mcp`, `percolator-ui-harness` (+ their kits) = daemon clients: Protocol + Client only, never Core. `PercolatorSimWorkerKit` (+`percolator-sim-worker`): Apple frameworks only, no Percolator module; only Core's tests import it.
 - `PercolatorClient`: connection, `DaemonStore`, `TrustCenter`, `AgentSession` (+`TasksModel`, one per agent via `AgentSessionRegistry`). Deps: Protocol only. Core and Client never depend on each other (Core tests may use Client).
-- `PercolatorUI`: tokens + components both apps use; each AppKit host has a UIKit twin or is macOS-only. Deps: Client. Third-party (swift-markdown, SwiftTreeSitter, grammars, SwiftTerm) only here (Sparkle: Mac app only).
-- `apps/mac` (app, menu bar helper, `Shared`), `apps/ios`: Deps Protocol, Client, UI; never Core/Slots. Platform-free app logic lives in Client/UI; apps are thin shells.
-- `tools/ProjectFormatCheck` (ADR 0011): app project guard; sole third-party dep outside UI.
+- `PercolatorUI`: tokens + components both apps use; each AppKit host has a UIKit twin or is macOS-only. Deps: Client. Third-party (swift-markdown, SwiftTreeSitter, grammars, SwiftTerm) only here (Sparkle: Mac app).
+- `apps/mac` (app, menu bar helper, `Shared`), `apps/ios`: Deps Protocol, Client, UI; never Core/Slots. Platform-free logic lives in Client/UI.
+- `tools/ProjectFormatCheck` (ADR 0011): app project guard; third-party too.
 
 ## Rules
 

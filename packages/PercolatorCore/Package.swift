@@ -21,11 +21,20 @@ let package = Package(
         .package(path: "../PercolatorClient"),
         .package(path: "../PercolatorSlots"),
         .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.63.2"),
+        // The daemon database (ADR 0026): only PercolatorStore imports it (LayeringGuardTests). Bump by hand, exact.
+        .package(url: "https://github.com/groue/GRDB.swift", exact: "7.12.0"),
     ],
     targets: [
+        // The daemon database (ADR 0026, #998). The only GRDB importer; its public API never shows GRDB types.
+        .target(
+            name: "PercolatorStore",
+            dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
         .target(
             name: "PercolatorCore",
             dependencies: [
+                "PercolatorStore",
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
                 .product(name: "Slots", package: "PercolatorSlots"),
             ],
@@ -104,6 +113,13 @@ let package = Package(
         .testTarget(
             name: "PercolatorSimWorkerKitTests",
             dependencies: ["PercolatorSimWorkerKit"],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
+        // Its own module: importing GRDB anywhere in a module puts its SQL operators on every file's expressions, and
+        // PercolatorCoreTests' then time out type-checking (#998).
+        .testTarget(
+            name: "PercolatorStoreTests",
+            dependencies: ["PercolatorStore", .product(name: "GRDB", package: "GRDB.swift")],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
         .testTarget(

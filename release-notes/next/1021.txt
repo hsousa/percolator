@@ -1,0 +1,1 @@
+NEW mac: Settings gained per-session simulator options, and the device picker lists the session's own first. (#1021)

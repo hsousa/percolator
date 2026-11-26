@@ -38,6 +38,8 @@ public final class SimulatorSession {
     public private(set) var deviceState: SimulatorDeviceState?
     /// Latest successful attach on the current link.
     public private(set) var attachment: SimulatorAttached?
+    /// Bumps on every new follow (link).
+    public private(set) var linkGeneration = 0
     /// Bumps on every successful (re)attach: the ring view rebinds on it even when the ring name is unchanged.
     public private(set) var attachGeneration = 0
     /// Last attach refusal (e.g. fused worker), cleared by a success.
@@ -55,6 +57,9 @@ public final class SimulatorSession {
     /// current link's connection) even when no attach succeeded or no link is current (a refused re-attach keeps the
     /// daemon hold; the run loop may be between links, backing off).
     @ObservationIgnored private weak var attachSentOn: (any SimulatorSource)?
+    /// The session's own devices as `simulator.list` last answered (`refreshOwnership`).
+    @ObservationIgnored private var owned: Set<String> = []
+    @ObservationIgnored private var ownershipSeq = 0
     /// Per-call sequence: only the newest attach's answer applies.
     @ObservationIgnored private var attachSeq = 0
     /// Attach requests in flight (unstructured, so a cancelled caller can't cut them short): `stop` awaits them before
@@ -290,6 +295,33 @@ public final class SimulatorSession {
         try await accept(.simulatorBoot(SimulatorDeviceParams(sessionID: key.session, udid: udid)))
     }
 
+    /// Asks `simulator.list` which devices are the session's own (`ownedBySession`; pushed states never carry it) and
+    /// marks `devices`. No link, a refusal or a failure keeps what was known; only the newest ask's answer applies.
+    public func refreshOwnership() async {
+        guard !stopping, let current = link else { return }
+        ownershipSeq += 1
+        let seq = ownershipSeq
+        let request = Request.simulatorList(SessionTarget(sessionID: key.session))
+        guard case .simulators(let listed)? = try? await current.source.request(request),
+              seq == ownershipSeq, !stopping else { return }
+        owned = Set(listed.filter { $0.ownedBySession == true }.map(\.udid))
+        show(devices.map { device in
+            var device = device
+            device.ownedBySession = nil
+            return device
+        })
+    }
+
+    /// `devices` and `device`, marked with what `simulator.list` said is the session's own.
+    private func show(_ listed: [SimulatorDevice]) {
+        devices = listed.map { device in
+            var device = device
+            if owned.contains(device.udid) { device.ownedBySession = true }
+            return device
+        }
+        device = key.udid.flatMap { udid in devices.first { $0.udid == udid } }
+    }
+
     // MARK: Input
 
     /// Touches reach the device only while it is booted, attached, its worker running and HID-capable.
@@ -406,6 +438,7 @@ public final class SimulatorSession {
                 do {
                     let follow = try await source.follow(simulators: key.session)
                     link = (source, follow.id)
+                    linkGeneration += 1
                     noteInputConnection(source)
                     retriedThisBoot = false
                     if quietEnds < Self.maxQuietResubscribes { attempt = 0 }
@@ -451,8 +484,7 @@ public final class SimulatorSession {
     }
 
     private func apply(_ state: SimulatorState) {
-        devices = state.devices
-        device = key.udid.flatMap { udid in state.devices.first { $0.udid == udid } }
+        show(state.devices)
         deviceState = key.udid.flatMap { udid in state.attached.first { $0.udid == udid } }
         let current = Set(deviceState?.frames?.map(\.id) ?? [])
         frameCache = frameCache.filter { current.contains($0.key) }

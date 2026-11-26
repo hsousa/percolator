@@ -21,6 +21,8 @@ struct SimulatorToolbar: View {
     let actions: SimulatorSurfaceActions
     /// Raises the surface's Erase confirmation, only once the picker popover has closed.
     let onConfirmErase: @MainActor () -> Void
+    /// The picker is opening.
+    let onShowPicker: @MainActor () -> Void
     /// Zoom (#292): its own capsule, four buttons when `inlineZoom` else one menu.
     let zoom: SimulatorZoomActions
     let inlineZoom: Bool
@@ -33,7 +35,7 @@ struct SimulatorToolbar: View {
     init(label: SimulatorDeviceLabel, state: SimulatorToolbarState, layout: SimulatorToolbarLayout, sections: SimulatorPickerSections,
          current: String?, controls: Binding<SimulatorControlsState>, controlsModel: SimulatorControlsModel,
          values: SimulatorSettingValues, showsFrame: Bool = true, actions: SimulatorSurfaceActions,
-         onConfirmErase: @escaping @MainActor () -> Void, zoom: SimulatorZoomActions = .none, inlineZoom: Bool = false) {
+         onConfirmErase: @escaping @MainActor () -> Void, onShowPicker: @escaping @MainActor () -> Void = {}, zoom: SimulatorZoomActions = .none, inlineZoom: Bool = false) {
         self.label = label
         self.state = state
         self.layout = layout
@@ -45,6 +47,7 @@ struct SimulatorToolbar: View {
         self.showsFrame = showsFrame
         self.actions = actions
         self.onConfirmErase = onConfirmErase
+        self.onShowPicker = onShowPicker
         self.zoom = zoom
         self.inlineZoom = inlineZoom
     }
@@ -140,6 +143,7 @@ struct SimulatorToolbar: View {
             }
         }
         .onChange(of: showsPicker) { _, shown in
+            if shown { onShowPicker() }
             if erase.popoverChanged(shown: shown) { onConfirmErase() }
         }
     }

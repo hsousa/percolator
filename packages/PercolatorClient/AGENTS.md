@@ -62,6 +62,7 @@
 - `pendingPersonApprovals` = `person.approval` by id minus `.resolved`, applied before the seq guard (hello replay), reset by `adopt`: same rules as `pendingBrowserApprovals`. `answerPersonApproval(id, allow:)` = same remove/restore rules: both go through `answerPending` (`DaemonStore+PendingAnswers.swift`), own in-flight sets. `PendingRoutes.requestHost`/`takeHost` = host-only one-shot (a person approval click). No `NotificationKind`: clients notify from the list (PercolatorUI `PersonApprovalNotifier`).
 
 ## Browser media, Simulator (#289, #290, #317, #348, #351)
+- `SimulatorDevice.ownedBySession` comes only with `simulator.list`: a pushed state must be re-marked (`SimulatorSession.refreshOwnership`).
 - `BrowserMediaSession`, `SimulatorSession`: `stop()` waits for in-flight attaches (bounded) before ONE detach; a detach could overtake an attach. `tabGone` is NOT "tab closed". `SimulatorLane` acks EVERY current-stream frame the sink handled (else the 2-frame credit window deadlocks), never stale-epoch frames. `SimulatorInput`: an `up` for a sent `down` always goes; seq `reset()` only on a different connection object. Read `docs/internals/client.md` Browser media / Simulator before changing media attach/detach, the lane, `SimulatorSession` attach/stop, full screenshots or `SimulatorInput`.
 
 ## Attachments (#130, #271)

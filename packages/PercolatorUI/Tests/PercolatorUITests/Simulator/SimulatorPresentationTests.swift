@@ -73,6 +73,32 @@ import Testing
         #expect(SimulatorPickerSections.pick(Self.device("C", .booting)) == .select("C"))
     }
 
+    @Test func ownedDevicesComeFirstInListOrderAndLeaveTheOtherSections() {
+        func owned(_ udid: String, _ state: SimulatorBootState) -> SimulatorDevice {
+            var device = Self.device(udid, state)
+            device.ownedBySession = true
+            return device
+        }
+        let devices = [Self.device("A", .shutdown), owned("B", .shutdown), Self.device("C", .booted), owned("D", .booted),
+                       Self.device("E", .booting), Self.device("F", .shutdown)]
+        let sections = SimulatorPickerSections.make(devices: devices, current: "D")
+        #expect(sections.session.map(\.udid) == ["B", "D"])
+        #expect(sections.booted.map(\.udid) == ["C", "E"])
+        #expect(sections.available.map(\.udid) == ["A", "F"])
+        #expect(sections.canShutDown)
+        #expect(!sections.canErase)
+        #expect(SimulatorPickerSections.make(devices: devices, current: "B").canErase)
+    }
+
+    @Test func withoutOwnedDevicesThereIsNoSessionSection() {
+        var notOwned = Self.device("A", .booted)
+        notOwned.ownedBySession = false
+        let sections = SimulatorPickerSections.make(devices: [notOwned, Self.device("B", .shutdown)], current: nil)
+        #expect(sections.session.isEmpty)
+        #expect(sections.booted.map(\.udid) == ["A"])
+        #expect(sections.available.map(\.udid) == ["B"])
+    }
+
     @Test func theDeviceButtonNamesTheDeviceOrSaysWhy() {
         #expect(SimulatorDeviceLabel.make(Self.device("A", .booted, name: "iPhone 17 Pro"), hasUDID: true)
                 == SimulatorDeviceLabel(title: "iPhone 17 Pro", subtitle: "iOS 27.0"))

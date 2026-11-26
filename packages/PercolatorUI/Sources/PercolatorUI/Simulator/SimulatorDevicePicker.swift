@@ -21,8 +21,8 @@ struct SimulatorEraseRequest: Equatable {
     }
 }
 
-/// The device popover: booted (and booting) devices, then the rest (a click boots them), then Shut Down and Erase for
-/// the current device. Every choice closes the popover; Erase reports through `onErase` (the toolbar confirms once the
+/// The device popover: the session's own devices, booted (and booting) ones, the rest (a click boots a device that
+/// isn't up), then Shut Down and Erase for the current device. Every choice closes the popover; Erase reports through `onErase` (the toolbar confirms once the
 /// popover closed: `SimulatorEraseRequest`).
 struct SimulatorDevicePicker: View {
     let sections: SimulatorPickerSections
@@ -41,7 +41,7 @@ struct SimulatorDevicePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            if sections.booted.isEmpty, sections.available.isEmpty {
+            if sections.session.isEmpty, sections.booted.isEmpty, sections.available.isEmpty {
                 Text("No iOS simulators", bundle: #bundle)
                     .foregroundStyle(.secondary)
                     .padding(Spacing.m)
@@ -49,6 +49,11 @@ struct SimulatorDevicePicker: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Spacing.xs) {
+                        if !sections.session.isEmpty {
+                            header(Text("This session", bundle: #bundle))
+                                .accessibilityIdentifier("simulatorPicker.section.session")
+                            ForEach(sections.session) { row($0) }
+                        }
                         if !sections.booted.isEmpty {
                             header(Text("Booted", bundle: #bundle))
                             ForEach(sections.booted) { row($0) }

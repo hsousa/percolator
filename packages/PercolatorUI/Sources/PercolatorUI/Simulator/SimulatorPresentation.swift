@@ -24,14 +24,16 @@ public struct SimulatorDeviceLabel: Equatable, Sendable {
     }
 }
 
-/// The device picker: booted (and booting) devices first, the rest below (a click boots them); the current device's
-/// Shut Down / Erase gates.
+/// The device picker: the session's own devices first, then booted (and booting) ones, the rest below (a click boots
+/// a device that isn't up); the current device's Shut Down / Erase gates.
 public struct SimulatorPickerSections: Equatable, Sendable {
     public enum Pick: Equatable, Sendable { case select(String), bootAndSelect(String) }
 
-    /// `.booted`/`.booting`, list order kept.
+    /// The session's own devices (`ownedBySession`), list order kept; empty: no such section.
+    public var session: [SimulatorDevice]
+    /// Not the session's own, `.booted`/`.booting`, list order kept.
     public var booted: [SimulatorDevice]
-    /// The rest (click boots).
+    /// The other devices that aren't up (click boots).
     public var available: [SimulatorDevice]
     /// The current device is booted or booting.
     public var canShutDown: Bool
@@ -40,8 +42,10 @@ public struct SimulatorPickerSections: Equatable, Sendable {
 
     public static func make(devices: [SimulatorDevice], current: String?) -> SimulatorPickerSections {
         let state = current.flatMap { udid in devices.first { $0.udid == udid }?.state }
+        let others = devices.filter { $0.ownedBySession != true }
         return SimulatorPickerSections(
-            booted: devices.filter { isUp($0.state) }, available: devices.filter { !isUp($0.state) },
+            session: devices.filter { $0.ownedBySession == true },
+            booted: others.filter { isUp($0.state) }, available: others.filter { !isUp($0.state) },
             canShutDown: state.map(isUp) ?? false, canErase: state == .shutdown)
     }
 

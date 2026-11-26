@@ -211,6 +211,20 @@ final class TestDaemon: @unchecked Sendable {
         try Data().write(to: url)
     }
 
+    /// Writes `udid` into `xcslot`'s `sims.json` as `worktree`'s own simulator, as `xcslot sim register` would (no
+    /// `name`: the daemon's idle shutdown leaves it alone). Replaces the whole registry.
+    func registerSimulator(_ udid: String, worktree: String) throws {
+        guard let resolved = realpath(worktree, nil) else { throw CocoaError(.fileNoSuchFile) }
+        defer { free(resolved) }
+        let entry = [
+            "udid": udid, "worktree": String(cString: resolved),
+            "registeredAt": Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+        ]
+        let store = slotHome.appending(path: "v1", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: [entry]).write(to: store.appending(path: "sims.json"))
+    }
+
     /// Makes `io … screenshot` for `udid` write an incompressible noise PNG larger than 8 MiB (2600x1400 RGBA, ~14 MB;
     /// generated once into `<home>/fake-sim/large.png`), so the daemon downscales it and offers the full capture (#312).
     func enableLargeScreenshot(udid: String) throws {

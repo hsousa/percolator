@@ -4,14 +4,16 @@ import PercolatorUI
 import SwiftUI
 
 /// Settings > Build queue for the picked host: whether the daemon's `xcodebuild`/`swift` queue shims are on, whether the
-/// user-level shims are installed, each pool's budget and the recent runs (`build-queue-run-<job>`, each opening its
-/// job window; `build-queue-recent-empty|failure|refresh`). Writes go through `host.setSetting` (`setHostSetting`); the
-/// new value arrives by the `host.settings` event / slots snapshot, so the controls always show what the host holds.
+/// user-level shims are installed, the per-session simulator settings (`build-queue-sim-*`), each pool's budget and the
+/// recent runs (`build-queue-run-<job>`, each opening its job window; `build-queue-recent-empty|failure|refresh`). Writes
+/// go through `host.setSetting` (`setHostSetting`); the new value arrives by the `host.settings` event / slots snapshot,
+/// so the controls always show what the host holds.
 struct BuildQueuePane: View {
     let host: HostScope
     @Environment(\.hostPaneReadOnly) private var readOnly
     @Environment(AppModel.self) private var app
     @State private var editor: HostSettingEditor
+    @State private var idleEdit = BuildQueuePaneModel.SimIdleEdit()
     /// `slots.timelines` (#707): loaded on appear, again when the queue goes live, whenever its jobs change (one may
     /// have finished) and on Refresh.
     @State private var recent: SlotRecentRuns
@@ -32,6 +34,9 @@ struct BuildQueuePane: View {
         }
         // Again once the host's queue is live (a load before or during a disconnect failed).
         .task(id: host.slots.isLive) { await recent.load() }
+        .onChange(of: model.simIdleMinutes) { _, minutes in idleEdit.hostChanged(minutes, writing: editor.isWriting) }
+        // A refused edit: the controls go back to the host's value.
+        .onChange(of: editor.refreshToken) { idleEdit.reset() }
         .onChange(of: host.slots.snapshot.jobs.map(\.id)) { Task { await recent.load() } }
     }
 
@@ -112,6 +117,9 @@ struct BuildQueuePane: View {
             } footer: {
                 Text("Agents and terminals run xcodebuild and swift through the host's build queue.")
             }
+            if model.simIsolation != nil || model.simIdleMinutes != nil {
+                simulators(model, editable: editable)
+            }
             if !model.rows.isEmpty {
                 Section("Budgets") {
                     ForEach(model.rows) { row in
@@ -132,6 +140,56 @@ struct BuildQueuePane: View {
             recentRuns
         }
         .formStyle(.grouped)
+    }
+
+    private func simulators(_ model: BuildQueuePaneModel, editable: Bool) -> some View {
+        Section {
+            if let isolation = model.simIsolation {
+                Toggle("Give each session its own simulators", isOn: Binding(
+                    get: { isolation },
+                    set: { set(BuildQueuePaneModel.simIsolationKey, .bool($0), readOnly: !editable) }
+                ))
+                .disabled(!editable)
+                .accessibilityIdentifier("build-queue-sim-isolation")
+            }
+            if let minutes = model.simIdleMinutes {
+                let idle = Binding(get: { idleEdit.shown(host: minutes) },
+                                   set: { setIdle($0, host: minutes, readOnly: !editable) })
+                LabeledContent("Shut down idle session simulators after") {
+                    HStack(spacing: Spacing.s) {
+                        TextField("Minutes", value: idle, format: .number.grouping(.never))
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 56)
+                            .accessibilityIdentifier("build-queue-sim-idle")
+                        Text("minutes")
+                        Stepper("Minutes", value: idle, in: BuildQueuePaneModel.simIdleRange)
+                            .labelsHidden()
+                            .accessibilityIdentifier("build-queue-sim-idle-stepper")
+                    }
+                }
+                .disabled(!editable || !model.simIdleEditable)
+            }
+        } header: {
+            Text("Simulators")
+        } footer: {
+            VStack(alignment: .leading) {
+                if model.simIsolation != nil {
+                    Text("Test runs that name a simulator use a private copy for this checkout.")
+                }
+                if model.simIdleMinutes != nil {
+                    Text("0 minutes never shuts them down.")
+                }
+            }
+        }
+    }
+
+    private func setIdle(_ minutes: Int, host: Int, readOnly: Bool) {
+        guard let value = BuildQueuePaneModel.simIdleValue(minutes) else {
+            return editor.refuse(BuildQueuePaneModel.simIdleRefusal)
+        }
+        guard idleEdit.edit(minutes, host: host) != nil else { return }
+        set(BuildQueuePaneModel.simIdleKey, value, readOnly: readOnly)
     }
 
     private func set(_ key: String, _ value: HostSettingValue, readOnly: Bool) {

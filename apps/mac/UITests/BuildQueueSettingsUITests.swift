@@ -49,15 +49,34 @@ final class BuildQueueSettingsUITests: PercolatorUITestCase {
         }
         waitForOn("build-queue-shims", false)
 
+        // The per-session simulator settings (#1021): the minutes field writes, and isolation off disables it.
+        let idle = element("build-queue-sim-idle")
+        XCTAssertTrue(idle.waitForExistence(timeout: 10))
+        XCTAssertEqual(idle.value as? String, "20")
+        idle.click()
+        idle.typeKey("a", modifierFlags: .command)
+        idle.typeText("45\r")
+        _ = try await daemon.poll("45 idle minutes in config.json", timeout: .seconds(10)) {
+            ((try? self.globalConfig())?["xcslot"] as? [String: Any])?["simIdleShutdownMinutes"] as? Int == 45 ? true : nil
+        }
+        waitForOn("build-queue-sim-isolation", true)
+        element("build-queue-sim-isolation").click()
+        _ = try await daemon.poll("xcslot.simIsolation false in config.json", timeout: .seconds(10)) {
+            ((try? self.globalConfig())?["xcslot"] as? [String: Any])?["simIsolation"] as? Bool == false ? true : nil
+        }
+        waitForOn("build-queue-sim-isolation", false)
+        waitForEnabled(element("build-queue-sim-idle"), false, "the minutes field takes edits with isolation off")
+
         // The Xcode pool's budget changes in the slot home's config.json.
         let picker = budgetPicker()
         XCTAssertTrue(picker.waitForExistence(timeout: 10))
         picker.click()
-        let item = app.menuItems["7"].firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "no budget option 7")
+        // An option near the current one: the pop-up sits low in the pane, so far items need the menu scrolled.
+        let item = app.menuItems["3"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "no budget option 3")
         item.click()
-        _ = try await daemon.poll("xcode budget 7 in the slot config", timeout: .seconds(10)) {
-            self.poolBudget("xcode") == 7 ? true : nil
+        _ = try await daemon.poll("xcode budget 3 in the slot config", timeout: .seconds(10)) {
+            self.poolBudget("xcode") == 3 ? true : nil
         }
     }
 

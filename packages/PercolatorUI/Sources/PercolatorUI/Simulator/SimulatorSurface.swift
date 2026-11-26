@@ -431,6 +431,7 @@ public struct SimulatorSurface: View {
                                          current: session.key.udid, controls: $controls, controlsModel: model.controls,
                                          values: model.values, showsFrame: showsFrame, actions: actions,
                                          onConfirmErase: { confirmErase = true },
+                                         onShowPicker: { Task { await session.refreshOwnership() } },
                                          zoom: zoomActions(enabled: zoomEnabled(model.overlay)),
                                          inlineZoom: SimulatorToolbarLayout.showsInlineZoom(width: barWidth))
                         .padding(Spacing.m)
@@ -493,6 +494,11 @@ public struct SimulatorSurface: View {
             foldDriver.update(to: nil, reduceMotion: reduceMotion)
             foldDriver.update(to: SimulatorFold.target(session.deviceState), reduceMotion: reduceMotion)
         }
+        // Which devices are the session's own, asked ahead of the picker (and again when it opens).
+        .task(id: OwnershipAsk(session: ObjectIdentifier(session), link: session.linkGeneration,
+                               devices: session.devices.map(\.udid))) {
+            await session.refreshOwnership()
+        }
         // A device that stops being booted closes the panel for good (it never pops back unasked).
         .onChange(of: model.toolbar.controls) { _, enabled in
             controls = controls.whenEnabled(enabled)
@@ -506,6 +512,13 @@ public struct SimulatorSurface: View {
         } message: {
             Text("Everything on \(model.label.title) is deleted. This can't be undone.", bundle: #bundle)
         }
+    }
+
+    /// What a new `simulator.list` ask follows: another device model, a new link or another device list.
+    private struct OwnershipAsk: Equatable {
+        let session: ObjectIdentifier
+        let link: Int
+        let devices: [String]
     }
 
     /// Zoom works over a shown picture with nothing covering it.

@@ -7,6 +7,74 @@ import Testing
         HostSettings(autoName: .init(enabled: true, model: ["apple"]), xcslotShims: shims, userShimsInstalled: user)
     }
 
+    private func simSettings(isolation: Bool?, idle: Int?) -> HostSettings {
+        HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, xcslotSimIsolation: isolation,
+                     xcslotSimIdleShutdownMinutes: idle)
+    }
+
+    @Test func simulatorControlsFollowTheSettings() {
+        let on = BuildQueuePaneModel(settings: simSettings(isolation: true, idle: 45), pools: [])
+        #expect(on.simIsolation == true)
+        #expect(on.simIdleMinutes == 45)
+        #expect(on.simIdleEditable)
+        let off = BuildQueuePaneModel(settings: simSettings(isolation: false, idle: 0), pools: [])
+        #expect(off.simIsolation == false)
+        #expect(off.simIdleMinutes == 0)
+        #expect(!off.simIdleEditable)
+    }
+
+    @Test func unknownSimulatorSettingsHideTheirControls() {
+        let unknown = BuildQueuePaneModel(settings: simSettings(isolation: nil, idle: nil), pools: [])
+        #expect(unknown.simIsolation == nil)
+        #expect(unknown.simIdleMinutes == nil)
+        let loading = BuildQueuePaneModel(settings: nil, pools: [])
+        #expect(loading.simIsolation == nil)
+        #expect(loading.simIdleMinutes == nil)
+        let onlyIdle = BuildQueuePaneModel(settings: simSettings(isolation: nil, idle: 20), pools: [])
+        #expect(onlyIdle.simIdleEditable)
+    }
+
+    @Test func idleMinutesWriteOnlyInRange() {
+        #expect(BuildQueuePaneModel.simIdleValue(0) == .int(0))
+        #expect(BuildQueuePaneModel.simIdleValue(1440) == .int(1440))
+        #expect(BuildQueuePaneModel.simIdleValue(-1) == nil)
+        #expect(BuildQueuePaneModel.simIdleValue(1441) == nil)
+        #expect(BuildQueuePaneModel.simIsolationKey == "xcslot.simIsolation")
+        #expect(BuildQueuePaneModel.simIdleKey == "xcslot.simIdleShutdownMinutes")
+    }
+
+    @Test func quickIdleEditsStepFromThePendingValue() {
+        var edit = BuildQueuePaneModel.SimIdleEdit()
+        #expect(edit.shown(host: 20) == 20)
+        #expect(edit.edit(20, host: 20) == nil)
+        #expect(edit.edit(21, host: 20) == 21)
+        #expect(edit.shown(host: 20) == 21)
+        #expect(edit.edit(22, host: 20) == 22)
+        // The first write's echo, the second still in flight.
+        edit.hostChanged(21, writing: true)
+        #expect(edit.shown(host: 21) == 22)
+        edit.hostChanged(22, writing: true)
+        #expect(edit.pending == nil)
+        #expect(edit.shown(host: 22) == 22)
+    }
+
+    @Test func returningToTheOldValueBeforeTheEchoIsStillSent() {
+        var edit = BuildQueuePaneModel.SimIdleEdit()
+        #expect(edit.edit(45, host: 20) == 45)
+        #expect(edit.edit(20, host: 20) == 20)
+        #expect(edit.shown(host: 45) == 20)
+    }
+
+    @Test func aRefusalOrAnotherClientsValueDropsThePendingOne() {
+        var edit = BuildQueuePaneModel.SimIdleEdit()
+        _ = edit.edit(45, host: 20)
+        edit.reset()
+        #expect(edit.shown(host: 20) == 20)
+        _ = edit.edit(45, host: 20)
+        edit.hostChanged(5, writing: false)
+        #expect(edit.shown(host: 5) == 5)
+    }
+
     @Test func rowsFollowThePoolsInReportedOrder() {
         let model = BuildQueuePaneModel(
             settings: settings(),

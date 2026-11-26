@@ -27,6 +27,7 @@ How-it-works for per-session models and hosts. Invariants: `packages/PercolatorC
 - `stop()` waits for attaches (<= `attachWaitLimit` 5 s), then `simulator.detach` on the connection the last attach used (`attachSentOn`), then unfollow, `hold.leave()`. Daemon holds are per (connection, session); two views of one device share one stream id (later wins, other `.elsewhere`).
 - `fullScreenshot(_:chunkBytes:)` (#312): `simulator.screenshot.read` chunks in order on the current connection; `unexpectedResponse` on `size` outside 1...`SimulatorFullCapture.maxSize`, `chunkBytes <= 0`, wrong kind, `total != size`, empty chunk before the end, overshoot, no PNG signature, no udid; `ProtocolError` rethrown; cancellation checked before each chunk.
 - `SimulatorInput`: gate `canSendInput` = attachment + `.booted` + worker `.running` + capability `hid`. Refused `down` drops the whole gesture; `up` for a sent `down` always goes. `down`/`up` never coalesced; moves merged per 16 ms; batches <= 64; sends serialised. Seq per (connection, session) from 1; `reset()` ONLY when a follow lands on a different connection object, NOT on resubscribe over the same one. `stop()` lifts an open touch before detach.
+- Ownership (#1021): `refreshOwnership` sends `simulator.list` on the current link and keeps the owned udids (`ownedBySession`), re-marking every later state; refusal/failure keeps them, only the newest ask applies. `SimulatorSurface` asks per model, `linkGeneration` and udid list, and again when the picker opens (the run loop never asks).
 
 ## Attachments (#130, #271)
 

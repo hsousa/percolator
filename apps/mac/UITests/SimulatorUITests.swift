@@ -452,6 +452,29 @@ final class SimulatorUITests: PercolatorUITestCase {
         }
     }
 
+    /// A device registered to the session's checkout in xcslot's `sims.json` shows under "This session" (#1021).
+    func testThePickerListsTheSessionsOwnSimulatorFirst() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        try daemon.registerSimulator(FakeSimulator.off, worktree: seed.repo.path)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        element("toolbar-add").click()
+        XCTAssertTrue(element("add-simulator").waitForExistence(timeout: 5))
+        element("add-simulator").click()
+        XCTAssertTrue(element("simulator-surface").waitForExistence(timeout: 10))
+        element("simulator-device-button").click()
+        XCTAssertTrue(element("simulator-picker").waitForExistence(timeout: 5))
+        let header = element("simulatorPicker.section.session")
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "no This session section")
+        let own = element("simulator-picker-device-\(FakeSimulator.off)")
+        let other = element("simulator-picker-device-\(FakeSimulator.booted)")
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        XCTAssertTrue(other.waitForExistence(timeout: 5))
+        XCTAssertLessThan(header.frame.minY, own.frame.minY)
+        XCTAssertLessThan(own.frame.minY, other.frame.minY, "the session's device comes before the booted ones")
+    }
+
     /// The first `down` after the first `count` recorded events.
     private func waitForTouch(after count: Int) async throws -> (x: Double, y: Double) {
         try await daemon.poll("the fake worker received a touch", timeout: .seconds(10)) {

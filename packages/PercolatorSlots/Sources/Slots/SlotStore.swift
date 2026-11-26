@@ -100,7 +100,8 @@ public struct SlotStore: Sendable {
     /// `environment` and `readPressure` (`MemoryGate.gatingLevel`; read once: every pool sees one level).
     public func snapshot(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        readPressure: () -> Int32? = MemoryGate.kernelLevel
+        readPressure: () -> Int32? = MemoryGate.kernelLevel,
+        buildLock: (String) -> Int32? = BuildLock.holder
     ) throws -> StoreSnapshot {
         let kernel = readPressure()
         var scanned: [(name: String, live: [Ticket], priority: Priority?)] = []
@@ -124,15 +125,29 @@ public struct SlotStore: Sendable {
         let predicted = needed ? predictions.prediction(history) : .none
         let pools = scanned.map { name, live, priority in
             let active = priority.flatMap { $0.isActive(now: now) ? $0 : nil }
+            let running = Admission.holders(live), waiting = live.filter { $0.admittedAt == nil }
+            // No pool lock held here: probes never run under one (#1009).
+            let outside = Self.outsideHolds(Self.probedFolders(waiting: waiting, running: running), probe: buildLock)
             return StoreSnapshot.Pool(
-                name: name, budget: budget(pool: name, environment: environment), running: Admission.holders(live),
-                waiting: Admission.order(live.filter { $0.admittedAt == nil }, priority: active, now: now, predicted: predicted),
-                priority: active, memory: MemoryGate.gatingLevel(pool: name, environment: environment) { kernel }
+                name: name, budget: budget(pool: name, environment: environment), running: running,
+                waiting: Admission.order(waiting, priority: active, now: now, predicted: predicted),
+                priority: active, memory: MemoryGate.gatingLevel(pool: name, environment: environment) { kernel },
+                outsideHolds: outside.isEmpty ? nil : outside
             )
         }
         // No `devices` here: probing device locks can delay an acquirer, and the daemon refreshes this often
         // (`xcslot status` adds `devices.snapshot()`).
         return StoreSnapshot(pools: pools)
+    }
+
+    /// The folders to ask `BuildLock` about: waiting tickets' ones that no running ticket owns.
+    static func probedFolders(waiting: [Ticket], running: [Ticket]) -> Set<String> {
+        Set(waiting.compactMap(\.buildFolder)).subtracting(Admission.folders(running))
+    }
+
+    /// The `folders` an outside build holds: folder -> pid.
+    static func outsideHolds(_ folders: Set<String>, probe: (String) -> Int32?) -> [String: Int32] {
+        folders.reduce(into: [:]) { holds, folder in holds[folder] = probe(folder) }
     }
 
     /// Writes `priority` in every existing pool and in `xcode` (created if missing); `exclude` = nested worktrees left out.

@@ -353,7 +353,10 @@ struct RunCommand {
                 return .failed(error)
             }
             if result == .admitted { return .admitted(budget: budget, folderWait: folderWait) }
-            if case .waitingForFolder = result { folderWait = true }
+            switch result {
+            case .waitingForFolder, .waitingForOutsideBuild: folderWait = true
+            default: break
+            }
             if let lease, (try? devices.slotHoldingWaiter(for: lease.udids)) == true { return .yielded(folderWait: folderWait) }
             if let line = reporter.line(for: result, now: Date()) {
                 Console.error(line)
@@ -362,7 +365,7 @@ struct RunCommand {
             if ContinuousClock.now >= deadline {
                 switch result {
                 case .waitingForMemory(let level, _, _, _): return .gaveUp(memory: level, folder: nil)
-                case .waitingForFolder(let folder, _): return .gaveUp(memory: nil, folder: folder)
+                case .waitingForFolder(let folder, _), .waitingForOutsideBuild(let folder, _): return .gaveUp(memory: nil, folder: folder)
                 default: return .gaveUp(memory: nil, folder: nil)
                 }
             }

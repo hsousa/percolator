@@ -13,9 +13,13 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
         /// The memory gate's level for this pool when not `.normal` (`MemoryGate.level`, #696); nil otherwise, in
         /// older JSON, or an unknown value.
         public var memory: MemoryPressure?
+        /// Waiting tickets' build folders locked by a build outside the queue (folder: pid, `BuildLock`, #1009); nil = none
+        /// or older JSON.
+        public var outsideHolds: [String: Int32]?
 
         public init(
-            name: String, budget: Int, running: [Ticket], waiting: [Ticket], priority: Priority? = nil, memory: MemoryPressure? = nil
+            name: String, budget: Int, running: [Ticket], waiting: [Ticket], priority: Priority? = nil, memory: MemoryPressure? = nil,
+            outsideHolds: [String: Int32]? = nil
         ) {
             self.name = name
             self.budget = budget
@@ -23,6 +27,7 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
             self.waiting = waiting
             self.priority = priority
             self.memory = memory
+            self.outsideHolds = outsideHolds
         }
 
         public init(from decoder: any Decoder) throws {
@@ -33,6 +38,7 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
             waiting = try container.decode([Ticket].self, forKey: .waiting)
             priority = try container.decodeIfPresent(Priority.self, forKey: .priority)
             memory = try? container.decodeIfPresent(MemoryPressure.self, forKey: .memory)
+            outsideHolds = try? container.decodeIfPresent([String: Int32].self, forKey: .outsideHolds)
         }
 
         /// The level `ticket` waits on when only the memory gate holds it: `Admission.decide`'s rule (fits, pool not
@@ -41,8 +47,8 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
         public func memoryHold(_ ticket: Ticket, now: Date) -> MemoryPressure? {
             guard let memory, memory != .normal, used > 0,
                   let index = waiting.firstIndex(where: { Admission.isSame($0, ticket) }),
-                  folderHold(ticket, now: now) == nil,
-                  Admission.fits(index, line: waiting, free: max(1, budget) - used, idle: false, now: now, held: Admission.folders(running))
+                  folderHold(ticket, now: now) == nil, outsideHold(ticket) == nil,
+                  Admission.fits(index, line: waiting, free: max(1, budget) - used, idle: false, now: now, held: heldFolders)
             else { return nil }
             return memory
         }
@@ -54,11 +60,21 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
             if let holder = running.first(where: { $0.buildFolder == folder }) { return holder }
             guard let index = waiting.firstIndex(where: { Admission.isSame($0, ticket) }) else { return nil }
             let walk = Admission.walk(
-                index, line: waiting, free: max(1, budget) - used, idle: used == 0, now: now, held: Admission.folders(running)
+                index, line: waiting, free: max(1, budget) - used, idle: used == 0, now: now, held: heldFolders
             )
             guard case .folder(_, let ahead) = walk else { return nil }
             return ahead
         }
+
+        /// The pid of the outside build `ticket` waits on (#1009); nil when it runs, a running ticket holds its folder, or
+        /// nothing outside does.
+        public func outsideHold(_ ticket: Ticket) -> Int32? {
+            guard ticket.admittedAt == nil, let folder = ticket.buildFolder, !running.contains(where: { $0.buildFolder == folder })
+            else { return nil }
+            return outsideHolds?[folder]
+        }
+
+        private var heldFolders: Set<String> { Admission.folders(running).union((outsideHolds ?? [:]).keys) }
 
         /// Sum of the running tickets' weights.
         public var used: Int { running.reduce(0) { $0 + $1.weight } }

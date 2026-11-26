@@ -36,7 +36,7 @@ public enum SlotMemoryPressure: String, Codable, Hashable, Sendable {
 
 /// The build folder a waiting job needs and the job that holds it (105, #815): xcslot runs one build per folder (a
 /// second xcodebuild on one DerivedData folder fails). `holderID` = the holder's `SlotJob.id`: running, or waiting ahead
-/// and admitted first.
+/// and admitted first. An id no job has (`outside:<pid>`, #1009) = a build outside the queue.
 public struct SlotFolderWait: Codable, Hashable, Sendable {
     public var folder: String
     public var holderID: String

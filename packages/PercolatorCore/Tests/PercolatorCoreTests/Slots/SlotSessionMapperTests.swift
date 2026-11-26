@@ -166,6 +166,15 @@ import Testing
         #expect(snapshot.jobs.map(\.memoryWait) == [nil, nil, .warn, nil, .warn])
     }
 
+    /// #1009: a folder locked by a build outside the queue names a holder no job has.
+    @Test func outsideHeldJobsNameAHolderOutsideTheQueue() {
+        var held = Self.ticket(1, worktree: "/x")
+        held.buildFolder = "/dd/A"
+        let xcode = StoreSnapshot.Pool(name: "xcode", budget: 4, running: [], waiting: [held], outsideHolds: ["/dd/A": 77])
+        let snapshot = SlotSessionMapper.map(Self.store([xcode]), sessions: [], projects: [], caseInsensitive: { _ in false })
+        #expect(snapshot.jobs.map(\.folderWait) == [SlotFolderWait(folder: "/dd/A", holderID: "outside:77")])
+    }
+
     /// A ticket labelled as `test-vm.sh` labels both of a VM run's tickets.
     static func vmRun(_ seq: UInt64, pool: String, worktree: String = "/x", label: String = "ui vm", admitted: Bool = true) -> Ticket {
         var ticket = ticket(seq, pool: pool, worktree: worktree, admitted: admitted)

@@ -9,6 +9,8 @@ public enum AdmissionResult: Sendable, Equatable {
     /// `folder` (`Ticket.buildFolder`) is in use by `holder` (running), or will be by `holder` (unadmitted: a waiter
     /// ahead in line that gets in first) (#815). Takes no budget.
     case waitingForFolder(folder: String, holder: Ticket)
+    /// `folder`'s build database is locked by `pid`, a build outside the queue (`BuildLock`, #1009). Takes no budget.
+    case waitingForOutsideBuild(folder: String, pid: Int32)
 }
 
 /// Weighted admission by response ratio (#752), with backfill and aging (#688). Pure: the store calls it under the pool `.lock`.
@@ -58,11 +60,12 @@ public enum Admission {
     /// decision still checks fit against what is admitted, so older strict head-of-line binaries only under-admit.
     /// `budget` below 1 counts as 1. `predicted` orders the line (`order`). Build folder (#815): a running ticket on
     /// `own.buildFolder`, or a waiter ahead on it that gets in first, holds `own` (`.waitingForFolder`, before any fit or
-    /// memory check). Memory gate: under `memory` warn/critical (`MemoryGate.level`) a ticket that fits waits unless
+    /// memory check). `outside` = folders a build outside the queue holds (folder: pid, #1009): the same hold
+    /// (`.waitingForOutsideBuild`) unless a running ticket owns the folder (its own build locks it). Memory gate: under `memory` warn/critical (`MemoryGate.level`) a ticket that fits waits unless
     /// nothing runs.
     public static func decide(
         own: Ticket, live: [Ticket], budget: Int, priority: Priority?, now: Date, memory: MemoryPressure = .normal,
-        predicted: RunPrediction = .none
+        predicted: RunPrediction = .none, outside: [String: Int32] = [:]
     ) -> AdmissionResult {
         if own.admittedAt != nil { return .admitted }
         let budget = max(1, budget)
@@ -71,10 +74,12 @@ public enum Admission {
         if let folder = own.buildFolder, let holder = running.first(where: { $0.buildFolder == folder }) {
             return .waitingForFolder(folder: folder, holder: holder)
         }
+        if let folder = own.buildFolder, let pid = outside[folder] { return .waitingForOutsideBuild(folder: folder, pid: pid) }
         let used = usedWeight(running)
         let line = order(others.filter { $0.admittedAt == nil } + [own], priority: priority, now: now, predicted: predicted)
         let index = line.firstIndex { isSame($0, own) } ?? 0
-        switch walk(index, line: line, free: budget - used, idle: used == 0, now: now, held: folders(running)) {
+        let held = folders(running).union(outside.keys)
+        switch walk(index, line: line, free: budget - used, idle: used == 0, now: now, held: held) {
         case .noRoom: return .waiting(position: index + 1, used: used, budget: budget, holders: running)
         case .folder(let folder, let ahead): return .waitingForFolder(folder: folder, holder: ahead)
         case .fits: break
@@ -91,7 +96,7 @@ public enum Admission {
     }
 
     /// Whether `line[target]` gets capacity after every ticket ahead of it that fits reserves its weight and its build
-    /// folder. `held` = the running tickets' folders: a waiter ahead on one of them (or on one reserved ahead of it)
+    /// folder. `held` = the folders held by running tickets or outside builds: a waiter ahead on one of them (or on one reserved ahead of it)
     /// reserves nothing and never stops backfill (freed budget would not admit it).
     static func walk(_ target: Int, line: [Ticket], free: Int, idle: Bool, now: Date, held: Set<String>) -> Walk {
         var free = free, reserved = false

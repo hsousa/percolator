@@ -54,7 +54,8 @@ enum StatusCommand {
             }
             lines += table(pool.running.map { row("running", $0, now: now) } + pool.waiting.map { waiting in
                 // Held by its build folder (#815): who holds it, not just the age.
-                row("waiting", waiting, now: now) + (pool.folderHold(waiting, now: now).map { [folderText($0, now: now)] } ?? [])
+                row("waiting", waiting, now: now) + (pool.folderHold(waiting, now: now).map { [folderText($0, now: now)] }
+                    ?? pool.outsideHold(waiting).map { ["folder " + WaitMessage.outsideHolder(pid: $0)] } ?? [])
             })
         }
         // Device leases (#487): `held|waiting  UDID  project/worktree  label  pid N  age`, only when any exist.

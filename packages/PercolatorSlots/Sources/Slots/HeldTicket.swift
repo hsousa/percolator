@@ -37,43 +37,64 @@ public final class HeldTicket: Sendable {
 
     /// Sweeps stale tickets and decides under the pool `.lock`. On admission the ticket is rewritten with `admittedAt`
     /// (temp file + rename) and the new inode is locked before the old fd closes, so it never looks stale.
-    /// The sweep also reaps overdue holders (`SlotStore.reapOverdue`): `terminate` gets their pid.
+    /// The sweep also reaps overdue holders (`SlotStore.reapOverdue`): `terminate` gets their pid. `buildLock` probes a
+    /// waiting ticket's build folder for an outside build (#1009).
     public func tryAdmit(
         budget: Int,
         now: Date,
         memory: MemoryPressure = .normal,
         terminate: @escaping Terminate = SlotStore.terminateWithSIGTERM,
-        grace: TimeInterval = SlotStore.overdueGrace
+        grace: TimeInterval = SlotStore.overdueGrace,
+        buildLock: (String) -> Int32? = BuildLock.holder
     ) throws -> AdmissionResult {
-        // Predictions only when the line needs them (`Admission.needsPrediction`), read outside the lock: decoding the
-        // history must never hold it. At most two passes (the second always has them).
-        var predicted: RunPrediction?
+        // Predictions (only when the line needs them) and outside build locks are read outside the lock: decoding the
+        // history or probing a folder must never hold it. Each is read once, so at most three passes.
+        var inputs = LineInputs()
         while true {
-            if let result = try attempt(budget: budget, now: now, memory: memory, terminate: terminate, grace: grace, predicted: predicted) {
-                return result
+            switch try attempt(budget: budget, now: now, memory: memory, terminate: terminate, grace: grace, inputs: inputs) {
+            case .decided(let result): return result
+            case .needsPredictions: inputs.predicted = store.predictions.prediction(store.history)
+            case .needsProbe(let folders): inputs.outside = SlotStore.outsideHolds(folders, probe: buildLock)
             }
-            predicted = store.predictions.prediction(store.history)
         }
     }
 
-    /// One `tryAdmit` pass under the lock; nil = the line needs predictions and `predicted` is nil (nothing changed).
+    /// What `Admission.decide` takes that is read without the pool lock; nil = not read yet.
+    private struct LineInputs {
+        var predicted: RunPrediction?
+        /// A folder first seen after the probe counts as free (fail open; the next wake probes it).
+        var outside: [String: Int32]?
+    }
+
+    private enum Attempt {
+        case decided(AdmissionResult)
+        /// Nothing changed: read the input and try again.
+        case needsPredictions
+        case needsProbe(Set<String>)
+    }
+
+    /// One `tryAdmit` pass under the lock.
     private func attempt(
-        budget: Int, now: Date, memory: MemoryPressure, terminate: @escaping Terminate, grace: TimeInterval, predicted: RunPrediction?
-    ) throws -> AdmissionResult? {
+        budget: Int, now: Date, memory: MemoryPressure, terminate: @escaping Terminate, grace: TimeInterval, inputs: LineInputs
+    ) throws -> Attempt {
         let pool = ticket.pool
         return try FileLock.withLock(at: store.lockPath(pool)) {
-            try state.withLock { state -> AdmissionResult? in
+            try state.withLock { state -> Attempt in
                 guard !state.released else { throw SlotError.released }
-                if state.ticket.admittedAt != nil { return .admitted }
+                if state.ticket.admittedAt != nil { return .decided(.admitted) }
                 let live = try store.scan(pool, reaping: .init(now: now, grace: grace, terminate: terminate)).live
                 let priority = store.readPriority(pool)
                 let waiting = live.filter { $0.admittedAt == nil }
-                if predicted == nil, Admission.needsPrediction(waiting, priority: priority, now: now) { return nil }
-                let predicted = predicted ?? .none
+                if inputs.predicted == nil, Admission.needsPrediction(waiting, priority: priority, now: now) { return .needsPredictions }
+                if inputs.outside == nil {
+                    let folders = SlotStore.probedFolders(waiting: waiting, running: Admission.holders(live))
+                    if !folders.isEmpty { return .needsProbe(folders) }
+                }
                 let result = Admission.decide(
-                    own: state.ticket, live: live, budget: budget, priority: priority, now: now, memory: memory, predicted: predicted
+                    own: state.ticket, live: live, budget: budget, priority: priority, now: now, memory: memory,
+                    predicted: inputs.predicted ?? .none, outside: inputs.outside ?? [:]
                 )
-                guard result == .admitted else { return result }
+                guard result == .admitted else { return .decided(result) }
                 var admitted = state.ticket
                 admitted.admittedAt = now
                 let (data, onDisk) = try StoreCoding.encodeRoundTrip(admitted)
@@ -83,7 +104,7 @@ public final class HeldTicket: Sendable {
                 state.ticket = onDisk
                 state.usedAtAdmission = Admission.used(besides: onDisk, live: live)
                 state.prioritizedAtAdmission = priority.map { $0.isActive(now: now) && $0.matches(onDisk) } ?? false
-                return .admitted
+                return .decided(.admitted)
             }
         }
     }

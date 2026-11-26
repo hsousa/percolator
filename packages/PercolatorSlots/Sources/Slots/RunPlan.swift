@@ -433,7 +433,8 @@ public enum WaitMessage {
     /// `xcslot: waiting for xcode (4/4 used, 2nd in line): snout/snt-2 "test --ui" 6m [2], …`; empty when admitted.
     /// Memory gate (#685): `xcslot: waiting for memory (pressure warn, xcode 1/3 used): percolator/ptr-3 "build" 1m [1]`.
     /// Build folder (#815): `xcslot: waiting: <folder> in use by percolator/ptr-3 "build" 1m [1]` (`next for` when the
-    /// holder is a waiter ahead that gets in first).
+    /// holder is a waiter ahead that gets in first). Outside build (#1009): `… <folder> in use by a build outside xcslot
+    /// (pid 123)`.
     public static func render(pool: String, result: AdmissionResult, now: Date) -> String {
         var line: String
         let holders: [Ticket]
@@ -448,6 +449,8 @@ public enum WaitMessage {
             holders = running
         case .waitingForFolder(let folder, let holder):
             return "xcslot: waiting: \(folder) \(folderHolder(holder, now: now))"
+        case .waitingForOutsideBuild(let folder, let pid):
+            return "xcslot: waiting: \(folder) \(outsideHolder(pid: pid))"
         }
         if !holders.isEmpty {
             line += ": " + holders.map { describe($0, now: now) }.joined(separator: ", ")
@@ -460,6 +463,9 @@ public enum WaitMessage {
     public static func folderHolder(_ holder: Ticket, now: Date) -> String {
         "\(holder.admittedAt == nil ? "next for" : "in use by") \(describe(holder, now: now))"
     }
+
+    /// `in use by a build outside xcslot (pid N)` (#1009), in the wait line and `xcslot status`.
+    public static func outsideHolder(pid: Int32) -> String { "in use by a build outside xcslot (pid \(pid))" }
 
     /// `project/worktree-basename "label" age [weight]`.
     static func describe(_ ticket: Ticket, now: Date) -> String {
@@ -545,6 +551,7 @@ public struct WaitReporter: Sendable {
         var memory: MemoryPressure?
         var folder: String?
         var folderInUse = false
+        var outsidePID: Int32?
     }
 
     public let pool: String
@@ -561,6 +568,8 @@ public struct WaitReporter: Sendable {
             key = Key(holders: holders.map(\.seq), position: 1, used: used, memory: level)
         case .waitingForFolder(let folder, let holder):
             key = Key(holders: [holder.seq], position: 0, used: 0, folder: folder, folderInUse: holder.admittedAt != nil)
+        case .waitingForOutsideBuild(let folder, let pid):
+            key = Key(holders: [], position: 0, used: 0, folder: folder, outsidePID: pid)
         }
         guard key != last else { return nil }
         last = key

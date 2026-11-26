@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
@@ -47,9 +48,40 @@ import PercolatorProtocol
     private func limited(_ rig: Rig) async throws {
         try rig.f.fake.enqueue(Self.limitTurn + FakeLine.textTurn(reply: "Back"))
         try await rig.f.manager.prompt(AgentPromptParams(agentID: rig.agent, text: "go"))
-        #expect(await TerminalProbe.eventually { await rig.f.store.session(rig.session.id)?.agents[0].limit != nil })
-        #expect(await TerminalProbe.eventually { await !rig.f.agents.isInTurn(rig.agent) })
+        await turnRecorded(rig)
         await rig.clock.waitForSleepers(1)
+    }
+
+    /// The limit turn's end is in the store, so both of its limit reports have armed the reset timer (#970). Neither the
+    /// stored limit nor `isInTurn` says that: both can hold before the second report is recorded.
+    private func turnRecorded(_ rig: Rig) async {
+        #expect(await waitFor { await rig.f.store.session(rig.session.id)?.unread == true })
+        #expect(await rig.f.store.session(rig.session.id)?.agents[0].limit != nil)
+        #expect(await waitFor { await !rig.f.agents.isInTurn(rig.agent) })
+    }
+
+    /// #970: the limit turn reports two limits and each re-arms the reset timer, so a clock advanced between them leaves
+    /// the second timer's deadline out of reach.
+    @Test func theClockIsNotAdvancedBeforeTheSecondLimitReportRearmsTheTimer() async throws {
+        let rig = try await rig(enabled: true)
+        defer { rig.f.temp.remove() }
+        let gate = Gate()
+        defer { gate.open() }
+        let reports = Mutex(0)
+        await rig.f.agents.setBeforeRecordForTesting { update in
+            guard case .limitReached = update, reports.withLock({ $0 += 1; return $0 }) == 2 else { return }
+            await gate.wait()
+        }
+        let returned = Mutex(false)
+        let waiting = Task {
+            try await limited(rig)
+            returned.withLock { $0 = true }
+        }
+        defer { waiting.cancel() }
+        #expect(await waitFor { gate.entered == 1 })
+        #expect(await staysFalse(for: .milliseconds(200)) { returned.withLock { $0 } })
+        gate.open()
+        try await waiting.value
     }
 
     @Test func theSettingIsOffByDefault() throws {
@@ -106,8 +138,7 @@ import PercolatorProtocol
         defer { rig.f.temp.remove() }
         try rig.f.fake.enqueue(Self.limitTurn)
         try await rig.f.manager.prompt(AgentPromptParams(agentID: rig.agent, text: "go"))
-        #expect(await TerminalProbe.eventually { await rig.f.store.session(rig.session.id)?.agents[0].limit != nil })
-        #expect(await TerminalProbe.eventually { await !rig.f.agents.isInTurn(rig.agent) })
+        await turnRecorded(rig)
         let stored = try #require(await rig.f.store.session(rig.session.id))
         try await rig.f.agents.enqueuePrompt("second", agent: rig.agent, in: stored)
         await rig.clock.waitForSleepers(1)

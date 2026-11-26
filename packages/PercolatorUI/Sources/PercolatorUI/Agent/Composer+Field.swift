@@ -21,6 +21,13 @@ extension Composer {
         }
     }
 
+    /// This platform has a text field (iOS: the UITextView twin, #437).
+    #if os(macOS)
+    static let hasField = true
+    #else
+    static let hasField = false
+    #endif
+
     /// `slashAnchor`: the model UTF-16 offset of the popover's token `/` while it shows (the field reports where it is, #280).
     @ViewBuilder func field(slashAnchor: Int?) -> some View {
         #if os(macOS)

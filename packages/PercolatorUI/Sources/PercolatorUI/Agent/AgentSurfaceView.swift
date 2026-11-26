@@ -66,7 +66,7 @@ public struct AgentSurfaceView: View {
     #endif
     /// The host's per-agent state for this agent (ADR 0016); nil: `ownState`.
     let state: AgentSurfaceState?
-    /// Stands in for a host that owns none (iOS until #643, package tests): lives and dies with this view.
+    /// Stands in for a host that owns none (iOS until #796, package tests): lives and dies with this view.
     @State private var ownState = AgentSurfaceState()
     /// Per-agent view state (follow and jump requests, the composer's model): never `@State` here.
     private var surface: AgentSurfaceState { state ?? ownState }
@@ -251,7 +251,7 @@ public struct AgentSurfaceView: View {
                         answer: onAnswerSpawn
                     )
                     .id(request.id)
-                    .padding(.horizontal, AgentSurfaceRules.blockInset)
+                    .agentBlockInset()
                     .contentColumn()
                 }
             }
@@ -264,7 +264,7 @@ public struct AgentSurfaceView: View {
                         answer: onAnswerHeld
                     )
                     .id(message.id)
-                    .padding(.horizontal, AgentSurfaceRules.blockInset)
+                    .agentBlockInset()
                     .contentColumn()
                 }
             }
@@ -290,7 +290,7 @@ public struct AgentSurfaceView: View {
                     .font(.callout)
                     .foregroundStyle(.statusError)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, AgentSurfaceRules.blockInset)
+                    .agentBlockInset()
                     .padding(.vertical, Spacing.xs)
                     .contentColumn()
                     .transition(.opacity)
@@ -408,7 +408,7 @@ public struct AgentSurfaceView: View {
             }
             // A click on the request chooses this surface, so its keys bind (as a click in the composer does).
             .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
-            .padding(.horizontal, AgentSurfaceRules.blockInset)
+            .agentBlockInset()
             .contentColumn()
         }
     }
@@ -454,7 +454,7 @@ public struct AgentSurfaceView: View {
         let target = composerTarget
         // Focuses the composer only while it still shows this agent when the take is answered (#794).
         let focus = shown.focus($composerFocused, for: session.agentID)
-        return QueueActions(
+        var actions = QueueActions(
             sendNow: { [session] id in
                 surface.follow()
                 Task { await session.sendNow(id) }
@@ -471,6 +471,8 @@ public struct AgentSurfaceView: View {
             },
             canEdit: edit.canEdit, locked: locked, revision: edit.revision
         )
+        actions.offersEdit = Composer.hasField
+        return actions
     }
 }
 
@@ -480,10 +482,23 @@ struct EmptyStateChange: Equatable {
     let shows: Bool
 }
 
+extension View {
+    /// The side inset of the agent surface's content (`AgentSurfaceRules.blockInset`) at the view's size class.
+    func agentBlockInset() -> some View { modifier(AgentBlockInset()) }
+}
+
+private struct AgentBlockInset: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, AgentSurfaceRules.blockInset(sizeClass))
+    }
+}
+
 enum AgentSurfaceRules {
     /// The horizontal inset of the blocks between the transcript and the composer (todo strip, pending requests, limit
     /// banner), so their content lines up.
-    static let blockInset = Spacing.xxl
+    static func blockInset(_ sizeClass: UserInterfaceSizeClass?) -> CGFloat { sizeClass == .compact ? Spacing.xl : Spacing.xxl }
 
     /// A live agent that has never said or been told anything: invite the first prompt instead of a blank transcript.
     static func showsEmptyState(phase: AgentSession.Phase, hasItems: Bool, isTurnActive: Bool, mode: AgentMode) -> Bool {

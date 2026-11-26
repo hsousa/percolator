@@ -1,0 +1,8 @@
+#!/bin/zsh -f
+# The recorded fake `claude` of the iOS UI lane (#982, `FixtureSpec.fakeClaudeTurn`): signed in, reads past the
+# daemon's unanswered control requests to the prompt, replays the recorded text turn and idles. Checked in and never
+# rewritten (Gatekeeper scans each new executable once).
+[[ $1 == auth ]] && { print -r -- '{"loggedIn":true,"email":"ui@example.com"}'; exit 0 }
+while IFS= read -r input || exit 0; [[ $input == *'"type":"control_request"'* ]]; do :; done
+cat -- ${0:A:h}/../../Tests/PercolatorCoreTests/Fixtures/claude/text-turn.jsonl
+while IFS= read -r input; do :; done

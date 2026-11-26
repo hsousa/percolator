@@ -167,6 +167,14 @@ import Testing
 }
 
 @Suite(.timeLimit(.minutes(1))) struct ComposerQueueTests {
+    /// #982: with no text field there is nothing to send, so the capsule shows only to interrupt or to say something.
+    @Test func aComposerWithoutAFieldShowsOnlyWhenItHasSomethingToDo() {
+        #expect(ComposerState.showsCapsule(hasField: true, showsInterrupt: false, hasMessage: false))
+        #expect(!ComposerState.showsCapsule(hasField: false, showsInterrupt: false, hasMessage: false))
+        #expect(ComposerState.showsCapsule(hasField: false, showsInterrupt: true, hasMessage: false))
+        #expect(ComposerState.showsCapsule(hasField: false, showsInterrupt: false, hasMessage: true))
+    }
+
     @Test func sendShowsBesideInterruptOnlyWithTextWhileATurnRuns() {
         #expect(ComposerState.showsSendWhileBusy(text: "second", isTurnActive: true))
         #expect(!ComposerState.showsSendWhileBusy(text: "", isTurnActive: true))

@@ -1,5 +1,6 @@
 import PercolatorClient
 import PercolatorProtocol
+import SwiftUI
 import Testing
 @testable import PercolatorUI
 
@@ -25,9 +26,17 @@ import Testing
         #expect(!AgentSurfaceRules.showsEmptyState(phase: phase, hasItems: false, isTurnActive: false, mode: .rendered))
     }
 
-    @Test func theLimitBannerLinesUpWithThePendingRequests() {
-        #expect(LimitBanner.horizontalPadding == AgentSurfaceRules.blockInset)
-        #expect(AgentSurfaceRules.blockInset == Spacing.xxl)
+    /// #718: the transcript, banners and request cards line up 16 pt in at compact width, 24 pt otherwise (the Mac
+    /// reports no size class).
+    @Test func theEmptyStateOnlyInvitesTypingWhereThereIsAField() {
+        #expect(AgentEmptyState.message(hasField: true) == "Message the agent below to give it its first task.")
+        #expect(AgentEmptyState.message(hasField: false) == "Give it its first task from Percolator on your Mac.")
+    }
+
+    @Test func contentIsInset16AtCompactWidthAnd24Otherwise() {
+        #expect(AgentSurfaceRules.blockInset(.compact) == Spacing.xl)
+        #expect(AgentSurfaceRules.blockInset(.regular) == Spacing.xxl)
+        #expect(AgentSurfaceRules.blockInset(nil) == Spacing.xxl)
     }
 
     @Test func theForkRevisionFollowsTheRunningTurnAndForkHidesInATerminal() {

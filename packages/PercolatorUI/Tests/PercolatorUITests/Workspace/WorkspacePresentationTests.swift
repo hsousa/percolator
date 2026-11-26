@@ -134,6 +134,24 @@ import Testing
         #expect(p.shown == [.diff])
     }
 
+    // MARK: Surface focus
+
+    /// Two surfaces on screen bind the pending-request shortcuts once: only one holds focus.
+    @Test func oneShownTabHoldsTheSurfaceFocus() {
+        let first = Surface.agent(Self.core)
+        let beside = Surface.agent(Self.second)
+        let layout = SessionLayout(main: [first], side: [beside], sideCollapsed: false)
+        let holders = { (p: WorkspacePresentation) in [first, beside].filter(p.holdsSurfaceFocus) }
+        #expect(holders(Self.presentation(layout, isCompact: false)) == [first])
+        #expect(holders(Self.presentation(layout, focus: beside, isCompact: false)) == [beside])
+        #expect(holders(Self.presentation(layout, focus: .terminal(Self.gone), isCompact: false)) == [first])
+        #expect(holders(Self.presentation(layout)) == [first])
+        #expect(holders(Self.presentation(layout, focus: beside)) == [beside])
+        var collapsed = layout
+        collapsed.sideCollapsed = true
+        #expect(holders(Self.presentation(collapsed, focus: beside, isCompact: false)) == [first], "a hidden tab")
+    }
+
     // MARK: Regular columns
 
     @Test func regularShowsMainsSelectionAndTheLastPickedSecondaryRegion() {

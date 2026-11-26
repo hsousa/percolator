@@ -24,6 +24,8 @@ final class AppModel {
     /// The name this device pairs under, chosen on the pairing sheet (#433).
     @ObservationIgnored let deviceNames: DeviceNameDefaults
     @ObservationIgnored private let lifecycle: HostsLifecycle?
+    /// Each host's registries (#982), nil while unavailable.
+    @ObservationIgnored private(set) var scopes: HostScopes?
     /// What each foreground scene shows (#728): each host's store reports its share as `session.visible`.
     @ObservationIgnored private let shown = ViewingWindows()
 
@@ -47,6 +49,9 @@ final class AppModel {
             self.lifecycle = lifecycle
             deviceNames = names
             phase = .ready(hosts, flavor)
+            let scopes = HostScopes(hosts: hosts, isUITesting: options.isUITesting, viewing: shown)
+            self.scopes = scopes
+            scopes.start()
             lifecycle.start()
         } catch {
             lifecycle = nil

@@ -3,8 +3,9 @@ import Foundation
 /// What a test asks the harness for (`POST /daemons` body): a project of that name with these sessions. `sessions[0]`
 /// is a root session named after the project; every later name is a new worktree session. `group` (#621): more
 /// projects (each with one root session named after it) in one sidebar group, listed before `project`, which
-/// stays top-level. `archived` (#892): later session names archived once made (a project page's history). Missing keys
-/// take the defaults.
+/// stays top-level. `archived` (#892): later session names archived once made (a project page's history). `fakeClaudeTurn`
+/// (#982): `claude` is the recorded fake (`fake-claude`) and the root session's agent has run one turn
+/// (`prompt` -> "Hello from Claude."). Missing keys take the defaults.
 public struct FixtureSpec: Codable, Equatable, Sendable {
     public static let maxSessions = 8
     public static let maxGroupProjects = 4
@@ -23,8 +24,16 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     public var sessions: [String]
     public var group: Group?
     public var archived: [String]
+    public var fakeClaudeTurn: Bool
 
-    public init(project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = []) {
+    /// The prompt a `fakeClaudeTurn` fixture sends.
+    public static let prompt = "Say hello to the phone"
+
+    public init(
+        project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = [],
+        fakeClaudeTurn: Bool = false
+    ) {
+        self.fakeClaudeTurn = fakeClaudeTurn
         self.project = project
         self.sessions = sessions
         self.group = group
@@ -37,6 +46,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         sessions = try container.decodeIfPresent([String].self, forKey: .sessions) ?? ["main"]
         group = try container.decodeIfPresent(Group.self, forKey: .group)
         archived = try container.decodeIfPresent([String].self, forKey: .archived) ?? []
+        fakeClaudeTurn = try container.decodeIfPresent(Bool.self, forKey: .fakeClaudeTurn) ?? false
     }
 
     /// Why the spec can't be built, nil when it can: names become directory and branch names, so only `[A-Za-z0-9._-]`,

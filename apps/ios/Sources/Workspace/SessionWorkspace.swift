@@ -10,6 +10,8 @@ import SwiftUI
 struct SessionWorkspace: View {
     let session: Session
     let host: HostConnection
+    /// The host's registries; nil for a moment after the host is added or its store replaced (`HostScopes`).
+    let scope: HostScope?
     @Binding var scene: ClientSceneState
 
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -45,9 +47,14 @@ struct SessionWorkspace: View {
     var body: some View {
         let presentation = presentation
         content(presentation)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(session.name)
-            .accessibilityIdentifier("session.detail")
+            // A marker behind the content, never a container around it: SwiftUI merges a container with the one the
+            // shown surface makes, and one of the two ids (`agent-surface`) is lost.
+            .background {
+                Color.clear
+                    .accessibilityElement()
+                    .accessibilityLabel(session.name)
+                    .accessibilityIdentifier("session.detail")
+            }
             .navigationTitle(session.name)
             .navigationSubtitle(subtitle(presentation))
             .navigationBarTitleDisplayMode(.inline)
@@ -119,9 +126,19 @@ struct SessionWorkspace: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Every surface is a placeholder until its iOS twin lands (#436-#444).
+    /// The agent surface (#982); every other surface is a placeholder until its iOS twin lands (#437-#444).
     @ViewBuilder private func surface(_ surface: Surface?) -> some View {
-        if let surface {
+        if case .agent(let id)? = surface {
+            if let scope, scope.store === host.store {
+                // No `.id`: one tab for every agent shown here (ADR 0016).
+                AgentTab(
+                    agentID: id, session: session, scope: scope, hostName: host.name,
+                    hasSurfaceFocus: presentation.holdsSurfaceFocus(.agent(id)), scene: $scene
+                )
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if let surface {
             SurfacePlaceholderView(placeholder: SurfacePlaceholder(surface: surface, session: session, hostName: host.name))
         } else {
             Color.clear

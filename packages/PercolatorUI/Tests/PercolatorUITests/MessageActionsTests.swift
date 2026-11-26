@@ -196,6 +196,14 @@ import Testing
         #expect(recorder.calls == ["copy:then run the tests", "edit:q1", "cancel:q1", "send-now:q1"])
     }
 
+    /// A composer without a field (iOS until #437) can't take the text back: Edit would lose the message.
+    @Test func withoutAnEditorAQueuedMessageOffersNoEdit() throws {
+        let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: false)))
+        var context = queueContext(QueueRecorder())
+        context.queue?.offersEdit = false
+        #expect(MessageActions.actions(for: target, context: context).map(\.id) == ["copy", "cancel", "send-now"])
+    }
+
     /// The queue's actions belong to queued rows only.
     @Test func promptsAndRepliesNeverGetQueueActions() {
         for kind in [MessageKind.prompt, .reply] {

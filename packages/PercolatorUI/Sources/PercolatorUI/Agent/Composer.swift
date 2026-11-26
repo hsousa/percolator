@@ -73,6 +73,12 @@ enum ComposerState {
     /// can queue as Return does.
     static func showsSendWhileBusy(text: String, isTurnActive: Bool) -> Bool { isTurnActive && !isEmpty(text) }
 
+    /// Whether the composer draws at all: always with a field. Without one (iOS until #437) only while it has something
+    /// to offer or say: Interrupt, a notice or a failure.
+    static func showsCapsule(hasField: Bool, showsInterrupt: Bool, hasMessage: Bool) -> Bool {
+        hasField || showsInterrupt || hasMessage
+    }
+
     /// Nothing but whitespace: nothing a queued message's Edit would overwrite.
     static func isEmpty(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -305,7 +311,9 @@ struct Composer: View {
         let anchorOffset = state.map { SlashAnchorRules.offset(of: $0.token, in: text) }
         let anchor = anchorOffset.map { SlashAnchorRules.anchor(for: slashAnchorReport, offset: $0, in: text) }
             .map { $0.offsetBy(dx: slashFieldFrame.minX, dy: slashFieldFrame.minY) } ?? .pending
-        attachmentHandling(capsule(slashAnchor: anchorOffset))
+        let drawn = ComposerState.showsCapsule(
+            hasField: Self.hasField, showsInterrupt: showsInterrupt, hasMessage: notice != nil || session.failure != nil)
+        attachmentHandling(Group { if drawn { capsule(slashAnchor: anchorOffset) } })
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashCapsuleFrame = $0 }
             .preference(key: SlashPopoverRequestKey.self, value: state.map { state in
                 SlashPopoverRequest(
@@ -373,7 +381,7 @@ struct Composer: View {
                     .keyboardShortcut(".", modifiers: .command)
                     .help(Text("Interrupt (Esc)", bundle: .module))
                     .accessibilityIdentifier("composer-interrupt")
-                } else {
+                } else if Self.hasField {
                     sendButton
                 }
             }

@@ -5,8 +5,6 @@ import SwiftUI
 /// Above the composer while the provider refuses the agent's model (#814): which model, where it came from, and a fix
 /// written to that layer (`ModelProblemFix`). Never drops a model by itself: the person picks.
 struct ModelProblemBanner: View {
-    nonisolated static let horizontalPadding = AgentSurfaceRules.blockInset
-
     let problem: AgentModelProblem
     let providerName: String
     /// The models Pick model… offers (the provider's catalog, else its built-in aliases); the refused one is left out.
@@ -37,7 +35,7 @@ struct ModelProblemBanner: View {
             .fixedSize()
             .accessibilityIdentifier("model-problem-pick")
         }
-        .padding(.horizontal, Self.horizontalPadding)
+        .agentBlockInset()
         .padding(.vertical, Spacing.m)
         .background(.statusError.opacity(0.10))
         .accessibilityElement(children: .contain)

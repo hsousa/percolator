@@ -94,13 +94,9 @@ struct FilesTab: View {
         )
     }
 
-    /// The session's folder on its host (the daemon's rule: the project's path for a root session, else the worktree's);
-    /// nil while the project is unknown.
+    /// Where the session's files live (`AgentSurfaceInputs.workspaceRoot`).
     static func workspaceRoot(of session: Session, projects: [Project]) -> String? {
-        switch session.workspace {
-        case .root: projects.first { $0.id == session.projectID }?.path
-        case .worktree(let path, _, _, _): path
-        }
+        AgentSurfaceInputs.workspaceRoot(of: session, projects: projects)
     }
 
     /// The absolute file URL of a workspace-relative path (`""` is the workspace itself).

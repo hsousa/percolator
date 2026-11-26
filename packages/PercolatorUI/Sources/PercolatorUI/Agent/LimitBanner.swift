@@ -6,9 +6,6 @@ import SwiftUI
 /// can do. A wait, not a failure, so it uses the waiting tone. It re-reads the clock every 30 s, so a limit that passes
 /// its reset disappears without waiting for the daemon to clear it.
 struct LimitBanner: View {
-    /// The content's horizontal inset: the background spans the surface, the content lines up with the blocks above.
-    nonisolated static let horizontalPadding = AgentSurfaceRules.blockInset
-
     let limit: AgentLimit
     let accountName: String?
     /// The accounts the session can switch to; empty when it can't (locked, or no other account).
@@ -60,7 +57,8 @@ struct LimitBanner: View {
                 .accessibilityIdentifier("limit-switch-account")
             }
         }
-        .padding(.horizontal, Self.horizontalPadding)
+        // The background spans the surface, the content lines up with the blocks above.
+        .agentBlockInset()
         .padding(.vertical, Spacing.m)
         .background(.statusWaiting.opacity(0.12))
         .accessibilityElement(children: .contain)

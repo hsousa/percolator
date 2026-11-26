@@ -61,7 +61,8 @@ public enum NewTabKind: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
-/// What a tab without an iOS surface yet shows (#435): never a blank view. Pure, so the copy is tested.
+/// What a tab without an iOS surface yet shows (#435; every kind but the agent, #982): never a blank view. Pure, so the
+/// copy is tested.
 public struct SurfacePlaceholder: Equatable, Sendable {
     public let title: String
     public let symbol: String

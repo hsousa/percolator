@@ -52,6 +52,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
     public let canToggleSecondary: Bool
     /// The unseen marks still standing: shown or closed tabs dropped. Store this back.
     public let prunedUnseen: Set<Surface>
+    private let focus: Surface?
 
     public init(
         session: Session, selection: SurfaceSelection, focus: Surface?, lastSecondary: LayoutRegion?,
@@ -60,6 +61,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
         let layout = session.effectiveLayout
         self.layout = layout
         self.isCompact = isCompact
+        self.focus = focus
         let resolved = selection.resolved(in: layout)
         let liveFocus = focus.flatMap { layout.region(of: $0) != nil ? $0 : nil }
         compactShown = liveFocus ?? resolved.main ?? Self.regions.lazy.compactMap { layout.surfaces(in: $0).first }.first
@@ -109,6 +111,13 @@ public struct WorkspacePresentation: Equatable, Sendable {
     /// The tabs on screen: compact's one, or regular's main + secondary.
     public var shown: Set<Surface> {
         isCompact ? Set([compactShown].compactMap(\.self)) : Set([mainShown, secondaryShown].compactMap(\.self))
+    }
+
+    /// The one tab on screen whose surface answers the keyboard (an agent's pending-request shortcuts): the focused tab
+    /// while shown, else compact's tab or main's.
+    public func holdsSurfaceFocus(_ surface: Surface) -> Bool {
+        let fallback = isCompact ? compactShown : mainShown
+        return surface == focus.flatMap { shown.contains($0) ? $0 : nil } ?? fallback
     }
 
     public func row(for surface: Surface) -> Row? {

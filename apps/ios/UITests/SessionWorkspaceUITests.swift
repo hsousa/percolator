@@ -1,8 +1,8 @@
 import XCTest
 
 /// The session workspace (#435) against a fixture daemon: the tab button's popover lists the daemon layout by area,
-/// New Tab… opens a tab where asked (Side by default), every surface shows its placeholder, and a tab closes through
-/// the daemon. Regular width shows the secondary column.
+/// New Tab… opens a tab where asked (Side by default), the agent tab shows its surface and the others their
+/// placeholder, and a tab closes through the daemon. Regular width shows the secondary column.
 final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
@@ -30,11 +30,10 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "workspace.tabs.popover").waitForExistence(timeout: 5))
     }
 
-    func testTheAgentTabShowsItsPlaceholderAndIsListedInMain() async throws {
+    func testTheAgentTabShowsItsSurfaceAndIsListedInMain() async throws {
         let app = try await openFeature()
-        let placeholder = element(app, "workspace.placeholder")
-        XCTAssertTrue(placeholder.waitForExistence(timeout: 10))
-        XCTAssertTrue(placeholder.label.contains("Agent tabs aren’t on iOS yet"), placeholder.label)
+        XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10))
+        XCTAssertFalse(element(app, "workspace.placeholder").exists)
 
         openTabs(app)
         XCTAssertTrue(element(app, "workspace.section.main").exists)
@@ -74,7 +73,8 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         let close = app.buttons["Close Tab"]
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.tap()
-        XCTAssertTrue(waitForLabel(placeholder, containing: "Agent tabs"), placeholder.label)
+        XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10))
+        XCTAssertTrue(placeholder.waitForNonExistence(timeout: 5))
         // The popover stays up after a row action: the row and its emptied area are gone from it.
         XCTAssertTrue(files.waitForNonExistence(timeout: 5))
         XCTAssertFalse(element(app, "workspace.section.side").exists)

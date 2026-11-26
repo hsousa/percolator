@@ -14,6 +14,8 @@ struct FixtureSpec: Encodable {
     /// Later session names archived once made (#892).
     var archived: [String] = []
     var group: Group?
+    /// The recorded fake `claude`, and one turn run in the home session (#982).
+    var fakeClaudeTurn = false
 }
 
 /// The harness's answer (`FixtureInfo`): one fresh `percolatord` on the Mac with the fixture and an open invitation.

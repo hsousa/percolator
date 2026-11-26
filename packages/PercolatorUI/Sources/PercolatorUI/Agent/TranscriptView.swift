@@ -25,6 +25,9 @@ public struct TranscriptView: View {
     @State private var obscuredTop = 0.0
     #else
     @Environment(\.transcriptFiles) private var files
+    #if !os(macOS)
+    @Environment(\.linkPreviewer) private var linkPreviewer
+    #endif
     #endif
 
     public init(
@@ -94,13 +97,15 @@ public struct TranscriptView: View {
                 ForEach(rows) { row in
                     TranscriptRowView(row: row, retry: retry).id(row.id)
                         .padding(.vertical, TranscriptRowInsets.vertical(for: .row(row)))
+                        // Nothing reaches the system's open unasked (`LinkClickRoute`).
+                        .linkPreviews(linkPreviewer, files: files, item: row.id)
                 }
             }
             .environment(\.messageActionsEnabled, true)
             .environment(\.capsProseWidth, true)
             // No table measures these rows: a reply parses as it shows, as before #629 (the UIKit twin gets the pending path).
             .environment(\.markdownParsesOnMiss, true)
-            .padding(.horizontal, Spacing.xxl)
+            .agentBlockInset()
             .padding(.vertical, Spacing.xl)
             .contentColumn(alignment: .leading)
         }

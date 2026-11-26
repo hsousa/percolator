@@ -157,7 +157,7 @@ public enum MessageActions {
         } else {
             String(localized: "Clear the composer to edit.", bundle: #bundle)
         }
-        return [
+        let actions = [
             MessageAction(
                 id: "edit",
                 title: String(localized: "Edit", bundle: #bundle),
@@ -183,6 +183,7 @@ public enum MessageActions {
                 perform: { queue.sendNow(queuedID) }
             ),
         ]
+        return actions.filter { queue.offersEdit || $0.id != "edit" }
     }
 
     /// Toggles with the reader's state; reading `speakingRowID` while the row's body builds its actions is what

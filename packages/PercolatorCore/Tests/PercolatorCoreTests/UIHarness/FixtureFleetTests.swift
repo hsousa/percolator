@@ -80,6 +80,24 @@ import Testing
         #expect(await fleet.stop(info.id))
     }
 
+    /// `fakeClaudeTurn` (#982): the root session's agent answered the fixture's prompt with the recorded turn.
+    @Test func aFakeTurnSpecSeedsASessionWhoseAgentHasRunATurn() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", fakeClaudeTurn: true))
+        let daemon = try #require(await fleet.daemon(info.id))
+        let (client, welcome) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
+        let session = try #require(welcome.snapshot.sessions.first { $0.id.description == info.sessions.first?.id })
+        let agent = try #require(session.agents.first)
+        let conversation = try await client.subscribe(agent: agent.id).snapshot.conversation
+        let text = String(describing: conversation.items)
+        #expect(text.contains(FixtureSpec.prompt))
+        #expect(text.contains("Hello from Claude."))
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
     @Test func fixturesRunSideBySideAndStopAlone() async throws {
         let temp = try TempDir()
         defer { temp.remove() }

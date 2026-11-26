@@ -339,6 +339,25 @@ final class HostSettingsPublished: Sendable {
         #expect(configText() == nil)
     }
 
+    @Test func xcslotSimIdleShutdownDefaultsToTwentyAndTakesZeroThroughADay() async throws {
+        #expect(await service.current().xcslotSimIdleShutdownMinutes == 20)
+        for minutes in [0, 45, 1440] {
+            try await set(HostSettingKey.xcslotSimIdleShutdownMinutes, .int(minutes))
+            #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.xcslot.simIdleShutdownMinutes == minutes)
+            #expect(published.last?.xcslotSimIdleShutdownMinutes == minutes)
+        }
+        try await set(HostSettingKey.xcslotSimIdleShutdownMinutes, .unset)
+        #expect(published.last?.xcslotSimIdleShutdownMinutes == 20)
+        #expect(published.last?.xcslotSimIsolation == true)
+    }
+
+    @Test func xcslotSimIdleShutdownRefusesOtherValues() async {
+        await expectInvalid(HostSettingKey.xcslotSimIdleShutdownMinutes, .int(-1))
+        await expectInvalid(HostSettingKey.xcslotSimIdleShutdownMinutes, .int(1441))
+        await expectInvalid(HostSettingKey.xcslotSimIdleShutdownMinutes, .bool(true))
+        #expect(configText() == nil)
+    }
+
     @Test func poolBudgetWritesXcslotConfig() async throws {
         try FileManager.default.createDirectory(at: slotsConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"pools":{"vm":{"budget":2}}}"#.utf8).write(to: slotsConfig)

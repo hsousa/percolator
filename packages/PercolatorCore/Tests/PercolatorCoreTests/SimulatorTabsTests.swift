@@ -92,6 +92,24 @@ import PercolatorProtocol
         #expect(SimulatorTabs.removingClosed(by: [.closeTab(.simulator(Self.first)), .closeTab(.simulator(Self.fresh))], from: session, layout: none) == nil)
     }
 
+    @Test func onlyUnarchivedSessionsShowADevice() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url)
+        try paths.createDirectories()
+        let store = StateStore(paths: paths, hub: EventHub())
+        try await store.load()
+        let tabs = [SimulatorTab(id: Self.first, udid: Self.phone), SimulatorTab(id: Self.fresh)]
+        var archived = Self.session(tabs: [SimulatorTab(id: Self.fresh, udid: Self.pad)])
+        archived.id = SessionID(host: Self.host, local: "gone")
+        archived.status = .archived
+        let project = Project(id: Self.session().projectID, name: "snout", path: "/x/snout", isGitRepository: true)
+        try await store.addProject(at: project.path) { project }
+        try await store.insert(Self.session(tabs: tabs))
+        try await store.insert(archived)
+        #expect(await store.shownSimulatorUDIDs == [Self.phone])
+    }
+
     @Test func theLayoutOpensOnlyATabTheSessionHoldsAndRefusesHostileKinds() {
         let session = Self.session(tabs: [SimulatorTab(id: Self.first)])
         let layout = session.effectiveLayout

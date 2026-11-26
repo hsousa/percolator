@@ -237,8 +237,32 @@ actor SimulatorService {
     /// Detaches first (worker stopped, input state cleared) so a failing `simctl shutdown` still leaves nothing attached.
     func shutdown(_ params: SimulatorDeviceParams) async throws {
         await teardown(params.udid)
+        try await powerOff(params.udid)
+    }
+
+    /// Whether anyone holds `udid` (any connection or session) or an attach of it is under way, in any letter case.
+    func isInUse(udid: String) -> Bool {
+        let wanted = udid.uppercased()
+        return holders.keys.contains { $0.uppercased() == wanted } || attaching.keys.contains { $0.uppercased() == wanted }
+    }
+
+    /// `shutdown` unless `isInUse` or the service is closed (#1018). Nothing suspends between the check and the
+    /// teardown; an attach arriving during the teardown keeps the device booted. False = not shut down.
+    func shutdownIfUnused(udid: String) async throws -> Bool {
+        guard !closed, !isInUse(udid: udid) else { return false }
+        await teardown(udid)
+        guard !isInUse(udid: udid) else {
+            await changed()
+            return false
+        }
+        try await powerOff(udid)
+        return true
+    }
+
+    /// `simctl shutdown` after a teardown.
+    private func powerOff(_ udid: String) async throws {
         // The detach happened either way: reported even when simctl fails.
-        do { try await provider.shutdown(udid: params.udid) } catch {
+        do { try await provider.shutdown(udid: udid) } catch {
             await changed()
             throw error
         }

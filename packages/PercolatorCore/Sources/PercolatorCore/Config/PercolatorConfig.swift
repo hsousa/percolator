@@ -264,12 +264,14 @@ public struct LinkPreviewsConfig: Codable, Sendable, Equatable {
 }
 
 /// Global-only: `shims` (default true) lets the daemon install `xcodebuild`/`swift` shims first on agent and terminal PATH;
-/// `simIsolation` (default true) lets shimmed test runs from a session use its checkout's private simulators (#1016).
+/// `simIsolation` (default true) lets shimmed test runs from a session use its checkout's private simulators (#1016);
+/// `simIdleShutdownMinutes` (default 20, 0 = off, clamped to `0...1440`) is how long one sits booted and unused (#1018).
 public struct XcslotConfig: Codable, Sendable, Equatable {
     public var shims: Bool?
     public var simIsolation: Bool?
+    public var simIdleShutdownMinutes: Int?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case shims, simIsolation }
+    enum CodingKeys: String, CodingKey, CaseIterable { case shims, simIsolation, simIdleShutdownMinutes }
 }
 
 /// `attachments`: how attached images are sent (#271). `imageSize` is an `ImageSizePreset` raw value; clients read it from
@@ -528,7 +530,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 ghBinaryPath: overlay.linkPreviews?.ghBinaryPath ?? linkPreviews?.ghBinaryPath
             ),
             xcslot: XcslotConfig(
-                shims: overlay.xcslot?.shims ?? xcslot?.shims, simIsolation: overlay.xcslot?.simIsolation ?? xcslot?.simIsolation
+                shims: overlay.xcslot?.shims ?? xcslot?.shims, simIsolation: overlay.xcslot?.simIsolation ?? xcslot?.simIsolation,
+                simIdleShutdownMinutes: overlay.xcslot?.simIdleShutdownMinutes ?? xcslot?.simIdleShutdownMinutes
             ),
             attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize),
             disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace),

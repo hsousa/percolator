@@ -216,7 +216,7 @@ extension LinkPreviewsConfig: ConfigTable {
 extension XcslotConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .shims, .simIsolation: .value
+        case .shims, .simIsolation, .simIdleShutdownMinutes: .value
         }
     }
 }

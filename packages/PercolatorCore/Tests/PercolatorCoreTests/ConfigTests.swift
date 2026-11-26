@@ -362,6 +362,16 @@ import Testing
         #expect(config.xcslot == ResolvedXcslot(shims: true, simIsolation: false))
     }
 
+    @Test(arguments: [("{}", 20), ("0", 0), ("90", 90), ("-5", 0), ("100000", 1440)])
+    func xcslotSimIdleShutdownIsClampedToADay(_ written: String, _ resolved: Int) throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(written == "{}" ? "{}" : #"{"xcslot": {"simIdleShutdownMinutes": \#(written)}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(issues.isEmpty)
+        #expect(config.xcslot.simIdleShutdownMinutes == resolved)
+    }
+
     @Test func xcslotShimsDefaultToOn() throws {
         let f = try Fixture()
         defer { f.temp.remove() }

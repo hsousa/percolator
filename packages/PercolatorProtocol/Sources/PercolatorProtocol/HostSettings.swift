@@ -38,6 +38,10 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// `xcslot.simIsolation`: shimmed test runs from a session use their checkout's own simulators (nil = on: an older
     /// daemon, or malformed). Added in 144 (#1016).
     public var xcslotSimIsolation: Bool?
+    /// `xcslot.simIdleShutdownMinutes` as resolved (default 20, 0 = off, clamped to `0...1440`): how long a checkout's
+    /// booted simulator sits unused before the daemon shuts it down. Nil from an older daemon or when malformed. Added in
+    /// 146 (#1018).
+    public var xcslotSimIdleShutdownMinutes: Int?
     /// Read-only: whether the user-level shims (`xcslot shims install`) are installed on the host; nil = unknown.
     public var userShimsInstalled: Bool?
     /// Read-only: whether the on-device model (`apple`) can answer now (Apple Intelligence on, model downloaded); nil = unknown.
@@ -86,7 +90,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         cliDefaults: [ProviderID: AgentSettings]? = nil, legacyAgentDefaults: AgentSettings? = nil,
         autoCompactAfter: Int? = nil, idleCompaction: Bool? = nil, autoResumeOnLimit: Bool? = nil,
         spawnBudget: Int? = nil, unavailableModels: [ProviderID: [String]]? = nil, browserPublicSites: BrowserPublicSites? = nil,
-        name: String? = nil, xcslotSimIsolation: Bool? = nil
+        name: String? = nil, xcslotSimIsolation: Bool? = nil, xcslotSimIdleShutdownMinutes: Int? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -104,10 +108,11 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.browserPublicSites = browserPublicSites
         self.name = name
         self.xcslotSimIsolation = xcslotSimIsolation
+        self.xcslotSimIdleShutdownMinutes = xcslotSimIdleShutdownMinutes
     }
 
     private enum CodingKeys: String, CodingKey {
-        case autoName, xcslotShims, xcslotSimIsolation, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
+        case autoName, xcslotShims, xcslotSimIsolation, xcslotSimIdleShutdownMinutes, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
         case autoCompactAfter, idleCompaction, autoResumeOnLimit, spawnBudget, unavailableModels, browserPublicSites, name
     }
 
@@ -116,6 +121,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         autoName = try container.decodeIfPresent(AutoName.self, forKey: .autoName) ?? AutoName(enabled: true, model: [])
         xcslotShims = try container.decodeIfPresent(Bool.self, forKey: .xcslotShims) ?? true
         xcslotSimIsolation = (try? container.decodeIfPresent(Bool.self, forKey: .xcslotSimIsolation)) ?? nil
+        xcslotSimIdleShutdownMinutes = (try? container.decodeIfPresent(Int.self, forKey: .xcslotSimIdleShutdownMinutes)) ?? nil
         userShimsInstalled = try container.decodeIfPresent(Bool.self, forKey: .userShimsInstalled)
         appleModelAvailable = try container.decodeIfPresent(Bool.self, forKey: .appleModelAvailable)
         binaryPaths = try? container.decodeIfPresent([ProviderID: String].self, forKey: .binaryPaths)
@@ -136,6 +142,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encode(autoName, forKey: .autoName)
         try container.encode(xcslotShims, forKey: .xcslotShims)
         try container.encodeIfPresent(xcslotSimIsolation, forKey: .xcslotSimIsolation)
+        try container.encodeIfPresent(xcslotSimIdleShutdownMinutes, forKey: .xcslotSimIdleShutdownMinutes)
         try container.encodeIfPresent(userShimsInstalled, forKey: .userShimsInstalled)
         try container.encodeIfPresent(appleModelAvailable, forKey: .appleModelAvailable)
         try container.encodeIfPresent(binaryPaths, forKey: .binaryPaths)
@@ -215,6 +222,8 @@ public enum HostSettingKey {
     public static let xcslotShims = "xcslot.shims"
     /// `xcslot.simIsolation`: a bool (default on). Added in 144 (#1016).
     public static let xcslotSimIsolation = "xcslot.simIsolation"
+    /// `xcslot.simIdleShutdownMinutes`: an int in `0...1440` (0 = off), or unset (20). Added in 146 (#1018).
+    public static let xcslotSimIdleShutdownMinutes = "xcslot.simIdleShutdownMinutes"
     /// `agent.autoCompactAfter`: an int, 0 or within `AutoCompactRules.range`, or unset (the built-in). Added in 121 (#911).
     public static let autoCompactAfter = "agent.autoCompactAfter"
     /// `agent.idleCompaction`: a bool, or unset (on). Added in 121 (#911).

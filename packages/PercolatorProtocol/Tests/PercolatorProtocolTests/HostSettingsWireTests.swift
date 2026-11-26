@@ -84,6 +84,20 @@ import Testing
         #expect(try decode(Snapshot.self, json(snapshot)).hostSettings == Self.sample)
     }
 
+    @Test func simIdleShutdownGolden() throws {
+        #expect(HostSettingKey.xcslotSimIdleShutdownMinutes == "xcslot.simIdleShutdownMinutes")
+        let settings = HostSettings(
+            autoName: HostSettings.AutoName(enabled: false, model: []), xcslotShims: true, xcslotSimIdleShutdownMinutes: 0)
+        let text = String(decoding: try PercolatorJSON.encoder().encode(settings), as: UTF8.self)
+        #expect(text.contains(#""xcslotSimIdleShutdownMinutes":0"#))
+        #expect(try decode(HostSettings.self, text) == settings)
+    }
+
+    @Test(arguments: [#"{"xcslotShims":true}"#, #"{"xcslotSimIdleShutdownMinutes":"20"}"#])
+    func simIdleShutdownMissingOrMalformedIsUnknown(_ text: String) throws {
+        #expect(try decode(HostSettings.self, text).xcslotSimIdleShutdownMinutes == nil)
+    }
+
     @Test func simIsolationGolden() throws {
         #expect(HostSettingKey.xcslotSimIsolation == "xcslot.simIsolation")
         let settings = HostSettings(autoName: HostSettings.AutoName(enabled: false, model: []), xcslotShims: true, xcslotSimIsolation: false)

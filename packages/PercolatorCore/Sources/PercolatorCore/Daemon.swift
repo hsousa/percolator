@@ -111,6 +111,9 @@ public final class Daemon: Sendable {
     let simulatorLanes: SimulatorLanes
     /// Internal for tests. Pushed simulator state per session (#290); the drain stops it.
     let simulatorStates: SimulatorStateHub
+    /// Shuts unused per-checkout simulators down (#1018), checking from `start` to `stop`.
+    private let simulatorIdle: SimulatorIdleShutdown
+    private let simulatorIdleMonitor = Mutex<Task<Void, Never>?>(nil)
     /// Internal for tests. The browser service (#319); the drain stops it.
     let browser: BrowserService
     /// Keeps `Session.git` current for live sessions.
@@ -231,6 +234,8 @@ public final class Daemon: Sendable {
         deviceChrome: (any DeviceChromeResolving)? = nil,
         /// Test seam: the simulator state hub's poll interval (tests that subscribe pass an hour so it never polls).
         simulatorStatePollInterval: Duration = .seconds(2),
+        /// Times the idle simulator checks (#1018).
+        simulatorIdleClock: any Clock<Duration> = ContinuousClock(),
         /// Test seam: the browser host app (`BrowserHostLocation.locate()`; nil = not installed).
         browserApp: () -> URL? = { BrowserHostLocation.locate() }
     ) async throws {
@@ -349,6 +354,7 @@ public final class Daemon: Sendable {
         self.simulators = simulators
         self.simulatorLanes = lanes
         self.simulatorStates = simulatorStates
+        simulatorIdle = Self.makeSimulatorIdle(simulators, store: store, environment: environment, loader: loader, clock: simulatorIdleClock)
         self.shutdownRequests = shutdownRequests
         self.drainer = handler.drainer
         self.toolTokens = toolTokens
@@ -647,6 +653,17 @@ public final class Daemon: Sendable {
             isolationEnabled: { loader.load(repositoryRoot: nil).config.xcslot.simIsolation })
     }
 
+    /// Idle simulator shutdown (#1018): the monitor's store, global `xcslot.simIdleShutdownMinutes`, every session's tabs.
+    private static func makeSimulatorIdle(
+        _ service: SimulatorService, store: StateStore, environment: (@Sendable () async -> [String: String])?, loader: ConfigLoader,
+        clock: any Clock<Duration>
+    ) -> SimulatorIdleShutdown {
+        SimulatorIdleShutdown(
+            service: service, environment: { await environment?() ?? ProcessInfo.processInfo.environment },
+            minutes: { loader.load(repositoryRoot: nil).config.xcslot.simIdleShutdownMinutes },
+            shownUDIDs: { await store.shownSimulatorUDIDs }, clock: clock)
+    }
+
     /// Archive cleanup: the same lazily read environment as the monitor (`XCSLOT_HOME`, `HOME`, `XCSLOT_XCRUN`).
     private static func makeCleaner(environment: (@Sendable () async -> [String: String])?) -> WorktreeArtifactCleaner {
         WorktreeArtifactCleaner(environment: { await environment?() ?? ProcessInfo.processInfo.environment })
@@ -855,6 +872,7 @@ public final class Daemon: Sendable {
             try unlessStopped { startAttachmentSweep() }
             try unlessStopped { startWorktreePoolSweep() }
             try unlessStopped { startLowSpaceMonitor() }
+            try unlessStopped { startSimulatorIdleMonitor() }
             // Before serving: a `notifications.subscribe` finds the baseline following the hub. A stop that stopped the
             // notifier before this started it is caught by the check below, whose catch stops it again.
             await notifier.start()
@@ -941,6 +959,12 @@ public final class Daemon: Sendable {
         lowSpaceMonitor.withLock { $0?.cancel(); $0 = task }
     }
 
+    private func startSimulatorIdleMonitor() {
+        let monitor = simulatorIdle
+        let task = Task { await monitor.run() }
+        simulatorIdleMonitor.withLock { $0?.cancel(); $0 = task }
+    }
+
     /// Sweeps expired attachments every `AttachmentStore.sweepInterval` (the startup sweep runs in `start`).
     private func startAttachmentSweep() {
         let store = attachmentStore
@@ -1001,6 +1025,7 @@ public final class Daemon: Sendable {
         personRendezvous.withLock { $0?.cancel(); $0 = nil }
         // Simulator state streams end (polling stops) before the workers do.
         await simulatorStates.stop()
+        simulatorIdleMonitor.withLock { $0?.cancel(); $0 = nil }
         // Before the server drains: attached simulator workers stop and no new input reaches them.
         await simulators.shutdownAll()
         // Before the server drains: the browser host and its tabs stop, so no request reaches it.
@@ -1050,6 +1075,7 @@ public final class Daemon: Sendable {
         if attachmentSweeper.withLock({ $0 != nil }) { names.append("attachmentSweep") }
         if worktreePoolSweeper.withLock({ $0 != nil }) { names.append("worktreePoolSweep") }
         if lowSpaceMonitor.withLock({ $0 != nil }) { names.append("lowSpaceMonitor") }
+        if simulatorIdleMonitor.withLock({ $0 != nil }) { names.append("simulatorIdleMonitor") }
         return names
     }
     #endif

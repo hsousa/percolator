@@ -358,6 +358,11 @@ public actor StateStore {
         sessionsByID.values.first { $0.browserTabs?.contains { $0.id == id } == true }
     }
 
+    /// The devices a simulator tab of any unarchived session shows (#1018).
+    var shownSimulatorUDIDs: Set<String> {
+        Set(sessionsByID.values.filter { $0.status != .archived }.flatMap { ($0.simulatorTabs ?? []).compactMap(\.udid) })
+    }
+
     /// Every session's id, unordered.
     var sessionIDs: [SessionID] { Array(sessionsByID.keys) }
 

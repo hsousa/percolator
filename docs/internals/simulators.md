@@ -28,6 +28,13 @@ simctl: appearance, contentSize (ASCII letters/`-`), increaseContrast, locationS
 - `input`: ≤64 events (`maxEventsPerBatch`), x,y in 0...1, pointer 0 only. `seq` per (connection, session, udid) (`InputKey`): `seq <= last` silently ignored; consumed once the batch validates. Per-udid task chain (shared across connections) so batches never interleave. After a failure only `up` events still sent; first error thrown. Coordinates `%.6f`.
 - Read-back: never throws, failure = nil field; no simctl getter for location (`locations[udid]` = last set). One `axStatus` outstanding per udid, waited ≤10 s, never cancelled by the budget. `pendingAX` overlays a set value until a read agrees or 10 s (helper reads stale pref right after a set). `deviceStates()` never says hello (a push must not wait 90 s). A hello before boot lacks `fold`/`framebuffer`: `boot` and list transitions re-derive capabilities in the background.
 
+## Idle shutdown (#1018, `SimulatorIdleShutdown`, `SimulatorService+Idle.swift`)
+
+- Check order: setting (read per check; 0 clears idle starts and reads nothing) → registry entries with a `name` (none = no `simctl`) → one `simctl list devices -j` across every platform (`list` shows iOS only) → per booted candidate: lease (`DeviceStore.isHeld`), tabs, holds.
+- Idle start per udid (compared uppercased) = the first check that finds it unused. Reset by a check that sees a lease, hold, attach or tab, or sees it not booted or no longer registered; use between two checks goes unseen. Time spent off doesn't count; a changed limit applies to the idle time already seen. Time = clock elapsed (Mac sleep included).
+- A failed list read changes nothing (idle starts kept), logged once per distinct message. `SimRegistry` reads an unreadable or corrupt file as empty: that check shuts nothing down and idle starts over. A failed shutdown is logged and waits another full period.
+- Residual race: a lease taken between the probe and `simctl shutdown` loses the device to the shutdown (`xcodebuild` boots its destination again).
+
 ## Device frames (#351, `DeviceChrome/`, `SimulatorService+Frames.swift`)
 
 - Foldable `.cover`=displays[0], `.inner`=displays[1]; all-or-nothing (any bad input → `[]`); trusted only when hello has `fold` AND `framebuffer`. Chrome composite PDF is nine-sliced (black interior fits ONE screen size); canvas ≤2048 pt; PDFs size-capped before opening.

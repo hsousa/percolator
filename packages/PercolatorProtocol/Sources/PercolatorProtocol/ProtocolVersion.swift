@@ -184,6 +184,8 @@
 /// 144: `HostSettings.xcslotSimIsolation` (optional) + `HostSettingKey.xcslotSimIsolation` (`xcslot.simIsolation`, bool,
 ///     #1016): per-checkout simulators for shimmed test runs
 /// 145: `simulator.ensure` (+ result `simulatorDevice`) and `SimulatorDevice.ownedBySession` (optional, #1017)
+/// 146: `HostSettings.xcslotSimIdleShutdownMinutes` (optional) + `HostSettingKey.xcslotSimIdleShutdownMinutes`
+///     (`xcslot.simIdleShutdownMinutes`, int|unset, #1018): idle per-checkout simulators are shut down
 public enum ProtocolVersion {
-    public static let current = 145
+    public static let current = 146
 }

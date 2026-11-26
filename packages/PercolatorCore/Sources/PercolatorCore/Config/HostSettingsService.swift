@@ -105,7 +105,7 @@ actor HostSettingsService {
             autoResumeOnLimit: config.autoResumeOnLimit, spawnBudget: config.spawnBudget,
             browserPublicSites: config.browserPublicSites,
             name: HostName.resolve(configured: config.hostName, computerName: probes.computerName()),
-            xcslotSimIsolation: config.xcslot.simIsolation
+            xcslotSimIsolation: config.xcslot.simIsolation, xcslotSimIdleShutdownMinutes: config.xcslot.simIdleShutdownMinutes
         )
     }
 
@@ -281,6 +281,12 @@ actor HostSettingsService {
             return .config(["xcslot", "shims"], .bool(value))
         case (HostSettingKey.xcslotSimIsolation, .bool(let value)):
             return .config(["xcslot", "simIsolation"], .bool(value))
+        case (HostSettingKey.xcslotSimIdleShutdownMinutes, .int(let minutes)):
+            let range = ResolvedXcslot.simIdleShutdownRange
+            guard range.contains(minutes) else { throw invalid("\(key) is \(range.lowerBound) (off)...\(range.upperBound)") }
+            return .config(["xcslot", "simIdleShutdownMinutes"], .int(minutes))
+        case (HostSettingKey.xcslotSimIdleShutdownMinutes, .unset):
+            return .config(["xcslot", "simIdleShutdownMinutes"], nil)
         case (HostSettingKey.agentModel, .string(let text)):
             // #814: replace or clear the legacy model a refused turn came from; blank removes it.
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -342,6 +348,7 @@ actor HostSettingsService {
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.autoCompactAfter,
         HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.spawnBudget, HostSettingKey.agentModel,
         HostSettingKey.browserPublicSites, HostSettingKey.hostName, HostSettingKey.xcslotSimIsolation,
+        HostSettingKey.xcslotSimIdleShutdownMinutes,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))
 
     /// The provider whose binary path `key` names (`HostSettingKey.binaryPathProviders`), else nil.

@@ -27,6 +27,11 @@ simctl runner limits; controls; worker timeouts/wedge/crash/fuse; ring, holds, w
 - `simulator.ensure{type?}`: name `SimDestination.privateName`, default type `SimEnsure.defaultType`, `SimEnsure.plan` under xcslot's per-name lock (30 s, injected clock). Must stay in step with `SimCommand.ensureLocked`: same name, ownership refusal, registration. Create + register run unstructured (a cancelled caller never leaves an unregistered device). Global `xcslot.simIsolation` off -> `invalidRequest`; every other failure `simulatorUnavailable`; unknown/archived session `notFound`.
 - Tools read the isolation setting from `hostSettings`: a tool connection gets it redacted to `xcslotSimIsolation`, in the welcome and on `host.settings` (`ToolScope.redacted`; nothing else host-level may join it).
 
+## Idle shutdown (#1018, ADR 0027; `SimulatorIdleShutdown`)
+
+- The daemon's, from `start` to `stop`: checks every 60 s (injected clock). Shuts down only a booted device whose `sims.json` entry has a `name`, never another, after `xcslot.simIdleShutdownMinutes` (default 20, 0 = off) unused = no xcslot device lease (unprobeable = held) AND no service hold or attach under way AND no unarchived session's simulator tab shows it. A new thing that uses a device joins that test.
+- Shutdown = `shutdownIfUnused` (the normal `shutdown`, with the hold check before `teardown` (no suspension between) and again before `simctl shutdown`).
+
 ## Daemon gate
 
 - Every `simulator.*` request must name a session (`Request.simulatorSessionID`); nil → `invalidRequest` (fails closed). A new `simulator.*` case must be added to that switch (`ToolScopeRoutingTests.everySimulatorRequestNamesItsSession`).

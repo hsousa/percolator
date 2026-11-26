@@ -24,6 +24,10 @@ public struct ResolvedLinkPreviews: Sendable, Equatable {
 public struct ResolvedXcslot: Sendable, Equatable {
     public var shims: Bool = true
     public var simIsolation: Bool = true
+    public var simIdleShutdownMinutes: Int = Self.defaultSimIdleShutdownMinutes
+
+    public static let defaultSimIdleShutdownMinutes = 20
+    public static let simIdleShutdownRange = 0...1440
 }
 
 public struct ResolvedAutoName: Sendable, Equatable {
@@ -195,7 +199,11 @@ public struct ResolvedConfig: Sendable, Equatable {
             invitationOnly: config.remote?.invitationOnly ?? false, networks: config.remote?.networks ?? []
         )
         linkPreviews = ResolvedLinkPreviews(generic: config.linkPreviews?.generic ?? true, ghBinaryPath: config.linkPreviews?.ghBinaryPath)
-        xcslot = ResolvedXcslot(shims: config.xcslot?.shims ?? true, simIsolation: config.xcslot?.simIsolation ?? true)
+        let idle = config.xcslot?.simIdleShutdownMinutes ?? ResolvedXcslot.defaultSimIdleShutdownMinutes
+        let range = ResolvedXcslot.simIdleShutdownRange
+        xcslot = ResolvedXcslot(
+            shims: config.xcslot?.shims ?? true, simIsolation: config.xcslot?.simIsolation ?? true,
+            simIdleShutdownMinutes: min(max(idle, range.lowerBound), range.upperBound))
     }
 
     /// `path` with `~` expanded and `.`/`..` resolved, or nil when it isn't absolute: a relative path would resolve against

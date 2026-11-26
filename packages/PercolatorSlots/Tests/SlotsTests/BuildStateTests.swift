@@ -117,7 +117,10 @@ struct BuildStateTests {
     @Test func unknownCommandsHaveNoProbe() {
         #expect(probe(["scripts/test-package.sh", "dir"]) == nil)
         #expect(probe(["xcrun", "simctl", "bootstatus", "X"]) == nil)
-        #expect(probe(["xcrun", "xcodebuild", "build", "-project", "/p/A.xcodeproj"]) == nil)
+        #expect(probe(["xcrun", "--sdk", "macosx", "xcodebuild", "build", "-project", "/p/A.xcodeproj"])
+            == probe(["xcodebuild", "build", "-project", "/p/A.xcodeproj"]))
+        #expect(probe(["xcrun", "-n", "swift", "build", "--scratch-path", "/s"]) == .swiftPM(scratch: "/s"))
+        #expect(probe(["xcrun", "--find", "swift"]) == nil)
         #expect(probe([]) == nil)
     }
 

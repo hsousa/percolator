@@ -52,6 +52,28 @@ import Testing
         #expect(xb("-only-testing:Foo", "clean") == .passthrough)
     }
 
+    @Test func xcrunDecidesByTheToolItRuns() {
+        func run(_ args: String...) -> ShimDecision { ShimPlan.decide(tool: .xcrun, arguments: args) }
+        #expect(run("xcodebuild", "-scheme", "A", "build") == .queue)
+        #expect(run("swift", "test") == .queue)
+        #expect(run("--sdk", "iphonesimulator", "xcodebuild", "test") == .queue)
+        #expect(run("-sdk", "macosx", "--toolchain", "swift", "-r", "-l", "-v", "-n", "-k", "swift", "build") == .queue)
+        #expect(run("--run", "--", "swift", "build") == .queue)
+        #expect(run("/usr/bin/swift", "build") == .queue)
+        #expect(run("xcodebuild", "-version") == .passthrough)
+        #expect(run("xcodebuild", "clean") == .passthrough)
+        #expect(run("swift", "package", "resolve") == .passthrough)
+        #expect(run("simctl", "list") == .passthrough)
+        #expect(run("--find", "swift", "build") == .passthrough)
+        #expect(run("-f", "xcodebuild") == .passthrough)
+        #expect(run("--show-sdk-path", "swift", "build") == .passthrough)
+        #expect(run("--sdk", "swift") == .passthrough)
+        #expect(run("--sdk") == .passthrough)
+        #expect(run("--help", "swift", "build") == .passthrough)
+        #expect(run("--version") == .passthrough)
+        #expect(run() == .passthrough)
+    }
+
     @Test func swiftDecisions() {
         #expect(sw("test", "--parallel", "--filter", "X") == .queue)
         #expect(sw("build", "-c", "release", "--product", "x") == .queue)
@@ -75,11 +97,11 @@ import Testing
     @Test func xcodebuildScript() {
         let text = ShimScript.render(tool: .xcodebuild, xcslot: "/opt/bin/xcslot")
         #expect(text.hasPrefix("#!/bin/sh\n# xcslot-shim v1: queues heavy xcodebuild runs through xcslot."))
-        #expect(text.contains("xcslot='/opt/bin/xcslot'\n"))
-        #expect(text.contains("exec \"$xcslot\" shim xcodebuild -- \"$@\"; fi"))
-        #expect(text.contains("candidate=\"${dir:-.}/xcodebuild\""))
-        #expect(text.contains("! [ \"$candidate\" -ef \"$0\" ]"))
-        #expect(text.contains("! /usr/bin/head -n 2 \"$candidate\" 2>/dev/null | /usr/bin/grep -q '^# xcslot-shim'"))
+        #expect(text.contains("_xcslot='/opt/bin/xcslot'\n"))
+        #expect(text.contains("exec \"$_xcslot\" shim xcodebuild -- \"$@\"; fi"))
+        #expect(text.contains("_xcslot_candidate=\"${_xcslot_dir:-.}/xcodebuild\""))
+        #expect(text.contains("! [ \"$_xcslot_candidate\" -ef \"$0\" ]"))
+        #expect(text.contains("! /usr/bin/head -n 2 \"$_xcslot_candidate\" 2>/dev/null | /usr/bin/grep -q '^# xcslot-shim'"))
         #expect(!text.contains(" head ") && !text.contains(" grep "), "no PATH lookups in the fallback")
         #expect(text.contains("[ -x /usr/bin/xcodebuild ] && exec /usr/bin/xcodebuild \"$@\"\n"))
         #expect(text.contains("echo \"xcodebuild: not found (xcslot shim)\" >&2\nexit 127\n"))
@@ -89,13 +111,24 @@ import Testing
         let text = ShimScript.render(tool: .swift, xcslot: "/x/xcslot")
         #expect(!text.contains("/usr/bin/xcodebuild"))
         #expect(text.contains("shim swift --"))
-        #expect(text.contains("candidate=\"${dir:-.}/swift\""))
+        #expect(text.contains("_xcslot_candidate=\"${_xcslot_dir:-.}/swift\""))
         #expect(text.contains("echo \"swift: not found (xcslot shim)\" >&2"))
+    }
+
+    @Test func xcrunScriptOnlyHandsBuildToolsToXcslot() {
+        let text = ShimScript.render(tool: .xcrun, xcslot: "/x/xcslot")
+        #expect(text.hasPrefix("#!/bin/sh\n# xcslot-shim v1: queues heavy xcodebuild and swift runs behind xcrun through xcslot."))
+        let dispatch = "xcodebuild|swift) if [ -x \"$_xcslot\" ] && \"$_xcslot\" shim-supports xcrun >/dev/null 2>&1; "
+            + "then exec \"$_xcslot\" shim xcrun -- \"$@\"; fi ;;"
+        #expect(text.contains(dispatch))
+        #expect(text.contains("[ -x /usr/bin/xcrun ] && exec /usr/bin/xcrun \"$@\"\n"))
+        #expect(text.contains("echo \"xcrun: not found (xcslot shim)\" >&2\nexit 127\n"))
+        #expect(ShimScript.isShim(prefix: Data(text.utf8.prefix(256))))
     }
 
     @Test func pathIsQuotedForSh() {
         let text = ShimScript.render(tool: .swift, xcslot: "/Users/o'neil/My Apps/xcslot")
-        #expect(text.contains("xcslot='/Users/o'\\''neil/My Apps/xcslot'\n"))
+        #expect(text.contains("_xcslot='/Users/o'\\''neil/My Apps/xcslot'\n"))
     }
 
     @Test func isShimRules() {
@@ -146,6 +179,11 @@ import Testing
         #expect(resolve(nil, executable: ["/usr/bin/xcodebuild"]) == "/usr/bin/xcodebuild")
     }
 
+    @Test func xcrunFallback() {
+        #expect(resolve(.xcrun, "/a", executable: ["/usr/bin/xcrun"]) == "/usr/bin/xcrun")
+        #expect(resolve(.xcrun, "/s:/real", executable: ["/s/xcrun", "/real/xcrun"], shims: ["/s/xcrun"]) == "/real/xcrun")
+    }
+
     @Test func fallbackThatIsAShimIsNil() {
         #expect(resolve("/a", executable: ["/usr/bin/xcodebuild"], shims: ["/usr/bin/xcodebuild"]) == nil)
     }
@@ -184,7 +222,7 @@ import Testing
         let second = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
         #expect(second.allSatisfy { $0.change == .unchanged })
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
-        #expect(names == ["swift", "xcodebuild"])
+        #expect(names == ["swift", "xcodebuild", "xcrun"])
     }
 
     @Test func rewritesWhenPathChanges() throws {
@@ -236,7 +274,7 @@ import Testing
         try FileManager.default.removeItem(at: dir.appendingPathComponent("swift"))
         try "mine\n".write(to: dir.appendingPathComponent("swift"), atomically: true, encoding: .utf8)
         let removed = try ShimInstaller.uninstall(from: dir)
-        #expect(removed == [dir.appendingPathComponent("xcodebuild").path])
+        #expect(removed == ["xcodebuild", "xcrun"].map { dir.appendingPathComponent($0).path })
         #expect(read(dir, "swift") == "mine\n")
         #expect(FileManager.default.fileExists(atPath: dir.path))
     }
@@ -296,7 +334,14 @@ import Testing
         #expect(throws: UsageError.self) { try parse(["shim", "swift", "build"]) }
         #expect(throws: UsageError.self) { try parse(["shim", "swift"]) }
         #expect(throws: UsageError.self) { try parse(["shim"]) }
-        #expect(throws: UsageError("shim: unknown tool 'make' (xcodebuild or swift)")) { try parse(["shim", "make", "--", "x"]) }
+        #expect(throws: UsageError("shim: unknown tool 'make' (xcodebuild, swift or xcrun)")) { try parse(["shim", "make", "--", "x"]) }
+    }
+
+    @Test func shimSupportsParse() throws {
+        #expect(try parse(["shim-supports", "xcrun"]) == .shimSupports(.xcrun))
+        #expect(throws: UsageError.self) { try parse(["shim-supports"]) }
+        #expect(throws: UsageError.self) { try parse(["shim-supports", "make"]) }
+        #expect(throws: UsageError.self) { try parse(["shim-supports", "xcrun", "x"]) }
     }
 
     @Test func shimsVerbs() throws {

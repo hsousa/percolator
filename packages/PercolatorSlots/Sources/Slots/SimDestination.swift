@@ -46,9 +46,9 @@ public enum SimDestination {
 
     /// Empty unless the command is an `xcodebuild` run of a device action (as `DevicePlan.udids`).
     public static func requests(command: [String]) -> [Request] {
-        guard DevicePlan.runsOnDevice(command: command) else { return [] }
+        guard let build = DevicePlan.deviceRun(command: command) else { return [] }
         var requests: [Request] = []
-        var index = 1
+        var index = build.index + 1
         while index + 1 < command.count {
             guard command[index] == "-destination" else {
                 index += 1

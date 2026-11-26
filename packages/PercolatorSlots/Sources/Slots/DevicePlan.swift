@@ -7,12 +7,11 @@ public enum DevicePlan {
     static let deviceActions: Set<String> = ["test", "test-without-building"]
 
     /// UDIDs to lease for `command` (argv including the tool): upper-cased, deduplicated, sorted (the lease order, so two
-    /// multi-device runs never deadlock). Empty unless the tool's base name is `xcodebuild`.
+    /// multi-device runs never deadlock). Empty unless it runs `xcodebuild`.
     public static func udids(command: [String]) -> [String] {
-        guard runsOnDevice(command: command) else { return [] }
-        let arguments = command.dropFirst()
+        guard let build = deviceRun(command: command) else { return [] }
         var udids = Set<String>()
-        var iterator = arguments.makeIterator()
+        var iterator = build.arguments.makeIterator()
         while let argument = iterator.next() {
             guard argument == "-destination", let value = iterator.next() else { continue }
             let pairs = pairs(value)
@@ -26,12 +25,13 @@ public enum DevicePlan {
         return udids.sorted()
     }
 
-    /// An `xcodebuild` run of a device action (no info flag).
-    static func runsOnDevice(command: [String]) -> Bool {
-        guard let tool = command.first, URL(fileURLWithPath: tool).lastPathComponent == ShimTool.xcodebuild.rawValue else { return false }
-        let arguments = command.dropFirst()
+    /// The command's `xcodebuild` run of a device action (no info flag), behind `xcrun` too; else nil.
+    static func deviceRun(command: [String]) -> BuildCommand? {
+        guard let build = BuildCommand.parse(command), build.tool == .xcodebuild else { return nil }
         // Like `ShimPlan`: a bare action word anywhere counts (flag-value parsing can't be exact).
-        return !arguments.contains(where: ShimPlan.xcodebuildInfoFlags.contains) && arguments.contains(where: deviceActions.contains)
+        guard !build.arguments.contains(where: ShimPlan.xcodebuildInfoFlags.contains),
+              build.arguments.contains(where: deviceActions.contains) else { return nil }
+        return build
     }
 
     /// A `-destination` value's `key=value` pairs, trimmed.

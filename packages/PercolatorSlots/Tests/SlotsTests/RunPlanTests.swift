@@ -198,9 +198,17 @@ import Testing
         (["swift", "build", "--show-bin-path"], ["swift", "build", "--show-bin-path"]),
         (["swift", "run", "tool"], ["swift", "run", "tool"]),
         (["swift"], ["swift"]),
-        // Other tools, `xcrun` included (documented bypass), are never touched.
+        // The tool `xcrun` runs gets its flag; xcrun's own options stay where they are.
+        (["xcrun", "swift", "build"], ["xcrun", "swift", "build", "-j", "6"]),
+        (["/usr/bin/xcrun", "--sdk", "macosx", "swift", "test", "--filter", "X"],
+         ["/usr/bin/xcrun", "--sdk", "macosx", "swift", "test", "-j", "6", "--filter", "X"]),
+        (["xcrun", "swift", "test", "-j", "2"], ["xcrun", "swift", "test", "-j", "2"]),
+        (["xcrun", "xcodebuild", "-jobs", "2", "build"], ["xcrun", "xcodebuild", "-jobs", "2", "build"]),
+        (["xcrun", "xcodebuild", "-version"], ["xcrun", "xcodebuild", "-version"]),
+        (["xcrun", "simctl", "list"], ["xcrun", "simctl", "list"]),
+        // Other tools are never touched.
         (["sh", "-c", "swift build"], ["sh", "-c", "swift build"]),
-        (["xcrun", "xcodebuild", "build"], ["xcrun", "xcodebuild", "build"]),
+        (["xcrun", "-n", "xcodebuild", "build"], ["xcrun", "-n", "xcodebuild", "build", "-jobs", "6"]),
     ])
     func jobsFlag(_ command: [String], _ expected: [String]) {
         #expect(JobsFlag.command(command, jobs: 6) == expected)

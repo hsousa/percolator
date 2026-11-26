@@ -28,7 +28,7 @@ check "an unknown argument is a usage error" $((status == 64 ? 0 : 1))
 
 install --shims
 check "--shims install succeeds" $((status == 0 ? 0 : 1))
-for tool in xcodebuild swift; do
+for tool in xcodebuild swift xcrun; do
   [[ -x "$work/shims/$tool" ]]; check "$tool shim exists" $?
   sed -n 2p "$work/shims/$tool" | grep -q '^# xcslot-shim'; check "$tool shim is marked" $?
   grep -qF "$work/bin/xcslot" "$work/shims/$tool"; check "$tool shim points at the installed xcslot" $?

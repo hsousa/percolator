@@ -17,7 +17,7 @@ private struct ShimFixture {
         fakes = try box.makeDir("fakes")
         xcslotCopy = box.dir.appending(path: "xcslot-copy")
         try FileManager.default.copyItem(atPath: box.binary, toPath: xcslotCopy.path)
-        for tool in ["swift", "xcodebuild"] {
+        for tool in ["swift", "xcodebuild", "xcrun"] {
             let script = """
             #!/bin/sh
             {
@@ -37,6 +37,11 @@ private struct ShimFixture {
 
     static func install(copy: URL, box: CLISandbox, into dir: URL) async throws -> (status: Int32?, job: CLIJob) {
         try await box.run(["shims", "install"], launcher: [copy.path], useBinary: false, env: ["XCSLOT_SHIMS_DIR": dir.path])
+    }
+
+    func replaceXcslot(with binary: String) throws {
+        try FileManager.default.removeItem(at: xcslotCopy)
+        try FileManager.default.createSymbolicLink(atPath: xcslotCopy.path, withDestinationPath: binary)
     }
 
     func record(_ tool: String) -> URL { box.dir.appending(path: "record-\(tool)") }
@@ -114,6 +119,99 @@ struct ShimCLITests {
         let fixture = try await ShimFixture(box: CLISandbox())
         #expect(try await fixture.runShim("xcodebuild", ["-scheme", "X", "build"]).status == 0)
         #expect(fixture.recorded("xcodebuild") == ["TICKET=xcode:1", "COUNT=1", "ARG=-scheme", "ARG=X", "ARG=build", "ARG=-jobs", "ARG=\(Self.cores)"])
+    }
+
+    @Test(arguments: [["xcodebuild", "-scheme", "X", "build"], ["--sdk", "macosx", "-r", "swift", "build"]])
+    func heavyXcrunRunIsQueuedWhole(arguments: [String]) async throws {
+        let fixture = try await ShimFixture(box: CLISandbox())
+        #expect(try await fixture.runShim("xcrun", arguments).status == 0)
+        let recorded = try #require(fixture.recorded("xcrun"))
+        #expect(recorded.prefix(2) == ["TICKET=xcode:1", "COUNT=1"])
+        // The whole xcrun command, plus the wrapped tool's jobs flag.
+        var expected = arguments
+        if arguments.contains("swift") {
+            expected.insert(contentsOf: ["-j", "\(Self.cores)"], at: expected.count)
+        } else {
+            expected += ["-jobs", "\(Self.cores)"]
+        }
+        #expect(recorded.dropFirst(2) == ArraySlice(expected.map { "ARG=\($0)" }))
+        #expect(fixture.box.tickets().isEmpty, "ticket released")
+    }
+
+    /// Anything that isn't a build never starts `xcslot` (here: a copy that only records that it ran).
+    @Test(arguments: [
+        ["simctl", "list"], ["--find", "swift"], ["-f", "xcodebuild"], ["--sdk", "macosx", "--show-sdk-path"],
+        ["--sdk", "swift", "clang"], ["simctl", "spawn", "X", "swift", "build"], ["--version"],
+    ])
+    func otherXcrunUsesNeverStartXcslot(arguments: [String]) async throws {
+        let fixture = try await ShimFixture(box: CLISandbox())
+        // `true` accepts anything: had the script started it, the status would be 0 and nothing recorded.
+        try fixture.replaceXcslot(with: "/usr/bin/true")
+        #expect(try await fixture.runShim("xcrun", arguments, env: ["FAKE_EXIT": "3"]).status == 3)
+        #expect(fixture.recorded("xcrun") == ["TICKET=", "COUNT=0"] + arguments.map { "ARG=\($0)" })
+        #expect(fixture.box.tickets().isEmpty)
+    }
+
+    @Test func cheapXcrunBuildToolUsePassesThrough() async throws {
+        let fixture = try await ShimFixture(box: CLISandbox())
+        #expect(try await fixture.runShim("xcrun", ["xcodebuild", "-version"]).status == 0)
+        #expect(fixture.recorded("xcrun") == ["TICKET=", "COUNT=0", "ARG=xcodebuild", "ARG=-version"])
+    }
+
+    @Test func xcrunInsideAnOuterRunTakesNoSecondTicket() async throws {
+        let fixture = try await ShimFixture(box: CLISandbox())
+        let shim = fixture.shims.appending(path: "xcrun").path
+        let (status, _) = try await fixture.box.run(
+            ["run", "--", shim, "swift", "build"], env: ["PATH": fixture.path([fixture.shims.path, fixture.fakes.path])]
+        )
+        #expect(status == 0)
+        let recorded = try #require(fixture.recorded("xcrun"))
+        #expect(recorded.prefix(2) == ["TICKET=xcode:1", "COUNT=1"])
+    }
+
+    @Test func xcrunFallbackSkipsShimsWhenXcslotIsGone() async throws {
+        let fixture = try await ShimFixture(box: CLISandbox())
+        let other = try fixture.box.makeDir("shims-other")
+        #expect(try await ShimFixture.install(copy: fixture.xcslotCopy, box: fixture.box, into: other).status == 0)
+        try FileManager.default.removeItem(at: fixture.xcslotCopy)
+        let path = fixture.path([fixture.shims.path, "", other.path, fixture.fakes.path])
+        #expect(try await fixture.runShim("xcrun", ["swift", "build", "it's", "a b", "*"], path: path).status == 0)
+        #expect(fixture.recorded("xcrun") == ["TICKET=", "COUNT=0", "ARG=swift", "ARG=build", "ARG=it's", "ARG=a b", "ARG=*"])
+    }
+
+    /// An older `xcslot` installed over ours rejects the `xcrun` tool: the build runs, unqueued.
+    @Test func xcrunShimRunsTheBuildWhenXcslotIsTooOld() async throws {
+        let fixture = try await ShimFixture(box: CLISandbox())
+        // `false` rejects the probe, as an older binary does.
+        try fixture.replaceXcslot(with: "/usr/bin/false")
+        #expect(try await fixture.runShim("xcrun", ["swift", "build"]).status == 0)
+        #expect(fixture.recorded("xcrun") == ["TICKET=", "COUNT=0", "ARG=swift", "ARG=build"])
+    }
+
+    /// The script's own variables never overwrite the caller's exported ones.
+    @Test func xcrunShimLeavesTheEnvironmentAlone() async throws {
+        let fixture = try await ShimFixture(box: CLISandbox())
+        let names = ["tool", "skip", "argument", "dir", "candidate", "xcslot"]
+        let (status, job) = try await fixture.runShim(
+            "xcrun", ["--run", "env"], path: fixture.path([fixture.shims.path]), env: Dictionary(uniqueKeysWithValues: names.map { ($0, "mine-\($0)") })
+        )
+        #expect(status == 0)
+        let lines = Set(job.stdout.split(separator: "\n").map(String.init))
+        for name in names { #expect(lines.contains("\(name)=mine-\(name)")) }
+    }
+
+    @Test func shimSupportsNamesTheKnownTools() async throws {
+        let box = try CLISandbox()
+        #expect(try await box.run(["shim-supports", "xcrun"]).status == 0)
+        #expect(try await box.run(["shim-supports", "make"]).status == 64)
+    }
+
+    @Test func xcrunShimWithoutXcrunOnPathRunsTheSystemOne() async throws {
+        let fixture = try await ShimFixture(box: CLISandbox())
+        // PATH = only the shims dir: the real /usr/bin/xcrun, never a loop.
+        let (status, job) = try await fixture.runShim("xcrun", ["--version"], path: fixture.shims.path)
+        #expect(status == 0)
+        #expect(job.stdout.hasPrefix("xcrun version"))
     }
 
     @Test func shimInsideAnOuterRunPassesThroughWithoutASecondTicket() async throws {
@@ -215,7 +313,7 @@ struct ShimCLITests {
         #expect(first.job.stdout.contains("  export PATH=\"\(dir.path):$PATH\""))
         #expect(first.job.stdout.contains("~/.zshenv") && first.job.stdout.contains("~/.zprofile"))
         #expect(first.job.stdout.hasSuffix("Percolator agents get their own shims without this.\n"))
-        for tool in ["swift", "xcodebuild"] {
+        for tool in ["swift", "xcodebuild", "xcrun"] {
             let file = dir.appending(path: tool)
             let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
             #expect((attributes[.posixPermissions] as? Int) == 0o755)

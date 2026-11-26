@@ -26,6 +26,7 @@ case .simEnsure(let name, let type, let runtime, let worktree):
     exit(SimCommand.ensure(name: name, type: type, runtime: runtime, worktree: worktree, environment: environment))
 case .shim(let tool, let arguments):
     exit(await ShimCommand(tool: tool, arguments: arguments, environment: environment, dispositions: dispositions).execute())
+case .shimSupports: exit(ExitCode.ok)
 case .shimsInstall: exit(ShimsCommand.install(environment: environment))
 case .shimsUninstall: exit(ShimsCommand.uninstall(environment: environment))
 case .shimsPath: exit(ShimsCommand.path(environment: environment))

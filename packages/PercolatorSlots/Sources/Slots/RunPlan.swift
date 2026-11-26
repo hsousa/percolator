@@ -64,6 +64,8 @@ public enum CLICommand: Sendable, Equatable {
     case version
     /// `xcslot shim <tool> -- args…`: what the PATH shims exec; queues or passes through per `ShimPlan`.
     case shim(tool: ShimTool, arguments: [String])
+    /// `shim-supports <tool>` (hidden): exit 0 when this binary's `shim` knows the tool; an older one exits 64.
+    case shimSupports(ShimTool)
     case shimsInstall
     case shimsUninstall
     case shimsPath
@@ -107,6 +109,7 @@ public enum CLIParse {
         case "prioritize": return try parsePrioritize(&rest)
         case "sim": return try parseSim(&rest)
         case "shim": return try parseShim(&rest)
+        case "shim-supports": return try parseShimSupports(&rest)
         case "shims": return try parseShims(&rest)
         case "cold-state":
             var command = rest.remaining()
@@ -239,9 +242,15 @@ public enum CLIParse {
         return options
     }
 
+    static func parseShimSupports(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        guard let name = rest.next(), let tool = ShimTool(rawValue: name) else { throw UsageError("shim-supports: unknown tool") }
+        try rest.expectEnd("shim-supports")
+        return .shimSupports(tool)
+    }
+
     static func parseShim(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
         guard let name = rest.next() else { throw UsageError("shim: missing tool") }
-        guard let tool = ShimTool(rawValue: name) else { throw UsageError("shim: unknown tool '\(name)' (xcodebuild or swift)") }
+        guard let tool = ShimTool(rawValue: name) else { throw UsageError("shim: unknown tool '\(name)' (xcodebuild, swift or xcrun)") }
         guard rest.next() == "--" else { throw UsageError("shim: missing -- before the arguments") }
         return .shim(tool: tool, arguments: rest.remaining())
     }
@@ -393,24 +402,20 @@ public enum JobsHint {
 }
 
 /// Puts `XCSLOT_JOBS` on the command line (#682): heavy `xcodebuild` actions (`ShimPlan`) get `-jobs N` appended,
-/// `swift build|test` get `-j N` after the subcommand. Matched by argv[0]'s base name (`xcrun …` is not, as for device
-/// leases). The caller's own flag wins.
+/// `swift build|test` get `-j N` after the subcommand; behind `xcrun` too (`BuildCommand`). The caller's own flag wins.
 public enum JobsFlag {
     public static func command(_ command: [String], jobs: Int?) -> [String] {
-        guard let jobs, let first = command.first else { return command }
-        let arguments = Array(command.dropFirst())
-        switch URL(fileURLWithPath: first).lastPathComponent {
-        case ShimTool.xcodebuild.rawValue:
-            guard ShimPlan.decide(tool: .xcodebuild, arguments: arguments) == .queue, !arguments.contains("-jobs") else { return command }
-            return command + ["-jobs", "\(jobs)"]
-        case ShimTool.swift.rawValue:
-            guard ShimPlan.decide(tool: .swift, arguments: arguments) == .queue else { return command }
-            let options = arguments.dropFirst().prefix { $0 != "--" }
-            guard !options.contains(where: isSwiftJobsFlag) else { return command }
-            return [first, arguments[0], "-j", "\(jobs)"] + arguments.dropFirst()
-        default:
-            return command
+        guard let jobs, let build = BuildCommand.parse(command),
+              ShimPlan.decide(tool: build.tool, arguments: build.arguments) == .queue else { return command }
+        if build.tool == .xcodebuild {
+            return build.arguments.contains("-jobs") ? command : command + ["-jobs", "\(jobs)"]
         }
+        let options = build.arguments.dropFirst().prefix { $0 != "--" }
+        guard !options.contains(where: isSwiftJobsFlag) else { return command }
+        var flagged = command
+        // After the subcommand, which follows the tool.
+        flagged.insert(contentsOf: ["-j", "\(jobs)"], at: build.index + 2)
+        return flagged
     }
 
     /// An inherited `XCSLOT_JOBS` (nested passthrough): a positive integer, else nil.

@@ -13,6 +13,19 @@ struct ShimLabelTests {
         ShimLabel.make(command: ["/usr/bin/swift"] + arguments, directory: directory, root: "/work/wt-01")
     }
 
+    // MARK: - xcrun
+
+    /// The same build behind `xcrun` keeps one history key.
+    @Test func xcrunTakesTheWrappedToolsLabel() {
+        let wrapped = ShimLabel.make(
+            command: ["/usr/bin/xcrun", "--sdk", "macosx", "xcodebuild", "-scheme", "App", "test"], directory: "/work/wt-01",
+            root: "/work/wt-01"
+        )
+        #expect(wrapped == xcodebuild("-scheme", "App", "test"))
+        #expect(ShimLabel.make(command: ["xcrun", "-r", "swift", "build"], directory: "/work/wt-01", root: "/work/wt-01") == "swift build")
+        #expect(ShimLabel.make(command: ["xcrun", "simctl", "list"], directory: "/work/wt-01", root: "/work/wt-01") == nil)
+    }
+
     // MARK: - xcodebuild
 
     @Test func xcodebuildNamesActionsSchemeAndPlatform() {

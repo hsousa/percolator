@@ -132,6 +132,9 @@ struct BuildFolderTests {
 
     @Test func buildingCommandsLockTheirFolder() {
         #expect(exclusive(["swift", "build"]) == "/work/repo/.build")
+        #expect(exclusive(["xcrun", "swift", "build"]) == "/work/repo/.build")
+        // `-n` before the tool is xcrun's (no cache), not xcodebuild's dry run.
+        #expect(exclusive(["xcrun", "-n", "xcodebuild", "build", "-derivedDataPath", "d"]) == "/work/repo/d")
         #expect(exclusive(["swift", "test", "--scratch-path", "x/../y"]) == "/work/repo/y")
         #expect(exclusive(["xcodebuild", "build", "-derivedDataPath", "./dd/"]) == "/work/repo/dd")
         #expect(exclusive(["xcodebuild", "test", "-project", "A.xcodeproj"])?.hasPrefix("/dd/A-") == true)
@@ -143,6 +146,7 @@ struct BuildFolderTests {
         // test-without-building reads built products; it never opens the build database.
         #expect(exclusive(["xcodebuild", "test-without-building", "-derivedDataPath", "d"]) == nil)
         #expect(exclusive(["xcrun", "simctl", "bootstatus", "X"]) == nil)
+        #expect(exclusive(["xcrun", "xcodebuild", "-derivedDataPath", "d", "-showBuildSettings"]) == nil)
         #expect(exclusive(["swift", "package", "resolve"]) == nil)
         // Info flags build nothing (the shim runs them unqueued; `xcslot run` must not hold them behind a build).
         #expect(exclusive(["xcodebuild", "-project", "A.xcodeproj", "-showBuildSettings"]) == nil)

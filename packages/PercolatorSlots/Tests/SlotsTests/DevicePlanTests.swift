@@ -24,7 +24,11 @@ import Testing
         #expect(DevicePlan.udids(command: ["xcodebuild", "test", "-destination", "platform=macOS,variant=Mac Catalyst,id=M"]).isEmpty)
         #expect(DevicePlan.udids(command: ["xcodebuild", "test", "-showdestinations", "-destination", "id=A"]).isEmpty)
         #expect(DevicePlan.udids(command: ["swift", "test", "-destination", "id=A"]).isEmpty)
-        #expect(DevicePlan.udids(command: ["/usr/bin/xcrun", "xcodebuild", "test", "-destination", "id=A"]).isEmpty)
+        #expect(DevicePlan.udids(command: ["/usr/bin/xcrun", "xcodebuild", "test", "-destination", "id=A"]) == ["A"])
+        // xcrun's own `-n` (no cache) is not xcodebuild's `-n` (dry run).
+        #expect(DevicePlan.udids(command: ["xcrun", "-n", "--sdk", "iphonesimulator", "xcodebuild", "test", "-destination", "id=A"]) == ["A"])
+        #expect(DevicePlan.udids(command: ["xcrun", "--find", "xcodebuild", "test", "-destination", "id=A"]).isEmpty)
+        #expect(DevicePlan.udids(command: ["xcrun", "simctl", "spawn", "xcodebuild", "test", "-destination", "id=A"]).isEmpty)
         #expect(DevicePlan.udids(command: ["xcodebuild", "test", "-destination"]).isEmpty, "missing value")
         #expect(DevicePlan.udids(command: ["xcodebuild", "test", "-destination", "id=../../etc", "-destination", "id="]).isEmpty)
         #expect(DevicePlan.udids(command: []).isEmpty)

@@ -27,6 +27,11 @@ import Testing
         #expect(SimDestination.requests(command: ["xcodebuild", "test", "-destination=\(Self.iPhone)"]).isEmpty, "xcodebuild ignores this form")
     }
 
+    @Test func behindXcrunTheIndexIsInTheWholeCommand() {
+        let command = ["/usr/bin/xcrun", "--sdk", "iphonesimulator", "xcodebuild", "test", "-destination", Self.iPhone]
+        #expect(SimDestination.requests(command: command).map(\.index) == [6])
+    }
+
     @Test(arguments: [
         "platform=iOS Simulator,id=ABC", "platform=iOS Simulator,id=ABC,name=iPhone 17 Pro",
         "platform=iOS Simulator,name=iPhone 17 Pro,id=ABC", "platform=iOS Simulator", "platform=iOS Simulator,name=",

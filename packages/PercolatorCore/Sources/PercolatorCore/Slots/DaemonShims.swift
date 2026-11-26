@@ -12,7 +12,7 @@ enum XcslotHelper {
     static let url: URL? = BundledExecutable.locate(name)
 }
 
-/// Keeps the daemon's `xcodebuild`/`swift` shims (`<home>/xcslot/shims`) in step with `xcslot.shims` and puts their
+/// Keeps the daemon's `xcodebuild`/`swift`/`xcrun` shims (`<home>/xcslot/shims`) in step with `xcslot.shims` and puts their
 /// directory first on PATH of every agent/terminal launch environment.
 final class DaemonShims: Sendable {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "slots")

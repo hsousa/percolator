@@ -90,6 +90,9 @@ import Testing
         #expect(!ShimInstaller.isInstalled(in: directory))
         _ = try ShimInstaller.install(into: directory, xcslot: "/usr/local/bin/xcslot")
         #expect(ShimInstaller.isInstalled(in: directory))
+        // Installed before the xcrun shim existed: builds started outside Percolator still queue.
+        try FileManager.default.removeItem(at: directory.appending(path: "xcrun"))
+        #expect(ShimInstaller.isInstalled(in: directory))
         try Data("#!/bin/sh\necho foreign\n".utf8).write(to: directory.appending(path: "swift"))
         #expect(!ShimInstaller.isInstalled(in: directory))
     }

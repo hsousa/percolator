@@ -47,12 +47,12 @@ public enum BuildState {
         command: [String], environment: [String: String], cwd: String, derivedDataRoot: String, listDirectory: (String) -> [String]
     ) -> Probe? {
         if let folder = environment[folderVariable], !folder.isEmpty { return .folder(absolute(folder, from: cwd)) }
-        guard let tool = command.first.map({ URL(fileURLWithPath: $0).lastPathComponent }) else { return nil }
-        let args = Array(command.dropFirst())
-        switch tool {
-        case "swift": return swiftProbe(args, cwd: cwd)
-        case "xcodebuild": return xcodeProbe(args, cwd: cwd, derivedDataRoot: derivedDataRoot, listDirectory: listDirectory)
-        default: return nil
+        guard let build = BuildCommand.parse(command) else { return nil }
+        switch build.tool {
+        case .swift: return swiftProbe(build.arguments, cwd: cwd)
+        case .xcodebuild:
+            return xcodeProbe(build.arguments, cwd: cwd, derivedDataRoot: derivedDataRoot, listDirectory: listDirectory)
+        case .xcrun: return nil
         }
     }
 
@@ -81,7 +81,7 @@ public enum BuildState {
         case .swiftPM(let scratch)?: folder = scratch
         case .folder(let path)?: folder = path
         case .xcode(let derivedData, _)?:
-            let arguments = Set(command.dropFirst())
+            let arguments = Set(BuildCommand.parse(command)?.arguments ?? [])
             guard arguments.isDisjoint(with: ShimPlan.xcodebuildInfoFlags),
                   arguments.intersection(ShimPlan.heavyActions) != ["test-without-building"] else { return nil }
             folder = derivedData

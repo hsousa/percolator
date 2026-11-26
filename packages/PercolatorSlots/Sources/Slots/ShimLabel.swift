@@ -10,15 +10,17 @@ public enum ShimLabel {
     static let listLimit = 60
     static let listPrefix = 40
 
-    /// `command` = argv with the tool, run from `directory` in the checkout at `root`; nil for any other tool.
+    /// `command` = argv with the tool (or `xcrun` running it: same label), run from `directory` in the checkout at `root`;
+    /// nil for any other tool.
     public static func make(command: [String], directory: String, root: String) -> String? {
-        guard let tool = command.first.flatMap({ ShimTool(rawValue: URL(fileURLWithPath: $0).lastPathComponent) }) else { return nil }
-        let arguments = Array(command.dropFirst())
-        let words = switch tool {
+        guard let build = BuildCommand.parse(command) else { return nil }
+        let arguments = build.arguments
+        let words = switch build.tool {
         case .xcodebuild: xcodebuild(arguments, directory: directory, root: root)
+        case .xcrun: [String]()
         case .swift: swift(arguments, directory: directory, root: root)
         }
-        return ([tool.rawValue] + words).joined(separator: " ")
+        return ([build.tool.rawValue] + words).joined(separator: " ")
     }
 
     /// Flags whose value is the next argument, so a scheme named `test` is never an action.

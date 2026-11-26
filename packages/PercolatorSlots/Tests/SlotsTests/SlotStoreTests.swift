@@ -66,7 +66,7 @@ import Testing
         #expect(root.ticketFiles().isEmpty)
     }
 
-    @Test func closedHolderIsStaleAndReclaimed() throws {
+    @Test func closedHolderIsStaleAndReclaimed() async throws {
         let crashed = try enqueue()
         _ = try crashed.tryAdmit(budget: 1, now: Date())
         crashed.abandonForTesting()
@@ -80,7 +80,8 @@ import Testing
         #expect(admission == .admitted, "admission \(admission); abandoned ticket probe \(probeLock(abandoned)); files \(root.ticketFiles()); snapshot (sweeps, so last) \(String(describing: try? store.snapshot()))")
         #expect(root.ticketFiles() == ["2-\(pid).json"])
         next.abandonForTesting()
-        #expect(try store.snapshot().pools.map(\.running) == [[]])
+        // Eventually: a child forked by a parallel CLI test holds our lock descriptors until its exec.
+        #expect(await eventually { (try? store.snapshot().pools.map(\.running)) == [[]] })
         #expect(root.ticketFiles().isEmpty)
     }
 

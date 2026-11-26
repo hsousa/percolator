@@ -263,7 +263,7 @@ public struct LinkPreviewsConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case generic, ghBinaryPath }
 }
 
-/// Global-only: `shims` (default true) lets the daemon install `xcodebuild`/`swift` shims first on agent and terminal PATH;
+/// Global-only: `shims` (default true) lets the daemon install `xcodebuild`/`swift`/`xcrun` shims first on agent and terminal PATH;
 /// `simIsolation` (default true) lets shimmed test runs from a session use its checkout's private simulators (#1016);
 /// `simIdleShutdownMinutes` (default 20, 0 = off, clamped to `0...1440`) is how long one sits booted and unused (#1018).
 public struct XcslotConfig: Codable, Sendable, Equatable {

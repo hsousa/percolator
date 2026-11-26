@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build xcslot (release) and install it as ~/.local/bin/xcslot (override: XCSLOT_INSTALL_DIR), so `xcslot` is on PATH
 # for any project. scripts/xcslot prefers an installed copy over the repo build; rerun this after xcslot changes.
-# --shims also runs `xcslot shims install`: xcodebuild/swift shims in the user shims dir (XCSLOT_SHIMS_DIR, default
+# --shims also runs `xcslot shims install`: xcodebuild/swift/xcrun shims in the user shims dir (XCSLOT_SHIMS_DIR, default
 # ~/.local/share/xcslot/shims) that queue builds; put that dir first on PATH.
 set -euo pipefail
 shims=0

@@ -35,6 +35,18 @@ import Testing
         #expect(touch.childTrunkX(projectLeading: 16) == 58)
     }
 
+    /// #977: touch has no hover, so its chevron trails the header whether collapsed or not; the Mac's stays on the tile
+    /// while hovered or collapsed. Neither shows one for a project that can't collapse.
+    @Test(arguments: [false, true], [false, true])
+    func whereAProjectsCollapseChevronShows(hovering: Bool, collapsed: Bool) {
+        let touch = SidebarGeometry.touch(scale: 1).collapsePlacement
+        let mac = SidebarGeometry.mac.collapsePlacement
+        #expect(touch.shown(canToggle: true, hovering: hovering, collapsed: collapsed) == .trailing)
+        #expect(mac.shown(canToggle: true, hovering: hovering, collapsed: collapsed) == (hovering || collapsed ? .tile : nil))
+        #expect(touch.shown(canToggle: false, hovering: hovering, collapsed: collapsed) == nil)
+        #expect(mac.shown(canToggle: false, hovering: hovering, collapsed: collapsed) == nil)
+    }
+
     /// Tile, glyph and columns follow the text up to 1.6x, never below the default; the tree stays on the tile's and the
     /// parent glyph's centres.
     @Test(arguments: [0.8, 1.0, 1.3, 1.6, 3.1])
@@ -162,6 +174,26 @@ import Testing
         let toggle = try #require(drawn.parts[.childrenToggle])
         #expect(abs(toggle.width - 44) < 0.5 && abs(toggle.height - 44) < 0.5, "\(toggle)")
         #expect(abs(toggle.maxX - (300 - 16)) < 0.5 && abs(drawn.size.height - 44) < 0.5, "\(toggle) \(drawn.size)")
+    }
+
+    /// #977: a touch project header's chevron is a trailing 44x44 target in a row of the same height, the collapsed
+    /// count beside it; without a toggle there is none.
+    @Test(arguments: [false, true])
+    func theTouchProjectChevronTrailsTheHeader(collapsed: Bool) throws {
+        func header(toggle: (() -> Void)?) -> SidebarProjectHeaderView {
+            SidebarProjectHeaderView(
+                projectName: "p", icon: .default, tint: nil, rollup: .init(count: 3, needYou: 0, worst: nil),
+                collapsed: collapsed, selected: false, hovering: false, leadingPadding: 16, onNewSession: nil,
+                onToggleCollapse: toggle
+            )
+        }
+        let touch = SidebarGeometry.touch(scale: 1)
+        let drawn = try draw(header(toggle: {}), geometry: touch)
+        let chevron = try #require(drawn.parts[.collapse])
+        #expect(abs(chevron.width - 44) < 0.5 && abs(chevron.height - 44) < 0.5, "\(chevron)")
+        #expect(abs(chevron.maxX - (300 - 16)) < 0.5, "\(chevron)")
+        #expect(abs(drawn.size.height - 52) < 0.5, "\(drawn.size)")
+        #expect(try draw(header(toggle: nil), geometry: touch).parts[.collapse] == nil)
     }
 
     /// The idle ring in a touch row is darker than the tree lines'; the Mac's is as faint as they are.

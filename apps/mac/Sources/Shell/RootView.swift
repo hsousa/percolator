@@ -352,14 +352,8 @@ private struct SelectionExpander: View {
 
     /// The selected session once its project is known: changes when the selection does or when it first resolves
     /// (a restored selection before the connect), never when a group is collapsed by hand.
-    private struct SelectionAnchor: Equatable {
-        let session: SessionID?
-        let resolved: Bool
-    }
-
-    private var selectionAnchor: SelectionAnchor {
-        let id = scene.selectedSessionID
-        return SelectionAnchor(session: id, resolved: id.flatMap { host.store.session($0) } != nil)
+    private var selectionAnchor: ShownSessionAnchor {
+        ShownSessionAnchor(selected: scene.selectedSessionID) { host.store.session($0) != nil }
     }
 
     /// A selected project page's group (#892): changes when the project joins a group after it was selected (Add

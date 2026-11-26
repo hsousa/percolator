@@ -177,4 +177,30 @@ import PercolatorProtocol
         state.expandGroup(containing: session, in: .empty, projects: [project])
         #expect(!state.isCollapsed(project: project.id))
     }
+
+    @Test func theShownSessionAnchorChangesWithTheSelectionAndWhenTheSessionArrives() {
+        let first = SessionID(host: HostID(rawValue: "h"), local: "first")
+        let second = SessionID(host: HostID(rawValue: "h"), local: "second")
+        let waiting = ShownSessionAnchor(selected: first) { _ in false }
+        let arrived = ShownSessionAnchor(selected: first) { $0 == first }
+        #expect(waiting.session == first)
+        #expect(!waiting.resolved)
+        #expect(arrived.resolved)
+        #expect(waiting != arrived)
+        #expect(arrived != ShownSessionAnchor(selected: second) { _ in true })
+        // Unchanged while the selection is: collapsing its project again stays.
+        #expect(arrived == ShownSessionAnchor(selected: first) { _ in true })
+        #expect(!ShownSessionAnchor(selected: nil) { _ in true }.resolved)
+    }
+
+    @Test func restoringKeepsCollapseKeysOfLiveProjectsAndDropsRemovedOnes() throws {
+        var state = ClientSceneState()
+        state.selectHost(.remote("studio"))
+        state.setProject(a, collapsed: true)
+        state.setProject(b, collapsed: true)
+        let restored = try #require(ClientSceneState(encoded: state.encoded()))
+            .reconciled(withHosts: [.remote("studio")])
+            .reconciled(withProjects: [Project(id: a, name: "a", path: "/a", isGitRepository: false)])
+        #expect(restored.collapsedProjectIDs == [a])
+    }
 }

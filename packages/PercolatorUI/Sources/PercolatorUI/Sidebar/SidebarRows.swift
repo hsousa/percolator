@@ -137,12 +137,13 @@ public struct SidebarSessionRowView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 }
 
-/// A project's header (#894): the tile and the name, nothing else. Hovered, the tile carries the collapse chevron
-/// (`onToggleCollapse`) and `+` (new session) shows, also while selected; collapsed, the count and worst-state dot
-/// (`rollup`) trail the name, the full wording in the tooltip and label ("7 · 2 need you"). `showsTrunk`: the tree's
-/// trunk leaves the tile's bottom (the project has session rows below). The tile is the same size in every state, so the
-/// name never moves. The name is the leaf element `project-header-<name>` (value = tint or `default`); the chevron
-/// (`project-collapse-<name>`) and `+` (`new-session-<name>`) are separate elements beside it.
+/// A project's header (#894): the tile and the name. The collapse chevron (`onToggleCollapse`, nil for none) sits where
+/// the geometry says (`SidebarCollapsePlacement`: on the tile while hovered or collapsed, or trailing, #977). Hovered,
+/// `+` (new session) shows, also while selected; collapsed, the count and worst-state dot (`rollup`) trail the name,
+/// the full wording in the tooltip and label ("7 · 2 need you"). `showsTrunk`: the tree's trunk leaves the tile's
+/// bottom (the project has session rows below). The tile is the same size in every state, so the name never moves. The
+/// name is the leaf element `project-header-<name>` (value = tint or `default`); the chevron (`project-collapse-<name>`)
+/// and `+` (`new-session-<name>`) are separate elements beside it.
 public struct SidebarProjectHeaderView: View {
     private let projectName: String
     private let icon: ProjectIcon
@@ -198,18 +199,22 @@ public struct SidebarProjectHeaderView: View {
         HStack(spacing: geometry.nameGap) {
             ProjectTile(icon: icon, tint: tint, image: iconImage, accessibilityID: "project-tile-\(projectName)")
                 .sidebarAnchor(.tile)
-                .overlay { collapseControl }
-            HeaderTitleLine(
-                title: projectName, leaf: leaf, rollup: collapsedRollup, showsAccessory: showsNewSession, newSession: onNewSession != nil
-            ) {
-                Button { onNewSession?() } label: {
-                    Label { Text("New Session", bundle: #bundle) } icon: { Image(systemName: "plus") }
+                .overlay { if collapsePlacement == .tile { tileCollapseControl } }
+            HStack(spacing: Spacing.xs) {
+                HeaderTitleLine(
+                    title: projectName, leaf: leaf, rollup: collapsedRollup, showsAccessory: showsNewSession,
+                    newSession: onNewSession != nil
+                ) {
+                    Button { onNewSession?() } label: {
+                        Label { Text("New Session", bundle: #bundle) } icon: { Image(systemName: "plus") }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .fixedSize()
+                    .help(Text("New session in \(projectName)", bundle: #bundle))
+                    .accessibilityIdentifier("new-session-\(projectName)")
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .fixedSize()
-                .help(Text("New session in \(projectName)", bundle: #bundle))
-                .accessibilityIdentifier("new-session-\(projectName)")
+                if collapsePlacement == .trailing { trailingCollapseControl }
             }
         }
         .padding(.leading, leadingPadding)
@@ -233,10 +238,14 @@ public struct SidebarProjectHeaderView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private var collapsePlacement: SidebarCollapsePlacement? {
+        geometry.collapsePlacement.shown(canToggle: onToggleCollapse != nil, hovering: hovering, collapsed: collapsed)
+    }
+
     /// The chevron on the tile: collapse while hovered, expand while collapsed (always there then, so a collapsed
     /// project can be opened without hovering, by keyboard or VoiceOver).
-    @ViewBuilder private var collapseControl: some View {
-        if hovering || collapsed, let onToggleCollapse {
+    @ViewBuilder private var tileCollapseControl: some View {
+        if let onToggleCollapse {
             Button(action: onToggleCollapse) {
                 ZStack {
                     RoundedRectangle(cornerRadius: geometry.tileCornerRadius, style: .continuous).fill(.black.opacity(0.35))
@@ -251,9 +260,19 @@ public struct SidebarProjectHeaderView: View {
             .sidebarAnchor(.collapse)
             .help(collapsed ? Text("Expand \(projectName)", bundle: #bundle) : Text("Collapse \(projectName)", bundle: #bundle))
             .accessibilityLabel(collapsed ? Text("Expand", bundle: #bundle) : Text("Collapse", bundle: #bundle))
+            .accessibilityValue(Text(verbatim: collapsed ? "collapsed" : "expanded"))
             .accessibilityIdentifier("project-collapse-\(projectName)")
             .transition(.opacity)
         }
+    }
+
+    private var trailingCollapseControl: some View {
+        DisclosureToggle(
+            collapsed: collapsed, besideRollup: collapsedRollup != nil,
+            label: collapsed ? Text("Expand \(projectName)", bundle: #bundle) : Text("Collapse \(projectName)", bundle: #bundle),
+            identifier: "project-collapse-\(projectName)", value: collapsed ? "collapsed" : "expanded",
+            anchor: .collapse, action: onToggleCollapse
+        )
     }
 }
 
@@ -294,8 +313,13 @@ private struct SessionTitleLine: View {
                 SidebarRollupBadge(style: style).padding(.leading, Spacing.s).transition(.opacity)
             }
             if items.contains(.childrenToggle) {
-                ChildrenToggle(
-                    name: content.name, collapsed: content.childrenCollapsed, besideRollup: rollup != nil, action: toggleChildren
+                // A parent's disclosure (#704): collapses or expands its children.
+                DisclosureToggle(
+                    collapsed: content.childrenCollapsed, besideRollup: rollup != nil,
+                    label: content.childrenCollapsed
+                        ? Text("Expand children", bundle: #bundle) : Text("Collapse children", bundle: #bundle),
+                    identifier: "session-children-toggle-\(content.name)", value: nil, anchor: .childrenToggle,
+                    action: toggleChildren
                 )
                     .padding(.leading, Spacing.xs)
             }
@@ -303,12 +327,16 @@ private struct SessionTitleLine: View {
     }
 }
 
-/// A parent's disclosure (#704): collapses or expands its children, `session-children-toggle-<name>`.
-private struct ChildrenToggle: View {
-    let name: String
+/// A row's trailing disclosure chevron: a session's children (`session-children-toggle-<name>`), a touch project
+/// header's sessions (`project-collapse-<name>`).
+private struct DisclosureToggle: View {
     let collapsed: Bool
     /// A count precedes it: its slot is the chevron's own, so the two sit together.
     let besideRollup: Bool
+    let label: Text
+    let identifier: String
+    let value: String?
+    let anchor: SidebarLayoutPart
     let action: (() -> Void)?
     @Environment(\.sidebarGeometry) private var geometry
 
@@ -335,10 +363,11 @@ private struct ChildrenToggle: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .sidebarAnchor(.childrenToggle)
-        .help(collapsed ? Text("Expand children", bundle: #bundle) : Text("Collapse children", bundle: #bundle))
-        .accessibilityLabel(collapsed ? Text("Expand children", bundle: #bundle) : Text("Collapse children", bundle: #bundle))
-        .accessibilityIdentifier("session-children-toggle-\(name)")
+        .sidebarAnchor(anchor)
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityValue(Text(verbatim: value ?? ""), isEnabled: value != nil)
+        .accessibilityIdentifier(identifier)
     }
 }
 

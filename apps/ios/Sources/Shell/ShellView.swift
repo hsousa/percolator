@@ -14,6 +14,7 @@ struct ShellView: View {
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Tells this scene's report from other scenes' (iPad windows) in `AppModel.setShown`.
     @State private var sceneID = UUID()
     /// The scene's `ClientSceneState`, encoded: shown host, selected session, collapsed groups.
@@ -70,6 +71,7 @@ struct ShellView: View {
         .onChange(of: liveSessionIDs, initial: true) { reconcileLive() }
         .onChange(of: liveGroupIDs, initial: true) { reconcileLive() }
         .onChange(of: liveProjectIDs, initial: true) { reconcileLive() }
+        .onChange(of: shownAnchor, initial: true) { _, anchor in expand(anchor) }
         .onChange(of: scene) { _, state in
             guard restored else { return }
             storedScene = state.encoded()
@@ -150,6 +152,18 @@ struct ShellView: View {
         return store.sidebar.entries.compactMap { if case .group(let group) = $0 { group.id } else { nil } }
     }
 
+    private var shownAnchor: ShownSessionAnchor {
+        ShownSessionAnchor(selected: scene.selectedSession) { shown?.store.session($0) != nil }
+    }
+
+    /// A session being shown is never hidden inside a collapsed group or project, as on the Mac.
+    private func expand(_ anchor: ShownSessionAnchor) {
+        guard anchor.resolved, let store = shown?.store, let session = anchor.session.flatMap({ store.session($0) }) else { return }
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
+            scene.expandGroup(containing: session, in: store.sidebar, projects: store.projects)
+        }
+    }
+
     private func restore() {
         guard !restored else { return }
         restored = true
@@ -161,7 +175,10 @@ struct ShellView: View {
 
     /// Drops a selected session or project, or collapse keys, the connected host no longer has (never while it isn't connected).
     private func reconcileLive() {
-        if let ids = liveSessionIDs, let selected = scene.selectedSession, !ids.contains(selected) { scene.selectedSession = nil }
+        if let ids = liveSessionIDs {
+            if let selected = scene.selectedSession, !ids.contains(selected) { scene.selectedSession = nil }
+            scene = scene.reconciled(withParents: Array(ids))
+        }
         if let groups = liveGroupIDs { scene = scene.reconciled(withGroups: groups) }
         if let store = shown?.store, case .connected = store.connection { scene = scene.reconciled(withProjects: store.projects) }
     }
@@ -172,8 +189,8 @@ struct ShellView: View {
         if pairing == nil { pairing = app.makePairing(hosts: hosts, flavor: flavor) }
     }
 
-    /// Host button top trailing. Settings: bottom bar's leading edge at compact width (thumb reach; the trailing edge is
-    /// kept for New Session, #439), the sidebar's header at regular width.
+    /// Host button top trailing. Settings: the bottom bar's leading edge at both widths (#977: the sidebar's header
+    /// has no room beside the host name; thumb reach; the trailing edge is kept for New Session, #439).
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if let model = HostButtonModel(hosts: hosts, selected: scene.selectedHost ?? .local) {
             ToolbarItem(placement: .topBarTrailing) {
@@ -182,12 +199,8 @@ struct ShellView: View {
                 )
             }
         }
-        if sizeClass == .compact {
-            ToolbarItem(placement: .bottomBar) { settingsButton }
-            ToolbarSpacer(.flexible, placement: .bottomBar)
-        } else {
-            ToolbarItem(placement: .topBarTrailing) { settingsButton }
-        }
+        ToolbarItem(placement: .bottomBar) { settingsButton }
+        ToolbarSpacer(.flexible, placement: .bottomBar)
     }
 
     private var settingsButton: some View {

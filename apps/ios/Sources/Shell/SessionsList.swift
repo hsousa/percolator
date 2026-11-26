@@ -43,7 +43,9 @@ struct SessionsList: View {
         let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let model = SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions, layout: store.sidebar,
-            collapsedGroups: searching ? [] : scene.collapsedGroupIDs, collapsedParents: searching ? [] : scene.collapsedParentIDs
+            collapsedGroups: searching ? [] : scene.collapsedGroupIDs,
+            collapsedProjects: searching ? [] : scene.collapsedProjectIDs,
+            collapsedParents: searching ? [] : scene.collapsedParentIDs
         )
         let items = model.items(matching: query) { row in
             row.git?.branch ?? store.session(row.id).flatMap(SidebarRowInputs.fallbackBranch(of:))
@@ -87,13 +89,13 @@ struct SessionsList: View {
                     ForEach(members) { section in
                         ProjectRows(
                             section: section, store: store, followsAnotherProject: section.id != members.first?.id,
-                            actions: rowActions, besideDetail: besideDetail, selected: scene.selection
+                            actions: rowActions, searching: searching, besideDetail: besideDetail, selected: scene.selection
                         )
                     }
                 case .project(let section):
                     ProjectRows(
                         section: section, store: store, followsAnotherProject: card.id != cards.first?.id,
-                        actions: rowActions, besideDetail: besideDetail, selected: scene.selection
+                        actions: rowActions, searching: searching, besideDetail: besideDetail, selected: scene.selection
                     )
                 }
             }
@@ -146,6 +148,9 @@ struct SessionsList: View {
 
     private var rowActions: SessionRowActions {
         SessionRowActions(
+            toggleProject: { id, collapsed in
+                withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { scene.setProject(id, collapsed: collapsed) }
+            },
             toggleChildren: { id, collapsed in
                 withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { scene.setParent(id, collapsed: collapsed) }
             },
@@ -223,25 +228,33 @@ private struct GroupHeaderButton: View {
     }
 }
 
-/// A project's header row and its session rows. `followsAnotherProject`: air above its header sets it apart.
+/// A project's header row and its session rows (none while collapsed). `followsAnotherProject`: air above its header
+/// sets it apart. `searching`: the search ignores collapse, so the header offers none.
 private struct ProjectRows: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
     let followsAnotherProject: Bool
     let actions: SessionRowActions
+    let searching: Bool
     let besideDetail: Bool
     let selected: SceneSelection?
 
     var body: some View {
+        // Nothing to collapse in a project without sessions (a key it kept hides nothing).
+        let canCollapse = !searching && !section.rows.isEmpty
+        let collapsed = canCollapse && section.isCollapsed
         // The header opens the project page (#892); the project's sessions follow it.
-        ProjectHeaderRow(section: section, store: store)
+        ProjectHeaderRow(
+            section: section, store: store, collapsed: collapsed,
+            toggle: canCollapse ? { actions.toggleProject(section.id, !collapsed) } : nil
+        )
             .modifier(
                 FlatRow(
                     besideDetail: besideDetail, selected: selected == .project(section.id),
                     topSpace: followsAnotherProject ? Spacing.m : 0
                 )
             )
-        ForEach(section.visibleRows) { row in
+        ForEach(collapsed ? [] : section.visibleRows) { row in
             SessionRow(row: row, section: section, store: store, actions: actions)
                 .tag(SceneSelection.session(row.id))
                 .modifier(FlatRow(besideDetail: besideDetail, selected: selected == .session(row.id)))
@@ -278,21 +291,25 @@ private struct FlatRow: ViewModifier {
 private struct ProjectHeaderRow: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
+    let collapsed: Bool
+    let toggle: (() -> Void)?
     @Environment(\.sidebarGeometry) private var geometry
 
     var body: some View {
         let project = store.projects.first { $0.id == section.id }
         SidebarProjectHeaderView(
             projectName: section.name, icon: ProjectIcon(resolved: project?.settings?.effectiveIcon),
-            tint: ProjectTint.shown(project?.settings), showsTrunk: !section.rows.isEmpty, selected: false, hovering: false,
-            leadingPadding: geometry.projectLeading, onNewSession: nil
+            tint: ProjectTint.shown(project?.settings), rollup: section.rollup, collapsed: collapsed,
+            showsTrunk: !collapsed && !section.rows.isEmpty, selected: false, hovering: false,
+            leadingPadding: geometry.projectLeading, onNewSession: nil, onToggleCollapse: toggle
         )
         .tag(SceneSelection.project(section.id))
     }
 }
 
-/// What a session row's controls do (#704): the list owns the state they change.
+/// What the rows' controls do (#704): the list owns the state they change.
 private struct SessionRowActions {
+    let toggleProject: (ProjectID, Bool) -> Void
     let toggleChildren: (SessionID, Bool) -> Void
     let requestDetach: (DetachConfirmation) -> Void
     let revokeBudget: (SessionID) -> Void

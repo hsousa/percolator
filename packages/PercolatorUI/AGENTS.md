@@ -74,7 +74,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - Draw `SidebarRowContent.displayGlyph`, never `glyph` (#924: build/queue = UI layer; priority in `ui.md`). No activity icons at the trailing edge.
 - Hierarchy (#704): nesting/rollup/detach rules pure in Client (`SidebarModel`, `DetachConfirmation`); ids: same doc.
 - Spinner = CA rotation (`GlyphSpinnerArc`, #641), never per-frame SwiftUI.
-- A11y: text block = `SidebarRowLeaf`, always `.ignore` with combined label/id/value/help, never flips type; controls are siblings (approval buttons below, header `+` in an overlay over a hidden slot copy, tile chevron `project-collapse-<name>`). `ProjectTile(accessibilityID:)` value element must be `.isStaticText` or XCUITest reads "".
+- A11y: text block = `SidebarRowLeaf`, always `.ignore` with combined label/id/value/help, never flips type; controls are siblings (approval buttons below, header `+` in an overlay over a hidden slot copy, chevron `project-collapse-<name>`). `ProjectTile(accessibilityID:)` value element must be `.isStaticText` or XCUITest reads "".
 - `ProjectTile` image keys include host+project+pixels+token (tokens collide across projects/hosts); preview decodes under a distinct `preview\n...` key. Decoded images live in `DecodedImageLRU` (count-bounded), never `NSCache` (evicts at will; a preview without bytes relies on a hit, #593).
 
 ## Files tab (`Files/`)

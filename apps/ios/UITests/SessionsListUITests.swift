@@ -122,6 +122,71 @@ final class SessionsListUITests: PercolatorCompanionUITestCase {
         for (row, small) in zip(large, regular) { XCTAssertGreaterThan(row.height, small.height, "\(large)") }
     }
 
+    /// #977: the header's chevron collapses the project (its row still opens the page) and expands it again; a search
+    /// lists a collapsed project's sessions and offers no chevron.
+    func testCollapsingAProjectHidesItsSessions() async throws {
+        let app = try await launchListing()
+        let chevron = app.buttons["project-collapse-demo"]
+        XCTAssertTrue(chevron.waitForExistence(timeout: 5))
+        XCTAssertEqual(chevron.value as? String, "expanded")
+        XCTAssertGreaterThanOrEqual(min(chevron.frame.width, chevron.frame.height), 44, "\(chevron.frame)")
+
+        chevron.tap()
+        let feature = element(app, "session-row-feature")
+        XCTAssertTrue(feature.waitForNonExistence(timeout: 5), "a collapsed project's sessions show")
+        XCTAssertEqual(chevron.value as? String, "collapsed")
+        let header = element(app, "project-header-demo")
+        XCTAssertTrue(header.label.contains("3"), "no session count: \(header.label)")
+        XCTAssertFalse(element(app, "project-page").exists, "the chevron opened the page")
+
+        header.tap()
+        XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 10), "the row didn't open the page")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(chevron.waitForExistence(timeout: 10))
+        XCTAssertEqual(chevron.value as? String, "collapsed")
+
+        let search = app.searchFields.firstMatch
+        if !search.exists { app.swipeDown() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("feat")
+        XCTAssertTrue(feature.waitForExistence(timeout: 5), "search skips a collapsed project")
+        XCTAssertFalse(chevron.exists, "a search offers a collapse that shows nothing")
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+        XCTAssertTrue(chevron.waitForExistence(timeout: 5))
+        XCTAssertFalse(feature.exists, "the search expanded the project")
+
+        chevron.tap()
+        XCTAssertTrue(feature.waitForExistence(timeout: 5), "expanding didn't restore the sessions")
+
+        // Showing one of its sessions (here from a search) expands a collapsed project.
+        chevron.tap()
+        XCTAssertTrue(feature.waitForNonExistence(timeout: 5))
+        search.tap()
+        search.typeText("feat")
+        XCTAssertTrue(feature.waitForExistence(timeout: 5))
+        feature.tap()
+        XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        if !chevron.waitForExistence(timeout: 5) {
+            search.tap()
+            search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+        }
+        XCTAssertTrue(chevron.waitForExistence(timeout: 5))
+        XCTAssertEqual(chevron.value as? String, "expanded", "showing a session left its project collapsed")
+        XCTAssertTrue(element(app, "session-row-fix").waitForExistence(timeout: 5), "its other sessions stay hidden")
+    }
+
+    func testSettingsOpensFromTheBottomBar() async throws {
+        let app = try await launchListing()
+        let settings = app.buttons["shell.settings"]
+        XCTAssertTrue(settings.exists)
+        XCTAssertGreaterThan(settings.frame.minY, app.windows.firstMatch.frame.midY, "Settings isn't in the bottom bar")
+        XCTAssertLessThan(settings.frame.midX, app.windows.firstMatch.frame.midX, "Settings isn't leading")
+        settings.tap()
+        XCTAssertTrue(app.buttons["settings.done"].waitForExistence(timeout: 5))
+    }
+
     func testSearchNarrowsTheList() async throws {
         let app = try await launchListing()
         let search = app.searchFields.firstMatch

@@ -34,6 +34,8 @@ public struct SidebarGeometry: Equatable, Sendable {
     public var tertiaryIdleRing: Bool
     public var selectionCornerRadius: CGFloat
     public var selectionInset: CGFloat
+    /// Where a project header's collapse chevron sits.
+    public var collapsePlacement: SidebarCollapsePlacement = .tile
 
     public static let mac = SidebarGeometry(
         tile: SidebarMetrics.tile, tileCornerRadius: SidebarMetrics.tileCornerRadius, tileSymbolSize: nil,
@@ -55,13 +57,15 @@ public struct SidebarGeometry: Equatable, Sendable {
     /// `scale`: the body text's size over its default one. Paddings and minimum row heights stay.
     public static func touch(scale: CGFloat) -> SidebarGeometry {
         let k = min(max(scale, 1), touchMaxScale)
-        return SidebarGeometry(
+        var geometry = SidebarGeometry(
             tile: 28 * k, tileCornerRadius: 8 * k, tileSymbolSize: 15 * k, glyph: 16 * k, projectLeading: 16,
             headerTrailingPadding: 16, sessionTrailingPadding: 16, nameGap: 10, titleGap: 16, sessionGlyphIndent: 34 * k,
             childIndent: 28 * k, elbowRadius: 7, elbowGap: 4, headerMinHeight: 52, headerVerticalPadding: Spacing.m,
             sessionMinHeight: 44, sessionVerticalPadding: 11, sessionLineHeight: nil, toggleTarget: 44, tertiaryIdleRing: true,
             selectionCornerRadius: SidebarMetrics.selectionCornerRadius, selectionInset: SidebarMetrics.selectionInset
         )
+        geometry.collapsePlacement = .trailing
+        return geometry
     }
 
     public func nameInset(projectLeading: CGFloat) -> CGFloat { projectLeading + tile + nameGap }
@@ -80,6 +84,18 @@ public struct SidebarGeometry: Equatable, Sendable {
     public func elbowEnd(projectLeading: CGFloat) -> CGFloat { projectLeading + sessionGlyphIndent - elbowGap }
     public func childElbowEnd(projectLeading: CGFloat) -> CGFloat {
         gutterCentre(textInset: childTextInset(projectLeading: projectLeading)) - glyph / 2 - elbowGap
+    }
+}
+
+/// A project header's collapse chevron: on its tile while hovered or collapsed (a pointer host), or trailing, always
+/// there, with a full-size target (touch).
+public enum SidebarCollapsePlacement: Equatable, Sendable {
+    case tile, trailing
+
+    /// Where the chevron shows now, nil for none. `canToggle`: the header was given a toggle (iOS: only with sessions).
+    public func shown(canToggle: Bool, hovering: Bool, collapsed: Bool) -> SidebarCollapsePlacement? {
+        guard canToggle else { return nil }
+        return self == .trailing || hovering || collapsed ? self : nil
     }
 }
 

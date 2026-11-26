@@ -69,7 +69,7 @@ enum SimIsolation {
         return usable.count == 1 ? usable[0].udid : nil
     }
 
-    private static func seconds(_ variable: String, _ environment: [String: String]) -> Int? {
+    static func seconds(_ variable: String, _ environment: [String: String]) -> Int? {
         environment[variable].flatMap { Int($0) }.flatMap { $0 >= 0 ? $0 : nil }
     }
 }

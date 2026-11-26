@@ -115,10 +115,10 @@ import Testing
         #expect(text.contains("echo \"swift: not found (xcslot shim)\" >&2"))
     }
 
-    @Test func xcrunScriptOnlyHandsBuildToolsToXcslot() {
+    @Test func xcrunScriptOnlyHandsBuildsAndSimctlBootedToXcslot() {
         let text = ShimScript.render(tool: .xcrun, xcslot: "/x/xcslot")
-        #expect(text.hasPrefix("#!/bin/sh\n# xcslot-shim v1: queues heavy xcodebuild and swift runs behind xcrun through xcslot."))
-        let dispatch = "xcodebuild|swift) if [ -x \"$_xcslot\" ] && \"$_xcslot\" shim-supports xcrun >/dev/null 2>&1; "
+        #expect(text.hasPrefix("#!/bin/sh\n# xcslot-shim v1: queues heavy xcodebuild and swift runs behind xcrun (and aims simctl booted) through xcslot."))
+        let dispatch = "xcodebuild:|swift:) if [ -x \"$_xcslot\" ] && \"$_xcslot\" shim-supports xcrun >/dev/null 2>&1; "
             + "then exec \"$_xcslot\" shim xcrun -- \"$@\"; fi ;;"
         #expect(text.contains(dispatch))
         #expect(text.contains("[ -x /usr/bin/xcrun ] && exec /usr/bin/xcrun \"$@\"\n"))

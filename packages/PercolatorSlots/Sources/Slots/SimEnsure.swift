@@ -10,6 +10,8 @@ public struct SimCatalog: Sendable, Equatable {
         public var runtime: String
         /// False when its runtime was removed (the device is stranded).
         public var isAvailable: Bool
+        /// `state` is `Booted`.
+        public var isBooted = false
     }
 
     public struct DeviceType: Sendable, Equatable {
@@ -55,7 +57,9 @@ public struct SimCatalog: Sendable, Equatable {
         for (runtime, list) in (root["devices"] as? [String: Any] ?? [:]).sorted(by: { $0.key < $1.key }) {
             for item in list as? [Any] ?? [] {
                 guard let item = item as? [String: Any], let name = item["name"] as? String, let udid = item["udid"] as? String else { continue }
-                devices.append(Device(name: name, udid: udid, runtime: runtime, isAvailable: item["isAvailable"] as? Bool ?? true))
+                devices.append(Device(
+                    name: name, udid: udid, runtime: runtime, isAvailable: item["isAvailable"] as? Bool ?? true,
+                    isBooted: item["state"] as? String == "Booted"))
             }
         }
         return SimCatalog(devices: devices, deviceTypes: types, runtimes: runtimes)

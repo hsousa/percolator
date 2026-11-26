@@ -22,7 +22,7 @@ public struct BuildCommand: Equatable, Sendable {
         }
     }
 
-    private static func tool(_ path: String) -> ShimTool? { ShimTool(rawValue: URL(fileURLWithPath: path).lastPathComponent) }
+    static func tool(_ path: String) -> ShimTool? { ShimTool(rawValue: URL(fileURLWithPath: path).lastPathComponent) }
 
     /// `xcrun` options taking the next argument (it accepts no `--sdk=…` form).
     static let xcrunValueOptions = ["--sdk", "-sdk", "--toolchain", "-toolchain"]
@@ -31,7 +31,7 @@ public struct BuildCommand: Equatable, Sendable {
 
     /// Where the tool `xcrun` runs sits in `command`; nil when it runs none. `ShimScript`'s `xcrun` script repeats
     /// these rules in `sh`.
-    private static func xcrunToolIndex(_ command: [String]) -> Int? {
+    static func xcrunToolIndex(_ command: [String]) -> Int? {
         var index = 1
         while index < command.count {
             let argument = command[index]

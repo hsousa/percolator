@@ -186,7 +186,7 @@ enum SimCommand {
 
     /// Runs `executable args…` (stdin /dev/null), capturing stdout and stderr, each drained on its own thread so a chatty
     /// child never blocks on a full pipe. Past `timeout` seconds the child is killed.
-    private static func run(_ executable: String, _ arguments: [String], timeout: Int? = nil) -> Output {
+    static func run(_ executable: String, _ arguments: [String], timeout: Int? = nil) -> Output {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments

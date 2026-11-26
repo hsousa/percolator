@@ -152,6 +152,47 @@ struct ShimCLITests {
         #expect(fixture.box.tickets().isEmpty)
     }
 
+    /// #1020: the script hands a `simctl … booted` of an isolated checkout to `xcslot`, whose rewrite reaches the real tool.
+    @Test func simctlBootedIsRewrittenThroughTheScript() async throws {
+        let fixture = try await ShimFixture(box: CLISandbox())
+        let sim = try SimEnsureCLITests.Fixture(devices: #"{"rt-27":[{"name":"p","udid":"U-ON","state":"Booted"}]}"#)
+        try fixture.box.store.sims.register(udid: "U-ON", worktree: sim.worktree.path, name: "p")
+        let (status, job) = try await fixture.runShim("xcrun", ["--sdk", "iphonesimulator", "simctl", "io", "booted", "screenshot", "a b.png"], env: [
+            "XCSLOT_CHECKOUT": sim.worktree.path, "XCSLOT_XCRUN": SimEnsureCLITests.fakeXcrun, "FAKE_SIM_DIR": sim.sims.path,
+        ])
+        #expect(status == 0)
+        #expect(job.stderr == "xcslot: booted -> U-ON (p)\n")
+        #expect(fixture.recorded("xcrun") == ["TICKET=", "COUNT=0"]
+            + ["--sdk", "iphonesimulator", "simctl", "io", "U-ON", "screenshot", "a b.png"].map { "ARG=\($0)" })
+    }
+
+    /// `simctl` calls with nothing to rewrite never start `xcslot`.
+    @Test(arguments: [
+        (["simctl", "list", "devices", "booted"], [String: String]()),
+        (["simctl", "boot", "U-1"], [:]),
+        (["simctl"], [:]),
+        (["simctl", "boot", "booted"], ["XCSLOT_CHECKOUT": ""]),
+        (["simctl", "boot", "booted"], ["XCSLOT_SIM_ISOLATION": "0"]),
+        (["simctl", "boot", "booted"], ["XCSLOT_DISABLE": "1"]),
+    ])
+    func otherSimctlUsesNeverStartXcslot(arguments: [String], env: [String: String]) async throws {
+        let fixture = try await ShimFixture(box: CLISandbox())
+        try fixture.replaceXcslot(with: "/usr/bin/true")
+        let environment = ["XCSLOT_CHECKOUT": fixture.box.dir.path, "FAKE_EXIT": "3"].merging(env) { $1 }
+        #expect(try await fixture.runShim("xcrun", arguments, env: environment).status == 3)
+        #expect(fixture.recorded("xcrun") == ["TICKET=", "COUNT=0"] + arguments.map { "ARG=\($0)" })
+    }
+
+    /// The script's subcommand list is `SimctlBooted`'s: each one reaches `xcslot`.
+    @Test(arguments: SimctlBooted.deviceSubcommands)
+    func everyDeviceSubcommandReachesXcslot(subcommand: String) async throws {
+        let fixture = try await ShimFixture(box: CLISandbox())
+        try fixture.replaceXcslot(with: "/usr/bin/true")
+        let environment = ["XCSLOT_CHECKOUT": fixture.box.dir.path, "FAKE_EXIT": "3"]
+        #expect(try await fixture.runShim("xcrun", ["simctl", subcommand, "booted"], env: environment).status == 0)
+        #expect(fixture.recorded("xcrun") == nil)
+    }
+
     @Test func cheapXcrunBuildToolUsePassesThrough() async throws {
         let fixture = try await ShimFixture(box: CLISandbox())
         #expect(try await fixture.runShim("xcrun", ["xcodebuild", "-version"]).status == 0)

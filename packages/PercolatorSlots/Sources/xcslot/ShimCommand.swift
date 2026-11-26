@@ -16,7 +16,8 @@ struct ShimCommand {
             Console.error("xcslot: \(tool.rawValue) not found on PATH (outside xcslot shims)")
             return ExitCode.notFound
         }
-        let command = [real] + arguments
+        var command = [real] + arguments
+        if tool == .xcrun { command = SimctlIsolation.command(command, environment: environment) }
         switch ShimPlan.decide(tool: tool, arguments: arguments) {
         case .passthrough:
             return ChildProcess.exec(command, mask: dispositions.inheritedMask)

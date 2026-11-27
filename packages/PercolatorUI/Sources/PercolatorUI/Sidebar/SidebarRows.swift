@@ -206,10 +206,10 @@ public struct SidebarProjectHeaderView: View {
                     newSession: onNewSession != nil
                 ) {
                     Button { onNewSession?() } label: {
-                        Label { Text("New Session", bundle: #bundle) } icon: { Image(systemName: "plus") }
+                        Label { Text("New Session", bundle: #bundle) } icon: { SidebarAddIcon() }
                     }
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .fixedSize()
                     .help(Text("New session in \(projectName)", bundle: #bundle))
                     .accessibilityIdentifier("new-session-\(projectName)")
@@ -273,6 +273,23 @@ public struct SidebarProjectHeaderView: View {
             identifier: "project-collapse-\(projectName)", value: collapsed ? "collapsed" : "expanded",
             anchor: .collapse, action: onToggleCollapse
         )
+    }
+}
+
+/// The `+` of a sidebar header, a project's and a group's: one size and colour, in a fixed square so that at the same
+/// trailing padding (`headerTrailingPadding`) they share a column. Its button or menu is `.plain` (a borderless one adds
+/// its own metrics).
+public struct SidebarAddIcon: View {
+    @Environment(\.sidebarGeometry) private var geometry
+
+    public init() {}
+
+    public var body: some View {
+        Image(systemName: "plus")
+            .font(.body)
+            .foregroundStyle(.secondary)
+            .frame(width: geometry.glyph, height: geometry.glyph)
+            .contentShape(Rectangle())
     }
 }
 

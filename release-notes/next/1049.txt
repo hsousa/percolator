@@ -1,0 +1,1 @@
+FIXED mac: Aligned the sidebar's group and project add buttons. (#1049)

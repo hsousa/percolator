@@ -91,3 +91,6 @@ The scroll view's layer carries a gradient mask while content lies below its bot
 - Host (`TranscriptHostCore.show`, at the end of `finish`, so it beats resume and follow): unpins, stops slide and Jump to latest, expands the group holding a call and scrolls to that call (its region's y through `FoldGeometry`), else scrolls the row to the top; a call hidden by a pending question shows its card; `viewport.highlight(rowID:)` (the whole row). `revealedRowID` is the anchor (`currentAnchor`) through landings and height changes, and keeps the pin released even at the bottom (`observeGeometry`), until the person scrolls, a follow/jump, Load earlier or a retarget.
 - Highlight (`TranscriptTable+Highlight`): a tint view of the table's own over the row, 1.6 s then a fade (Reduce Motion: no fade), timed by `highlightClock`. iOS: no reveal until it has a table host.
 
+## Compacting card (#910)
+
+- `.activity` row, status `.compacting`: `StatusRowLayout.compacting`; `TurnActivityRow` = SwiftUI twin.

@@ -66,7 +66,8 @@ struct SidebarGroupHeader<MenuContent: View, DragSource: ViewModifier>: View {
         .foregroundStyle(.secondary)
         // No leading padding (#589): the label sits at the row's leading edge, in line with a loose project's tile and
         // left of a member's (VM screenshot: a leading padding shows, unlike the row's AX frame suggests).
-        .padding(.trailing, SidebarMetrics.headerHorizontalPadding + Spacing.xs)
+        // As a project header's, so the two `+` and the trailing badges share a column.
+        .padding(.trailing, SidebarMetrics.headerHorizontalPadding)
         .frame(minHeight: 22)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -94,10 +95,10 @@ struct SidebarGroupHeader<MenuContent: View, DragSource: ViewModifier>: View {
             Menu {
                 menu()
             } label: {
-                Image(systemName: "plus")
+                SidebarAddIcon()
             }
             .menuStyle(.button)
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
             .help("Add a project or group, rename or delete this group")

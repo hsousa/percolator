@@ -113,6 +113,18 @@ import Testing
         #expect(try registered(r).contains("OLD"))
     }
 
+    /// The daemon's sweep takes expired simulators whatever builds run: one the rig itself left queued would delete them
+    /// under any test here (#1034).
+    @Test func theRigLeavesNoSweepOfItsOwnToTakeSimulatorsStagedLater() async throws {
+        let r = try await DiskRig.make()
+        defer { r.f.temp.remove() }
+        _ = try stage(r)
+
+        await r.manager.waitForOwnerlessSweeps()
+
+        #expect(r.deletedSimulators.isEmpty)
+    }
+
     @Test func aRunningBuildKeepsTheSessionsExpiredSimulator() async throws {
         let r = try await DiskRig.make()
         defer { r.f.temp.remove() }

@@ -28,5 +28,6 @@ import Testing
         probe.suppress()
         #expect(table.selectionHighlightStyle == .none)
         #expect(probe.hitTest(.zero) == nil)
+        #expect(table.refusesFirstResponder)
     }
 }

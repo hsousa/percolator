@@ -1,0 +1,1 @@
+FIXED mac: Fixed sidebar clicks taking keyboard focus away from the composer. (#1040)

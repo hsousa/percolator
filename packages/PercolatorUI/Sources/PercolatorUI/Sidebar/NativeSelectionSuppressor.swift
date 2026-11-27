@@ -2,11 +2,11 @@
 import AppKit
 import SwiftUI
 
-/// Turns off the native selection highlight of the `NSTableView` SwiftUI puts under a `List` on macOS (#275).
-/// The sidebar draws its own fill (`SidebarSelectionBackground`); the native one (blue while the table is first
+/// Turns off the native selection highlight of the `NSTableView` SwiftUI puts under a `List` on macOS (#275), and
+/// keeps that table from taking keyboard focus: a click in the sidebar leaves it where it was. The sidebar draws its own fill (`SidebarSelectionBackground`); the native one (blue while the table is first
 /// responder, grey otherwise) would show under it. Apply as `.background(NativeSelectionSuppressor())` on every row:
 /// rows are recycled and a host switch can build a new table, so each row re-applies it (idempotent). Selection binding,
-/// arrow keys and `.selectionDisabled` keep working; only the drawing goes. Relies on SwiftUI's table-backed `List`;
+/// clicks and `.selectionDisabled` keep working; the drawing and arrow-key navigation (no focus) go. Relies on SwiftUI's table-backed `List`;
 /// without a table above the probe it does nothing.
 public struct NativeSelectionSuppressor: NSViewRepresentable {
     public init() {}
@@ -35,9 +35,9 @@ public struct NativeSelectionSuppressor: NSViewRepresentable {
         override public func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         func suppress() {
-            guard let table = NativeSelectionSuppressor.table(above: self),
-                  table.selectionHighlightStyle != .none else { return }
-            table.selectionHighlightStyle = .none
+            guard let table = NativeSelectionSuppressor.table(above: self) else { return }
+            if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+            if !table.refusesFirstResponder { table.refusesFirstResponder = true }
         }
     }
 }

@@ -117,6 +117,33 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         XCTAssertTrue(typed.contains("z") && typed.contains("q"), "typing after clicking the transcript did not reach the composer; value: \(typed)")
     }
 
+    /// A click in the sidebar, on a row or on its empty space, leaves the cursor in the composer; rows still select.
+    func testClickingTheSidebarKeepsTheComposerFocused() async throws {
+        try installFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "other"])
+        launchApp()
+        selectRootAgent(timeout: 20)
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("a")
+        let sidebar = app.outlines["sidebar"].firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 10))
+
+        sidebar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).click()
+        app.typeText("b")
+        element("session-row-demo").click()
+        app.typeText("c")
+        XCTAssertEqual(field.value as? String, "abc", "typing after clicking the sidebar did not reach the composer")
+
+        element("session-row-other").click()
+        waitForWindowTitle("other")
+        element("session-row-demo").click()
+        waitForRootTitle("demo")
+        app.typeText("d")
+        XCTAssertEqual(field.value as? String, "abcd")
+    }
+
     /// Clicking the reply's text never takes focus from the composer (drawn rows take focus only for a selection, #740);
     /// typing then goes to the composer, after its draft (#600).
     func testTypingAfterClickingTranscriptTextGoesToTheComposer() async throws {

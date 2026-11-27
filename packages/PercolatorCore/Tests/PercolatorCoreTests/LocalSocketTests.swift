@@ -211,7 +211,7 @@ import PercolatorClient
         var info = stat()
         #expect(stat(path, &info) == 0)
         #expect(info.st_mode & 0o777 == 0o600)
-        let client = try await FramedConnection.connect(unixPath: path)
+        let client = try await SocketTransport.connect(unixPath: path)
         defer { client.cancel() }
         var iterator = accepted.makeAsyncIterator()
         let (fd, peer) = try #require(await iterator.next())

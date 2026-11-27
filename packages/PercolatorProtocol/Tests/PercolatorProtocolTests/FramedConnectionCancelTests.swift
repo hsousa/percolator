@@ -25,7 +25,7 @@ import Testing
         let unix = try UnixListener()
         try await unix.start()
         defer { unix.stop() }
-        let client = try await FramedConnection.connect(unixPath: unix.path)
+        let client = try await SocketTransport.connect(unixPath: unix.path)
         defer { client.cancel() }
         var accepted = unix.connections.makeAsyncIterator()
         let server = FramedConnection(try #require(await accepted.next()), frameCapacity: 1)
@@ -36,59 +36,5 @@ import Testing
         for i in 0..<3 { try? await client.send(Frame(kind: .data, payload: Data([UInt8(i)]))) }
         #expect(await finishes { _ = await finalError(of: client) })
         #expect(await finalError(of: server) as? FramedConnectionError == .receiveBufferOverflow)
-    }
-}
-
-/// A local connect that Network.framework reports as `ENETDOWN` (seen once with the daemon listening, a full Core run
-/// under load, #675) is retried a few times; every other failure (refused, no socket) fails at once.
-@Suite(.timeLimit(.minutes(1))) struct FramedConnectionNetworkDownTests {
-    private final class Attempts: @unchecked Sendable {
-        private let lock = NSLock()
-        private var failures: [NWError]
-        private(set) var count = 0
-        private(set) var pauses: [Duration] = []
-        init(_ failures: [NWError]) { self.failures = failures }
-        func attempt() throws -> Int {
-            try lock.withLock {
-                count += 1
-                if !failures.isEmpty { throw failures.removeFirst() }
-                return count
-            }
-        }
-        func pause(_ duration: Duration) { lock.withLock { pauses.append(duration) } }
-    }
-
-    @Test func aNetworkDownConnectIsRetriedUntilItConnects() async throws {
-        let attempts = Attempts([.posix(.ENETDOWN), .posix(.ENETDOWN)])
-        let result = try await FramedConnection.retryingNetworkDown(pause: { attempts.pause($0) }, { try attempts.attempt() })
-        #expect(result == 3)
-        #expect(attempts.pauses == [.milliseconds(50), .milliseconds(100)])
-    }
-
-    @Test func aNetworkDownThatLastsFailsWithIt() async throws {
-        let attempts = Attempts(Array(repeating: .posix(.ENETDOWN), count: 10))
-        await #expect(throws: NWError.posix(.ENETDOWN)) {
-            try await FramedConnection.retryingNetworkDown(pause: { attempts.pause($0) }, { try attempts.attempt() })
-        }
-        #expect(attempts.count == FramedConnection.networkDownAttempts)
-    }
-
-    @Test(arguments: [NWError.posix(.ECONNREFUSED), .posix(.ENOENT)])
-    func anyOtherFailureIsNotRetried(_ failure: NWError) async throws {
-        let attempts = Attempts([failure])
-        await #expect(throws: failure) {
-            try await FramedConnection.retryingNetworkDown(pause: { attempts.pause($0) }, { try attempts.attempt() })
-        }
-        #expect(attempts.count == 1)
-        #expect(attempts.pauses.isEmpty)
-    }
-
-    /// A cancelled caller stops retrying: the pause throws and nothing more is tried.
-    @Test func aCancelledPauseEndsTheRetries() async throws {
-        let attempts = Attempts(Array(repeating: .posix(.ENETDOWN), count: 10))
-        await #expect(throws: CancellationError.self) {
-            try await FramedConnection.retryingNetworkDown(pause: { _ in throw CancellationError() }, { try attempts.attempt() })
-        }
-        #expect(attempts.count == 1)
     }
 }

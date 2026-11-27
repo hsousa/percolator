@@ -13,19 +13,19 @@ final class RawClient: @unchecked Sendable {
         case notice(TerminalNotice)
     }
 
-    private let connection: FramedConnection
+    private let connection: SocketTransport
     private var iterator: AsyncThrowingStream<Frame, any Error>.Iterator
     private var nextID: UInt64 = 1
 
     static func connect(_ socket: URL) async throws -> RawClient {
-        let connection = try await FramedConnection.connect(unixPath: socket.path)
+        let connection = try await SocketTransport.connect(unixPath: socket.path)
         let client = RawClient(connection)
         let (response, _) = try await client.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test)))
         guard case .welcome = response else { throw ProtocolError(code: .internalError, message: "no welcome: \(response)") }
         return client
     }
 
-    private init(_ connection: FramedConnection) {
+    private init(_ connection: SocketTransport) {
         self.connection = connection
         iterator = connection.frames.makeAsyncIterator()
     }

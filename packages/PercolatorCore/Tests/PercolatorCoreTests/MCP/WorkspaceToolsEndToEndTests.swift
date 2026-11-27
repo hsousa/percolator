@@ -87,7 +87,7 @@ import PercolatorProtocol
         let faults = BrowserToolsTests.Faults(failures: 1, forwardsFirst: true)
         let session = DaemonSession(sessionID: rig.mine.id) {
             faults.connected()
-            let base = try await FramedConnection.connect(unixPath: rig.socket.path)
+            let base = try await SocketTransport.connect(unixPath: rig.socket.path)
             return try await DaemonClient.connect(transport: BrowserToolsTests.FaultyTransport(base: base, faults: faults), clientKind: .tool, token: token)
         }
         try await session.closeTerminal(terminal.id)
@@ -103,7 +103,7 @@ import PercolatorProtocol
         let faults = BrowserToolsTests.Faults(failures: 1, forwardsFirst: true)
         let session = DaemonSession(sessionID: rig.mine.id) {
             faults.connected()
-            let base = try await FramedConnection.connect(unixPath: rig.socket.path)
+            let base = try await SocketTransport.connect(unixPath: rig.socket.path)
             return try await DaemonClient.connect(transport: BrowserToolsTests.FaultyTransport(base: base, faults: faults), clientKind: .tool, token: token)
         }
         await #expect {

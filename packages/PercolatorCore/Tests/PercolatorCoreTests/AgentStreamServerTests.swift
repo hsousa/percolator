@@ -29,11 +29,11 @@ struct StreamServerRig {
 /// A bare framed connection: says hello, then sends requests and reads envelopes one by one, so a test sees exactly
 /// what the server sends.
 struct EnvelopeClient {
-    let connection: FramedConnection
+    let connection: SocketTransport
     private var frames: AsyncThrowingStream<Frame, any Error>.AsyncIterator
 
     static func connect(to socket: URL) async throws -> EnvelopeClient {
-        let connection = try await FramedConnection.connect(unixPath: socket.path)
+        let connection = try await SocketTransport.connect(unixPath: socket.path)
         var client = EnvelopeClient(connection: connection, frames: connection.frames.makeAsyncIterator())
         try await client.send(0, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test)))
         guard case .response(0, .welcome(_))? = try await client.next() else { throw ClientError.unexpectedResponse }

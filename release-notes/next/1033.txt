@@ -1,0 +1,1 @@
+INTERNAL: Local daemon connections no longer go through Network.framework, which failed some of them as "network is down" under load. (#1033)

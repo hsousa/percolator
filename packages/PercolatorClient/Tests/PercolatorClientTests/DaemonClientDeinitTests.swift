@@ -28,7 +28,7 @@ import PercolatorProtocol
             guard case .terminalSubscribe(let params) = request else { return }
             try await TerminalPeer.reply(connection, id, .terminalStream(TerminalPeer.subscription(params, start: 0, end: 0)))
         }
-        let client = DaemonClient(connection: try await FramedConnection.connect(unixPath: path))
+        let client = DaemonClient(connection: try await SocketTransport.connect(unixPath: path))
         await client.startReading()
         return (client, peer, {
             listener.cancel()

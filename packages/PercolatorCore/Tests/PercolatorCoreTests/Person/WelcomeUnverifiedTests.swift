@@ -104,7 +104,7 @@ import PercolatorClient
         let token = await tokens.mint(scope: ToolScope(sessionID: SessionID(host: host, local: "s"), agentID: AgentID(host: host, local: "a")))
         let rig = try await Rig(toolTokens: tokens)
         await enforce(rig)
-        let transport = try await FramedConnection.connect(unixPath: rig.socket.path)
+        let transport = try await SocketTransport.connect(unixPath: rig.socket.path)
         let (client, welcome) = try await DaemonClient.connect(transport: transport, clientKind: .tool, token: token)
         #expect(welcome.unverified == nil)
         await client.close()

@@ -248,7 +248,7 @@ final class Counter: @unchecked Sendable {
             for index in 0 ..< 5 { try await TerminalPeer.send(connection, stream: params.streamID, offset: UInt64(index), "x") }
             try await TerminalPeer.reply(connection, id, .terminalStream(TerminalPeer.subscription(params, start: 0, end: 5)))
         }
-        let client = DaemonClient(connection: try await FramedConnection.connect(unixPath: path), heldFrameCapacity: frames, heldByteCapacity: bytes)
+        let client = DaemonClient(connection: try await SocketTransport.connect(unixPath: path), heldFrameCapacity: frames, heldByteCapacity: bytes)
         await client.startReading()
         return (client, peer, {
             await client.close()
@@ -360,7 +360,7 @@ final class Counter: @unchecked Sendable {
             peer.cancelAll()
         }
         // A sender that never finishes its first frame: the buffer behind it can only fill.
-        let client = DaemonClient(connection: try await FramedConnection.connect(unixPath: path), inputCapacity: 8) { _ in
+        let client = DaemonClient(connection: try await SocketTransport.connect(unixPath: path), inputCapacity: 8) { _ in
             try await Task.sleep(for: .seconds(3600))
         }
         await client.startReading()
@@ -532,7 +532,7 @@ final class Counter: @unchecked Sendable {
         }
         let (received, continuation) = AsyncStream.makeStream(of: TerminalData.self)
         let client = DaemonClient(
-            connection: try await FramedConnection.connect(unixPath: path), inputCapacity: inputCapacity, inputByteCapacity: inputByteCapacity
+            connection: try await SocketTransport.connect(unixPath: path), inputCapacity: inputCapacity, inputByteCapacity: inputByteCapacity
         ) { frame in
             if let data = TerminalData(frame: frame) { continuation.yield(data) }
         }

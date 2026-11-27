@@ -120,7 +120,7 @@ public struct SocketConnector: DaemonConnecting {
 
     private func connectOnce(restartWhenIdle: Bool) async throws -> any DaemonLink {
         do {
-            let connection = try await FramedConnection.connect(unixPath: socket.path)
+            let connection = try await SocketTransport.connect(unixPath: socket.path)
             var source: (@Sendable (DaemonClient) async -> String?)?
             if let fetch = personTicket {
                 let clock = clock

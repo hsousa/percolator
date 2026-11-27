@@ -43,7 +43,7 @@ import PercolatorProtocol
     static func faulty(_ setup: Setup, faults: BrowserToolsTests.Faults) -> DaemonSession {
         DaemonSession(sessionID: setup.rig.mine.id) {
             faults.connected()
-            let base = try await FramedConnection.connect(unixPath: setup.rig.socket.path)
+            let base = try await SocketTransport.connect(unixPath: setup.rig.socket.path)
             return try await DaemonClient.connect(
                 transport: BrowserToolsTests.FaultyTransport(base: base, faults: faults), clientKind: .tool, token: setup.token)
         }

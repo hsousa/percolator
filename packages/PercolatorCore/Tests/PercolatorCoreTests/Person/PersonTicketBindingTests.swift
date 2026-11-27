@@ -51,7 +51,7 @@ import PercolatorClient
     /// Connects to `socket` as the person: a ticket from `tickets` for this connection's nonce, as the rendezvous would
     /// issue it to this process.
     static func connectAsPerson(socket: URL, tickets: PersonTickets<ContinuousClock>) async throws -> DaemonClient {
-        let transport = try await FramedConnection.connect(unixPath: socket.path)
+        let transport = try await SocketTransport.connect(unixPath: socket.path)
         let (client, _) = try await DaemonClient.connect(transport: transport, clientKind: .mac) { client in
             guard let nonce = await client.connectionNonce(), let me = PersonPeer.current else { return nil }
             return tickets.issue(nonce: nonce, from: me)
@@ -144,7 +144,7 @@ import PercolatorClient
 
     @Test func aConnectionThatEndsBeforeHelloLeavesNoNonce() async throws {
         let rig = try await Rig()
-        let transport = try await FramedConnection.connect(unixPath: rig.socket.path)
+        let transport = try await SocketTransport.connect(unixPath: rig.socket.path)
         var frames = transport.frames.makeAsyncIterator()
         let first = try await frames.next()
         #expect(first.flatMap { try? Envelope(frame: $0) }.map { if case .connectionNonce = $0 { true } else { false } } == true)
@@ -162,7 +162,7 @@ import PercolatorClient
         let token = await tokens.mint(scope: ToolScope(sessionID: SessionID(host: host, local: "s"), agentID: AgentID(host: host, local: "a")))
         let rig = try await Rig(toolTokens: tokens)
         let me = try #require(PersonPeer.current)
-        let transport = try await FramedConnection.connect(unixPath: rig.socket.path)
+        let transport = try await SocketTransport.connect(unixPath: rig.socket.path)
         let (client, _) = try await DaemonClient.connect(transport: transport, clientKind: .tool, token: token) { client in
             guard let nonce = await client.connectionNonce() else { return nil }
             return rig.tickets.issue(nonce: nonce, from: me)

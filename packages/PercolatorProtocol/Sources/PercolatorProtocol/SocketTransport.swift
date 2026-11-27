@@ -1,17 +1,17 @@
 import Darwin
 import Foundation
-import PercolatorProtocol
 import Synchronization
 
-/// An accepted local socket speaking Percolator frames (#500): the daemon side of every local connection, since the
-/// listener accepts with POSIX calls to read the peer pid. Same contract as `FramedConnection`: reading starts at the first
-/// `start()` (later ones return), unread frames past `frameCapacity` end `frames` with `receiveBufferOverflow` and close
-/// the socket, `cancel()` closes it and ends `frames` (a start after it throws), and `send` doesn't observe cancellation.
+/// A local Unix socket speaking Percolator frames, both ends: the daemon's, since its listener accepts with POSIX calls to
+/// read the peer pid (#500), and the one `connect(unixPath:)` dials (#1033). Same contract as `FramedConnection`: reading
+/// starts at the first `start()` (later ones return), unread frames past `frameCapacity` end `frames` with
+/// `receiveBufferOverflow` and close the socket, `cancel()` closes it and ends `frames` (a start after it throws), and
+/// `send` doesn't observe cancellation.
 ///
 /// Non-blocking descriptor + dispatch sources, no `DispatchIO`: its internal queues answered late under load (a response
 /// read > 200 ms after it was sent). A send writes on the caller's thread while the socket has room; only the rest waits
 /// for the write source. Bytes leave in `send` order.
-final class SocketTransport: FrameTransport, @unchecked Sendable {
+public final class SocketTransport: FrameTransport, @unchecked Sendable {
     private let fd: Int32
     /// Runs both sources' handlers; confines `decoder`.
     private let queue = DispatchQueue(label: "percolator.socket-transport", qos: .userInitiated)
@@ -39,10 +39,10 @@ final class SocketTransport: FrameTransport, @unchecked Sendable {
     }
     private let state = Mutex(State())
     private let continuation: AsyncThrowingStream<Frame, any Error>.Continuation
-    let frames: AsyncThrowingStream<Frame, any Error>
+    public let frames: AsyncThrowingStream<Frame, any Error>
 
     /// Takes ownership of the connected socket `fd` (made non-blocking): closed once the transport is cancelled.
-    init(fd: Int32, frameCapacity: Int = FramedConnection.defaultFrameCapacity) {
+    public init(fd: Int32, frameCapacity: Int = FramedConnection.defaultFrameCapacity) {
         precondition(frameCapacity > 0, "frameCapacity must be positive")
         self.fd = fd
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
@@ -60,7 +60,7 @@ final class SocketTransport: FrameTransport, @unchecked Sendable {
         writes.setEventHandler { [weak self] in self?.writable() }
     }
 
-    func start() async throws {
+    public func start() async throws {
         let begin = try state.withLock { state -> Bool in
             if state.closed { throw CancellationError() }
             guard !state.started else { return false }
@@ -69,6 +69,55 @@ final class SocketTransport: FrameTransport, @unchecked Sendable {
             return true
         }
         if begin { reads.activate() }
+    }
+
+    /// The client's socket buffers: a stream of terminal output or video frames isn't read 8 KiB (the default) at a time.
+    private static let dialledBufferBytes: Int32 = 1 << 20
+
+    /// Connects to a daemon listening on a Unix domain socket and starts reading. Plain POSIX: Network.framework failed such
+    /// connections "network is down" under load (#675, #1033).
+    /// Throws `FramedConnectionError.socketPathTooLong` before anything is dialled when the path doesn't fit `sockaddr_un`,
+    /// else a `POSIXError` (`ENOENT`: no socket; `ECONNREFUSED`: nobody listens on it).
+    public static func connect(unixPath: String) async throws -> SocketTransport {
+        let bytes = Array(unixPath.utf8)
+        guard bytes.count <= PercolatorHome.maxSocketPathBytes else {
+            throw FramedConnectionError.socketPathTooLong(path: unixPath, bytes: bytes.count, limit: PercolatorHome.maxSocketPathBytes)
+        }
+        try Task.checkCancellation()
+        let transport = SocketTransport(fd: try dial(bytes))
+        try await transport.start()
+        return transport
+    }
+
+    /// A connected socket (CLOEXEC, no SIGPIPE). Non-blocking before it connects: a local connect completes or fails at once.
+    private static func dial(_ path: [UInt8]) throws -> Int32 {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw lastError() }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        var on: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var size = dialledBufferBytes
+        for option in [SO_SNDBUF, SO_RCVBUF] {
+            _ = setsockopt(fd, SOL_SOCKET, option, &size, socklen_t(MemoryLayout<Int32>.size))
+        }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.prefix($0.count - 1)) }
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard connected == 0 else {
+            let error = lastError()
+            close(fd)
+            throw error
+        }
+        return fd
+    }
+
+    private static func lastError() -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
 
     private func readable() {
@@ -106,7 +155,7 @@ final class SocketTransport: FrameTransport, @unchecked Sendable {
         cancel()
     }
 
-    func send(_ frame: Frame) async throws {
+    public func send(_ frame: Frame) async throws {
         let bytes = try FrameCodec.encode(frame)
         try await withCheckedThrowingContinuation { (sent: CheckedContinuation<Void, any Error>) in
             enum Outcome { case sent, wait, failed(any Error) }
@@ -196,7 +245,7 @@ final class SocketTransport: FrameTransport, @unchecked Sendable {
     }
 
     /// Stops reading and writing (a waiting `send` fails) and closes the socket. Safe to call more than once.
-    func cancel() {
+    public func cancel() {
         let cancelled = state.withLock { state -> (reads: SourceState, writes: SourceState, waiters: [Waiter])? in
             guard !state.closed else { return nil }
             state.closed = true

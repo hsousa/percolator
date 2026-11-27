@@ -65,7 +65,7 @@ import PercolatorClient
 
     /// A client that has sent `hello` with `kind`/`token` and the response it got.
     static func hello(_ rig: Rig, kind: ClientKind, token: String?) async throws -> (DaemonClient, Response) {
-        let transport = try await FramedConnection.connect(unixPath: rig.socket.path)
+        let transport = try await SocketTransport.connect(unixPath: rig.socket.path)
         let client = await DaemonClient.open(transport: transport)
         let response = try await client.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: kind, token: token)))
         return (client, response)
@@ -197,7 +197,7 @@ import PercolatorClient
         let rig = try await Self.rig()
         defer { Task { await rig.teardown() } }
         let token = await rig.tokens.mint(scope: try rig.scope(of: rig.mine))
-        let transport = try await FramedConnection.connect(unixPath: rig.socket.path)
+        let transport = try await SocketTransport.connect(unixPath: rig.socket.path)
         let client = await DaemonClient.open(transport: transport)
         defer { Task { await client.close() } }
         let response = try await client.request(.hello(Hello(protocolVersion: ProtocolVersion.current + 1, clientKind: .tool, token: token)))

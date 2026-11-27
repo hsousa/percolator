@@ -176,7 +176,7 @@ public actor DaemonClient {
         socketPath: URL, clientKind: ClientKind, token: String? = nil, personTicket: String? = nil, restartWhenIdle: Bool = false,
         eventCapacity: Int = defaultEventCapacity
     ) async throws -> (client: DaemonClient, welcome: Welcome) {
-        let connection = try await FramedConnection.connect(unixPath: socketPath.path)
+        let connection = try await SocketTransport.connect(unixPath: socketPath.path)
         return try await connect(
             transport: connection, clientKind: clientKind, token: token, personTicket: personTicket, restartWhenIdle: restartWhenIdle,
             eventCapacity: eventCapacity

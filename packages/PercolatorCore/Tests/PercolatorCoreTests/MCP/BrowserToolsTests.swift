@@ -184,7 +184,7 @@ import PercolatorProtocol
         let holdsLost: Bool
         private var forwarded = 0
         private var connections = 0
-        private var held: (frame: Frame, base: FramedConnection)?
+        private var held: (frame: Frame, base: SocketTransport)?
         init(failures: Int, forwardsFirst: Bool = false, holdsLost: Bool = false) {
             remaining = failures
             self.forwardsFirst = forwardsFirst
@@ -201,12 +201,12 @@ import PercolatorProtocol
                 return true
             }
         }
-        func hold(_ frame: Frame, on base: FramedConnection) { lock.withLock { held = (frame, base) } }
+        func hold(_ frame: Frame, on base: SocketTransport) { lock.withLock { held = (frame, base) } }
         /// The client's cancel of a connection whose lost frame is held waits for `releaseHeld()`.
-        func isHolding(_ base: FramedConnection) -> Bool { lock.withLock { held?.base === base } }
+        func isHolding(_ base: SocketTransport) -> Bool { lock.withLock { held?.base === base } }
         /// Sends the held frame to the daemon, then ends its connection.
         func releaseHeld() async throws {
-            guard let (frame, base) = lock.withLock({ () -> (Frame, FramedConnection)? in
+            guard let (frame, base) = lock.withLock({ () -> (Frame, SocketTransport)? in
                 defer { held = nil }
                 return held
             }) else { return }
@@ -224,7 +224,7 @@ import PercolatorProtocol
         private var dropped = 0
         let frames: AsyncThrowingStream<Frame, any Error>
 
-        init(base: FramedConnection) {
+        init(base: SocketTransport) {
             let (stream, continuation) = AsyncThrowingStream.makeStream(of: Frame.self, throwing: (any Error).self)
             frames = stream
             let pump = Task { [weak self] in
@@ -252,7 +252,7 @@ import PercolatorProtocol
     }
 
     struct FaultyTransport: FrameTransport {
-        let base: FramedConnection
+        let base: SocketTransport
         let faults: Faults
         let sends = Counter()
         private let lossy: LossyFrames
@@ -262,7 +262,7 @@ import PercolatorProtocol
             func next() -> Int { lock.withLock { value += 1; return value } }
         }
         struct Lost: Error {}
-        init(base: FramedConnection, faults: Faults) {
+        init(base: SocketTransport, faults: Faults) {
             self.base = base
             self.faults = faults
             lossy = LossyFrames(base: base)
@@ -291,7 +291,7 @@ import PercolatorProtocol
     private static func faultySession(_ rig: Rig, token: String, faults: Faults) -> DaemonSession {
         DaemonSession(sessionID: rig.mine.id) {
             faults.connected()
-            let base = try await FramedConnection.connect(unixPath: rig.socket.path)
+            let base = try await SocketTransport.connect(unixPath: rig.socket.path)
             return try await DaemonClient.connect(transport: FaultyTransport(base: base, faults: faults), clientKind: .tool, token: token)
         }
     }

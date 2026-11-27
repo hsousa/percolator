@@ -185,7 +185,7 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         defer { setup.temp.remove() }
         let daemon = try await setup.start()
         defer { await daemon.stop() }
-        let raw = try await FramedConnection.connect(unixPath: setup.paths.socket.path)
+        let raw = try await SocketTransport.connect(unixPath: setup.paths.socket.path)
         defer { raw.cancel() }
         var responses = raw.frames.makeAsyncIterator()
         guard case .connectionNonce = try Envelope(frame: try #require(await responses.next())) else {

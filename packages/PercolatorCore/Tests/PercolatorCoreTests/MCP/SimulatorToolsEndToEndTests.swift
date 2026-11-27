@@ -312,13 +312,13 @@ import Testing
     }
 
     struct FaultyTransport: FrameTransport {
-        let base: FramedConnection
+        let base: SocketTransport
         let faults: Faults
         let connection: Int
         let sends = BrowserToolsTests.FaultyTransport.Counter()
         private let lossy: BrowserToolsTests.LossyFrames
         struct Lost: Error {}
-        init(base: FramedConnection, faults: Faults, connection: Int) {
+        init(base: SocketTransport, faults: Faults, connection: Int) {
             self.base = base
             self.faults = faults
             self.connection = connection
@@ -347,7 +347,7 @@ import Testing
         let socket = rig.socket
         return DaemonSession(sessionID: rig.session) {
             let connection = faults.connect()
-            let base = try await FramedConnection.connect(unixPath: socket.path)
+            let base = try await SocketTransport.connect(unixPath: socket.path)
             return try await DaemonClient.connect(transport: FaultyTransport(base: base, faults: faults, connection: connection), clientKind: .tool, token: token)
         }
     }

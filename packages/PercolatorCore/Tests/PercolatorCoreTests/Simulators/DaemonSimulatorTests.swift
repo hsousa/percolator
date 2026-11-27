@@ -257,7 +257,7 @@ import Testing
         await worker.setReply("uiTree", result: ["width": "402", "height": "874", "elements": "[]"])
         try await Self.run(FakeSimctl(script: []), worker: worker) { rig in
             let token = await rig.daemon.toolTokens.mint(scope: ToolScope(sessionID: rig.session, agentID: rig.agent))
-            let transport = try await FramedConnection.connect(unixPath: rig.socket.path)
+            let transport = try await SocketTransport.connect(unixPath: rig.socket.path)
             let tool = await DaemonClient.open(transport: transport)
             guard case .welcome = try await tool.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .tool, token: token))) else {
                 Issue.record("expected welcome"); await tool.close(); return
@@ -296,7 +296,7 @@ import Testing
     /// A tool connection opened for `scope`.
     private static func openTool(_ rig: Rig, scope: ToolScope) async throws -> DaemonClient? {
         let token = await rig.daemon.toolTokens.mint(scope: scope)
-        let tool = await DaemonClient.open(transport: try await FramedConnection.connect(unixPath: rig.socket.path))
+        let tool = await DaemonClient.open(transport: try await SocketTransport.connect(unixPath: rig.socket.path))
         guard case .welcome = try await tool.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .tool, token: token))) else {
             await tool.close(); return nil
         }

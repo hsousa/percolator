@@ -372,7 +372,7 @@ import PercolatorClient
     func requestsBeforeHelloAreRejected() async throws {
         let (daemon, paths, temp) = try await startedDaemon()
         defer { await daemon.stop(); temp.remove() }
-        let raw = try await FramedConnection.connect(unixPath: paths.socket.path)
+        let raw = try await SocketTransport.connect(unixPath: paths.socket.path)
         defer { raw.cancel() }
         var responses = raw.frames.makeAsyncIterator()
         // A daemon's first frame on a local connection is its nonce (#515), before any hello.
@@ -398,7 +398,7 @@ import PercolatorClient
     func malformedRequestGetsInvalidRequestAndConnectionStaysUsable() async throws {
         let (daemon, paths, temp) = try await startedDaemon()
         defer { await daemon.stop(); temp.remove() }
-        let raw = try await FramedConnection.connect(unixPath: paths.socket.path)
+        let raw = try await SocketTransport.connect(unixPath: paths.socket.path)
         defer { raw.cancel() }
         var responses = raw.frames.makeAsyncIterator()
         guard case .connectionNonce = try Envelope(frame: try #require(await responses.next())) else {

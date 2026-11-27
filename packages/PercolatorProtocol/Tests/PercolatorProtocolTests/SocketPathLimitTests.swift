@@ -11,7 +11,7 @@ import Testing
         let path = "/tmp/" + String(repeating: "a", count: 99)
         #expect(path.utf8.count == 104)
         await #expect(throws: FramedConnectionError.socketPathTooLong(path: path, bytes: 104, limit: 103)) {
-            _ = try await FramedConnection.connect(unixPath: path)
+            _ = try await SocketTransport.connect(unixPath: path)
         }
     }
 }

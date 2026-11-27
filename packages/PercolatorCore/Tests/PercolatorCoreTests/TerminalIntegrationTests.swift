@@ -439,7 +439,7 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
 
     /// The answer to one hello at `protocolVersion` on a fresh connection, below `DaemonClient` (which would refuse to send it).
     private func rawHello(protocolVersion: Int, at socket: URL) async throws -> Response {
-        let connection = try await FramedConnection.connect(unixPath: socket.path)
+        let connection = try await SocketTransport.connect(unixPath: socket.path)
         defer { connection.cancel() }
         try await connection.send(Envelope.request(id: 1, .hello(Hello(protocolVersion: protocolVersion, clientKind: .test))).frame())
         var iterator = connection.frames.makeAsyncIterator()

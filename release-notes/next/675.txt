@@ -1,1 +1,0 @@
-INTERNAL: A local daemon connect that Network.framework reports as "network is down" is retried a few times before it fails. (#675)

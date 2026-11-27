@@ -539,7 +539,7 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         let unix = try UnixListener()
         try await unix.start()
         defer { unix.stop() }
-        let client = try await FramedConnection.connect(unixPath: unix.path)
+        let client = try await SocketTransport.connect(unixPath: unix.path)
         defer { client.cancel() }
         #expect(await finishes(within: 5) { try? await client.start() })
     }

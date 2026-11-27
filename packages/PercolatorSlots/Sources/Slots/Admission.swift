@@ -18,11 +18,12 @@ public enum Admission {
     /// A ticket that does not fit and has waited this long (since `enqueuedAt`) stops backfill past it (no starvation).
     public static let agingThreshold: TimeInterval = 300
 
-    /// Tickets inside an unexpired priority worktree first, by `seq`. Then ranked tickets (`Ticket.ratioOrder` writer, a
-    /// `predicted` run) by response ratio (wait + run) / run, highest first: short runs go first, and every waiter's ratio
-    /// grows until it does (no starvation). Then the rest (older writers, a pool without history: FIFO) by `seq`; an
+    /// Tickets inside an unexpired priority worktree first, by `lineSeq` (= `seq` unless a retry inherited a place, #1008).
+    /// Then ranked tickets (`Ticket.ratioOrder` writer, a `predicted` run) by response ratio (wait + run) / run, highest
+    /// first: short runs go first, and every waiter's ratio grows until it does (no starvation). Then the rest (older writers, a pool without history: FIFO) by `lineSeq`; an
     /// older writer orders by `seq` itself, so ranking its tickets last means a ranked ticket never waits on one that may
-    /// be waiting on it. Ratio ties by `seq`.
+    /// be waiting on it. Ratio ties by `lineSeq`. `lineSeq` ≤ `seq`, so whenever an older writer (by `seq`) puts a
+    /// ticket ahead of another, `lineSeq` agrees: no mutual wait.
     public static func order(_ waiting: [Ticket], priority: Priority?, now: Date, predicted: RunPrediction = .none) -> [Ticket] {
         let active = priority.flatMap { $0.isActive(now: now) ? $0 : nil }
         // Rank computed once per ticket, not per comparison.
@@ -35,6 +36,8 @@ public enum Admission {
         return ranked.sorted { a, b in
             if a.tier != b.tier { return a.tier < b.tier }
             if a.ratio != b.ratio { return a.ratio > b.ratio }
+            // `lineSeq`: a retry keeps an abandoned attempt's place (#1008); `seq` breaks its ties.
+            if a.ticket.lineSeq != b.ticket.lineSeq { return a.ticket.lineSeq < b.ticket.lineSeq }
             return a.ticket.seq < b.ticket.seq
         }.map(\.ticket)
     }

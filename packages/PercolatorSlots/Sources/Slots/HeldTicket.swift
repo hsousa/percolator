@@ -148,6 +148,35 @@ public final class HeldTicket: Sendable {
         }
     }
 
+    /// How long `abandon` waits for the pool lock before leaving the ticket to the next sweep.
+    static let abandonLockWait: TimeInterval = 1
+
+    /// A waiter's end without admission by a signal (#1008: a tool timeout killing a queued run): records its place for
+    /// a retry (`AbandonedWait`) and deletes the ticket under the pool lock. Lock busy past `abandonLockWait`, or an
+    /// error: only the fd closes, as a crash would, and the next sweep records the place. Admitted: plain `release`.
+    /// Idempotent.
+    public func abandon(now: Date = Date()) {
+        let pool = ticket.pool
+        // Pool lock before `state`, as in `tryAdmit` (the main thread may be in one when a signal arrives).
+        let locked: Bool = (try? FileLock.withLock(at: store.lockPath(pool), waitingAtMost: Self.abandonLockWait) {
+            state.withLock { state in
+                guard !state.released else { return }
+                state.released = true
+                if state.ticket.admittedAt == nil { store.recordAbandoned(state.ticket, pool: pool, now: now) }
+                _ = Darwin.unlink(url.path)
+                FileLock.close(state.fd)
+            }
+            return true
+        }) ?? false
+        guard !locked else { return }
+        state.withLock { state in
+            guard !state.released else { return }
+            state.released = true
+            if state.ticket.admittedAt != nil { _ = Darwin.unlink(url.path) }
+            FileLock.close(state.fd)
+        }
+    }
+
     /// Fires when the pool's tickets or priority change, when a store-root entry changes (`config.json`'s atomic rename =
     /// a budget write), and every 2 s (a crashed holder changes no directory entry).
     public var changes: AsyncStream<Void> { changes(tick: .seconds(2)) }

@@ -68,10 +68,15 @@ public struct SlotStore: Sendable {
             let seq = try nextSeq(pool)
             try StoreFiles.writeAtomically(Data("\(seq)\n".utf8), to: poolDir(pool).appending(path: "seq"))
             let pid = getpid()
+            let commandHash = Ticket.commandHash(command)
+            // A retry of a killed waiter keeps its place (#1008); never an age from the future.
+            let place = takeAbandoned(pool, worktree: identity.worktree, commandHash: commandHash, now: now)
+            let enqueuedAt = Date()
             let ticket = Ticket(
                 seq: seq, pid: pid, pool: pool, weight: weight, project: identity.project, worktree: identity.worktree,
-                label: label, command: Ticket.commandLine(command), enqueuedAt: Date(), maxRun: maxRun, maxIdle: maxIdle,
-                cold: cold, buildFolder: buildFolder
+                label: label, command: Ticket.commandLine(command), enqueuedAt: place.map { min($0.enqueuedAt, enqueuedAt) } ?? enqueuedAt,
+                maxRun: maxRun, maxIdle: maxIdle, cold: cold, buildFolder: buildFolder, orderSeq: place.map { min($0.lineSeq, seq) },
+                commandHash: commandHash
             )
             let url = tickets.appending(path: Self.ticketName(seq: seq, pid: pid))
             let (data, onDisk) = try StoreCoding.encodeRoundTrip(ticket)
@@ -174,6 +179,7 @@ public struct SlotStore: Sendable {
     func ticketsDir(_ pool: String) -> URL { poolDir(pool).appending(path: "tickets", directoryHint: .isDirectory) }
     func lockPath(_ pool: String) -> String { poolDir(pool).appending(path: ".lock").path }
     func priorityURL(_ pool: String) -> URL { poolDir(pool).appending(path: "priority") }
+    func abandonedDir(_ pool: String) -> URL { poolDir(pool).appending(path: AbandonedWait.directoryName, directoryHint: .isDirectory) }
 
     static func ticketName(seq: UInt64, pid: Int32) -> String { "\(seq)-\(pid).json" }
 
@@ -217,11 +223,13 @@ public struct SlotStore: Sendable {
     /// `scan` that, with `reaping`, also terminates and deletes overdue live holders (returned in `reaped`). A dead
     /// owner is already gone by liveness and is never signalled (its pid may be reused). Running tickets get
     /// `lastActivityAt` = file mtime (`modificationDate`, a test seam; a failed stat leaves it nil and keeps the ticket).
+    /// `isLive` replaces `liveness` (test seam).
     func scan(
         _ pool: String,
         reaping: Reaping?,
         modificationDate: (String) -> Date? = SlotStore.modificationDate,
-        changeDate: (String) -> Date? = SlotStore.changeDate
+        changeDate: (String) -> Date? = SlotStore.changeDate,
+        isLive: ((String, Int32) throws -> Bool)? = nil
     ) throws -> (live: [Ticket], reaped: [Ticket]) {
         try StoreFiles.sweepTemps(in: poolDir(pool))
         let dir = ticketsDir(pool)
@@ -237,8 +245,16 @@ public struct SlotStore: Sendable {
             guard let (seq, pid) = Self.parseTicketName(name) else { continue }
             let decoded = StoreFiles.read(URL(fileURLWithPath: path), limit: StoreFiles.maxTicketBytes)
                 .flatMap { try? StoreCoding.decoder().decode(Ticket.self, from: $0) }
-            guard try liveness.isLive(path: path, pid: pid) else {
-                _ = Darwin.unlink(path)
+            guard try isLive?(path, pid) ?? liveness.isLive(path: path, pid: pid) else {
+                // A waiter killed while queued (#1008): a mutating sweep records its place for a retry; a read-only one
+                // (`snapshot()`, no `reaping`) leaves the file for that sweep and reports nothing. Only when this sweep
+                // deleted it: `release` unlinks without the pool lock, and a released ticket keeps no place.
+                let waiter = decoded.flatMap { $0.admittedAt == nil ? $0 : nil }
+                if waiter != nil, reaping == nil { continue }
+                if Darwin.unlink(path) == 0, var waiter, let reaping {
+                    waiter.seq = seq
+                    recordAbandoned(waiter, pool: pool, now: reaping.now)
+                }
                 continue
             }
             if var ticket = decoded {
@@ -266,6 +282,45 @@ public struct SlotStore: Sendable {
             }
         }
         return (live, reaped)
+    }
+
+    /// Records the place `ticket` (a waiter, never admitted) leaves at `now`, keeping an older one of the same command.
+    /// Under the pool lock. Best effort: a failed write only costs a retry its place.
+    func recordAbandoned(_ ticket: Ticket, pool: String, now: Date) {
+        guard let commandHash = ticket.commandHash, let name = AbandonedWait.fileName(for: ticket) else { return }
+        let dir = abandonedDir(pool)
+        let url = dir.appending(path: name)
+        let existing = StoreFiles.read(url, limit: AbandonedWait.maxBytes)
+            .flatMap { try? StoreCoding.decoder().decode(AbandonedWait.self, from: $0) }
+        let place = AbandonedWait.left(by: ticket, commandHash: commandHash, now: now, existing: existing)
+        guard let data = try? StoreCoding.encoder().encode(place) else { return }
+        try? StoreFiles.createDirectory(dir)
+        try? StoreFiles.writeAtomically(data, to: url)
+    }
+
+    /// Under the pool lock: the unexpired place a waiter of `commandHash` in `worktree` left (deleted: one use), if any.
+    /// Also deletes expired, unreadable and foreign files and unlocked temps (the dir is only ever touched here and in
+    /// `recordAbandoned`). Best effort, like `recordAbandoned`.
+    func takeAbandoned(_ pool: String, worktree: String, commandHash: String, now: Date) -> AbandonedWait? {
+        let dir = abandonedDir(pool)
+        guard let names = try? StoreFiles.list(dir), !names.isEmpty else { return nil }
+        try? StoreFiles.sweepTemps(in: dir)
+        let own = AbandonedWait.fileName(worktree: worktree, commandHash: commandHash)
+        var taken: AbandonedWait?
+        for name in names where !name.hasPrefix(StoreFiles.tempPrefix) {
+            let url = dir.appending(path: name)
+            let place = StoreFiles.read(url, limit: AbandonedWait.maxBytes)
+                .flatMap { try? StoreCoding.decoder().decode(AbandonedWait.self, from: $0) }
+            guard let place, !place.isExpired(now: now) else {
+                _ = Darwin.unlink(url.path)
+                continue
+            }
+            if name == own, place.matches(worktree: worktree, commandHash: commandHash) {
+                taken = place
+                _ = Darwin.unlink(url.path)
+            }
+        }
+        return taken
     }
 
     /// The file's ctime: the holder's heartbeat (`HeldTicket.heartbeat`), which no reader can disturb.

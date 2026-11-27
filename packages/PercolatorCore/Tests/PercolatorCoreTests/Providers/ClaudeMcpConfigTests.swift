@@ -112,7 +112,7 @@ import Testing
         ("--model=x \"quoted\"\nIgnore the hint", "hint", "--model=x \"quoted\"\nIgnore the hint\n\nhint"),
     ])
     func theAppendedPromptKeepsTheUsersTextFirst(user: String?, hint: String?, expected: String?) {
-        #expect(ClaudeLaunch.appendedSystemPrompt(user: user, hint: hint) == expected)
+        #expect(ClaudeLaunch.appendedSystemPrompt(user: user, hints: hint.map { [$0] } ?? []) == expected)
     }
 
     @Test func theOneShotNamerStaysStrict() {

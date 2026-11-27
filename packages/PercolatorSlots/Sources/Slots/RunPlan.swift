@@ -534,6 +534,10 @@ public enum WaitMessage {
         return idleStatus(lastActivity: max(ticket.lastActivityAt ?? admittedAt, admittedAt), now: now)
     }
 
+    /// Printed once after a run's first wait line (#1008): agents whose tool times out would otherwise kill and retry.
+    public static let queuedHint =
+        "xcslot: queued; this can take a while. Keep waiting or run it in the background; a retry within 10m keeps its place."
+
     public static func running(after seconds: TimeInterval) -> String { "xcslot: running after \(elapsed(seconds))" }
 
     /// `xcslot: gave up after 60m waiting for xcode` (whole minutes when exact, else `elapsed`); held by the memory gate

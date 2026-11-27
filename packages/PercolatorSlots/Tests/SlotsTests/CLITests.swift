@@ -288,7 +288,8 @@ struct CLITests {
         let pool = try #require(try decoder.decode(StoreSnapshot.self, from: Data(status.job.stdout.utf8)).pools.first)
         #expect(pool.waiting.isEmpty)
         #expect(pool.running.count == 1)
-        #expect(box.tickets().count == 1)
+        // `status` is read-only: the dead waiter's file waits for a mutating sweep (#1008).
+        #expect(box.tickets().count == 2)
         box.go("h")
         #expect(await holder.wait() == 0)
     }

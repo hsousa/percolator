@@ -363,6 +363,9 @@ import Testing
         // Bounded, async: `waitUntilExit()` would block a cooperative thread and ignore the time limit.
         try #require(await eventually { !sleeper.isRunning }, "sleeper still running after SIGTERM")
         #expect(try store.snapshot().pools.first?.waiting == [])
+        // A dead waiter is left for a mutating sweep, which records its place (#1008).
+        #expect(root.ticketFiles() == ["1-\(sleeperPID).json"])
+        _ = try store.reapOverdue(pool: "xcode")
         #expect(root.ticketFiles().isEmpty)
         // Under `.flock` the same unlocked file would have been stale right away.
         root.writeTicket("2-\(sleeperPID).json", Data(json.utf8))

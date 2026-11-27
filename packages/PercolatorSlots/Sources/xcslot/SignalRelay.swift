@@ -6,8 +6,8 @@ import Synchronization
 /// SIGINT/SIGTERM/SIGHUP/SIGQUIT (those not ignored on entry) while `run` waits or runs. Dispositions are set to
 /// ignore and the signals are received by DispatchSources on their own queue, so blocking store calls on the caller's
 /// thread never delay them.
-/// - waiting: release the ticket (none on the leased unqueued path), run `onWaitingExit` (the timeline's ending, bounded),
-///   exit 128+n (the kernel drops device leases).
+/// - waiting: abandon the ticket (its place kept for a retry, #1008; none on the leased unqueued path; waits <= 1 s for
+///   the pool lock), run `onWaitingExit` (the timeline's ending, bounded), exit 128+n (the kernel drops device leases).
 /// - running: forward to the child's process group, then SIGCONT it (a stopped child must still see the signal).
 /// Phase changes happen under the same lock as the handler, so a signal never sees a half-started child, and none is
 /// forwarded after `finish()` (called before the child is reaped, so its pgid can't have been recycled).
@@ -42,7 +42,7 @@ final class SignalRelay: Sendable {
         phase.withLock { phase in
             switch phase {
             case .waiting(let held):
-                held?.release()
+                held?.abandon()
                 waitingExit.withLock { $0 }?(128 + sig)
                 exit(128 + sig)
             case .running(let pid):

@@ -2,7 +2,7 @@
 
 Store/format: `packages/PercolatorSlots/AGENTS.md`.
 
-- Read-only: never enqueues/admits; writes only `priority` (`slots.prioritize`). `snapshot()` still sweeps stale tickets under an existing pool `.lock`.
+- Read-only: never enqueues/admits; writes only `priority` (`slots.prioritize`). `snapshot()` still sweeps stale holders under an existing pool `.lock` (dead waiters stay for xcslot's sweep, #1008).
 - Store root `SlotStore.defaultRoot` from the daemon's injected `environment` (tests: temp `XCSLOT_HOME`), else `ProcessInfo`; resolved once (single-flight) on first `slots.*` use, never in `Daemon.init` (`DaemonProviderWireTests`).
 - LaunchAgent daemon: `XCSLOT_HOME` comes from launchd's env, not shell rc: a home set only in `.zshrc` splits CLI and daemon stores. `.pidAlive` liveness iff DEBUG and `PERCOLATOR_SLOTS_PID_LIVENESS=1`, else `.flock`.
 - Every store call blocks on flock: run on `SlotMonitor.io` (serial queue) via continuation, never the cooperative pool; mapping (realpath, volume case) too. Timeline reads (`live/`, no store lock) on `timelineIO` instead, so neither waits on the other.

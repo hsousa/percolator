@@ -36,12 +36,18 @@ public struct Ticket: Codable, Sendable, Equatable {
     /// The build folder the run builds in (`BuildState.exclusiveFolder`, standardized path, #815): one running ticket per
     /// folder (`Admission`). nil = unknown or not a build (an older writer, a script, `test-without-building`); never blocks.
     public var buildFolder: String?
+    /// The `seq` of the place this ticket inherited from an abandoned attempt of the same command (`AbandonedWait`,
+    /// #1008); nil = its own. Ordered by `lineSeq`; older writers order by `seq` (they only under-prioritize it).
+    public var orderSeq: UInt64?
+    /// `commandHash(argv)` of the whole command (`command` is cut at `maxCommandLength`): what a retry matches on
+    /// (`AbandonedWait`, #1008). nil = an older writer.
+    public var commandHash: String?
 
     public init(
         formatVersion: Int = Ticket.currentFormatVersion, seq: UInt64, pid: Int32, pool: String, weight: Int,
         project: String, worktree: String, label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil,
         maxRun: Int? = nil, maxIdle: Int? = nil, lastActivityAt: Date? = nil, cold: Bool? = nil, ratioOrder: Bool? = true,
-        buildFolder: String? = nil
+        buildFolder: String? = nil, orderSeq: UInt64? = nil, commandHash: String? = nil
     ) {
         self.formatVersion = formatVersion
         self.seq = seq
@@ -60,7 +66,26 @@ public struct Ticket: Codable, Sendable, Equatable {
         self.cold = cold
         self.ratioOrder = ratioOrder
         self.buildFolder = buildFolder.flatMap { $0.isEmpty ? nil : $0 }
+        self.orderSeq = orderSeq
+        self.commandHash = commandHash
     }
+
+    /// 16 hex of FNV-1a 64 over `argv`, each argument followed by NUL (`["a b"]` and `["a", "b"]` differ).
+    public static func commandHash(_ argv: [String]) -> String { fnv1a(argv.map { Array($0.utf8) }) }
+
+    /// 16 hex of FNV-1a 64 over `parts`, each followed by a NUL byte.
+    static func fnv1a(_ parts: [[UInt8]]) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in parts.flatMap({ (part: [UInt8]) -> [UInt8] in part + [0] }) {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100_0000_01b3
+        }
+        let hex = String(hash, radix: 16)
+        return String(repeating: "0", count: 16 - hex.count) + hex
+    }
+
+    /// Where the line puts this ticket among same-tier ones: `orderSeq`, never later than its own `seq`.
+    public var lineSeq: UInt64 { min(orderSeq ?? seq, seq) }
 
     /// The label as `status` and wait lines show it: `<label> (cold)` for a cold run.
     public var displayLabel: String { Self.displayLabel(label, cold: cold) }
@@ -74,7 +99,7 @@ public struct Ticket: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case formatVersion, seq, pid, pool, weight, project, worktree, label, command, enqueuedAt, admittedAt, maxRun, maxIdle, lastActivityAt, cold
-        case ratioOrder, buildFolder
+        case ratioOrder, buildFolder, orderSeq, commandHash
     }
 
     public init(from decoder: any Decoder) throws {
@@ -96,6 +121,8 @@ public struct Ticket: Codable, Sendable, Equatable {
         cold = (try? c.decodeIfPresent(Bool.self, forKey: .cold)) ?? nil
         ratioOrder = (try? c.decodeIfPresent(Bool.self, forKey: .ratioOrder)) ?? nil
         buildFolder = ((try? c.decodeIfPresent(String.self, forKey: .buildFolder)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
+        orderSeq = (try? c.decodeIfPresent(UInt64.self, forKey: .orderSeq)) ?? nil
+        commandHash = ((try? c.decodeIfPresent(String.self, forKey: .commandHash)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// Whether this ticket's worktree is `root` or inside it (path-component prefix: `/a/wt` contains `/a/wt/x`, not `/a/wt2`).

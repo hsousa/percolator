@@ -14,6 +14,22 @@ enum ClaudeLaunch {
         id.count == 36 && UUID(uuidString: id) != nil
     }
 
+    /// Where builds queue (#1008): Claude's longest Bash timeout = xcslot's default max wait (3600 s), so a queued run is
+    /// not killed by the tool while it waits. Claude's default timeout stays (a hung other command still ends soon).
+    static let bashMaxTimeoutVariable = "BASH_MAX_TIMEOUT_MS"
+    static let queueTimeoutMilliseconds = "3600000"
+    /// Appended to the system prompt where builds queue.
+    static let queueHint = """
+        Builds and tests here (xcodebuild, swift build/test) wait machine-wide for a slot (xcslot) and can queue for up to \
+        an hour. Run them with a Bash timeout of up to 3600000 ms or in the background, and never kill and rerun a queued \
+        one: a rerun of the same command within 10 minutes keeps its place in the queue.
+        """
+
+    /// Whether builds launched with `environment` go through the xcslot shims: `DaemonShims` set the shims dir. Not the
+    /// PATH order: a PATH from config replaces the shimmed one, but the zsh wrapper puts the dir back first in every
+    /// shell the Bash tool starts.
+    static func queuesBuilds(_ environment: [String: String]) -> Bool { !(environment[ZshWrapper.shimsKey] ?? "").isEmpty }
+
     /// Variables that make Claude think it is nested inside another Claude Code session.
     static let strippedVariables: Set<String> = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]
 
@@ -39,24 +55,28 @@ enum ClaudeLaunch {
         let validID = isValidSessionID(conversationID)
         let sessionID = validID ? conversationID : UUID().uuidString.lowercased()
         arguments += resume && validID ? ["--resume", sessionID] : ["--session-id", sessionID]
-        arguments += configuredArguments(config: config, settings: settings, projectPath: projectPath, workspace: workspace, mcp: mcp)
-
-        return ProcessConfiguration(
-            executable: binary, arguments: arguments,
-            environment: environment(base: baseEnvironment, config: config, accountOverlay: accountOverlay), currentDirectory: workspace
+        var environment = environment(base: baseEnvironment, config: config, accountOverlay: accountOverlay)
+        let queues = queuesBuilds(environment)
+        // The person's own value (shell, account, config) wins.
+        if queues, environment[bashMaxTimeoutVariable] == nil { environment[bashMaxTimeoutVariable] = queueTimeoutMilliseconds }
+        arguments += configuredArguments(
+            config: config, settings: settings, projectPath: projectPath, workspace: workspace, mcp: mcp, queueHint: queues ? queueHint : nil
         )
+
+        return ProcessConfiguration(executable: binary, arguments: arguments, environment: environment, currentDirectory: workspace)
     }
 
-    /// What `--append-system-prompt` says: config's `appendSystemPrompt` first, then the MCP server's hint; nil when neither.
-    static func appendedSystemPrompt(user: String?, hint: String?) -> String? {
-        guard let hint else { return user }
-        guard let user, !user.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return hint }
-        return user + "\n\n" + hint
+    /// What `--append-system-prompt` says: config's `appendSystemPrompt` first, then the hints (MCP tools, build queue)
+    /// in order; nil when none.
+    static func appendedSystemPrompt(user: String?, hints: [String]) -> String? {
+        guard !hints.isEmpty else { return user }
+        let user = user.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        return ([user].compactMap(\.self) + hints).joined(separator: "\n\n")
     }
 
     /// The flags every Claude launch gets: the resolved settings, then config's own.
     private static func configuredArguments(
-        config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL, mcp: ClaudeMcpConfig?
+        config: ResolvedConfig, settings: AgentSettings?, projectPath: String, workspace: URL, mcp: ClaudeMcpConfig?, queueHint: String?
     ) -> [String] {
         let settings = settings ?? AgentSettings.resolved(agent: nil, config: config, provider: nil)
         var arguments: [String] = []
@@ -70,7 +90,8 @@ enum ClaudeLaunch {
             if mode == "bypassPermissions" { arguments += ["--allow-dangerously-skip-permissions"] }
         }
         // One flag, the person's text first: the hint joins it, never replaces it.
-        if let prompt = appendedSystemPrompt(user: config.appendSystemPrompt, hint: mcp?.hint) { arguments += ["--append-system-prompt", prompt] }
+        let hints = [mcp?.hint, queueHint].compactMap(\.self)
+        if let prompt = appendedSystemPrompt(user: config.appendSystemPrompt, hints: hints) { arguments += ["--append-system-prompt", prompt] }
         if let mcp { arguments += ["--mcp-config", mcp.file.path] }
         if let settings = config.claudeSettingsFile(forProjectAt: projectPath) { arguments += ["--settings", settings] }
         arguments += settingSourcesArguments(config: config, workspace: workspace)

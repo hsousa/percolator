@@ -13,7 +13,8 @@ test_only_valued=" -only-testing -skip-testing -resultBundlePath -resultBundleVe
   -test-timeouts-enabled -default-test-execution-time-allowance -maximum-test-execution-time-allowance
   -parallel-testing-enabled -parallel-testing-worker-count -maximum-parallel-testing-workers
   -maximum-concurrent-test-device-destinations -maximum-concurrent-test-simulator-destinations
-  -only-test-configuration -skip-test-configuration -test-repetition-relaunch-enabled -collect-test-diagnostics "
+  -only-test-configuration -skip-test-configuration -testLanguage -testRegion
+  -test-repetition-relaunch-enabled -collect-test-diagnostics "
 # Test-only flags without a value.
 test_only_flags=" -retry-tests-on-failure -run-tests-until-failure "
 

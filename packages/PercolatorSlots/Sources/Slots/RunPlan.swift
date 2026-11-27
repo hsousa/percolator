@@ -71,6 +71,14 @@ public enum CLICommand: Sendable, Equatable {
     case shimsPath
     /// `cold-state [--] cmd args…` (hidden, #751): the build state `run` would detect for the command.
     case coldState(command: [String])
+    /// `vm test <xcodebuild args>` (ADR 0029).
+    case vmTest([String])
+    /// `vm stage …` (hidden): the part of `vm test` that holds the VM seat.
+    case vmStage([String])
+    /// `vm build …` (hidden): the host build and the snapshot of its products, under the build's ticket.
+    case vmBuild([String])
+    /// `vm boot …` (hidden): the boot step, under its own `xcode` ticket.
+    case vmBoot([String])
 }
 
 public enum CLIParse {
@@ -89,6 +97,7 @@ public enum CLIParse {
                xcslot sim register <udid> [--worktree PATH] | sim list [--json] | sim prune
                xcslot sim ensure --name N --type T [--runtime S] [--worktree PATH]
                xcslot shims install|uninstall|path
+               xcslot vm test <xcodebuild args…>     run Mac tests in a throwaway Tart VM
                xcslot --version
         D: seconds, or 90s, 30m, 2h.
         --weight auto:N: the weight this label's recent runs used (xcslot history), N until there are enough of them.
@@ -111,6 +120,7 @@ public enum CLIParse {
         case "shim": return try parseShim(&rest)
         case "shim-supports": return try parseShimSupports(&rest)
         case "shims": return try parseShims(&rest)
+        case "vm": return try parseVM(&rest)
         case "cold-state":
             var command = rest.remaining()
             if command.first == "--" { command.removeFirst() }
@@ -266,6 +276,20 @@ public enum CLIParse {
         }
         try rest.expectEnd("shims \(sub)")
         return command
+    }
+
+    static func parseVM(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        guard let sub = rest.next() else { throw UsageError("vm: missing test") }
+        let arguments = rest.remaining()
+        switch sub {
+        case "test":
+            guard !arguments.isEmpty else { throw UsageError("vm test: missing xcodebuild arguments") }
+            return .vmTest(arguments)
+        case "stage": return .vmStage(arguments)
+        case "build": return .vmBuild(arguments)
+        case "boot": return .vmBoot(arguments)
+        default: throw UsageError("vm: unknown subcommand '\(sub)'")
+        }
     }
 
     static func parsePrioritize(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {

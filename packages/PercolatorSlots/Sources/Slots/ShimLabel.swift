@@ -24,7 +24,7 @@ public enum ShimLabel {
     }
 
     /// Flags whose value is the next argument, so a scheme named `test` is never an action.
-    private static let xcodebuildValueFlags: Set<String> = [
+    static let xcodebuildValueFlags: Set<String> = [
         "-scheme", "-target", "-project", "-workspace", "-configuration", "-destination", "-sdk", "-testPlan", "-only-testing",
         "-skip-testing", "-derivedDataPath", "-resultBundlePath", "-resultStreamPath", "-xcconfig", "-arch", "-toolchain", "-jobs",
         "-xctestrun", "-archivePath", "-exportPath", "-clonedSourcePackagesDirPath", "-testProductsPath",

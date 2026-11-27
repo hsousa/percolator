@@ -1,0 +1,1 @@
+NEW: Added xcslot vm test, which runs a project's Mac UI tests in a throwaway virtual machine. (#1041)

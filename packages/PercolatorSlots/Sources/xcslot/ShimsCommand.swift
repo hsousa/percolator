@@ -57,7 +57,7 @@ enum ShimsCommand {
     }
 
     /// `realpath` of the running executable.
-    private static func runningExecutable() -> String? {
+    static func runningExecutable() -> String? {
         var size: UInt32 = 0
         _ = _NSGetExecutablePath(nil, &size)
         var buffer = [CChar](repeating: 0, count: Int(size))

@@ -438,6 +438,14 @@ import PercolatorProtocol
         defer { Task { await stop(rig) } }
         try setHostBudget(rig, 2)
         _ = try await spawn(rig)
+        // A spawn counted before the other checks the budget makes the other ask the person (#1051): refuse it.
+        let refuser = Task {
+            _ = await waitFor {
+                for request in await rig.f.manager.pendingSpawnApprovals() { try? await answer(rig, request, .deny) }
+                return false
+            }
+        }
+        defer { refuser.cancel() }
         let results = await withTaskGroup(of: Bool.self) { group in
             for _ in 0..<2 { group.addTask { (try? await rig.f.manager.spawnSession(params(rig))) != nil } }
             var made = 0

@@ -44,6 +44,9 @@ struct DiskRig {
         _ = try await f.manager.archiveSession(SessionArchiveParams(sessionID: freed.id, removeWorktree: true, force: false))
         await f.manager.waitForWorktreeCleanups(project.id)
         await f.manager.waitForDisposableSweeps(project.id)
+        // The archive also queued the ownerless sweep, which deletes expired private simulators (#1019): left running,
+        // it would delete the ones a test stages next (#1037).
+        await f.manager.waitForOwnerlessSweeps()
         return DiskRig(
             f: f, project: project, heldSession: heldSession, held: try slotPath(heldSession), free: try slotPath(freed),
             derived: derived, registry: registry, runner: runner, devices: temp.url.appending(path: "Devices", directoryHint: .isDirectory)

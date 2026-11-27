@@ -25,9 +25,22 @@ Only the build and the boot hold an `xcode` ticket (#684). The tests mostly wait
 
 Tests for the scripts: `scripts/tests/test-vm.sh` (queueing through the real xcslot, cleanup, exit codes) and `scripts/tests/test-ui-routing.sh` (lane choice), both with a stub `tart`, no VM.
 
+## Building images with `xcslot vm image`
+
+The way to build the golden images `xcslot vm test` uses, one per Xcode build, shared by every project on the Mac. Needs Apple Silicon, Tart (`brew install openai/tools/tart`, trusted as below) and about 150 GB free.
+
+```bash
+xcslot vm image create     # the image for this Mac's Xcode (xcslot-golden-<build>); a second run says it exists
+xcslot vm image update     # create if missing, then delete the images of other Xcode builds (never one in use)
+xcslot vm image status     # tart, images, whether this Xcode has one (--json for tools)
+xcslot vm image delete     # this Xcode's image, or `delete <build>`
+```
+
+`--source <ref>` overrides Cirrus Labs' `macos-golden-gate-xcode:<Xcode version>` (a beta without a tag), `--cpu`/`--memory` the VM's 4 / 8192 MB. After a build, do the manual Accessibility check below once (`tart run xcslot-golden-<build>`): those grants cannot be scripted.
+
 ## Rebuilding the golden image
 
-The image is `percolator-golden`: Cirrus Labs' macOS 27 Xcode image plus our tools. Host requirements: Apple Silicon, macOS 27, Tart 2.33 or newer, about 150 GB free (the image is 85 GB on disk).
+This repo's own lane (`test-vm.sh`, until #1011) still uses `percolator-golden`, built by hand. The image is `percolator-golden`: Cirrus Labs' macOS 27 Xcode image plus our tools. Host requirements: Apple Silicon, macOS 27, Tart 2.33 or newer, about 150 GB free (the image is 85 GB on disk).
 
 ```bash
 brew tap openai/tools    # needs the formulae trusted: brew trust --formula openai/tools/tart openai/tools/softnet

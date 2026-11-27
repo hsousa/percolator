@@ -35,6 +35,9 @@ case .vmTest(let arguments): exit(VMTestCommand(arguments: arguments, environmen
 case .vmStage(let arguments): exit(VMStage.execute(arguments, environment: environment, dispositions: dispositions))
 case .vmBuild(let arguments): exit(VMBuild.execute(arguments, environment: environment, dispositions: dispositions))
 case .vmBoot(let arguments): exit(VMBoot.execute(arguments, environment: environment, dispositions: dispositions))
+case .vmImage(.stage(let arguments)):
+    exit(VMImageStage.execute(arguments, environment: environment, dispositions: dispositions))
+case .vmImage(let command): exit(VMImageCommand(environment: environment, dispositions: dispositions).execute(command))
 case .version:
     Console.out(CLIParse.version)
     exit(ExitCode.ok)

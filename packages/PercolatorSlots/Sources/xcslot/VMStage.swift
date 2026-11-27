@@ -86,11 +86,13 @@ struct VMStage {
         var cloned = false
         var results: URL?
         var status: Int32
+        var image: VMImageLock?
         do {
             try attempt("setup") {
                 try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             }
             sweep()
+            image = try holdImage()
             cloned = true
             try step("clone", [options.tart, "clone", options.image, clone])
             try boot(scratch)
@@ -105,6 +107,7 @@ struct VMStage {
         }
         steps.cleanUp()
         if cloned { discardClone(scratch) }
+        image?.release()
         try? FileManager.default.removeItem(at: scratch)
         if let snapshot = environment[VMSnapshot.variable] { VMSnapshot.remove(snapshot) }
         if let results {
@@ -140,6 +143,23 @@ struct VMStage {
             Console.error("xcslot: removing leftover VM clone \(name)")
             _ = SimCommand.run(options.tart, ["stop", name, "--timeout", "5"], timeout: 60)
             _ = SimCommand.run(options.tart, ["delete", name], timeout: 60)
+        }
+    }
+
+    /// The image's shared lock, so `vm image` doesn't delete it under our clone. A lock we cannot take at all (I/O) never
+    /// stops the run.
+    private func holdImage() throws(Failure) -> VMImageLock? {
+        let root = SlotStore.defaultRoot(environment: environment)
+        do {
+            guard let lock = try VMImageLock.acquire(root: root, image: options.image, shared: true) else {
+                throw Failure(step: "clone", why: "\(options.image) is being rebuilt or deleted")
+            }
+            return lock
+        } catch let failure as Failure {
+            throw failure
+        } catch {
+            Console.error("xcslot: vm cannot lock \(options.image): \(error)")
+            return nil
         }
     }
 
@@ -290,12 +310,7 @@ struct VMStage {
     }
 
     private func discardClone(_ scratch: URL) {
-        let stopped = SimCommand.run(options.tart, ["stop", clone, "--timeout", "20"], timeout: 60)
-        // `tart run` is not our child (the boot step started it). Only while the pid is still that process.
-        if stopped.status != 0, let text = try? String(contentsOf: scratch.appending(path: "pid"), encoding: .utf8),
-           let identity = VMBoot.identity(text), ProcessTree.isAlive(identity) {
-            kill(identity.pid, SIGKILL)
-        }
+        VMBoot.stop(tart: options.tart, clone: clone, pidFile: scratch.appending(path: "pid"))
         guard environment["XCSLOT_VM_KEEP"] == "1" else {
             _ = SimCommand.run(options.tart, ["delete", clone], timeout: 60)
             return

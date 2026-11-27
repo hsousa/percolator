@@ -1,0 +1,1 @@
+NEW: Added xcslot vm image, which builds and updates the virtual machine images that Mac UI tests run in. (#1042)

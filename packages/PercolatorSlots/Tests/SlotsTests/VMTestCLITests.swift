@@ -151,6 +151,37 @@ private enum FakeVM {
         func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
     }
 
+    @Test func theImageIsLockedWhileItsCloneExists() async throws {
+        let fixture = try Fixture()
+        try fixture.set("test-blocks")
+        let root = fixture.box.home.appending(path: "v1", directoryHint: .isDirectory)
+        let job = try fixture.launch()
+        #expect(await waitFor { !fixture.lines("test-args").isEmpty })
+        #expect(try VMImageLock.acquire(root: root, image: "xcslot-golden-27C5001", shared: false) == nil)
+        try fixture.set("go")
+        #expect(await job.wait() == 0, "\(job.stderr)")
+        #expect(await waitFor { (try? VMImageLock.acquire(root: root, image: "xcslot-golden-27C5001", shared: false)) != nil })
+    }
+
+    @Test func aStoreThatCannotLockStillRuns() async throws {
+        let fixture = try Fixture()
+        try Data().write(to: try fixture.box.makeDir("home/v1").appending(path: "vm-images"))
+        let result = try await fixture.run()
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(result.job.stderr.contains("cannot lock xcslot-golden-27C5001"), "\(result.job.stderr)")
+    }
+
+    @Test func anImageBeingRebuiltIsNotCloned() async throws {
+        let fixture = try Fixture()
+        let root = fixture.box.home.appending(path: "v1", directoryHint: .isDirectory)
+        let held = try #require(try VMImageLock.acquire(root: root, image: "xcslot-golden-27C5001", shared: false))
+        let result = try await fixture.run()
+        #expect(result.status == 1)
+        #expect(result.job.stderr.contains("being rebuilt or deleted"), "\(result.job.stderr)")
+        #expect(!fixture.lines("calls").contains { $0.hasPrefix("clone") })
+        held.release()
+    }
+
     @Test func aPassingRunCopiesInRunsCollectsAndCleansUp() async throws {
         let fixture = try Fixture()
         let bundle = fixture.box.dir.appending(path: "out/mine.xcresult")

@@ -79,6 +79,8 @@ public enum CLICommand: Sendable, Equatable {
     case vmBuild([String])
     /// `vm boot …` (hidden): the boot step, under its own `xcode` ticket.
     case vmBoot([String])
+    /// `vm image create|update|status|delete`: the golden images.
+    case vmImage(VMImagePlan.Command)
 }
 
 public enum CLIParse {
@@ -98,6 +100,8 @@ public enum CLIParse {
                xcslot sim ensure --name N --type T [--runtime S] [--worktree PATH]
                xcslot shims install|uninstall|path
                xcslot vm test <xcodebuild args…>     run Mac tests in a throwaway Tart VM
+               xcslot vm image create|update [--source REF] [--cpu N] [--memory MB]
+               xcslot vm image status [--json] | vm image delete [<xcode build>]
                xcslot --version
         D: seconds, or 90s, 30m, 2h.
         --weight auto:N: the weight this label's recent runs used (xcslot history), N until there are enough of them.
@@ -279,7 +283,8 @@ public enum CLIParse {
     }
 
     static func parseVM(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
-        guard let sub = rest.next() else { throw UsageError("vm: missing test") }
+        guard let sub = rest.next() else { throw UsageError("vm: missing test|image") }
+        if sub == "image" { return .vmImage(try parseVMImage(&rest)) }
         let arguments = rest.remaining()
         switch sub {
         case "test":
@@ -290,6 +295,46 @@ public enum CLIParse {
         case "boot": return .vmBoot(arguments)
         default: throw UsageError("vm: unknown subcommand '\(sub)'")
         }
+    }
+
+    static func parseVMImage(_ rest: inout ArgumentCursor) throws(UsageError) -> VMImagePlan.Command {
+        guard let verb = rest.next() else { throw UsageError("vm image: missing create|update|status|delete") }
+        switch verb {
+        case "create": return .create(try parseVMImageOptions(verb, &rest))
+        case "update": return .update(try parseVMImageOptions(verb, &rest))
+        case "status":
+            var json = false
+            while let arg = rest.next() {
+                guard arg == "--json" else { throw UsageError("vm image status: unexpected argument '\(arg)'") }
+                json = true
+            }
+            return .status(json: json)
+        case "delete":
+            let build = rest.next()
+            if let build, !VMImagePlan.isBuild(build) { throw UsageError("vm image delete: not an Xcode build: '\(build)'") }
+            try rest.expectEnd("vm image delete")
+            return .delete(build: build)
+        case "stage": return .stage(rest.remaining())
+        default: throw UsageError("vm image: unknown subcommand '\(verb)'")
+        }
+    }
+
+    private static func parseVMImageOptions(_ verb: String, _ rest: inout ArgumentCursor) throws(UsageError) -> VMImagePlan.Options {
+        var options = VMImagePlan.Options()
+        while let arg = rest.next() {
+            switch arg {
+            case "--source":
+                let source = try rest.value(for: arg)
+                guard !source.isEmpty, !source.hasPrefix("-") else { throw UsageError("--source: invalid ref '\(source)'") }
+                options.source = source
+            case "--cpu", "--memory":
+                let text = try rest.value(for: arg)
+                guard let value = Int(text), value > 0 else { throw UsageError("\(arg): not a positive number: '\(text)'") }
+                if arg == "--cpu" { options.cpu = value } else { options.memory = value }
+            default: throw UsageError("vm image \(verb): unexpected argument '\(arg)'")
+            }
+        }
+        return options
     }
 
     static func parsePrioritize(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {

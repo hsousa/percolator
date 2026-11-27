@@ -15,6 +15,16 @@ enum VMBoot {
         return ProcessTree.Identity(pid: pid, start: start)
     }
 
+    /// Stops the clone `execute` started. `tart run` is not the caller's child (the boot step started it): if `tart stop`
+    /// fails, it is killed, only while the pid file still names that process.
+    static func stop(tart: String, clone: String, pidFile: URL) {
+        let stopped = SimCommand.run(tart, ["stop", clone, "--timeout", "20"], timeout: 60)
+        if stopped.status != 0, let text = try? String(contentsOf: pidFile, encoding: .utf8),
+           let identity = identity(text), ProcessTree.isAlive(identity) {
+            kill(identity.pid, SIGKILL)
+        }
+    }
+
     private static func seconds(_ key: String, _ fallback: Double, _ environment: [String: String]) -> Double {
         guard let value = environment[key].flatMap(Double.init), value > 0, value <= 86_400 else { return fallback }
         return value

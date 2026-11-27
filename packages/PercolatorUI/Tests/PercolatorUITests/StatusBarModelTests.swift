@@ -346,7 +346,8 @@ import Testing
 
     // MARK: Window levels
 
-    @Test(arguments: [(0.79, StatusBarModel.Level.normal), (0.80, .warning), (0.95, .critical)])
+    /// By pace (#1050, `UsagePaceLevelTests`): 80 % through the window here.
+    @Test(arguments: [(0.84, StatusBarModel.Level.normal), (0.86, .warning), (0.92, .critical)])
     func aWindowsPercentTakesItsLevel(fraction: Double, level: StatusBarModel.Level) throws {
         let usage = Self.usage(fiveHour: UsageWindow(utilization: fraction, resetsAt: Self.now.addingTimeInterval(3600)))
         #expect(try #require(Self.model(usage: usage).fiveHour).level == level)

@@ -24,13 +24,8 @@ struct TasksChip: View {
 
     var body: some View {
         Button(action: action) {
-            Text(verbatim: compact ? model.shortLabel : model.label).font(ComposerMetrics.statusBarFont.weight(.medium)).monospacedDigit()
-                .padding(.horizontal, Spacing.m)
-                // Drawn past the text without taking layout space: the bar's height never depends on the chip (#947).
-                .background {
-                    Capsule().fill(model.running > 0 ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12))
-                        .padding(.vertical, -Spacing.xs)
-                }
+            Text(verbatim: compact ? model.shortLabel : model.label).font(ComposerMetrics.statusBarFont).monospacedDigit()
+                .statusCapsule(model.running > 0 ? AnyShapeStyle(Color.accentColor.opacity(0.15)) : AnyShapeStyle(Color.secondary.opacity(0.12)))
                 .contentShape(Capsule().inset(by: -Spacing.xs))
         }
         .buttonStyle(.plain)

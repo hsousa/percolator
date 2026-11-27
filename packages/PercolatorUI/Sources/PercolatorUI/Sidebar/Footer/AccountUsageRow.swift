@@ -32,10 +32,10 @@ enum AccountUsageRowText {
     /// Nothing to show: no window or past its reset (empty tertiary bar, no tick).
     static func isStale(_ window: StatusBarModel.WindowRow?) -> Bool { window?.isPastReset ?? true }
 
-    /// The bar fill's colour level: the window's own, raised to warning when on pace to run out (#826); nil when stale.
+    /// The bar fill's colour level: the window's own (its pace); nil when stale.
     static func fillLevel(_ window: StatusBarModel.WindowRow?) -> StatusBarModel.Level? {
         guard let window, !window.isPastReset else { return nil }
-        return window.atRisk && window.level == .normal ? .warning : window.level
+        return window.level
     }
 
     /// "Claude · work", then one line per window: "5-hour: 62% · Resets in 2 hr", "Weekly: no data"; past its reset
@@ -115,7 +115,7 @@ struct AccountUsageRow: View {
         let level = AccountUsageRowText.fillLevel(window)
         return UsageMeter(
             fraction: level == nil ? 0 : window?.barFraction ?? 0, elapsed: level == nil ? nil : window?.elapsed,
-            fill: level?.fillStyle ?? AnyShapeStyle(.tertiary),
+            fill: level?.fillStyle ?? AnyShapeStyle(.tertiary), level: level,
             barHeight: SidebarFooterMetrics.barHeight
         )
         .frame(width: SidebarFooterMetrics.barWidth)

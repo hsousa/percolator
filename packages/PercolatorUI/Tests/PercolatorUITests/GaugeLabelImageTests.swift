@@ -23,7 +23,7 @@ import Testing
     @Test(arguments: [68_000, 150_000, 195_000])
     func theLabelRendersAnImageAtEveryLevel(used: Int) throws {
         let image = try #require(GaugeMenuLabel.image(model: model(used: used), short: false, scheme: .light, scale: 2))
-        #expect(image.size.height == ComposerMetrics.statusBarRowHeight - 2)
+        #expect(image.size.height == ComposerMetrics.statusBarCapsuleHeight)
         #expect(pixels(image) > 0)
     }
 

@@ -21,6 +21,7 @@ extension EnvironmentValues {
 struct UsagePaceHeadline: View {
     let headline: UsagePace.Headline
     let id: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
@@ -29,8 +30,10 @@ struct UsagePaceHeadline: View {
                 .accessibilityHidden(true)
             Text(verbatim: headline.text)
                 .foregroundStyle(.primary)
+                .contentTransition(.numericText())
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: headline)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: headline.text))
         .accessibilityIdentifier(id)

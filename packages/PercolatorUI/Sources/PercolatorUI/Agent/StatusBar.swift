@@ -73,7 +73,9 @@ struct StatusBar: View {
             // Live status, outermost first: the ticking queue text never shifts the clickable chip or the gauge.
             if let slot = model.slotText { slotItem(slot, asIcon: step.showsQueueAsIcon).transition(.opacity) }
             if let tasksChip { tasksChip.compacted(step.showsTasksCountOnly) }
-            if let chip = model.limitChip { limitChipButton(chip, model).transition(.opacity) }
+            if let chip = model.limitChip {
+                limitChipButton(chip, model, short: step.showsTasksCountOnly).transition(.opacity)
+            }
             if model.showsUsage { usageButton(model, short: step.dropsGaugeWindow).transition(.opacity) }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModes)
@@ -81,6 +83,7 @@ struct StatusBar: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModels)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsEffort)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.slotText == nil)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.limitChip)
         .font(ComposerMetrics.statusBarFont)
         .foregroundStyle(.secondary)
         .frame(height: ComposerMetrics.statusBarRowHeight)
@@ -213,17 +216,16 @@ struct StatusBar: View {
     // MARK: Usage
 
     /// The plan-limit chip (#936): glyph + capsule carry the level without colour; a click opens Usage & limits.
-    private func limitChipButton(_ chip: StatusBarModel.LimitChip, _ model: StatusBarModel) -> some View {
+    private func limitChipButton(_ chip: StatusBarModel.LimitChip, _ model: StatusBarModel, short: Bool) -> some View {
         @Bindable var state = state
         return Button { state.showsUsage = true } label: {
             HStack(spacing: Spacing.xs) {
                 Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).accessibilityHidden(true)
-                Text(verbatim: chip.text).monospacedDigit().lineLimit(1)
+                Text(verbatim: short ? chip.shortText : chip.text).monospacedDigit().lineLimit(1)
+                    .contentTransition(.numericText())
             }
-            .fontWeight(.semibold)
             .foregroundStyle(chip.level.style)
-            .padding(.horizontal, Spacing.xs)
-            .background(chip.level.style.opacity(chip.level == .critical ? 0.15 : 0.1), in: .capsule)
+            .statusCapsule(AnyShapeStyle(chip.level.style.opacity(chip.level == .critical ? 0.15 : 0.1)))
         }
         .buttonStyle(.borderless)
         .fixedSize()
@@ -290,16 +292,16 @@ struct GaugeLabel: View {
                 Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).foregroundStyle(model.level.style)
             }
             Text(verbatim: short ? model.gaugeShortFigure : model.gaugeFigure).monospacedDigit()
-                .fontWeight(model.level == .normal ? .regular : .semibold)
+                .fontWeight(model.level == .normal ? .regular : .medium)
                 .foregroundStyle(model.level == .normal ? AnyShapeStyle(.primary) : model.level.style)
             if model.level == .critical {
-                Text("Compact", bundle: .module).fontWeight(.semibold).foregroundStyle(model.level.style)
+                Text("Compact", bundle: .module).fontWeight(.medium).foregroundStyle(model.level.style)
             }
         }
         .font(ComposerMetrics.statusBarFont)
-        .padding(.horizontal, model.level == .critical ? Spacing.s : 0)
-        .frame(height: ComposerMetrics.statusBarRowHeight - 2)
-        .background(model.level == .critical ? AnyShapeStyle(model.level.style.opacity(0.15)) : AnyShapeStyle(.clear), in: .capsule)
+        .statusCapsule(
+            model.level == .critical ? AnyShapeStyle(model.level.style.opacity(0.15)) : AnyShapeStyle(.clear),
+            padding: model.level == .critical ? Spacing.m : 0)
     }
 }
 
@@ -445,6 +447,16 @@ extension StatusMenuLabel.Emphasis {
         case .tertiary: .tertiary
         case .quaternary: .quaternary
         }
+    }
+}
+
+extension View {
+    /// The bar's one capsule: same height, side padding and weight for everything drawn in one.
+    func statusCapsule(_ fill: AnyShapeStyle, padding: CGFloat = Spacing.m) -> some View {
+        fontWeight(.medium)
+            .padding(.horizontal, padding)
+            .frame(height: ComposerMetrics.statusBarCapsuleHeight)
+            .background(fill, in: .capsule)
     }
 }
 

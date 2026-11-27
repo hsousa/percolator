@@ -79,12 +79,12 @@ public enum FooterAccounts {
                     fiveHour: entry?.fiveHour.map {
                         StatusBarModel.windowRow(
                             $0, fallbackTitle: StatusBarModel.fiveHourTitle, fallbackLength: StatusBarModel.fiveHourWindow,
-                            now: now, locale: locale, timeZone: timeZone, atRisk: pace.fiveHourAtRisk)
+                            now: now, locale: locale, timeZone: timeZone, verdict: pace.fiveHour)
                     },
                     sevenDay: entry?.sevenDay.map {
                         StatusBarModel.windowRow(
                             $0, fallbackTitle: StatusBarModel.sevenDayTitle, fallbackLength: StatusBarModel.sevenDayWindow,
-                            now: now, locale: locale, timeZone: timeZone, atRisk: pace.sevenDayAtRisk)
+                            now: now, locale: locale, timeZone: timeZone, verdict: pace.sevenDay)
                     },
                     modelWeekly: StatusBarModel.modelRows(entry, pace: pace, now: now, locale: locale, timeZone: timeZone),
                     updatedText: entry.map { StatusBarModel.updatedText($0.updatedAt, now: now, locale: locale) },

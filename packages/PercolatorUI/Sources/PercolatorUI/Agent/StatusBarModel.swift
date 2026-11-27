@@ -54,7 +54,8 @@ public struct StatusBarModel: Equatable, Sendable {
         }
     }
 
-    /// A usage level: warning at 80 %, critical at 95 %.
+    /// A usage level. The context gauge takes it from how full it is (`level(for:)`); a usage window from its pace
+    /// (`UsagePace`).
     public enum Level: Equatable, Sendable { case normal, warning, critical }
 
     /// One usage window row of the popover.
@@ -70,10 +71,14 @@ public struct StatusBarModel: Equatable, Sendable {
         /// "Resets in 3 hr 38 min", "Resets Sat 5:00 AM", "Reset at 4:10 PM" past the reset, empty without a reset time.
         public var resetText: String
         public var isPastReset: Bool
-        /// The percent's and the fill's colour level; normal past the reset.
+        /// The percent's and the fill's colour level (`UsagePace`); normal past the reset.
         public var level: Level
         /// On pace to run out before its reset (`UsagePace`): a warning glyph after the title (#826).
         public var atRisk = false
+        /// At risk: how long before the reset it runs out ("18 hr").
+        public var shortfall: String?
+        /// The quota left over the time left; 0 used up. Ranks the plan-limit chip's windows.
+        var headroom: Double?
 
         /// What the bar fills: the utilization, or nothing past the reset (the figure is stale).
         public var barFraction: Double { isPastReset ? 0 : fraction }
@@ -180,7 +185,7 @@ public struct StatusBarModel: Equatable, Sendable {
     public let pace: UsagePace
     /// The usage key the popover refreshes when it opens (`Input.usageAccount`).
     public let usageAccount: AccountID?
-    /// The plan-limit chip (#936); nil when no window is at 80 %+ and no limit is in force.
+    /// The plan-limit chip (#936); nil when no window is behind its pace or used up and no limit is in force.
     public let limitChip: LimitChip?
 
     private let agentSettings: AgentSettings
@@ -240,12 +245,12 @@ public struct StatusBarModel: Equatable, Sendable {
         fiveHour = usage?.fiveHour.map {
             Self.windowRow(
                 $0, fallbackTitle: Self.fiveHourTitle, fallbackLength: Self.fiveHourWindow, now: now, locale: locale, timeZone: timeZone,
-                atRisk: pace.fiveHourAtRisk)
+                verdict: pace.fiveHour)
         }
         sevenDay = usage?.sevenDay.map {
             Self.windowRow(
                 $0, fallbackTitle: Self.sevenDayTitle, fallbackLength: Self.sevenDayWindow, now: now, locale: locale, timeZone: timeZone,
-                atRisk: pace.sevenDayAtRisk)
+                verdict: pace.sevenDay)
         }
         // The headline may name a model's limit: its row is shown too.
         modelWeekly = Self.modelRows(usage, pace: pace, now: now, locale: locale, timeZone: timeZone)
@@ -339,7 +344,7 @@ public struct StatusBarModel: Equatable, Sendable {
         }
     }
 
-    /// The colour level of one fraction (0...1).
+    /// The context gauge's level for one fraction (0...1): warning at 80 %, critical at 95 %.
     public static func level(for fraction: Double) -> Level {
         if fraction >= 0.95 { return .critical }
         if fraction >= 0.80 { return .warning }
@@ -391,12 +396,15 @@ public struct StatusBarModel: Equatable, Sendable {
         return name.isEmpty ? nil : name
     }
 
-    /// The plan-limit chip (#936): a limit in force (critical), else the highest window at 80 %+ not past its reset.
+    /// The plan-limit chip (#936): a limit in force (critical), else the worst window behind its pace or used up (#1050):
+    /// critical before warning, then the least headroom.
     public struct LimitChip: Equatable, Sendable {
-        /// "⚠︎ 5-hour 91%" without the glyph: "5-hour 91%", "Limit until 2:20 PM", "Limit reached".
+        /// "⚠︎ 5-hour 91% · 1 hr short" without the glyph; used up "5-hour 100%"; "Limit until 2:20 PM", "Limit reached".
         public var text: String
+        /// For a narrow bar: without the shortfall.
+        public var shortText: String
         public var level: Level
-        /// "5-hour limit, 91%, warning"; "Limit until …, critical".
+        /// "5-hour limit, 91%, 1 hr short, warning"; "Limit until …, critical".
         public var spoken: String
     }
 
@@ -413,14 +421,22 @@ public struct StatusBarModel: Equatable, Sendable {
             } else {
                 text = String(localized: "Limit reached", bundle: #bundle)
             }
-            return LimitChip(text: text, level: .critical, spoken: "\(text), \(String(localized: "critical", bundle: #bundle))")
+            return LimitChip(
+                text: text, shortText: text, level: .critical, spoken: "\(text), \(String(localized: "critical", bundle: #bundle))")
         }
-        guard let top = rows.filter({ !$0.isPastReset && $0.level != .normal }).max(by: { $0.fraction < $1.fraction }) else { return nil }
+        let behind = rows.filter { !$0.isPastReset && $0.level != .normal }
+        let worst = behind.min {
+            $0.level == $1.level ? ($0.headroom ?? 0) < ($1.headroom ?? 0) : $0.level == .critical
+        }
+        guard let top = worst else { return nil }
         let suffix = " " + String(localized: "limit", bundle: #bundle)
         let name = top.title.hasSuffix(suffix) ? String(top.title.dropLast(suffix.count)) : top.title
         let word = top.level == .critical ? String(localized: "critical", bundle: #bundle) : String(localized: "warning", bundle: #bundle)
+        let short = top.shortfall.map { String(localized: "\($0) short", bundle: #bundle) }
+        let brief = "\(name) \(top.percentText)"
         return LimitChip(
-            text: "\(name) \(top.percentText)", level: top.level, spoken: "\(top.title), \(top.percentText), \(word)")
+            text: [brief, short].compactMap(\.self).joined(separator: " · "), shortText: brief, level: top.level,
+            spoken: [top.title, top.percentText, short, word].compactMap(\.self).joined(separator: ", "))
     }
 
     /// The model menu item's accessibility id, `status-model-<value>`; the Default alias is `status-model-alias-default`.
@@ -477,19 +493,27 @@ public struct StatusBarModel: Equatable, Sendable {
     }
 
     /// One usage window as a popover row; the sidebar footer builds its rows with it too.
-    public static func windowRow(
+    static func windowRow(
         _ window: UsageWindow, fallbackTitle: String, fallbackLength: TimeInterval, now: Date, locale: Locale, timeZone: TimeZone,
-        atRisk: Bool = false
+        verdict: UsagePace.Verdict?
     ) -> WindowRow {
         let title = windowTitle(minutes: window.durationMinutes, fallback: fallbackTitle)
         let length = windowLength(window, fallback: fallbackLength)
         let fraction = min(1, max(0, window.utilization))
         let elapsed = window.resetsAt.map { min(1, max(0, (length - $0.timeIntervalSince(now)) / length)) }
         let isPastReset = window.resetsAt.map { $0 <= now } ?? false
-        return WindowRow(
+        var row = WindowRow(
             title: title, fraction: fraction, elapsed: elapsed, percentText: isPastReset ? dash : percent(fraction),
             resetText: window.resetsAt.map { resetText($0, now: now, locale: locale, timeZone: timeZone) } ?? "",
-            isPastReset: isPastReset, level: isPastReset ? .normal : level(for: fraction), atRisk: atRisk)
+            isPastReset: isPastReset, level: verdict?.level ?? .normal, atRisk: verdict?.isAtRisk ?? false)
+        switch verdict {
+        case let .atRisk(_, headroom, runsOut, resetsAt):
+            row.shortfall = UsagePace.earliness(resetsAt.timeIntervalSince(runsOut))
+            row.headroom = headroom
+        case .reached: row.headroom = 0
+        case .onTrack, nil: break
+        }
+        return row
     }
 
     /// A window's length in seconds: its own (`durationMinutes`, when usable), else `fallback`. The bar's tick and the
@@ -504,7 +528,7 @@ public struct StatusBarModel: Equatable, Sendable {
         (usage?.modelWeekly ?? []).prefix(AccountUsage.maxModelWindows).enumerated().map { index, model in
             var row = windowRow(
                 model.window, fallbackTitle: model.name, fallbackLength: sevenDayWindow, now: now, locale: locale, timeZone: timeZone,
-                atRisk: pace.modelWeeklyAtRisk.indices.contains(index) && pace.modelWeeklyAtRisk[index])
+                verdict: pace.modelWeekly.indices.contains(index) ? pace.modelWeekly[index] : nil)
             // The model's name, not a title derived from the window's length.
             row.title = model.name
             return row

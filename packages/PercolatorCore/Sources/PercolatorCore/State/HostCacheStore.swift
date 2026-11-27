@@ -308,17 +308,30 @@ actor HostCacheStore: HostCaching {
         usage[account].map { $0.modelWeekly == nil ? $0.updatedAt : min($0.updatedAt, $0.modelWeeklyRecordedAt) }
     }
 
-    /// `modelWeekly`: nil keeps the stored per-model list, a list (even empty) replaces it.
+    /// `modelWeekly`: nil keeps the stored per-model list, a list (even empty) replaces it. Each window merges with the
+    /// stored one (`merged`); late reports of ended windows alone record nothing, so the stored figures keep their age.
     func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, modelWeekly: [ModelUsageWindow]?, account: AccountID, at date: Date) async {
-        let fiveHour = Self.sanitized(fiveHour), sevenDay = Self.sanitized(sevenDay)
-        let modelWeekly = modelWeekly.map(Self.sanitized(models:))
+        let stored = usage[account]
+        let fiveHour = Self.sanitized(fiveHour).flatMap { Self.isEnded($0, before: stored?.fiveHour, at: date) ? nil : $0 }
+        let sevenDay = Self.sanitized(sevenDay).flatMap { Self.isEnded($0, before: stored?.sevenDay, at: date) ? nil : $0 }
+        let modelWeekly = modelWeekly.map(Self.sanitized(models:)).flatMap { models in
+            let allEnded = !models.isEmpty && models.allSatisfy { model in
+                Self.isEnded(model.window, before: stored?.modelWeekly?.first { $0.name == model.name }?.window, at: date)
+            }
+            return allEnded ? nil : models
+        }
         guard fiveHour != nil || sevenDay != nil || modelWeekly != nil else { return }
         if !Account.isSystem(account), !(await isKnownAccount(account)) { return }
         var entry = usage[account] ?? AccountUsage(updatedAt: date)
-        if let fiveHour { entry.fiveHour = fiveHour }
-        if let sevenDay { entry.sevenDay = sevenDay }
+        if let fiveHour { entry.fiveHour = Self.merged(entry.fiveHour, fiveHour, at: date) }
+        if let sevenDay { entry.sevenDay = Self.merged(entry.sevenDay, sevenDay, at: date) }
         if let modelWeekly {
-            entry.modelWeekly = modelWeekly
+            let stored = entry.modelWeekly ?? []
+            entry.modelWeekly = modelWeekly.map { model in
+                var model = model
+                model.window = Self.merged(stored.first { $0.name == model.name }?.window, model.window, at: date)
+                return model
+            }
             entry.modelWeeklyUpdatedAt = date
         } else if entry.modelWeekly != nil, entry.modelWeeklyUpdatedAt == nil {
             // An entry from before 110: the list was recorded with the windows it kept until now.
@@ -331,6 +344,29 @@ actor HostCacheStore: HostCaching {
         usage[account] = entry
         persist()
         await state.setUsage(account: account, entry)
+    }
+
+    /// Reset times this close name the same window (the sources round them differently).
+    static let sameWindowTolerance: TimeInterval = 300
+    /// A drop this small within one window is the sources disagreeing (#1050); a larger one is news (a provider reset
+    /// or raised the limit).
+    static let usageNoise = 0.02
+
+    /// What to keep when `new` arrives over `old`: live events and probes report the same window a point apart, so a
+    /// small drop keeps the stored window, as does a figure of a window that has ended before the stored one's (`isEnded`).
+    static func merged(_ old: UsageWindow?, _ new: UsageWindow, at date: Date) -> UsageWindow {
+        guard let old, old.durationMinutes == new.durationMinutes, let oldReset = old.resetsAt, let newReset = new.resetsAt else { return new }
+        if isEnded(new, before: old, at: date) { return old }
+        let gap = oldReset.timeIntervalSince(newReset)
+        let drop = old.utilization - new.utilization
+        // The epsilon: 0.95 - 0.93 is a hair over 0.02.
+        return abs(gap) <= sameWindowTolerance && drop > 0 && drop <= usageNoise + 1e-9 ? old : new
+    }
+
+    /// `new` is of a window that has ended and comes before `old`'s.
+    static func isEnded(_ new: UsageWindow, before old: UsageWindow?, at date: Date) -> Bool {
+        guard let old, old.durationMinutes == new.durationMinutes, let oldReset = old.resetsAt, let newReset = new.resetsAt else { return false }
+        return newReset <= date && oldReset.timeIntervalSince(newReset) > sameWindowTolerance
     }
 
     /// Records the plan Claude reported for `account` (same rules as usage: an unknown account other than a System

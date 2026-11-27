@@ -5,6 +5,7 @@ import Testing
 
 /// #826: the usage popovers' pace summary. A window's pace is a straight line from its start through the figure as
 /// recorded (`updatedAt`); the headline speaks for the weekly windows only, the 5-hour one gets a row hint.
+/// Which pace counts as behind (#1050) is `UsagePaceLevelTests`.
 @Suite(.timeLimit(.minutes(1))) struct UsagePaceTests {
     /// Sunday 2026-10-25 12:50 UTC.
     static let now = StatusBarModelTests.now
@@ -27,8 +28,8 @@ import Testing
 
     @Test func belowPaceIsOnTrack() {
         let pace = Self.pace(sevenDay: Self.weekly(0.3))
-        #expect(pace.headline == UsagePace.Headline(kind: .onTrack, text: "On track: weekly usage is below pace.", level: .normal))
-        #expect(!pace.sevenDayAtRisk)
+        #expect(pace.headline == UsagePace.Headline(kind: .onTrack, text: "On track: weekly usage is on pace.", level: .normal))
+        #expect(pace.sevenDay?.isAtRisk != true)
     }
 
     @Test func aheadOfPaceSaysWhenAndHowManyDaysEarly() {
@@ -38,13 +39,13 @@ import Testing
             kind: .atRisk,
             text: "At this pace you'll hit the weekly limit around Tue 12:50\(Self.nnbsp)PM, 2 days before it resets.",
             level: .warning))
-        #expect(pace.sevenDayAtRisk)
+        #expect(pace.sevenDay?.isAtRisk == true)
     }
 
     @Test func underADayEarlySaysHours() {
-        // 45% in 3 days runs out at 6 days 16 hr: Thu 10-29 4:50, 8 hr before the reset.
-        let pace = Self.pace(sevenDay: Self.weekly(0.45))
-        #expect(pace.headline?.text == "At this pace you'll hit the weekly limit around Thu 4:50\(Self.nnbsp)AM, 8 hr before it resets.")
+        // 88% in 6 days runs out 19 hr 38 min from now: Mon 10-26 8:28, 4 hr before the reset.
+        let pace = Self.pace(sevenDay: Self.weekly(0.88, resetsAt: Self.now.addingTimeInterval(Self.day)))
+        #expect(pace.headline?.text == "At this pace you'll hit the weekly limit around Mon 8:28\(Self.nnbsp)AM, 4 hr before it resets.")
     }
 
     @Test func oneDayEarlyIsSingular() {
@@ -57,17 +58,17 @@ import Testing
         let pace = Self.pace(sevenDay: Self.weekly(1))
         #expect(pace.headline == UsagePace.Headline(
             kind: .reached, text: "Weekly limit reached. Resets Thu 12:50\(Self.nnbsp)PM.", level: .critical))
-        #expect(!pace.sevenDayAtRisk, "a reached window's bar already says it")
+        #expect(pace.sevenDay?.isAtRisk != true, "a reached window's bar already says it")
     }
 
     @Test func theWorstWeeklyWindowSpeaksAndNamesItsModel() {
-        let pace = Self.pace(sevenDay: Self.weekly(0.45), models: [
+        let pace = Self.pace(sevenDay: Self.weekly(0.5), models: [
             ModelUsageWindow(name: "Sonnet", window: Self.weekly(0.2)),
             ModelUsageWindow(name: "Opus", window: Self.weekly(0.6)),
         ])
         #expect(pace.headline?.text == "At this pace you'll hit the Opus weekly limit around Tue 12:50\(Self.nnbsp)PM, 2 days before it resets.")
-        #expect(pace.modelWeeklyAtRisk == [false, true])
-        #expect(pace.sevenDayAtRisk, "every at-risk row gets its hint")
+        #expect(pace.modelWeekly.map { $0?.isAtRisk } == [false, true])
+        #expect(pace.sevenDay?.isAtRisk == true, "every at-risk row gets its hint")
     }
 
     @Test func aReachedWindowBeatsAnAtRiskOne() {
@@ -80,30 +81,31 @@ import Testing
         // 4 hours into 5, 90% used: runs out at 4 hr 27 min.
         let fiveHour = UsageWindow(utilization: 0.9, resetsAt: Self.now.addingTimeInterval(3600), durationMinutes: 300)
         let pace = Self.pace(fiveHour: fiveHour, sevenDay: Self.weekly(0.3))
-        #expect(pace.fiveHourAtRisk)
+        #expect(pace.fiveHour?.isAtRisk == true)
         #expect(pace.headline?.kind == .onTrack)
         #expect(Self.pace(fiveHour: fiveHour).headline == nil, "no weekly window: no headline")
     }
 
-    @Test func tooEarlyInTheWindowSaysNothing() {
-        // Half a day into the week (7%): 20% would project far past the limit, but it's too early to tell.
-        let pace = Self.pace(sevenDay: Self.weekly(0.2, resetsAt: Self.now.addingTimeInterval(6.5 * Self.day)))
-        #expect(pace.headline == nil)
-        #expect(!pace.sevenDayAtRisk)
+    @Test func underTheFloorIsOnTrack() {
+        // Half a day into the week (7%): 19% would project far past the limit, but it's too little to tell.
+        let pace = Self.pace(sevenDay: Self.weekly(0.19, resetsAt: Self.now.addingTimeInterval(6.5 * Self.day)))
+        #expect(pace.headline?.kind == .onTrack)
+        #expect(pace.sevenDay?.isAtRisk != true)
     }
 
     @Test func figuresOlderThanTwoHoursSayNothing() {
         let stale = Self.pace(sevenDay: Self.weekly(0.6), updatedAt: Self.now.addingTimeInterval(-UsagePace.maxAge - 1))
         #expect(stale.headline == nil)
-        #expect(!stale.sevenDayAtRisk)
+        #expect(stale.sevenDay == nil)
         #expect(Self.pace(sevenDay: Self.weekly(0.6), updatedAt: Self.now.addingTimeInterval(-UsagePace.maxAge)).headline?.kind == .atRisk)
     }
 
     @Test func theProjectionRunsFromWhenTheFigureWasRecorded() {
-        // 42% two hours before now (70 hr in) runs out at 166.7 hr; read as of now (72 hr) it would last the week.
-        let pace = Self.pace(sevenDay: Self.weekly(0.42), updatedAt: Self.now.addingTimeInterval(-2 * 3600))
+        // 48% two hours before now (70 hr in) is behind pace and runs out at 145.8 hr; read as of now (72 hr) it
+        // would be on pace.
+        let pace = Self.pace(sevenDay: Self.weekly(0.48), updatedAt: Self.now.addingTimeInterval(-2 * 3600))
         #expect(pace.headline?.kind == .atRisk)
-        #expect(pace.headline?.text.hasSuffix(", 1 hr before it resets.") == true)
+        #expect(pace.headline?.text.hasSuffix(", 22 hr before it resets.") == true)
     }
 
     @Test func aWindowPastItsResetOrWithoutOneSaysNothing() {
@@ -111,29 +113,41 @@ import Testing
         #expect(Self.pace(sevenDay: UsageWindow(utilization: 0.9)).headline == nil)
     }
 
+    @Test func aReachedWindowWithoutAResetTimeSaysSo() {
+        #expect(Self.pace(sevenDay: UsageWindow(utilization: 1)).headline?.text == "Weekly limit reached.")
+    }
+
+    @Test func aCriticalWindowOutranksAnEarlierWarning() {
+        // Sonnet runs out sooner but only slightly behind; Opus (a day in, 60%) is far behind.
+        let late = Self.weekly(0.9, resetsAt: Self.now.addingTimeInterval(Self.day))
+        let early = Self.weekly(0.6, resetsAt: Self.now.addingTimeInterval(6 * Self.day))
+        let pace = Self.pace(models: [ModelUsageWindow(name: "Sonnet", window: late), ModelUsageWindow(name: "Opus", window: early)])
+        #expect(pace.headline?.level == .critical)
+        #expect(pace.headline?.text.contains("Opus") == true)
+    }
+
     @Test func aWindowFullEarlyInItsWeekIsStillReached() {
-        // Half a day in: too early to project, never too early to say it's used up.
+        // Half a day in: never too early to say it's used up.
         let opus = ModelUsageWindow(name: "Opus", window: Self.weekly(1, resetsAt: Self.now.addingTimeInterval(6.5 * Self.day)))
         let pace = Self.pace(sevenDay: Self.weekly(0.3), models: [opus])
         #expect(pace.headline?.text == "Opus weekly limit reached. Resets Sun 12:50\(Self.nnbsp)AM.")
     }
 
     @Test func modelWindowsProjectFromTheirOwnRecordTime() {
-        // Opus 40% recorded two hours before the weekly windows (70 hr in): 40% / 70 hr runs out at 175 hr, past the
-        // week; read as of the newer `updatedAt` (72 hr) it would run out later still. With 41% / 70 hr = 170.7 hr it
-        // still lasts; 42% / 70 hr = 166.7 hr doesn't, while 42% / 72 hr = 171.4 hr would.
-        let opus = ModelUsageWindow(name: "Opus", window: Self.weekly(0.42))
+        // Opus 48% recorded two hours before the weekly windows (70 hr in) is behind pace; read as of the newer
+        // `updatedAt` (72 hr) it would be on pace.
+        let opus = ModelUsageWindow(name: "Opus", window: Self.weekly(0.48))
         let usage = AccountUsage(
             sevenDay: Self.weekly(0.3), updatedAt: Self.now, modelWeekly: [opus],
             modelWeeklyUpdatedAt: Self.now.addingTimeInterval(-2 * 3600))
         let pace = UsagePace(usage, now: Self.now, locale: StatusBarModelTests.locale, timeZone: StatusBarModelTests.utc)
-        #expect(pace.modelWeeklyAtRisk == [true])
+        #expect(pace.modelWeekly.map { $0?.isAtRisk } == [true])
         #expect(pace.headline?.kind == .atRisk)
         let stale = AccountUsage(
             sevenDay: Self.weekly(0.3), updatedAt: Self.now, modelWeekly: [ModelUsageWindow(name: "Opus", window: Self.weekly(0.9))],
             modelWeeklyUpdatedAt: Self.now.addingTimeInterval(-UsagePace.maxAge - 1))
         let stalePace = UsagePace(stale, now: Self.now, locale: StatusBarModelTests.locale, timeZone: StatusBarModelTests.utc)
-        #expect(stalePace.modelWeeklyAtRisk == [false], "a per-model figure past maxAge says nothing")
+        #expect(stalePace.modelWeekly == [nil], "a per-model figure past maxAge says nothing")
         #expect(stalePace.headline?.kind == .onTrack, "the fresh weekly window still speaks")
     }
 

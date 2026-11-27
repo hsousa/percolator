@@ -26,6 +26,8 @@ enum ComposerMetrics {
     static let gapBelowBar = Spacing.l
     /// The status bar's row height, whatever it shows: capsules draw past their text without taking space.
     static let statusBarRowHeight: CGFloat = 20
+    /// Every capsule in the bar (tasks chip, plan-limit chip, critical gauge), inside the row.
+    static let statusBarCapsuleHeight = statusBarRowHeight - 2
 
     #if os(macOS)
     static let fieldSize: CGFloat = TranscriptType.defaultBodySize

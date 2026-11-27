@@ -57,7 +57,8 @@ struct UsagePopover: View {
         UsageItem(
             title: StatusBarModel.contextTitle, detail: model.contextDetail, percent: model.gaugeText,
             percentStyle: model.contextLevel.percentStyle,
-            meter: UsageMeter(fraction: model.contextFraction ?? 0, elapsed: nil, fill: model.contextLevel.fillStyle)
+            meter: UsageMeter(
+                fraction: model.contextFraction ?? 0, elapsed: nil, fill: model.contextLevel.fillStyle, level: model.contextLevel)
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: model.contextAccessibilityLabel))
@@ -88,6 +89,7 @@ struct UsageItem: View {
     let meter: UsageMeter
     /// A warning glyph after the title (#826: on pace to run out before the reset).
     var atRisk = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// A limit window's item: dash and tertiary bar with no tick past its reset.
     init(window row: StatusBarModel.WindowRow) {
@@ -96,7 +98,8 @@ struct UsageItem: View {
             percentStyle: row.isPastReset ? AnyShapeStyle(.tertiary) : row.level.percentStyle,
             meter: UsageMeter(
                 fraction: row.barFraction, elapsed: row.isPastReset ? nil : row.elapsed,
-                fill: row.isPastReset ? AnyShapeStyle(.tertiary) : row.level.fillStyle),
+                fill: row.isPastReset ? AnyShapeStyle(.tertiary) : row.level.fillStyle,
+                level: row.isPastReset ? nil : row.level),
             atRisk: row.atRisk)
     }
 
@@ -125,15 +128,19 @@ struct UsageItem: View {
                 Text(verbatim: detail).foregroundStyle(.secondary).lineLimit(1)
                 Text(verbatim: percent)
                     .monospacedDigit()
+                    .contentTransition(.numericText())
                     .foregroundStyle(percentStyle)
                     .frame(minWidth: Self.percentWidth, alignment: .trailing)
             }
             meter
         }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: meter.shown)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: percent)
     }
 }
 
 /// A usage bar: the fill up to `fraction` and, when known, a 2 pt tick at `elapsed` (how much of the window has passed).
+/// A new figure animates: width, tick and colour.
 struct UsageMeter: View {
     static let height: CGFloat = 6
     static let tickWidth: CGFloat = 2
@@ -144,7 +151,19 @@ struct UsageMeter: View {
     let fraction: Double
     let elapsed: Double?
     let fill: AnyShapeStyle
+    /// The level `fill` shows: a style can't be compared, so this is what a colour change animates on.
+    var level: StatusBarModel.Level?
     var barHeight: CGFloat = UsageMeter.height
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// What the bar shows, as one comparable value.
+    struct Shown: Equatable {
+        var fraction: Double
+        var elapsed: Double?
+        var level: StatusBarModel.Level?
+    }
+
+    var shown: Shown { Shown(fraction: fraction, elapsed: elapsed, level: level) }
 
     var body: some View {
         RoundedRectangle(cornerRadius: barHeight / 2)
@@ -163,6 +182,7 @@ struct UsageMeter: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: shown)
             .accessibilityHidden(true)
     }
 

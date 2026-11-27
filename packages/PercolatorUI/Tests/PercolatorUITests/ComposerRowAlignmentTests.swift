@@ -35,12 +35,12 @@ import Testing
         #expect(abs(ComposerNSTextView.verticalInset + line / 2 - ComposerMetrics.buttonSide / 2) <= 0.5)
     }
 
-    /// The chip draws past its text without taking layout space: as tall as a plain label.
-    @Test func theTasksChipIsNoTallerThanItsLabel() throws {
+    /// The chip is the bar's capsule (#1050): inside the row, whatever its text.
+    @Test func theTasksChipIsTheBarsCapsuleHeight() throws {
         let model = try #require(TasksChipModel(tasks: [TasksChipModelTests.task("a", .running)]))
         let chip = NSHostingView(rootView: TasksChip(model: model, action: {})).fittingSize.height
-        let label = NSHostingView(rootView: Text(verbatim: model.label).font(ComposerMetrics.statusBarFont.weight(.medium))).fittingSize.height
-        #expect(chip == label)
+        #expect(chip == ComposerMetrics.statusBarCapsuleHeight)
+        #expect(chip < ComposerMetrics.statusBarRowHeight)
     }
 }
 #endif

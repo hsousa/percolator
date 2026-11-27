@@ -6,7 +6,7 @@ enum StatusBarLadder: Int, CaseIterable, Comparable, Sendable {
     case full
     /// The gauge drops the window: `68k / 200k` becomes `68k`.
     case shortGauge
-    /// The tasks chip shows only its count: `2 running ›` becomes `2 ›`.
+    /// The tasks chip shows only its count (`2 running ›` becomes `2 ›`) and the limit chip drops its shortfall.
     case tasksCount
     /// The model and effort menus merge into one: `Opus · High ▾`, effort as a submenu.
     case mergedSettings

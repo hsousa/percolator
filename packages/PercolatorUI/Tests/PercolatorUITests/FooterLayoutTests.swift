@@ -311,13 +311,12 @@ private struct FooterFramesKey: PreferenceKey {
         #expect(AccountUsageRowText.help(row) == "Claude\n5-hour: no data\nWeekly: 40%")
     }
 
-    /// The bar fill's colour level: the window's own, raised to warning when on pace to run out; none when stale.
-    @Test func fillLevelRaisesAnAtRiskWindowToWarning() {
-        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.5, level: .normal, atRisk: false)) == .normal)
-        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.5, level: .normal, atRisk: true)) == .warning)
-        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.85, level: .warning, atRisk: false)) == .warning)
-        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.97, level: .critical, atRisk: true)) == .critical)
-        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.5, level: .normal, atRisk: true, pastReset: true)) == nil)
+    /// The bar fill's colour level: the window's own (its pace, however full); none when stale.
+    @Test func fillLevelIsTheWindowsOwn() {
+        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.97, level: .normal, atRisk: false)) == .normal)
+        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.5, level: .warning, atRisk: true)) == .warning)
+        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.8, level: .critical, atRisk: true)) == .critical)
+        #expect(AccountUsageRowText.fillLevel(Self.window(fraction: 0.5, level: .warning, atRisk: true, pastReset: true)) == nil)
         #expect(AccountUsageRowText.fillLevel(nil) == nil)
     }
 }

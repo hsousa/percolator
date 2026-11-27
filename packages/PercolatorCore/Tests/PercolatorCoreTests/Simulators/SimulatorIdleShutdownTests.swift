@@ -484,7 +484,8 @@ private final class Inputs: Sendable {
             await check(after: .seconds(60 * 60))
             #expect(simctl.shutdowns.isEmpty)
             let uses = SimUseStore(root: SlotStore.defaultRoot(environment: environment))
-            #expect(uses.isUsed(udid: Self.mine) == true, "other daemons see the tab")
+            // The daemon takes the lock on its uses' own queue, behind the tab's change.
+            #expect(await waitFor { uses.isUsed(udid: Self.mine) == true }, "other daemons see the tab")
             _ = try await client.request(
                 .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session, tabID: tab, udid: Self.other)))
             await check(after: .seconds(60))

@@ -36,4 +36,4 @@ Sequences and app-server calls. Invariants: `packages/PercolatorCore/Sources/Per
 ## Attachments and notices
 
 - `prepareAttachments` -> `PreparedImage.file` = `ImageNormalizer.compatibleFile`; unsendable -> token replaced by text (`PromptSegments.namingUnsent`). `turn/start` `input` = `text` / `localImage{path}` parts only when attachments exist. History `localImage` -> `AttachmentResolution.pathPlaceholder`; other parts (`url` image) ignored and reset the token run; image-only messages kept (text "").
-- `CodexWire.notice`: `warning`/`guardianWarning`/`configWarning` -> warning; `deprecationNotice` -> info; text capped; blank -> `[]` (`.unrecognized` for deprecation). Live only.
+- `CodexWire.notice`: `warning`/`guardianWarning`/`configWarning` -> warning; `deprecationNotice` -> info; text capped; blank -> `[]` (`.unrecognized` for deprecation). Live only. A config warning arrives as `configWarning` (at `initialize`) and again as `warning` with the same text (at `thread/start`, 0.166): a connection shows it once.

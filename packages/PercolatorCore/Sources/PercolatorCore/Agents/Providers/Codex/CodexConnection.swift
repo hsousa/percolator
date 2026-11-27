@@ -346,11 +346,22 @@ struct CodexConnection: ProviderConnection {
             guard let raw = params["requestId"], let key = CodexWire.key(forRawID: raw) else { return [] }
             return [.controlCancelled(requestID: key)]
         case "warning", "guardianWarning", "configWarning", "deprecationNotice":
-            if let notice = CodexWire.notice(method: method, params: params) { return [.event(.notice(notice))] }
+            if let notice = CodexWire.notice(method: method, params: params) {
+                return isRepeatedConfigWarning(method, notice.text) ? [] : [.event(.notice(notice))]
+            }
             // Nothing to show: a warning stays quiet as before; a deprecation without a summary is shown raw.
             return method == "deprecationNotice" ? [.event(.unrecognized(CodexWire.capped(json)))] : []
         default:
             return [.event(.unrecognized(CodexWire.capped(json)))]
+        }
+    }
+
+    /// Codex reports a config warning at `initialize` (`configWarning`) and again, word for word, as the thread's
+    /// `warning`: only the first is shown. Other warnings may legitimately repeat.
+    private func isRepeatedConfigWarning(_ method: String, _ text: String) -> Bool {
+        state.lock.withLock { fields in
+            if method == "configWarning" { return !fields.configWarnings.insert(text).inserted }
+            return method == "warning" && fields.configWarnings.contains(text)
         }
     }
 
@@ -578,6 +589,8 @@ final class CodexConnectionState: Sendable {
         var authFailure = false
         /// The limit the last rate-limit snapshot showed in force, if any.
         var limit: AgentLimit?
+        /// The `configWarning` notices shown on this connection.
+        var configWarnings: Set<String> = []
     }
 
     let lock = Mutex(Fields())

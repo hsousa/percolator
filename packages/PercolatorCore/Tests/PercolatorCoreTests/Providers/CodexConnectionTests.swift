@@ -612,6 +612,19 @@ enum CodexReplay {
             == [.notice(AgentNotice(level: .info, text: "`foo` is deprecated\nUse `bar`."))])
     }
 
+    @Test func aConfigWarningRepeatedAsAWarningShowsOnce() {
+        var connection = CodexConnection()
+        func decoded(_ line: String) -> [AgentEvent] { Replay.events(connection.decode(line: Replay.line(line))) }
+        let config = #"{"method":"configWarning","params":{"summary":"1 setting ignored.\n  `a.b` is ignored.","details":null}}"#
+        let repeated = #"{"method":"warning","params":{"message":"1 setting ignored.\n  `a.b` is ignored.","threadId":"t"}}"#
+        #expect(decoded(config) == [.notice(AgentNotice(level: .warning, text: "1 setting ignored.\n  `a.b` is ignored."))])
+        #expect(decoded(repeated).isEmpty)
+        #expect(decoded(config).isEmpty)
+        let other = #"{"method":"warning","params":{"message":"Reconnecting","threadId":"t"}}"#
+        #expect(decoded(other) == decoded(other))
+        #expect(decoded(other).count == 1)
+    }
+
     @Test func aGuardianWarningIsAWarningNotice() {
         var connection = CodexConnection()
         let events = Replay.events(connection.decode(line: Replay.line(

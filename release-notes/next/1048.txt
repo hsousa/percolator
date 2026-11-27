@@ -1,0 +1,1 @@
+FIXED: A new Codex session no longer shows the same configuration warning twice. (#1048)

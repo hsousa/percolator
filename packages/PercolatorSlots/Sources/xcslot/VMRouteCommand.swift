@@ -32,6 +32,8 @@ struct VMRouteCommand {
         var targets: [XCTestRun.Target]
         /// nil = no VM: everything runs here.
         var vm: VMHost.Tools?
+        /// No VM only for lack of Tart or the image.
+        var needsSetup: Bool
         var snapshot: String?
     }
 
@@ -69,7 +71,7 @@ struct VMRouteCommand {
         guard let targets = readTargets(xctestrun), targets.contains(where: \.isUI), allMac(targets),
               worthSplitting(targets, context) else { return nil }
         let vm = virtualMachine(context, products: URL(fileURLWithPath: xctestrun).deletingLastPathComponent().path)
-        return runSides(Products(xctestrun: xctestrun, targets: targets, vm: vm), context)
+        return runSides(Products(xctestrun: xctestrun, targets: targets, vm: vm.tools, needsSetup: vm.needsSetup), context)
     }
 
     /// `test-without-building -scheme S`: the scheme's test run where this run would look (`VMRoute.schemeTestRun`).
@@ -89,14 +91,15 @@ struct VMRouteCommand {
         let xctestrun = VMHost.canonical("\(products)/\(name)")
         guard let targets = readTargets(xctestrun), targets.contains(where: \.isUI), allMac(targets),
               worthSplitting(targets, context) else { return nil }
-        return runSides(Products(xctestrun: xctestrun, targets: targets, vm: virtualMachine(context, products: products)), context)
+        let vm = virtualMachine(context, products: products)
+        return runSides(Products(xctestrun: xctestrun, targets: targets, vm: vm.tools, needsSetup: vm.needsSetup), context)
     }
 
     /// `test`: `build-for-testing` first, ad-hoc signed into our own DerivedData when a VM will run it.
     private func buildAndRun(container: String, _ context: Context) -> Int32? {
         let given = derivedData(context)
         let vmDerived = given ?? "\(context.root)/\(VMPlan.directory)/DerivedData"
-        let vm = virtualMachine(context, products: "\(vmDerived)/Build/Products")
+        let (vm, needsSetup) = virtualMachine(context, products: "\(vmDerived)/Build/Products")
         let derived = vm != nil ? vmDerived : given ?? defaultDerivedData(container)
         let products = "\(derived)/Build/Products"
         let snapshot = vm.map { _ in VMSnapshot.prepare(root: context.root) }
@@ -122,13 +125,16 @@ struct VMRouteCommand {
         guard let targets = readTargets("\(snapshot ?? products)/\(name)") else {
             // Built already: don't build it again.
             _ = skip("cannot read \(products)/\(name); its tests run here, running on this screen")
+            if needsSetup { markScreenRun() }
             return VMTestCommand.foreground(
                 hostRun("\(products)/\(name)", side: context.arguments.test, pool: "screen", context),
                 environment: environment, dispositions: dispositions
             )
         }
         guard allMac(targets) else { return nil }
-        return runSides(Products(xctestrun: "\(products)/\(name)", targets: targets, vm: vm, snapshot: snapshot), context)
+        return runSides(
+            Products(xctestrun: "\(products)/\(name)", targets: targets, vm: vm, needsSetup: needsSetup, snapshot: snapshot), context
+        )
     }
 
     /// The caller's own build, as `build-for-testing`.
@@ -178,6 +184,7 @@ struct VMRouteCommand {
                 )
             } else {
                 Console.error("xcslot: no VM for Mac UI tests, running on this screen (xcslot vm image create)")
+                if products.needsSetup { markScreenRun() }
                 first = SideRun(command: local(ui, pool: "screen", result: bundle("vm")), environment: environment)
             }
         }
@@ -235,12 +242,24 @@ struct VMRouteCommand {
 
     // MARK: - Reading
 
-    /// The VM tools, nil when this run can't use one (no tart or image, or a folder we never copy).
-    private func virtualMachine(_ context: Context, products: String) -> VMHost.Tools? {
+    /// Best effort: only the daemon's one-time notice depends on it.
+    private func markScreenRun() {
+        let root = SlotStore.defaultRoot(environment: environment)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? Data().write(to: root.appending(path: VMImagePlan.screenRunMarker), options: .atomic)
+    }
+
+    /// The VM tools, nil when this run can't use one (no tart or image, or a folder we never copy); `needsSetup`: only for
+    /// lack of tart or the image.
+    private func virtualMachine(_ context: Context, products: String) -> (tools: VMHost.Tools?, needsSetup: Bool) {
         let home = VMHost.canonical(environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory())
-        guard VMPlan.refusedCopyRoot(context.root, home: home) == nil, VMPlan.refusedCopyRoot(products, home: home) == nil,
-              case .success(let tools) = VMHost.probe(environment) else { return nil }
-        return tools
+        guard VMPlan.refusedCopyRoot(context.root, home: home) == nil, VMPlan.refusedCopyRoot(products, home: home) == nil else {
+            return (nil, false)
+        }
+        switch VMHost.probe(environment) {
+        case .success(let tools): return (tools, false)
+        case .failure(let unavailable): return (nil, unavailable.needsSetup)
+        }
     }
 
     private func derivedData(_ context: Context) -> String? {

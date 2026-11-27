@@ -140,8 +140,8 @@ struct VMImageStage {
         try step("rename", [options.tart, "rename", temporary, name])
         renamed = true
         progress("\(name) is ready")
-        progress("check it once by hand: run one UI test suite in its window (`tart run \(name)`) and allow any Accessibility "
-            + "or Automation prompt (those grants cannot be set from the command line), then stop the VM")
+        progress("only if a UI test stalls on an Accessibility or Automation prompt: run it in the VM's window "
+            + "(`tart run \(name)`), allow it, then stop the VM")
     }
 
     private func progress(_ text: String) { Console.error("xcslot: vm image: \(text)") }

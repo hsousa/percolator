@@ -87,6 +87,8 @@ public actor StateStore {
     public private(set) var providers: [ProviderInfo] = []
     /// Whether the daemon has Full Disk Access (`FullDiskAccessProbe`); nil when this daemon doesn't probe (tests).
     public private(set) var fullDiskAccess: Bool?
+    /// The UI-test VM images (`VMImageSetup`); nil until it learns something. Never persisted.
+    public private(set) var vmImage: VMImageState?
     /// The host's settings (`HostSettingsService`); nil when this daemon runs none (tests).
     public private(set) var hostSettings: HostSettings?
     /// The restart/quit waiting for idle agents (`DaemonDrainer`, #494); live, never persisted.
@@ -399,7 +401,7 @@ public actor StateStore {
             usage: usage, providers: providers, modelCatalogs: modelCatalogs, sidebar: sidebar,
             defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands,
             fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails, hostSettings: hostSettings, drain: drain,
-            slashCommandUsage: slashCommandUsage, lowSpaceVolumes: lowSpaceVolumes
+            slashCommandUsage: slashCommandUsage, lowSpaceVolumes: lowSpaceVolumes, vmImage: vmImage
         )
     }
 
@@ -1004,6 +1006,13 @@ public actor StateStore {
         guard value != fullDiskAccess else { return }
         fullDiskAccess = value
         publish(.hostAccessUpdated(HostAccess(fullDiskAccess: value)))
+    }
+
+    /// Records the VM images and publishes `vmImage.updated`, only when they changed (#1045).
+    func setVMImage(_ value: VMImageState) {
+        guard value != vmImage else { return }
+        vmImage = value
+        publish(.vmImageUpdated(value))
     }
 
     /// Seeds the host's settings at startup without an event.

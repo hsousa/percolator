@@ -1,0 +1,1 @@
+NEW mac: Added setting up and deleting UI-test VM images from Settings > Build queue. (#1045)

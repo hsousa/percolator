@@ -46,6 +46,9 @@ import Testing
             (try? String(contentsOf: base.box.home.appending(path: "v1/history/runs.jsonl"), encoding: .utf8)) ?? ""
         }
 
+        /// The mark a UI run on this screen for lack of a VM leaves for the daemon (#1045).
+        var markedScreenRun: Bool { base.exists(base.box.home.appending(path: "v1/vm-screen-run")) }
+
         /// The command ran as given: one plain invocation, no VM.
         func expectUntouched(_ job: CLIJob, command: [String] = command) {
             #expect(base.lines("builds").count == 1, "\(job.stderr)")
@@ -148,6 +151,7 @@ import Testing
         #expect(fixture.base.lines("host-tests").isEmpty)
         #expect(fixture.base.text("test-args").contains("-only-testing:UI/A"))
         #expect(fixture.base.exists(bundle.appending(path: "Info")))
+        #expect(!fixture.markedScreenRun)
     }
 
     @Test func aTestRunWithoutUIBundlesRunsOnThisMacWithoutRebuilding() async throws {
@@ -192,6 +196,16 @@ import Testing
         #expect(tests.contains { $0.contains("-only-testing:UI") } && tests.contains { $0.contains("-skip-testing:UI") })
         #expect(fixture.history().contains(#""pool":"screen""#), "\(fixture.history())")
         #expect(fixture.base.lines("calls").allSatisfy { !$0.hasPrefix("clone") })
+        #expect(fixture.markedScreenRun)
+    }
+
+    @Test func aMissingTartMarksTheScreenRun() async throws {
+        let fixture = try Fixture()
+        let result = try await fixture.run(
+            Fixture.command + ["-derivedDataPath", "DD"], env: ["XCSLOT_TART": "/nonexistent/tart"]
+        )
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(fixture.markedScreenRun, "\(result.job.stderr)")
     }
 
     @Test func aFailedBuildEndsTheRunWithItsStatus() async throws {
@@ -251,6 +265,17 @@ import Testing
         #expect(result.job.stderr.contains("xcslot: Mac UI test routing skipped: cannot read"), "\(result.job.stderr)")
         #expect(result.job.stderr.contains("running on this screen"), "\(result.job.stderr)")
         #expect(fixture.history().contains(#""pool":"screen""#), "\(fixture.history())")
+    }
+
+    @Test func anUnreadableTestRunWithoutAVMStillMarksTheScreenRun() async throws {
+        let fixture = try Fixture()
+        try fixture.base.set("testrun", "garbage")
+        let result = try await fixture.run(
+            Fixture.command + ["-derivedDataPath", "DD"], env: ["XCSLOT_TART": "/nonexistent/tart"]
+        )
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(result.job.stderr.contains("routing skipped: cannot read"), "\(result.job.stderr)")
+        #expect(fixture.markedScreenRun, "\(result.job.stderr)")
     }
 
     /// App-hosted unit tests and UI tests launch the same app: never at once on one screen.
@@ -316,6 +341,7 @@ import Testing
         #expect(result.status == 0, "\(result.job.stderr)")
         #expect(result.job.stderr.contains("no VM for Mac UI tests"), "\(result.job.stderr)")
         #expect(fixture.base.lines("host-tests").count == 2)
+        #expect(!fixture.markedScreenRun, "an image wouldn't help this checkout")
     }
 
     @Test func aDirectoryWithoutAProjectRunsAsBefore() async throws {

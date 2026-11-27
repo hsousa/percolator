@@ -122,6 +122,8 @@ public final class Daemon: Sendable {
     private let gitStatusEnabled: Bool
     /// Internal for tests (subscriber counts).
     let slots: SlotMonitor
+    /// Nil without a bundled `xcslot`.
+    private let vmImages: VMImageSetup?
     /// `host.setSetting` and `Snapshot.hostSettings` (#212); seeded at `start`.
     let hostSettings: HostSettingsService
     /// Internal for tests.
@@ -348,14 +350,20 @@ public final class Daemon: Sendable {
         let notifier = Self.makeNotifier(store: store, hub: hub, terminals: terminals)
         await Self.installBrowserApprovals(on: browser, store: store, paths: paths, ports: portDiscovery,
             notify: { [weak notifier] request in await notifier?.browserApprovalNotification(request: request) })
+        let vmImages = xcslotBinary.map { binary in
+            VMImageSetup(
+                binary: binary, environment: base, publish: { await store.setVMImage($0) },
+                changed: { await manager.dropAllDiskUsage() })
+        }
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
             fullDiskAccess: fullDiskAccess, simulators: simulators,
-            simulatorOwnership: Self.makeSimulatorOwnership(environment: environment, loader: loader), hostSettings: hostSettings, browser: browser, visibility: visibility,
+            simulatorOwnership: Self.makeSimulatorOwnership(environment: environment, loader: loader), hostSettings: hostSettings, browser: browser, visibility: visibility, vmImages: vmImages,
             simulatorStreamID: { await lanes.allocateStreamID(connection: $0, udid: $1, sessionID: $2) }
         )
         self.hostSettings = hostSettings
+        self.vmImages = vmImages
         self.browser = browser
         self.simulators = simulators
         self.simulatorLanes = lanes
@@ -918,6 +926,7 @@ public final class Daemon: Sendable {
             await remoteListener.start()
             await remoteNetworkWatcher.start()
             await remote.startRouteNames()
+            await vmImages?.start()
             // In the background: Welcome never waits for Claude. State, accounts and the host cache loaded in `init`.
             await probers.startAtLaunch()
             // In the background, serving already: turns the previous daemon cut short go on, then the queues a drain held.
@@ -1067,9 +1076,10 @@ public final class Daemon: Sendable {
         async let namesDone: Void? = namer?.shutdown()
         async let configsDone: Void = manager.stopConfigWatcher()
         async let hostSettingsDone: Void = hostSettings.stop()
+        async let vmImagesDone: Void? = vmImages?.stop()
         _ = await (
             agentsDone, terminalsDone, diffsDone, filesDone, gitStatusDone, slotsDone, loginsDone, remoteDone, probesDone, namesDone, configsDone,
-            hostSettingsDone
+            hostSettingsDone, vmImagesDone
         )
         await drained
         await notifier.stop()

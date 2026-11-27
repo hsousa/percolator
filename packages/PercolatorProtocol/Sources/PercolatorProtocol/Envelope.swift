@@ -210,6 +210,12 @@ public enum Request: Sendable, Equatable {
     case daemonCancelDrain
     /// `host.checkAccess`: re-probe whether the daemon has Full Disk Access; answered `.hostAccess`. Added in 44 (#243).
     case hostCheckAccess
+    /// The UI-test VM images (#1045): read them again, set up the current Xcode's, cancel that, delete one. Each answers
+    /// `.vmImage`. Person-only (tools denied). Added in 150.
+    case vmImageStatus
+    case vmImageSetup
+    case vmImageCancel
+    case vmImageDelete(VMImageDeleteParams)
     /// `providers.check`: capture the login-shell environment now and re-probe every provider; answered `.providers`
     /// (also published as `providers` when it changed). Added in 85 (#457).
     case providersCheck
@@ -398,6 +404,10 @@ public enum Request: Sendable, Equatable {
         case .daemonShutdown: "daemon.shutdown"
         case .daemonCancelDrain: "daemon.cancelDrain"
         case .hostCheckAccess: "host.checkAccess"
+        case .vmImageStatus: "vmImage.status"
+        case .vmImageSetup: "vmImage.setup"
+        case .vmImageCancel: "vmImage.cancel"
+        case .vmImageDelete: "vmImage.delete"
         case .providersCheck: "providers.check"
         case .hostSetSetting: "host.setSetting"
         case .simulatorList: "simulator.list"
@@ -501,6 +511,7 @@ public enum Request: Sendable, Equatable {
         case .agentUnsubscribe(let params): try container.encode(params, forKey: key)
         case .agentHistory(let params): try container.encode(params, forKey: key)
         case .historySearch(let params): try container.encode(params, forKey: key)
+        case .vmImageDelete(let params): try container.encode(params, forKey: key)
         case .agentClear(let params): try container.encode(params, forKey: key)
         case .agentSetProvider(let params): try container.encode(params, forKey: key)
         case .agentCompact(let params): try container.encode(params, forKey: key)
@@ -574,7 +585,8 @@ public enum Request: Sendable, Equatable {
         case .simulatorSetTabDevice(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
-        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .providersCheck, .slotsSubscribe, .slotsUnsubscribe, .slotsTimelines,
+        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .vmImageStatus, .vmImageSetup,
+             .vmImageCancel, .providersCheck, .slotsSubscribe, .slotsUnsubscribe, .slotsTimelines,
             .daemonCancelDrain: break
         }
     }
@@ -710,6 +722,10 @@ public enum Request: Sendable, Equatable {
         case "invitation.cancel": .invitationCancel(id: try container.decode(String.self, forKey: key))
         case "daemon.shutdown": .daemonShutdown(try container.decodeIfPresent(DaemonShutdownParams.self, forKey: key) ?? DaemonShutdownParams())
         case "host.checkAccess": .hostCheckAccess
+        case "vmImage.status": .vmImageStatus
+        case "vmImage.setup": .vmImageSetup
+        case "vmImage.cancel": .vmImageCancel
+        case "vmImage.delete": .vmImageDelete(try container.decode(VMImageDeleteParams.self, forKey: key))
         case "providers.check": .providersCheck
         case "daemon.cancelDrain": .daemonCancelDrain
         case "host.setSetting": .hostSetSetting(try container.decode(HostSettingParams.self, forKey: key))
@@ -861,6 +877,7 @@ public enum Response: Sendable, Equatable {
     case invitation(Invitation)
     /// `host.checkAccess`'s answer: the host's Full Disk Access state now. Added in 44 (#243).
     case hostAccess(HostAccess)
+    case vmImage(VMImageState)
     /// `providers.check`'s answer: every registered provider's info after the check. Added in 85 (#457).
     case providers([ProviderInfo])
     /// `slots.subscribe`'s answer: the queue now. Added in 46 (#192).
@@ -943,6 +960,7 @@ public enum Response: Sendable, Equatable {
         case .remoteInterfaces(let value): try put("remoteInterfaces", value)
         case .invitation(let value): try put("invitation", value)
         case .hostAccess(let value): try put("hostAccess", value)
+        case .vmImage(let value): try put("vmImage", value)
         case .providers(let value): try put("providers", value)
         case .slotSnapshot(let value): try put("slotSnapshot", value)
         case .slotTimeline(let value): try put("slotTimeline", value)
@@ -1018,6 +1036,7 @@ public enum Response: Sendable, Equatable {
         case "remoteInterfaces": .remoteInterfaces(try container.decode([RemoteInterface].self, forKey: key))
         case "invitation": .invitation(try container.decode(Invitation.self, forKey: key))
         case "hostAccess": .hostAccess(try container.decode(HostAccess.self, forKey: key))
+        case "vmImage": .vmImage(try container.decode(VMImageState.self, forKey: key))
         case "providers": .providers(try container.decode([ProviderInfo].self, forKey: key))
         case "slotSnapshot": .slotSnapshot(try container.decode(SlotSnapshot.self, forKey: key))
         case "slotTimeline": .slotTimeline(try container.decode(SlotTimelineSnapshot.self, forKey: key))
@@ -1075,6 +1094,8 @@ public enum Event: Sendable, Equatable {
     case daemonDrain(DaemonDrainEvent)
     /// The host's Full Disk Access state, pushed when it changes (the daemon re-probes on `host.checkAccess` and on every hello). Carries no state. Added in 44 (#243).
     case hostAccessUpdated(HostAccess)
+    /// The VM images or their setup changed (#1045). Full replacement. Added in 150.
+    case vmImageUpdated(VMImageState)
     /// The host's settings (`Snapshot.hostSettings`), pushed whenever they change (a `host.setSetting`, or a re-resolve on a non-tool hello). Carries
     /// state: the whole new value, which a client applies to its `Snapshot.hostSettings`. Added in 65 (#212).
     case hostSettingsUpdated(HostSettings)
@@ -1137,6 +1158,7 @@ public enum Event: Sendable, Equatable {
         case .daemonStopping: "daemon.stopping"
         case .daemonDrain: "daemon.drain"
         case .hostAccessUpdated: "host.access"
+        case .vmImageUpdated: "vmImage.updated"
         case .hostSettingsUpdated: "host.settings"
         case .browserTabState: "browser.tabState"
         case .browserViewer: "browser.viewer"
@@ -1182,6 +1204,7 @@ public enum Event: Sendable, Equatable {
         case .daemonStopping(let notice): try container.encode(notice, forKey: key)
         case .daemonDrain(let event): try container.encode(event, forKey: key)
         case .hostAccessUpdated(let access): try container.encode(access, forKey: key)
+        case .vmImageUpdated(let state): try container.encode(state, forKey: key)
         case .hostSettingsUpdated(let settings): try container.encode(settings, forKey: key)
         case .browserTabState(let state): try container.encode(state, forKey: key)
         case .browserViewer(let event): try container.encode(event, forKey: key)
@@ -1225,6 +1248,7 @@ public enum Event: Sendable, Equatable {
         case "daemon.stopping": .daemonStopping(try container.decode(DaemonStopping.self, forKey: key))
         case "daemon.drain": .daemonDrain(try container.decode(DaemonDrainEvent.self, forKey: key))
         case "host.access": .hostAccessUpdated(try container.decode(HostAccess.self, forKey: key))
+        case "vmImage.updated": .vmImageUpdated(try container.decode(VMImageState.self, forKey: key))
         case "host.settings": .hostSettingsUpdated(try container.decode(HostSettings.self, forKey: key))
         case "browser.tabState": .browserTabState(try container.decode(BrowserTabState.self, forKey: key))
         case "browser.viewer": .browserViewer(try container.decode(BrowserViewerEvent.self, forKey: key))

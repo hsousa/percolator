@@ -67,6 +67,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// Whether this host's daemon has Full Disk Access: from Welcome, `host.access` and `checkFullDiskAccess()`'s answer;
     /// nil from a daemon that doesn't report it (older), and until connected.
     public private(set) var fullDiskAccess: Bool?
+    /// The host's UI-test VM images (#1045): from Welcome and `vmImage.updated`; nil until the daemon knows something.
+    public private(set) var vmImage: VMImageState?
     /// The newest `disk.usageProgress` of each project's scan (#805): events only, reset per link, dropped with the
     /// project. A finished scan's last count stays (`DiskUsageModel` hides `done == total`).
     public private(set) var diskScanProgress: [ProjectID: DiskUsageProgress] = [:]
@@ -652,6 +654,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         usage = welcome.snapshot.usage
         providers = welcome.snapshot.providers
         fullDiskAccess = welcome.snapshot.fullDiskAccess
+        vmImage = welcome.snapshot.vmImage
         isUnverified = welcome.unverified == true
         hostSettings = welcome.snapshot.hostSettings
         reportHostName()
@@ -706,6 +709,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .sessionUpserted(let session): setSession(session)
         case .sessionRemoved(let removed): applySessions([removed.sessionID: Session?.none])
         case .agentContext(let update): applyAgentContext(update)
+        case .vmImageUpdated(let state): vmImage = state
         case .usageUpdated(let usage): self.usage = usage
         case .modelCatalogUpdated(let provider, let models): modelCatalogs[provider] = models
         case .slashCommandsUpdated(let provider, let names, let details):
@@ -933,6 +937,21 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         } catch {
             Self.logger.debug("Full Disk Access check failed: \(error)")
         }
+    }
+
+    // MARK: VM images
+
+    /// `vmImage.*` (#1045). The answers are dropped: every change arrives as `vmImage.updated`, and an answer may come
+    /// after a newer one.
+    public func refreshVMImage() async throws { try await sendVMImage(.vmImageStatus) }
+    public func setUpVMImage() async throws { try await sendVMImage(.vmImageSetup) }
+    public func cancelVMImageSetup() async throws { try await sendVMImage(.vmImageCancel) }
+    public func deleteVMImage(build: String) async throws {
+        try await sendVMImage(.vmImageDelete(VMImageDeleteParams(build: build)))
+    }
+
+    private func sendVMImage(_ request: Request) async throws {
+        guard case .vmImage = try await send(request) else { throw ClientError.unexpectedResponse }
     }
 
     // MARK: Remote

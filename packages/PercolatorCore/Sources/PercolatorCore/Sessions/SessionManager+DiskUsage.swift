@@ -45,6 +45,11 @@ extension SessionManager {
         return usage
     }
 
+    /// Every project's: the VM images they all list changed.
+    func dropAllDiskUsage() {
+        for id in Set(diskUsageCache.keys).union(diskUsageScans.keys) { dropDiskUsage(id) }
+    }
+
     /// Forgets the project's cached usage (a reclaim changed it, the project is gone); a scan already running when this
     /// happens never fills the cache.
     func dropDiskUsage(_ id: ProjectID) {

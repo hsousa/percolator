@@ -16,6 +16,8 @@ enum VMHost {
 
     struct Unavailable: Error {
         var why: String
+        /// `VMAvailability.needsSetup`.
+        var needsSetup = false
     }
 
     static func probe(_ environment: [String: String]) -> Result<Tools, Unavailable> {
@@ -27,7 +29,9 @@ enum VMHost {
         let version = xcodebuild.flatMap { output($0, ["-version"]) }
         let list = tart.flatMap { output($0, ["list"]) }
         switch VMAvailability.decide(tart: tart, xcodeVersion: version, tartList: list) {
-        case .unavailable(let why): return .failure(Unavailable(why: why))
+        case .unavailable(let why):
+            let needsSetup = VMAvailability.needsSetup(tart: tart, xcodeVersion: version, tartList: list)
+            return .failure(Unavailable(why: why, needsSetup: needsSetup))
         case .available(let image, let build):
             guard let tart, let xcodebuild else { return .failure(Unavailable(why: "tart or xcodebuild not found")) }
             return .success(Tools(tart: tart, xcodebuild: xcodebuild, image: image, xcodeBuild: build))

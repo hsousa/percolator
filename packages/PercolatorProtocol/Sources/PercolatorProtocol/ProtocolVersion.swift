@@ -191,6 +191,8 @@
 /// 148: `history.search` (`HistorySearchParams`) -> `.historySearch` (`HistorySearchResults`, #870)
 /// 149: `DiskUsage.vmImages` (`DiskVMImage`), `DiskCheckoutUsage.vmResultsNotIgnored` (optional), reclaim kind
 ///     `vmImage` with `DiskReclaimItem.build` (optional, #1044)
+/// 150: `vmImage.status`/`setup`/`cancel`/`delete` (`VMImageDeleteParams`) -> `.vmImage` (`VMImageState`, `VMImage`,
+///     `VMImageProgress`), event `vmImage.updated`, `Snapshot.vmImage` (optional, #1045)
 public enum ProtocolVersion {
-    public static let current = 149
+    public static let current = 150
 }

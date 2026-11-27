@@ -11,6 +11,7 @@ enum RemoteNames {
         welcome.snapshot.accounts = welcome.snapshot.accounts.map(clean)
         welcome.snapshot.sidebar = welcome.snapshot.sidebar.map(clean)
         welcome.snapshot.hostSettings = welcome.snapshot.hostSettings.map(clean)
+        welcome.snapshot.vmImage = welcome.snapshot.vmImage.map(clean)
         return welcome
     }
 
@@ -25,6 +26,7 @@ enum RemoteNames {
         case .remoteStatusUpdated(let status): .remoteStatusUpdated(clean(status))
         case .browserTabState(let state): .browserTabState(BrowserTabState(sessionID: state.sessionID, tab: clean(state.tab)))
         case .hostSettingsUpdated(let settings): .hostSettingsUpdated(clean(settings))
+        case .vmImageUpdated(let state): .vmImageUpdated(clean(state))
         default: event
         }
     }
@@ -56,6 +58,18 @@ enum RemoteNames {
         var settings = settings
         settings.name = settings.name.map(DeviceName.cleaned)
         return settings
+    }
+
+    static func clean(_ state: VMImageState) -> VMImageState {
+        var state = state
+        state.images = state.images?.map { image in
+            VMImage(build: DeviceName.cleaned(image.build), name: DeviceName.cleaned(image.name), sizeBytes: image.sizeBytes)
+        }
+        state.currentBuild = state.currentBuild.map(DeviceName.cleaned)
+        let step = state.setup?.step.map(DeviceName.cleaned)
+        state.setup?.step = step
+        state.failure = state.failure.map(DeviceName.cleaned)
+        return state
     }
 
     static func clean(_ project: Project) -> Project {

@@ -36,7 +36,7 @@ xcslot vm image status     # tart, images, whether this Xcode has one (--json fo
 xcslot vm image delete     # this Xcode's image, or `delete <build>`
 ```
 
-`--source <ref>` overrides Cirrus Labs' `macos-golden-gate-xcode:<Xcode version>` (a beta without a tag), `--cpu`/`--memory` the VM's 4 / 8192 MB. After a build, do the manual Accessibility check below once (`tart run xcslot-golden-<build>`): those grants cannot be scripted.
+`--source <ref>` overrides Cirrus Labs' `macos-golden-gate-xcode:<Xcode version>` (a beta without a tag), `--cpu`/`--memory` the VM's 4 / 8192 MB. The base image already carries the Accessibility and Automation grants; only if a UI test stalls on a prompt, allow it in the VM window (`tart run xcslot-golden-<build>`): those grants cannot be scripted.
 
 ## Rebuilding the golden image
 

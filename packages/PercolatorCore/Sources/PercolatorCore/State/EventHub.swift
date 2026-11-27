@@ -54,7 +54,7 @@ public final class EventHub: Sendable {
              .slashCommandsUpdated, .slashCommandUsageUpdated, .providersUpdated, .accountLoginNeedsCode, .accountLoginResult, .pairingRequested,
              .pairingResult, .devicesUpdated, .remoteStatusUpdated, .invitationResult, .daemonStopping, .daemonDrain,
              .hostAccessUpdated, .hostSettingsUpdated, .browserApprovalResolved, .personApprovalResolved, .spawnApprovalResolved, .heldMessageResolved, .diskLowSpace, .diskLowSpaceState,
-             .diskUsageProgress:
+             .diskUsageProgress, .vmImageUpdated:
             .none
         }
     }

@@ -108,6 +108,9 @@ public struct Snapshot: Codable, Hashable, Sendable {
     /// The daemon waiting for its agents to go idle before it restarts or quits; nil when none, from a daemon that
     /// predates it, or when it doesn't decode. Live state, never persisted. Added in 89 (#494).
     public var drain: DaemonDrain?
+    /// The UI-test VM images as the daemon last knew them; nil from a daemon that runs no `xcslot` or predates it, or when
+    /// it doesn't decode. Live state, never persisted. Added in 150 (#1045).
+    public var vmImage: VMImageState?
 
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
@@ -115,7 +118,8 @@ public struct Snapshot: Codable, Hashable, Sendable {
         defaultAccountID: AccountID? = nil, defaultAccountIDs: [ProviderID: AccountID] = [:],
         slashCommands: [ProviderID: [String]] = [:], fullDiskAccess: Bool? = nil,
         slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:], hostSettings: HostSettings? = nil, drain: DaemonDrain? = nil,
-        slashCommandUsage: [ProviderID: [String: SlashCommandUse]] = [:], lowSpaceVolumes: [DiskLowVolume] = []
+        slashCommandUsage: [ProviderID: [String: SlashCommandUse]] = [:], lowSpaceVolumes: [DiskLowVolume] = [],
+        vmImage: VMImageState? = nil
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -133,11 +137,12 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.fullDiskAccess = fullDiskAccess
         self.hostSettings = hostSettings
         self.drain = drain
+        self.vmImage = vmImage
     }
 
     private enum CodingKeys: String, CodingKey {
         case projects, sessions, accounts, usage, providers, modelCatalogs, sidebar, defaultAccountID, defaultAccountIDs, slashCommands, slashCommandDetails, fullDiskAccess,
-            hostSettings, drain, slashCommandUsage, lowSpaceVolumes
+            hostSettings, drain, slashCommandUsage, lowSpaceVolumes, vmImage
     }
 
     /// Tolerant: a daemon that predates accounts sends none.
@@ -159,6 +164,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         fullDiskAccess = try container.decodeIfPresent(Bool.self, forKey: .fullDiskAccess)
         hostSettings = (try? container.decodeIfPresent(HostSettings.self, forKey: .hostSettings)) ?? nil
         drain = (try? container.decodeIfPresent(DaemonDrain.self, forKey: .drain)) ?? nil
+        vmImage = (try? container.decodeIfPresent(VMImageState.self, forKey: .vmImage)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -179,6 +185,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         try container.encodeIfPresent(fullDiskAccess, forKey: .fullDiskAccess)
         try container.encodeIfPresent(hostSettings, forKey: .hostSettings)
         try container.encodeIfPresent(drain, forKey: .drain)
+        try container.encodeIfPresent(vmImage, forKey: .vmImage)
     }
 }
 

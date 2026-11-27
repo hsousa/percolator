@@ -6,6 +6,13 @@ public enum VMAvailability: Equatable, Sendable {
     case available(image: String, xcodeBuild: String)
     case unavailable(String)
 
+    /// Whether setting up (Tart, then an image) is what this host lacks; false for a probe that merely failed.
+    public static func needsSetup(tart: String?, xcodeVersion: String?, tartList: String?) -> Bool {
+        guard tart != nil else { return true }
+        guard let build = xcodeVersion.flatMap(VMPlan.xcodeBuild), let tartList else { return false }
+        return !VMPlan.localImages(tartList: tartList).contains(VMPlan.imagePrefix + build)
+    }
+
     /// `tart` = the resolved binary (nil: none); `xcodeVersion` = `xcodebuild -version`'s output; `tartList` =
     /// `tart list`'s (nil: it failed).
     public static func decide(tart: String?, xcodeVersion: String?, tartList: String?) -> VMAvailability {

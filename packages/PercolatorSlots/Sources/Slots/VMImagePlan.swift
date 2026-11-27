@@ -88,6 +88,9 @@ public enum VMImagePlan {
     }
 
     public static let temporarySuffix = ".tmp"
+    /// `<store>/vm-screen-run`: rewritten when a Mac UI run takes this screen because Tart or the image is missing; the
+    /// daemon reads its modification time (#1045). Like `status --json`, a contract: never moved.
+    public static let screenRunMarker = "vm-screen-run"
     public static let sourceRepository = "ghcr.io/cirruslabs/macos-golden-gate-xcode"
     /// About 60 GB pulled plus the 85 GB image.
     public static let requiredBytes: Int64 = 150_000_000_000

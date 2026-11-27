@@ -151,6 +151,10 @@ import Testing
         case .daemonShutdown: "daemon.shutdown"
         case .daemonCancelDrain: "daemon.cancelDrain"
         case .hostCheckAccess: "host.checkAccess"
+        case .vmImageStatus: "vmImage.status"
+        case .vmImageSetup: "vmImage.setup"
+        case .vmImageCancel: "vmImage.cancel"
+        case .vmImageDelete: "vmImage.delete"
         case .providersCheck: "providers.check"
         case .hostSetSetting: "host.setSetting"
         case .simulatorList: "simulator.list"
@@ -254,6 +258,7 @@ import Testing
         case .remoteInterfaces: "remoteInterfaces"
         case .invitation: "invitation"
         case .hostAccess: "hostAccess"
+        case .vmImage: "vmImage"
         case .providers: "providers"
         case .slotSnapshot: "slotSnapshot"
         case .slotTimeline: "slotTimeline"
@@ -287,6 +292,7 @@ import Testing
         case .daemonStopping: "daemon.stopping"
         case .daemonDrain: "daemon.drain"
         case .hostAccessUpdated: "host.access"
+        case .vmImageUpdated: "vmImage.updated"
         case .hostSettingsUpdated: "host.settings"
         case .browserTabState: "browser.tabState"
         case .browserViewer: "browser.viewer"
@@ -504,6 +510,7 @@ import Testing
         147: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         148: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         149: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        150: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -611,6 +618,7 @@ import Testing
         147: ["mac", "ios", "cli", "test", "tool"],
         148: ["mac", "ios", "cli", "test", "tool"],
         149: ["mac", "ios", "cli", "test", "tool"],
+        150: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -715,6 +723,7 @@ import Testing
         147: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         148: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         149: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
+        150: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -840,7 +849,7 @@ import Testing
             .invitationCreate, .invitationCancel(id: "i"),
             .daemonShutdown(DaemonShutdownParams(restart: true)),
             .daemonCancelDrain,
-            .hostCheckAccess,
+            .hostCheckAccess, .vmImageStatus, .vmImageSetup, .vmImageCancel, .vmImageDelete(VMImageDeleteParams(build: "27A1")),
             .providersCheck,
             .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(false))),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting], viewing: [session.id])),
@@ -959,7 +968,7 @@ import Testing
             .remoteStatus(RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0)),
             .remoteInterfaces([RemoteInterface(name: "en0", address: "192.168.1.5", label: "Wi-Fi", kind: .wifi)]),
             .invitation(Invitation(id: "i", link: "percolator://pair", urls: [], hostKey: "k", expiresAt: Date(timeIntervalSince1970: 0))),
-            .hostAccess(HostAccess(fullDiskAccess: false)),
+            .hostAccess(HostAccess(fullDiskAccess: false)), .vmImage(VMImageState()),
             .providers([ProviderInfo(id: .claude, displayName: "Claude", available: true)]),
             .slotSnapshot(SlotsWireTests.snapshot),
             .slotTimeline(SlotTimelineWireTests.snapshot),
@@ -980,7 +989,7 @@ import Testing
             .pairingRequested(PairingInfo(id: "p", code: "123456", deviceName: "iPhone", expiresAt: Date(timeIntervalSince1970: 0))),
             .pairingResult(PairingResult(id: "p", outcome: .approved)), .devicesUpdated([]),
             .invitationResult(InvitationResult(id: "i", outcome: .paired)), .remoteStatusUpdated(RemoteStatus(enabled: false, listening: [], connections: 0)),
-            .hostAccessUpdated(HostAccess(fullDiskAccess: true)), .daemonStopping(DaemonStopping(restart: false)),
+            .hostAccessUpdated(HostAccess(fullDiskAccess: true)), .vmImageUpdated(VMImageState()), .daemonStopping(DaemonStopping(restart: false)),
             .daemonDrain(DaemonDrainEvent(drain: DaemonDrain(action: .quit, blockers: []))),
             .hostSettingsUpdated(HostSettingsWireTests.sample),
             .browserTabState(BrowserTabState(sessionID: session.id, tab: BrowserTab(id: browserTab, url: ""))),
@@ -1216,6 +1225,7 @@ import Testing
         147: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         148: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         149: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        150: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1391,5 +1401,6 @@ extension WireSurfaceTests {
         147: [64, 96, 96],
         148: [64, 96, 96],
         149: [64, 96, 96],
+        150: [64, 96, 96],
     ]
 }

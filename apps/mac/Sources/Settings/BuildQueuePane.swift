@@ -4,7 +4,7 @@ import PercolatorUI
 import SwiftUI
 
 /// Settings > Build queue for the picked host: whether the daemon's `xcodebuild`/`swift` queue shims are on, whether the
-/// user-level shims are installed, the per-session simulator settings (`build-queue-sim-*`), each pool's budget and the
+/// user-level shims are installed, the UI-test VM (`VMImageSection`), the per-session simulator settings (`build-queue-sim-*`), each pool's budget and the
 /// recent runs (`build-queue-run-<job>`, each opening its job window; `build-queue-recent-empty|failure|refresh`). Writes
 /// go through `host.setSetting` (`setHostSetting`); the new value arrives by the `host.settings` event / slots snapshot,
 /// so the controls always show what the host holds.
@@ -117,6 +117,7 @@ struct BuildQueuePane: View {
             } footer: {
                 Text("Agents and terminals run xcodebuild and swift through the host's build queue.")
             }
+            VMImageSection(host: host, editor: editor)
             if model.simIsolation != nil || model.simIdleMinutes != nil {
                 simulators(model, editable: editable)
             }

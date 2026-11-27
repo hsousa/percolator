@@ -21,10 +21,15 @@ struct XcslotVMImages: VMImageManaging {
     /// Past xcslot's own limit on `tart delete` (300 s).
     static let deleteTimeout = Duration.seconds(330)
 
-    func images() async -> [DiskVMImage]? {
-        guard let result = try? await run(["vm", "image", "status", "--json"], timeout: Self.statusTimeout), result.status == 0,
-              let status = try? JSONDecoder().decode(VMImagePlan.Status.self, from: Data(result.stdout.utf8))
+    /// `status --json`; nil when `xcslot` didn't answer it.
+    func status() async -> VMImagePlan.Status? {
+        guard let result = try? await run(["vm", "image", "status", "--json"], timeout: Self.statusTimeout), result.status == 0
         else { return nil }
+        return try? JSONDecoder().decode(VMImagePlan.Status.self, from: Data(result.stdout.utf8))
+    }
+
+    func images() async -> [DiskVMImage]? {
+        guard let status = await status() else { return nil }
         guard status.tart else { return [] }
         return status.images.map { image in
             DiskVMImage(

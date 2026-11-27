@@ -89,6 +89,8 @@ public struct RequestHandler: RequestHandling {
     let drainer: DaemonDrainer
     /// The sessions each connection shows (`session.visible`, #728). Nil: the request is accepted and ignored.
     let visibility: SessionVisibility?
+    /// Nil: no `xcslot` (tests, `swift test` builds): `vmImage.*` is refused.
+    let vmImages: VMImageSetup?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -96,7 +98,7 @@ public struct RequestHandler: RequestHandling {
         accounts: AccountService? = nil, remote: RemoteService? = nil, hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
         linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil,
         simulators: SimulatorService? = nil, simulatorOwnership: SimulatorOwnership? = nil, hostSettings: HostSettingsService? = nil, browser: BrowserService? = nil,
-        visibility: SessionVisibility? = nil, drainClock: any Clock<Duration> = ContinuousClock(),
+        visibility: SessionVisibility? = nil, vmImages: VMImageSetup? = nil, drainClock: any Clock<Duration> = ContinuousClock(),
         simulatorStreamID: @escaping @Sendable (UUID, String, SessionID) async -> UInt32 = { _, _, _ in SimulatorWire.streamFlag | 1 }
     ) {
         self.drainer = DaemonDrainer(
@@ -123,6 +125,7 @@ public struct RequestHandler: RequestHandling {
         self.hostSettings = hostSettings
         self.browser = browser
         self.visibility = visibility
+        self.vmImages = vmImages
     }
 
     public func handle(_ request: Request) async -> Response {
@@ -303,6 +306,8 @@ public struct RequestHandler: RequestHandling {
                 return await handleRemote(request)
             case .hostCheckAccess:
                 return await checkFullDiskAccess()
+            case .vmImageStatus, .vmImageSetup, .vmImageCancel, .vmImageDelete:
+                return try await handleVMImage(request)
             case .providersCheck:
                 return .providers(await agents.checkProviders())
             case .slashCommandUsed(let params):
@@ -936,6 +941,19 @@ public struct RequestHandler: RequestHandling {
         let value = fullDiskAccess.check()
         await store.setFullDiskAccess(value)
         return .hostAccess(HostAccess(fullDiskAccess: value))
+    }
+
+    private func handleVMImage(_ request: Request) async throws -> Response {
+        guard let vmImages else {
+            return .failure(ProtocolError(code: .invalidRequest, message: "VM images aren't available"))
+        }
+        switch request {
+        case .vmImageStatus: return .vmImage(await vmImages.status())
+        case .vmImageSetup: return .vmImage(await vmImages.setUp())
+        case .vmImageCancel: return .vmImage(await vmImages.cancel())
+        case .vmImageDelete(let params): return .vmImage(try await vmImages.delete(build: params.build))
+        default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not a VM image request"))
+        }
     }
 
     /// `daemon.shutdown`. DaemonServer refuses it on a remote connection before it gets here.

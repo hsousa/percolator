@@ -23,7 +23,12 @@ struct RootView: View {
             DetailView(scene: scene, host: host)
                 .id(ObjectIdentifier(host))
         }
-        .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                ConnectionBanner()
+                VMScreenRunBanner()
+            }
+        }
         // One sheet per window (`SceneModel.sheet`): This Mac's pairing request first, whatever host the window shows
         // (only the window that has it: `AppModel.pairingPrompt(for:)`), then a trust review, then Add Host. The
         // pairing sheet goes when the request does (approved, denied or expired, here or elsewhere) or is set aside.

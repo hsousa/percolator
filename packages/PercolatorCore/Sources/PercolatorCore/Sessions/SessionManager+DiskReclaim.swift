@@ -26,9 +26,7 @@ extension SessionManager {
         for item in unique { entries.append(try await reclaim(item, in: project)) }
         dropDiskUsage(id)
         // Images are host-wide: every project's cached answer lists them.
-        if entries.contains(where: { $0.item.kind == .vmImage && $0.outcome == .removed }) {
-            for other in Set(diskUsageCache.keys).union(diskUsageScans.keys) { dropDiskUsage(other) }
-        }
+        if entries.contains(where: { $0.item.kind == .vmImage && $0.outcome == .removed }) { dropAllDiskUsage() }
         let freed = entries.filter { $0.outcome == .removed }.map(\.bytes).reduce(0, +)
         return DiskReclaimResult(projectID: id, dryRun: false, entries: entries, freedBytes: freed)
     }

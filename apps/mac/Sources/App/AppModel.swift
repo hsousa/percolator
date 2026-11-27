@@ -43,6 +43,24 @@ final class AppModel {
         settingsTab = .agents
         open()
     }
+    /// The screen-run notice (#1045) was dismissed or followed: it never shows again (`UserDefaults`
+    /// `vm-screen-run-notice-seen`, in memory under tests).
+    private(set) var vmScreenRunNoticeSeen = false
+    static let vmScreenRunNoticeSeenKey = "vm-screen-run-notice-seen"
+
+    func dismissVMScreenRunNotice() {
+        vmScreenRunNoticeSeen = true
+        defaults?.set(true, forKey: Self.vmScreenRunNoticeSeenKey)
+    }
+
+    /// Settings > Build queue on This Mac, where the VM is set up; opening it answers the notice.
+    func openVMImageSettings(open: @MainActor () -> Void) {
+        dismissVMScreenRunNotice()
+        settingsHost = .local
+        settingsTab = .buildQueue
+        open()
+    }
+
     /// The project (canonical path) Settings > Browser sites showed last, per host (in memory).
     var browserSitesProject: [HostRef: String] = [:]
     /// The host the active main window shows (`RootView` reports it while its window is active): the Settings host
@@ -155,6 +173,7 @@ final class AppModel {
         let defaults = Self.settingsHostDefaults(defaults, options: options)
         self.defaults = defaults
         rememberedSettingsHost = defaults?.string(forKey: Self.settingsHostKey).flatMap(HostRef.init(rawValue:))
+        vmScreenRunNoticeSeen = defaults?.bool(forKey: Self.vmScreenRunNoticeSeenKey) ?? false
         messageReader = Self.makeMessageReader(options: options)
         let launcher: DaemonLauncher? = if options.registersDaemon {
             switch (service, launchctl) {

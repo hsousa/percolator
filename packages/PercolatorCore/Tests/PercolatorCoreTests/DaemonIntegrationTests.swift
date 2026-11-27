@@ -324,16 +324,29 @@ import PercolatorClient
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        func expectRefusal() async {
+            await #expect(throws: DaemonError.alreadyRunning(lockPath: paths.lockFile.path)) {
+                _ = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
+            }
+        }
+        // A used home whose lock is held with no daemon behind it: a serving one writes in the background, which would
+        // read as the second one's doing (#1038).
+        let earlier = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
+        try await earlier.start()
+        await earlier.stop()
+        let lock = try SingleInstanceLock(path: paths.lockFile.path)
+        let before = try stateFingerprint(paths)
+        try #require(!before.isEmpty)
+        await expectRefusal()
+        let after = try stateFingerprint(paths)
+        let changed = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }.sorted()
+        #expect(changed == [], "the refused daemon touched these")
+        lock.release()
+
         let first = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await first.start()
         defer { await first.stop() }
-
-        let before = try stateFingerprint(paths)
-        await #expect(throws: DaemonError.alreadyRunning(lockPath: paths.lockFile.path)) {
-            _ = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
-        }
-        #expect(try stateFingerprint(paths) == before)
-
+        await expectRefusal()
         let (client, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await client.close() } }
         #expect(welcome.hostID == first.hostID)

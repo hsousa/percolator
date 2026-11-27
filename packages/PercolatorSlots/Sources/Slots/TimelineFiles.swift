@@ -102,7 +102,8 @@ public struct TimelineStore: Sendable {
 /// thread-safe (the CLI serialises it). Test events past `maxTestEvents` and samples past `maxSampleBytes` are dropped.
 public struct TimelineWriter: Sendable {
     public let dir: URL
-    private var lockFd: Int32
+    /// Internal so tests can stand in for a spawning child's copy (`dup`); -1 once closed.
+    private(set) var lockFd: Int32
     private var eventsFd: Int32 = -1
     private var samplesFd: Int32 = -1
     private var segmentFd: Int32 = -1
@@ -176,7 +177,8 @@ public struct TimelineWriter: Sendable {
 
     /// Closes every file and drops the lock (the timeline reads as ended). Idempotent.
     public mutating func close() {
-        for fd in [segmentFd, samplesFd, eventsFd, lockFd] where fd >= 0 { FileLock.close(fd) }
+        for fd in [segmentFd, samplesFd, eventsFd] where fd >= 0 { FileLock.close(fd) }
+        if lockFd >= 0 { FileLock.unlockAndClose(lockFd) }
         segmentFd = -1
         samplesFd = -1
         eventsFd = -1
@@ -265,7 +267,8 @@ public struct TimelineReader: Sendable {
         } catch {
             return true
         }
-        defer { FileLock.close(fd) }
+        // Unlocked, not just closed: a probe's lock on a dead holder's file would read as alive to the next one.
+        defer { FileLock.unlockAndClose(fd) }
         guard Self.isRegular(fd) else { return true }
         return (try? !FileLock.tryLock(fd)) ?? true
     }

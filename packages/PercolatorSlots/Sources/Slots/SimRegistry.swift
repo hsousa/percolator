@@ -97,7 +97,7 @@ public struct SimRegistry: Sendable {
         _ body: () throws -> T
     ) throws -> T {
         let fd = try openEnsureLock(name: name)
-        defer { Self.unlockAndClose(fd) }
+        defer { FileLock.unlockAndClose(fd) }
         var waited = Duration.zero
         while try !FileLock.tryLock(fd) {
             guard waited < timeout else { throw EnsureLockTimeout() }
@@ -118,7 +118,7 @@ public struct SimRegistry: Sendable {
 
         public func release() {
             descriptor.withLock { held in
-                if let descriptor = held { SimRegistry.unlockAndClose(descriptor) }
+                if let descriptor = held { FileLock.unlockAndClose(descriptor) }
                 held = nil
             }
         }
@@ -129,12 +129,6 @@ public struct SimRegistry: Sendable {
         let fd = try openEnsureLock(name: name)
         let lock = EnsureLock(fd)
         return try FileLock.tryLock(fd) ? lock : nil
-    }
-
-    /// Not just a close: a child being spawned holds a copy of the descriptor until its exec, and the lock with it.
-    private static func unlockAndClose(_ fd: Int32) {
-        flock(fd, LOCK_UN)
-        FileLock.close(fd)
     }
 
     private func openEnsureLock(name: String) throws -> Int32 {

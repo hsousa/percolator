@@ -305,6 +305,19 @@ struct TimelineFilesTests {
         #expect(await eventually { !reader.holderAlive() })
     }
 
+    /// A child being spawned holds a copy of the lock's descriptor until its exec: closing ends the timeline all the same.
+    @Test func aClosedWriterIsGoneWhileACopyOfItsLockDescriptorIsOpen() throws {
+        var writer = try TimelineStore(root: root.url).create(meta: Self.meta())
+        let reader = TimelineReader(dir: writer.dir)
+        let copy = dup(writer.lockFd)
+        try #require(copy >= 0)
+        defer { close(copy) }
+
+        writer.close()
+
+        #expect(!reader.holderAlive())
+    }
+
     @Test func createReplacesAStaleDirOfTheSameName() throws {
         let store = TimelineStore(root: root.url)
         var first = try store.create(meta: Self.meta())

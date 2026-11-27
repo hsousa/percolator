@@ -57,6 +57,13 @@ enum FileLock {
         _ = Darwin.close(fd)
     }
 
+    /// Releases `fd`'s lock now. Not just a close: a child being spawned holds a copy of the descriptor until its exec, and
+    /// the lock with it.
+    static func unlockAndClose(_ fd: Int32) {
+        flock(fd, LOCK_UN)
+        close(fd)
+    }
+
     /// Runs `body` holding `flock(LOCK_EX)` on `path` (created if missing); the lock drops when the fd closes.
     static func withLock<T>(at path: String, _ body: () throws -> T) throws -> T {
         let fd = try open(path, flags: O_RDWR | O_CREAT)

@@ -25,6 +25,16 @@ struct DisposableSweeper: Sendable {
         var modified: Date
     }
 
+    /// What a sweep would do in one checkout.
+    struct Plan: Sendable {
+        /// The checkout's canonical path.
+        var root: URL
+        /// What it would delete (relative, sorted).
+        var targets: [String] = []
+        /// A built-in rule matched something git doesn't ignore, which therefore stays (#1044).
+        var vmResultsNotIgnored = false
+    }
+
     /// Deletes what `rules` give up in `checkout`; returns the deleted relative paths (sorted). Never throws: a git failure
     /// deletes nothing in this checkout. `protected`: canonical paths of other checkouts and project roots, never deleted
     /// with a match that holds them.
@@ -37,26 +47,30 @@ struct DisposableSweeper: Sendable {
         }
     }
 
-    /// What a sweep would delete in `checkout` now (relative paths, sorted), and the checkout's canonical path. Deletes
-    /// nothing. `ignoringRetention` (#804, an idle held slot's build output): every eligible match, whatever `keep` and
+    /// What a sweep would delete in `checkout` now. Deletes nothing. `ignoringRetention` (#804, an idle held slot's build output): every eligible match, whatever `keep` and
     /// `olderThanDays` say.
     func plan(
         checkout: URL, rules: [DisposableRule], protected: [String] = [], ignoringRetention: Bool = false
-    ) async -> (root: URL, targets: [String]) {
+    ) async -> Plan {
         let patterns = rules.compactMap { rule -> (rule: DisposableRule, components: [String])? in
             guard case .success(let components) = rule.check() else { return nil }
             return (rule, components)
         }
         let root = await BlockingIO.runToCompletion { checkout.canonicalized }
-        guard !patterns.isEmpty else { return (root, []) }
+        guard !patterns.isEmpty else { return Plan(root: root) }
         let perRule = await BlockingIO.runToCompletion {
             patterns.map { Self.matches(of: $0.components, in: root) }
         }
         let candidates = Set(perRule.flatMap { $0.map(\.relative) }).sorted()
-        guard !candidates.isEmpty, let ignored = await ignored(candidates, in: root) else { return (root, []) }
+        guard !candidates.isEmpty, let ignored = await ignored(candidates, in: root) else { return Plan(root: root) }
+        // Only when retention would have given one up: more of them than it keeps.
+        let vmResultsNotIgnored = zip(patterns, perRule).contains { pattern, matches in
+            pattern.rule.builtIn && matches.count > (pattern.rule.keep ?? 0) && matches.contains { !ignored.contains($0.relative) }
+        }
+        let nothing = Plan(root: root, vmResultsNotIgnored: vmResultsNotIgnored)
         // Only what git ignores goes on to `ls-files` (a broad glob can match thousands of paths: keep argv short).
         let ignoredCandidates = candidates.filter(ignored.contains)
-        guard !ignoredCandidates.isEmpty, let tracked = await tracked(ignoredCandidates, in: root) else { return (root, []) }
+        guard !ignoredCandidates.isEmpty, let tracked = await tracked(ignoredCandidates, in: root) else { return nothing }
         let caseInsensitive = await BlockingIO.runToCompletion { root.isOnCaseInsensitiveVolume }
         func inside(_ path: String, _ folder: String) -> Bool { Confinement.isInside(path, folder, caseInsensitive: caseInsensitive) }
         // Other checkouts strictly inside this one: a match holding one, or inside one (its own index decides there), stays.
@@ -69,7 +83,9 @@ struct DisposableSweeper: Sendable {
         })
         let cutoffNow = now()
         var kept = Set<String>()
+        var builtInKept = Set<String>()
         var doomed = Set<String>()
+        var projectDoomed = Set<String>()
         for (index, matches) in perRule.enumerated() {
             let rule = patterns[index].rule
             let ordered = matches.filter { eligible.contains($0.relative) }
@@ -77,11 +93,22 @@ struct DisposableSweeper: Sendable {
             for (rank, match) in ordered.enumerated() {
                 let beyondKeep = rank >= (rule.keep ?? 0)
                 let oldEnough = rule.olderThanDays.map { match.modified < cutoffNow.addingTimeInterval(-Double($0) * 86_400) } ?? true
-                if ignoringRetention || (beyondKeep && oldEnough) { doomed.insert(match.relative) } else { kept.insert(match.relative) }
+                if ignoringRetention || (beyondKeep && oldEnough) {
+                    doomed.insert(match.relative)
+                    if !rule.builtIn { projectDoomed.insert(match.relative) }
+                } else if rule.builtIn {
+                    builtInKept.insert(match.relative)
+                } else {
+                    kept.insert(match.relative)
+                }
             }
         }
+        // A built-in rule's keep never holds back what a project rule gives up: that path, or a folder holding it.
+        kept.formUnion(builtInKept.filter { path in !projectDoomed.contains { inside(path, $0) } })
         // Kept by any rule wins: a path is never deleted when it, or anything inside it, is what another rule keeps.
-        return (root, doomed.filter { folder in !kept.contains { inside($0, folder) } }.sorted())
+        var plan = nothing
+        plan.targets = doomed.filter { folder in !kept.contains { inside($0, folder) } }.sorted()
+        return plan
     }
 
     /// The targets no other target holds (relative or absolute, whole components): what to measure so nested matches

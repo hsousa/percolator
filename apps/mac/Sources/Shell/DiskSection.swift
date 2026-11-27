@@ -30,7 +30,10 @@ struct DiskSection: View {
         } header: {
             Text("Disk")
         } footer: {
-            Text("Sizes are measured only when you ask. Reclaim deletes rebuildable data: ignored build output the project declares disposable, free worktrees, simulator caches.")
+            Text("""
+                Sizes are measured only when you ask. Reclaim deletes rebuildable data: ignored build output the project declares disposable, old VM test results, \
+                free worktrees, simulator caches, VM images of other Xcodes.
+                """)
         }
         .onChange(of: DiskSectionKey(project: project.id, host: host.ref)) { model = nil }
     }
@@ -90,6 +93,16 @@ struct DiskSection: View {
                     Text(verbatim: checkout.detail)
                 }
                 .help(checkout.id)
+            }
+            ForEach(shown.vmImages) { image in
+                LabeledContent {
+                    Text(verbatim: image.totalText)
+                        .accessibilityIdentifier("settings-disk-vm-image")
+                        .id(image.totalText)
+                } label: {
+                    Text(verbatim: image.title)
+                    Text(verbatim: image.detail)
+                }
             }
             LabeledContent("Free Worktrees") {
                 Text(verbatim: shown.freeSlotsText)

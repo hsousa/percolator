@@ -67,6 +67,11 @@ import PercolatorProtocol
         let unknownText = await Self.call(context, "disk_usage").text ?? ""
         #expect(unknownText.contains("declared disposable: unknown"), "\(unknownText)")
         #expect(!unknownText.contains("nothing to delete now"), "\(unknownText)")
+        #expect(!unknownText.contains("VM test results"), "\(unknownText)")
+        unknown.checkouts[0].vmResultsNotIgnored = true
+        await context.setDisk(usage: unknown)
+        let noted = await Self.call(context, "disk_usage").text ?? ""
+        #expect(noted.contains("old VM test results in .build/xcslot-vm/results stay: git doesn't ignore .build/"), "\(noted)")
     }
 
     @Test func pruneDefaultsToARealRunAndListsWhatWent() async {

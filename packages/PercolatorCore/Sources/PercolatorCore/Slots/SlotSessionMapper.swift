@@ -51,14 +51,18 @@ enum SlotSessionMapper {
 
     static func jobID(pool: String, seq: UInt64) -> String { "\(pool):\(seq)" }
 
-    /// Job ids of the `tests` tickets that belong to a running `vm` ticket: `scripts/test-vm.sh` wraps its guest test step
-    /// in one with the same worktree and label. Each `vm` ticket takes at most one (running before waiting).
+    /// Job ids of the `tests` tickets that belong to a running `vm` ticket: a VM run wraps its guest test step in one with
+    /// the same worktree, labelled like the seat (`scripts/test-vm.sh`) or `test <label> vm` under a `vm <label>` seat
+    /// (`xcslot vm test`, #1044). Each `vm` ticket takes at most one (running before waiting).
     private static func testStepsOfVMRuns(_ snapshot: StoreSnapshot) -> Set<String> {
         func pools(_ name: String) -> [StoreSnapshot.Pool] { snapshot.pools.filter { $0.name == name } }
         var steps = pools(PoolConfig.testsPool).flatMap { $0.running + $0.waiting }
         var folded: Set<String> = []
         for run in pools(PoolConfig.vmPool).flatMap(\.running) {
-            guard let index = steps.firstIndex(where: { $0.worktree == run.worktree && $0.label == run.label }) else { continue }
+            let engineStep = run.label.hasPrefix("vm ") ? "test \(run.label.dropFirst(3)) vm" : nil
+            guard let index = steps.firstIndex(where: { step in
+                step.worktree == run.worktree && (step.label == run.label || step.label == engineStep)
+            }) else { continue }
             let step = steps.remove(at: index)
             folded.insert(jobID(pool: step.pool, seq: step.seq))
         }

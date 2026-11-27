@@ -17,6 +17,8 @@ struct DiskCheckout: Sendable {
 /// `disk.usage` (#804, ADR 0017): sizes are computed only on request, in a background scan whose result is cached with a
 /// timestamp; a request during a scan joins it. Nothing here deletes.
 extension SessionManager {
+    func setVMImages(_ images: (any VMImageManaging)?) { vmImages = images }
+
     func setDiskScanHookForTesting(_ hook: (@Sendable () async -> Void)?) { diskScanHook = hook }
 
     static func noSuchProject(_ id: ProjectID) -> ProtocolError { ProtocolError(code: .notFound, message: "No such project \(id)") }
@@ -54,17 +56,20 @@ extension SessionManager {
         await diskScanHook?()
         guard let project = await store.project(id) else { throw Self.noSuchProject(id) }
         let checkouts = await diskCheckouts(project)
-        let rules = project.isGitRepository ? await configs.config(for: project).disposable : []
-        let context = rules.isEmpty ? nil : await disposableContext(project, rules: rules)
+        let context = project.isGitRepository ? await disposableContext(project, rules: await disposableRules(project)) : nil
         let artifacts = await cleaner?.artifacts(of: checkouts.map(\.path)) ?? [:]
+        // Beside the sizing: `xcslot` may take its whole timeout.
+        async let images = vmImages?.images()
         var measured: [DiskCheckoutUsage] = []
         for (index, checkout) in checkouts.enumerated() {
             let own = artifacts[checkout.path] ?? CheckoutArtifacts()
             var disposable: [String] = []
+            var vmResultsNotIgnored = false
             if let context {
                 let plan = await disposableSweeper.plan(checkout: checkout.url, rules: context.rules, protected: context.protected)
                 disposable = DisposableSweeper.outermost(plan.targets, caseInsensitive: checkout.caseInsensitive)
                     .map { plan.root.path + "/" + $0 }
+                vmResultsNotIgnored = plan.vmResultsNotIgnored
             }
             // A non-git project has no prune to take them (the daemon's sweep still does).
             if project.isGitRepository { disposable += own.expiredSimulators.map(\.directory.path) }
@@ -78,16 +83,18 @@ extension SessionManager {
             }
             measured.append(DiskCheckoutUsage(
                 path: checkout.path, sessionIDs: checkout.sessionIDs, slot: checkout.slot, worktreeBytes: sizes.worktree,
-                derivedDataBytes: sizes.derivedData, simulatorBytes: sizes.simulators, disposableBytes: sizes.disposable
+                derivedDataBytes: sizes.derivedData, simulatorBytes: sizes.simulators, disposableBytes: sizes.disposable,
+                vmResultsNotIgnored: vmResultsNotIgnored ? true : nil
             ))
             await store.publishNotice(.diskUsageProgress(DiskUsageProgress(projectID: id, done: index + 1, total: checkouts.count)))
         }
         let volumes = await diskVolumes(of: checkouts.map(\.url))
         // Host-wide, never reclaimable (#868): the only copy of conversation history.
         let database = await BlockingIO.runToCompletion { [paths] in ConversationLog.sizes(paths: paths) }
+        let listed = await images ?? nil
         return DiskUsage(
             projectID: id, scannedAt: now(), volumes: volumes, checkouts: measured, databaseBytes: database.database,
-            databaseBackupBytes: database.backups
+            databaseBackupBytes: database.backups, vmImages: listed?.isEmpty == false ? listed : nil
         )
     }
 

@@ -189,6 +189,8 @@
 /// 147: `TurnResult.endedAt` + `cacheTTL` (optional, #869: history served from the daemon database), error code
 ///     `conversationUnavailable` (#869: fork after the provider deleted its copy)
 /// 148: `history.search` (`HistorySearchParams`) -> `.historySearch` (`HistorySearchResults`, #870)
+/// 149: `DiskUsage.vmImages` (`DiskVMImage`), `DiskCheckoutUsage.vmResultsNotIgnored` (optional), reclaim kind
+///     `vmImage` with `DiskReclaimItem.build` (optional, #1044)
 public enum ProtocolVersion {
-    public static let current = 148
+    public static let current = 149
 }

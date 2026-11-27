@@ -90,7 +90,17 @@ public struct DiskUsagePresentation: Equatable, Sendable {
         public let totalText: String
     }
 
+    /// A golden VM image on the host (#1044): host-wide, never part of the project's total.
+    public struct VMImage: Equatable, Sendable, Identifiable {
+        /// The Xcode build.
+        public let id: String
+        public let title: String
+        public let detail: String
+        public let totalText: String
+    }
+
     public let volumes: [Volume]
+    public let vmImages: [VMImage]
     public let checkouts: [Checkout]
     public let freeSlots: Int
     public let totalBytes: Int64
@@ -108,6 +118,13 @@ public struct DiskUsagePresentation: Equatable, Sendable {
                 text: String(localized: "\(Self.bytes(volume.freeBytes)) free of \(Self.bytes(volume.totalBytes))"),
                 isLow: volume.lowSpaceBytes.map { volume.freeBytes < $0 } ?? false)
         }
+        // The current Xcode's first, then newest build first.
+        vmImages = (usage.vmImages ?? [])
+            .sorted { lhs, rhs in
+                if (lhs.current == true) != (rhs.current == true) { return lhs.current == true }
+                return lhs.build.compare(rhs.build, options: .numeric) == .orderedDescending
+            }
+            .map(Self.vmImage)
         let root = (projectPath as NSString).standardizingPath
         let rows = usage.checkouts.map { checkout in
             let isRoot = checkout.slot == nil
@@ -134,6 +151,17 @@ public struct DiskUsagePresentation: Equatable, Sendable {
 
     public static func bytes(_ value: Int64) -> String { value.formatted(.byteCount(style: .file)) }
 
+    static func vmImageTitle(build: String) -> String { String(localized: "VM image for Xcode \(build)") }
+
+    private static func vmImage(_ image: DiskVMImage) -> VMImage {
+        let detail = switch image.current {
+        case true?: String(localized: "Current Xcode")
+        case false?: String(localized: "Another Xcode")
+        case nil: String(localized: "Shared by every project on this host")
+        }
+        return VMImage(id: image.build, title: vmImageTitle(build: image.build), detail: detail, totalText: bytes(image.sizeBytes))
+    }
+
     private static func checkout(
         _ checkout: DiskCheckoutUsage, isRoot: Bool, sessionName: (SessionID) -> String?
     ) -> Checkout {
@@ -155,6 +183,7 @@ public struct DiskUsagePresentation: Equatable, Sendable {
         if checkout.derivedDataBytes > 0 { parts.append(String(localized: "DerivedData \(bytes(checkout.derivedDataBytes))")) }
         if checkout.simulatorBytes > 0 { parts.append(String(localized: "Simulators \(bytes(checkout.simulatorBytes))")) }
         if checkout.disposableBytes > 0 { parts.append(String(localized: "\(bytes(checkout.disposableBytes)) disposable")) }
+        if checkout.vmResultsNotIgnored == true { parts.append(String(localized: "VM test results kept: git doesn't ignore .build/")) }
         let total = checkout.worktreeBytes + checkout.derivedDataBytes + checkout.simulatorBytes
         return Checkout(id: checkout.path, title: title, detail: parts.joined(separator: " · "), totalBytes: total,
                         totalText: bytes(total))

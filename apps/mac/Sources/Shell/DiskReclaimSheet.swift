@@ -67,7 +67,10 @@ struct DiskReclaimSheet: View {
             Text("Nothing to reclaim right now. Worktrees and simulators in use are never touched.")
                 .accessibilityIdentifier("disk-reclaim-nothing")
         case .ready, .reclaiming:
-            Text("Checked items are deleted. Free worktrees, build output of worktrees in use and simulator caches are left unchecked: the next build or launch starts cold.")
+            Text("""
+                Checked items are deleted. Free worktrees, build output of worktrees in use, simulator caches and VM images \
+                are left unchecked: the next build or launch starts cold, and a deleted VM image has to be built again.
+                """)
                 .foregroundStyle(.secondary)
             List(Array(model.rows.enumerated()), id: \.element.id) { index, row in
                 Toggle(isOn: Binding(get: { model.isSelected(row.item) }, set: { _ in model.toggle(row.item) })) {

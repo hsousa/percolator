@@ -99,8 +99,14 @@ import Testing
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         #expect(String(decoding: try encoder.encode(status), as: UTF8.self) == #"""
-        {"current":false,"images":[{"build":"26A1","name":"xcslot-golden-26A1","sizeBytes":80000000000}],"tart":false,"tartVersion":null}
+        {"current":false,"currentBuild":null,"images":[{"build":"26A1","name":"xcslot-golden-26A1","sizeBytes":80000000000}],"tart":false,"tartVersion":null}
         """#)
+        var known = status
+        known.currentBuild = "27C1"
+        #expect(String(decoding: try encoder.encode(known), as: UTF8.self).contains(#""currentBuild":"27C1""#))
+        // An older `xcslot`'s answer.
+        let older = #"{"current":false,"images":[],"tart":true,"tartVersion":null}"#
+        #expect(try JSONDecoder().decode(VMImagePlan.Status.self, from: Data(older.utf8)).currentBuild == nil)
     }
 
     @Test func theCommandLineParses() throws {

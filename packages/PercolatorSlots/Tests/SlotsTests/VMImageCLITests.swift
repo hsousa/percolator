@@ -276,6 +276,7 @@ private enum FakeImageTart {
         #expect(status.tart && status.current)
         #expect(status.tartVersion == "2.33.0")
         #expect(status.images.map(\.build) == ["26A1", "27C5001"])
+        #expect(status.currentBuild == "27C5001")
         let text = try await fixture.run(["status"])
         #expect(text.job.stdout.contains("xcslot-golden-26A1") && text.job.stdout.contains("80 GB"), "\(text.job.stdout)")
     }
@@ -285,7 +286,7 @@ private enum FakeImageTart {
         let result = try await fixture.run(["status", "--json"], env: ["XCSLOT_TART": "/nonexistent/tart"])
         #expect(result.status == 0)
         let status = try JSONDecoder().decode(VMImagePlan.Status.self, from: Data(result.job.stdout.utf8))
-        #expect(status == VMImagePlan.Status(tart: false, tartVersion: nil, images: [], current: false))
+        #expect(status == VMImagePlan.Status(tart: false, tartVersion: nil, images: [], current: false, currentBuild: "27C5001"))
     }
 
     @Test func aTartThatWontStopHasItsProcessKilled() async throws {

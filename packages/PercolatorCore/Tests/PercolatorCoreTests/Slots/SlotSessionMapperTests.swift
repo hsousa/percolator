@@ -204,6 +204,29 @@ import Testing
         #expect(snapshot.pools == [SlotPool(name: "vm", budget: 2, used: 1), SlotPool(name: "tests", budget: 64, used: 1)])
     }
 
+    /// #1044: `xcslot vm test` labels its seat `vm <label>` and its guest test step `test <label> vm`.
+    @Test func theEnginesGuestTestStepIsNotASecondJob() {
+        let snapshot = Self.vmQueue(
+            vm: [Self.vmRun(1, pool: "vm", label: "vm App")], tests: [Self.vmRun(2, pool: "tests", label: "test App vm")])
+        #expect(snapshot.jobs.map(\.id) == ["vm:1"])
+        let waiting = Self.vmQueue(
+            vm: [Self.vmRun(1, pool: "vm", label: "vm App")], testsWaiting: [Self.vmRun(2, pool: "tests", label: "test App vm", admitted: false)])
+        #expect(waiting.jobs.map(\.id) == ["vm:1"])
+    }
+
+    @Test func anotherEngineRunsStepStaysAJob() {
+        let snapshot = Self.vmQueue(
+            vm: [Self.vmRun(1, pool: "vm", label: "vm App")],
+            tests: [
+                Self.vmRun(2, pool: "tests", label: "test Other vm"), Self.vmRun(3, pool: "tests", worktree: "/y", label: "test App vm"),
+                Self.vmRun(4, pool: "tests", label: "test App"),
+            ])
+        #expect(snapshot.jobs.map(\.id) == ["vm:1", "tests:2", "tests:3", "tests:4"])
+        // A seat that isn't a test run (an image build) never takes one.
+        let image = Self.vmQueue(vm: [Self.vmRun(1, pool: "vm", label: "App")], tests: [Self.vmRun(2, pool: "tests", label: "test App vm")])
+        #expect(image.jobs.map(\.id) == ["vm:1", "tests:2"])
+    }
+
     @Test func eachVMSeatAbsorbsOneTestStep() {
         let pair = Self.vmQueue(
             vm: [Self.vmRun(1, pool: "vm"), Self.vmRun(2, pool: "vm")],

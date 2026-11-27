@@ -291,6 +291,8 @@ public struct DisposableRule: Codable, Sendable, Equatable {
     public var glob: String
     public var keep: Int?
     public var olderThanDays: Int?
+    /// The daemon's own rule, never read from a config: what it keeps yields to a project's rules (`DisposableSweeper`).
+    var builtIn = false
 
     public init(glob: String, keep: Int? = nil, olderThanDays: Int? = nil) {
         self.glob = glob

@@ -2,7 +2,7 @@ import Foundation
 import PercolatorProtocol
 
 /// The disk tools (#810, ADR 0018): this session's own checkout only. `disk_usage` measures it; `disk_prune` applies the
-/// project's declared `disk.disposable` rules to it (ignored files only, no symlink followed, live `.running` folders and
+/// project's declared `disk.disposable` rules and the built-in VM results one to it (ignored files only, no symlink followed, live `.running` folders and
 /// a running build kept). The daemon refuses everything else (`RequestHandler.allows`).
 public enum DiskTools {
     public static let all: [ToolDefinition] = [usage, prune]
@@ -11,7 +11,7 @@ public enum DiskTools {
         name: "disk_usage",
         description: """
             Measure this Percolator session's own checkout: the folder, its Xcode DerivedData and simulators, what the \
-            project declares disposable (disk.disposable in .percolator.json) plus this checkout's private simulators \
+            project declares disposable (disk.disposable in .percolator.json), old VM test results, and this checkout's private simulators \
             unused for 14 days, which a disk_prune would remove now, and the \
             volume's free space against the low-space threshold. Scans now (may take a while on a big checkout).
             """,
@@ -24,8 +24,8 @@ public enum DiskTools {
     static let prune = ToolDefinition(
         name: "disk_prune",
         description: """
-            Delete what this Percolator session's project declares disposable (disk.disposable) from this session's own \
-            checkout, and its private simulators unused for 14 days, as the daemon's own cleanup would: ignored files only, never through a symlink, never a folder \
+            Delete what this Percolator session's project declares disposable (disk.disposable) and old VM test results \
+            (.build/xcslot-vm/results, newest kept) from this session's own checkout, and its private simulators unused for 14 days, as the daemon's own cleanup would: ignored files only, never through a symlink, never a folder \
             holding a live .running marker, nothing while a build runs in the checkout. Use it after heavy runs (tests, \
             VM or perf runs) left big output, never as a routine step. dry_run lists what would go without deleting.
             """,
@@ -61,10 +61,13 @@ public enum DiskTools {
             if let paths = checkout.disposablePaths, paths.isEmpty {
                 lines.append("- declared disposable: nothing to delete now")
             } else if let paths = checkout.disposablePaths {
-                lines.append("- disposable (declared paths, unused private simulators), a disk_prune would delete \(bytes(checkout.disposableBytes)):")
+                lines.append("- disposable (declared paths, old VM test results, unused private simulators), a disk_prune would delete \(bytes(checkout.disposableBytes)):")
                 lines += pathLines(paths)
             } else {
-                lines.append("- declared disposable: unknown (no disk.disposable rules, or what is in use can't be told now)")
+                lines.append("- declared disposable: unknown (no disk.disposable rules and nothing else to delete, or what is in use can't be told now)")
+            }
+            if checkout.vmResultsNotIgnored == true {
+                lines.append("- old VM test results in .build/xcslot-vm/results stay: git doesn't ignore .build/")
             }
         }
         if usage.checkouts.isEmpty { lines.append("No checkout found for this session.") }

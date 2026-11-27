@@ -300,6 +300,9 @@ public final class Daemon: Sendable {
             terminals: terminals, accounts: accounts, paths: paths, hostID: hostID,
             cleaner: Self.makeCleaner(environment: environment, simulators: simulators, store: store)
         )
+        // Golden VM images in `disk.usage`/`disk.reclaim` (#1044), through the `xcslot` the shims exec.
+        if let xcslotBinary { await manager.setVMImages(XcslotVMImages(binary: xcslotBinary, environment: base)) }
+        await manager.setVMResultsKeepSetting { await base()["XCSLOT_VM_RESULTS_KEEP"] }
         // A disposable sweep (#801) skips a checkout an xcslot ticket is held or queued for.
         await manager.setTicketWorktrees { await slots.ticketWorktrees() }
         // Before any prompt: a turn's end starts the agent's next queued prompt.

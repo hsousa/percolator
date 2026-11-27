@@ -3,7 +3,7 @@ import Observation
 import PercolatorProtocol
 
 /// The Reclaim sheet (#805, ADR 0017): a `disk.reclaim` dry run listed with sizes and checkboxes (the automatic set
-/// preselected; free worktrees, build output of idle held ones and simulator caches opt-in), then one run of the chosen
+/// preselected; free worktrees, build output of idle held ones, simulator caches and VM images opt-in), then one run of the chosen
 /// items. Works for any host's store.
 @MainActor @Observable
 public final class DiskReclaimModel: Identifiable {
@@ -125,12 +125,15 @@ public final class DiskReclaimModel: Identifiable {
         let (title, detail): (String, String) = switch item.kind {
         case .automatic:
             (String(localized: "Disposable build output"),
-             String(localized: "What the disk.disposable rules delete, and private simulators unused for 14 days"))
+             String(localized: "Old VM test results, what the disk.disposable rules delete, and private simulators unused for 14 days"))
         case .freeSlot:
             (String(localized: "Free worktree"), String(localized: "\(folder) and its build caches move to the trash"))
         case .slotBuildOutput:
             (String(localized: "Build output of \(item.path.flatMap { titles[$0] } ?? folder)"),
-             String(localized: "\(folder): declared build output and DerivedData; the next build starts cold"))
+             String(localized: "\(folder): declared build output, VM test results and DerivedData; the next build starts cold"))
+        case .vmImage:
+            (DiskUsagePresentation.vmImageTitle(build: item.build ?? ""),
+             String(localized: "Golden image of another Xcode, shared by every project on this host"))
         case .simulatorCaches:
             (String(localized: "Simulator caches"), String(localized: "Shut-down simulator \(item.udid ?? "")"))
         }

@@ -65,12 +65,15 @@ public enum VMImagePlan {
         public var images: [Image]
         /// Whether this Mac's Xcode build has an image.
         public var current: Bool
+        /// This Mac's Xcode build (#1044); nil when it can't be read, or an older `xcslot` answered.
+        public var currentBuild: String?
 
-        public init(tart: Bool, tartVersion: String?, images: [Image], current: Bool) {
+        public init(tart: Bool, tartVersion: String?, images: [Image], current: Bool, currentBuild: String? = nil) {
             self.tart = tart
             self.tartVersion = tartVersion
             self.images = images
             self.current = current
+            self.currentBuild = currentBuild
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -80,6 +83,7 @@ public enum VMImagePlan {
             try values.encode(tartVersion, forKey: .tartVersion)
             try values.encode(images, forKey: .images)
             try values.encode(current, forKey: .current)
+            try values.encode(currentBuild, forKey: .currentBuild)
         }
     }
 

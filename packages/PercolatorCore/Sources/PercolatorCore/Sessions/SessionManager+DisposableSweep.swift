@@ -33,12 +33,23 @@ extension SessionManager {
     func runDisposableSweep(_ id: ProjectID) async {
         pendingDisposableSweeps.remove(id)
         guard !removingProjects.contains(id), let project = await store.project(id), project.isGitRepository else { return }
-        // Read now, not when queued: a rule removed meanwhile deletes nothing. No rules: no git or xcslot reads either.
-        let rules = await configs.config(for: project).disposable
-        guard !rules.isEmpty, let context = await disposableContext(project, rules: rules) else { return }
+        // Read now, not when queued: a rule removed meanwhile deletes nothing.
+        let rules = await disposableRules(project)
+        guard let context = await disposableContext(project, rules: rules) else { return }
         for checkout in context.checkouts {
             await disposableSweeper.sweep(checkout: checkout, rules: rules, protected: context.protected)
         }
+    }
+
+    func setVMResultsKeepSetting(_ setting: (@Sendable () async -> String?)?) { vmResultsKeepSetting = setting }
+
+    /// The rules that apply to a git project's checkouts now: the built-in ones and the config's.
+    func disposableRules(_ project: Project) async -> [DisposableRule] {
+        await effectiveRules(configs.config(for: project).disposable)
+    }
+
+    func effectiveRules(_ declared: [DisposableRule]) async -> [DisposableRule] {
+        DisposableRule.effective(declared, vmResultsKeep: await vmResultsKeepSetting?())
     }
 
     /// What applying `rules` to the project needs, read now from one snapshot: the checkouts they apply to (root + every

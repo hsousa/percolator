@@ -49,6 +49,34 @@ import Testing
         }
     }
 
+    /// #1044: a project rule with a built-in's glob replaces it; any other glob adds to it.
+    @Test func projectRulesOverrideTheBuiltInOneByGlob() {
+        #expect(DisposableRule.effective([]) == [DisposableRule.vmResults])
+        #expect(DisposableRule.vmResults.check() == .success([".build", "xcslot-vm", "results", "[0-9]*-*"]))
+        let own = DisposableRule(glob: DisposableRule.vmResults.glob, olderThanDays: 3)
+        #expect(DisposableRule.effective([own]) == [own])
+        let other = DisposableRule(glob: ".build/*", olderThanDays: 3)
+        #expect(DisposableRule.effective([other]) == [DisposableRule.vmResults, other])
+    }
+
+    /// #1044: only a built-in rule's unignored matches are reported.
+    @Test func aPlanSaysWhenTheBuiltInRuleMatchedWhatGitDoesntIgnore() async throws {
+        let rig = try await Rig.make(ignore: "out/\n")
+        defer { rig.temp.remove() }
+        try rig.folder(".build/xcslot-vm/results/1-1", daysAgo: 3)
+        try rig.folder("loose/a", daysAgo: 3)
+        // Retention would keep it anyway: nothing to say.
+        #expect(await !rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIn).vmResultsNotIgnored)
+        for run in 2...6 { try rig.folder(".build/xcslot-vm/results/\(run)-\(run)", daysAgo: 3) }
+        let builtIn = await rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIn)
+        #expect(builtIn.vmResultsNotIgnored && builtIn.targets.isEmpty)
+        let own = await rig.sweeper.plan(checkout: rig.repo, rules: [DisposableRule(glob: "loose/*", olderThanDays: 1)])
+        #expect(!own.vmResultsNotIgnored && own.targets.isEmpty)
+        try GitFixture.write(".build/\n", to: ".gitignore", in: rig.repo)
+        let ignored = await rig.sweeper.plan(checkout: rig.repo, rules: DisposableRule.builtIn)
+        #expect(!ignored.vmResultsNotIgnored)
+    }
+
     @Test func keepKeepsTheNewestMatches() async throws {
         let rig = try await Rig.make()
         defer { rig.temp.remove() }

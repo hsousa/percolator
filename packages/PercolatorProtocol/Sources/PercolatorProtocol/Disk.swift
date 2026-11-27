@@ -122,10 +122,12 @@ public struct DiskCheckoutUsage: Codable, Hashable, Sendable {
     /// Session-scoped answers only (111): those matches, outermost, relative to `path`, at most
     /// `DiskReclaimEntry.maxPaths`.
     public var disposablePaths: [String]?
+    /// True (149, #1044): VM test results Percolator would prune stay, because git doesn't ignore them (`.build/`).
+    public var vmResultsNotIgnored: Bool?
 
     public init(
         path: String, sessionIDs: [SessionID], slot: DiskSlotState?, worktreeBytes: Int64, derivedDataBytes: Int64,
-        simulatorBytes: Int64, disposableBytes: Int64, disposablePaths: [String]? = nil
+        simulatorBytes: Int64, disposableBytes: Int64, disposablePaths: [String]? = nil, vmResultsNotIgnored: Bool? = nil
     ) {
         self.path = path
         self.sessionIDs = sessionIDs
@@ -135,6 +137,7 @@ public struct DiskCheckoutUsage: Codable, Hashable, Sendable {
         self.simulatorBytes = simulatorBytes
         self.disposableBytes = disposableBytes
         self.disposablePaths = disposablePaths
+        self.vmResultsNotIgnored = vmResultsNotIgnored
     }
 
     public init(from decoder: any Decoder) throws {
@@ -148,6 +151,25 @@ public struct DiskCheckoutUsage: Codable, Hashable, Sendable {
         simulatorBytes = try container.decode(Int64.self, forKey: .simulatorBytes)
         disposableBytes = try container.decode(Int64.self, forKey: .disposableBytes)
         disposablePaths = (try? container.decodeIfPresent([String].self, forKey: .disposablePaths)) ?? nil
+        vmResultsNotIgnored = (try? container.decodeIfPresent(Bool.self, forKey: .vmResultsNotIgnored)) ?? nil
+    }
+}
+
+/// A golden VM image of `xcslot vm image` (149, #1044, ADR 0029): one per Xcode build, shared by every project on the
+/// host.
+public struct DiskVMImage: Codable, Hashable, Sendable {
+    /// The image's Xcode build.
+    public var build: String
+    public var name: String
+    public var sizeBytes: Int64
+    /// Whether it is the image of the host's current Xcode; nil when that build can't be told.
+    public var current: Bool?
+
+    public init(build: String, name: String, sizeBytes: Int64, current: Bool?) {
+        self.build = build
+        self.name = name
+        self.sizeBytes = sizeBytes
+        self.current = current
     }
 }
 
@@ -163,10 +185,13 @@ public struct DiskUsage: Codable, Hashable, Sendable {
     public var databaseBytes: Int64?
     /// Its backups (143, #868); nil = none or an older daemon.
     public var databaseBackupBytes: Int64?
+    /// The host's golden VM images (149, #1044), host-wide; nil = none, no Tart, a session-scoped answer or an older
+    /// daemon.
+    public var vmImages: [DiskVMImage]?
 
     public init(
         projectID: ProjectID, scannedAt: Date, volumes: [DiskVolumeUsage], checkouts: [DiskCheckoutUsage],
-        databaseBytes: Int64? = nil, databaseBackupBytes: Int64? = nil
+        databaseBytes: Int64? = nil, databaseBackupBytes: Int64? = nil, vmImages: [DiskVMImage]? = nil
     ) {
         self.projectID = projectID
         self.scannedAt = scannedAt
@@ -174,9 +199,10 @@ public struct DiskUsage: Codable, Hashable, Sendable {
         self.checkouts = checkouts
         self.databaseBytes = databaseBytes
         self.databaseBackupBytes = databaseBackupBytes
+        self.vmImages = vmImages
     }
 
-    /// A malformed volume or checkout entry is dropped alone.
+    /// A malformed volume, checkout or image entry is dropped alone.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         projectID = try container.decode(ProjectID.self, forKey: .projectID)
@@ -187,6 +213,7 @@ public struct DiskUsage: Codable, Hashable, Sendable {
         databaseBytes = (try? container.decodeIfPresent(Int64.self, forKey: .databaseBytes)).flatMap { $0.flatMap { $0 >= 0 ? $0 : nil } }
         databaseBackupBytes = (try? container.decodeIfPresent(Int64.self, forKey: .databaseBackupBytes))
             .flatMap { $0.flatMap { $0 >= 0 ? $0 : nil } }
+        vmImages = container.decodeLossyList(DiskVMImage.self, forKey: .vmImages)
     }
 }
 
@@ -214,18 +241,23 @@ public enum DiskReclaimKind: String, Codable, Hashable, Sendable {
     /// The `com.apple.coresymbolicationd` and `PRBPosterExtensionDataStore` caches of a shut-down simulator xcslot
     /// registered to one of the project's checkouts (`udid`).
     case simulatorCaches
+    /// A golden VM image (`build`) other than the current Xcode's (149, #1044), deleted by `xcslot vm image delete`.
+    case vmImage
 }
 
-/// One reclaimable thing: `path` for slots, `udid` for simulators, neither for `automatic`.
+/// One reclaimable thing: `path` for slots, `udid` for simulators, `build` for VM images, none for `automatic`.
 public struct DiskReclaimItem: Codable, Hashable, Sendable {
     public var kind: DiskReclaimKind
     public var path: String?
     public var udid: String?
+    /// A VM image's Xcode build (149).
+    public var build: String?
 
-    public init(kind: DiskReclaimKind, path: String? = nil, udid: String? = nil) {
+    public init(kind: DiskReclaimKind, path: String? = nil, udid: String? = nil, build: String? = nil) {
         self.kind = kind
         self.path = path
         self.udid = udid
+        self.build = build
     }
 }
 

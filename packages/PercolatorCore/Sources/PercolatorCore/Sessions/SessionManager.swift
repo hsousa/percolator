@@ -136,6 +136,10 @@ public actor SessionManager {
     var ticketWorktrees: (@Sendable () async -> [TicketPlace]?)?
     /// Reads volume free space for the low-space monitor (#803, `+LowSpace`).
     var volumeSpace: any VolumeSpaceReading = SystemVolumeSpace()
+    /// The host's golden VM images (#1044); nil without an `xcslot` beside the daemon.
+    var vmImages: (any VMImageManaging)?
+    /// `XCSLOT_VM_RESULTS_KEEP` as the agents' environment has it (#1044).
+    var vmResultsKeepSetting: (@Sendable () async -> String?)?
     /// The newest low-space check; each waits for the one before.
     var lowSpaceCheck: Task<Void, Never>?
     /// A low-space check is queued and not started: another request rides on it.

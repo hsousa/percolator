@@ -237,6 +237,61 @@ import Testing
         #expect(free2.freeSlotsText == "2 free worktrees")
     }
 
+    // MARK: VM images (#1044)
+
+    @Test func thePresentationListsVMImagesCurrentFirstOutsideTheTotal() {
+        var usage = Disk.usage()
+        usage.vmImages = [
+            DiskVMImage(build: "26A1", name: "xcslot-golden-26A1", sizeBytes: 80_000_000_000, current: false),
+            DiskVMImage(build: "27C5", name: "xcslot-golden-27C5", sizeBytes: 85_000_000_000, current: true),
+        ]
+        let shown = DiskUsagePresentation(usage: usage, projectPath: Disk.root) { _ in nil }
+        #expect(shown.vmImages.map(\.title) == ["VM image for Xcode 27C5", "VM image for Xcode 26A1"])
+        #expect(shown.vmImages.map(\.detail) == ["Current Xcode", "Another Xcode"])
+        #expect(shown.vmImages.map(\.totalText) == [Disk.bytes(85_000_000_000), Disk.bytes(80_000_000_000)])
+        #expect(shown.vmImages.map(\.id) == ["27C5", "26A1"])
+        #expect(shown.totalText == Disk.bytes(19_001_000_000), "host-wide: never part of the project's total")
+        // Others: newest build first, by number.
+        usage.vmImages = ["26A9", "26A100", "27A1"].map { DiskVMImage(build: $0, name: $0, sizeBytes: 1, current: false) }
+        #expect(DiskUsagePresentation(usage: usage, projectPath: Disk.root) { _ in nil }.vmImages.map(\.id) == ["27A1", "26A100", "26A9"])
+        usage.vmImages = [DiskVMImage(build: "26A1", name: "xcslot-golden-26A1", sizeBytes: 1, current: nil)]
+        #expect(DiskUsagePresentation(usage: usage, projectPath: Disk.root) { _ in nil }.vmImages.map(\.detail)
+            == ["Shared by every project on this host"])
+        #expect(DiskUsagePresentation(usage: Disk.usage(), projectPath: Disk.root) { _ in nil }.vmImages.isEmpty)
+    }
+
+    @Test func aCheckoutWhoseVMResultsArentIgnoredSaysSo() {
+        var usage = Disk.usage()
+        for index in usage.checkouts.indices { usage.checkouts[index].vmResultsNotIgnored = true }
+        let shown = DiskUsagePresentation(usage: usage, projectPath: Disk.root) { _ in nil }
+        #expect(!shown.checkouts.isEmpty)
+        #expect(shown.checkouts.allSatisfy { $0.detail.hasSuffix("VM test results kept: git doesn't ignore .build/") })
+        #expect(!DiskUsagePresentation(usage: Disk.usage(), projectPath: Disk.root) { _ in nil }
+            .checkouts.contains { $0.detail.contains("VM test results") })
+    }
+
+    @Test func aVMImageCandidateIsListedAndNeverPreselected() async {
+        let item = DiskReclaimItem(kind: .vmImage, build: "26A1")
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [Disk.project])) { request in
+            switch request {
+            case .diskReclaim(let params):
+                .diskReclaim(DiskReclaimResult(projectID: params.projectID, dryRun: true, entries: [
+                    DiskReclaimEntry(item: item, bytes: 80_000_000_000, outcome: .candidate),
+                ], freedBytes: 0))
+            default: .accepted
+            }
+        }
+        let store = await connected(link)
+        let model = DiskReclaimModel(projectID: Disk.project.id, store: store, titles: [:]) {}
+        await model.load()
+        #expect(model.rows.map(\.title) == ["VM image for Xcode 26A1"])
+        #expect(model.rows.map(\.detail) == ["Golden image of another Xcode, shared by every project on this host"])
+        #expect(model.selected.isEmpty && !model.canReclaim)
+        model.toggle(item)
+        #expect(model.canReclaim)
+        await store.stop()
+    }
+
     // MARK: Reclaim model
 
     private func reclaimModel(_ store: DaemonStore, reclaimed: (@MainActor () -> Void)? = nil) -> DiskReclaimModel {

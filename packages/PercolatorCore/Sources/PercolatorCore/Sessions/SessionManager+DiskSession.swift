@@ -3,24 +3,28 @@ import PercolatorProtocol
 
 /// Session-scoped `disk.usage` / `disk.reclaim` (#810, ADR 0018): what an agent may see and prune of its own session's
 /// checkout. Usage is scanned now and never cached (the person's project answer stays theirs); a prune applies the
-/// project's declared `disk.disposable` rules to that one checkout under the daemon sweep's guarantees, queued like one.
+/// built-in and declared `disk.disposable` rules to that one checkout under the daemon sweep's guarantees, queued like one.
 /// Only a running build in the checkout blocks it: a queued one hasn't started writing.
 extension SessionManager {
     func sessionDiskUsage(session id: SessionID, in project: Project) async throws -> DiskUsage {
         let (checkout, all) = try await sessionCheckout(id, in: project)
-        let rules = project.isGitRepository ? await configs.config(for: project).disposable : []
+        let declared = project.isGitRepository ? await configs.config(for: project).disposable : []
         // Every checkout's path: artifacts go to the deepest one, so a nested worktree keeps its own DerivedData.
         let own = await cleaner?.artifacts(of: all.map(\.path))[checkout.path] ?? CheckoutArtifacts()
         // Expired private simulators are disposable with or without rules, where a prune can run at all (git).
         let expired = project.isGitRepository ? own.expiredSimulators.map(\.directory.path) : []
         var root = checkout.url
-        // Nil = nothing declared nor expired, or what is in use can't be told (git or xcslot unreadable): never "nothing
-        // to delete".
+        // Nil = nothing declared, expired nor matched by a built-in rule, or what is in use can't be told (git or xcslot
+        // unreadable): never "nothing to delete".
         var disposable: [String]?
-        if !rules.isEmpty || !expired.isEmpty, let context = await disposableContext(project, rules: rules) {
-            let plan = await disposableSweeper.plan(checkout: checkout.url, rules: rules, protected: context.protected)
+        var vmResultsNotIgnored = false
+        if project.isGitRepository, let context = await disposableContext(project, rules: await effectiveRules(declared)) {
+            let plan = await disposableSweeper.plan(checkout: checkout.url, rules: context.rules, protected: context.protected)
             root = plan.root
-            disposable = DisposableSweeper.outermost(plan.targets, caseInsensitive: checkout.caseInsensitive)
+            vmResultsNotIgnored = plan.vmResultsNotIgnored
+            if !declared.isEmpty || !expired.isEmpty || !plan.targets.isEmpty {
+                disposable = DisposableSweeper.outermost(plan.targets, caseInsensitive: checkout.caseInsensitive)
+            }
         }
         let sizes = await BlockingIO.runToCompletion { [root, disposable] in
             (
@@ -35,14 +39,15 @@ extension SessionManager {
         let usage = DiskCheckoutUsage(
             path: checkout.path, sessionIDs: [id], slot: checkout.slot, worktreeBytes: sizes.worktree,
             derivedDataBytes: sizes.derivedData, simulatorBytes: sizes.simulators, disposableBytes: sizes.disposable,
-            disposablePaths: disposable.map { Array(($0 + expired).prefix(DiskReclaimEntry.maxPaths)) }
+            disposablePaths: disposable.map { Array(($0 + expired).prefix(DiskReclaimEntry.maxPaths)) },
+            vmResultsNotIgnored: vmResultsNotIgnored ? true : nil
         )
         return DiskUsage(projectID: project.id, scannedAt: now(), volumes: await diskVolumes(of: [checkout.url]), checkouts: [usage])
     }
 
     func sessionDiskReclaim(_ params: DiskReclaimParams, session id: SessionID, in project: Project) async throws -> DiskReclaimResult {
         guard let items = params.items, !items.isEmpty, items.allSatisfy({ $0.kind == .automatic }) else {
-            throw ProtocolError(code: .invalidRequest, message: "A session's prune applies the project's declared disposable paths only")
+            throw ProtocolError(code: .invalidRequest, message: "A session's prune deletes disposable paths only")
         }
         _ = try await workingSession(id, in: project)
         let entry: DiskReclaimEntry
@@ -94,9 +99,8 @@ extension SessionManager {
         } catch {
             return .failure(error)
         }
-        let rules = await configs.config(for: project).disposable
+        let rules = await disposableRules(project)
         let expired = await expiredSimulators(of: all)[checkout.path] ?? []
-        guard !rules.isEmpty || !expired.isEmpty else { return skipped("The project declares no disposable paths") }
         guard let context = await disposableContext(project, rules: rules) else {
             return skipped("Couldn't tell what is in use (git or xcslot unreadable)")
         }

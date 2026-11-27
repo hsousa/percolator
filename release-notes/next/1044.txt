@@ -1,0 +1,1 @@
+NEW: Added disk cleanup of UI-test VM results and removal of old UI-test VM images. (#1044)

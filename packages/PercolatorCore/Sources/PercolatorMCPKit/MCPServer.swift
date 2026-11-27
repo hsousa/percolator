@@ -101,7 +101,7 @@ public struct MCPServer: Sendable {
         absolute or workspace-relative path. \
         A folder of long-running output (a test, VM or perf run still writing) holding a `.running` file whose first \
         line is its pid is never pruned while that process lives. After a heavy run left big output, disk_usage shows \
-        what the project declares disposable and disk_prune deletes it from this session's checkout; never prune as a \
+        what is disposable and disk_prune deletes it from this session's checkout; never prune as a \
         routine step.
         """
 

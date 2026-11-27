@@ -33,7 +33,8 @@ struct VMImageCommand {
         }
         let build = xcodeVersionOutput().flatMap(VMPlan.xcodeBuild)
         let status = VMImagePlan.Status(
-            tart: tart != nil, tartVersion: version, images: images, current: images.contains { $0.build == build }
+            tart: tart != nil, tartVersion: version, images: images, current: images.contains { $0.build == build },
+            currentBuild: build
         )
         if json {
             do { Console.out(try JSONOutput.encode(status)) } catch { return fail("status", error.localizedDescription) }

@@ -60,7 +60,7 @@ struct McpServerLaunch: Sendable, Hashable {
     /// The built-in hint for the disk tools (#810, ADR 0018); when to prune is in `MCPServer.instructions`.
     static let diskHint = """
         `disk_usage` measures this session's checkout (its DerivedData, simulators, declared-disposable output, free \
-        space) and `disk_prune` deletes what the project declares disposable from it.
+        space) and `disk_prune` deletes what is disposable from it.
         """
     /// What an agent launch is told: browser, simulator, workspace, then disk.
     static let toolsHint = browserHint + "\n\n" + simulatorHint + "\n\n" + workspaceHint + "\n\n" + diskHint

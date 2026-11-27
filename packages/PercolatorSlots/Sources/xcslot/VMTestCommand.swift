@@ -47,7 +47,10 @@ struct VMTestCommand {
             let snapshot = VMSnapshot.prepare(root: root)
             let command = [tools.xcodebuild] + VMPlan.hostBuildArguments(split.build, derivedData: derived)
             let started = Date()
-            let status = build(command, derived: derived, snapshot: snapshot, xcslot: xcslot, directory: directory, root: root)
+            let status = Self.hostBuild(
+                command, derived: derived, snapshot: snapshot, xcslot: xcslot, directory: directory, root: root,
+                environment: environment, dispositions: dispositions
+            )
             guard status == 0 else {
                 VMSnapshot.remove(snapshot)
                 Console.error("xcslot: vm build failed: the host build exited \(status)")
@@ -73,25 +76,32 @@ struct VMTestCommand {
             tart: tools.tart, image: tools.image, xcodeBuild: tools.xcodeBuild, root: root, git: git, xctestrun: xctestrun, label: label,
             result: result, testArguments: split.test
         )
+        return ChildProcess.exec(
+            Self.seatCommand(stage, xcslot: xcslot, environment: environment), mask: dispositions.inheritedMask
+        )
+    }
+
+    /// `xcslot run --pool vm -- xcslot vm stage …`.
+    static func seatCommand(_ stage: VMStage.Options, xcslot: String, environment: [String: String]) -> [String] {
         // The seat's ticket: silent while its steps wait for slots of their own, so no idle watchdog; its cap leaves the
         // test step, which sees the guest's output, to fire first.
-        let testRun = Self.limit("XCSLOT_MAX_RUN", Self.defaultTestRun, environment)
-        let wait = Self.limit("XCSLOT_MAX_WAIT", CLIParse.defaultMaxWait, environment)
+        let testRun = limit("XCSLOT_MAX_RUN", defaultTestRun, environment)
+        let wait = limit("XCSLOT_MAX_WAIT", CLIParse.defaultMaxWait, environment)
         let cap = testRun == .zero ? .zero : wait + testRun + .seconds(900)
-        return ChildProcess.exec(
-            [xcslot, "run", "--pool", PoolConfig.vmPool, "--label", "vm \(label)", "--max-idle", "0",
-             "--max-run", "\(cap.components.seconds)", "--", xcslot, "vm", "stage"] + stage.arguments,
-            mask: dispositions.inheritedMask
-        )
+        return [xcslot, "run", "--pool", PoolConfig.vmPool, "--label", "vm \(stage.label)", "--max-idle", "0",
+                "--max-run", "\(cap.components.seconds)", "--", xcslot, "vm", "stage"] + stage.arguments
     }
 
     static func limit(_ key: String, _ fallback: Duration, _ environment: [String: String]) -> Duration {
         environment[key].flatMap(CLIParse.duration) ?? fallback
     }
 
-    /// `xcslot run` on the host build (`VMBuild`, which keeps the products while the ticket holds the build folder),
-    /// signals relayed to it. The snapshot's path goes by variable: the command stays the same on a retry (#1008).
-    private func build(_ command: [String], derived: String, snapshot: String, xcslot: String, directory: URL, root: String) -> Int32 {
+    /// `xcslot run` on the host build (`VMBuild`, which keeps the products while the ticket holds the build folder). The
+    /// snapshot's path goes by variable: the command stays the same on a retry (#1008).
+    static func hostBuild(
+        _ command: [String], derived: String, snapshot: String, xcslot: String, directory: URL, root: String,
+        environment: [String: String], dispositions: SignalDispositions
+    ) -> Int32 {
         let label = ShimLabel.make(command: command, directory: directory.path, root: root) ?? "xcodebuild"
         let run = [xcslot, "run", "--pool", PoolConfig.xcodePool, "--weight", "auto:1", "--label", label, "--",
                    xcslot, "vm", "build", "--derived", derived, "--"] + command
@@ -99,6 +109,11 @@ struct VMTestCommand {
         var child = environment
         child[VMSnapshot.variable] = snapshot
         child[BuildState.folderVariable] = derived
+        return foreground(run, environment: child, dispositions: dispositions)
+    }
+
+    /// Runs `command` to its end as our one child: signals relayed to it, the terminal handed over.
+    static func foreground(_ command: [String], environment: [String: String], dispositions: SignalDispositions) -> Int32 {
         let terminal = Terminal.open()
         let suspended = isatty(0) == 1 && terminal?.isForeground == true
         let relay = SignalRelay(waiting: nil, signals: dispositions.active)
@@ -106,7 +121,7 @@ struct VMTestCommand {
         do {
             pid = try relay.start { () throws(ChildProcess.SpawnError) -> pid_t in
                 try ChildProcess.spawn(
-                    run, environment: child, defaults: relay.signals, mask: dispositions.inheritedMask,
+                    command, environment: environment, defaults: relay.signals, mask: dispositions.inheritedMask,
                     inherit: dispositions.openStandardFds, suspended: suspended
                 )
             }

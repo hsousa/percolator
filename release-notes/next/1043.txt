@@ -1,0 +1,1 @@
+NEW: Made xcodebuild test run Mac UI tests in a virtual machine and the other tests on your Mac. (#1043)

@@ -6,12 +6,13 @@ import Testing
 /// Fake `tart` (`XCSLOT_TART`) and `xcodebuild` (first on PATH): scripts at one fixed temp path shared by every run
 /// (Gatekeeper scans each new executable; rewritten, via rename, only when the text changes), behaviour from files in
 /// `FAKE_VM_DIR`. The fake guest is `<dir>/guest` (what `tar -x` unpacks) and `<dir>/guest-home`; no VM, ever.
-private enum FakeVM {
+enum FakeVM {
     static let directory: URL = {
-        let dir = FileManager.default.temporaryDirectory.appending(path: "xcslot-fake-vm-v4")
+        let dir = FileManager.default.temporaryDirectory.appending(path: "xcslot-fake-vm-v5")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         install(tart, at: dir.appending(path: "tart").path)
         install(xcodebuild, at: dir.appending(path: "xcodebuild").path)
+        install(xcrun, at: dir.appending(path: "fake-xcrun").path)
         return dir
     }()
 
@@ -92,12 +93,37 @@ private enum FakeVM {
         #!/bin/sh
         d=$FAKE_VM_DIR
         if [ "$1" = -version ]; then printf 'Xcode 27.2\nBuild version 27C5001\n'; exit 0; fi
+        action=
+        for word; do case "$word" in test|test-without-building) action=$word ;; build-for-testing) action=build; break ;; esac; done
+        if [ "$action" = test-without-building ]; then
+          echo "$*" >> "$d/host-tests"
+          while [ $# -gt 0 ]; do [ "$1" = -resultBundlePath ] && bundle=$2; shift; done
+          [ -n "$bundle" ] && [ ! -e "$d/no-host-bundle" ] && mkdir -p "$bundle" && echo host > "$bundle/Info"
+          : > "$d/host-testing"
+          if [ -e "$d/host-blocks" ]; then while [ ! -e "$d/go" ]; do sleep 0.05; done; fi
+          echo "HOST OUTPUT"
+          exit "$(cat "$d/host-status" 2> /dev/null || echo 0)"
+        fi
         echo "$*" >> "$d/builds"
         derived=
         while [ $# -gt 0 ]; do [ "$1" = -derivedDataPath ] && derived=$2; shift; done
         [ -e "$d/build-status" ] && exit "$(cat "$d/build-status")"
         [ -e "$d/no-products" ] && exit 0
-        mkdir -p "$derived/Build/Products" && echo "${FAKE_BUILD_TAG:-run}" > "$derived/Build/Products/App_macosx.xctestrun"
+        [ -n "$derived" ] || exit 0
+        mkdir -p "$derived/Build/Products" || exit 1
+        run=$derived/Build/Products/App_macosx.xctestrun
+        if [ -e "$d/testrun" ]; then cp "$d/testrun" "$run"; else echo "${FAKE_BUILD_TAG:-run}" > "$run"; fi
+
+        """#
+
+    /// `XCSLOT_XCRUN` and a shimmed `xcrun`: `xcodebuild …` and `xcresulttool merge a b --output-path out`.
+    static let xcrun = #"""
+        #!/bin/sh
+        d=$FAKE_VM_DIR
+        [ "$1" = xcodebuild ] && { shift; exec xcodebuild "$@"; }
+        [ "$1 $2" = "xcresulttool merge" ] || exit 9
+        [ -e "$d/merge-fails" ] && exit 1
+        mkdir -p "$6" && cat "$3/Info" "$4/Info" > "$6/Info"
 
         """#
 }

@@ -97,7 +97,7 @@ import Testing
         #expect(retry.ticket.orderSeq == ticket.seq)
     }
 
-    @Test func aBusyPoolLockLeavesTheWaiterToTheNextSweep() throws {
+    @Test func aBusyPoolLockLeavesTheWaiterToTheNextSweep() async throws {
         let first = try enqueue()
         let ticket = first.ticket
         // Another open file description holding the pool lock (as another process would).
@@ -106,7 +106,8 @@ import Testing
         first.abandon(now: start)
         FileLock.close(fd)
         #expect(root.ticketFiles() == ["\(ticket.seq)-\(getpid()).json"], "left in place, its lock dropped")
-        #expect(!isLockedElsewhere(root.ticketsDir().appending(path: "\(ticket.seq)-\(getpid()).json")))
+        let file = root.ticketsDir().appending(path: "\(ticket.seq)-\(getpid()).json")
+        #expect(await eventually { !isLockedElsewhere(file) }, "a forked child may hold it until its exec")
         let retry = try enqueue(now: start.addingTimeInterval(10))
         #expect(retry.ticket.orderSeq == ticket.seq)
     }

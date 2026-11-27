@@ -23,6 +23,10 @@ struct ShimCommand {
             return ChildProcess.exec(command, mask: dispositions.inheritedMask)
         case .queue:
             // Fail-safe: a shim never stops the real tool, so a lock-order refusal runs it unqueued (still device-leased).
+            if VMRoute.isCandidate(command, environment: environment),
+               let status = VMRouteCommand(command: command, environment: environment, dispositions: dispositions).execute() {
+                return status
+            }
             let directory = Paths.currentDirectory
             let options = CLIParse.shimRunOptions(
                 command: command, environment: environment, directory: directory.path,

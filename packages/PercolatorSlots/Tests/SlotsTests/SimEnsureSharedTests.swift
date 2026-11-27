@@ -40,6 +40,21 @@ import Testing
         #expect(SimEnsure.createdUDID(Data("two words\n".utf8)) == nil)
     }
 
+    /// A child being spawned holds a copy of the lock's descriptor until its exec: releasing frees the name all the same.
+    @Test func aReleasedEnsureLockIsFreeWhileACopyOfItsDescriptorIsOpen() throws {
+        let root = TempRoot()
+        let sims = SimRegistry(root: root.url)
+        let fd = open(root.url.appending(path: SimEnsure.lockName(for: "n")).path, O_RDWR | O_CREAT, 0o600)
+        try #require(fd >= 0)
+        try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+        let copy = dup(fd)
+        defer { close(copy) }
+
+        SimRegistry.EnsureLock(fd).release()
+
+        #expect(try sims.tryEnsureLock(name: "n") != nil)
+    }
+
     @Test func aHeldEnsureLockIsRefusedUntilReleased() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "sim-lock-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }

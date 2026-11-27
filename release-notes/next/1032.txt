@@ -1,0 +1,1 @@
+INTERNAL: Releasing a simulator's ensure lock frees it at once, even while another process is being spawned. (#1032)

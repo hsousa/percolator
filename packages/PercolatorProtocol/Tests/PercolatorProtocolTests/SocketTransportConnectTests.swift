@@ -52,4 +52,58 @@ import Testing
         server.cancel()
         #expect(try await answered.next() == nil)
     }
+
+    private func socketPair() throws -> (Int32, Int32) {
+        var fds: [Int32] = [-1, -1]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+        var on: Int32 = 1
+        _ = setsockopt(fds[0], SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        return (fds[0], fds[1])
+    }
+
+    @Test func aConsumerTooFarBehindEndsTheFrames() async throws {
+        let (fd, peer) = try socketPair()
+        defer { close(peer) }
+        let transport = SocketTransport(fd: fd, frameCapacity: 1)
+        defer { transport.cancel() }
+        let bytes = try FrameCodec.encode(Frame(kind: .data, payload: Data([1])))
+        let twice = bytes + bytes
+        try #require(twice.withUnsafeBytes { write(peer, $0.baseAddress, $0.count) } == twice.count)
+
+        try await transport.start()
+        // Nothing reads until the transport has hung up: a reader already waiting would take the first frame in passing.
+        var byte: UInt8 = 0
+        #expect(await waitFor { recv(peer, &byte, 1, MSG_DONTWAIT) == 0 })
+
+        #expect(await finalError(of: transport) as? FramedConnectionError == .receiveBufferOverflow)
+    }
+
+    @Test func aSendToAClosedPeerFails() async throws {
+        let (fd, peer) = try socketPair()
+        let transport = SocketTransport(fd: fd)
+        defer { transport.cancel() }
+        close(peer)
+
+        await #expect(throws: POSIXError.self) { try await transport.send(Frame(kind: .data, payload: Data([1]))) }
+    }
+
+    /// #1036: the "network is down" that failed a local hello comes from Network.framework alone, so nothing shipped dials
+    /// a Unix socket with it.
+    @Test func noShippedCodeDialsAUnixSocketWithNetworkFramework() throws {
+        var files = 0
+        var dials: [String] = []
+        for directory in ["packages", "apps", "tools"] {
+            let root = LayeringGuardTests.repo.appending(path: directory, directoryHint: .isDirectory)
+            for file in LayeringGuardTests.swiftFiles(under: root)
+            where !file.path.contains("/.build/") && !file.path.contains("Tests/") {
+                files += 1
+                let code = try String(contentsOf: file, encoding: .utf8).filter { !$0.isWhitespace }
+                if code.contains("NWConnection(to:.unix(") || code.contains("NWConnection(to:NWEndpoint.unix(") {
+                    dials.append(file.path)
+                }
+            }
+        }
+        #expect(files > 300, "scanned only \(files) Swift files: wrong repo root?")
+        #expect(dials.isEmpty, "dial with `SocketTransport.connect(unixPath:)`: \(dials)")
+    }
 }

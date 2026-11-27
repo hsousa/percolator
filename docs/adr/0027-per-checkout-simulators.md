@@ -1,6 +1,6 @@
 # 0027. Each checkout gets its own simulators; xcslot rewrites name destinations to them
 
-- Status: Accepted
+- Status: Accepted; amended by 0030
 - Issue: #1007
 
 ## Context

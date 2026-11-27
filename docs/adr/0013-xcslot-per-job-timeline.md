@@ -1,6 +1,6 @@
 # 0013. xcslot per-job timeline: store files written by xcslot, streamed by the daemon
 
-- Status: Accepted
+- Status: Accepted; amended by 0030
 - Issue: #609
 
 ## Context

@@ -1,6 +1,6 @@
 # 0029. Any project's Mac UI tests run in a Tart VM driven by xcslot
 
-- Status: Accepted
+- Status: Accepted; amended by 0030
 - Issue: #1012
 
 ## Context

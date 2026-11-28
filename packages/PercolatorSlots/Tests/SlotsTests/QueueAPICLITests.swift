@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import Testing
 
-/// `xcslot prioritize … --json` and `xcslot cancel <pool>:<seq> --json` (ADR 0030, #1058).
+/// `xcslot prioritize … --json`, `cancel <pool>:<seq> --json` and `budget <pool> <n> --json` (ADR 0030, #1058, #1078).
 @Suite(.serialized, .timeLimit(.minutes(1))) struct QueueAPICLITests {
     private func object(_ job: CLIJob) throws -> [String: Any] {
         let value = try JSONSerialization.jsonObject(with: Data(job.stdout.utf8))
@@ -122,5 +122,73 @@ import Testing
         #expect(result.job.stdout.isEmpty)
         // A real refusal names the command (not "unknown command").
         #expect(!result.job.stderr.contains("unknown command"))
+    }
+
+    // MARK: budget
+
+    private func config(_ box: CLISandbox) -> URL { box.home.appending(path: "v1/config.json") }
+
+    @Test(arguments: [("xcode", 1), ("vm", 64), ("-x", 3), ("--x", 3)])
+    func budgetWritesTheConfigAndPrintsIt(_ pool: String, _ budget: Int) async throws {
+        let box = try CLISandbox()
+        let result = try await box.run(["budget", pool, "\(budget)", "--json", "--api", "1"])
+        #expect(result.status == 0, "stderr: \(result.job.stderr)")
+        let document = try object(result.job)
+        #expect(document["api"] as? Int == 1)
+        #expect(document["kind"] as? String == "budget")
+        #expect(document["pool"] as? String == pool)
+        #expect(document["budget"] as? Int == budget)
+        let written = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: config(box))) as? [String: Any])
+        let entry = try #require((written["pools"] as? [String: Any])?[pool] as? [String: Any])
+        #expect(entry["budget"] as? Int == budget)
+    }
+
+    @Test func budgetKeepsUnknownKeysAndOtherPools() async throws {
+        let box = try CLISandbox()
+        try FileManager.default.createDirectory(at: config(box).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"future":{"a":1},"pools":{"xcode":{"budget":2,"note":"n"},"vm":{"budget":5}}}"#.utf8).write(to: config(box))
+        let result = try await box.run(["budget", "xcode", "4", "--json"])
+        #expect(result.status == 0, "stderr: \(result.job.stderr)")
+        let written = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: config(box))) as? NSDictionary)
+        #expect(written == ["future": ["a": 1], "pools": ["xcode": ["budget": 4, "note": "n"], "vm": ["budget": 5]]] as NSDictionary)
+    }
+
+    @Test(arguments: ["not json", "[]", #"{"pools":1}"#, #"{"pools":{"xcode":1}}"#])
+    func budgetLeavesAConfigItCantEditUntouched(_ text: String) async throws {
+        let box = try CLISandbox()
+        try FileManager.default.createDirectory(at: config(box).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: config(box))
+        let result = try await box.run(["budget", "xcode", "4", "--json"])
+        #expect(result.status == 1, "stderr: \(result.job.stderr)")
+        let document = try object(result.job)
+        #expect(document["kind"] as? String == "error")
+        #expect(document["code"] as? String == "invalidConfig")
+        #expect((document["message"] as? String)?.isEmpty == false)
+        #expect(try Data(contentsOf: config(box)) == Data(text.utf8))
+    }
+
+    @Test func budgetOnAnUnwritableStorePrintsAFailedError() async throws {
+        let box = try CLISandbox()
+        try Data().write(to: box.home)
+        let result = try await box.run(["budget", "xcode", "4", "--json"])
+        #expect(result.status == 1)
+        let document = try object(result.job)
+        #expect(document["kind"] as? String == "error")
+        #expect(document["code"] as? String == "failed")
+    }
+
+    @Test(arguments: [
+        ["budget"], ["budget", "xcode"], ["budget", "xcode", "--json"], ["budget", "xcode", "4"], ["budget", "xcode", "0", "--json"],
+        ["budget", "xcode", "65", "--json"], ["budget", "xcode", "-1", "--json"], ["budget", "xcode", "x", "--json"],
+        ["budget", "Xcode", "4", "--json"], ["budget", "../x", "4", "--json"], ["budget", "xcode", "4", "5", "--json"],
+        ["budget", "xcode", "4", "--json", "--api", "2"],
+    ])
+    func budgetRefusesBadArguments(_ arguments: [String]) async throws {
+        let box = try CLISandbox()
+        let result = try await box.run(arguments)
+        #expect(result.status == 64, "\(arguments): \(result.job.stderr)")
+        #expect(result.job.stdout.isEmpty)
+        #expect(!result.job.stderr.contains("unknown command"))
+        #expect(!FileManager.default.fileExists(atPath: config(box).path))
     }
 }

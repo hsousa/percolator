@@ -67,6 +67,8 @@ public enum CLICommand: Sendable, Equatable {
     case prioritize(worktree: String, duration: Duration?, clear: Bool, exclude: [String] = [], json: Bool = false, api: Int? = nil)
     /// `cancel <pool>:<seq> --json [--api N]`.
     case cancel(pool: String, seq: UInt64, api: Int?)
+    /// `budget <pool> <n> --json [--api N]`.
+    case budget(pool: String, budget: Int, api: Int?)
     case simRegister(udid: String, worktree: String?)
     /// `sim list [--json [--api N]] [--inside P] [--gone] [--registry] [--prefix P] [--retention-days N]`.
     case simList(json: Bool, query: SimAPI.Query = SimAPI.Query(), api: Int? = nil)
@@ -122,6 +124,7 @@ public enum CLIParse {
                xcslot prioritize <worktree> [--minutes N | --for D] [--exclude PATH]… [--json [--api N]]
                xcslot prioritize --clear
                xcslot cancel <pool>:<seq> --json [--api N]
+               xcslot budget <pool> <n> --json [--api N]               the pool's budget (config.json), 1–64
                xcslot sim register <udid> [--worktree PATH] | sim prune
                xcslot sim list [--json [--api N]] [--inside P] [--gone] [--registry] [--prefix P] [--retention-days N]
                xcslot sim ensure [--json [--api N]] --name N --type T [--runtime S] [--worktree PATH]
@@ -165,6 +168,7 @@ public enum CLIParse {
             return .history(json: json, pool: pool)
         case "prioritize": return try parsePrioritize(&rest)
         case "cancel": return try parseCancel(&rest)
+        case "budget": return try parseBudget(&rest)
         case "sim": return try parseSim(&rest)
         case "shim": return try parseShim(&rest)
         case "shim-supports": return try parseShimSupports(&rest)
@@ -480,6 +484,28 @@ public enum CLIParse {
         guard let job else { throw UsageError("cancel: missing <pool>:<seq>") }
         guard json else { throw UsageError("cancel: needs --json") }
         return .cancel(pool: job.pool, seq: job.seq, api: api)
+    }
+
+    /// A pool may start with `-` or `--` (valid names): every argument but `--json` and `--api` is positional.
+    static func parseBudget(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        var positionals: [String] = [], json = false, api: Int?
+        while let arg = rest.next() {
+            switch arg {
+            case "--json": json = true
+            case "--api": api = try apiVersion("budget", &rest)
+            default:
+                guard positionals.count < 2 else { throw UsageError("budget: unexpected argument '\(arg)'") }
+                positionals.append(arg)
+            }
+        }
+        guard positionals.count == 2 else { throw UsageError("budget: needs <pool> <n>") }
+        let pool = positionals[0], text = positionals[1]
+        guard PoolConfig.isValidPoolName(pool) else { throw UsageError("budget: invalid pool '\(pool)' (allowed: [a-z0-9-], 1–64 chars)") }
+        guard let budget = Int(text), (1...PoolConfig.maxBudget).contains(budget) else {
+            throw UsageError("budget: '\(text)' is not 1–\(PoolConfig.maxBudget)")
+        }
+        guard json else { throw UsageError("budget: needs --json") }
+        return .budget(pool: pool, budget: budget, api: api)
     }
 
     static func parseSim(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {

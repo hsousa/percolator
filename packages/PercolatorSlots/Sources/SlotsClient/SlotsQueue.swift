@@ -76,7 +76,39 @@ public struct SlotsCancelled: Codable, Sendable, Equatable {
     }
 }
 
-/// A `prioritize` or `cancel` that failed (`kind` `error`), printed instead of its document; exit 1.
+/// `xcslot budget <pool> <n> --json` (`kind` `budget`): the pool's budget written to the store's `config.json`.
+public struct SlotsBudgetSet: Codable, Sendable, Equatable {
+    public static let kind = "budget"
+
+    public var api: Int
+    public var pool: String
+    public var budget: Int
+
+    public init(api: Int = SlotsAPI.current, pool: String, budget: Int) {
+        self.api = api
+        self.pool = pool
+        self.budget = budget
+    }
+
+    enum CodingKeys: String, CodingKey { case api, kind, pool, budget }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        api = try c.decode(Int.self, forKey: .api)
+        pool = (try? c.decodeIfPresent(String.self, forKey: .pool)) ?? ""
+        budget = (try? c.decodeIfPresent(Int.self, forKey: .budget)) ?? 0
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(api, forKey: .api)
+        try c.encode(Self.kind, forKey: .kind)
+        try c.encode(pool, forKey: .pool)
+        try c.encode(budget, forKey: .budget)
+    }
+}
+
+/// A `prioritize`, `cancel` or `budget` that failed (`kind` `error`), printed instead of its document; exit 1.
 public struct SlotsQueueError: Codable, Sendable, Equatable, Error {
     public static let kind = "error"
 
@@ -86,6 +118,8 @@ public struct SlotsQueueError: Codable, Sendable, Equatable, Error {
         public init(rawValue: String) { self.rawValue = rawValue }
         /// No live job of that id (finished, released, or its process is gone).
         public static let notFound = Code(rawValue: "notFound")
+        /// `budget`: `config.json` can't be edited (unparseable, wrong shape, too large); it is untouched.
+        public static let invalidConfig = Code(rawValue: "invalidConfig")
         /// Anything else (the store can't be read or written, the signal was refused).
         public static let failed = Code(rawValue: "failed")
 
@@ -124,7 +158,7 @@ public struct SlotsQueueError: Codable, Sendable, Equatable, Error {
     }
 }
 
-/// One `prioritize`/`cancel` document read back: the expected kind, an error document, or neither.
+/// One `prioritize`/`cancel`/`budget` document read back: the expected kind, an error document, or neither.
 public enum SlotsQueueReply<Document: Decodable & Sendable & Equatable>: Sendable, Equatable {
     case value(Document)
     case error(SlotsQueueError)

@@ -24,6 +24,7 @@ case .prioritize(let worktree, let duration, let clear, let exclude, let json, l
     exit(PrioritizeCommand.run(
         worktree: worktree, duration: duration, clear: clear, exclude: exclude, json: json, api: api, environment: environment))
 case .cancel(let pool, let seq, let api): exit(CancelCommand.run(pool: pool, seq: seq, api: api, environment: environment))
+case .budget(let pool, let budget, let api): exit(BudgetCommand.run(pool: pool, budget: budget, api: api, environment: environment))
 case .simRegister(let udid, let worktree): exit(SimCommand.register(udid: udid, worktree: worktree, environment: environment))
 case .simList(let json, let query, let api): exit(SimCommand.list(json: json, query: query, api: api, environment: environment))
 case .simPrune: exit(SimCommand.prune(environment: environment))

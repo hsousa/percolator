@@ -15,7 +15,7 @@ enum GlobalConfigWrites {
 
 /// `host.setSetting` (#212): edits one allowlisted host setting and publishes the result (`host.settings`,
 /// `Snapshot.hostSettings`). Config keys go through `ConfigFileEditor` to the global `config.json` (comments and other
-/// keys kept); pool budgets through `PoolConfig.setBudget` to xcslot's `config.json`. Every write, then a re-resolve and a
+/// keys kept); pool budgets through `xcslot budget` (`SlotMonitor.setBudget`). Every write, then a re-resolve and a
 /// publish; resolves run one at a time in call order, so the last value published reflects every write before it.
 actor HostSettingsService {
     /// The read-only parts of `HostSettings`, asked on each resolve.
@@ -61,6 +61,8 @@ actor HostSettingsService {
     private let providers: @Sendable () async -> [ProviderInfo]
     private let publish: @Sendable (HostSettings) async -> Void
     private var resolving: Task<Void, Never>?
+    /// The last pool budget write: the next one waits for it.
+    private var budgetWrite: Task<ProtocolError?, Never>?
     private let watching: (any FileWatching)?
     private let watchClock: any Clock<Duration>
     /// Made on the first resolve (with a `watching`); follows `Probes.cliDefaultsFiles` on every resolve.
@@ -207,16 +209,32 @@ actor HostSettingsService {
                 throw ProtocolError(code: .internalError, message: "Couldn't write \(file.lastPathComponent): \(error)")
             }
         case let .poolBudget(pool, budget):
-            guard await knownPools().contains(pool) else { throw ProtocolError(code: .invalidRequest, message: "No pool \(pool)") }
-            do {
-                try await setPoolBudget(pool, budget)
-            } catch SlotError.invalidConfig(let reason) {
-                throw ProtocolError(code: .configFileInvalid, message: "xcslot config.json can't be updated: \(reason)")
-            } catch {
-                throw ProtocolError(code: .internalError, message: "Couldn't write the \(pool) budget: \(error)")
+            // Chained in call order: the pool lookup and the write each run their own `xcslot`.
+            let previous = budgetWrite
+            let write = Task { () -> ProtocolError? in
+                _ = await previous?.value
+                do throws(ProtocolError) {
+                    try await writeBudget(pool: pool, budget: budget)
+                    return nil
+                } catch {
+                    return error
+                }
             }
+            budgetWrite = write
+            if let error = await write.value { throw error }
         }
         await refresh()
+    }
+
+    private func writeBudget(pool: String, budget: Int) async throws(ProtocolError) {
+        guard await knownPools().contains(pool) else { throw ProtocolError(code: .invalidRequest, message: "No pool \(pool)") }
+        do {
+            try await setPoolBudget(pool, budget)
+        } catch let error as ProtocolError {
+            throw error
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't write the \(pool) budget: \(error)")
+        }
     }
 
     // MARK: Validation

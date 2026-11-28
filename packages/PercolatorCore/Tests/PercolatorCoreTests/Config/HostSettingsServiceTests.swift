@@ -463,14 +463,57 @@ final class HostSettingsPublished: Sendable {
         #expect(kept == 0o644)
     }
 
-    @Test func corruptXcslotConfigIsRefused() async throws {
-        try FileManager.default.createDirectory(at: slotsConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try "[1]".write(to: slotsConfig, atomically: true, encoding: .utf8)
-        await expectInvalid(HostSettingKey.poolBudget("xcode"), .int(3), code: .configFileInvalid)
-        #expect(try String(contentsOf: slotsConfig, encoding: .utf8) == "[1]")
+    /// The budget writer's wire code (`SlotMonitor.setBudget`) reaches the client; any other error is `internalError`.
+    @Test(arguments: [ProtocolError.Code.configFileInvalid, .internalError, nil] as [ProtocolError.Code?])
+    func aRefusedBudgetKeepsTheWritersCode(_ code: ProtocolError.Code?) async {
+        let published = published
+        let service = HostSettingsService(
+            configFile: paths.configFile, loader: ConfigLoader(paths: paths),
+            setPoolBudget: { _, _ in
+                if let code { throw ProtocolError(code: code, message: "refused") }
+                throw CocoaError(.fileWriteUnknown)
+            },
+            knownPools: { ["xcode"] }, probes: .none, publish: { published.append($0) }
+        )
+        do throws(ProtocolError) {
+            try await service.set(HostSettingParams(key: HostSettingKey.poolBudget("xcode"), value: .int(3)))
+            Issue.record("the write was accepted")
+        } catch {
+            #expect(error.code == code ?? .internalError)
+        }
+        #expect(published.all.isEmpty)
     }
 
     // MARK: Concurrency
+
+    /// Each budget write is its own `xcslot` child: a later one never overtakes an earlier one still on its way.
+    @Test func budgetWritesLandInCallOrder() async throws {
+        let gate = Gate()
+        let lookups = Mutex(0)
+        let written = Mutex<[Int]>([])
+        let published = published
+        let service = HostSettingsService(
+            configFile: paths.configFile, loader: ConfigLoader(paths: paths),
+            setPoolBudget: { _, budget in written.withLock { $0.append(budget) } },
+            knownPools: {
+                let first = lookups.withLock { count in
+                    count += 1
+                    return count == 1
+                }
+                if first { await gate.wait() }
+                return ["xcode"]
+            },
+            probes: .none, publish: { published.append($0) }
+        )
+        let earlier = Task { try await service.set(HostSettingParams(key: HostSettingKey.poolBudget("xcode"), value: .int(3))) }
+        #expect(await waitFor { gate.entered == 1 })
+        let later = Task { try await service.set(HostSettingParams(key: HostSettingKey.poolBudget("xcode"), value: .int(5))) }
+        #expect(await staysFalse(for: .milliseconds(200)) { written.withLock { !$0.isEmpty } })
+        gate.open()
+        try await earlier.value
+        try await later.value
+        #expect(written.withLock { $0 } == [3, 5])
+    }
 
     @Test func concurrentSetsAllLand() async throws {
         let service = service

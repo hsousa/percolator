@@ -22,7 +22,7 @@ protocol SlotSubscribing: Sendable {
 
 /// While anyone subscribes, supervises one `xcslot watch --json` (`SlotStatusWatching`: respawned with backoff when it
 /// exits), maps its status lines to sessions, and pushes a snapshot only when its content changed. Requests go through
-/// `xcslot`'s JSON API (`SlotQueueControl`); only `setBudget` still writes the store, on `io`.
+/// `xcslot`'s JSON API (`SlotQueueControl`): the daemon never writes the store.
 actor SlotMonitor: SlotSubscribing {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "slots")
     static let defaultPriorityMinutes = 30
@@ -95,7 +95,7 @@ actor SlotMonitor: SlotSubscribing {
     /// - Parameter environment: budgets and memory gate (`SlotStore.snapshot(environment:)`).
     /// - Parameter pollInterval: the in-process watch's poll and the session re-map tick.
     /// - Parameter watch: the status stream (default: `StatusWatch` in process on `store`).
-    /// - Parameter control: on-demand status, prioritize and cancel (default: in process on `store`).
+    /// - Parameter control: on-demand status and actions (default: in process on `store`).
     init(
         store: SlotStore, sessions: StateStore, environment: [String: String] = SlotMonitor.storeEnvironment,
         pollInterval: Duration = .seconds(2), clock: any Clock<Duration> = ContinuousClock(), beforeArming: (@Sendable () -> Void)? = nil,
@@ -170,7 +170,8 @@ actor SlotMonitor: SlotSubscribing {
         return status
     }
 
-    /// An action's document; anything else is `internalError`, except a cancel's `notFound`.
+    /// An action's document; anything else is `internalError`, except a cancel's `notFound` and a budget's
+    /// `invalidConfig` (`configFileInvalid`).
     private func act<Document: Decodable & Sendable & Equatable>(
         _ request: SlotQueueRequest, kind: String, as: Document.Type, failure: String
     ) async throws {
@@ -183,6 +184,8 @@ actor SlotMonitor: SlotSubscribing {
             return  // xcslot's watch prints the change
         case .error(let error) where error.code == .notFound && kind == SlotsCancelled.kind:
             throw ProtocolError(code: .notFound, message: error.message)
+        case .error(let error) where error.code == .invalidConfig && kind == SlotsBudgetSet.kind:
+            throw ProtocolError(code: .configFileInvalid, message: "xcslot config.json can't be updated: \(error.message)")
         case .error(let error):
             throw ProtocolError(code: .internalError, message: "\(failure): \(error.message)")
         case .unsupported(let api):
@@ -454,10 +457,11 @@ actor SlotMonitor: SlotSubscribing {
             kind: SlotsPrioritized.kind, as: SlotsPrioritized.self, failure: "Couldn't write the slot priority")
     }
 
-    /// Writes `pool`'s machine-wide budget (`PoolConfig.setBudget`) on `io`; xcslot's watch prints it (root vnode).
+    /// `pool`'s machine-wide budget (`xcslot budget`); xcslot's watch prints it (root vnode).
     func setBudget(pool: String, budget: Int) async throws {
-        let store = await resolvedStore()
-        try await onIO { try store.setBudget(pool: pool, budget: budget) }
+        try await act(
+            .budget(pool: pool, budget: budget), kind: SlotsBudgetSet.kind, as: SlotsBudgetSet.self,
+            failure: "Couldn't write the \(pool) budget")
     }
 
     /// `xcode`, `vm` and every pool the store holds (an unreadable store adds none).

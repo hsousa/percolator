@@ -45,6 +45,15 @@ enum CancelCommand {
     }
 }
 
+/// `xcslot budget <pool> <n> --json [--api N]` (`QueueAPI.setBudget`): the `budget` document, else an `error` one.
+enum BudgetCommand {
+    static func run(pool: String, budget: Int, api: Int?, environment: [String: String]) -> Int32 {
+        if let refusal = APIVersion.refusal(api) { return refusal }
+        let store = SlotStore(root: SlotStore.defaultRoot(environment: environment))
+        return QueueDocument.print(QueueAPI.setBudget(pool: pool, budget: budget, store: store))
+    }
+}
+
 /// One document line on stdout: the result's, or its `error` one (message on stderr too, exit 1).
 enum QueueDocument {
     static func print(_ result: Result<some Encodable, SlotsQueueError>) -> Int32 {

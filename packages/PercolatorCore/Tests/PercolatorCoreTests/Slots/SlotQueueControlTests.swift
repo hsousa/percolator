@@ -10,7 +10,7 @@ import Testing
 final class FakeSlotQueueControl: SlotQueueControl {
     private let state: Mutex<(requests: [SlotQueueRequest], answers: [String: String?])>
 
-    /// - Parameter answers: by the request's verb (`status`, `prioritize`, `cancel`); a verb without one gets a success
+    /// - Parameter answers: by the request's verb (`status`, `prioritize`, `cancel`, `budget`); a verb without one gets a success
     ///   document, an explicit nil is "couldn't be run".
     init(_ answers: [String: String?] = [:]) { state = Mutex(([], answers)) }
 
@@ -33,13 +33,14 @@ final class FakeSlotQueueControl: SlotQueueControl {
             case .status: #"{"api":1,"kind":"status","pools":[]}"#
             case .prioritize(let worktree, _, _): #"{"api":1,"kind":"prioritized","until":"2026-01-01T00:00:00Z","worktree":"\#(worktree)"}"#
             case .cancel(let id): #"{"api":1,"kind":"cancelled","id":"\#(id)"}"#
+            case .budget(let pool, let budget): #"{"api":1,"kind":"budget","pool":"\#(pool)","budget":\#(budget)}"#
             }
         }
         return text.map { Data($0.utf8) }
     }
 }
 
-/// `slots.prioritize`, `slots.cancel` and the queue reads over `xcslot`'s JSON API (#1058).
+/// `slots.prioritize`, `slots.cancel`, pool budgets and the queue reads over `xcslot`'s JSON API (#1058, #1078).
 @Suite(.serialized, .timeLimit(.minutes(1))) struct SlotQueueControlTests {
     private static func status(_ worktrees: [(String, running: Bool)], pool: String = "xcode") -> String {
         func jobs(_ running: Bool) -> String {
@@ -198,13 +199,55 @@ final class FakeSlotQueueControl: SlotQueueControl {
         #expect(await monitor.poolNames() == ["vm", "xcode"])
     }
 
+    @Test func setBudgetAsksXcslotAndNeverWritesTheStore() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let control = FakeSlotQueueControl()
+        try await monitor(rig, control).setBudget(pool: "xcode", budget: 6)
+        #expect(control.requests == [.budget(pool: "xcode", budget: 6)])
+        #expect(!FileManager.default.fileExists(atPath: rig.store.root.path))
+    }
+
+    @Test(arguments: [
+        (#"{"api":1,"kind":"error","code":"invalidConfig","message":"pools is not an object"}"#, ProtocolError.Code.configFileInvalid),
+        (#"{"api":1,"kind":"error","code":"failed","message":"m"}"#, .internalError),
+        (#"{"api":1,"kind":"error","code":"notFound","message":"m"}"#, .internalError),
+        (#"{"api":1,"kind":"error","code":"later","message":"m"}"#, .internalError),
+        (#"{"api":2,"kind":"budget"}"#, .internalError),
+        (#"{"api":1,"kind":"cancelled","id":"x"}"#, .internalError),
+        ("garbage", .internalError),
+        ("", .internalError),
+        (nil, .internalError),
+    ] as [(String?, ProtocolError.Code)])
+    func setBudgetMapsXcslotsAnswerToTheWireCodes(_ answer: String?, _ code: ProtocolError.Code) async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let monitor = monitor(rig, FakeSlotQueueControl(["budget": answer]))
+        await expectCode(code) { try await monitor.setBudget(pool: "xcode", budget: 2) }
+    }
+
+    /// The in-process fallback (no bundled binary) writes through the same logic as the CLI.
+    @Test func theInProcessControlWritesTheBudgetAndReportsACorruptFile() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let monitor = SlotMonitor(store: rig.store, sessions: rig.state)
+        try await monitor.setBudget(pool: "xcode", budget: 6)
+        #expect(PoolConfig.configuredBudget(pool: "xcode", configFile: rig.store.configFile) == 6)
+        try Data("[]".utf8).write(to: rig.store.configFile)
+        await expectCode(.configFileInvalid) { try await monitor.setBudget(pool: "xcode", budget: 2) }
+        #expect(try Data(contentsOf: rig.store.configFile) == Data("[]".utf8))
+    }
+
     @Test func requestsSpellTheCLIsArguments() {
         #expect(SlotQueueRequest.status.arguments == ["status", "--no-devices", "--json", "--api", "1"])
         #expect(SlotQueueRequest.prioritize(worktree: "/w", minutes: 5, exclude: ["/w/a", "/w/b"]).arguments
             == ["prioritize", "/w", "--minutes", "5", "--exclude", "/w/a", "--exclude", "/w/b", "--json", "--api", "1"])
         #expect(SlotQueueRequest.cancel(jobID: "xcode:7").arguments == ["cancel", "xcode:7", "--json", "--api", "1"])
+        #expect(SlotQueueRequest.budget(pool: "xcode", budget: 6).arguments == ["budget", "xcode", "6", "--json", "--api", "1"])
         // Each parses in this build's CLI.
-        for request: SlotQueueRequest in [.status, .prioritize(worktree: "/w", minutes: 5, exclude: ["/w/a"]), .cancel(jobID: "xcode:7")] {
+        for request: SlotQueueRequest in [
+            .status, .prioritize(worktree: "/w", minutes: 5, exclude: ["/w/a"]), .cancel(jobID: "xcode:7"), .budget(pool: "-x", budget: 64),
+        ] {
             #expect(throws: Never.self) { try CLIParse.parse(request.arguments, environment: [:]) }
         }
     }

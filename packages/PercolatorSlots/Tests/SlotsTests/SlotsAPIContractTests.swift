@@ -200,6 +200,18 @@ import Testing
         #expect(SlotsQueueReply<SlotsPrioritized>.decode(Data(#"{"api":1,"kind":"prioritized"}"#.utf8), kind: SlotsPrioritized.kind) == .malformed)
     }
 
+    // MARK: budget (#1078)
+
+    @Test func theBudgetDocumentIsPinnedAndDecodesLeniently() throws {
+        let set = SlotsBudgetSet(pool: "xcode", budget: 4)
+        #expect(try SlotsAPI.line(set) == #"{"api":1,"budget":4,"kind":"budget","pool":"xcode"}"#)
+        #expect(try SlotsAPI.line(SlotsQueueError(code: .invalidConfig, message: "m"))
+            == #"{"api":1,"code":"invalidConfig","kind":"error","message":"m"}"#)
+        func reply(_ text: String) -> SlotsQueueReply<SlotsBudgetSet> { .decode(Data(text.utf8), kind: SlotsBudgetSet.kind) }
+        #expect(reply(try SlotsAPI.line(set)) == .value(set))
+        #expect(reply(#"{"api":1,"kind":"budget","future":true}"#) == .value(SlotsBudgetSet(pool: "", budget: 0)))
+    }
+
     // MARK: sim (#1060)
 
     @Test func theSimDocumentsArePinned() throws {

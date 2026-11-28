@@ -3,13 +3,14 @@ import os
 import Slots
 import SlotsClient
 
-/// One `xcslot status|prioritize|cancel --json` call (ADR 0030, #1058): how the daemon reads the queue on demand and
-/// acts on it. Priority files and signals are xcslot's.
+/// One `xcslot status|prioritize|cancel|budget --json` call (ADR 0030, #1058, #1078): how the daemon reads the queue on
+/// demand and acts on it. Every store write and signal is xcslot's.
 enum SlotQueueRequest: Sendable, Equatable {
     case status
     /// `worktree` and `exclude` canonical.
     case prioritize(worktree: String, minutes: Int, exclude: [String])
     case cancel(jobID: String)
+    case budget(pool: String, budget: Int)
 
     var arguments: [String] {
         let api = ["--json", "--api", "\(SlotsAPI.current)"]
@@ -19,6 +20,7 @@ enum SlotQueueRequest: Sendable, Equatable {
         case .prioritize(let worktree, let minutes, let exclude):
             return ["prioritize", worktree, "--minutes", "\(minutes)"] + exclude.flatMap { ["--exclude", $0] } + api
         case .cancel(let jobID): return ["cancel", jobID] + api
+        case .budget(let pool, let budget): return ["budget", pool, "\(budget)"] + api
         }
     }
 }
@@ -34,7 +36,7 @@ protocol SlotQueueControl: Sendable {
 struct XcslotQueueControl: SlotQueueControl {
     let binary: URL
     var runner: any CommandRunning = ProcessRunner()
-    /// A call only waits for a pool's lock.
+    /// A call only waits for a store lock (a pool's, or `config.json`'s).
     static let timeout = Duration.seconds(60)
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "slots")
 
@@ -70,6 +72,8 @@ struct InProcessQueueControl: SlotQueueControl {
             line = Self.line(QueueAPI.prioritize(worktree: worktree, duration: .seconds(minutes * 60), exclude: exclude, store: store))
         case .cancel(let jobID):
             line = SlotsJobID.parse(jobID).flatMap { Self.line(QueueAPI.cancel(pool: $0.pool, seq: $0.seq, store: store)) }
+        case .budget(let pool, let budget):
+            line = Self.line(QueueAPI.setBudget(pool: pool, budget: budget, store: store))
         }
         return line.map { Data(($0 + "\n").utf8) }
     }

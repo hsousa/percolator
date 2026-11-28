@@ -4,6 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 import Slots
+import SlotsClient
 
 /// A fixed queue that counts subscribes.
 actor FixedSlots: SlotSubscribing {
@@ -24,11 +25,12 @@ actor FixedSlots: SlotSubscribing {
     /// A finished timeline: the snapshot, then nothing.
     func followTimeline(_ jobID: String) async throws -> SlotTimelineFollow {
         follows.append(jobID)
-        let (changes, changed) = AsyncStream.makeStream(of: Void.self)
-        return SlotTimelineFollow(
-            snapshot: Self.timeline, cursor: SlotTimelineFiles.Cursor(events: 0, samples: 0, output: .init(segment: 0, offset: 0), ending: nil),
-            dir: URL(fileURLWithPath: "/nonexistent"), io: DispatchQueue(label: "fixed.slots"), clock: ContinuousClock(),
-            batch: .zero, watcher: nil, changes: changes, changed: changed, onStop: {}
+        let line = try SlotsAPI.line(SlotsTimelineSnapshot(
+            jobID: "xcode:1", meta: nil, events: [], samples: [], lines: ["done"], ended: true, exit: 0, cursor: "1.0.0.0.5"))
+        return try await SlotTimelineFollow.open(
+            jobID: jobID, clock: ContinuousClock(), backoff: [.zero],
+            start: { _ in SlotWatchChild(lines: AsyncStream { $0.yield(line); $0.finish() }, stop: {}, ended: { "exited" }) },
+            onStop: {}
         )
     }
 

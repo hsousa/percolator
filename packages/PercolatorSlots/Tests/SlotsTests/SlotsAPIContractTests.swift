@@ -212,6 +212,46 @@ import Testing
         #expect(reply(#"{"api":1,"kind":"budget","future":true}"#) == .value(SlotsBudgetSet(pool: "", budget: 0)))
     }
 
+    // MARK: follow, timelines (#1059)
+
+    @Test func theFollowLinesArePinned() throws {
+        let meta = SlotsTimelineMeta(pool: "xcode", seq: 1, pid: 9, label: "l", command: "c", project: "p", worktree: "/w", enqueuedAt: Self.at)
+        let event = SlotsTimelineEvent(at: Self.at, kind: "exit", exit: 2, seconds: 1.5)
+        let sample = SlotsTimelineSample(at: Self.at, cpuPercent: 50, footprintBytes: 7, processes: 2)
+        let snapshot = SlotsTimelineSnapshot(
+            jobID: "xcode:1", meta: meta, events: [event], samples: [sample], lines: ["a"], ended: true, exit: 2, cursor: "1.1.1.0.2.e2")
+        #expect(try SlotsAPI.line(snapshot) == (#"{"api":1,"cursor":"1.1.1.0.2.e2","ended":true,"events":[{"at":"%T","exit":2,"kind":"exit","seconds":1.5}],"#
+            + #""exit":2,"jobID":"xcode:1","kind":"snapshot","lines":["a"],"meta":{"command":"c","enqueuedAt":"%T","label":"l","pid":9,"pool":"xcode","#
+            + #""project":"p","seq":1,"weight":1,"worktree":"/w"},"samples":[{"at":"%T","cpuPercent":50,"footprintBytes":7,"processes":2}]}"#)
+            .replacingOccurrences(of: "%T", with: Self.atText))
+        let delta = SlotsTimelineDelta(jobID: "xcode:1", lines: ["b"], skipped: true, cursor: "1.0.0.0.4")
+        #expect(try SlotsAPI.line(delta)
+            == #"{"api":1,"cursor":"1.0.0.0.4","events":[],"jobID":"xcode:1","kind":"delta","lines":["b"],"samples":[],"skipped":true}"#)
+        #expect(SlotsFollowLine.decode(try SlotsAPI.line(snapshot)) == .snapshot(snapshot))
+        #expect(SlotsFollowLine.decode(try SlotsAPI.line(delta)) == .delta(delta))
+        let list = SlotsTimelines(timelines: [.init(jobID: "xcode:1", pool: "xcode", label: "l", endedAt: Self.at, ended: true, exit: 0)])
+        #expect(try SlotsAPI.line(list) == (#"{"api":1,"kind":"timelines","timelines":[{"command":"","ended":true,"endedAt":"%T","exit":0,"#
+            + #""jobID":"xcode:1","label":"l","pool":"xcode","project":"","worktree":""}]}"#).replacingOccurrences(of: "%T", with: Self.atText))
+    }
+
+    @Test func followLinesDecodeLeniently() throws {
+        #expect(SlotsFollowLine.decode(#"{"api":1,"kind":"delta","jobID":"j","events":[{"at":"%T","kind":"later","future":1},{"kind":"x"}],"#
+            .replacingOccurrences(of: "%T", with: Self.atText) + #""samples":"no","lines":[1,"l"],"ended":"yes","future":{}}"#)
+            == .delta(SlotsTimelineDelta(jobID: "j", events: [SlotsTimelineEvent(at: Self.at, kind: "later")], lines: ["l"], cursor: "")),
+            "a bad entry dropped, a wrong-typed field absent, unknown keys ignored")
+        #expect(SlotsFollowLine.decode(#"{"api":1,"kind":"snapshot","jobID":"j","meta":{"pool":"p"}}"#)
+            == .snapshot(SlotsTimelineSnapshot(jobID: "j", meta: nil, events: [], samples: [], lines: [], ended: false, cursor: "")))
+        #expect(SlotsFollowLine.decode(#"{"api":1,"kind":"error","code":"notFound","message":"m"}"#)
+            == .error(SlotsQueueError(code: .notFound, message: "m")))
+        #expect(SlotsFollowLine.decode(#"{"api":1,"kind":"later"}"#) == .other(kind: "later"))
+        #expect(SlotsFollowLine.decode(#"{"api":2,"kind":"delta"}"#) == .unsupported(api: 2))
+        for bad in ["", "garbage", #"{"api":1}"#, #"{"api":1,"kind":"delta"}"#, #"{"kind":"delta","jobID":"j"}"#] {
+            #expect(SlotsFollowLine.decode(bad) == .malformed, Comment(rawValue: bad))
+        }
+        let list = try SlotsAPI.decoder().decode(SlotsTimelines.self, from: Data(#"{"api":1,"timelines":[{"jobID":"a","ended":1},{"pool":"x"}]}"#.utf8))
+        #expect(list.timelines == [SlotsTimelines.Summary(jobID: "a", pool: "", ended: false)])
+    }
+
     // MARK: sim (#1060)
 
     @Test func theSimDocumentsArePinned() throws {

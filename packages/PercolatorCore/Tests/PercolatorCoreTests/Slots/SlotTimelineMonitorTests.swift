@@ -1,401 +1,371 @@
-import Darwin
 import Foundation
 import PercolatorProtocol
 import Slots
+import SlotsClient
+import Synchronization
 import Testing
 @testable import PercolatorCore
 
-/// `SlotMonitor.followTimeline` / `timelines` over timelines written by the real `TimelineWriter` (#706, ADR 0013).
-@Suite(.timeLimit(.minutes(1))) struct SlotTimelineMonitorTests {
-    static let at = Date(timeIntervalSince1970: 5_000)
+/// `xcslot follow` streams a test scripts line by line (`SlotTimelineStreaming`).
+final class FakeTimelineStream: SlotTimelineStreaming {
+    struct Started {
+        let jobID: String
+        let after: String?
+        let environment: [String: String]
+        let continuation: AsyncStream<String>.Continuation
+        var stopped = false
+    }
 
-    static func meta(seq: UInt64, worktree: String, enqueuedAt: Date = at, pid: Int32 = 4242) -> TimelineMeta {
-        TimelineMeta(
-            pool: "xcode", seq: seq, pid: pid, label: "test \(seq)", command: "swift test", project: "snout", worktree: worktree,
-            weight: 1, maxRun: nil, maxIdle: nil, startedAt: enqueuedAt, enqueuedAt: enqueuedAt, parent: nil
+    struct Refused: Error {}
+
+    private let state = Mutex<(started: [Started], refuse: Int, script: [[String]])>(([], 0, []))
+
+    /// - Parameter script: lines each start prints at once, in order (a start past the script prints nothing yet).
+    init(_ script: [[String]] = []) { state.withLock { $0.script = script } }
+
+    func follow(jobID: String, after: String?, store: SlotStore, environment: [String: String]) throws -> SlotWatchChild {
+        let (lines, continuation) = AsyncStream.makeStream(of: String.self)
+        let index = try state.withLock { state -> Int in
+            if state.refuse > 0 {
+                state.refuse -= 1
+                throw Refused()
+            }
+            state.started.append(Started(jobID: jobID, after: after, environment: environment, continuation: continuation))
+            if !state.script.isEmpty { for line in state.script.removeFirst() { continuation.yield(line) } }
+            return state.started.count - 1
+        }
+        return SlotWatchChild(
+            lines: lines,
+            stop: { [self] in
+                state.withLock { $0.started[index].stopped = true }
+                continuation.finish()
+            },
+            ended: { "exited" }
         )
     }
 
-    private func writer(_ rig: SlotRig, seq: UInt64 = 1, segmentBytes: Int = Timeline.segmentBytes, enqueuedAt: Date = at) throws -> TimelineWriter {
-        try TimelineStore(root: rig.store.root).create(meta: Self.meta(seq: seq, worktree: rig.worktreePath, enqueuedAt: enqueuedAt), segmentBytes: segmentBytes)
+    var count: Int { state.withLock { $0.started.count } }
+    func started(_ index: Int) -> Started { state.withLock { $0.started[index] } }
+    func refuse(_ starts: Int) { state.withLock { $0.refuse = starts } }
+    func write(_ index: Int, _ line: String) { _ = state.withLock { $0.started[index].continuation }.yield(line) }
+    /// The child exits.
+    func end(_ index: Int) { state.withLock { $0.started[index].continuation }.finish() }
+
+    static let at = Date(timeIntervalSince1970: 5_000)
+
+    static func snapshot(_ jobID: String = "xcode:1", ended: Bool = false, exit: Int32? = nil, cursor: String = "1.0.0.0.0") -> String {
+        let meta = SlotsTimelineMeta(pool: "xcode", seq: 1, pid: 9, label: "test 1", command: "swift test", project: "p", worktree: "/w")
+        return try! SlotsAPI.line(SlotsTimelineSnapshot(
+            jobID: jobID, meta: meta, events: [SlotsTimelineEvent(at: at, kind: "queued")],
+            samples: [SlotsTimelineSample(at: at, cpuPercent: 12, footprintBytes: 2048, processes: 3)], lines: ["one"], ended: ended,
+            exit: exit, cursor: cursor
+        ))
     }
 
-    private func monitor(_ rig: SlotRig, clock: ManualClock = ManualClock(), poll: Duration = .milliseconds(100)) -> SlotMonitor {
-        SlotMonitor(store: rig.store, sessions: rig.state, pollInterval: poll, clock: clock)
+    static func delta(
+        _ lines: [String] = [], events: [SlotsTimelineEvent] = [], skipped: Bool? = nil, ended: Bool? = nil, exit: Int32? = nil,
+        cursor: String
+    ) -> String {
+        try! SlotsAPI.line(SlotsTimelineDelta(jobID: "xcode:1", events: events, lines: lines, skipped: skipped, ended: ended, exit: exit, cursor: cursor))
     }
+}
 
-    @Test func snapshotHoldsMetaEventsSamplesAndTheLast500Lines() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var writer = try writer(rig)
-        defer { writer.close() }
-        try writer.append(events: [TimelineEvent(at: Self.at, kind: .queued), TimelineEvent(at: Self.at, kind: .admitted, output: .captured)])
-        try writer.append(samples: [TimelineSample(at: Self.at, cpuPercent: 120, footprintBytes: 2048, processes: 3)])
-        try writer.append(lines: (1...600).map { "line \($0)" })
-        let monitor = monitor(rig)
-        let follow = try await monitor.followTimeline("xcode:1")
-        defer { follow.stop() }
-        let snapshot = follow.snapshot
-        #expect(snapshot.jobID == "xcode:1")
-        #expect(snapshot.meta?.label == "test 1")
-        #expect(snapshot.meta?.worktree == rig.worktreePath)
-        #expect(snapshot.events.map(\.kind) == ["queued", "admitted"])
-        #expect(snapshot.events.last?.output == "captured")
-        #expect(snapshot.samples == [SlotTimelineSample(at: Self.at, cpuPercent: 120, footprintBytes: 2048, processes: 3)])
-        #expect(snapshot.lines.count == 500)
-        #expect(snapshot.lines.first == "line 101")
-        #expect(snapshot.lines.last == "line 600")
-        #expect(!snapshot.ended)
-        #expect(snapshot.exit == nil)
-        #expect(await monitor.timelineFollowCount == 1)
-    }
-
-    @Test func deltasCarryWhatWasAppendedInOrderThenTheEnd() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var writer = try writer(rig)
-        defer { writer.close() }
+/// `SlotMonitor.followTimeline` / `timelines` over a fake `xcslot follow` and a fake `timelines` answer (#1059): the
+/// daemon reads timelines only through xcslot's JSON.
+@Suite(.timeLimit(.minutes(1))) struct SlotTimelineMonitorTests {
+    struct Fixture {
+        let rig: SlotRig
+        let stream: FakeTimelineStream
+        let control = FakeSlotQueueControl()
         let clock = ManualClock()
-        let monitor = monitor(rig, clock: clock)
-        let follow = try await monitor.followTimeline("xcode:1")
-        try writer.append(events: [TimelineEvent(at: Self.at, kind: .admitted)])
-        try writer.append(lines: ["a", "b"])
-        var collected = SlotTimelineDelta(jobID: "xcode:1", followID: 0)
-        var paced = false
-        while collected.lines.count < 2 || collected.events.isEmpty {
-            let delta = try #require(await next(follow, clock, paced: paced))
-            paced = true
-            collected.events += delta.events
-            collected.lines += delta.lines
-            #expect(delta.ended == nil)
+        let monitor: SlotMonitor
+
+        init(_ script: [[String]] = [[FakeTimelineStream.snapshot()]]) async throws {
+            rig = try await SlotRig.make()
+            stream = FakeTimelineStream(script)
+            monitor = SlotMonitor(
+                store: rig.store, sessions: rig.state, pollInterval: TestTiming.beyondTheTimeLimit, clock: clock, control: control,
+                timelineStream: stream
+            )
         }
-        #expect(collected.events.map(\.kind) == ["admitted"])
-        #expect(collected.lines == ["a", "b"])
-        try writer.append(events: [TimelineEvent(at: Self.at, kind: .exit, exit: 2, seconds: 1)])
-        let last = try #require(await next(follow, clock, paced: true))
-        #expect(last.ended == true)
-        #expect(last.exit == 2)
+    }
+
+    @Test func theSnapshotAndDeltasAreXcslotsLinesOnTheWire() async throws {
+        let f = try await Fixture()
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:1")
+        let snapshot = follow.snapshot
+        #expect(snapshot.jobID == "xcode:1" && snapshot.followID == 0)
+        #expect(snapshot.meta == SlotTimelineMeta(pool: "xcode", seq: 1, pid: 9, label: "test 1", command: "swift test", project: "p", worktree: "/w"))
+        #expect(snapshot.events == [SlotTimelineEvent(at: FakeTimelineStream.at, kind: "queued")])
+        #expect(snapshot.samples == [SlotTimelineSample(at: FakeTimelineStream.at, cpuPercent: 12, footprintBytes: 2048, processes: 3)])
+        #expect(snapshot.lines == ["one"] && !snapshot.ended && snapshot.exit == nil)
+        let started = f.stream.started(0)
+        #expect(started.jobID == "xcode:1" && started.after == nil)
+        #expect(started.environment["XCSLOT_MEMORY_PRESSURE"] == "normal", "the resolved environment")
+        #expect(await f.monitor.timelineFollowCount == 1)
+        f.stream.write(0, FakeTimelineStream.delta(["two"], skipped: true, cursor: "1.0.0.0.4"))
+        #expect(await follow.next() == SlotTimelineDelta(jobID: "xcode:1", followID: 0, lines: ["two"], skipped: true))
+        let exit = SlotsTimelineEvent(at: FakeTimelineStream.at, kind: "exit", exit: 2, seconds: 1)
+        f.stream.write(0, FakeTimelineStream.delta(events: [exit], ended: true, exit: 2, cursor: "1.1.0.0.4.e2"))
+        let last = try #require(await follow.next())
+        #expect(last.ended == true && last.exit == 2 && last.events.map(\.kind) == ["exit"])
         #expect(await follow.next() == nil, "nothing follows the end")
-        #expect(await monitor.timelineFollowCount == 0, "the watch stops at the end")
+        #expect(f.stream.started(0).stopped, "the child is stopped at the end")
+        #expect(await f.monitor.timelineFollowCount == 0)
     }
 
-    @Test func changesDuringTheBatchIntervalCoalesceIntoOneDelta() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var writer = try writer(rig)
-        defer { writer.close() }
-        let clock = ManualClock()
-        let monitor = monitor(rig, clock: clock)
-        let follow = try await monitor.followTimeline("xcode:1")
+    @Test func anEndedSnapshotIsTheWholeFollow() async throws {
+        let f = try await Fixture([[FakeTimelineStream.snapshot(ended: true, exit: 0)]])
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:1")
+        #expect(follow.snapshot.ended && follow.snapshot.exit == 0)
+        #expect(await follow.next() == nil)
+        #expect(f.stream.started(0).stopped)
+        #expect(await f.monitor.timelineFollowCount == 0)
+    }
+
+    @Test func refusalsMapToProtocolErrors() async throws {
+        let notFound = try SlotsAPI.line(SlotsQueueError(code: .notFound, message: "No timeline for job xcode:1"))
+        let failed = try SlotsAPI.line(SlotsQueueError(code: .failed, message: "boom"))
+        let f = try await Fixture([[notFound], [failed], ["garbage"], [#"{"api":2,"kind":"snapshot"}"#], [], [#"{"api":1,"kind":"later"}"#]])
+        defer { f.rig.temp.remove() }
+        await expectCode(.invalidRequest) { _ = try await f.monitor.followTimeline("xcode") }
+        await expectCode(.invalidRequest) { _ = try await f.monitor.followTimeline("xcode:x") }
+        await expectCode(.notFound) { _ = try await f.monitor.followTimeline("-x:1") }
+        #expect(f.stream.count == 0, "a malformed id or an option-like pool never reaches xcslot")
+        await expectCode(.notFound) { _ = try await f.monitor.followTimeline("xcode:1") }
+        await expectCode(.internalError) { _ = try await f.monitor.followTimeline("xcode:1") }
+        await expectCode(.internalError) { _ = try await f.monitor.followTimeline("xcode:1") }
+        await expectCode(.internalError) { _ = try await f.monitor.followTimeline("xcode:1") }
+        // A child that ends without a line, then one printing only an unknown kind before it ends.
+        let ending = Task { try await f.monitor.followTimeline("xcode:1") }
+        #expect(await waitFor { f.stream.count == 5 })
+        f.stream.end(4)
+        await expectCode(.internalError) { _ = try await ending.value }
+        let unknown = Task { try await f.monitor.followTimeline("xcode:1") }
+        #expect(await waitFor { f.stream.count == 6 })
+        f.stream.end(5)
+        await expectCode(.internalError) { _ = try await unknown.value }
+        f.stream.refuse(1)
+        await expectCode(.internalError) { _ = try await f.monitor.followTimeline("xcode:1") }
+        #expect((0..<6).allSatisfy { f.stream.started($0).stopped }, "every refused child is stopped")
+        #expect(await f.monitor.timelineFollowCount == 0)
+    }
+
+    /// A child that dies mid-follow is resumed after the backoff from the last line's cursor: no gap, no repeat.
+    @Test func aDeadChildIsResumedFromItsLastCursor() async throws {
+        let f = try await Fixture()
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:1")
         defer { follow.stop() }
-        try writer.append(lines: ["first"])
-        #expect(try #require(await follow.next()).lines == ["first"])
-        async let pending = follow.next()
-        await clock.waitForSleepers(1)
-        #expect(clock.sleeperCount == 1, "paced: the next read waits for the batch interval")
-        try writer.append(lines: ["second"])
-        try writer.append(samples: [TimelineSample(at: Self.at, cpuPercent: 1, footprintBytes: 1, processes: 1)])
-        try writer.append(lines: ["third"])
-        clock.advance(by: SlotMonitor.timelineBatch)
-        let delta = try #require(await pending)
-        #expect(delta.lines == ["second", "third"])
-        #expect(delta.samples.count == 1)
+        f.stream.write(0, FakeTimelineStream.delta(["two"], cursor: "1.0.0.0.8"))
+        #expect(await follow.next()?.lines == ["two"])
+        f.stream.end(0)
+        async let next = follow.next()
+        await f.clock.waitForSleepers(1)
+        #expect(f.stream.count == 1, "waits for the backoff first")
+        f.clock.advance(by: SlotMonitor.respawnBackoff[0])
+        #expect(await waitFor { f.stream.count == 2 })
+        #expect(f.stream.started(1).after == "1.0.0.0.8")
+        f.stream.write(1, FakeTimelineStream.delta(["three"], cursor: "1.0.0.0.14"))
+        #expect(await next?.lines == ["three"])
+        #expect(await f.monitor.timelineFollowCount == 1)
     }
 
-    @Test func aRotationThatDropsUnreadLinesIsReportedSkipped() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var writer = try writer(rig, segmentBytes: 12)
-        defer { writer.close() }
-        try writer.append(lines: ["l1", "l2"])
-        let clock = ManualClock()
-        let monitor = monitor(rig, clock: clock)
-        let follow = try await monitor.followTimeline("xcode:1")
-        defer { follow.stop() }
-        #expect(follow.snapshot.lines == ["l1", "l2"])
-        // Rotates past the segment the follow points into before it reads again.
-        try writer.append(lines: ["long line 3", "long line 4", "long line 5"])
-        var delta = try #require(await follow.next())
-        while delta.skipped != true { delta = try #require(await next(follow, clock, paced: true)) }
-        #expect(delta.lines.last == "long line 5")
+    /// The snapshot's cursor is the resume point when no delta came yet; a resume that finds the timeline pruned ends it.
+    @Test func aResumeOfAPrunedTimelineEndsTheFollow() async throws {
+        let notFound = try SlotsAPI.line(SlotsQueueError(code: .notFound, message: "gone"))
+        let f = try await Fixture([[FakeTimelineStream.snapshot(cursor: "1.2.0.0.3")], [notFound]])
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:1")
+        f.stream.end(0)
+        async let next = follow.next()
+        await f.clock.waitForSleepers(1)
+        f.clock.advance(by: SlotMonitor.respawnBackoff[0])
+        #expect(await next == nil)
+        #expect(f.stream.started(1).after == "1.2.0.0.3")
+        #expect(await f.monitor.timelineFollowCount == 0)
     }
 
-    @Test func stopEndsTheWatchAndAWaitingNext() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var writer = try writer(rig)
-        defer { writer.close() }
-        let monitor = monitor(rig)
-        let follow = try await monitor.followTimeline("xcode:1")
+    /// Starts that fail (or end without a line) back off longer each time; after `maxRestarts` in a row it gives up.
+    @Test func restartsWithoutALineGiveUp() async throws {
+        let f = try await Fixture()
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:1")
+        f.stream.refuse(1)
+        f.stream.end(0)
+        let next = Task { await follow.next() }
+        for attempt in 0..<SlotTimelineFollow.maxRestarts {
+            await f.clock.waitForSleepers(1)
+            f.clock.advance(by: SlotMonitor.respawnBackoff[attempt])
+            // The first restart is refused; the later ones start and exit without a line.
+            if attempt > 0 {
+                #expect(await waitFor { f.stream.count == attempt + 1 })
+                f.stream.end(attempt)
+            }
+        }
+        #expect(await next.value == nil)
+        #expect(f.stream.count == SlotTimelineFollow.maxRestarts, "the first child plus the two restarts that started")
+        #expect(await f.monitor.timelineFollowCount == 0)
+    }
+
+    @Test func stopEndsAWaitingNextAndTheChild() async throws {
+        let f = try await Fixture()
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:1")
         async let waiting = follow.next()
-        #expect(await monitor.timelineFollowCount == 1)
+        #expect(await f.monitor.timelineFollowCount == 1)
         follow.stop()
         #expect(await waiting == nil)
-        #expect(await monitor.timelineFollowCount == 0)
+        #expect(f.stream.started(0).stopped)
+        #expect(await f.monitor.timelineFollowCount == 0)
         follow.stop()
+    }
+
+    @Test func aStopDuringTheBackoffStartsNoChild() async throws {
+        let f = try await Fixture()
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:1")
+        f.stream.end(0)
+        let next = Task { await follow.next() }
+        await f.clock.waitForSleepers(1)
+        follow.stop()
+        f.clock.advance(by: SlotMonitor.respawnBackoff[0])
+        #expect(await next.value == nil)
+        #expect(f.stream.count == 1)
     }
 
     @Test func shutdownStopsEveryFollowAndRefusesNewOnes() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var writer = try writer(rig)
-        defer { writer.close() }
-        let monitor = monitor(rig)
-        let follow = try await monitor.followTimeline("xcode:1")
-        await monitor.shutdown()
+        let f = try await Fixture()
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:1")
+        await f.monitor.shutdown()
         #expect(await follow.next() == nil)
-        #expect(await monitor.timelineFollowCount == 0)
-        await expectCode(.internalError) { _ = try await monitor.followTimeline("xcode:1") }
+        #expect(f.stream.started(0).stopped)
+        #expect(await f.monitor.timelineFollowCount == 0)
+        await expectCode(.internalError) { _ = try await f.monitor.followTimeline("xcode:1") }
     }
 
-    @Test func malformedIdsAndMissingTimelinesAreRefused() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let monitor = monitor(rig)
-        await expectCode(.invalidRequest) { _ = try await monitor.followTimeline("xcode") }
-        await expectCode(.invalidRequest) { _ = try await monitor.followTimeline("xcode:x") }
-        // No `live/` at all (an older xcslot), then a dir for another job only.
-        await expectCode(.notFound) { _ = try await monitor.followTimeline("xcode:1") }
-        var other = try writer(rig, seq: 2)
-        other.close()
-        await expectCode(.notFound) { _ = try await monitor.followTimeline("xcode:1") }
-        await expectCode(.notFound) { _ = try await monitor.followTimeline("vm:2") }
-        #expect(await monitor.timelineFollowCount == 0)
+    @Test func timelinesAreXcslotsListMappedToSessions() async throws {
+        let f = try await Fixture()
+        defer { f.rig.temp.remove() }
+        let list = SlotsTimelines(timelines: [
+            .init(jobID: "xcode:4", pool: "xcode", label: "nested", worktree: f.rig.projectPath + "/sub", ended: false),
+            .init(jobID: "xcode:3", pool: "xcode", label: "wt", worktree: f.rig.worktreePath, ended: false),
+            .init(jobID: "xcode:1", pool: "xcode", label: "elsewhere", command: "swift test", worktree: "/elsewhere",
+                  endedAt: FakeTimelineStream.at, ended: true, exit: 1),
+        ])
+        f.control.answer("timelines", with: try SlotsAPI.line(list))
+        let all = try await f.monitor.timelines()
+        #expect(f.control.requests == [.timelines])
+        #expect(all.map(\.jobID) == ["xcode:4", "xcode:3", "xcode:1"], "xcslot's order")
+        #expect(all.map(\.sessionID) == [f.rig.home.id, f.rig.worktree.id, nil])
+        #expect(all[2].ended && all[2].exit == 1 && all[2].endedAt == FakeTimelineStream.at && all[2].command == "swift test")
+        for broken in [nil, "garbage", #"{"api":2,"kind":"timelines"}"#, #"{"api":1,"kind":"error","code":"failed","message":"m"}"#] {
+            f.control.answer("timelines", with: broken)
+            await expectCode(.internalError) { _ = try await f.monitor.timelines() }
+        }
     }
 
-    @Test func aWriterGoneWithoutAnExitEndsTheTimelineWithoutOne() async throws {
+    /// Lines it can't use are no progress: a child that prints only those and dies still counts toward `maxRestarts`.
+    @Test func unusableLinesDoNotResetTheRestarts() async throws {
+        let f = try await Fixture([[FakeTimelineStream.snapshot()], ["garbage"], ["garbage"], ["garbage"]])
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:1")
+        f.stream.end(0)
+        let next = Task { await follow.next() }
+        for attempt in 0..<SlotTimelineFollow.maxRestarts {
+            await f.clock.waitForSleepers(1)
+            f.clock.advance(by: SlotMonitor.respawnBackoff[attempt])
+            #expect(await waitFor { f.stream.count == attempt + 2 })
+            f.stream.end(attempt + 1)
+        }
+        #expect(await next.value == nil, "gave up")
+        #expect(f.stream.count == SlotTimelineFollow.maxRestarts + 1)
+    }
+
+    /// Without a cursor (an older or broken xcslot) nothing can be resumed: an early end ends the follow.
+    @Test func aStreamWithoutACursorIsNotResumed() async throws {
+        let f = try await Fixture([[FakeTimelineStream.snapshot(cursor: "")]])
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:1")
+        f.stream.end(0)
+        #expect(await follow.next() == nil)
+        #expect(f.stream.count == 1, "no restart")
+        #expect(await f.monitor.timelineFollowCount == 0)
+    }
+
+    /// The client's job id is the one on every answer and push, however xcslot spells it.
+    @Test func answersCarryTheRequestedJobID() async throws {
+        let f = try await Fixture()
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:01")
+        defer { follow.stop() }
+        #expect(f.stream.started(0).jobID == "xcode:1")
+        #expect(follow.snapshot.jobID == "xcode:01")
+        f.stream.write(0, FakeTimelineStream.delta(["two"], cursor: "1.0.0.0.4"))
+        #expect(await follow.next()?.jobID == "xcode:01")
+    }
+
+    /// A trimmed snapshot (xcslot's line cap) says so on the wire.
+    @Test func aTrimmedSnapshotSaysSo() async throws {
+        let trimmed = try SlotsAPI.line(SlotsTimelineSnapshot(
+            jobID: "xcode:1", meta: nil, events: [], samples: [], lines: [], ended: false, cursor: "1.0.0.0.0", trimmed: true))
+        let f = try await Fixture([[trimmed]])
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:1")
+        defer { follow.stop() }
+        #expect(follow.snapshot.trimmed == true)
+    }
+
+    /// A line it can't use mid-follow (garbage, another version, a kind it doesn't know, a late snapshot) is skipped.
+    @Test func unusableLinesMidFollowAreSkipped() async throws {
+        let f = try await Fixture()
+        defer { f.rig.temp.remove() }
+        let follow = try await f.monitor.followTimeline("xcode:1")
+        defer { follow.stop() }
+        for line in ["garbage", #"{"api":2,"kind":"delta"}"#, #"{"api":1,"kind":"later"}"#, FakeTimelineStream.snapshot()] {
+            f.stream.write(0, line)
+        }
+        f.stream.write(0, FakeTimelineStream.delta(["kept"], cursor: "1.0.0.0.5"))
+        #expect(await follow.next()?.lines == ["kept"])
+    }
+
+    /// The bundled binary's lines and end reach the follow (`/bin/echo` prints the arguments it was given).
+    @Test func theBundledStreamRunsFollowWithItsArguments() async throws {
         let rig = try await SlotRig.make()
         defer { rig.temp.remove() }
-        // Already gone when followed.
-        var crashed = try writer(rig, seq: 1)
-        try crashed.append(events: [TimelineEvent(at: Self.at, kind: .admitted)])
-        crashed.close()
-        let monitor = monitor(rig)
-        let gone = try await monitor.followTimeline("xcode:1")
-        #expect(gone.snapshot.ended)
-        #expect(gone.snapshot.exit == nil)
-        #expect(await gone.next() == nil)
-        // Gone while followed: the poll notices the free lock.
-        var live = try writer(rig, seq: 2)
-        let follow = try await monitor.followTimeline("xcode:2")
-        #expect(!follow.snapshot.ended)
-        live.close()
+        let child = try XcslotTimelineStream(binary: URL(fileURLWithPath: "/bin/echo"))
+            .follow(jobID: "vm:2", after: "1.0.0.0.4", store: rig.store, environment: [:])
+        var lines: [String] = []
+        for await line in child.lines { lines.append(line) }
+        #expect(lines == ["follow vm:2 --json --api 1 --after 1.0.0.0.4"])
+        #expect(await waitFor { child.ended() == "status(0)" })
+        child.stop()
+        #expect(XcslotTimelineStream.arguments(jobID: "xcode:1", after: nil) == ["follow", "xcode:1", "--json", "--api", "1"])
+        #expect(XcslotTimelineStream.arguments(jobID: "vm:2", after: "1.0.0.0.4")
+            == ["follow", "vm:2", "--json", "--api", "1", "--after", "1.0.0.0.4"])
+        #expect(SlotQueueRequest.timelines.arguments == ["timelines", "--json", "--api", "1"])
+    }
+
+    /// Without a bundled xcslot: the same lines in process, from the store's `live/`.
+    @Test func theInProcessStreamFollowsTheStoresTimeline() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let monitor = SlotMonitor(store: rig.store, sessions: rig.state, pollInterval: .milliseconds(20))
+        await expectCode(.notFound) { _ = try await monitor.followTimeline("xcode:1") }
+        var writer = try TimelineStore(root: rig.store.root).create(meta: TimelineMeta(
+            pool: "xcode", seq: 1, pid: 4242, label: "l", command: "c", project: "p", worktree: rig.worktreePath, weight: 1, maxRun: nil,
+            maxIdle: nil, startedAt: nil, enqueuedAt: FakeTimelineStream.at, parent: nil
+        ))
+        try writer.append(lines: ["a"])
+        let follow = try await monitor.followTimeline("xcode:1")
+        #expect(follow.snapshot.lines == ["a"] && follow.snapshot.meta?.label == "l")
+        writer.close()  // the writer dies: the poll ends the timeline without an exit
         let end = try #require(await follow.next())
-        #expect(end.ended == true)
-        #expect(end.exit == nil)
-        #expect(await monitor.timelineFollowCount == 0)
-    }
-
-    @Test func yieldedAndUnqueuedEndTheTicket() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var yielded = try writer(rig, seq: 1)
-        defer { yielded.close() }
-        try yielded.append(events: [TimelineEvent(at: Self.at, kind: .yielded, message: "yield")])
-        var unqueued = try writer(rig, seq: 2)
-        defer { unqueued.close() }
-        try unqueued.append(events: [TimelineEvent(at: Self.at, kind: .unqueued, message: "queue failed")])
-        let monitor = monitor(rig)
-        for job in ["xcode:1", "xcode:2"] {
-            let follow = try await monitor.followTimeline(job)
-            #expect(follow.snapshot.ended, "\(job) ended though its writer still holds the lock")
-            #expect(follow.snapshot.exit == nil)
-        }
-    }
-
-    @Test func hostileEntriesInLiveAreIgnoredOrReadAsAbsent() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let live = rig.store.root.appending(path: Timeline.directory, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: live, withIntermediateDirectories: true)
-        // A symlinked dir, a plain file and a temp dir named like timelines.
-        let elsewhere = rig.temp.url.appending(path: "elsewhere", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(at: live.appending(path: "xcode-1-10"), withDestinationURL: elsewhere)
-        try Data("x".utf8).write(to: live.appending(path: "xcode-2-10"))
-        try FileManager.default.createDirectory(at: live.appending(path: ".tmp-xcode-3-10"), withIntermediateDirectories: true)
-        // A real dir whose files are a FIFO and garbage.
-        let dir = live.appending(path: "xcode-4-10", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        #expect(mkfifo(dir.appending(path: Timeline.eventsFile).path, 0o644) == 0)
-        try Data("not json\n{\"at\":1}\n".utf8).write(to: dir.appending(path: Timeline.samplesFile))
-        try Data("{".utf8).write(to: dir.appending(path: Timeline.metaFile))
-        let monitor = monitor(rig)
-        for job in ["xcode:1", "xcode:2", "xcode:3"] {
-            await expectCode(.notFound) { _ = try await monitor.followTimeline(job) }
-        }
-        let follow = try await monitor.followTimeline("xcode:4")
-        #expect(follow.snapshot.meta == nil)
-        #expect(follow.snapshot.events.isEmpty)
-        #expect(follow.snapshot.samples.isEmpty)
-        #expect(follow.snapshot.ended, "no .lock: no writer")
+        #expect(end.ended == true && end.exit == nil)
         let list = try await monitor.timelines()
-        #expect(list.map(\.jobID) == ["xcode:4"])
-    }
-
-    @Test func timelinesListsNewestFirstWithSessionsAndEnds() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var old = try writer(rig, seq: 1, enqueuedAt: Self.at)
-        try old.append(events: [TimelineEvent(at: Self.at.addingTimeInterval(9), kind: .exit, exit: 1, seconds: 9)])
-        old.close()
-        var running = try writer(rig, seq: 3, enqueuedAt: Self.at.addingTimeInterval(20))
-        defer { running.close() }
-        var crashed = try TimelineStore(root: rig.store.root).create(
-            meta: Self.meta(seq: 2, worktree: "/elsewhere", enqueuedAt: Self.at.addingTimeInterval(10))
-        )
-        crashed.close()
-        // A run in a folder inside the project root belongs to its root session.
-        var nested = try TimelineStore(root: rig.store.root).create(
-            meta: Self.meta(seq: 4, worktree: rig.projectPath + "/sub", enqueuedAt: Self.at.addingTimeInterval(30))
-        )
-        defer { nested.close() }
-        let monitor = monitor(rig)
-        let all = try await monitor.timelines()
-        #expect(all.first?.jobID == "xcode:4")
-        #expect(all.first?.sessionID == rig.home.id)
-        let list = Array(all.dropFirst())
-        #expect(list.map(\.jobID) == ["xcode:3", "xcode:2", "xcode:1"])
-        #expect(list[0].ended == false && list[0].endedAt == nil && list[0].exit == nil)
-        #expect(list[0].sessionID == rig.worktree.id)
-        #expect(list[1].ended && list[1].exit == nil && list[1].endedAt != nil, "crashed: ended at its last write")
-        #expect(list[1].sessionID == nil, "a worktree no session holds")
-        #expect(list[2].ended && list[2].exit == 1 && list[2].endedAt == Self.at.addingTimeInterval(9))
-        #expect(list[2].label == "test 1")
-        #expect(list[2].command == "swift test")
-    }
-
-    @Test func aReadStoppedAtItsCapSaysMoreAndTheNextReadContinues() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var writer = try writer(rig)
-        defer { writer.close() }
-        let small = SlotTimelineFiles.Cursor(events: 0, samples: 0, output: .init(segment: 0, offset: 0), ending: nil)
-        try writer.append(events: [TimelineEvent(at: Self.at, kind: .queued)])
-        #expect(!SlotTimelineFiles.delta(writer.dir, jobID: "xcode:1", after: small).more, "read to the end: nothing more")
-        let count = try appendPastOneRead(&writer)
-        let capped = SlotTimelineFiles.delta(writer.dir, jobID: "xcode:1", after: small)
-        #expect(capped.more, "one 4 MiB read per file: the rest waits")
-        #expect(capped.delta.events.count < count + 1)
-        let rest = SlotTimelineFiles.delta(writer.dir, jobID: "xcode:1", after: capped.cursor)
-        #expect(!rest.more)
-        #expect(capped.delta.events.count + rest.delta.events.count == count + 1, "every record once, none lost")
-        #expect(rest.cursor.events > capped.cursor.events)
-    }
-
-    /// A capped read that saw the exit is not the end while records remain; the read that finishes them is, with the exit.
-    @Test func anExitSeenByACappedReadEndsTheTimelineOnceTheRestIsRead() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var writer = try writer(rig)
-        defer { writer.close() }
-        try writer.append(events: [TimelineEvent(at: Self.at, kind: .exit, exit: 6, seconds: 1)])
-        // Samples past one read: the events read sees the exit while samples remain.
-        let samples = (0..<70_000).map { TimelineSample(at: Self.at, cpuPercent: Double($0), footprintBytes: 1, processes: 1) }
-        try writer.append(samples: samples)
-        let start = SlotTimelineFiles.Cursor(events: 0, samples: 0, output: .init(segment: 0, offset: 0), ending: nil)
-        let capped = SlotTimelineFiles.delta(writer.dir, jobID: "xcode:1", after: start)
-        #expect(capped.more)
-        #expect(capped.delta.events.map(\.kind) == ["exit"])
-        #expect(capped.delta.ended == nil, "records remain")
-        #expect(capped.delta.exit == nil)
-        let rest = SlotTimelineFiles.delta(writer.dir, jobID: "xcode:1", after: capped.cursor)
-        #expect(!rest.more)
-        #expect(rest.delta.events.isEmpty, "the exit was delivered already")
-        #expect(capped.delta.samples.count + rest.delta.samples.count == samples.count)
-        #expect(rest.delta.ended == true)
-        #expect(rest.delta.exit == 6)
-    }
-
-    /// 4 fds per follow: the dir, events, samples and the newest segment only; the poll reports only a writer gone free.
-    @Test func theWatcherWatchesOnlyGrowingFilesAndPollsOnlyLiveness() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var writer = try writer(rig, segmentBytes: 8)
-        try writer.append(events: [TimelineEvent(at: Self.at, kind: .queued)])
-        try writer.append(samples: [TimelineSample(at: Self.at, cpuPercent: 1, footprintBytes: 1, processes: 1)])
-        try writer.append(lines: ["seg one", "seg two"]) // rotates: two segments
-        let watcher = TimelineWatcher(dir: writer.dir, interval: .seconds(3600)) {}
-        defer { watcher.stop() }
-        await watcher.armed()
-        let names = try FileManager.default.contentsOfDirectory(atPath: writer.dir.path)
-        let newest = try #require(names.compactMap(OutputSegments.parseIndex).max())
-        let files = [Timeline.eventsFile, Timeline.samplesFile, OutputSegments.fileName(newest)].map { writer.dir.appending(path: $0).path }
-        #expect(await watcher.watchedPaths() == Set([writer.dir.path] + files))
-        #expect(await watcher.pollNow() == false, "a live writer and nothing new: no change")
-        writer.close()
-        // A child forked by a parallel test may hold the lock fd until its exec: free eventually.
-        #expect(await waitFor { await watcher.pollNow() }, "the writer's lock went free")
-        #expect(await watcher.pollNow() == false, "reported once")
-    }
-
-    /// A watched file replaced (removed, then written anew) is watched again, as its new file.
-    @Test func aReplacedFileIsWatchedAgain() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var writer = try writer(rig)
-        defer { writer.close() }
-        try writer.append(samples: [TimelineSample(at: Self.at, cpuPercent: 1, footprintBytes: 1, processes: 1)])
-        let changes = SlotCounter()
-        let watcher = TimelineWatcher(dir: writer.dir, interval: .seconds(3600)) { changes.increment() }
-        defer { watcher.stop() }
-        await watcher.armed()
-        let samples = writer.dir.appending(path: Timeline.samplesFile)
-        #expect(await watcher.watchedPaths().contains(samples.path))
-        try FileManager.default.removeItem(at: samples)
-        #expect(await waitFor { await !watcher.watchedPaths().contains(samples.path) }, "the removed file's source is dropped")
-        try Data("{}\n".utf8).write(to: samples)
-        #expect(await waitFor { await watcher.watchedPaths().contains(samples.path) }, "the new file is watched")
-        #expect(changes.value > 0)
-    }
-
-    /// A dir that can't be listed keeps its sources (no false change on the next readable listing).
-    @Test func anUnlistableDirKeepsItsWatch() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        var writer = try writer(rig)
-        defer { writer.close() }
-        try writer.append(lines: ["x"])
-        let watcher = TimelineWatcher(dir: writer.dir, interval: .seconds(3600)) {}
-        defer { watcher.stop() }
-        await watcher.armed()
-        let before = await watcher.watchedPaths()
-        #expect(chmod(writer.dir.path, 0o000) == 0)
-        #expect(await watcher.pollNow() == false)
-        #expect(chmod(writer.dir.path, 0o755) == 0)
-        #expect(await watcher.watchedPaths() == before)
-        #expect(await watcher.pollNow() == false, "nothing was dropped, so nothing is re-added")
-    }
-
-    @Test func summariesAreCappedToTheMostRecentlyModifiedDirs() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        for seq in UInt64(1)...4 {
-            var writer = try writer(rig, seq: seq, enqueuedAt: Self.at.addingTimeInterval(Double(seq)))
-            writer.close()
-        }
-        let live = rig.store.root.appending(path: Timeline.directory, directoryHint: .isDirectory)
-        // Oldest mtime on the newest enqueue: the cap reads by mtime, the order is by enqueue time.
-        var times = [timespec(tv_sec: 1, tv_nsec: 0), timespec(tv_sec: 1, tv_nsec: 0)]
-        #expect(utimensat(AT_FDCWD, live.appending(path: "xcode-4-4242").path, &times, AT_SYMLINK_NOFOLLOW) == 0)
-        let capped = SlotTimelineFiles.summaries(live: live, limit: 2)
-        #expect(capped.map(\.jobID) == ["xcode:3", "xcode:2"])
-    }
-
-    /// Appends `wait` events past one 4 MiB read; returns how many.
-    private func appendPastOneRead(_ writer: inout TimelineWriter) throws -> Int {
-        let padding = String(repeating: "w", count: 1_000)
-        let count = TimelineReader.readLimit / 1_000 + 200
-        try writer.append(events: (0..<count).map { TimelineEvent(at: Self.at, kind: .wait, message: "\($0) \(padding)") })
-        return count
-    }
-
-    /// The next delta; `paced` (a delta was just returned): advances `clock` past the batch interval it sleeps first.
-    private func next(_ follow: SlotTimelineFollow, _ clock: ManualClock, paced: Bool) async -> SlotTimelineDelta? {
-        guard paced else { return await follow.next() }
-        async let pending = follow.next()
-        await clock.waitForSleepers(1)
-        clock.advance(by: SlotMonitor.timelineBatch)
-        return await pending
+        #expect(list.map(\.jobID) == ["xcode:1"] && list.first?.sessionID == rig.worktree.id)
     }
 }

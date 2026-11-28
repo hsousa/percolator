@@ -1,0 +1,1 @@
+INTERNAL: The daemon follows build timelines through xcslot follow instead of reading its files. (#1059)

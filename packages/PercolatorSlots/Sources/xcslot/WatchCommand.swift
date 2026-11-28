@@ -11,24 +11,41 @@ enum WatchCommand {
     static func run(pool: String?, api: Int?, devices: Bool, environment: [String: String]) -> Int32 {
         if let refusal = APIVersion.refusal(api) { return refusal }
         signal(SIGPIPE, SIG_IGN)
-        let parent = getppid()
-        guard parent > 1 else { return ExitCode.ok }  // orphaned before it started
-        let parentExit = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
-        parentExit.setEventHandler { exit(ExitCode.ok) }
-        parentExit.resume()
-        // The parent may have gone before the source armed: reparented = gone.
-        if getppid() != parent { return ExitCode.ok }
+        guard let parentExit = ParentExit.arm(queue: .main) else { return ExitCode.ok }
         let store = SlotStore(root: SlotStore.defaultRoot(environment: environment), liveness: .cli(environment: environment))
         let watch = StatusWatch(store: store, environment: environment, devices: devices, pool: pool) { line in
-            if !write(line + "\n") { exit(ExitCode.ok) }
+            if !StdoutLines.write(line) { exit(ExitCode.ok) }
             return true
         }
         withExtendedLifetime((watch, parentExit)) { dispatchMain() }
     }
+}
 
-    /// The whole of `text` to fd 1; false once it can't be written (the reader went away).
-    private static func write(_ text: String) -> Bool {
-        let bytes = Array(text.utf8)
+/// Exits (0) when the parent process does (kqueue on its pid): a client that dies never leaves a long-lived command
+/// behind, even while nothing changes for hours.
+enum ParentExit {
+    /// The armed source (keep it alive); nil when the parent is already gone (reparented).
+    static func arm(queue: DispatchQueue) -> (any DispatchSourceProcess)? {
+        let parent = getppid()
+        guard parent > 1 else { return nil }  // orphaned before it started
+        let source = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: queue)
+        source.setEventHandler { exit(ExitCode.ok) }
+        source.resume()
+        // The parent may have gone before the source armed: reparented = gone.
+        guard getppid() == parent else {
+            source.cancel()
+            return nil
+        }
+        return source
+    }
+}
+
+/// JSON lines on stdout.
+enum StdoutLines {
+    /// `line` and a newline, whole, to fd 1 (blocking: a slow reader holds the writer back); false once it can't be
+    /// written (the reader went away).
+    static func write(_ line: String) -> Bool {
+        let bytes = Array((line + "\n").utf8)
         var offset = 0
         while offset < bytes.count {
             let written = bytes.withUnsafeBytes { Darwin.write(1, $0.baseAddress! + offset, bytes.count - offset) }

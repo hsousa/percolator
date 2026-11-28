@@ -13,7 +13,7 @@ protocol SlotSubscribing: Sendable {
     func prioritize(_ params: SlotPrioritizeParams) async throws
     /// `notFound` when xcslot finds no live job of that id.
     func cancel(_ params: SlotCancelParams) async throws
-    /// Job `<pool>:<seq>`'s timeline: `invalidRequest` for a malformed id, `notFound` without a timeline dir.
+    /// Job `<pool>:<seq>`'s timeline: `invalidRequest` for a malformed id, `notFound` when xcslot has none.
     func followTimeline(_ jobID: String) async throws -> SlotTimelineFollow
     /// The retained timelines, newest first, mapped to sessions.
     func timelines() async throws -> [SlotTimelineSummary]
@@ -46,16 +46,14 @@ actor SlotMonitor: SlotSubscribing {
         ProcessInfo.processInfo.environment.merging(["XCSLOT_MEMORY_PRESSURE": "normal"]) { $1 }
     }
     let sessions: StateStore
-    private let control: any SlotQueueControl
+    let control: any SlotQueueControl
+    /// `slots.follow`'s streams (`xcslot follow`).
+    let timelineStream: any SlotTimelineStreaming
     let pollInterval: Duration
     let io = DispatchQueue(label: "percolator.slots.io")
-    /// Timeline reads (`live/`, no store lock): kept off `io` so a follow's reads and a flock-blocked store call never wait
-    /// on each other.
-    let timelineIO = DispatchQueue(label: "percolator.slots.timeline-io")
-    /// Paces timeline deltas (`SlotTimelineFollow`); tests inject a `ManualClock`.
+    /// Respawn backoffs (watch, follow); tests inject a `ManualClock`.
     let clock: any Clock<Duration>
-    static let timelineBatch: Duration = .milliseconds(250)
-    /// Live `slots.follow` watches (`SlotMonitor+Timeline.swift`), stopped on shutdown.
+    /// Live `slots.follow` streams (`SlotMonitor+Timeline.swift`), stopped on shutdown.
     let timelineFollows = TimelineFollows()
     private var subscribers: [UUID: AsyncStream<SlotSnapshot>.Continuation] = [:]
     private var latest = SlotSnapshot.empty
@@ -95,22 +93,25 @@ actor SlotMonitor: SlotSubscribing {
     /// - Parameter environment: budgets and memory gate (`SlotStore.snapshot(environment:)`).
     /// - Parameter pollInterval: the in-process watch's poll and the session re-map tick.
     /// - Parameter watch: the status stream (default: `StatusWatch` in process on `store`).
-    /// - Parameter control: on-demand status and actions (default: in process on `store`).
+    /// - Parameter control: on-demand status, actions and timelines (default: in process on `store`).
+    /// - Parameter timelineStream: `slots.follow`'s streams (default: in process on `store`, polling every `pollInterval`).
     init(
         store: SlotStore, sessions: StateStore, environment: [String: String] = SlotMonitor.storeEnvironment,
         pollInterval: Duration = .seconds(2), clock: any Clock<Duration> = ContinuousClock(), beforeArming: (@Sendable () -> Void)? = nil,
-        watch: (any SlotStatusWatching)? = nil, control: (any SlotQueueControl)? = nil
+        watch: (any SlotStatusWatching)? = nil, control: (any SlotQueueControl)? = nil, timelineStream: (any SlotTimelineStreaming)? = nil
     ) {
         self.init(
             source: { Resolved(store: store, environment: environment) }, sessions: sessions, pollInterval: pollInterval,
             clock: clock, watch: watch ?? InProcessStatusWatch(interval: pollInterval, beforeArming: beforeArming),
-            control: control ?? InProcessQueueControl()
+            control: control ?? InProcessQueueControl(),
+            timelineStream: timelineStream ?? InProcessTimelineStream(pollInterval: pollInterval, clock: clock)
         )
     }
 
     private init(
         source: @escaping @Sendable () async -> Resolved, sessions: StateStore, pollInterval: Duration,
-        clock: any Clock<Duration> = ContinuousClock(), watch: any SlotStatusWatching, control: any SlotQueueControl
+        clock: any Clock<Duration> = ContinuousClock(), watch: any SlotStatusWatching, control: any SlotQueueControl,
+        timelineStream: any SlotTimelineStreaming
     ) {
         self.source = source
         self.sessions = sessions
@@ -118,6 +119,7 @@ actor SlotMonitor: SlotSubscribing {
         self.clock = clock
         self.watch = watch
         self.control = control
+        self.timelineStream = timelineStream
     }
 
     /// The store `XCSLOT_HOME` names in `environment` (like the `xcslot` CLI), else the default one; `environment` is read
@@ -132,7 +134,8 @@ actor SlotMonitor: SlotSubscribing {
             },
             sessions: sessions, pollInterval: .seconds(2),
             watch: xcslot.map { XcslotStatusWatch(binary: $0) } ?? InProcessStatusWatch(),
-            control: xcslot.map { XcslotQueueControl(binary: $0) } ?? InProcessQueueControl()
+            control: xcslot.map { XcslotQueueControl(binary: $0) } ?? InProcessQueueControl(),
+            timelineStream: xcslot.map { XcslotTimelineStream(binary: $0) } ?? InProcessTimelineStream()
         )
     }
 

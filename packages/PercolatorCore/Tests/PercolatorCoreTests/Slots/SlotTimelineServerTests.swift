@@ -29,7 +29,10 @@ import Testing
         func connect() async throws -> EnvelopeClient { try await EnvelopeClient.connect(to: paths.socket) }
 
         func writer(seq: UInt64) throws -> TimelineWriter {
-            try TimelineStore(root: root).create(meta: SlotTimelineMonitorTests.meta(seq: seq, worktree: "/w"))
+            try TimelineStore(root: root).create(meta: TimelineMeta(
+                pool: "xcode", seq: seq, pid: 4242, label: "test \(seq)", command: "swift test", project: "snout", worktree: "/w", weight: 1,
+                maxRun: nil, maxIdle: nil, startedAt: nil, enqueuedAt: Date(timeIntervalSince1970: 5_000), parent: nil
+            ))
         }
 
         func teardown() async {

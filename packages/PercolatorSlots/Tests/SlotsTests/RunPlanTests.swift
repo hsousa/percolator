@@ -118,6 +118,16 @@ import Testing
         #expect(try parse(["cancel", "xcode:12", "--json"]) == .cancel(pool: "xcode", seq: 12, api: nil))
     }
 
+    @Test func followAndTimelinesForms() throws {
+        #expect(try parse(["follow", "xcode:3", "--json"]) == .follow(pool: "xcode", seq: 3, api: nil, after: nil))
+        let cursor = TimelineCursor(events: 4, samples: 1, output: .init(segment: 2, offset: 9), ending: .init(exit: 1))
+        #expect(try parse(["follow", "--json", "--after", cursor.text, "vm:7", "--api", "1"]) == .follow(pool: "vm", seq: 7, api: 1, after: cursor))
+        #expect(try parse(["timelines", "--json", "--api", "1"]) == .timelines(api: 1))
+        for bad in [["follow", "xcode:3", "x:1", "--json"], ["follow", "--json"], ["follow", "xcode:3", "--json", "--after"], ["timelines", "--pool", "x"]] {
+            #expect(throws: UsageError.self, Comment(rawValue: bad.joined(separator: " "))) { try parse(bad) }
+        }
+    }
+
     @Test func simForms() throws {
         #expect(try parse(["sim", "register", "ABC"]) == .simRegister(udid: "ABC", worktree: nil))
         #expect(try parse(["sim", "register", "ABC", "--worktree", "/w"]) == .simRegister(udid: "ABC", worktree: "/w"))

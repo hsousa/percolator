@@ -3,14 +3,16 @@ import os
 import Slots
 import SlotsClient
 
-/// One `xcslot status|prioritize|cancel|budget --json` call (ADR 0030, #1058, #1078): how the daemon reads the queue on
-/// demand and acts on it. Every store write and signal is xcslot's.
+/// One `xcslot status|prioritize|cancel|budget|timelines --json` call (ADR 0030, #1058, #1078, #1059): how the daemon
+/// reads the queue and the retained timelines on demand and acts on the queue. Every store write, signal and `live/` read
+/// is xcslot's.
 enum SlotQueueRequest: Sendable, Equatable {
     case status
     /// `worktree` and `exclude` canonical.
     case prioritize(worktree: String, minutes: Int, exclude: [String])
     case cancel(jobID: String)
     case budget(pool: String, budget: Int)
+    case timelines
 
     var arguments: [String] {
         let api = ["--json", "--api", "\(SlotsAPI.current)"]
@@ -21,6 +23,7 @@ enum SlotQueueRequest: Sendable, Equatable {
             return ["prioritize", worktree, "--minutes", "\(minutes)"] + exclude.flatMap { ["--exclude", $0] } + api
         case .cancel(let jobID): return ["cancel", jobID] + api
         case .budget(let pool, let budget): return ["budget", pool, "\(budget)"] + api
+        case .timelines: return ["timelines"] + api
         }
     }
 }
@@ -74,6 +77,9 @@ struct InProcessQueueControl: SlotQueueControl {
             line = SlotsJobID.parse(jobID).flatMap { Self.line(QueueAPI.cancel(pool: $0.pool, seq: $0.seq, store: store)) }
         case .budget(let pool, let budget):
             line = Self.line(QueueAPI.setBudget(pool: pool, budget: budget, store: store))
+        case .timelines:
+            let live = store.root.appending(path: Timeline.directory, directoryHint: .isDirectory)
+            line = try? SlotsAPI.line(SlotsTimelines(timelines: TimelineRead.summaries(live: live)))
         }
         return line.map { Data(($0 + "\n").utf8) }
     }

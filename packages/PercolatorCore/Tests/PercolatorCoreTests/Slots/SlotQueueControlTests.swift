@@ -34,6 +34,7 @@ final class FakeSlotQueueControl: SlotQueueControl {
             case .prioritize(let worktree, _, _): #"{"api":1,"kind":"prioritized","until":"2026-01-01T00:00:00Z","worktree":"\#(worktree)"}"#
             case .cancel(let id): #"{"api":1,"kind":"cancelled","id":"\#(id)"}"#
             case .budget(let pool, let budget): #"{"api":1,"kind":"budget","pool":"\#(pool)","budget":\#(budget)}"#
+            case .timelines: #"{"api":1,"kind":"timelines","timelines":[]}"#
             }
         }
         return text.map { Data($0.utf8) }

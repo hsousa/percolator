@@ -69,6 +69,10 @@ public enum CLICommand: Sendable, Equatable {
     case cancel(pool: String, seq: UInt64, api: Int?)
     /// `budget <pool> <n> --json [--api N]`.
     case budget(pool: String, budget: Int, api: Int?)
+    /// `follow <pool>:<seq> --json [--api N] [--after CURSOR]` (#1059): the job's timeline, then its changes until it ends.
+    case follow(pool: String, seq: UInt64, api: Int?, after: TimelineCursor?)
+    /// `timelines --json [--api N]` (#1059): the retained timelines.
+    case timelines(api: Int?)
     case simRegister(udid: String, worktree: String?)
     /// `sim list [--json [--api N]] [--inside P] [--gone] [--registry] [--prefix P] [--retention-days N]`.
     case simList(json: Bool, query: SimAPI.Query = SimAPI.Query(), api: Int? = nil)
@@ -125,6 +129,8 @@ public enum CLIParse {
                xcslot prioritize --clear
                xcslot cancel <pool>:<seq> --json [--api N]
                xcslot budget <pool> <n> --json [--api N]               the pool's budget (config.json), 1–64
+               xcslot follow <pool>:<seq> --json [--api N] [--after CURSOR]   a job's timeline, then JSON lines until it ends
+               xcslot timelines --json [--api N]                      retained timelines
                xcslot sim register <udid> [--worktree PATH] | sim prune
                xcslot sim list [--json [--api N]] [--inside P] [--gone] [--registry] [--prefix P] [--retention-days N]
                xcslot sim ensure [--json [--api N]] --name N --type T [--runtime S] [--worktree PATH]
@@ -169,6 +175,18 @@ public enum CLIParse {
         case "prioritize": return try parsePrioritize(&rest)
         case "cancel": return try parseCancel(&rest)
         case "budget": return try parseBudget(&rest)
+        case "follow": return try parseFollow(&rest)
+        case "timelines":
+            var json = false, api: Int?
+            while let arg = rest.next() {
+                switch arg {
+                case "--json": json = true
+                case "--api": api = try apiVersion(verb, &rest)
+                default: throw UsageError("timelines: unexpected argument '\(arg)'")
+                }
+            }
+            guard json else { throw UsageError("timelines: needs --json") }
+            return .timelines(api: api)
         case "sim": return try parseSim(&rest)
         case "shim": return try parseShim(&rest)
         case "shim-supports": return try parseShimSupports(&rest)
@@ -506,6 +524,27 @@ public enum CLIParse {
         }
         guard json else { throw UsageError("budget: needs --json") }
         return .budget(pool: pool, budget: budget, api: api)
+    }
+
+    static func parseFollow(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        var job: (pool: String, seq: UInt64)?, json = false, api: Int?, after: TimelineCursor?
+        while let arg = rest.next() {
+            switch arg {
+            case "--json": json = true
+            case "--api": api = try apiVersion("follow", &rest)
+            case "--after":
+                let text = try rest.value(for: arg)
+                guard let cursor = TimelineCursor(text: text) else { throw UsageError("follow: invalid --after '\(text)'") }
+                after = cursor
+            default:
+                guard job == nil, !arg.hasPrefix("-") else { throw UsageError("follow: unexpected argument '\(arg)'") }
+                guard let parsed = SlotsJobID.parse(arg) else { throw UsageError("follow: '\(arg)' is not <pool>:<seq>") }
+                job = parsed
+            }
+        }
+        guard let job else { throw UsageError("follow: missing <pool>:<seq>") }
+        guard json else { throw UsageError("follow: needs --json (it has no text form)") }
+        return .follow(pool: job.pool, seq: job.seq, api: api, after: after)
     }
 
     static func parseSim(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {

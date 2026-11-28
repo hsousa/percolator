@@ -1,23 +1,23 @@
 import Darwin
 import Dispatch
 import Foundation
-import Slots
 
 /// Vnode sources on one timeline dir (entries: a new output segment, a rotation) and on the files that grow: events,
 /// samples and the newest output segment (4 fds per follow; `meta.json` never changes). Re-armed on every dir event
 /// (an older segment's source is dropped). A poll timer reports only what no vnode event shows: the writer's lock going
 /// free (a crashed writer changes no file) or a file the sources missed. Files are opened `O_NONBLOCK | O_NOFOLLOW` (a FIFO
-/// never blocks the queue, a symlink is not watched). Every source and the state below live on `queue` (#706).
-final class TimelineWatcher: @unchecked Sendable {
+/// never blocks the queue, a symlink is not watched). Every source and the state below live on `queue` (#706; moved
+/// here from the daemon for `xcslot follow`, #1059).
+public final class TimelineWatcher: @unchecked Sendable {
     private let dir: URL
-    private let queue = DispatchQueue(label: "percolator.slots.timeline-watch")
+    private let queue = DispatchQueue(label: "xcslot.timeline-watch")
     private let onChange: @Sendable () -> Void
     private var sources: [String: any DispatchSourceFileSystemObject] = [:]
     private var timer: (any DispatchSourceTimer)?
     private var stopped = false
     private var writerGone = false
 
-    init(dir: URL, interval: Duration, onChange: @escaping @Sendable () -> Void) {
+    public init(dir: URL, interval: Duration, onChange: @escaping @Sendable () -> Void) {
         self.dir = dir
         self.onChange = onChange
         queue.async { [self] in
@@ -36,7 +36,7 @@ final class TimelineWatcher: @unchecked Sendable {
     }
 
     /// Returns once the dir and the files that existed at `init` are watched (or the watcher was stopped).
-    func armed() async {
+    public func armed() async {
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume() }
         }
@@ -51,7 +51,7 @@ final class TimelineWatcher: @unchecked Sendable {
     }
 
     /// Runs one poll now; whether it would report a change (tests).
-    func pollNow() async -> Bool {
+    public func pollNow() async -> Bool {
         await withCheckedContinuation { continuation in
             queue.async { [self] in continuation.resume(returning: !stopped && pollTick()) }
         }
@@ -68,13 +68,13 @@ final class TimelineWatcher: @unchecked Sendable {
     }
 
     /// Paths watched now (tests).
-    func watchedPaths() async -> Set<String> {
+    public func watchedPaths() async -> Set<String> {
         await withCheckedContinuation { continuation in
             queue.async { [self] in continuation.resume(returning: Set(sources.keys)) }
         }
     }
 
-    func stop() {
+    public func stop() {
         queue.async { [self] in
             stopped = true
             timer?.cancel()

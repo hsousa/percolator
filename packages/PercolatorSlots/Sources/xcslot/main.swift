@@ -26,6 +26,7 @@ case .simList(let json): exit(SimCommand.list(json: json, environment: environme
 case .simPrune: exit(SimCommand.prune(environment: environment))
 case .simEnsure(let name, let type, let runtime, let worktree):
     exit(SimCommand.ensure(name: name, type: type, runtime: runtime, worktree: worktree, environment: environment))
+case .xcodeList(let json, let api): exit(XcodeCommand.list(json: json, api: api, environment: environment))
 case .shim(let tool, let arguments):
     exit(await ShimCommand(tool: tool, arguments: arguments, environment: environment, dispositions: dispositions).execute())
 case .shimSupports: exit(ExitCode.ok)

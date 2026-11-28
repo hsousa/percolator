@@ -10,6 +10,16 @@ struct ShimCommand {
     let dispositions: SignalDispositions
 
     func execute() async -> Int32 {
+        var environment = environment
+        // ADR 0031: the checkout's `.xcode-version` when `DEVELOPER_DIR` is unset; in the env of the exec'd tool too.
+        if tool != .xcrun {
+            let choice = XcodeCommand.shimChoice(directory: Paths.currentDirectory, environment: environment)
+            if let note = choice.note { Console.error(note) }
+            if let developerDir = choice.developerDir {
+                environment[XcodeShimChoice.variable] = developerDir
+                setenv(XcodeShimChoice.variable, developerDir, 1)
+            }
+        }
         guard let real = ShimResolver.resolve(
             tool: tool, path: environment["PATH"], isExecutableFile: Self.isExecutableFile, isShim: Self.isShim
         ) else {

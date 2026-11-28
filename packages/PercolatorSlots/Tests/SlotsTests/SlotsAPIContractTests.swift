@@ -113,6 +113,41 @@ import Testing
         }
     }
 
+    /// `xcode list --json` (ADR 0031): newest first, `betaNumber` only when known.
+    @Test func theXcodeListIsPinned() throws {
+        let document = SlotsXcodes(xcodes: [
+            SlotsXcodes.Xcode(path: "/A/Xcode-beta.app", version: "27.3", build: "27C5050a", beta: true, betaNumber: 2, active: true),
+            SlotsXcodes.Xcode(path: "/A/Xcode.app", version: "27.2", build: "27B52", selected: true),
+        ])
+        let golden = #"{"api":1,"kind":"xcodes","xcodes":[{"active":true,"beta":true,"betaNumber":2,"build":"27C5050a","path":"/A/Xcode-beta.app","#
+            + #""selected":false,"version":"27.3"},{"active":false,"beta":false,"build":"27B52","path":"/A/Xcode.app","selected":true,"version":"27.2"}]}"#
+        #expect(try SlotsAPI.line(document) == golden)
+        #expect(try SlotsAPI.decoder().decode(SlotsXcodes.self, from: Data(golden.utf8)) == document)
+        #expect(document.xcodes[1].developerDir == "/A/Xcode.app/Contents/Developer")
+    }
+
+    /// An older document (no `betaNumber`/`active`), a newer one (unknown fields, a bad entry): lenient.
+    @Test func xcodeListDecodingIsLenient() throws {
+        let older = #"{"api":1,"kind":"xcodes","xcodes":[{"path":"/A/X.app","version":"27.2","build":"27B52","beta":false,"selected":true}]}"#
+        #expect(try SlotsAPI.decoder().decode(SlotsXcodes.self, from: Data(older.utf8)).xcodes
+            == [SlotsXcodes.Xcode(path: "/A/X.app", version: "27.2", build: "27B52", selected: true)])
+        let newer = #"{"api":1,"kind":"xcodes","future":[1],"xcodes":[{"version":"1"},7,{"path":"/B.app","version":2,"beta":"yes","#
+            + #""betaNumber":"two","runtimes":["iOS 27"],"selected":true}]}"#
+        #expect(try SlotsAPI.decoder().decode(SlotsXcodes.self, from: Data(newer.utf8)).xcodes
+            == [SlotsXcodes.Xcode(path: "/B.app", version: "", build: "", selected: true)])
+        #expect(try SlotsAPI.decoder().decode(SlotsXcodes.self, from: Data(#"{"api":1}"#.utf8)).xcodes.isEmpty)
+        #expect(throws: DecodingError.self) { try SlotsAPI.decoder().decode(SlotsXcodes.self, from: Data(#"{"xcodes":[]}"#.utf8)) }
+    }
+
+    @Test func theXcodeListParses() throws {
+        func parse(_ args: [String]) throws -> CLICommand { try CLIParse.parse(args, environment: [:]) }
+        #expect(try parse(["xcode", "list"]) == .xcodeList(json: false, api: nil))
+        #expect(try parse(["xcode", "list", "--json", "--api", "1"]) == .xcodeList(json: true, api: 1))
+        for bad in [["xcode"], ["xcode", "select"], ["xcode", "list", "--api", "1"], ["xcode", "list", "--json", "--api", "0"], ["xcode", "list", "x"]] {
+            #expect(throws: UsageError.self, Comment(rawValue: bad.joined(separator: " "))) { try parse(bad) }
+        }
+    }
+
     @Test func childLinesSplitOnNewlinesAndAnOversizedOneIsDroppedWhole() {
         var state = XcslotChild.State()
         #expect(XcslotChild.split(&state, Data("a\n\nb".utf8), limit: 4) == ["a"])

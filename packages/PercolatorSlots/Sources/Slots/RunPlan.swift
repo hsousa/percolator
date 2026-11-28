@@ -67,6 +67,8 @@ public enum CLICommand: Sendable, Equatable {
     case simPrune
     /// `sim ensure --name N --type T [--runtime S] [--worktree PATH]`.
     case simEnsure(name: String, type: String, runtime: String?, worktree: String?)
+    /// `xcode list [--json [--api N]]` (ADR 0031): installed Xcodes (`SlotsXcodes`).
+    case xcodeList(json: Bool, api: Int?)
     case version
     /// `xcslot shim <tool> -- args…`: what the PATH shims exec; queues or passes through per `ShimPlan`.
     case shim(tool: ShimTool, arguments: [String])
@@ -107,6 +109,7 @@ public enum CLIParse {
                xcslot sim register <udid> [--worktree PATH] | sim list [--json] | sim prune
                xcslot sim ensure --name N --type T [--runtime S] [--worktree PATH]
                xcslot shims install|uninstall|path
+               xcslot xcode list [--json [--api N]]                   installed Xcodes
                xcslot vm test <xcodebuild args…>     run Mac tests in a throwaway Tart VM
                xcslot vm image create|update [--source REF] [--cpu N] [--memory MB]
                xcslot vm image status [--json] | vm image delete [<xcode build>]
@@ -144,6 +147,7 @@ public enum CLIParse {
         case "shim": return try parseShim(&rest)
         case "shim-supports": return try parseShimSupports(&rest)
         case "shims": return try parseShims(&rest)
+        case "xcode": return try parseXcode(&rest)
         case "vm": return try parseVM(&rest)
         case "cold-state":
             var command = rest.remaining()
@@ -320,6 +324,15 @@ public enum CLIParse {
         }
         try rest.expectEnd("shims \(sub)")
         return command
+    }
+
+    static func parseXcode(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        guard let sub = rest.next() else { throw UsageError("xcode: missing list") }
+        guard sub == "list" else { throw UsageError("xcode: unknown subcommand '\(sub)'") }
+        let (json, pool, api, _) = try parseQueueListing("xcode list", &rest, watch: false)
+        if pool != nil { throw UsageError("xcode list: unexpected argument '--pool'") }
+        if api != nil, !json { throw UsageError("xcode list: --api needs --json") }
+        return .xcodeList(json: json, api: api)
     }
 
     static func parseVM(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {

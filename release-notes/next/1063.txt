@@ -1,0 +1,1 @@
+NEW: Builds use the Xcode a checkout's .xcode-version names, and xcslot xcode list shows the installed Xcodes. (#1063)

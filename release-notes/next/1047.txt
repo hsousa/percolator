@@ -1,0 +1,1 @@
+INTERNAL: Evaluated bundling Tart or writing our own VM runner and kept Tart optional. (#1047)

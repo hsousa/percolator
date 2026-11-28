@@ -175,4 +175,69 @@ import Testing
         #expect(XcslotChild.split(&state, Data("-still\nd\n".utf8), limit: 4) == ["d"], "the long line is skipped up to its newline")
         #expect(state.buffer.isEmpty && !state.skipping)
     }
+
+    // MARK: sim (#1060)
+
+    @Test func theSimDocumentsArePinned() throws {
+        let sim = SlotsSimList.Sim(
+            udid: "U", worktree: "/w", registeredAt: Self.at, name: "ptr-a", lastUsed: Self.at, state: "Shutdown", directory: "/d/U",
+            leased: false, gone: false, expired: true)
+        let list = SlotsSimList(sims: [sim, SlotsSimList.Sim(udid: "V", worktree: "/v", registeredAt: Self.at)], listed: true)
+        #expect(try SlotsAPI.line(list) == (#"{"api":1,"kind":"sims","listed":true,"sims":[{"directory":"/d/U","expired":true,"gone":false,"#
+            + #""lastUsed":"%T","leased":false,"name":"ptr-a","registeredAt":"%T","state":"Shutdown","udid":"U","worktree":"/w"},"#
+            + #"{"expired":false,"gone":false,"registeredAt":"%T","udid":"V","worktree":"/v"}]}"#).replacingOccurrences(of: "%T", with: Self.atText))
+        #expect(try SlotsAPI.line(SlotsSimEnsured(udid: "U", name: "n", created: true)) == #"{"api":1,"created":true,"kind":"sim","name":"n","udid":"U"}"#)
+        #expect(try SlotsAPI.line(SlotsSimChanges(deleted: ["A"], failed: [.init(udid: "B", message: "m")]))
+            == #"{"api":1,"deleted":["A"],"failed":[{"message":"m","udid":"B"}],"kind":"simChanges","shutDown":[],"skipped":[],"touched":[]}"#)
+        #expect(try SlotsAPI.line(SlotsSimImported(added: 2)) == #"{"added":2,"api":1,"kind":"simImport"}"#)
+        #expect(try SlotsAPI.line(SlotsSimError(code: .ownedElsewhere, message: "m", udid: "U", owner: "/o"))
+            == #"{"api":1,"code":"ownedElsewhere","kind":"error","message":"m","owner":"/o","udid":"U"}"#)
+        let decoded = SlotsSimReply<SlotsSimList>.decode(Data(try SlotsAPI.line(list).utf8), kind: SlotsSimList.kind)
+        #expect(decoded == .value(list))
+    }
+
+    @Test func simRepliesDecodeLeniently() throws {
+        func list(_ text: String) -> SlotsSimReply<SlotsSimList> { .decode(Data(text.utf8), kind: SlotsSimList.kind) }
+        guard case .value(let lenient) = list(#"{"api":1,"kind":"sims","future":1,"sims":[{"udid":"U","leased":"maybe","expired":3,"new":{}},{"name":"x"}]}"#)
+        else { Issue.record("expected a list"); return }
+        #expect(lenient.sims == [SlotsSimList.Sim(udid: "U", worktree: "", registeredAt: Date(timeIntervalSince1970: 0))])
+        #expect(!lenient.listed, "no listed = not listed")
+        #expect(list(#"{"api":1,"kind":"error","code":"later","message":"m"}"#)
+            == .error(SlotsSimError(code: SlotsSimError.Code(rawValue: "later"), message: "m")), "an unknown code is kept")
+        #expect(list(#"{"api":1,"kind":"error"}"#) == .error(SlotsSimError(code: .failed, message: "")))
+        #expect(list(#"{"api":2,"kind":"sims"}"#) == .unsupported(api: 2))
+        #expect(list(#"{"api":1,"kind":"sim","udid":"U"}"#) == .malformed, "another kind")
+        for bad in ["", "garbage", #"{"kind":"sims"}"#] { #expect(list(bad) == .malformed, Comment(rawValue: bad)) }
+        let changes = SlotsSimReply<SlotsSimChanges>.decode(Data(#"{"api":1,"kind":"simChanges","deleted":["A",7],"failed":[{"udid":"B"},1]}"#.utf8), kind: SlotsSimChanges.kind)
+        #expect(changes == .value(SlotsSimChanges(deleted: ["A"], failed: [.init(udid: "B", message: "")])))
+    }
+
+    @Test func theSimVerbsParse() throws {
+        func parse(_ args: [String]) throws -> CLICommand { try CLIParse.parse(["sim"] + args, environment: [:]) }
+        #expect(try parse(["list", "--json", "--api", "1", "--inside", "/w", "--gone", "--prefix", "ptr-", "--retention-days", "3"])
+            == .simList(json: true, query: SimAPI.Query(inside: "/w", gone: true, prefix: "ptr-", retentionDays: 3), api: 1))
+        #expect(try parse(["list", "--json", "--registry"]) == .simList(json: true, query: SimAPI.Query(registryOnly: true), api: nil))
+        #expect(try parse(["ensure", "--json", "--private", "--label", "l", "--worktree", "/w"])
+            == .simEnsureJSON(SimAPI.EnsureRequest(target: .privateFor(label: "l"), type: nil, worktree: "/w"), api: nil))
+        #expect(try parse(["ensure", "--json", "--name", "n", "--type", "t", "--runtime", "27.0"])
+            == .simEnsureJSON(SimAPI.EnsureRequest(target: .named("n"), type: "t", runtime: "27.0"), api: nil))
+        #expect(try parse(["delete", "--json", "--udid", "A", "--udid", "B"]) == .simDelete(.udids(["A", "B"]), api: nil))
+        #expect(try parse(["delete", "--json", "--inside", "/w"]) == .simDelete(.inside("/w"), api: nil))
+        #expect(try parse(["delete", "--json", "--gone", "--api", "1"]) == .simDelete(.gone, api: 1))
+        #expect(try parse(["expire", "--json", "--prefix", "ptr-", "--delete", "A", "--shutdown", "B", "--shutdown", "C"])
+            == .simExpire(SimAPI.ExpireRequest(prefix: "ptr-", delete: .udids(["A"]), shutdown: ["B", "C"]), api: nil))
+        #expect(try parse(["expire", "--json", "--delete-expired", "--retention-days", "0"])
+            == .simExpire(SimAPI.ExpireRequest(retentionDays: 0, delete: .expired), api: nil))
+        #expect(try parse(["import", "--json", "--from", "/s/v1", "--inside", "/a", "--inside", "/b"]) == .simImport(from: "/s/v1", inside: ["/a", "/b"], api: nil))
+        for bad: [String] in [
+            ["list", "--api", "1"], ["list", "--retention-days", "-1"], ["list", "--registry"], ["list", "--prefix", "ptr-"],
+            ["list", "--retention-days", "3"], ["ensure", "--private"], ["ensure", "--json", "--private", "--name", "n"],
+            ["ensure", "--label", "l", "--name", "n", "--type", "t"], ["ensure", "--json", "--name", "n"], ["ensure", "--api", "1", "--name", "n", "--type", "t"],
+            ["delete", "--udid", "A"], ["delete", "--json"], ["delete", "--json", "--gone", "--udid", "A"], ["delete", "--json", "--inside", ""],
+            ["expire", "--delete-expired"], ["expire", "--json", "--delete", "A", "--delete-expired"], ["import", "--json", "--inside", "/a"],
+            ["import", "--json", "--from", "/s"], ["import", "--from", "/s", "--inside", "/a"],
+        ] {
+            #expect(throws: UsageError.self, Comment(rawValue: bad.joined(separator: " "))) { try parse(bad) }
+        }
+    }
 }

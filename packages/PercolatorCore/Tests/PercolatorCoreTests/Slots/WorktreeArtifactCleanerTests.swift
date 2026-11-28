@@ -1,5 +1,5 @@
 import Foundation
-import Slots
+import SlotsClient
 import Synchronization
 import Testing
 @testable import PercolatorCore
@@ -31,7 +31,7 @@ final class SimctlRunner: CommandRunning, @unchecked Sendable {
         init() throws { temp = try TempDir() }
         var derived: URL { temp.url.appending(path: "DerivedData", directoryHint: .isDirectory) }
         var home: URL { temp.url.appending(path: "home", directoryHint: .isDirectory) }
-        var registry: SimRegistry { SimRegistry(root: temp.url.appending(path: "xcslot", directoryHint: .isDirectory)) }
+        let registry = FakeSimRegistry()
         var worktree: String { temp.url.appending(path: "wt").path }
 
         func folder(_ name: String, workspace: String?, rawPlist: Data? = nil) throws {
@@ -50,9 +50,11 @@ final class SimctlRunner: CommandRunning, @unchecked Sendable {
 
         func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: derived.appending(path: name).path) }
 
-        func cleaner(_ runner: SimctlRunner = SimctlRunner(), derivedData: (@Sendable () -> URL?)? = nil) -> WorktreeArtifactCleaner {
-            let registry = registry
-            return WorktreeArtifactCleaner(derivedData: derivedData, home: home, sims: { registry }, runner: runner)
+        func cleaner(
+            _ runner: SimctlRunner = SimctlRunner(), derivedData: (@Sendable () -> URL?)? = nil,
+            isInUse: @escaping @Sendable (String) async -> Bool = { _ in false }, uses: SimulatorUses? = nil
+        ) -> WorktreeArtifactCleaner {
+            WorktreeArtifactCleaner(derivedData: derivedData, home: home, registry: registry, runner: runner, isInUse: isInUse, uses: uses)
         }
     }
 
@@ -103,34 +105,14 @@ final class SimctlRunner: CommandRunning, @unchecked Sendable {
         #expect(!FileManager.default.fileExists(atPath: derived.path))
     }
 
-    @Test func deletesSimulatorsInsideAndKeepsOthers() async throws {
+    @Test func cleaningAsksXcslotToDeleteTheSimulatorsInsideTheWorktree() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        let registry = rig.registry
-        try registry.register(udid: "IN", worktree: rig.worktree)
-        try registry.register(udid: "SIB", worktree: rig.worktree + "2")
-        try registry.register(udid: "OUT", worktree: "/elsewhere")
-        let runner = SimctlRunner()
+        rig.registry.update { $0.sims = [FakeSimRegistry.sim("IN", worktree: rig.worktree), FakeSimRegistry.sim("SIB", worktree: rig.worktree + "2")] }
         let derived = rig.derived
-        await rig.cleaner(runner, derivedData: { derived }).clean(worktree: rig.worktree)
-        #expect(runner.simctlCalls == [["simctl", "delete", "IN"]])
-        #expect(try registry.entries().map(\.udid).sorted() == ["OUT", "SIB"])
-    }
-
-    @Test func aFailedDeleteKeepsTheEntryAndInvalidDeviceDropsIt() async throws {
-        let rig = try Rig()
-        defer { rig.temp.remove() }
-        let registry = rig.registry
-        try registry.register(udid: "FAIL", worktree: rig.worktree)
-        try registry.register(udid: "GONE", worktree: rig.worktree + "/sub")
-        try registry.register(udid: "OK", worktree: rig.worktree)
-        let runner = SimctlRunner()
-        runner.replies["FAIL"] = CommandResult(status: 164, stdout: "", stderr: "Unable to delete: busy")
-        runner.replies["GONE"] = CommandResult(status: 164, stdout: "", stderr: "Invalid device: GONE")
-        let derived = rig.derived
-        await rig.cleaner(runner, derivedData: { derived }).clean(worktree: rig.worktree)
-        #expect(runner.simctlCalls.count == 3)
-        #expect(try registry.entries().map(\.udid) == ["FAIL"])
+        await rig.cleaner(derivedData: { derived }).clean(worktree: rig.worktree)
+        #expect(rig.registry.requests == [.delete(.inside(rig.worktree))])
+        #expect(rig.registry.sims.map(\.udid) == ["SIB"])
     }
 
     @Test func aRemovedWorktreeUnderASymlinkedParentStillMatches() async throws {
@@ -141,26 +123,126 @@ final class SimctlRunner: CommandRunning, @unchecked Sendable {
         try #require(canonical.hasPrefix("/private/tmp/"))
         let viaSymlink = "/tmp/" + canonical.dropFirst("/private/tmp/".count) + "/wt"
         try rig.folder("match", workspace: rig.worktree + "/A.xcodeproj")
-        try rig.registry.register(udid: "IN", worktree: rig.worktree)
-        let runner = SimctlRunner()
         let derived = rig.derived
-        await rig.cleaner(runner, derivedData: { derived }).clean(worktree: viaSymlink)
+        await rig.cleaner(derivedData: { derived }).clean(worktree: viaSymlink)
         #expect(!rig.exists("match"))
-        #expect(runner.simctlCalls.count == 1)
+        #expect(rig.registry.requests == [.delete(.inside(rig.worktree))], "the canonical path")
     }
 
-    @Test func aThrowingOrTimedOutSimctlKeepsTheEntryAndContinues() async throws {
+    @Test func anXcslotThatCantRunLeavesTheDerivedDataCleanAlone() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        let registry = rig.registry
-        try registry.register(udid: "HANG", worktree: rig.worktree)
-        try registry.register(udid: "OK", worktree: rig.worktree)
-        let runner = SimctlRunner()
-        runner.throwing = ["HANG"]
+        rig.registry.update { $0.unavailable = true }
+        try rig.folder("match", workspace: rig.worktree + "/A.xcodeproj")
         let derived = rig.derived
-        await rig.cleaner(runner, derivedData: { derived }).clean(worktree: rig.worktree)
-        #expect(runner.simctlCalls.count == 2)
-        #expect(try registry.entries().map(\.udid) == ["HANG"])
+        await rig.cleaner(derivedData: { derived }).clean(worktree: rig.worktree)
+        #expect(!rig.exists("match"))
+        #expect(await rig.cleaner().deleteExpiredSimulators(nil).isEmpty)
+        #expect(await rig.cleaner().artifacts(of: [rig.worktree]).isEmpty)
+    }
+
+    // MARK: Simulator artifacts and expiry (#804, #1019, #1060)
+
+    @Test func artifactsGoToTheDeepestCheckoutWithXcslotsStateAndExpiry() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let outer = rig.temp.url.appending(path: "outer").path, inner = outer + "/inner"
+        rig.registry.update {
+            $0.sims = [
+                FakeSimRegistry.sim("OUTER", worktree: outer, expired: true),
+                FakeSimRegistry.sim("INNER", worktree: inner + "/sub", state: "Booted"),
+                FakeSimRegistry.sim("LEASED", worktree: inner, leased: true, expired: true),
+                FakeSimRegistry.sim("UNPROBED", worktree: inner, leased: nil, expired: true),
+                FakeSimRegistry.sim("SHOWN", worktree: inner, expired: true),
+                FakeSimRegistry.sim("UNLISTED", worktree: inner, state: nil, expired: true),
+                FakeSimRegistry.sim("ELSEWHERE", worktree: "/elsewhere", expired: true),
+            ]
+        }
+        let derived = rig.derived
+        let found = await rig.cleaner(derivedData: { derived }, isInUse: { $0 == "SHOWN" }).artifacts(of: [outer, inner])
+        #expect(rig.registry.requests == [.list(prefix: "ptr-")])
+        #expect(found[outer]?.simulators.map(\.udid) == ["OUTER"])
+        #expect(found[outer]?.expiredSimulators.map(\.udid) == ["OUTER"])
+        #expect(found[inner]?.simulators.map(\.udid) == ["INNER", "LEASED", "UNPROBED", "SHOWN", "UNLISTED"])
+        #expect(found[inner]?.expiredSimulators.map(\.udid) == ["UNLISTED"], "leased, unprobeable and in-use ones never expire")
+        let byUDID = Dictionary(uniqueKeysWithValues: (found[inner]?.simulators ?? []).map { ($0.udid, $0) })
+        #expect(byUDID["INNER"]?.isShutDown == false && byUDID["LEASED"]?.isShutDown == true)
+        #expect(byUDID["LEASED"]?.directory.path == "/devices/LEASED")
+        #expect(byUDID["UNLISTED"]?.directory == rig.home.appending(path: "Library/Developer/CoreSimulator/Devices/UNLISTED", directoryHint: .isDirectory))
+    }
+
+    @Test func expiryAsksXcslotForTheDeletableOnesUnderTheirUseClaims() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        rig.registry.update {
+            $0.sims = [
+                FakeSimRegistry.sim("OLD", expired: true), FakeSimRegistry.sim("SHOWN", expired: true),
+                FakeSimRegistry.sim("SHARED", expired: true), FakeSimRegistry.sim("FRESH"),
+                FakeSimRegistry.sim("LEASED", leased: true, expired: true), FakeSimRegistry.sim("NOT-ASKED", expired: true),
+            ]
+        }
+        let uses = SimulatorUses()
+        let usesRoot = rig.temp.url.appending(path: "simulators", directoryHint: .isDirectory)
+        uses.use(root: usesRoot)
+        // Another daemon of this home shows SHARED.
+        let other = try #require(try SimUseStore(root: usesRoot).share(udid: "SHARED"))
+        defer { other.release() }
+        // While xcslot deletes, every chosen udid is claimed: nobody may share it.
+        let claimed = Mutex<[String: Bool]>([:])
+        rig.registry.update { state in
+            state.onRequest = { request in
+                guard case .expire = request else { return }
+                for udid in ["OLD", "SHOWN"] {
+                    claimed.withLock { $0[udid] = (try? SimUseStore(root: usesRoot).share(udid: udid)) == nil }
+                }
+            }
+        }
+        let cleaner = rig.cleaner(isInUse: { $0 == "SHOWN" }, uses: uses)
+        let gone = await cleaner.deleteExpiredSimulators(["OLD", "SHOWN", "SHARED", "FRESH", "LEASED"])
+        #expect(gone == ["OLD"])
+        #expect(rig.registry.requests.last == .expire(prefix: "ptr-", delete: .udids(["OLD"]), shutdown: []))
+        #expect(claimed.withLock { $0["OLD"] } == true, "claimed across the call")
+        #expect(try SimUseStore(root: usesRoot).claim(udid: "OLD") != nil, "and released after it")
+        // Nothing deletable: no expire at all.
+        let before = rig.registry.requests.count
+        #expect(await cleaner.deleteExpiredSimulators(["FRESH"]).isEmpty)
+        #expect(rig.registry.requests.count == before + 1, "the list only")
+    }
+
+    /// One claim, in-use check and `expire` per device: a session that starts using one while another is deleted keeps it.
+    @Test func aSimulatorTakenUpWhileAnotherIsDeletedIsKept() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let inUse = Mutex<Set<String>>([])
+        let uses = SimulatorUses()
+        let usesRoot = rig.temp.url.appending(path: "simulators", directoryHint: .isDirectory)
+        uses.use(root: usesRoot)
+        rig.registry.update { state in
+            state.sims = [FakeSimRegistry.sim("A", expired: true), FakeSimRegistry.sim("C", expired: true)]
+            state.onRequest = { request in
+                guard case .expire(_, .udids(let udids), _) = request, udids.contains("A") else { return }
+                inUse.withLock { _ = $0.insert("C") }
+                // A tab opens on A while it is claimed: refused now, taken once the claim goes.
+                uses.set(["A"], from: .tabs)
+            }
+        }
+        let cleaner = rig.cleaner(isInUse: { udid in inUse.withLock { $0.contains(udid) } }, uses: uses)
+        #expect(await cleaner.deleteExpiredSimulators(nil) == ["A"])
+        #expect(rig.registry.requests.last == .expire(prefix: "ptr-", delete: .udids(["A"]), shutdown: []))
+        await uses.settled()
+        #expect(try SimUseStore(root: usesRoot).claim(udid: "A") == nil, "the refused use is taken when the claim goes")
+    }
+
+    @Test func xcslotsRefusalsAndFailuresAreNotGone() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        rig.registry.update {
+            $0.sims = [FakeSimRegistry.sim("FAILS", expired: true), FakeSimRegistry.sim("OK", expired: true)]
+            $0.failing = ["FAILS"]
+        }
+        #expect(await rig.cleaner().deleteExpiredSimulators(nil) == ["OK"])
+        rig.registry.update { $0.unlisted = true }
+        #expect(await rig.cleaner().deleteExpiredSimulators(nil).isEmpty, "no device list: nothing is expired")
     }
 
     @Test func aFolderThatCantBeDeletedIsSkippedAndTheRestStillGo() async throws {
@@ -261,28 +343,14 @@ final class SimctlRunner: CommandRunning, @unchecked Sendable {
         #expect(!rig.exists("dead"))
     }
 
-    @Test func ownerlessSweepDeletesSimulatorsOfGoneWorktreesAnywhere() async throws {
+    @Test func ownerlessSweepAsksXcslotToDeleteTheGoneWorktreesSimulators() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        let live = rig.temp.url.appending(path: "live", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: live, withIntermediateDirectories: true)
-        let registry = rig.registry
-        try registry.register(udid: "GONE", worktree: rig.temp.url.path + "/root/gone")
-        try registry.register(udid: "GONE-OUTSIDE", worktree: rig.temp.url.path + "/elsewhere/gone")
-        try registry.register(udid: "LIVE", worktree: live.path)
-        try registry.register(udid: "FAIL", worktree: rig.temp.url.path + "/root/failing")
-        try registry.register(udid: "UNMOUNTED", worktree: "/Volumes/percolator-not-mounted-\(UUID().uuidString)/wt")
-        let locked = rig.temp.url.appending(path: "locked", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: locked.appending(path: "wt"), withIntermediateDirectories: true)
-        try registry.register(udid: "UNREADABLE", worktree: locked.path + "/wt")
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
-        let runner = SimctlRunner()
-        runner.replies["FAIL"] = CommandResult(status: 164, stdout: "", stderr: "Unable to delete: busy")
+        rig.registry.update { $0.sims = [FakeSimRegistry.sim("GONE", gone: true), FakeSimRegistry.sim("LIVE")] }
         let derived = rig.derived
-        await rig.cleaner(runner, derivedData: { derived }).sweepOwnerless(roots: [])
-        #expect(Set(runner.simctlCalls.map { $0.last ?? "" }) == ["GONE", "GONE-OUTSIDE", "FAIL"])
-        #expect(try registry.entries().map(\.udid).sorted() == ["FAIL", "LIVE", "UNMOUNTED", "UNREADABLE"])
+        await rig.cleaner(derivedData: { derived }).sweepOwnerless(roots: [])
+        #expect(rig.registry.requests == [.delete(.gone)])
+        #expect(rig.registry.sims.map(\.udid) == ["LIVE"])
     }
 
     @Test func pathComponentPrefix() {

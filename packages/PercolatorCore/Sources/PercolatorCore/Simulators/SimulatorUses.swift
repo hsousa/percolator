@@ -1,6 +1,5 @@
 import Foundation
 import os
-import Slots
 import Synchronization
 
 /// This daemon's side of `SimUseStore` (#1029): one shared lock per device it holds, is attaching or shows in a tab.

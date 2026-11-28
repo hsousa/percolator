@@ -253,21 +253,24 @@ actor SimulatorService {
 
     /// `shutdown` unless `isInUse` or the service is closed (#1018). Nothing suspends between the check and the
     /// teardown; an attach arriving during the teardown keeps the device booted. False = not shut down.
-    func shutdownIfUnused(udid: String) async throws -> Bool {
+    /// `powerOff` replaces `simctl shutdown` (the idle monitor's: xcslot's, under its name lock, #1060).
+    func shutdownIfUnused(udid: String, powerOff: (@Sendable (String) async throws -> Void)? = nil) async throws -> Bool {
         guard !closed, !isInUse(udid: udid) else { return false }
         await teardown(udid)
         guard !isInUse(udid: udid) else {
             await changed()
             return false
         }
-        try await powerOff(udid)
+        try await self.powerOff(udid, using: powerOff)
         return true
     }
 
-    /// `simctl shutdown` after a teardown.
-    private func powerOff(_ udid: String) async throws {
-        // The detach happened either way: reported even when simctl fails.
-        do { try await provider.shutdown(udid: udid) } catch {
+    /// `simctl shutdown` (or `using`) after a teardown.
+    private func powerOff(_ udid: String, using: (@Sendable (String) async throws -> Void)? = nil) async throws {
+        // The detach happened either way: reported even when the shutdown fails.
+        do {
+            if let using { try await using(udid) } else { try await provider.shutdown(udid: udid) }
+        } catch {
             await changed()
             throw error
         }

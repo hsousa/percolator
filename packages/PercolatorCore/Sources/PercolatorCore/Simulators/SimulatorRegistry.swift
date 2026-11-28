@@ -1,0 +1,126 @@
+import Foundation
+import os
+import SlotsClient
+
+/// One `xcslot sim … --json` call (ADR 0030, #1060): the daemon's only way to xcslot's simulator registry, its ensure
+/// locks and its expiry. Never opens a file under `XCSLOT_HOME`.
+enum SimRegistryRequest: Sendable, Equatable {
+    enum Delete: Sendable, Equatable {
+        case udids([String])
+        case inside(String)
+        case gone
+    }
+
+    enum Expire: Sendable, Equatable {
+        case none
+        case udids([String])
+    }
+
+    /// Entries (all, or those `inside` a path), each with its `simctl` state, lease and expiry by `prefix`;
+    /// `registryOnly`: no `simctl` (no states, nothing expired), leases still probed.
+    case list(inside: String? = nil, prefix: String? = nil, registryOnly: Bool = false)
+    /// The checkout's private simulator of `type` (nil = xcslot's default), named with `label`.
+    case ensurePrivate(type: String?, label: String, worktree: String)
+    case delete(Delete)
+    /// Records booted private simulators' use; deletes the expired among `delete`; shuts down `shutdown` if unleased.
+    case expire(prefix: String?, delete: Expire, shutdown: [String])
+    /// Another store's entries for `inside` (the cut-over import).
+    case importing(from: String, inside: [String])
+
+    /// After `sim`.
+    var arguments: [String] {
+        let api = ["--json", "--api", "\(SlotsAPI.current)"]
+        switch self {
+        case .list(let inside, let prefix, let registryOnly):
+            return ["list"] + api + (inside.map { ["--inside", $0] } ?? []) + (prefix.map { ["--prefix", $0] } ?? [])
+                + (registryOnly ? ["--registry"] : [])
+        case .ensurePrivate(let type, let label, let worktree):
+            return ["ensure"] + api + ["--private", "--label", label, "--worktree", worktree] + (type.map { ["--type", $0] } ?? [])
+        case .delete(.udids(let udids)): return ["delete"] + api + udids.flatMap { ["--udid", $0] }
+        case .delete(.inside(let path)): return ["delete"] + api + ["--inside", path]
+        case .delete(.gone): return ["delete"] + api + ["--gone"]
+        case .expire(let prefix, let delete, let shutdown):
+            var arguments = ["expire"] + api + (prefix.map { ["--prefix", $0] } ?? [])
+            if case .udids(let udids) = delete { arguments += udids.flatMap { ["--delete", $0] } }
+            return arguments + shutdown.flatMap { ["--shutdown", $0] }
+        case .importing(let from, let inside): return ["import"] + api + ["--from", from] + inside.flatMap { ["--inside", $0] }
+        }
+    }
+
+    /// The document kind it answers with.
+    var kind: String {
+        switch self {
+        case .list: SlotsSimList.kind
+        case .ensurePrivate: SlotsSimEnsured.kind
+        case .delete, .expire: SlotsSimChanges.kind
+        case .importing: SlotsSimImported.kind
+        }
+    }
+}
+
+/// Runs `sim` requests. Production: the bundled `xcslot` (`XcslotSimRegistry`); without one (`swift test`, `swift run`),
+/// in process (`InProcessSimRegistry`, goes with #1062). Tests: a fake.
+protocol SimulatorRegistry: Sendable {
+    /// The command's whole stdout; nil when it couldn't be run at all (no answer).
+    func run(_ request: SimRegistryRequest, environment extra: [String: String]) async -> Data?
+}
+
+extension SimulatorRegistry {
+    private static var logger: Logger { Logger(subsystem: "dev.percolator.daemon", category: "simulators") }
+
+    /// The request's document, or why not: xcslot's own `error` document, else a `failed` one naming what went wrong.
+    func call<Document: Decodable & Sendable & Equatable>(
+        _ request: SimRegistryRequest, as: Document.Type = Document.self, environment extra: [String: String] = [:]
+    ) async -> Result<Document, SlotsSimError> {
+        guard let output = await run(request, environment: extra) else {
+            return .failure(SlotsSimError(code: .failed, message: "xcslot couldn't be run"))
+        }
+        switch SlotsSimReply<Document>.decode(output, kind: request.kind) {
+        case .value(let document): return .success(document)
+        case .error(let error): return .failure(error)
+        case .unsupported(let api): return .failure(SlotsSimError(code: .failed, message: "xcslot answered api \(api)"))
+        case .malformed:
+            Self.logger.error("unreadable xcslot sim \(request.kind, privacy: .public) reply")
+            return .failure(SlotsSimError(code: .failed, message: "xcslot's answer was unreadable"))
+        }
+    }
+
+    /// The whole registry (or `inside`); nil when it can't be read.
+    func list(inside: String? = nil, prefix: String? = nil, registryOnly: Bool = false) async -> SlotsSimList? {
+        try? await call(.list(inside: inside, prefix: prefix, registryOnly: registryOnly), as: SlotsSimList.self).get()
+    }
+
+    /// nil when xcslot didn't answer (nothing known to have changed).
+    func changes(_ request: SimRegistryRequest) async -> SlotsSimChanges? {
+        switch await call(request, as: SlotsSimChanges.self) {
+        case .success(let changes):
+            for failure in changes.failed {
+                Self.logger.error("simulator \(failure.udid, privacy: .public): \(failure.message, privacy: .public)")
+            }
+            return changes
+        case .failure(let error):
+            Self.logger.error("xcslot sim failed: \(error.message, privacy: .public)")
+            return nil
+        }
+    }
+}
+
+/// The bundled `xcslot` as a child per call, in the store environment (`XCSLOT_HOME` = this home's, ADR 0030).
+struct XcslotSimRegistry: SimulatorRegistry {
+    let binary: URL
+    let environment: @Sendable () async -> [String: String]
+    var runner: any CommandRunning = ProcessRunner()
+    /// Past xcslot's own waits: an ensure may wait 30 s for a name, then create; a delete runs `simctl` per device.
+    static let timeout = Duration.seconds(900)
+
+    func run(_ request: SimRegistryRequest, environment extra: [String: String]) async -> Data? {
+        let environment = await environment().merging(extra) { $1 }
+        do {
+            let result = try await runner.run(
+                binary, arguments: ["sim"] + request.arguments, currentDirectory: nil, environment: environment, timeout: Self.timeout)
+            return Data(result.stdout.utf8)
+        } catch {
+            return nil
+        }
+    }
+}

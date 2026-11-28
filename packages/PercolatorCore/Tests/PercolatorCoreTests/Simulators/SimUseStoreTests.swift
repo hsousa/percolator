@@ -1,8 +1,8 @@
 import Foundation
 import Testing
-@testable import Slots
+@testable import PercolatorCore
 
-/// The use locks daemons share (#1029).
+/// The use locks this home's daemons share (#1029; daemon state since #1060).
 @Suite(.timeLimit(.minutes(1))) struct SimUseStoreTests {
     private let udid = "AAAAAAAA-0000-4000-8000-000000000001"
 

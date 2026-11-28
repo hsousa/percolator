@@ -1,6 +1,6 @@
 import Foundation
 import PercolatorProtocol
-import Slots
+import SlotsClient
 import Testing
 @testable import PercolatorCore
 
@@ -37,7 +37,7 @@ import Testing
             sessionID: session ? r.heldSession.id : nil))
     }
 
-    private func registered(_ r: DiskRig) throws -> [String] { try r.registry.entries().map(\.udid).sorted() }
+    private func registered(_ r: DiskRig) throws -> [String] { r.registry.sims.map(\.udid).sorted() }
 
     @Test func aSessionsUsageListsItsExpiredSimulatorsAsDisposable() async throws {
         let r = try await DiskRig.make()
@@ -104,7 +104,7 @@ import Testing
         let r = try await DiskRig.make()
         defer { r.f.temp.remove() }
         _ = try stage(r)
-        r.runner.replies["OLD"] = CommandResult(status: 1, stdout: "", stderr: "busy")
+        r.registry.update { $0.failing = ["OLD"] }
 
         let run = try await reclaim(r, dryRun: false, session: true)
 

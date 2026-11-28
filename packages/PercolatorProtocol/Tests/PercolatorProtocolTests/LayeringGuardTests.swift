@@ -296,6 +296,25 @@ import Testing
         try Self.expectImports(in: "packages/\(package)/Sources", within: allowed, skipping: skipped)
     }
 
+    /// ADR 0030 (#1060): the daemon reaches xcslot's simulator registry, its ensure locks and device leases only through
+    /// `xcslot sim`; the in-process fallback (`InProcessSimRegistry`, goes with #1062) is the one exception.
+    /// Whole identifiers (`SimRegistryRequest`, Core's own, is not `SimRegistry`).
+    static let simRegistrySymbols = ["SimRegistry", "tryEnsureLock", "withEnsureLock", "SimEnsure", "SimAPI"]
+    static let simRegistryExceptions: Set<String> = ["InProcessSimRegistry.swift"]
+
+    @Test func coreNeverOpensXcslotsSimulatorRegistry() throws {
+        let sources = Self.repo.appending(path: "packages/PercolatorCore/Sources/PercolatorCore")
+        var offenders: [String] = []
+        for file in Self.swiftFiles(under: sources) where !Self.simRegistryExceptions.contains(file.lastPathComponent) {
+            let code = Self.blankingCommentsAndStrings(in: try String(contentsOf: file, encoding: .utf8))
+            let identifiers = Set(code.split { !($0.isLetter || $0.isNumber || $0 == "_") })
+            for symbol in Self.simRegistrySymbols where identifiers.contains(Substring(symbol)) {
+                offenders.append("\(file.lastPathComponent): \(symbol)")
+            }
+        }
+        #expect(offenders.isEmpty, "\(offenders)")
+    }
+
     @Test func storeTargetImportsOnlyGRDB() throws {
         try Self.expectImports(in: "packages/PercolatorCore/Sources/\(Self.storeTarget)", within: Self.storeAllowedImports)
     }

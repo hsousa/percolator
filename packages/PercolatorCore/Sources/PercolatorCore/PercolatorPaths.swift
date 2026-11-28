@@ -44,6 +44,8 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var deviceChromeCacheRoot: URL { root.appending(path: "device-chrome-cache", directoryHint: .isDirectory) }
     /// Where Claude sign-ins keep their `BROWSER` capture dirs (`LoginBrowserCapture`; 0700, swept at startup).
     public var loginScratchRoot: URL { root.appending(path: "tmp/login", directoryHint: .isDirectory) }
+    /// Daemon simulator state (#1060): `uses/` = the use locks this home's daemons share (`SimUseStore`, #1029).
+    public var simulatorState: URL { root.appending(path: "simulators", directoryHint: .isDirectory) }
     /// This home's `XCSLOT_HOME` (`XcslotHome`, ADR 0030): the store is `v1/` inside it.
     public var xcslotHome: URL { root.appending(path: "xcslot", directoryHint: .isDirectory) }
     /// The daemon-managed `xcodebuild`/`swift`/`xcrun` shims (`DaemonShims`), first on agent and terminal PATH.

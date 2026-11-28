@@ -1,11 +1,12 @@
 import Foundation
 import PercolatorProtocol
-import Slots
+import SlotsClient
+import Synchronization
 @testable import PercolatorCore
 
 /// A pooled project for `disk.usage`/`disk.reclaim` (#804): the root, a held slot (`held`) and a free slot (`free`), a
 /// committed `.gitignore` for `results/`, the rule `results/*` older than 7 days, and a real `WorktreeArtifactCleaner`
-/// over a temp DerivedData, a temp xcslot simulator registry and a fake `simctl list`.
+/// over a temp DerivedData and a fake `xcslot sim` (`FakeSimRegistry`, expiry judged at the fixture's now).
 struct DiskRig {
     let f: ManagerFixture
     let project: Project
@@ -14,8 +15,7 @@ struct DiskRig {
     let held: String
     let free: String
     let derived: URL
-    let registry: SimRegistry
-    let runner: SimctlRunner
+    let registry: FakeSimRegistry
     let devices: URL
 
     var manager: SessionManager { f.manager }
@@ -27,12 +27,10 @@ struct DiskRig {
         let temp = try TempDir()
         let derived = temp.url.appending(path: "DerivedData", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: derived, withIntermediateDirectories: true)
-        let registry = SimRegistry(root: temp.url.appending(path: "xcslot", directoryHint: .isDirectory))
-        let runner = SimctlRunner()
-        runner.replies["--json"] = CommandResult(status: 0, stdout: #"{"devices": {}}"#, stderr: "")
+        let registry = FakeSimRegistry()
+        registry.update { $0.judgeExpiry = ManagerFixture.now }
         let cleaner = WorktreeArtifactCleaner(
-            derivedData: { derived }, home: temp.url.appending(path: "home", directoryHint: .isDirectory), sims: { registry }, runner: runner,
-            now: { ManagerFixture.now })
+            derivedData: { derived }, home: temp.url.appending(path: "home", directoryHint: .isDirectory), registry: registry)
         let f = try await ManagerFixture.make(cleaner: cleaner, worktreeReuse: true)
         try GitFixture.write("results/\n", to: ".gitignore", in: f.repo)
         try await GitFixture.git(["add", ".gitignore"], in: f.repo)
@@ -49,7 +47,7 @@ struct DiskRig {
         await f.manager.waitForOwnerlessSweeps()
         return DiskRig(
             f: f, project: project, heldSession: heldSession, held: try slotPath(heldSession), free: try slotPath(freed),
-            derived: derived, registry: registry, runner: runner, devices: temp.url.appending(path: "Devices", directoryHint: .isDirectory)
+            derived: derived, registry: registry, devices: temp.url.appending(path: "Devices", directoryHint: .isDirectory)
         )
     }
 
@@ -105,7 +103,7 @@ struct DiskRig {
 
     /// Registers `udid` to `checkout` and gives it a device folder of `bytes` plus both caches (`cacheBytes` each).
     func simulator(_ udid: String, for checkout: String, bytes: Int, cacheBytes: Int) throws {
-        try registry.register(udid: udid, worktree: checkout)
+        register(FakeSimRegistry.sim(udid, worktree: checkout, name: nil, state: nil, registeredAt: ManagerFixture.now))
         let data = devices.appending(path: "\(udid)/data").path
         try write(bytes, at: data + "/Library/Preferences/blob")
         try write(cacheBytes, at: cacheDirectory(udid, "coresymbolicationd") + "/blob")
@@ -115,13 +113,28 @@ struct DiskRig {
     /// A private simulator of `checkout` last used `daysAgo` before the fixture's now, with a device folder of `bytes`.
     @discardableResult
     func privateSimulator(_ udid: String, for checkout: String, bytes: Int = 60_000, daysAgo: Double) throws -> String {
-        try registry.register(
-            udid: udid, worktree: checkout, name: "ptr-\(udid)", now: ManagerFixture.now.addingTimeInterval(-daysAgo * Self.day))
+        let used = ManagerFixture.now.addingTimeInterval(-daysAgo * Self.day)
+        register(FakeSimRegistry.sim(udid, worktree: checkout, name: "ptr-\(udid)", state: nil, lastUsed: used, registeredAt: used))
         try write(bytes, at: devices.appending(path: "\(udid)/data/blob").path)
         return devices.appending(path: udid).path
     }
 
-    var deletedSimulators: [String] { runner.simctlCalls.filter { $0.dropFirst().first == "delete" }.compactMap(\.last) }
+    var deletedSimulators: [String] { registry.state.withLock { $0.deleted } }
+
+    /// Adds (or replaces) a registry entry, with the device state `setSimulators` gave its udid.
+    private func register(_ sim: SlotsSimList.Sim) {
+        let devices = devices
+        registry.update { state in
+            var sim = sim
+            if let listed = state.sims.first(where: { $0.udid == sim.udid }) {
+                sim.state = listed.state
+                sim.directory = listed.directory
+            }
+            if sim.directory == nil, sim.state != nil { sim.directory = devices.appending(path: sim.udid).path }
+            state.sims.removeAll { $0.udid == sim.udid }
+            state.sims.append(sim)
+        }
+    }
 
     func cacheDirectory(_ udid: String, _ which: String) -> String {
         let data = devices.appending(path: "\(udid)/data").path
@@ -130,15 +143,16 @@ struct DiskRig {
             : data + "/Containers/Data/Application/APP/Library/Application Support/PRBPosterExtensionDataStore"
     }
 
-    /// What the fake `simctl list devices --json` answers from now on.
+    /// What `simctl` reports of the registered simulators from now on: these states, the rest unlisted.
     func setSimulators(_ simulators: [Simulator]) {
-        let entries = simulators.map { sim in
-            #"{"udid": "\#(sim.udid)", "state": "\#(sim.state)", "name": "ptr-\#(sim.udid)", "isAvailable": true, "#
-                + #""dataPath": "\#(devices.appending(path: "\(sim.udid)/data").path)"}"#
+        let devices = devices
+        registry.update { state in
+            for index in state.sims.indices {
+                let listed = simulators.first { $0.udid == state.sims[index].udid }
+                state.sims[index].state = listed?.state
+                state.sims[index].directory = listed.map { devices.appending(path: $0.udid).path }
+            }
         }
-        runner.replies["--json"] = CommandResult(
-            status: 0, stdout: #"{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": ["# + entries.joined(separator: ",") + "]}}",
-            stderr: "")
     }
 
     func handler() -> RequestHandler {

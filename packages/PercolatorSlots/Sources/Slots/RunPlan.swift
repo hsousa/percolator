@@ -63,12 +63,21 @@ public enum CLICommand: Sendable, Equatable {
     /// `--clear` → `worktree` empty, `clear` true. `duration` nil = the default (30 min).
     case prioritize(worktree: String, duration: Duration?, clear: Bool)
     case simRegister(udid: String, worktree: String?)
-    case simList(json: Bool)
+    /// `sim list [--json [--api N]] [--inside P] [--gone] [--registry] [--prefix P] [--retention-days N]`.
+    case simList(json: Bool, query: SimAPI.Query = SimAPI.Query(), api: Int? = nil)
     case simPrune
     /// `sim ensure --name N --type T [--runtime S] [--worktree PATH]`.
     case simEnsure(name: String, type: String, runtime: String?, worktree: String?)
     /// `xcode list [--json [--api N]]` (ADR 0031): installed Xcodes (`SlotsXcodes`).
     case xcodeList(json: Bool, api: Int?)
+    /// `sim ensure --json [--api N] (--name N --type T | --private [--label L] [--type T]) [--runtime S] [--worktree PATH]`.
+    case simEnsureJSON(SimAPI.EnsureRequest, api: Int?)
+    /// `sim delete --json [--api N] (--udid U… | --inside P | --gone)`.
+    case simDelete(SimAPI.DeleteTarget, api: Int?)
+    /// `sim expire --json [--api N] [--prefix P] [--retention-days N] [--delete U… | --delete-expired] [--shutdown U…]`.
+    case simExpire(SimAPI.ExpireRequest, api: Int?)
+    /// `sim import --json [--api N] --from STORE --inside P…`: another store's registry entries for these checkouts.
+    case simImport(from: String, inside: [String], api: Int?)
     case version
     /// `xcslot shim <tool> -- args…`: what the PATH shims exec; queues or passes through per `ShimPlan`.
     case shim(tool: ShimTool, arguments: [String])
@@ -106,8 +115,13 @@ public enum CLIParse {
                xcslot api [--json]                                    JSON API versions
                xcslot history [--json] [--pool P]
                xcslot prioritize <worktree> [--for D] | xcslot prioritize --clear
-               xcslot sim register <udid> [--worktree PATH] | sim list [--json] | sim prune
-               xcslot sim ensure --name N --type T [--runtime S] [--worktree PATH]
+               xcslot sim register <udid> [--worktree PATH] | sim prune
+               xcslot sim list [--json [--api N]] [--inside P] [--gone] [--registry] [--prefix P] [--retention-days N]
+               xcslot sim ensure [--json [--api N]] --name N --type T [--runtime S] [--worktree PATH]
+               xcslot sim ensure --json [--api N] --private [--label L] [--type T] [--runtime S] [--worktree PATH]
+               xcslot sim delete --json [--api N] (--udid U… | --inside P | --gone)
+               xcslot sim expire --json [--api N] [--prefix P] [--retention-days N] [--delete U… | --delete-expired] [--shutdown U…]
+               xcslot sim import --json [--api N] --from STORE --inside P…
                xcslot shims install|uninstall|path
                xcslot xcode list [--json [--api N]]                   installed Xcodes
                xcslot vm test <xcodebuild args…>     run Mac tests in a throwaway Tart VM
@@ -430,7 +444,7 @@ public enum CLIParse {
     }
 
     static func parseSim(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
-        guard let sub = rest.next() else { throw UsageError("sim: missing register|list|prune|ensure") }
+        guard let sub = rest.next() else { throw UsageError("sim: missing register|list|prune|ensure|delete|expire|import") }
         switch sub {
         case "register":
             guard let udid = rest.next(), !udid.hasPrefix("-") else { throw UsageError("sim register: missing udid") }
@@ -441,31 +455,129 @@ public enum CLIParse {
             }
             return .simRegister(udid: udid, worktree: worktree)
         case "list":
-            var json = false
+            var json = false, api: Int?, query = SimAPI.Query()
             while let arg = rest.next() {
-                guard arg == "--json" else { throw UsageError("sim list: unexpected argument '\(arg)'") }
-                json = true
+                switch arg {
+                case "--json": json = true
+                case "--api": api = try apiVersion("sim list", &rest)
+                case "--inside": query.inside = try rest.value(for: arg)
+                case "--gone": query.gone = true
+                case "--registry": query.registryOnly = true
+                case "--prefix": query.prefix = try rest.value(for: arg)
+                case "--retention-days": query.retentionDays = try days("sim list", &rest)
+                default: throw UsageError("sim list: unexpected argument '\(arg)'")
+                }
             }
-            return .simList(json: json)
+            // The text list filters by --inside/--gone only: the rest would be ignored silently.
+            if !json, api != nil || query.registryOnly || query.prefix != nil || query.retentionDays != nil {
+                throw UsageError("sim list: --api, --registry, --prefix and --retention-days need --json")
+            }
+            return .simList(json: json, query: query, api: api)
         case "prune":
             try rest.expectEnd("sim prune")
             return .simPrune
-        case "ensure":
-            var name: String?, type: String?, runtime: String?, worktree: String?
+        case "ensure": return try parseSimEnsure(&rest)
+        case "delete":
+            var json = false, api: Int?, udids: [String] = [], inside: String?, gone = false
             while let arg = rest.next() {
                 switch arg {
-                case "--name": name = try rest.value(for: arg)
-                case "--type": type = try rest.value(for: arg)
-                case "--runtime": runtime = try rest.value(for: arg)
-                case "--worktree": worktree = try rest.value(for: arg)
-                default: throw UsageError("sim ensure: unexpected argument '\(arg)'")
+                case "--json": json = true
+                case "--api": api = try apiVersion("sim delete", &rest)
+                case "--udid": udids.append(try rest.value(for: arg))
+                case "--inside": inside = try rest.value(for: arg)
+                case "--gone": gone = true
+                default: throw UsageError("sim delete: unexpected argument '\(arg)'")
                 }
             }
-            guard let name, !name.isEmpty else { throw UsageError("sim ensure: missing --name") }
-            guard let type, !type.isEmpty else { throw UsageError("sim ensure: missing --type") }
-            return .simEnsure(name: name, type: type, runtime: runtime.flatMap { $0.isEmpty ? nil : $0 }, worktree: worktree)
+            guard json else { throw UsageError("sim delete: needs --json") }
+            switch (udids.isEmpty, inside, gone) {
+            case (false, nil, false): return .simDelete(.udids(udids), api: api)
+            case (true, let inside?, false) where !inside.isEmpty: return .simDelete(.inside(inside), api: api)
+            case (true, nil, true): return .simDelete(.gone, api: api)
+            default: throw UsageError("sim delete: give one of --udid, --inside or --gone")
+            }
+        case "expire":
+            var json = false, api: Int?, request = SimAPI.ExpireRequest(), deletes: [String] = [], expired = false
+            while let arg = rest.next() {
+                switch arg {
+                case "--json": json = true
+                case "--api": api = try apiVersion("sim expire", &rest)
+                case "--prefix": request.prefix = try rest.value(for: arg)
+                case "--retention-days": request.retentionDays = try days("sim expire", &rest)
+                case "--delete": deletes.append(try rest.value(for: arg))
+                case "--delete-expired": expired = true
+                case "--shutdown": request.shutdown.append(try rest.value(for: arg))
+                default: throw UsageError("sim expire: unexpected argument '\(arg)'")
+                }
+            }
+            guard json else { throw UsageError("sim expire: needs --json") }
+            guard deletes.isEmpty || !expired else { throw UsageError("sim expire: --delete and --delete-expired exclude each other") }
+            request.delete = expired ? .expired : deletes.isEmpty ? .none : .udids(deletes)
+            return .simExpire(request, api: api)
+        case "import":
+            var json = false, api: Int?, from: String?, inside: [String] = []
+            while let arg = rest.next() {
+                switch arg {
+                case "--json": json = true
+                case "--api": api = try apiVersion("sim import", &rest)
+                case "--from": from = try rest.value(for: arg)
+                case "--inside": inside.append(try rest.value(for: arg))
+                default: throw UsageError("sim import: unexpected argument '\(arg)'")
+                }
+            }
+            guard json else { throw UsageError("sim import: needs --json") }
+            guard let from, !from.isEmpty else { throw UsageError("sim import: missing --from") }
+            guard !inside.isEmpty else { throw UsageError("sim import: missing --inside") }
+            return .simImport(from: from, inside: inside, api: api)
         default: throw UsageError("sim: unknown subcommand '\(sub)'")
         }
+    }
+
+    static func parseSimEnsure(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        var name: String?, typeText: String?, runtimeText: String?, worktree: String?, json = false, api: Int?, isPrivate = false
+        var label: String?
+        while let arg = rest.next() {
+            switch arg {
+            case "--name": name = try rest.value(for: arg)
+            case "--type": typeText = try rest.value(for: arg)
+            case "--runtime": runtimeText = try rest.value(for: arg)
+            case "--worktree": worktree = try rest.value(for: arg)
+            case "--json": json = true
+            case "--api": api = try apiVersion("sim ensure", &rest)
+            case "--private": isPrivate = true
+            case "--label": label = try rest.value(for: arg)
+            default: throw UsageError("sim ensure: unexpected argument '\(arg)'")
+            }
+        }
+        let runtime = runtimeText.flatMap { $0.isEmpty ? nil : $0 }
+        let type = typeText.flatMap { $0.isEmpty ? nil : $0 }
+        if isPrivate {
+            guard json else { throw UsageError("sim ensure: --private needs --json") }
+            guard name == nil else { throw UsageError("sim ensure: --private and --name exclude each other") }
+            return .simEnsureJSON(
+                SimAPI.EnsureRequest(target: .privateFor(label: label.flatMap { $0.isEmpty ? nil : $0 }), type: type, runtime: runtime, worktree: worktree),
+                api: api)
+        }
+        guard label == nil else { throw UsageError("sim ensure: --label needs --private") }
+        guard api == nil || json else { throw UsageError("sim ensure: --api needs --json") }
+        guard let name, !name.isEmpty else { throw UsageError("sim ensure: missing --name") }
+        guard let type else { throw UsageError("sim ensure: missing --type") }
+        if json {
+            return .simEnsureJSON(SimAPI.EnsureRequest(target: .named(name), type: type, runtime: runtime, worktree: worktree), api: api)
+        }
+        return .simEnsure(name: name, type: type, runtime: runtime, worktree: worktree)
+    }
+
+    static func apiVersion(_ verb: String, _ rest: inout ArgumentCursor) throws(UsageError) -> Int {
+        let text = try rest.value(for: "--api")
+        guard let version = Int(text), version > 0 else { throw UsageError("\(verb): invalid --api '\(text)'") }
+        return version
+    }
+
+    static func days(_ verb: String, _ rest: inout ArgumentCursor) throws(UsageError) -> Int {
+        let text = try rest.value(for: "--retention-days")
+        guard let days = Int(text), days >= 0 else { throw UsageError("\(verb): invalid --retention-days '\(text)'") }
+        return days
     }
 
     static func validPool(_ pool: String) throws(UsageError) -> String {

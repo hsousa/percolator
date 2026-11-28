@@ -2,6 +2,7 @@ import Foundation
 import os
 import PercolatorProtocol
 import Slots
+import SlotsClient
 
 /// The daemon's own xcslot store (ADR 0030): `XCSLOT_HOME=<home>/xcslot` and its private simulator prefix, set on every
 /// launch (`Daemon.baseEnvironments`) and in the environment every store reader here gets, so the daemon and its agents'
@@ -21,6 +22,17 @@ enum XcslotHome {
         environment[SimDestination.prefixVariable] = simPrefix(debug: debug)
         return environment
     }
+
+    /// What `sim …` calls get: a daemon on a scripted simctl (`Daemon(simctl:)`, DEBUG `PERCOLATOR_SIMCTL`) gives xcslot
+    /// an `xcrun` that doesn't exist, so it never creates, deletes or shuts down a real device (nothing listed = nothing
+    /// known). The script takes simctl's argv, xcslot's `XCSLOT_XCRUN` xcrun's: not interchangeable. One set already
+    /// (a test's fake xcrun) stays.
+    static func simRegistry(environment: [String: String], scriptedSimctl: Bool) -> [String: String] {
+        guard scriptedSimctl, environment["XCSLOT_XCRUN"] == nil else { return environment }
+        var environment = environment
+        environment["XCSLOT_XCRUN"] = "/nonexistent/percolator-scripted-simctl/xcrun"
+        return environment
+    }
 }
 
 /// The cut-over (ADR 0030): the first start with a per-home store copies the old shared store's `sims.json` entries
@@ -34,31 +46,33 @@ enum XcslotSimImport {
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "slots")
 
-    /// Blocks on the registry lock: off the cooperative pool. nil = nothing done: already imported (marker), or the new
-    /// registry can't be written (no marker: the next start tries again). Else how many entries were added (0 for a
-    /// missing or unreadable old registry, or when `old` is `new`). Entries already there are never duplicated.
-    static func run(from old: URL, into new: URL, marker: URL, owns: (String) -> Bool) -> Int? {
-        guard !FileManager.default.fileExists(atPath: marker.path) else { return nil }
+    /// nil = nothing done: already imported (marker), or xcslot couldn't write this home's registry (no marker: the next
+    /// start tries again). Else how many entries were added (0 for a missing or unreadable old registry, or when `old` is
+    /// this store). Entries already there are never duplicated (`xcslot sim import`, #1060).
+    static func run(from old: URL, into registry: any SimulatorRegistry, marker: URL, roots: [String]) async -> Int? {
+        guard await BlockingIO.runToCompletion({ !FileManager.default.fileExists(atPath: marker.path) }) else { return nil }
+        let roots = roots.filter { $0.hasPrefix("/") }
         var added = 0
-        if old.standardizedFileURL.path != new.standardizedFileURL.path {
-            // A missing or corrupt file reads as empty (and creates nothing in the old store).
-            let entries = ((try? SimRegistry(root: old).entries()) ?? []).filter { owns($0.worktree) }
-            if !entries.isEmpty {
-                do {
-                    added = try SimRegistry(root: new).importing(entries)
-                } catch {
-                    logger.error("simulator registry import failed: \(error, privacy: .public)")
-                    return nil
-                }
+        if !roots.isEmpty {
+            switch await registry.call(.importing(from: old.path, inside: roots), as: SlotsSimImported.self) {
+            case .success(let imported): added = imported.added
+            case .failure(let error):
+                // A stop kills xcslot mid-import: not a failure worth logging.
+                if !Task.isCancelled { logger.error("simulator registry import failed: \(error.message, privacy: .public)") }
+                return nil
             }
         }
-        do {
-            try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data().write(to: marker, options: .atomic)
-        } catch {
-            // Imported anyway; the next start imports nothing twice.
-            logger.error("simulator registry import marker not written: \(error, privacy: .public)")
+        // Cancelled (daemon stop) while xcslot ran: no marker, the next start asks again (nothing is imported twice).
+        if Task.isCancelled { return nil }
+        let failure = await BlockingIO.runToCompletion { () -> String? in
+            do {
+                try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data().write(to: marker, options: .atomic)
+                return nil
+            } catch { return "\(error)" }
         }
+        // Imported anyway; the next start imports nothing twice.
+        if let failure { logger.error("simulator registry import marker not written: \(failure, privacy: .public)") }
         if added > 0 { logger.info("imported \(added) simulators from \(old.path, privacy: .public)") }
         return added
     }
@@ -88,17 +102,5 @@ enum XcslotSimImport {
         }
         let shared = debug ? [] : projects.map { URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path }
         return shared + worktrees + [home.canonicalized.path]
-    }
-
-    /// Owned = one of `roots` or inside it (whole components); never an empty path.
-    static func owner(roots: [String]) -> (String) -> Bool {
-        let roots = roots.filter { $0.hasPrefix("/") }.map { root in
-            var root = root
-            while root.count > 1, root.hasSuffix("/") { root.removeLast() }
-            return root
-        }
-        return { worktree in
-            !worktree.isEmpty && roots.contains { worktree == $0 || worktree.hasPrefix($0 == "/" ? $0 : $0 + "/") }
-        }
     }
 }

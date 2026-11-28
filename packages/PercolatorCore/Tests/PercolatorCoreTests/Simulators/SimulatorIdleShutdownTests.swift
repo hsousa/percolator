@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
-import Slots
+import SlotsClient
 import Synchronization
 import Testing
 @testable import PercolatorCore
@@ -25,6 +25,18 @@ private final class IdleSimctl: SimctlRunning, Sendable {
     var lists: Int { calls.filter { $0.first == "list" }.count }
     func failList(_ fails: Bool) { state.withLock { $0.listFails = fails } }
     func failShutdown(_ fails: Bool) { state.withLock { $0.shutdownFails = fails } }
+    /// xcslot's `simctl shutdown` (`FakeSimRegistry.onShutdown`): recorded like the service's; false when it fails.
+    func xcslotShutdown(_ udid: String) -> Bool {
+        state.withLock { state in
+            state.calls.append(["shutdown", udid])
+            guard !state.shutdownFails else { return false }
+            state.booted.remove(udid)
+            return true
+        }
+    }
+
+    func isBooted(_ udid: String) -> Bool { state.withLock { $0.booted.contains(udid) } }
+
     func set(_ udid: String, booted: Bool) {
         state.withLock { if booted { $0.booted.insert(udid) } else { $0.booted.remove(udid) } }
     }
@@ -60,17 +72,19 @@ private final class Inputs: Sendable {
 
     private struct Rig {
         let temp: TempDir
-        let sims: SimRegistry
+        let sims: FakeSimRegistry
         let simctl: IdleSimctl
         let service: SimulatorService
         let clock: ManualClock
         let inputs: Inputs
         let monitor: SimulatorIdleShutdown
         let uses: SimulatorUses
-        /// A second daemon sharing the xcslot store.
+        /// A second daemon of this home.
         let peer: SimulatorService
         let peerUses: SimulatorUses
-        var store: SimUseStore { SimUseStore(root: sims.root) }
+        /// This home's use locks (`PercolatorPaths.simulatorState`).
+        let usesRoot: URL
+        var store: SimUseStore { SimUseStore(root: usesRoot) }
 
         /// One check `after` the previous one.
         func check(after: Duration = .zero) async {
@@ -78,33 +92,45 @@ private final class Inputs: Sendable {
             await monitor.check()
         }
 
-        var lockFile: URL { sims.root.appending(path: "devices/\(SimulatorIdleShutdownTests.mine).lock") }
+        /// xcslot's lease of `mine` as `sim list` reports it (nil = unprobeable).
+        func lease(_ leased: Bool?) {
+            sims.update { state in
+                for index in state.sims.indices where state.sims[index].udid == SimulatorIdleShutdownTests.mine {
+                    state.sims[index].leased = leased
+                }
+            }
+        }
     }
 
     private static func run(
-        register: Bool = true, name: String? = "ptr-p-w-iPhone 17", booted: Set<String> = [mine], _ body: (Rig) async throws -> Void
+        register: Bool = true, name: String? = "ptr-p-w-iPhone 17", booted: Set<String> = [mine], usesKnown: Bool = true,
+        _ body: (Rig) async throws -> Void
     ) async throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        let environment = ["XCSLOT_HOME": temp.url.appending(path: "slots").path]
-        let sims = SimRegistry(root: SlotStore.defaultRoot(environment: environment))
-        if register { try sims.register(udid: mine, worktree: temp.url.path, name: name) }
         let simctl = IdleSimctl(booted: booted)
+        let sims = FakeSimRegistry(register ? [FakeSimRegistry.sim(mine, worktree: temp.url.path, name: name, lastUsed: Date())] : [])
+        sims.update { state in
+            state.liveState = { simctl.isBooted($0) ? "Booted" : "Shutdown" }
+            state.onShutdown = { simctl.xcslotShutdown($0) }
+        }
+        let usesRoot = temp.url.appending(path: "simulators", directoryHint: .isDirectory)
         let service = SimulatorService(
             simctl: simctl, workerFactory: { _ in StubWorker() }, attachments: RecordingAttacher(), warmGrace: .zero)
         let clock = ManualClock(), inputs = Inputs()
         let uses = SimulatorUses(), peerUses = SimulatorUses()
-        peerUses.use(root: sims.root)
+        if usesKnown { uses.use(root: usesRoot) }
+        peerUses.use(root: usesRoot)
         let peer = SimulatorService(
             simctl: simctl, workerFactory: { _ in StubWorker() }, attachments: RecordingAttacher(), warmGrace: .zero)
         await service.setUses(uses)
         await peer.setUses(peerUses)
         let monitor = SimulatorIdleShutdown(
-            service: service, environment: { environment }, minutes: { inputs.minutes.withLock { $0 } },
+            service: service, registry: sims, minutes: { inputs.minutes.withLock { $0 } },
             shownUDIDs: { inputs.shown.withLock { $0 } }, uses: uses, clock: clock)
         let rig = Rig(
             temp: temp, sims: sims, simctl: simctl, service: service, clock: clock, inputs: inputs, monitor: monitor,
-            uses: uses, peer: peer, peerUses: peerUses)
+            uses: uses, peer: peer, peerUses: peerUses, usesRoot: usesRoot)
         do { try await body(rig) } catch {
             await service.shutdownAll()
             await peer.shutdownAll()
@@ -173,11 +199,11 @@ private final class Inputs: Sendable {
     }
 
     @Test func holdsTakenBeforeTheStoreIsKnownArePublishedOnceItIs() async throws {
-        try await Self.run { rig in
+        try await Self.run(usesKnown: false) { rig in
             _ = try await rig.service.attach(Self.params(), holder: UUID(), wantsRing: false)
             await rig.uses.settled()
             #expect(rig.store.isUsed(udid: Self.mine) == false)
-            await rig.check()
+            rig.uses.use(root: rig.usesRoot)
             await rig.uses.settled()
             #expect(rig.store.isUsed(udid: Self.mine) == true)
         }
@@ -199,7 +225,7 @@ private final class Inputs: Sendable {
 
     @Test func aLockThatCannotBeTakenRefusesTheClaimAndIsPublishedOnceItCan() async throws {
         try await Self.run { rig in
-            let lock = rig.sims.root.appending(path: "uses/\(Self.mine).lock")
+            let lock = rig.usesRoot.appending(path: "uses/\(Self.mine).lock")
             try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
             await rig.check()
             rig.uses.set([Self.mine], from: .tabs)
@@ -238,16 +264,17 @@ private final class Inputs: Sendable {
             await rig.check(after: .seconds(30 * 60))
             #expect(rig.simctl.shutdowns == [Self.mine])
             #expect(rig.simctl.lists == 4, "one list per check")
+            #expect(rig.sims.requests.contains(.expire(prefix: nil, delete: .none, shutdown: [Self.mine])), "xcslot shuts it down")
         }
     }
 
     /// `block` starts what keeps the device in use and returns what ends it.
     private func expectBlocked(
-        _ block: (_ service: SimulatorService, _ lockFile: URL) async throws -> () async throws -> Void
+        _ block: (_ service: SimulatorService, _ rig: Rig) async throws -> () async throws -> Void
     ) async throws {
         try await Self.run { rig in
             await rig.check()
-            let unblock = try await block(rig.service, rig.lockFile)
+            let unblock = try await block(rig.service, rig)
             await rig.check(after: .seconds(19 * 60))
             await rig.check(after: .seconds(60 * 60))
             #expect(rig.simctl.shutdowns.isEmpty)
@@ -261,16 +288,9 @@ private final class Inputs: Sendable {
     }
 
     @Test func aDeviceLeaseKeepsItBooted() async throws {
-        try await expectBlocked { _, lockFile in
-            try FileManager.default.createDirectory(at: lockFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let descriptor = open(lockFile.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
-            try #require(descriptor >= 0)
-            try #require(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
-            return {
-                // Not just a close: a child spawned by a parallel test may hold a copy of the descriptor.
-                flock(descriptor, LOCK_UN)
-                close(descriptor)
-            }
+        try await expectBlocked { _, rig in
+            rig.lease(true)
+            return { rig.lease(false) }
         }
     }
 
@@ -300,7 +320,7 @@ private final class Inputs: Sendable {
 
     @Test func anUnreadableLeaseCountsAsHeld() async throws {
         try await Self.run { rig in
-            try FileManager.default.createDirectory(at: rig.lockFile, withIntermediateDirectories: true)
+            rig.lease(nil)
             await rig.check()
             await rig.check(after: .seconds(60 * 60))
             #expect(rig.simctl.shutdowns.isEmpty)
@@ -369,31 +389,43 @@ private final class Inputs: Sendable {
         }
     }
 
-    /// Whoever drives a booted private simulator, it is in use: never expired for lack of an xcslot run (#1019).
+    /// Whoever drives a booted private simulator, it is in use: never expired for lack of an xcslot run (#1019). xcslot
+    /// records it (`sim expire`) once its use is an hour old.
     @Test(arguments: [20, 0]) func aBootedPrivateSimulatorsUseIsRecorded(minutes: Int) async throws {
         try await Self.run(register: false) { rig in
             let old = Date(timeIntervalSinceNow: -2 * 3600)
-            try rig.sims.register(udid: Self.mine, worktree: rig.temp.url.path, name: "ptr-p-w-iPhone 17", now: old)
-            try rig.sims.register(udid: Self.other, worktree: rig.temp.url.path, name: "ptr-p-w-iPad", now: old)
+            rig.sims.update {
+                $0.sims = [FakeSimRegistry.sim(Self.mine, name: "ptr-p-w-iPhone 17", lastUsed: old)]
+            }
             rig.inputs.minutes.withLock { $0 = minutes }
             await rig.check()
-            let used = Dictionary(uniqueKeysWithValues: try rig.sims.entries().map { ($0.udid, $0.lastUsed ?? .distantPast) })
-            #expect((used[Self.mine] ?? .distantPast).timeIntervalSinceNow > -60)
-            #expect((used[Self.other] ?? .distantFuture).timeIntervalSinceNow < -3600, "shut down: not a use")
+            #expect(rig.sims.requests.contains(.expire(prefix: "ptr-", delete: .none, shutdown: [])))
         }
     }
 
-    @Test func aUseThatCannotBeRecordedLeavesTheShutdownWorking() async throws {
-        try await Self.run(register: false) { rig in
-            try rig.sims.register(
-                udid: Self.mine, worktree: rig.temp.url.path, name: "ptr-p-w-iPhone 17", now: Date(timeIntervalSinceNow: -2 * 3600))
-            // A folder where the registry's lock goes: every write fails.
-            let lock = rig.sims.root.appending(path: ".sims.lock")
-            try FileManager.default.removeItem(at: lock)
-            try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+    @Test func aRecentUseOrAShutDownDeviceIsNotRecordedAgain() async throws {
+        try await Self.run(register: false, booted: [Self.other]) { rig in
+            let old = Date(timeIntervalSinceNow: -2 * 3600)
+            rig.sims.update {
+                $0.sims = [
+                    FakeSimRegistry.sim(Self.mine, name: "ptr-p-w-iPhone 17", lastUsed: old),
+                    FakeSimRegistry.sim(Self.other, name: "ptr-p-w-iPad", lastUsed: Date()),
+                ]
+            }
+            rig.inputs.minutes.withLock { $0 = 0 }
             await rig.check()
-            await rig.check(after: .seconds(20 * 60))
-            #expect(rig.simctl.shutdowns == [Self.mine])
+            #expect(!rig.sims.requests.contains { if case .expire = $0 { true } else { false } })
+        }
+    }
+
+    @Test func anXcslotThatCannotBeRunShutsNothingDown() async throws {
+        try await Self.run { rig in
+            await rig.check()
+            rig.sims.update { $0.unavailable = true }
+            let lists = rig.simctl.lists
+            await rig.check(after: .seconds(60 * 60))
+            #expect(rig.simctl.shutdowns.isEmpty)
+            #expect(rig.simctl.lists == lists, "an unreadable registry names none")
         }
     }
 
@@ -410,17 +442,19 @@ private final class Inputs: Sendable {
         }
     }
 
-    @Test func aFailedShutdownIsRetriedAfterAnotherFullPeriod() async throws {
+    /// xcslot's refusal (a busy name lock, a `simctl` failure) comes after the teardown: the still idle device is tried
+    /// again at the next check, never left booted a whole period more.
+    @Test func aRefusedShutdownIsRetriedAtTheNextCheck() async throws {
         try await Self.run { rig in
             await rig.check()
             rig.simctl.failShutdown(true)
             await rig.check(after: .seconds(20 * 60))
+            #expect(rig.simctl.shutdowns == [Self.mine], "tried and refused")
+            #expect(rig.simctl.isBooted(Self.mine))
             rig.simctl.failShutdown(false)
             await rig.check(after: .seconds(60))
-            await rig.check(after: .seconds(19 * 60))
-            #expect(rig.simctl.shutdowns == [Self.mine])
-            await rig.check(after: .seconds(60))
             #expect(rig.simctl.shutdowns == [Self.mine, Self.mine])
+            #expect(!rig.simctl.isBooted(Self.mine))
         }
     }
 
@@ -455,16 +489,17 @@ private final class Inputs: Sendable {
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        var values = await StubClaude.environment()
-        values["XCSLOT_HOME"] = paths.xcslotHome.path
-        let environment = values
-        try SimRegistry(root: SlotStore.defaultRoot(environment: environment))
-            .register(udid: Self.mine, worktree: temp.url.path, name: "ptr-p-w-iPhone 17")
+        let environment = await StubClaude.environment()
         let simctl = IdleSimctl(booted: [Self.mine])
+        let sims = FakeSimRegistry([FakeSimRegistry.sim(Self.mine, worktree: temp.url.path, name: "ptr-p-w-iPhone 17", lastUsed: Date())])
+        sims.update { state in
+            state.liveState = { simctl.isBooted($0) ? "Booted" : "Shutdown" }
+            state.onShutdown = { simctl.xcslotShutdown($0) }
+        }
         let clock = ManualClock()
         let daemon = try await Daemon(
             paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),
-            simctl: simctl, simWorkerFactory: { _ in StubWorker() }, simulatorIdleClock: clock)
+            simctl: simctl, simWorkerFactory: { _ in StubWorker() }, simulatorIdleClock: clock, simulatorRegistry: sims)
         try await daemon.start()
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         do {
@@ -483,7 +518,7 @@ private final class Inputs: Sendable {
             await check(after: .seconds(60))
             await check(after: .seconds(60 * 60))
             #expect(simctl.shutdowns.isEmpty)
-            let uses = SimUseStore(root: SlotStore.defaultRoot(environment: environment))
+            let uses = SimUseStore(root: paths.simulatorState)
             // The daemon takes the lock on its uses' own queue, behind the tab's change.
             #expect(await waitFor { uses.isUsed(udid: Self.mine) == true }, "other daemons see the tab")
             _ = try await client.request(
@@ -499,7 +534,7 @@ private final class Inputs: Sendable {
         await client.close()
         await daemon.stop()
         #expect(clock.sleeperCount == 0, "the checks stop with the daemon")
-        let uses = SimUseStore(root: SlotStore.defaultRoot(environment: environment))
+        let uses = SimUseStore(root: paths.simulatorState)
         #expect(uses.isUsed(udid: Self.other) == false, "a stopped daemon holds nothing")
     }
 

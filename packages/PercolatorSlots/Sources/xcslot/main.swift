@@ -22,11 +22,15 @@ case .history(let json, let pool): exit(HistoryCommand.run(json: json, pool: poo
 case .prioritize(let worktree, let duration, let clear):
     exit(PrioritizeCommand.run(worktree: worktree, duration: duration, clear: clear, environment: environment))
 case .simRegister(let udid, let worktree): exit(SimCommand.register(udid: udid, worktree: worktree, environment: environment))
-case .simList(let json): exit(SimCommand.list(json: json, environment: environment))
+case .simList(let json, let query, let api): exit(SimCommand.list(json: json, query: query, api: api, environment: environment))
 case .simPrune: exit(SimCommand.prune(environment: environment))
 case .simEnsure(let name, let type, let runtime, let worktree):
     exit(SimCommand.ensure(name: name, type: type, runtime: runtime, worktree: worktree, environment: environment))
 case .xcodeList(let json, let api): exit(XcodeCommand.list(json: json, api: api, environment: environment))
+case .simEnsureJSON(let request, let api): exit(SimCommand.ensureJSON(request, api: api, environment: environment))
+case .simDelete(let target, let api): exit(SimCommand.delete(target, api: api, environment: environment))
+case .simExpire(let request, let api): exit(SimCommand.expire(request, api: api, environment: environment))
+case .simImport(let from, let inside, let api): exit(SimCommand.importing(from: from, inside: inside, api: api, environment: environment))
 case .shim(let tool, let arguments):
     exit(await ShimCommand(tool: tool, arguments: arguments, environment: environment, dispositions: dispositions).execute())
 case .shimSupports: exit(ExitCode.ok)

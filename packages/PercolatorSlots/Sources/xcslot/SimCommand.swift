@@ -1,7 +1,8 @@
 import Foundation
 import Slots
+import SlotsClient
 
-/// `xcslot sim register|list|prune|ensure`. Prune deletes (via `xcrun simctl delete`) registered simulators whose
+/// `xcslot sim register|list|prune|ensure|delete|expire|import` (`--json` forms: `SimAPI`, ADR 0030). Prune deletes (via `xcrun simctl delete`) registered simulators whose
 /// worktree directory is gone (not one on an unmounted `/Volumes/<name>`); "Invalid device" (already deleted) counts as
 /// gone. Ensure prints the UDID of the simulator called `--name`, creating and registering it as `SimEnsure.plan` says.
 /// `XCSLOT_XCRUN` replaces `/usr/bin/xcrun` (test hook).
@@ -11,15 +12,80 @@ enum SimCommand {
         return perform(environment) { try $0.register(udid: udid, worktree: path) }
     }
 
-    static func list(json: Bool, environment: [String: String]) -> Int32 {
-        perform(environment) { sims in
-            let entries = try sims.entries()
-            if json {
-                Console.out(try JSONOutput.encode(entries))
-            } else if !entries.isEmpty {
+    static func list(json: Bool, query: SimAPI.Query, api: Int?, environment: [String: String]) -> Int32 {
+        if json {
+            if let refusal = APIVersion.refusal(api) { return refusal }
+            var query = query
+            query.inside = query.inside.map(Paths.canonical)
+            return print(SimAPI.list(query, context: SimAPI.Context(environment: environment)))
+        }
+        return perform(environment) { sims in
+            let entries = try (query.inside.map { try sims.entries(inside: Paths.canonical($0)) } ?? sims.entries()).filter { entry in
+                !query.gone || SimRegistry.worktreeIsGone(entry.worktree, isDirectory: SimRegistry.mayBeDirectory)
+            }
+            if !entries.isEmpty {
                 Console.out(entries.map { "\($0.udid)  \($0.worktree)  \($0.registeredAt.ISO8601Format())" }.joined(separator: "\n"))
             }
         }
+    }
+
+    /// `sim ensure --json`: the `sim` document, else an `error` one (exit 1, 75 = gave up). Notes on stderr.
+    static func ensureJSON(_ request: SimAPI.EnsureRequest, api: Int?, environment: [String: String]) -> Int32 {
+        if let refusal = APIVersion.refusal(api) { return refusal }
+        let path = request.worktree.map(Paths.canonical) ?? WorkspaceIdentity.detect(from: Paths.currentDirectory).worktree
+        let result = SimAPI.ensure(
+            request, worktree: path, context: SimAPI.Context(environment: environment),
+            onWait: { Console.error("xcslot: waiting for another 'sim ensure' of \($0)") }, note: { Console.error("xcslot: \($0)") })
+        switch result {
+        case .success(let ensured): return print(ensured)
+        case .failure(let error): return fail(error)
+        }
+    }
+
+    static func delete(_ target: SimAPI.DeleteTarget, api: Int?, environment: [String: String]) -> Int32 {
+        if let refusal = APIVersion.refusal(api) { return refusal }
+        let target: SimAPI.DeleteTarget = if case .inside(let root) = target { .inside(Paths.canonical(root)) } else { target }
+        let changes = SimAPI.delete(target, context: SimAPI.Context(environment: environment))
+        let status = print(changes)
+        return status == ExitCode.ok && !changes.failed.isEmpty ? ExitCode.failure : status
+    }
+
+    static func expire(_ request: SimAPI.ExpireRequest, api: Int?, environment: [String: String]) -> Int32 {
+        if let refusal = APIVersion.refusal(api) { return refusal }
+        guard let changes = SimAPI.expire(request, context: SimAPI.Context(environment: environment)) else {
+            return fail(SlotsSimError(code: .failed, message: "xcrun simctl list failed"))
+        }
+        let status = print(changes)
+        return status == ExitCode.ok && !changes.failed.isEmpty ? ExitCode.failure : status
+    }
+
+    static func importing(from source: String, inside: [String], api: Int?, environment: [String: String]) -> Int32 {
+        if let refusal = APIVersion.refusal(api) { return refusal }
+        do {
+            return print(try SimAPI.importing(
+                from: URL(fileURLWithPath: source, isDirectory: true), inside: inside.map(Paths.canonical),
+                context: SimAPI.Context(environment: environment)))
+        } catch {
+            return fail(SlotsSimError(code: .registry, message: "simulator registry unavailable (\(error.reason))"))
+        }
+    }
+
+    /// One document line on stdout.
+    private static func print(_ document: some Encodable) -> Int32 {
+        do {
+            Console.out(try SlotsAPI.line(document))
+            return ExitCode.ok
+        } catch {
+            Console.error("xcslot: \(error)")
+            return ExitCode.failure
+        }
+    }
+
+    /// The `error` document on stdout (clients read it there), its message on stderr too.
+    private static func fail(_ error: SlotsSimError) -> Int32 {
+        Console.error("xcslot: \(error.message)")
+        _ = print(error)
+        return error.code == .gaveUp ? ExitCode.gaveUp : ExitCode.failure
     }
 
     static func prune(environment: [String: String]) -> Int32 {
@@ -82,61 +148,19 @@ enum SimCommand {
         var created = false
     }
 
-    struct Ensured {
-        var udid: String
-        var name: String
-        var created: Bool
-    }
+    typealias Ensured = SimAPI.Ensured
+    typealias EnsureFailure = SimAPI.EnsureFailure
+    typealias Output = SimProcess.Output
 
-    struct EnsureFailure: Error {
-        var message: String
-    }
-
-    /// The simulator `ensure` and a run's destination rewrite share, under the caller's name lock(s): list, `check` (its
-    /// text refuses), `plan`, then reuse or create (`onCreate` gets the runtime first), registering it. `timeout` bounds
-    /// each `simctl` call.
+    /// `SimAPI.ensureLocked`, its notes on stderr.
     static func ensureLocked(
         worktree: String, sims: SimRegistry, xcrun: String, timeout: Int? = nil,
         check: (SimCatalog) -> String? = { _ in nil }, onCreate: (String) -> Void = { _ in },
         plan: (SimCatalog, [SimRegistry.Entry]) throws(SimEnsureError) -> SimNamedPlan
     ) -> Result<Ensured, EnsureFailure> {
-        func failed(_ message: String) -> Result<Ensured, EnsureFailure> { .failure(EnsureFailure(message: message)) }
-        let listed = run(xcrun, ["simctl", "list", "-j"], timeout: timeout)
-        guard listed.status == 0, let catalog = try? SimCatalog.parse(listed.stdout) else {
-            return failed("xcrun simctl list failed (\(listed.failureDetail))")
-        }
-        if let refusal = check(catalog) { return failed(refusal) }
-        // An unreadable registry reads as empty (`SimRegistry`): ownership then goes unchecked.
-        let registry = (try? sims.entries()) ?? []
-        let named: SimNamedPlan
-        do throws(SimEnsureError) {
-            named = try plan(catalog, registry)
-        } catch {
-            return failed(error.message)
-        }
-        let name = named.name
-        switch named.plan {
-        case .reuse(let udid, let needsRegister):
-            if needsRegister { register(udid, name: name, worktree: worktree, sims: sims) }
-            return .success(Ensured(udid: udid, name: name, created: false))
-        case .create(let typeID, let runtimeID, let runtimeName):
-            onCreate(runtimeName.isEmpty ? runtimeID : runtimeName)
-            let created = run(
-                xcrun, SimEnsure.createArguments(name: name, typeID: typeID, runtimeID: runtimeID), timeout: timeout)
-            guard created.status == 0, let udid = SimEnsure.createdUDID(created.stdout) else {
-                return failed("xcrun simctl create failed (\(created.failureDetail))")
-            }
-            register(udid, name: name, worktree: worktree, sims: sims)
-            return .success(Ensured(udid: udid, name: name, created: true))
-        }
-    }
-
-    private static func register(_ udid: String, name: String, worktree: String, sims: SimRegistry) {
-        do {
-            try sims.register(udid: udid, worktree: worktree, name: name)
-        } catch {
-            Console.error("xcslot: could not register \(name) (\(udid)) (\(error.reason)); delete it by hand once \(worktree) is gone")
-        }
+        SimAPI.ensureLocked(
+            worktree: worktree, sims: sims, xcrun: xcrun, timeout: timeout, check: check, onCreate: onCreate,
+            note: { Console.error("xcslot: \($0)") }, plan: plan)
     }
 
     /// Deletes registered simulators of gone worktrees and drops them; true when some delete failed (entry kept).
@@ -157,9 +181,7 @@ enum SimCommand {
         return failed
     }
 
-    static func xcrun(_ environment: [String: String]) -> String {
-        environment["XCSLOT_XCRUN"].flatMap { $0.isEmpty ? nil : $0 } ?? "/usr/bin/xcrun"
-    }
+    static func xcrun(_ environment: [String: String]) -> String { SimAPI.xcrun(environment) }
 
     private static func perform(_ environment: [String: String], _ body: (SimRegistry) throws -> Void) -> Int32 {
         do {
@@ -171,71 +193,9 @@ enum SimCommand {
         }
     }
 
-    static func directoryExists(_ path: String) -> Bool {
-        var isDirectory: ObjCBool = false
-        return !path.isEmpty && FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
-    }
+    static func directoryExists(_ path: String) -> Bool { SimProcess.directoryExists(path) }
 
-    struct Output {
-        var status: Int32
-        var stdout: Data
-        var stderr: String
-        /// Set when the executable could not be started or was killed at its timeout.
-        var launchError: String?
-
-        var failureDetail: String {
-            if let launchError { return launchError }
-            let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            return detail.isEmpty ? "exit \(status)" : detail
-        }
-    }
-
-    /// Runs `executable args…` (stdin /dev/null), capturing stdout and stderr, each drained on its own thread so a chatty
-    /// child never blocks on a full pipe. Past `timeout` seconds the child is killed.
-    /// `environment` nil = ours.
     static func run(_ executable: String, _ arguments: [String], timeout: Int? = nil, environment: [String: String]? = nil) -> Output {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        if let environment { process.environment = environment }
-        process.standardInput = FileHandle.nullDevice
-        let output = Pipe(), errors = Pipe()
-        process.standardOutput = output
-        process.standardError = errors
-        // Not `waitUntilExit()`: it can miss an exit that lands as it starts (here: right after the pipes' EOF) and
-        // block forever. The handler is set before `run()`, so it can't be missed.
-        let done = DispatchGroup()
-        done.enter()
-        process.terminationHandler = { _ in done.leave() }
-        do {
-            try process.run()
-        } catch {
-            done.leave()
-            return Output(status: -1, stdout: Data(), stderr: "", launchError: "\(executable): \(error.localizedDescription)")
-        }
-        let stdout = drain(output.fileHandleForReading, in: done)
-        let stderr = drain(errors.fileHandleForReading, in: done)
-        if done.wait(timeout: timeout.map { .now() + .seconds($0) } ?? .distantFuture) == .timedOut {
-            kill(process.processIdentifier, SIGKILL)
-            // Bounded: a grandchild may keep the pipes open.
-            _ = done.wait(timeout: .now() + .seconds(1))
-            return Output(status: -1, stdout: Data(), stderr: "", launchError: "timed out after \(timeout ?? 0)s")
-        }
-        return Output(status: process.terminationStatus, stdout: stdout.data, stderr: String(decoding: stderr.data, as: UTF8.self))
-    }
-
-    private static func drain(_ handle: FileHandle, in group: DispatchGroup) -> DataBox {
-        let box = DataBox()
-        group.enter()
-        Thread.detachNewThread {
-            box.data = handle.readDataToEndOfFile()
-            group.leave()
-        }
-        return box
-    }
-
-    /// Written by its drain thread before it leaves the group, read after the wait.
-    private final class DataBox: @unchecked Sendable {
-        var data = Data()
+        SimProcess.run(executable, arguments, timeout: timeout, environment: environment)
     }
 }

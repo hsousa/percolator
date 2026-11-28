@@ -626,11 +626,12 @@ struct CLITests {
         #expect(try await box.run(["sim", "register", "U-UNMOUNTED", "--worktree", unmounted]).status == 0)
         #expect(try await box.run(["sim", "register", "U-CWD"], cwd: cwd).status == 0)
 
-        let list = try await box.run(["sim", "list", "--json"])
+        // No simctl: the list document still carries every entry (`listed` false).
+        let noSimctl = ["XCSLOT_XCRUN": box.dir.appending(path: "no-xcrun").path]
+        let list = try await box.run(["sim", "list", "--json"], env: noSimctl)
         #expect(list.status == 0)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let entries = try decoder.decode([SimRegistry.Entry].self, from: Data(list.job.stdout.utf8))
+        let decoder = SlotsAPI.decoder()
+        let entries = try decoder.decode(SlotsSimList.self, from: Data(list.job.stdout.utf8)).sims
         #expect(Set(entries.map(\.udid)) == ["U-KEPT", "U-GONE", "U-INVALID", "U-BROKEN", "U-CWD", "U-UNMOUNTED"])
         #expect(entries.first { $0.udid == "U-CWD" }?.worktree == cwd.path)
         #expect(try await box.run(["sim", "list"]).job.stdout.contains("U-KEPT"))
@@ -641,7 +642,8 @@ struct CLITests {
         #expect(prune.job.stderr.contains("U-BROKEN"))
         let calls = Set(((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init))
         #expect(calls == ["simctl delete U-GONE", "simctl delete U-INVALID", "simctl delete U-BROKEN"])
-        let remaining = try decoder.decode([SimRegistry.Entry].self, from: Data(try await box.run(["sim", "list", "--json"]).job.stdout.utf8))
+        let remaining = try decoder.decode(
+            SlotsSimList.self, from: Data(try await box.run(["sim", "list", "--json"], env: noSimctl).job.stdout.utf8)).sims
         #expect(Set(remaining.map(\.udid)) == ["U-KEPT", "U-CWD", "U-BROKEN", "U-UNMOUNTED"])
     }
 }

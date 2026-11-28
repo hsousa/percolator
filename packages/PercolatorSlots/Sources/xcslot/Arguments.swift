@@ -82,24 +82,7 @@ enum Paths {
 
     /// `realpath` of `path` (relative to the cwd), else its standardized absolute form.
     static func canonical(_ path: String) -> String {
-        let absolute = URL(fileURLWithPath: path, relativeTo: currentDirectory).standardizedFileURL.path
-        guard let resolved = realpath(absolute, nil) else { return absolute }
-        defer { free(resolved) }
-        return String(cString: resolved)
-    }
-}
-
-extension Error {
-    /// Short human reason for `queue unavailable (…)` and similar lines.
-    var reason: String {
-        switch self as? SlotError {
-        case .system(let what, let code): "\(what): \(String(cString: strerror(code)))"
-        case .invalidPool(let pool): "invalid pool \(pool)"
-        case .seqExhausted(let pool): "sequence exhausted in pool \(pool)"
-        case .released: "ticket released"
-        case .invalidConfig(let reason): "invalid config: \(reason)"
-        case nil: "\(self)"
-        }
+        SimAPI.canonical(URL(fileURLWithPath: path, relativeTo: currentDirectory).path)
     }
 }
 

@@ -41,7 +41,7 @@ extension SessionManager {
         async let trash: Void = deleteTrashEntries(remnants)
         if let cleaner {
             await cleaner.sweepOwnerless(roots: roots)
-            // And every checkout's private simulators nobody touched for `SimulatorExpiry.retention` (#1019).
+            // And every checkout's private simulators nobody touched for xcslot's retention (`sim expire`, 14 days; #1019, #1060).
             await cleaner.deleteExpiredSimulators(nil)
         }
         await trash

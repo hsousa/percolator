@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
-import Slots
+import SlotsClient
 import Synchronization
 import Testing
 @testable import PercolatorMCPKit
@@ -31,6 +31,13 @@ final class CatalogSimctl: SimctlRunning, Sendable {
 
     var calls: [[String]] { state.withLock { $0.calls } }
     var creates: [[String]] { calls.filter { $0.first == "create" } }
+    /// A device xcslot made (`FakeSimRegistry.onEnsure`): listed from now on unless `unlisted`.
+    func add(_ udid: String, name: String) {
+        state.withLock { state in
+            guard state.quirk != .unlisted, !state.devices.contains(where: { $0.udid == udid }) else { return }
+            state.devices.append((udid, name))
+        }
+    }
     func failCreates() { state.withLock { $0.createFails = true } }
 
     func run(_ arguments: [String]) async throws -> Data {
@@ -67,7 +74,8 @@ final class CatalogSimctl: SimctlRunning, Sendable {
     }
 }
 
-/// `simulator.list`'s ownership and `simulator.ensure` over a real daemon socket (#1017).
+/// `simulator.list`'s ownership and `simulator.ensure` over a real daemon socket (#1017), xcslot's registry faked
+/// (`FakeSimRegistry`, #1060; its naming and locks: `SimAPICLITests`).
 @Suite(.timeLimit(.minutes(1))) struct SimulatorOwnershipTests {
     private static let mine = "AAAAAAAA-0000-4000-8000-000000000001"
     private static let theirs = "BBBBBBBB-0000-4000-8000-000000000002"
@@ -78,7 +86,7 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         let daemon: Daemon
         let client: DaemonClient
         let socket: URL
-        let sims: SimRegistry
+        let sims: FakeSimRegistry
         let first: (session: Session, root: String)
         let second: (session: Session, root: String)
 
@@ -89,6 +97,23 @@ final class CatalogSimctl: SimctlRunning, Sendable {
             return devices
         }
 
+        /// The requests of `simulator.list`/`ensure` (the daemon's own sweeps and import ask too).
+        var asked: [SimRegistryRequest] {
+            sims.requests.filter {
+                switch $0 {
+                case .ensurePrivate: true
+                case .list(let inside, _, let registryOnly): registryOnly && inside != nil
+                default: false
+                }
+            }
+        }
+
+        var ensureEnvironments: [[String: String]] {
+            sims.state.withLock { state in
+                zip(state.requests, state.environments).compactMap { if case .ensurePrivate = $0.0 { $0.1 } else { nil } }
+            }
+        }
+
         func ensure(_ session: SessionID, type: String? = nil) async throws -> Response {
             try await client.request(.simulatorEnsure(SimulatorEnsureParams(sessionID: session, type: type)))
         }
@@ -97,6 +122,15 @@ final class CatalogSimctl: SimctlRunning, Sendable {
     private struct SetupFailed: Error {}
 
     private static func run(_ simctl: CatalogSimctl, config: String? = nil, _ body: (Rig) async throws -> Void) async throws {
+        let sims = FakeSimRegistry()
+        // As xcslot: the type's private simulator of the label, created once, then reused.
+        sims.update { state in
+            state.onEnsure = { type, label, _ in
+                let name = "ptr-dev-\(label)-\(type ?? "iPhone 17")"
+                simctl.add(CatalogSimctl.created, name: name)
+                return .success(SlotsSimEnsured(udid: CatalogSimctl.created, name: name, created: true))
+            }
+        }
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -111,7 +145,7 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         let environment = values
         let daemon = try await Daemon(
             paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),
-            simctl: simctl, simWorkerFactory: { _ in StubWorker() }, simulatorStatePollInterval: .seconds(3600))
+            simctl: simctl, simWorkerFactory: { _ in StubWorker() }, simulatorStatePollInterval: .seconds(3600), simulatorRegistry: sims)
         try await daemon.start()
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         do {
@@ -122,10 +156,8 @@ final class CatalogSimctl: SimctlRunning, Sendable {
                       let session = await daemon.manager.store.session(id) else { throw SetupFailed() }
                 projects.append((session, repo.canonicalized.path))
             }
-            let home = paths.xcslotHome.path
-            let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": home] })
             try await body(Rig(
-                temp: temp, daemon: daemon, client: client, socket: paths.socket, sims: store.sims,
+                temp: temp, daemon: daemon, client: client, socket: paths.socket, sims: sims,
                 first: projects[0], second: projects[1]))
         } catch {
             await client.close()
@@ -146,26 +178,38 @@ final class CatalogSimctl: SimctlRunning, Sendable {
 
     @Test func theListMarksOnlyTheSessionCheckoutsSimulators() async throws {
         try await Self.run(Self.fixture()) { rig in
-            try rig.sims.register(udid: Self.mine, worktree: rig.first.root)
-            try rig.sims.register(udid: Self.theirs, worktree: rig.second.root)
+            rig.sims.update {
+                $0.sims = [FakeSimRegistry.sim(Self.mine, worktree: rig.first.root), FakeSimRegistry.sim(Self.theirs, worktree: rig.second.root)]
+            }
             let first = try await rig.list(rig.first.session.id)
             #expect(first.count == 3)
             #expect(Self.owned(first) == [Self.mine])
             #expect(Self.owned(try await rig.list(rig.second.session.id)) == [Self.theirs])
+            #expect(rig.asked.first == .list(inside: rig.first.root, registryOnly: true), "the registry alone: no simctl")
+        }
+    }
+
+    @Test func aNestedCheckoutsSimulatorIsNotTheEnclosingSessions() async throws {
+        try await Self.run(Self.fixture()) { rig in
+            rig.sims.update { $0.sims = [FakeSimRegistry.sim(Self.mine, worktree: rig.first.root + "/nested")] }
+            let devices = try await rig.list(rig.first.session.id)
+            #expect(Self.owned(devices).isEmpty)
         }
     }
 
     @Test func anUnreadableRegistryMarksNothing() async throws {
         try await Self.run(Self.fixture()) { rig in
-            try rig.sims.register(udid: Self.mine, worktree: rig.first.root)
-            try Data("not json".utf8).write(to: rig.sims.root.appending(path: "sims.json"))
+            rig.sims.update {
+                $0.sims = [FakeSimRegistry.sim(Self.mine, worktree: rig.first.root)]
+                $0.unavailable = true
+            }
             let devices = try await rig.list(rig.first.session.id)
             #expect(devices.count == 3)
             #expect(devices.allSatisfy { $0.ownedBySession == nil })
         }
     }
 
-    @Test func ensureCreatesTheDefaultTypeOnceThenReusesIt() async throws {
+    @Test func ensureAsksXcslotForTheCheckoutsPrivateSimulatorAndMarksItOwned() async throws {
         let simctl = CatalogSimctl()
         try await Self.run(simctl) { rig in
             let first = try await rig.ensure(rig.first.session.id)
@@ -173,58 +217,67 @@ final class CatalogSimctl: SimctlRunning, Sendable {
             #expect(device.udid == CatalogSimctl.created)
             #expect(device.name == "ptr-dev-snout-iPhone 17")
             #expect(device.ownedBySession == true)
-            #expect(simctl.creates == [["create", "ptr-dev-snout-iPhone 17", "type.iPhone 17", CatalogSimctl.runtime]])
-            let entry = try #require(try rig.sims.entries().first)
-            #expect(entry.worktree == rig.first.root && entry.name == "ptr-dev-snout-iPhone 17" && entry.lastUsed != nil)
-            // Registered in the home's store, never the inherited one.
-            #expect(!FileManager.default.fileExists(atPath: rig.temp.url.appending(path: "slots/v1/sims.json").path))
-            guard case .simulatorDevice(let again) = try await rig.ensure(rig.first.session.id) else { Issue.record("reuse"); return }
-            #expect(again.udid == device.udid)
-            #expect(simctl.creates.count == 1)
+            #expect(rig.asked.first == .ensurePrivate(type: nil, label: "snout", worktree: rig.first.root))
+            #expect(rig.ensureEnvironments.first == ["XCSLOT_SIM_ENSURE_WAIT": "30"], "30 s for both names")
+            #expect(simctl.creates.isEmpty, "xcslot creates it, not the daemon")
             #expect(Self.owned(try await rig.list(rig.first.session.id)) == [device.udid])
-            #expect(Self.owned(try await rig.list(rig.second.session.id)).isEmpty)
+            let second = try await rig.list(rig.second.session.id)
+            #expect(Self.owned(second).isEmpty)
         }
     }
 
-    @Test func ensureTakesANamedType() async throws {
-        let simctl = CatalogSimctl()
-        try await Self.run(simctl) { rig in
+    @Test func ensurePassesANamedType() async throws {
+        try await Self.run(CatalogSimctl()) { rig in
             guard case .simulatorDevice(let device) = try await rig.ensure(rig.second.session.id, type: "iPad Pro") else {
                 Issue.record("ensure"); return
             }
             #expect(device.name == "ptr-dev-paw-iPad Pro")
+            #expect(rig.asked.first == .ensurePrivate(type: "iPad Pro", label: "paw", worktree: rig.second.root))
         }
     }
 
-    @Test(arguments: ["Nokia", "type.iPad Pro", ""])
-    func ensureRefusesWhatIsNotADeviceTypeName(_ type: String) async throws {
-        let simctl = CatalogSimctl()
-        try await Self.run(simctl) { rig in
-            guard case .failure(let error) = try await rig.ensure(rig.first.session.id, type: type) else { Issue.record("accepted"); return }
-            #expect(error.code == .simulatorUnavailable)
-            #expect(error.message == "no simulator device type named '\(type)'")
-            #expect(simctl.creates.isEmpty)
+    @Test(arguments: [
+        (SlotsSimError(code: .failed, message: "no simulator device type named 'Nokia'"), "no simulator device type named 'Nokia'"),
+        (SlotsSimError(code: .gaveUp, message: "gave up after 30s waiting for another 'sim ensure' of n"),
+         "gave up after 30s waiting for another 'sim ensure' of n"),
+        (SlotsSimError(code: .ownedElsewhere, message: "pick another name", udid: "U", owner: "/o"),
+         "simulator U belongs to /o; pass the udid of another simulator (simulator_list)"),
+        (SlotsSimError(code: SlotsSimError.Code(rawValue: "later"), message: "something new"), "something new"),
+    ])
+    func xcslotsRefusalIsTheAnswer(_ refusal: SlotsSimError, _ message: String) async throws {
+        try await Self.run(CatalogSimctl()) { rig in
+            rig.sims.update {
+                $0.onEnsure = nil
+                $0.ensureReply = .failure(refusal)
+            }
+            guard case .failure(let error) = try await rig.ensure(rig.first.session.id) else { Issue.record("accepted"); return }
+            #expect(error == ProtocolError(code: .simulatorUnavailable, message: message))
         }
     }
 
-    @Test func aFailedCreateAnswersItsMessageAndRegistersNothing() async throws {
+    @Test func anXcslotThatCannotRunIsUnavailable() async throws {
+        try await Self.run(CatalogSimctl()) { rig in
+            rig.sims.update { $0.unavailable = true }
+            guard case .failure(let error) = try await rig.ensure(rig.first.session.id) else { Issue.record("accepted"); return }
+            #expect(error == ProtocolError(code: .simulatorUnavailable, message: "xcslot couldn't be run"))
+        }
+    }
+
+    @Test func aSimulatorSimctlDoesNotListIsRefused() async throws {
         let simctl = CatalogSimctl()
-        simctl.failCreates()
+        simctl.behave(.unlisted)
         try await Self.run(simctl) { rig in
             guard case .failure(let error) = try await rig.ensure(rig.first.session.id) else { Issue.record("accepted"); return }
-            #expect(error.code == .simulatorUnavailable)
-            #expect(error.message == "xcrun simctl create failed (disk full)")
-            #expect(try rig.sims.entries().isEmpty)
+            #expect(error == ProtocolError(code: .simulatorUnavailable, message: "simctl doesn't list the simulator \(CatalogSimctl.created)"))
         }
     }
 
     @Test func ensureWithIsolationOffIsRefused() async throws {
-        let simctl = CatalogSimctl()
-        try await Self.run(simctl, config: #"{"version": 1, "xcslot": {"simIsolation": false}}"#) { rig in
+        try await Self.run(CatalogSimctl(), config: #"{"version": 1, "xcslot": {"simIsolation": false}}"#) { rig in
             guard case .failure(let error) = try await rig.ensure(rig.first.session.id) else { Issue.record("accepted"); return }
             #expect(error.code == .invalidRequest)
             #expect(error.message == "simulator isolation is off")
-            #expect(simctl.creates.isEmpty)
+            #expect(rig.asked.isEmpty)
         }
     }
 
@@ -233,7 +286,24 @@ final class CatalogSimctl: SimctlRunning, Sendable {
             let nobody = SessionID(host: rig.first.session.id.host, local: "nobody")
             guard case .failure(let error) = try await rig.ensure(nobody) else { Issue.record("accepted"); return }
             #expect(error.code == .notFound)
+            #expect(rig.asked.isEmpty)
         }
+    }
+
+    /// A cancelled caller never cancels xcslot (it registers what it creates).
+    @Test func aCancelledEnsureLetsXcslotFinish() async throws {
+        let sims = FakeSimRegistry()
+        let started = AsyncStream.makeStream(of: Void.self)
+        let finish = AsyncStream.makeStream(of: Void.self)
+        let slow = SlowRegistry(base: sims, started: started.continuation, finish: finish.stream)
+        sims.update { $0.ensureReply = .success(SlotsSimEnsured(udid: "U", name: "n", created: true)) }
+        let ownership = SimulatorOwnership(registry: slow, isolationEnabled: { true })
+        let task = Task { try await ownership.ensure(type: nil, checkout: .init(worktree: "/w", label: "a")) }
+        for await _ in started.stream { break }
+        task.cancel()
+        finish.continuation.finish()
+        #expect(try await task.value == "U")
+        #expect(sims.requests == [.ensurePrivate(type: nil, label: "a", worktree: "/w")])
     }
 
     @Test func aToolEnsuresOnlyForItsOwnSessionAndReadsIsolation() async throws {
@@ -248,7 +318,7 @@ final class CatalogSimctl: SimctlRunning, Sendable {
             let denied = try await tool.request(.simulatorEnsure(SimulatorEnsureParams(sessionID: rig.second.session.id)))
             guard case .failure(let refusal) = denied else { Issue.record("allowed"); return }
             #expect(refusal.message.contains("not allowed for this tool"))
-            #expect(simctl.creates.isEmpty)
+            #expect(rig.asked.isEmpty)
             await tool.close()
 
             let session = DaemonSession(sessionID: rig.first.session.id) {
@@ -263,35 +333,6 @@ final class CatalogSimctl: SimctlRunning, Sendable {
                 .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotSimIsolation, value: .bool(false)))) == .accepted)
             #expect(try await waitFor { try await session.simulatorIsolation() == false })
         }
-    }
-
-    @Test(arguments: [
-        (CatalogSimctl.Quirk.noIPhone, "no available iOS runtime supports an iPhone; install one (Xcode > Settings > Components)"),
-        (.silentCreate, "xcrun simctl create failed (no UDID printed)"),
-        (.unlisted, "simctl doesn't list the simulator \(CatalogSimctl.created)"),
-    ])
-    func anOddSimctlIsRefusedWithItsReason(_ quirk: CatalogSimctl.Quirk, _ message: String) async throws {
-        let simctl = CatalogSimctl()
-        simctl.behave(quirk)
-        try await Self.run(simctl) { rig in
-            guard case .failure(let error) = try await rig.ensure(rig.first.session.id) else { Issue.record("accepted"); return }
-            #expect(error.code == .simulatorUnavailable)
-            #expect(error.message == message)
-        }
-    }
-
-    /// As `xcslot sim ensure`: a store that can't be written neither locks nor registers, and the simulator is still made.
-    @Test func anUnwritableStoreStillCreatesTheSimulator() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let file = temp.url.appending(path: "not-a-folder")
-        try Data().write(to: file)
-        let home = file.path
-        let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": home] }, isolationEnabled: { true })
-        let simctl = CatalogSimctl()
-        let udid = try await ownership.ensure(type: "iPhone 17", checkout: .init(worktree: temp.url.path, label: "a"), simctl: simctl)
-        #expect(udid == CatalogSimctl.created)
-        #expect(await ownership.udids(of: temp.url.path).isEmpty)
     }
 
     @Test func aHandlerWithoutOwnershipCannotEnsure() async throws {
@@ -313,127 +354,17 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         #expect(DaemonSession.bootBudget(.seconds(45), spent: .seconds(20)) == .seconds(25))
         #expect(DaemonSession.bootBudget(.seconds(45), spent: .seconds(80)) == .zero)
     }
+}
 
-    @Test func aHeldNameLockGivesUpAfterThirtySeconds() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let clock = ManualClock()
-        let path = temp.url.path
-        let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true }, clock: clock)
-        let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": path] })
-        let held = try #require(try store.sims.tryEnsureLock(name: "xcslot-a-iPhone 17"))
-        defer { held.release() }
-        let simctl = CatalogSimctl()
-        let run = Task {
-            try await ownership.ensure(type: "iPhone 17", checkout: .init(worktree: path, label: "a"), simctl: simctl)
-        }
-        for _ in 0..<150 {
-            await clock.waitForSleepers(1)
-            clock.advance(by: SimulatorOwnership.lockPoll)
-        }
-        let error = await #expect(throws: ProtocolError.self) { try await run.value }
-        #expect(error?.code == .simulatorUnavailable)
-        #expect(error?.message == "gave up after 30s waiting for another 'sim ensure' of xcslot-a-iPhone 17")
-        #expect(simctl.calls.isEmpty)
-    }
+/// Holds each request until `finish` ends, telling `started` first; a cancelled caller doesn't end the wait.
+private struct SlowRegistry: SimulatorRegistry {
+    let base: FakeSimRegistry
+    let started: AsyncStream<Void>.Continuation
+    let finish: AsyncStream<Void>
 
-    @Test func aCheckoutThatIsNotADirectoryIsRefused() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let path = temp.url.path
-        let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true })
-        let error = await #expect(throws: ProtocolError.self) {
-            try await ownership.ensure(type: nil, checkout: .init(worktree: path + "/gone", label: "a"), simctl: CatalogSimctl())
-        }
-        #expect(error?.message == "worktree \(path)/gone is not a directory")
-    }
-
-    /// Same-named checkouts (#1028): each gets its own simulator, and keeps it once the other is gone.
-    @Test func checkoutsWithOneLabelEachGetTheirOwnSimulator() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let path = temp.url.path
-        let first = temp.url.appending(path: "one").path
-        let second = temp.url.appending(path: "two").path
-        for dir in [first, second] { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
-        let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true })
-        let simctl = CatalogSimctl()
-        func ensure(_ worktree: String) async throws -> String {
-            try await ownership.ensure(type: "iPhone 17", checkout: .init(worktree: worktree, label: "a"), simctl: simctl)
-        }
-        let mine = try await ensure(first)
-        let theirs = try await ensure(second)
-        #expect(mine != theirs)
-        let names = simctl.creates.map { $0[1] }
-        #expect(names.first == "xcslot-a-iPhone 17")
-        #expect(names.last?.wholeMatch(of: /xcslot-a-iPhone 17-[0-9a-f]{6}/) != nil, "\(names)")
-        #expect(await ownership.udids(of: first) == [mine])
-        #expect(await ownership.udids(of: second) == [theirs])
-        try FileManager.default.removeItem(atPath: first)
-        #expect(try await ensure(second) == theirs)
-        #expect(simctl.creates.count == 2)
-    }
-
-    /// Reachable only through a hash collision: the suffixed name is another checkout's too.
-    @Test func aSimulatorOfAnotherLiveCheckoutIsNotAdopted() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let path = temp.url.path
-        let names = SimDestination.privateNames(prefix: "xcslot-", label: "a", name: "iPhone 17", worktree: path)
-        let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": path] })
-        try store.sims.register(udid: Self.theirs, worktree: "/")
-        try store.sims.register(udid: Self.nobodys, worktree: "/")
-        let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true })
-        let simctl = CatalogSimctl([(Self.theirs, names[0]), (Self.nobodys, names[1])])
-        let error = await #expect(throws: ProtocolError.self) {
-            try await ownership.ensure(type: "iPhone 17", checkout: .init(worktree: path, label: "a"), simctl: simctl)
-        }
-        #expect(error?.message == "simulator \(Self.nobodys) belongs to /; pass the udid of another simulator (simulator_list)")
-        #expect(simctl.creates.isEmpty)
-    }
-
-    /// The daemon's expiry locks a simulator by its own name: an ensure holds the suffixed name's lock too.
-    @Test func aHeldSuffixedNameLockIsWaitedForAsWell() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let clock = ManualClock()
-        let path = temp.url.path
-        let suffixed = SimDestination.privateNames(prefix: "xcslot-", label: "a", name: "iPhone 17", worktree: path)[1]
-        let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true }, clock: clock)
-        let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": path] })
-        let held = try #require(try store.sims.tryEnsureLock(name: suffixed))
-        let simctl = CatalogSimctl()
-        let run = Task {
-            try await ownership.ensure(type: "iPhone 17", checkout: .init(worktree: path, label: "a"), simctl: simctl)
-        }
-        await clock.waitForSleepers(1)
-        #expect(simctl.calls.isEmpty)
-        held.release()
-        clock.advance(by: SimulatorOwnership.lockPoll)
-        #expect(try await run.value == CatalogSimctl.created)
-    }
-
-    /// Both locks share the one 30 s wait.
-    @Test func theTwoNameLocksShareOneWait() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let clock = ManualClock()
-        let path = temp.url.path
-        let names = SimDestination.privateNames(prefix: "xcslot-", label: "a", name: "iPhone 17", worktree: path)
-        let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true }, clock: clock)
-        let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": path] })
-        let first = try #require(try store.sims.tryEnsureLock(name: names[0]))
-        let second = try #require(try store.sims.tryEnsureLock(name: names[1]))
-        defer { second.release() }
-        let run = Task {
-            try await ownership.ensure(type: "iPhone 17", checkout: .init(worktree: path, label: "a"), simctl: CatalogSimctl())
-        }
-        for tick in 0..<150 {
-            await clock.waitForSleepers(1)
-            if tick == 100 { first.release() }
-            clock.advance(by: SimulatorOwnership.lockPoll)
-        }
-        let error = await #expect(throws: ProtocolError.self) { try await run.value }
-        #expect(error?.message == "gave up after 30s waiting for another 'sim ensure' of \(names[1])")
+    func run(_ request: SimRegistryRequest, environment extra: [String: String]) async -> Data? {
+        started.yield()
+        for await _ in finish {}
+        return await base.run(request, environment: extra)
     }
 }

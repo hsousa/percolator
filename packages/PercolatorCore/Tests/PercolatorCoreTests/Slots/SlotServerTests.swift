@@ -20,7 +20,7 @@ import Testing
             let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
             let project = temp.url.appending(path: "snout", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
-            let xcslot = temp.url.appending(path: "xcslot", directoryHint: .isDirectory)
+            let xcslot = paths.xcslotHome
             let path = try StubClaude.path(in: temp.url)
             let home = temp.url.path
             let daemon = try await Daemon(paths: paths, version: "test", environment: {

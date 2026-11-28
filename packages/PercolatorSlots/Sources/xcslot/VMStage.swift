@@ -127,17 +127,19 @@ struct VMStage {
         guard status == 0 else { throw Failure(step: name, why: "\(URL(fileURLWithPath: argv[0]).lastPathComponent) exited \(status)") }
     }
 
-    /// Clones left by runs that died: ours, whose seat nobody holds. The list before the seats: a run admitted in between
-    /// makes its clone after the list. The seats are read under the pool lock; seqs only grow, so a dead one stays dead.
+    /// Clones left by runs that died: ours whose stage is gone. The list before the seats: a run admitted in between
+    /// makes its clone after the list. The seats (only for older writers' seat-only names, which only the default store's
+    /// seqs can tell) are read under the pool lock; seqs only grow, so a dead one stays dead.
     private func sweep() {
         let list = VMHost.output(options.tart, ["list"]) ?? ""
-        let store = SlotStore(root: SlotStore.defaultRoot(environment: environment))
-        let seats = (try? store.snapshot(environment: environment)).map { snapshot in
+        let root = SlotStore.defaultRoot(environment: environment)
+        let store = SlotStore(root: root)
+        let seats = SlotStore.isSharedDefault(root) ? (try? store.snapshot(environment: environment)).map { snapshot in
             Set(snapshot.pools.filter { $0.name == PoolConfig.vmPool }.flatMap { $0.running + $0.waiting }.map(\.seq))
-        }
+        } : nil
         let names = VMPlan.localImages(tartList: list)
         var leftovers = VMPlan.leftoverClones(names, liveSeats: seats) { kill($0, 0) == 0 || errno == EPERM }
-        // Our own name left over from an earlier run (another store's seq, a recycled pid).
+        // Our own name left over from an earlier run (a recycled pid).
         if names.contains(clone), !leftovers.contains(clone) { leftovers.append(clone) }
         for name in leftovers {
             Console.error("xcslot: removing leftover VM clone \(name)")
@@ -149,9 +151,8 @@ struct VMStage {
     /// The image's shared lock, so `vm image` doesn't delete it under our clone. A lock we cannot take at all (I/O) never
     /// stops the run.
     private func holdImage() throws(Failure) -> VMImageLock? {
-        let root = SlotStore.defaultRoot(environment: environment)
         do {
-            guard let lock = try VMImageLock.acquire(root: root, image: options.image, shared: true) else {
+            guard let lock = try VMImageLock.acquire(folder: VMImageLock.folder(environment: environment), image: options.image, shared: true) else {
                 throw Failure(step: "clone", why: "\(options.image) is being rebuilt or deleted")
             }
             return lock

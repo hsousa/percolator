@@ -225,7 +225,7 @@ import Testing
     // MARK: - Private names
 
     static let plain = "ptr-a-iPhone 17"
-    var suffixed: String { SimDestination.privateNames(label: "a", name: "iPhone 17", worktree: here)[1] }
+    var suffixed: String { SimDestination.privateNames(prefix: "ptr-", label: "a", name: "iPhone 17", worktree: here)[1] }
 
     func privatePlan(
         _ devices: [(name: String, udid: String, runtime: String)], runtime: String? = nil,
@@ -234,7 +234,7 @@ import Testing
         let lists = Dictionary(grouping: devices, by: \.runtime)
             .map { "\"\($0.key)\":[\($0.value.map { Self.device($0.name, $0.udid) }.joined(separator: ","))]" }
         return try SimEnsure.privatePlan(
-            catalog: Self.catalog(devices: "{\(lists.joined(separator: ","))}"), label: "a", type: "iPhone 17",
+            catalog: Self.catalog(devices: "{\(lists.joined(separator: ","))}"), prefix: "ptr-", label: "a", type: "iPhone 17",
             runtime: runtime, registry: registry, worktree: here, isDirectory: { live.contains($0) })
     }
 
@@ -244,21 +244,21 @@ import Testing
 
     @Test func theSuffixIsSixHexDigitsOfTheWorktreeAndTheLabelIsKept() {
         let label = String(repeating: "a", count: 40)
-        let one = SimDestination.privateNames(label: label, name: "iPhone 17", worktree: "/wt/one")
+        let one = SimDestination.privateNames(prefix: "ptr-", label: label, name: "iPhone 17", worktree: "/wt/one")
         #expect(one[0] == "ptr-\(label)-iPhone 17")
         #expect(one[1].wholeMatch(of: /ptr-a{40}-iPhone 17-[0-9a-f]{6}/) != nil, "\(one[1])")
-        #expect(one == SimDestination.privateNames(label: label, name: "iPhone 17", worktree: "/wt/one"))
-        #expect(one[1] != SimDestination.privateNames(label: label, name: "iPhone 17", worktree: "/wt/two")[1])
+        #expect(one == SimDestination.privateNames(prefix: "ptr-", label: label, name: "iPhone 17", worktree: "/wt/one"))
+        #expect(one[1] != SimDestination.privateNames(prefix: "ptr-", label: label, name: "iPhone 17", worktree: "/wt/two")[1])
         // Every path gets six digits, leading zeros included.
         #expect((0..<300).allSatisfy {
-            SimDestination.privateNames(label: "a", name: "p", worktree: "/wt/\($0)")[1].count == "ptr-a-p-".count + 6
+            SimDestination.privateNames(prefix: "ptr-", label: "a", name: "p", worktree: "/wt/\($0)")[1].count == "ptr-a-p-".count + 6
         })
     }
 
     /// The daemon's URL paths come decomposed, `realpath` keeps the disk's spelling: one checkout, one suffix.
     @Test func bothUnicodeSpellingsOfAPathGiveOneSuffix() {
-        let composed = SimDestination.privateNames(label: "a", name: "p", worktree: "/wt/caf\u{e9}")
-        #expect(composed == SimDestination.privateNames(label: "a", name: "p", worktree: "/wt/cafe\u{301}"))
+        let composed = SimDestination.privateNames(prefix: "ptr-", label: "a", name: "p", worktree: "/wt/caf\u{e9}")
+        #expect(composed == SimDestination.privateNames(prefix: "ptr-", label: "a", name: "p", worktree: "/wt/cafe\u{301}"))
     }
 
     /// `OS=` naming a runtime the owner has no simulator on: still not a second simulator of its name.

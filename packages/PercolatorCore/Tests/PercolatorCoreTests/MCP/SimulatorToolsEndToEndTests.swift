@@ -112,7 +112,7 @@ import Testing
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         // Both devices belong to the session's checkout, so an omitted udid resolves among them (#1017).
         var values = await StubClaude.environment()
-        values["XCSLOT_HOME"] = temp.url.appending(path: "slots").path
+        values["XCSLOT_HOME"] = paths.xcslotHome.path
         let environment = values
         let sims = await SlotMonitor.resolveStore(environment: { environment }).sims
         for device in [Self.udid, Self.other] { try sims.register(udid: device, worktree: repo.canonicalized.path) }

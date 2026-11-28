@@ -86,6 +86,8 @@ final class CLISandbox: Sendable {
     }
 
     var home: URL { dir.appending(path: "home") }
+    /// The host-level image locks (`VMImageLock.folder`), moved into the sandbox.
+    var vmImages: URL { dir.appending(path: "vm-images", directoryHint: .isDirectory) }
     /// The sandbox's store, as the daemon would open it.
     var store: SlotStore { SlotStore(root: home.appending(path: "v1", directoryHint: .isDirectory)) }
     var order: URL { dir.appending(path: "order") }
@@ -102,6 +104,7 @@ final class CLISandbox: Sendable {
     func environment(_ extra: [String: String] = [:]) -> [String: String] {
         var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("XCSLOT_") }
         environment["XCSLOT_HOME"] = home.path
+        environment["XCSLOT_VM_IMAGES_DIR"] = vmImages.path
         if let budget { environment["XCSLOT_BUDGET"] = "\(budget)" }
         // The test Mac's real memory pressure must not serialise concurrent runs (#685); tests fake a level via `extra`.
         environment["XCSLOT_MEMORY_PRESSURE"] = "normal"

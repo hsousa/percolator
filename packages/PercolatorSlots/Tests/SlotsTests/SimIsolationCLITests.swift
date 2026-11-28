@@ -7,7 +7,7 @@ import Testing
 /// that echoes its destinations, and a temp CoreSimulator devices root.
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct SimIsolationCLITests {
-    static let privateName = "ptr-app-wt-1-iPhone 17"
+    static let privateName = "xcslot-app-wt-1-iPhone 17"
     static let destination = "platform=iOS Simulator,name=iPhone 17"
 
     struct Fixture {
@@ -60,6 +60,15 @@ struct SimIsolationCLITests {
         let entry = try #require(try fixture.sim.registry().first)
         #expect(entry.udid == "NEW-UDID" && entry.worktree == fixture.sim.worktree.path)
         #expect(entry.name == Self.privateName && entry.lastUsed != nil)
+    }
+
+    /// ADR 0030: a Percolator daemon's launches name their home's simulators.
+    @Test func thePrefixFromTheEnvironmentNamesThePrivateSimulator() async throws {
+        let fixture = try Fixture()
+        let result = try await fixture.run(fixture.command(), env: ["XCSLOT_SIM_PREFIX": "ptr-dev-"])
+        #expect(result.status == 0)
+        #expect(fixture.sim.calls == ["simctl list -j", "simctl create ptr-dev-app-wt-1-iPhone 17 type-17 rt-27"])
+        #expect(try fixture.sim.registry().first?.name == "ptr-dev-app-wt-1-iPhone 17")
     }
 
     @Test func aRegisteredSimulatorWithItsPlistNeedsNoSimctl() async throws {
@@ -159,7 +168,7 @@ struct SimIsolationCLITests {
         let fixture = try Fixture()
         let root = fixture.box.home.appending(path: "v1")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let suffixed = SimDestination.privateNames(label: "app-wt-1", name: "iPhone 17", worktree: fixture.sim.worktree.path)[1]
+        let suffixed = SimDestination.privateNames(prefix: "xcslot-", label: "app-wt-1", name: "iPhone 17", worktree: fixture.sim.worktree.path)[1]
         let fd = open(root.appending(path: SimEnsure.lockName(for: suffixed)).path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
         #expect(fd >= 0 && flock(fd, LOCK_EX) == 0)
         defer { close(fd) }
@@ -191,7 +200,7 @@ struct SimIsolationCLITests {
         let entry = try #require(try fixture.sim.registry().first { $0.udid == "NEW-UDID" })
         let name = try #require(entry.name)
         #expect(entry.worktree == fixture.sim.worktree.path)
-        #expect(name.wholeMatch(of: /ptr-app-wt-1-iPhone 17-[0-9a-f]{6}/) != nil, "\(name)")
+        #expect(name.wholeMatch(of: /xcslot-app-wt-1-iPhone 17-[0-9a-f]{6}/) != nil, "\(name)")
         #expect(fixture.sim.calls == ["simctl list -j", "simctl create \(name) type-17 rt-27"])
         #expect(result.job.stderr == "xcslot: name=iPhone 17 -> id=NEW-UDID (\(name))\n")
         // The next run reuses it without `simctl`.

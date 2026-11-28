@@ -636,7 +636,7 @@ final class HostSettingsPublished: Sendable {
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createRoot()
-        let xcslotHome = temp.url.appending(path: "xcslot").path
+        let xcslotHome = paths.xcslotHome.path
         let daemon = try await Daemon(
             paths: paths, version: "test", environment: { ["PATH": "/nonexistent", "HOME": temp.url.path, "XCSLOT_HOME": xcslotHome] },
             terminalShell: nil, registry: ProcessGroupRegistry(),

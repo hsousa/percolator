@@ -90,7 +90,16 @@ import Testing
         let long = String(repeating: "p", count: 45)
         #expect(SimDestination.label(long + "-wt-1") == String(repeating: "p", count: 35) + "-wt-1")
         #expect(SimDestination.label(long + "-wt-1") != SimDestination.label(long + "-wt-2"))
-        #expect(SimDestination.privateName(label: "app-wt-1", name: "iPhone 17 Pro") == "ptr-app-wt-1-iPhone 17 Pro")
+        #expect(SimDestination.privateName(prefix: "ptr-", label: "app-wt-1", name: "iPhone 17 Pro") == "ptr-app-wt-1-iPhone 17 Pro")
+    }
+
+    /// ADR 0030: standalone xcslot names its own; a Percolator daemon passes its home's.
+    @Test func thePrefixComesFromTheEnvironmentElseXcslots() {
+        #expect(SimDestination.prefix(environment: [:]) == "xcslot-")
+        #expect(SimDestination.prefix(environment: ["XCSLOT_SIM_PREFIX": ""]) == "xcslot-")
+        #expect(SimDestination.prefix(environment: ["XCSLOT_SIM_PREFIX": "ptr-dev-"]) == "ptr-dev-")
+        #expect(SimDestination.privateNames(prefix: "ptr-dev-", label: "a", name: "p", worktree: "/wt")[0] == "ptr-dev-a-p")
+        #expect(SimDestination.privateNames(prefix: "ptr-dev-", label: "a", name: "p", worktree: "/wt")[1].hasPrefix("ptr-dev-a-p-"))
     }
 
     @Test func messages() {

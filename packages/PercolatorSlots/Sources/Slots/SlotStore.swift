@@ -15,13 +15,22 @@ public struct SlotStore: Sendable {
         self.liveness = liveness
     }
 
-    /// `$XCSLOT_HOME/v1`, else `~/Library/Application Support/xcslot/v1`.
+    /// `$XCSLOT_HOME/v1`, else `<hostFolder>/v1`. Each Percolator home sets its own (ADR 0030).
     public static func defaultRoot(environment: [String: String]) -> URL {
         if let home = environment["XCSLOT_HOME"], !home.isEmpty {
             return URL(fileURLWithPath: home, isDirectory: true).appending(path: "v1", directoryHint: .isDirectory)
         }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Library/Application Support/xcslot/v1", directoryHint: .isDirectory)
+        return hostFolder.appending(path: "v1", directoryHint: .isDirectory)
+    }
+
+    /// `~/Library/Application Support/xcslot`: the default store's folder.
+    public static var hostFolder: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/xcslot", directoryHint: .isDirectory)
+    }
+
+    /// `root` is the default store (no `XCSLOT_HOME`), which every caller shared before ADR 0030.
+    public static func isSharedDefault(_ root: URL) -> Bool {
+        root.standardizedFileURL.path == defaultRoot(environment: [:]).standardizedFileURL.path
     }
 
     public var sims: SimRegistry { SimRegistry(root: root) }

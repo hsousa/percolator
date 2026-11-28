@@ -19,7 +19,8 @@ struct SimulatorOwnership: Sendable {
 
     /// Global `xcslot.simIsolation`, read per call.
     let isolationEnabled: @Sendable () -> Bool
-    /// `XCSLOT_HOME`/`HOME`, as `xcslot` finds its store.
+    /// `XCSLOT_HOME`/`HOME`, as `xcslot` finds its store; `XCSLOT_SIM_PREFIX` names private simulators as its runs do
+    /// (the daemon's: `XcslotHome`).
     private let environment: @Sendable () async -> [String: String]
     private let clock: any Clock<Duration>
     /// Registry reads and writes block on files and flocks: never on the cooperative pool.
@@ -57,17 +58,18 @@ struct SimulatorOwnership: Sendable {
             typeName = found
         }
         let label = SimDestination.label(checkout.label)
+        let prefix = SimDestination.prefix(environment: await environment())
         let sims = await registry()
         var locks: [SimRegistry.EnsureLock] = []
         var waited = Duration.zero
-        for name in SimDestination.privateNames(label: label, name: typeName, worktree: checkout.worktree) {
+        for name in SimDestination.privateNames(prefix: prefix, label: label, name: typeName, worktree: checkout.worktree) {
             if let lock = try await ensureLock(name: name, sims: sims, waited: &waited) { locks.append(lock) }
         }
         let held = locks
         // Unstructured: a cancelled caller must not kill `simctl create` and leave a simulator nobody registered.
         return try await Task {
             defer { held.forEach { $0.release() } }
-            return try await ensureLocked(label: label, type: typeName, worktree: checkout.worktree, sims: sims, simctl: simctl)
+            return try await ensureLocked(prefix: prefix, label: label, type: typeName, worktree: checkout.worktree, sims: sims, simctl: simctl)
         }.value
     }
 
@@ -93,7 +95,7 @@ struct SimulatorOwnership: Sendable {
     }
 
     private func ensureLocked(
-        label: String, type: String, worktree: String, sims: SimRegistry, simctl: any SimctlRunning
+        prefix: String, label: String, type: String, worktree: String, sims: SimRegistry, simctl: any SimctlRunning
     ) async throws -> String {
         let catalog = try await catalog(simctl)
         guard SimDestination.isDeviceType(type, in: catalog) else { throw Self.unavailable(SimEnsureError.unknownType(type).message) }
@@ -101,7 +103,7 @@ struct SimulatorOwnership: Sendable {
             do throws(SimEnsureError) {
                 // An unreadable registry reads as empty: ownership then goes unchecked, as in `xcslot`.
                 return .success(try SimEnsure.privatePlan(
-                    catalog: catalog, label: label, type: type, runtime: nil, registry: (try? sims.entries()) ?? [],
+                    catalog: catalog, prefix: prefix, label: label, type: type, runtime: nil, registry: (try? sims.entries()) ?? [],
                     worktree: worktree, isDirectory: SimRegistry.mayBeDirectory))
             } catch {
                 return .failure(error)

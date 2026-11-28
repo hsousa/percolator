@@ -58,8 +58,8 @@ import PercolatorProtocol
     private static let installed: [Reached] = [
         Reached(step: .beforeObserve, observed: false, timers: []),
         Reached(step: .beforeAttachmentSweep, observed: true, timers: ["heartbeat", "conversationSweep"]),
-        Reached(step: .beforeServe, observed: true, timers: ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep", "lowSpaceMonitor", "simulatorIdleMonitor"]),
-        Reached(step: .afterServe, observed: true, timers: ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep", "lowSpaceMonitor", "simulatorIdleMonitor"])
+        Reached(step: .beforeServe, observed: true, timers: ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep", "lowSpaceMonitor", "simulatorIdleMonitor", "simulatorImport"]),
+        Reached(step: .afterServe, observed: true, timers: ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep", "lowSpaceMonitor", "simulatorIdleMonitor", "simulatorImport"])
     ]
 
     /// The steps up to and including `step`, each with what was installed on reaching it.
@@ -119,7 +119,7 @@ import PercolatorProtocol
         defer { rig.temp.remove() }
         try await rig.daemon.start()
         #expect(rig.registry.isObservedForTesting)
-        #expect(rig.daemon.timersForTesting == ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep", "lowSpaceMonitor", "simulatorIdleMonitor"])
+        #expect(rig.daemon.timersForTesting == ["heartbeat", "conversationSweep", "attachmentSweep", "worktreePoolSweep", "lowSpaceMonitor", "simulatorIdleMonitor", "simulatorImport"])
         await rig.daemon.stop()
         await rig.daemon.stop()
         #expect(!rig.registry.isObservedForTesting)

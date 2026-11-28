@@ -99,7 +99,7 @@ import Testing
     }
 
     @Test func slots() {
-        #expect(VMPlan.slot(ticket: "vm:12", pid: 5) == "vm12")
+        #expect(VMPlan.slot(ticket: "vm:12", pid: 5) == "vm12-pid5")
         #expect(VMPlan.slot(ticket: "xcode:12", pid: 5) == "pid5")
         #expect(VMPlan.slot(ticket: "vm:x", pid: 5) == "pid5")
         #expect(VMPlan.slot(ticket: nil, pid: 5) == "pid5")
@@ -112,6 +112,14 @@ import Testing
         ]
         #expect(VMPlan.leftoverClones(names, liveSeats: [2]) { $0 == 8 } == ["xcslot-run-vm1", "xcslot-run-pid7"])
         #expect(VMPlan.leftoverClones(names, liveSeats: nil) { $0 == 8 } == ["xcslot-run-pid7"])
+    }
+
+    /// ADR 0030: each home has its own `vm` pool and seqs, so a seat-named clone may be another store's. A clone names its
+    /// stage's pid too and goes only once that process is gone, whatever store the sweeper reads.
+    @Test func aCloneWithItsPidGoesOnlyWhenThePidIsDead() {
+        let names = ["xcslot-run-vm1-pid7", "xcslot-run-vm1-pid8", "xcslot-run-vm2-pid9", "xcslot-run-vm3-pidx"]
+        #expect(VMPlan.leftoverClones(names, liveSeats: [1, 2]) { $0 == 8 } == ["xcslot-run-vm1-pid7", "xcslot-run-vm2-pid9"])
+        #expect(VMPlan.leftoverClones(names, liveSeats: nil) { $0 == 8 } == ["xcslot-run-vm1-pid7", "xcslot-run-vm2-pid9"])
     }
 
     @Test func retention() {

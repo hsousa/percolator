@@ -180,18 +180,18 @@ enum FakeVM {
     @Test func theImageIsLockedWhileItsCloneExists() async throws {
         let fixture = try Fixture()
         try fixture.set("test-blocks")
-        let root = fixture.box.home.appending(path: "v1", directoryHint: .isDirectory)
+        let root = fixture.box.vmImages
         let job = try fixture.launch()
         #expect(await waitFor { !fixture.lines("test-args").isEmpty })
-        #expect(try VMImageLock.acquire(root: root, image: "xcslot-golden-27C5001", shared: false) == nil)
+        #expect(try VMImageLock.acquire(folder: root, image: "xcslot-golden-27C5001", shared: false) == nil)
         try fixture.set("go")
         #expect(await job.wait() == 0, "\(job.stderr)")
-        #expect(await waitFor { (try? VMImageLock.acquire(root: root, image: "xcslot-golden-27C5001", shared: false)) != nil })
+        #expect(await waitFor { (try? VMImageLock.acquire(folder: root, image: "xcslot-golden-27C5001", shared: false)) != nil })
     }
 
     @Test func aStoreThatCannotLockStillRuns() async throws {
         let fixture = try Fixture()
-        try Data().write(to: try fixture.box.makeDir("home/v1").appending(path: "vm-images"))
+        try Data().write(to: fixture.box.vmImages)
         let result = try await fixture.run()
         #expect(result.status == 0, "\(result.job.stderr)")
         #expect(result.job.stderr.contains("cannot lock xcslot-golden-27C5001"), "\(result.job.stderr)")
@@ -199,8 +199,7 @@ enum FakeVM {
 
     @Test func anImageBeingRebuiltIsNotCloned() async throws {
         let fixture = try Fixture()
-        let root = fixture.box.home.appending(path: "v1", directoryHint: .isDirectory)
-        let held = try #require(try VMImageLock.acquire(root: root, image: "xcslot-golden-27C5001", shared: false))
+        let held = try #require(try VMImageLock.acquire(folder: fixture.box.vmImages, image: "xcslot-golden-27C5001", shared: false))
         let result = try await fixture.run()
         #expect(result.status == 1)
         #expect(result.job.stderr.contains("being rebuilt or deleted"), "\(result.job.stderr)")
@@ -345,16 +344,19 @@ enum FakeVM {
     @Test func aThirdRunWaitsForASeatAndTheSweepSparesLiveClones() async throws {
         let fixture = try Fixture()
         try fixture.set("test-blocks")
-        try Data().write(to: fixture.vm.appending(path: "vms/xcslot-run-vm999"))
+        try Data().write(to: fixture.vm.appending(path: "vms/xcslot-run-vm999-pid99999999"))
+        // Seat-only names are the old shared store's (ADR 0030): a store of its own can't tell whose seat it is.
+        try Data().write(to: fixture.vm.appending(path: "vms/xcslot-run-vm998"))
         let jobs = try (0..<3).map { _ in try fixture.launch() }
         func testing() -> Int { fixture.list(fixture.vm).filter { $0.hasPrefix("testing-") }.count }
         #expect(await eventually { testing() == 2 && jobs.contains { $0.stderr.contains("xcslot: waiting") && $0.stderr.contains("vm") } })
-        #expect(fixture.clones.count == 2, "the leftover is gone, both live clones stay: \(fixture.clones)")
-        #expect(!fixture.clones.contains("xcslot-run-vm999"))
-        #expect(!fixture.lines("calls").contains { $0.hasPrefix("delete xcslot-run-vm") && !$0.hasSuffix("vm999") && !$0.isEmpty && fixture.clones.contains(String($0.dropFirst(7))) })
+        #expect(fixture.clones.count == 3, "the dead one is gone, both live clones and the legacy one stay: \(fixture.clones)")
+        #expect(!fixture.clones.contains("xcslot-run-vm999-pid99999999") && fixture.clones.contains("xcslot-run-vm998"))
+        #expect(fixture.clones.filter { $0 != "xcslot-run-vm998" }.allSatisfy { $0.wholeMatch(of: /xcslot-run-vm[0-9]+-pid[0-9]+/) != nil })
+        #expect(!fixture.lines("calls").contains { $0.hasPrefix("delete xcslot-run-vm") && !$0.hasSuffix("pid99999999") && !$0.isEmpty && fixture.clones.contains(String($0.dropFirst(7))) })
         try fixture.set("go")
         for job in jobs { #expect(await job.wait() == 0, "\(job.stderr)") }
-        #expect(fixture.clones.isEmpty)
+        #expect(fixture.clones == ["xcslot-run-vm998"])
         #expect(fixture.list(fixture.results).count == 3)
     }
 

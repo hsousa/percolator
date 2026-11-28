@@ -1,0 +1,1 @@
+INTERNAL: Each Percolator home keeps its own xcslot queue and simulator registry, so Debug and Release daemons queue independently. (#1056)

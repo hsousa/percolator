@@ -158,10 +158,10 @@ public enum SimEnsure {
     /// gone); else suffixed while another live checkout has an entry under the plain name (whatever the runtime) or the
     /// plain one is refused as `ownedElsewhere`; else plain.
     public static func privatePlan(
-        catalog: SimCatalog, label: String, type: String, runtime: String?, registry: [SimRegistry.Entry], worktree: String,
-        isDirectory: (String) -> Bool
+        catalog: SimCatalog, prefix: String, label: String, type: String, runtime: String?, registry: [SimRegistry.Entry],
+        worktree: String, isDirectory: (String) -> Bool
     ) throws(SimEnsureError) -> SimNamedPlan {
-        let names = SimDestination.privateNames(label: label, name: type, worktree: worktree)
+        let names = SimDestination.privateNames(prefix: prefix, label: label, name: type, worktree: worktree)
         func named(_ name: String) throws(SimEnsureError) -> SimNamedPlan {
             SimNamedPlan(name: name, plan: try plan(
                 catalog: catalog, name: name, type: type, runtime: runtime, registry: registry, worktree: worktree,

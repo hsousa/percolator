@@ -454,14 +454,14 @@ private final class Inputs: Sendable {
     @Test func theDaemonLeavesASimulatorShownInATabAndShutsItDownAfterwards() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         var values = await StubClaude.environment()
-        values["XCSLOT_HOME"] = temp.url.appending(path: "slots").path
+        values["XCSLOT_HOME"] = paths.xcslotHome.path
         let environment = values
         try SimRegistry(root: SlotStore.defaultRoot(environment: environment))
             .register(udid: Self.mine, worktree: temp.url.path, name: "ptr-p-w-iPhone 17")
         let simctl = IdleSimctl(booted: [Self.mine])
         let clock = ManualClock()
-        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         let daemon = try await Daemon(
             paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),
             simctl: simctl, simWorkerFactory: { _ in StubWorker() }, simulatorIdleClock: clock)

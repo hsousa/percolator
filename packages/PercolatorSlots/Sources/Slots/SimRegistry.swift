@@ -42,6 +42,20 @@ public struct SimRegistry: Sendable {
         }
     }
 
+    /// Adds the `incoming` entries whose udid isn't registered, as they are (the daemon's one-time import from the shared
+    /// store, ADR 0030). Returns how many were added.
+    @discardableResult
+    public func importing(_ incoming: [Entry]) throws -> Int {
+        var added = 0
+        try mutate { entries in
+            for entry in incoming where !entries.contains(where: { $0.udid == entry.udid }) {
+                entries.append(entry)
+                added += 1
+            }
+        }
+        return added
+    }
+
     /// Records a use of `udid` under `name`. An unregistered one stays unregistered.
     public func touch(udid: String, name: String, now: Date = Date()) throws {
         try mutate { entries in

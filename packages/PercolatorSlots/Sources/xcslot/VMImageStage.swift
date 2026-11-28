@@ -58,23 +58,23 @@ struct VMImageStage {
     }
 
     private func run() -> Int32 {
-        let root = SlotStore.defaultRoot(environment: environment)
+        let folder = VMImageLock.folder(environment: environment)
         do {
-            try create(root)
+            try create(folder)
         } catch {
             if let signal = steps.interrupted { return 128 + signal }
             Console.error("xcslot: vm image \(error.step) failed: \(error.why)")
             return error.status
         }
         if let signal = steps.interrupted { return 128 + signal }
-        return options.update ? images.prune(currentBuild: options.build, root: root, interrupted: { steps.interrupted }) : ExitCode.ok
+        return options.update ? images.prune(currentBuild: options.build, locks: folder, interrupted: { steps.interrupted }) : ExitCode.ok
     }
 
-    private func create(_ root: URL) throws(Failure) {
+    private func create(_ folder: URL) throws(Failure) {
         // Built while we waited for the seat: no lock needed, and a run using it holds the lock.
         if try exists() { return progress("\(name) already exists") }
         let lock: VMImageLock?
-        do { lock = try VMImageLock.acquire(root: root, image: name, shared: false) } catch {
+        do { lock = try VMImageLock.acquire(folder: folder, image: name, shared: false) } catch {
             throw Failure(step: "setup", why: "\(error)")
         }
         guard let lock else { throw Failure(step: "setup", why: "\(name) is being built or is in use") }
@@ -112,7 +112,7 @@ struct VMImageStage {
         progress("pulling \(options.source) (about 60 GB)")
         try step("pull", [options.tart, "pull", options.source])
         // Kept on disk: a retry of a failed clone can no longer tell which digest rows the download added.
-        let record = root.appending(path: "vm-images/\(name).pulled")
+        let record = folder.appending(path: "\(name).pulled")
         let earlier = (try? String(contentsOf: record, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
         let added = VMImagePlan.pulledRows(ref: options.source, before: before, after: try entries())
         let pulled = added + earlier.filter { !added.contains($0) }

@@ -131,20 +131,31 @@ public enum VMPlan {
         }
     }
 
-    /// `vm<seq>` for the seat's ticket (`XCSLOT_TICKET`), else `pid<pid>`.
+    /// `vm<seq>-pid<pid>` for the seat's ticket (`XCSLOT_TICKET`), else `pid<pid>`. The pid makes the name
+    /// store-independent (ADR 0030: each Percolator home has its own `vm` pool, whose seqs collide).
     public static func slot(ticket: String?, pid: Int32) -> String {
-        if let parts = ticket?.split(separator: ":"), parts.count == 2, parts[0] == "vm", let seq = UInt64(parts[1]) { return "vm\(seq)" }
+        if let parts = ticket?.split(separator: ":"), parts.count == 2, parts[0] == "vm", let seq = UInt64(parts[1]) {
+            return "vm\(seq)-pid\(pid)"
+        }
         return "pid\(pid)"
     }
 
-    /// Leftover clones to delete: ours, whose seat nobody holds. `liveSeats` nil (unreadable) spares every `vm<seq>`.
+    /// Leftover clones to delete: ours whose stage is gone. `vm<seq>-pid<n>` and `pid<n>`: the pid is dead. Seat-only
+    /// `vm<seq>` (older writers, the shared default store): `liveSeats` doesn't hold it; nil (unreadable, or a store that
+    /// isn't the default one, whose seqs aren't theirs) spares them.
     public static func leftoverClones(_ names: [String], liveSeats: Set<UInt64>?, pidAlive: (Int32) -> Bool) -> [String] {
-        names.filter { name in
+        func dead(_ text: Substring) -> Bool {
+            guard text.hasPrefix("pid"), let pid = Int32(text.dropFirst(3)), pid > 0 else { return false }
+            return !pidAlive(pid)
+        }
+        return names.filter { name in
             guard name.hasPrefix(clonePrefix) else { return false }
             let slot = name.dropFirst(clonePrefix.count)
-            if slot.hasPrefix("vm"), let seq = UInt64(slot.dropFirst(2)) { return liveSeats.map { !$0.contains(seq) } ?? false }
-            if slot.hasPrefix("pid"), let pid = Int32(slot.dropFirst(3)), pid > 0 { return !pidAlive(pid) }
-            return false
+            guard slot.hasPrefix("vm") else { return dead(slot) }
+            let parts = slot.dropFirst(2).split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let seq = parts.first.flatMap({ UInt64($0) }) else { return false }
+            if parts.count == 2 { return dead(parts[1]) }
+            return liveSeats.map { !$0.contains(seq) } ?? false
         }
     }
 

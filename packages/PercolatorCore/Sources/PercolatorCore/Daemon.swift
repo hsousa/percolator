@@ -114,6 +114,11 @@ public final class Daemon: Sendable {
     /// Shuts unused per-checkout simulators down (#1018), checking from `start` to `stop`.
     private let simulatorIdle: SimulatorIdleShutdown
     private let simulatorUses: SimulatorUses
+    /// The one-time `sims.json` import from the old shared store (ADR 0030), started by `start` in the background: start
+    /// never waits on an injected environment (tests stand one in for a slow login shell); an ensure meanwhile adopts a
+    /// device by name anyway.
+    private let importSimulators: @Sendable () async -> Void
+    private let simulatorImport = Mutex<Task<Void, Never>?>(nil)
     private let simulatorIdleMonitor = Mutex<Task<Void, Never>?>(nil)
     /// Internal for tests. The browser service (#319); the drain stops it.
     let browser: BrowserService
@@ -289,7 +294,14 @@ public final class Daemon: Sendable {
             summaries: diffSummaries
         )
         let visibility = SessionVisibility()
-        let slots = Self.makeSlots(environment: environment, sessions: store)
+        // This daemon's own environment (injected in tests, else launchd's): where the store used to be (the import's
+        // source); with this home's `XCSLOT_HOME` it is what every store reader here gets (ADR 0030).
+        let ownEnvironment: @Sendable () async -> [String: String] = { await environment?() ?? ProcessInfo.processInfo.environment }
+        let xcslotHome = paths.xcslotHome
+        let storeEnvironment: @Sendable () async -> [String: String] = {
+            XcslotHome.applying(to: await ownEnvironment(), home: xcslotHome)
+        }
+        let slots = Self.makeSlots(environment: storeEnvironment, sessions: store)
         let hostSettings = Self.makeHostSettings(
             paths: paths, loader: loader, slots: slots, store: store, agents: agents, probes: hostSettingsProbes)
         await agents.onProvidersChanged { [weak hostSettings] in await hostSettings?.refresh() }
@@ -300,7 +312,7 @@ public final class Daemon: Sendable {
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
             terminals: terminals, accounts: accounts, paths: paths, hostID: hostID,
-            cleaner: Self.makeCleaner(environment: environment, simulators: simulators, store: store)
+            cleaner: Self.makeCleaner(environment: storeEnvironment, simulators: simulators, store: store)
         )
         // Golden VM images in `disk.usage`/`disk.reclaim` (#1044), through the `xcslot` the shims exec.
         if let xcslotBinary { await manager.setVMImages(XcslotVMImages(binary: xcslotBinary, environment: base)) }
@@ -359,7 +371,7 @@ public final class Daemon: Sendable {
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
             fullDiskAccess: fullDiskAccess, simulators: simulators,
-            simulatorOwnership: Self.makeSimulatorOwnership(environment: environment, loader: loader), hostSettings: hostSettings, browser: browser, visibility: visibility, vmImages: vmImages,
+            simulatorOwnership: Self.makeSimulatorOwnership(environment: storeEnvironment, loader: loader), hostSettings: hostSettings, browser: browser, visibility: visibility, vmImages: vmImages,
             simulatorStreamID: { await lanes.allocateStreamID(connection: $0, udid: $1, sessionID: $2) }
         )
         self.hostSettings = hostSettings
@@ -369,8 +381,11 @@ public final class Daemon: Sendable {
         self.simulatorLanes = lanes
         self.simulatorStates = simulatorStates
         simulatorUses = await Self.makeSimulatorUses(simulators, store: store)
+        importSimulators = Self.makeSimulatorImport(
+            from: ownEnvironment, xcslotHome: xcslotHome, marker: xcslotHome.appending(path: XcslotSimImport.markerName),
+            store: store, home: paths.root)
         simulatorIdle = Self.makeSimulatorIdle(
-            simulators, uses: simulatorUses, store: store, environment: environment, loader: loader, clock: simulatorIdleClock)
+            simulators, uses: simulatorUses, store: store, environment: storeEnvironment, loader: loader, clock: simulatorIdleClock)
         self.shutdownRequests = shutdownRequests
         self.drainer = handler.drainer
         self.toolTokens = toolTokens
@@ -587,7 +602,7 @@ public final class Daemon: Sendable {
     /// (a daemon started from an account's terminal must not run default-account agents and terminals under that account:
     /// Claude's config directories, Codex's `CODEX_HOME`), then the xcslot shims first on PATH while global `xcslot.shims`
     /// is on (read per call; off → removed, `DaemonShims`). An inherited checkout is cleared too: only a session's own
-    /// launches get one (`CheckoutEnvironment`).
+    /// launches get one (`CheckoutEnvironment`). Every launch runs `xcslot` in this home's store (`XcslotHome`).
     private static func baseEnvironments(
         providers: AgentProviders, paths: PercolatorPaths, environment: (@Sendable () async -> [String: String])?,
         knownEnvironment: (@Sendable () async -> KnownEnvironment)?, xcslotBinary: URL?, loader: ConfigLoader
@@ -599,11 +614,14 @@ public final class Daemon: Sendable {
         let inherited = environment ?? { await shell.environment() }
         let accountsRoot = paths.accountsRoot
         let shims = DaemonShims(directory: paths.xcslotShims, zshDirectory: paths.xcslotZsh, binary: xcslotBinary)
+        let xcslotHome = paths.xcslotHome
         let prepare: @Sendable ([String: String]) -> [String: String] = { environment in
-            shims.apply(
-                to: CheckoutEnvironment.clearing(providers.clearingInheritedAccounts(environment, accountsRoot: accountsRoot)),
-                enabled: loader.load(repositoryRoot: nil).config.xcslot.shims
-            )
+            XcslotHome.applying(
+                to: shims.apply(
+                    to: CheckoutEnvironment.clearing(providers.clearingInheritedAccounts(environment, accountsRoot: accountsRoot)),
+                    enabled: loader.load(repositoryRoot: nil).config.xcslot.shims
+                ),
+                home: xcslotHome)
         }
         let knownInherited = Self.knownInherited(knownEnvironment: knownEnvironment, environment: environment, shell: shell)
         let base: @Sendable () async -> [String: String] = { prepare(await inherited()) }
@@ -662,10 +680,10 @@ public final class Daemon: Sendable {
 
     /// `simulator.list` ownership and `simulator.ensure` (#1017): the monitor's store, global `xcslot.simIsolation`.
     private static func makeSimulatorOwnership(
-        environment: (@Sendable () async -> [String: String])?, loader: ConfigLoader
+        environment: @escaping @Sendable () async -> [String: String], loader: ConfigLoader
     ) -> SimulatorOwnership {
         SimulatorOwnership(
-            environment: { await environment?() ?? ProcessInfo.processInfo.environment },
+            environment: environment,
             isolationEnabled: { loader.load(repositoryRoot: nil).config.xcslot.simIsolation })
     }
 
@@ -680,30 +698,49 @@ public final class Daemon: Sendable {
     /// Idle simulator shutdown (#1018): the monitor's store, global `xcslot.simIdleShutdownMinutes`, every session's tabs.
     private static func makeSimulatorIdle(
         _ service: SimulatorService, uses: SimulatorUses, store: StateStore,
-        environment: (@Sendable () async -> [String: String])?, loader: ConfigLoader, clock: any Clock<Duration>
+        environment: @escaping @Sendable () async -> [String: String], loader: ConfigLoader, clock: any Clock<Duration>
     ) -> SimulatorIdleShutdown {
         SimulatorIdleShutdown(
-            service: service, environment: { await environment?() ?? ProcessInfo.processInfo.environment },
+            service: service, environment: environment,
             minutes: { loader.load(repositoryRoot: nil).config.xcslot.simIdleShutdownMinutes },
             shownUDIDs: { await store.shownSimulatorUDIDs }, uses: uses, clock: clock)
     }
 
+    /// ADR 0030's cut-over: the store `own` names (where this daemon's registry was, `XcslotSimImport.source`) into this
+    /// home's (`xcslotHome`), for the checkouts `XcslotSimImport.roots` gives this home.
+    private static func makeSimulatorImport(
+        from own: @escaping @Sendable () async -> [String: String], xcslotHome: URL, marker: URL, store: StateStore, home root: URL
+    ) -> @Sendable () async -> Void {
+        {
+            let environment = await own()
+            let old = XcslotSimImport.source(environment: environment)
+            let new = SlotStore.defaultRoot(environment: XcslotHome.applying(to: environment, home: xcslotHome))
+            // A cancelled wait answers nothing useful (its default store is not where we were).
+            if Task.isCancelled { return }
+            let state = await store.snapshot
+            let roots = XcslotSimImport.roots(sessions: state.sessions, projects: state.projects, home: root)
+            _ = await BlockingIO.runToCompletion {
+                XcslotSimImport.run(from: old, into: new, marker: marker, owns: XcslotSimImport.owner(roots: roots))
+            }
+        }
+    }
+
     /// Archive cleanup: the same lazily read environment as the monitor (`XCSLOT_HOME`, `HOME`, `XCSLOT_XCRUN`).
     private static func makeCleaner(
-        environment: (@Sendable () async -> [String: String])?, simulators: SimulatorService, store: StateStore
+        environment: @escaping @Sendable () async -> [String: String], simulators: SimulatorService, store: StateStore
     ) -> WorktreeArtifactCleaner {
         WorktreeArtifactCleaner(
-            environment: { await environment?() ?? ProcessInfo.processInfo.environment },
+            environment: environment,
             isInUse: { udid in
                 if await simulators.isInUse(udid: udid) { return true }
                 return await store.shownSimulatorUDIDs.contains { $0.uppercased() == udid.uppercased() }
             })
     }
 
-    /// The `xcslot` queue monitor: `XCSLOT_HOME` from the injected environment (tests), else this process's (launchd's for
-    /// the LaunchAgent; never the login shell's), read on the first `slots.*` request.
-    private static func makeSlots(environment: (@Sendable () async -> [String: String])?, sessions: StateStore) -> SlotMonitor {
-        SlotMonitor(environment: { await environment?() ?? ProcessInfo.processInfo.environment }, sessions: sessions)
+    /// The `xcslot` queue monitor: this home's store (`XcslotHome`) over the injected environment (tests), else this
+    /// process's (launchd's for the LaunchAgent; never the login shell's), read on the first `slots.*` request.
+    private static func makeSlots(environment: @escaping @Sendable () async -> [String: String], sessions: StateStore) -> SlotMonitor {
+        SlotMonitor(environment: environment, sessions: sessions)
     }
 
     /// `host.setSetting`: config keys to the global `config.json`, pool budgets through the slot monitor's store; publishes
@@ -904,6 +941,7 @@ public final class Daemon: Sendable {
             try unlessStopped { startWorktreePoolSweep() }
             try unlessStopped { startLowSpaceMonitor() }
             try unlessStopped { startSimulatorIdleMonitor() }
+            try unlessStopped { startSimulatorImport() }
             // Before serving: a `notifications.subscribe` finds the baseline following the hub. A stop that stopped the
             // notifier before this started it is caught by the check below, whose catch stops it again.
             await notifier.start()
@@ -991,6 +1029,12 @@ public final class Daemon: Sendable {
         lowSpaceMonitor.withLock { $0?.cancel(); $0 = task }
     }
 
+    private func startSimulatorImport() {
+        let work = importSimulators
+        let task = Task { await work() }
+        simulatorImport.withLock { $0?.cancel(); $0 = task }
+    }
+
     private func startSimulatorIdleMonitor() {
         let monitor = simulatorIdle
         let task = Task { await monitor.run() }
@@ -1058,6 +1102,9 @@ public final class Daemon: Sendable {
         // Simulator state streams end (polling stops) before the workers do.
         await simulatorStates.stop()
         simulatorIdleMonitor.withLock { $0?.cancel(); $0 = nil }
+        // Never writes after the home's lock goes.
+        let importing = simulatorImport.withLock { task in defer { task = nil }; task?.cancel(); return task }
+        await importing?.value
         // Before the server drains: attached simulator workers stop and no new input reaches them.
         await simulators.shutdownAll()
         await simulatorUses.close()
@@ -1110,6 +1157,7 @@ public final class Daemon: Sendable {
         if worktreePoolSweeper.withLock({ $0 != nil }) { names.append("worktreePoolSweep") }
         if lowSpaceMonitor.withLock({ $0 != nil }) { names.append("lowSpaceMonitor") }
         if simulatorIdleMonitor.withLock({ $0 != nil }) { names.append("simulatorIdleMonitor") }
+        if simulatorImport.withLock({ $0 != nil }) { names.append("simulatorImport") }
         return names
     }
     #endif

@@ -101,6 +101,21 @@ import Testing
         #expect(touched.lastUsed == start + 60 && touched.registeredAt == start)
     }
 
+    /// The cut-over import (ADR 0030): entries kept as they were (dates, names, flags); a udid already there wins.
+    @Test func importingAddsOnlyUnknownUdidsAsTheyWere() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try sims.register(udid: "A", worktree: "/r/mine", name: "mine", now: start)
+        var old = SimRegistry.Entry(udid: "B", worktree: "/r/b", registeredAt: start - 60, name: "ptr-b", lastUsed: start - 30)
+        old.runtimeMissing = true
+        let clash = SimRegistry.Entry(udid: "A", worktree: "/r/theirs", registeredAt: start - 90, name: "theirs")
+        #expect(try sims.importing([old, clash]) == 1)
+        #expect(try sims.entries() == [
+            SimRegistry.Entry(udid: "A", worktree: "/r/mine", registeredAt: start, name: "mine", lastUsed: start), old,
+        ])
+        #expect(try sims.importing([old]) == 0)
+        #expect(try sims.entries().count == 2)
+    }
+
     @Test func touchFillsAMissingNameAndNeverRegisters() throws {
         try sims.register(udid: "A", worktree: "/r/a")
         try sims.touch(udid: "A", name: "ptr-a-iPhone")

@@ -5,13 +5,13 @@ import Slots
 import Testing
 @testable import PercolatorCore
 
-/// Production wiring: a real daemon whose injected environment names a temp `XCSLOT_HOME`, `HOME` and a fake `xcrun`.
+/// Production wiring: a real daemon (its home's xcslot store, ADR 0030) with a temp `HOME` and a fake `xcrun`.
 @Suite(.serialized, .timeLimit(.minutes(1))) struct ArchiveCleanupDaemonTests {
     @Test func archivingAnOwnedWorktreeCleansTheSimulatorsOfTheInjectedStore() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let xcslot = temp.url.appending(path: "xcslot", directoryHint: .isDirectory)
+        let xcslot = paths.xcslotHome
         let log = temp.url.appending(path: "xcrun.log")
         let xcrun = temp.url.appending(path: "fake-xcrun")
         try FakeExecutable.install("#!/bin/sh\necho \"$@\" >> \"${0%/*}/xcrun.log\"\n", at: xcrun) // `log`, beside it
@@ -34,8 +34,9 @@ import Testing
               ),
               case let .worktree(worktree, _, _, _) = created.session.workspace else { throw ClientError.unexpectedResponse }
 
-        // The store resolves lazily: nothing exists until the first archive.
-        #expect(!FileManager.default.fileExists(atPath: xcslot.path))
+        // The store resolves lazily: nothing exists until the first archive (the home's xcslot folder holds the shims and
+        // the import marker, not a store).
+        #expect(!FileManager.default.fileExists(atPath: xcslot.appending(path: "v1").path))
         let registry = SimRegistry(root: SlotStore.defaultRoot(environment: ["XCSLOT_HOME": xcslot.path]))
         let canonical = URL(fileURLWithPath: worktree).canonicalized.path
         try registry.register(udid: "SIM-IN", worktree: canonical)

@@ -24,15 +24,16 @@ enum SimIsolation {
         guard !requests.isEmpty else { return Rewrite(command: command) }
         let sims = SlotStore(root: SlotStore.defaultRoot(environment: environment)).sims
         let worktree = Paths.canonical(checkout.path)
+        let prefix = SimDestination.prefix(environment: environment)
         var udids: [Int: String] = [:]
         var unchecked: [SimCommand.Ensured] = []
         for request in requests {
-            let names = SimDestination.privateNames(label: checkout.label, name: request.name, worktree: worktree)
+            let names = SimDestination.privateNames(prefix: prefix, label: checkout.label, name: request.name, worktree: worktree)
             // Without `OS=`, the checkout's one registered private simulator of the type needs no `simctl`.
             let known = request.os == nil ? registered(names, worktree: worktree, sims: sims, environment: environment) : nil
             if let known { unchecked.append(known) }
             let resolved = known.map { .success($0) }
-                ?? resolve(request, names: names, label: checkout.label, worktree: worktree, sims: sims, environment: environment)
+                ?? resolve(request, names: names, prefix: prefix, label: checkout.label, worktree: worktree, sims: sims, environment: environment)
             switch resolved {
             case .success(let simulator):
                 // Fail open: the use is only bookkeeping.
@@ -66,7 +67,7 @@ enum SimIsolation {
 
     /// As `sim ensure`: no usable registry hit (none, or one per runtime after `OS=` runs).
     private static func resolve(
-        _ request: SimDestination.Request, names: [String], label: String, worktree: String, sims: SimRegistry,
+        _ request: SimDestination.Request, names: [String], prefix: String, label: String, worktree: String, sims: SimRegistry,
         environment: [String: String]
     ) -> Result<SimCommand.Ensured, SimCommand.EnsureFailure> {
         let wait = seconds("XCSLOT_SIM_ENSURE_WAIT", environment) ?? defaultEnsureWait
@@ -77,7 +78,7 @@ enum SimIsolation {
                 check: { SimDestination.isDeviceType(request.name, in: $0) ? nil : "'\(request.name)' is not a device type" },
                 plan: { catalog, registry throws(SimEnsureError) in
                     try SimEnsure.privatePlan(
-                        catalog: catalog, label: label, type: request.name, runtime: request.os, registry: registry,
+                        catalog: catalog, prefix: prefix, label: label, type: request.name, runtime: request.os, registry: registry,
                         worktree: worktree, isDirectory: SimRegistry.mayBeDirectory)
                 })
         }

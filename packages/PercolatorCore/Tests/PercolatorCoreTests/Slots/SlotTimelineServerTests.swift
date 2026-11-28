@@ -16,7 +16,7 @@ import Testing
         static func make() async throws -> Rig {
             let temp = try TempDir()
             let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-            let xcslot = temp.url.appending(path: "xcslot", directoryHint: .isDirectory)
+            let xcslot = paths.xcslotHome
             let path = try StubClaude.path(in: temp.url)
             let home = temp.url.path
             let daemon = try await Daemon(paths: paths, version: "test", environment: {

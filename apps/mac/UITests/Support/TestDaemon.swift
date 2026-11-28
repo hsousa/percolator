@@ -292,8 +292,8 @@ final class TestDaemon: @unchecked Sendable {
             // The throwaway home too: the first terminal's login-shell capture then reads no dotfiles of the real user.
             "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
-            // A throwaway build/test queue, never the Mac's real one; tickets written by the test count as live while
-            // their pid is (`enqueueSlot`).
+            // A throwaway build/test queue, never the Mac's real one: the home's own (the daemon sets it anyway, ADR 0030);
+            // tickets written by the test count as live while their pid is (`enqueueSlot`).
             "XCSLOT_HOME": slotHome.path,
             "PERCOLATOR_SLOTS_PID_LIVENESS": "1",
         ]

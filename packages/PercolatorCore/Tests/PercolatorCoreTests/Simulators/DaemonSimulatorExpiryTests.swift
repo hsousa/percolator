@@ -19,7 +19,7 @@ import Testing
         try FakeExecutable.install("#!/bin/sh\n[ \"$2\" = list ] && echo '\(listing)'\nexit 0\n", at: xcrun)
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         let path = try StubClaude.path(in: temp.url)
-        let environment = ["PATH": path, "HOME": temp.url.path, "XCSLOT_HOME": temp.url.appending(path: "xcslot").path,
+        let environment = ["PATH": path, "HOME": temp.url.path, "XCSLOT_HOME": paths.xcslotHome.path,
                            "XCSLOT_XCRUN": xcrun.path]
         let worker = StubWorker()
         let daemon = try await Daemon(

@@ -244,8 +244,7 @@ private enum FakeImageTart {
 
     @Test func anImageInUseIsKeptByUpdateAndRefusedByDelete() async throws {
         let fixture = try Fixture(rows: ["local \(Self.current) 85", "local xcslot-golden-26A1 80", "local xcslot-golden-26B2 80"])
-        let root = fixture.box.home.appending(path: "v1", directoryHint: .isDirectory)
-        let held = try #require(try VMImageLock.acquire(root: root, image: "xcslot-golden-26A1", shared: true))
+        let held = try #require(try VMImageLock.acquire(folder: fixture.box.vmImages, image: "xcslot-golden-26A1", shared: true))
         let update = try await fixture.run(["update"])
         #expect(update.status == 0, "\(update.job.stderr)")
         #expect(fixture.names == ["xcslot-golden-26A1", Self.current])
@@ -256,6 +255,22 @@ private enum FakeImageTart {
         held.release()
         #expect(try await fixture.run(["delete", "26A1"]).status == 0)
         #expect(fixture.names == [Self.current])
+    }
+
+    /// ADR 0030: one host, one set of Tart images: another home's store (`XCSLOT_HOME`) sees the same locks.
+    @Test func theImageLockIsHostLevelWhateverTheStore() async throws {
+        let fixture = try Fixture(rows: ["local xcslot-golden-26A1 80"])
+        let held = try #require(try VMImageLock.acquire(folder: fixture.box.vmImages, image: "xcslot-golden-26A1", shared: true))
+        let other = try fixture.box.makeDir("other-home")
+        let refused = try await fixture.run(["delete", "26A1"], env: ["XCSLOT_HOME": other.path])
+        #expect(refused.status == 1)
+        #expect(refused.job.stderr.contains("is in use"), "\(refused.job.stderr)")
+        held.release()
+        #expect(!FileManager.default.fileExists(atPath: other.appending(path: "v1/vm-images").path))
+        // Where older binaries (one shared store) lock: they and we still exclude each other.
+        #expect(VMImageLock.folder(environment: ["XCSLOT_HOME": "/elsewhere"])
+            == SlotStore.defaultRoot(environment: [:]).appending(path: "vm-images", directoryHint: .isDirectory))
+        #expect(VMImageLock.folder(environment: ["XCSLOT_VM_IMAGES_DIR": "/t/i"]).path == "/t/i")
     }
 
     @Test func deleteDefaultsToTheCurrentBuild() async throws {
@@ -353,8 +368,7 @@ private enum FakeImageTart {
     @Test func aStoreThatCannotLockNeitherDeletesNorBuilds() async throws {
         let fixture = try Fixture(rows: ["local xcslot-golden-26A1 80"])
         // A file where the lock folder goes.
-        let root = try fixture.box.makeDir("home/v1")
-        try Data().write(to: root.appending(path: "vm-images"))
+        try Data().write(to: fixture.box.vmImages)
         let delete = try await fixture.run(["delete", "26A1"])
         #expect(delete.status == 1, "\(delete.job.stderr)")
         let create = try await fixture.run(["create"])
@@ -362,7 +376,7 @@ private enum FakeImageTart {
         #expect(create.job.stderr.contains("xcslot: vm image setup failed:"), "\(create.job.stderr)")
         #expect(fixture.names == ["xcslot-golden-26A1"])
         let update = try Fixture(rows: ["local \(Self.current) 85", "local xcslot-golden-26A1 80"])
-        try Data().write(to: try update.box.makeDir("home/v1").appending(path: "vm-images"))
+        try Data().write(to: update.box.vmImages)
         #expect(try await update.run(["update"]).status == 0)
         #expect(update.names.contains("xcslot-golden-26A1"), "unlockable counts as in use")
     }

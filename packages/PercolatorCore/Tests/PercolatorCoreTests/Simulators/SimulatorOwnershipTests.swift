@@ -104,9 +104,10 @@ final class CatalogSimctl: SimctlRunning, Sendable {
             try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
             try Data(config.utf8).write(to: paths.configFile)
         }
-        let slots = temp.url.appending(path: "slots", directoryHint: .isDirectory)
+        // An inherited store the daemon must not use: its own is under its home (ADR 0030).
+        let inherited = temp.url.appending(path: "slots", directoryHint: .isDirectory)
         var values = await StubClaude.environment()
-        values["XCSLOT_HOME"] = slots.path
+        values["XCSLOT_HOME"] = inherited.path
         let environment = values
         let daemon = try await Daemon(
             paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),
@@ -121,7 +122,8 @@ final class CatalogSimctl: SimctlRunning, Sendable {
                       let session = await daemon.manager.store.session(id) else { throw SetupFailed() }
                 projects.append((session, repo.canonicalized.path))
             }
-            let store = await SlotMonitor.resolveStore(environment: { environment })
+            let home = paths.xcslotHome.path
+            let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": home] })
             try await body(Rig(
                 temp: temp, daemon: daemon, client: client, socket: paths.socket, sims: store.sims,
                 first: projects[0], second: projects[1]))
@@ -169,11 +171,13 @@ final class CatalogSimctl: SimctlRunning, Sendable {
             let first = try await rig.ensure(rig.first.session.id)
             guard case .simulatorDevice(let device) = first else { Issue.record("ensure: \(first)"); return }
             #expect(device.udid == CatalogSimctl.created)
-            #expect(device.name == "ptr-snout-iPhone 17")
+            #expect(device.name == "ptr-dev-snout-iPhone 17")
             #expect(device.ownedBySession == true)
-            #expect(simctl.creates == [["create", "ptr-snout-iPhone 17", "type.iPhone 17", CatalogSimctl.runtime]])
+            #expect(simctl.creates == [["create", "ptr-dev-snout-iPhone 17", "type.iPhone 17", CatalogSimctl.runtime]])
             let entry = try #require(try rig.sims.entries().first)
-            #expect(entry.worktree == rig.first.root && entry.name == "ptr-snout-iPhone 17" && entry.lastUsed != nil)
+            #expect(entry.worktree == rig.first.root && entry.name == "ptr-dev-snout-iPhone 17" && entry.lastUsed != nil)
+            // Registered in the home's store, never the inherited one.
+            #expect(!FileManager.default.fileExists(atPath: rig.temp.url.appending(path: "slots/v1/sims.json").path))
             guard case .simulatorDevice(let again) = try await rig.ensure(rig.first.session.id) else { Issue.record("reuse"); return }
             #expect(again.udid == device.udid)
             #expect(simctl.creates.count == 1)
@@ -188,7 +192,7 @@ final class CatalogSimctl: SimctlRunning, Sendable {
             guard case .simulatorDevice(let device) = try await rig.ensure(rig.second.session.id, type: "iPad Pro") else {
                 Issue.record("ensure"); return
             }
-            #expect(device.name == "ptr-paw-iPad Pro")
+            #expect(device.name == "ptr-dev-paw-iPad Pro")
         }
     }
 
@@ -317,7 +321,7 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         let path = temp.url.path
         let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true }, clock: clock)
         let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": path] })
-        let held = try #require(try store.sims.tryEnsureLock(name: "ptr-a-iPhone 17"))
+        let held = try #require(try store.sims.tryEnsureLock(name: "xcslot-a-iPhone 17"))
         defer { held.release() }
         let simctl = CatalogSimctl()
         let run = Task {
@@ -329,7 +333,7 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         }
         let error = await #expect(throws: ProtocolError.self) { try await run.value }
         #expect(error?.code == .simulatorUnavailable)
-        #expect(error?.message == "gave up after 30s waiting for another 'sim ensure' of ptr-a-iPhone 17")
+        #expect(error?.message == "gave up after 30s waiting for another 'sim ensure' of xcslot-a-iPhone 17")
         #expect(simctl.calls.isEmpty)
     }
 
@@ -361,8 +365,8 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         let theirs = try await ensure(second)
         #expect(mine != theirs)
         let names = simctl.creates.map { $0[1] }
-        #expect(names.first == "ptr-a-iPhone 17")
-        #expect(names.last?.wholeMatch(of: /ptr-a-iPhone 17-[0-9a-f]{6}/) != nil, "\(names)")
+        #expect(names.first == "xcslot-a-iPhone 17")
+        #expect(names.last?.wholeMatch(of: /xcslot-a-iPhone 17-[0-9a-f]{6}/) != nil, "\(names)")
         #expect(await ownership.udids(of: first) == [mine])
         #expect(await ownership.udids(of: second) == [theirs])
         try FileManager.default.removeItem(atPath: first)
@@ -375,7 +379,7 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         let temp = try TempDir()
         defer { temp.remove() }
         let path = temp.url.path
-        let names = SimDestination.privateNames(label: "a", name: "iPhone 17", worktree: path)
+        let names = SimDestination.privateNames(prefix: "xcslot-", label: "a", name: "iPhone 17", worktree: path)
         let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": path] })
         try store.sims.register(udid: Self.theirs, worktree: "/")
         try store.sims.register(udid: Self.nobodys, worktree: "/")
@@ -394,7 +398,7 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         defer { temp.remove() }
         let clock = ManualClock()
         let path = temp.url.path
-        let suffixed = SimDestination.privateNames(label: "a", name: "iPhone 17", worktree: path)[1]
+        let suffixed = SimDestination.privateNames(prefix: "xcslot-", label: "a", name: "iPhone 17", worktree: path)[1]
         let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true }, clock: clock)
         let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": path] })
         let held = try #require(try store.sims.tryEnsureLock(name: suffixed))
@@ -415,7 +419,7 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         defer { temp.remove() }
         let clock = ManualClock()
         let path = temp.url.path
-        let names = SimDestination.privateNames(label: "a", name: "iPhone 17", worktree: path)
+        let names = SimDestination.privateNames(prefix: "xcslot-", label: "a", name: "iPhone 17", worktree: path)
         let ownership = SimulatorOwnership(environment: { ["XCSLOT_HOME": path] }, isolationEnabled: { true }, clock: clock)
         let store = await SlotMonitor.resolveStore(environment: { ["XCSLOT_HOME": path] })
         let first = try #require(try store.sims.tryEnsureLock(name: names[0]))

@@ -6,6 +6,9 @@ public enum SimDestination {
     public static let checkoutVariable = "XCSLOT_CHECKOUT"
     public static let labelVariable = "XCSLOT_CHECKOUT_LABEL"
     public static let isolationVariable = "XCSLOT_SIM_ISOLATION"
+    /// What private simulator names start with (ADR 0030): Percolator's daemons set their own (`ptr-`, `ptr-dev-`).
+    public static let prefixVariable = "XCSLOT_SIM_PREFIX"
+    public static let defaultPrefix = "xcslot-"
     static let maxLabelLength = 40
 
     /// The checkout the run's private simulators belong to.
@@ -78,14 +81,19 @@ public enum SimDestination {
         return String(safe.prefix(maxLabelLength / 2) + safe.suffix(maxLabelLength / 2))
     }
 
-    public static func privateName(label: String, name: String) -> String { "ptr-\(label)-\(name)" }
+    /// `XCSLOT_SIM_PREFIX`, else (unset or empty) `defaultPrefix`.
+    public static func prefix(environment: [String: String]) -> String {
+        environment[prefixVariable].flatMap { $0.isEmpty ? nil : $0 } ?? defaultPrefix
+    }
+
+    public static func privateName(prefix: String, label: String, name: String) -> String { "\(prefix)\(label)-\(name)" }
 
     /// The names `worktree`'s private simulator of type `name` may have: `privateName`, else, while another live
     /// checkout holds that one (same folder names), it with a 6-hex-digit hash of `worktree` (the canonical path,
     /// in either Unicode normalization).
     /// An ensure locks both, in this order: the first serializes the checkouts, the second the daemon's expiry.
-    public static func privateNames(label: String, name: String, worktree: String) -> [String] {
-        let plain = privateName(label: label, name: name)
+    public static func privateNames(prefix: String, label: String, name: String, worktree: String) -> [String] {
+        let plain = privateName(prefix: prefix, label: label, name: name)
         let hash = String(SimEnsure.hash(worktree.precomposedStringWithCanonicalMapping) & 0xff_ffff, radix: 16)
         return [plain, "\(plain)-\(String(repeating: "0", count: 6 - hash.count))\(hash)"]
     }

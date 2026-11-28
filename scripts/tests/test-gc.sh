@@ -160,7 +160,7 @@ run() { # run [env assignments...] -- [gc.sh args...]; sets $status
   while [[ $# -gt 0 && "$1" != -- ]]; do assignments+=("$1"); shift; done
   shift
   env -u PERCOLATOR_VM_RESULTS_KEEP -u PERCOLATOR_PERF_KEEP -u PERCOLATOR_VM_IMAGE PATH="$work/bin:$PATH" \
-    TART="$work/bin/tart" STUB_LOG="$work/log" STUB_SIMS="$work/sims.json" XCSLOT_HOME="$work/slots" \
+    TART="$work/bin/tart" STUB_LOG="$work/log" STUB_SIMS="$work/sims.json" XCSLOT_HOME="$work/slots" XCSLOT_VM_IMAGES_DIR="$work/vm-images" \
     GC_ROOT="$main" GC_DERIVED_DATA="$work/dd" ${assignments[@]+"${assignments[@]}"} "$gc" "$@" > "$work/out" 2>&1
   status=$?
 }

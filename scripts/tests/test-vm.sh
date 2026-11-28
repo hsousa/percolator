@@ -60,7 +60,7 @@ holders=()
 trap 'kill ${holders[@]+"${holders[@]}"} 2> /dev/null; rm -rf "$work"' EXIT
 
 # The real shim and queue, in a throwaway XCSLOT_HOME (the first run builds xcslot; may take a while).
-vm_env=(TART="$work/tart" STUB_LOG="$work/log" STUB_ORDER="$work/order" XCSLOT_HOME="$work/slots"
+vm_env=(TART="$work/tart" STUB_LOG="$work/log" STUB_ORDER="$work/order" XCSLOT_HOME="$work/slots" XCSLOT_VM_IMAGES_DIR="$work/vm-images"
   PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_DERIVED="$work/derived" PERCOLATOR_VM_POLL=0.1
   PERCOLATOR_VM_BOOT_TIMEOUT=5 PATH="$work/bin:$PATH")
 

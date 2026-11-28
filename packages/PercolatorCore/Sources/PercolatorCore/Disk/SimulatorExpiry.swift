@@ -7,6 +7,7 @@ enum SimulatorExpiry {
     /// A private simulator untouched this long is deleted.
     static let retention: TimeInterval = 14 * 86_400
 
+    /// Both homes' `XcslotHome.simPrefix` (`ptr-`, `ptr-dev-`) and the names imported from before ADR 0030.
     private static let privatePrefix = "ptr-"
 
     /// What `simctl list` says of a device.

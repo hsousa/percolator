@@ -57,7 +57,7 @@ struct VMImageCommand {
         let name = VMImagePlan.name(build: build)
         let images = VMImages(tart: tart)
         do {
-            guard let lock = try VMImageLock.acquire(root: SlotStore.defaultRoot(environment: environment), image: name, shared: false)
+            guard let lock = try VMImageLock.acquire(folder: VMImageLock.folder(environment: environment), image: name, shared: false)
             else { return fail("delete", "\(name) is in use") }
             defer { lock.release() }
             guard let entries = images.entries() else { return fail("delete", "tart list failed") }
@@ -83,18 +83,18 @@ struct VMImageCommand {
         let images = VMImages(tart: tart)
         guard let entries = images.entries() else { return fail(verb, "tart list failed") }
         let name = VMImagePlan.name(build: build)
-        let root = SlotStore.defaultRoot(environment: environment)
+        let lockFolder = VMImageLock.folder(environment: environment)
         // Nothing to build: no seat needed.
         if entries.contains(where: { $0.source == "local" && $0.name == name }) {
             Console.error("xcslot: vm image: \(name) already exists")
-            return update ? images.prune(currentBuild: build, root: root) : ExitCode.ok
+            return update ? images.prune(currentBuild: build, locks: lockFolder) : ExitCode.ok
         }
         guard let xcslot = ShimsCommand.runningExecutable() else { return fail(verb, "cannot determine the path of the running executable") }
         let stage = VMImageStage.Options(tart: tart, build: build, source: source, cpu: options.cpu, memory: options.memory, update: update)
         let run = VMTestCommand.limit("XCSLOT_MAX_RUN", Self.defaultRun, environment)
         let idle = VMTestCommand.limit("XCSLOT_MAX_IDLE", Self.defaultIdle, environment)
         // One build of an image at a time (#815): a second one waits, then finds the image there.
-        setenv(BuildState.folderVariable, root.appending(path: "vm-images/\(build).d").path, 1)
+        setenv(BuildState.folderVariable, lockFolder.appending(path: "\(build).d").path, 1)
         return ChildProcess.exec(
             [xcslot, "run", "--pool", PoolConfig.vmPool, "--label", "vm image \(build)", "--max-run", "\(run.components.seconds)",
              "--max-idle", "\(idle.components.seconds)", "--", xcslot, "vm", "image", "stage"] + stage.arguments,
@@ -130,7 +130,7 @@ struct VMImages {
     func delete(_ name: String) -> Bool { SimCommand.run(tart, ["delete", name], timeout: Self.deleteTimeout).status == 0 }
 
     /// `update`'s deletions, each under its image's lock.
-    func prune(currentBuild: String, root: URL, interrupted: () -> Int32? = { nil }) -> Int32 {
+    func prune(currentBuild: String, locks folder: URL, interrupted: () -> Int32? = { nil }) -> Int32 {
         guard let entries = entries() else {
             Console.error("xcslot: vm image update failed: tart list failed")
             return ExitCode.failure
@@ -143,7 +143,7 @@ struct VMImages {
             let image = VMImagePlan.lockedImage(of: name)
             guard locks[image] == nil, !busy.contains(image) else { continue }
             // Unlockable (I/O) counts as in use: never delete what we cannot prove free.
-            if let lock = try? VMImageLock.acquire(root: root, image: image, shared: false) { locks[image] = lock } else { busy.insert(image) }
+            if let lock = try? VMImageLock.acquire(folder: folder, image: image, shared: false) { locks[image] = lock } else { busy.insert(image) }
         }
         let plan = VMImagePlan.updatePlan(names: names, currentBuild: currentBuild, inUse: busy)
         for name in plan.inUse { Console.error("xcslot: vm image: \(name) is in use, keeping it") }

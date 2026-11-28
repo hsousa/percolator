@@ -15,12 +15,15 @@ do {
 
 switch command {
 case .run(let options): exit(await RunCommand(options: options, environment: environment, dispositions: dispositions).execute())
-case .status(let json, let pool, let api): exit(StatusCommand.run(json: json, pool: pool, api: api, environment: environment))
+case .status(let json, let pool, let api, let devices):
+    exit(StatusCommand.run(json: json, pool: pool, api: api, devices: devices, environment: environment))
 case .watch(let pool, let api, let devices): exit(WatchCommand.run(pool: pool, api: api, devices: devices, environment: environment))
 case .api(let json): exit(APIVersion.list(json: json))
 case .history(let json, let pool): exit(HistoryCommand.run(json: json, pool: pool, environment: environment))
-case .prioritize(let worktree, let duration, let clear):
-    exit(PrioritizeCommand.run(worktree: worktree, duration: duration, clear: clear, environment: environment))
+case .prioritize(let worktree, let duration, let clear, let exclude, let json, let api):
+    exit(PrioritizeCommand.run(
+        worktree: worktree, duration: duration, clear: clear, exclude: exclude, json: json, api: api, environment: environment))
+case .cancel(let pool, let seq, let api): exit(CancelCommand.run(pool: pool, seq: seq, api: api, environment: environment))
 case .simRegister(let udid, let worktree): exit(SimCommand.register(udid: udid, worktree: worktree, environment: environment))
 case .simList(let json, let query, let api): exit(SimCommand.list(json: json, query: query, api: api, environment: environment))
 case .simPrune: exit(SimCommand.prune(environment: environment))

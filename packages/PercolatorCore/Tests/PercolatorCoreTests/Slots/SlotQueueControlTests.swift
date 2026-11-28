@@ -1,0 +1,225 @@
+import Foundation
+import PercolatorProtocol
+import Slots
+import SlotsClient
+import Synchronization
+import Testing
+@testable import PercolatorCore
+
+/// Records every request and answers with scripted documents.
+final class FakeSlotQueueControl: SlotQueueControl {
+    private let state: Mutex<(requests: [SlotQueueRequest], answers: [String: String?])>
+
+    /// - Parameter answers: by the request's verb (`status`, `prioritize`, `cancel`); a verb without one gets a success
+    ///   document, an explicit nil is "couldn't be run".
+    init(_ answers: [String: String?] = [:]) { state = Mutex(([], answers)) }
+
+    var requests: [SlotQueueRequest] { state.withLock { $0.requests } }
+    /// The requests other than status reads.
+    var actions: [SlotQueueRequest] { requests.filter { $0 != .status } }
+
+    func answer(_ verb: String, with text: String?) { state.withLock { _ = $0.answers.updateValue(text, forKey: verb) } }
+
+    func run(_ request: SlotQueueRequest, store: SlotStore, environment: [String: String]) async -> Data? {
+        let verb = request.arguments[0]
+        let scripted: String?? = state.withLock {
+            $0.requests.append(request)
+            return $0.answers[verb]
+        }
+        let text: String? = switch scripted {
+        case .some(let answer): answer
+        case nil:
+            switch request {
+            case .status: #"{"api":1,"kind":"status","pools":[]}"#
+            case .prioritize(let worktree, _, _): #"{"api":1,"kind":"prioritized","until":"2026-01-01T00:00:00Z","worktree":"\#(worktree)"}"#
+            case .cancel(let id): #"{"api":1,"kind":"cancelled","id":"\#(id)"}"#
+            }
+        }
+        return text.map { Data($0.utf8) }
+    }
+}
+
+/// `slots.prioritize`, `slots.cancel` and the queue reads over `xcslot`'s JSON API (#1058).
+@Suite(.serialized, .timeLimit(.minutes(1))) struct SlotQueueControlTests {
+    private static func status(_ worktrees: [(String, running: Bool)], pool: String = "xcode") -> String {
+        func jobs(_ running: Bool) -> String {
+            worktrees.enumerated().filter { $0.element.running == running }
+                .map { #"{"seq":\#($0.offset + 1),"pid":2,"pool":"\#(pool)","worktree":"\#($0.element.0)"}"# }.joined(separator: ",")
+        }
+        return #"{"api":1,"kind":"status","pools":[{"name":"\#(pool)","budget":1,"running":[\#(jobs(true))],"waiting":[\#(jobs(false))]}]}"#
+    }
+
+    private func monitor(_ rig: SlotRig, _ control: FakeSlotQueueControl) -> SlotMonitor {
+        SlotMonitor(store: rig.store, sessions: rig.state, control: control)
+    }
+
+    @Test func prioritizeAsksXcslotForTheSessionsRootAndNeverWritesTheStore() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let control = FakeSlotQueueControl()
+        let monitor = monitor(rig, control)
+        try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.worktree.id))
+        try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id, minutes: 5))
+        try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id, minutes: 100_000))
+        #expect(control.actions == [
+            .prioritize(worktree: rig.worktreePath, minutes: 30, exclude: []),
+            .prioritize(worktree: rig.projectPath, minutes: 5, exclude: []),
+            .prioritize(worktree: rig.projectPath, minutes: 24 * 60, exclude: []),
+        ])
+        #expect(!FileManager.default.fileExists(atPath: rig.store.root.path))
+    }
+
+    @Test func prioritizeLeavesOutNestedSessionsAndQueuedCheckoutsInsideIt() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let session = rig.projectPath + "/trees/session", queued = rig.projectPath + "/trees/other"
+        for path in [session, queued] {
+            try FileManager.default.createDirectory(atPath: path + "/.git", withIntermediateDirectories: true)
+        }
+        try await rig.state.insert(Session(
+            id: SessionID(host: HostID(rawValue: "t"), local: "nested"), projectID: rig.project.id, name: "nested",
+            workspace: .worktree(path: session, branch: "n", baseRef: "main", owned: true), status: .idle,
+            agents: [], createdAt: Date(), lastActivityAt: Date()
+        ))
+        let control = FakeSlotQueueControl(["status": Self.status([(queued, running: false), (rig.projectPath + "/App", running: true)])])
+        try await monitor(rig, control).prioritize(SlotPrioritizeParams(sessionID: rig.home.id))
+        #expect(control.actions == [.prioritize(worktree: rig.projectPath, minutes: 30, exclude: [queued, session])])
+    }
+
+    @Test(arguments: [nil, "garbage", #"{"api":1,"kind":"unavailable","reason":"r"}"#, #"{"api":2,"kind":"status","pools":[]}"#])
+    func prioritizeStillRunsWhenTheQueueCantBeRead(_ answer: String?) async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let control = FakeSlotQueueControl(["status": answer])
+        try await monitor(rig, control).prioritize(SlotPrioritizeParams(sessionID: rig.home.id))
+        #expect(control.actions.count == 1)
+    }
+
+    @Test func prioritizeRefusalsNeverReachXcslot() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let control = FakeSlotQueueControl()
+        let monitor = monitor(rig, control)
+        await expectCode(.invalidRequest) { try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id, minutes: 0)) }
+        try await rig.state.updateSession(rig.worktree.id) { $0.status = .archived }
+        await expectCode(.notFound) { try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.worktree.id)) }
+        #expect(control.requests.isEmpty)
+    }
+
+    @Test(arguments: [
+        nil, "", "garbage", #"{"api":2,"kind":"prioritized"}"#, #"{"api":1,"kind":"cancelled","id":"x"}"#,
+        #"{"api":1,"kind":"error","code":"failed","message":"queue unavailable"}"#,
+        #"{"api":1,"kind":"error","code":"later","message":"m"}"#,
+    ])
+    func aPrioritizeXcslotDidntConfirmIsAnInternalError(_ answer: String?) async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let monitor = monitor(rig, FakeSlotQueueControl(["prioritize": answer]))
+        await expectCode(.internalError) { try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id)) }
+    }
+
+    @Test func cancelAsksXcslotForTheJob() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let control = FakeSlotQueueControl()
+        try await monitor(rig, control).cancel(SlotCancelParams(jobID: "xcode:7"))
+        #expect(control.requests == [.cancel(jobID: "xcode:7")])
+    }
+
+    @Test(arguments: ["xcode", "xcode:", ":1", "xcode:-1", "xcode:1x"])
+    func aMalformedJobIDNeverReachesXcslot(_ id: String) async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let control = FakeSlotQueueControl()
+        let monitor = monitor(rig, control)
+        await expectCode(.invalidRequest) { try await monitor.cancel(SlotCancelParams(jobID: id)) }
+        #expect(control.requests.isEmpty)
+    }
+
+    @Test(arguments: [
+        (#"{"api":1,"kind":"error","code":"notFound","message":"No live job xcode:7"}"#, ProtocolError.Code.notFound),
+        (#"{"api":1,"kind":"error","code":"failed","message":"m"}"#, .internalError),
+        (#"{"api":1,"kind":"error","code":"later","message":"m"}"#, .internalError),
+        (#"{"api":2,"kind":"cancelled"}"#, .internalError),
+        ("garbage", .internalError),
+        ("", .internalError),
+    ])
+    func cancelMapsXcslotsAnswerToTheWireCodes(_ answer: String, _ code: ProtocolError.Code) async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let monitor = monitor(rig, FakeSlotQueueControl(["cancel": answer]))
+        await expectCode(code) { try await monitor.cancel(SlotCancelParams(jobID: "xcode:7")) }
+    }
+
+    /// The CLI reads a leading `-` as an option; no such pool holds a job.
+    @Test func aJobInAPoolSpelledLikeAnOptionIsNotFound() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let control = FakeSlotQueueControl()
+        let monitor = monitor(rig, control)
+        await expectCode(.notFound) { try await monitor.cancel(SlotCancelParams(jobID: "-x:1")) }
+        #expect(control.requests.isEmpty)
+    }
+
+    /// `slots.prioritize`'s `notFound` means the session: xcslot's never becomes it.
+    @Test func aNotFoundAnswerToPrioritizeIsAnInternalError() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let monitor = monitor(rig, FakeSlotQueueControl(["prioritize": #"{"api":1,"kind":"error","code":"notFound","message":"m"}"#]))
+        await expectCode(.internalError) { try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id)) }
+    }
+
+    /// An `error` document comes with exit 1: its stdout is still the answer.
+    @Test func aFailingExitStillReturnsTheDocument() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let script = rig.temp.url.appending(path: "xcslot")
+        try FakeExecutable.install("#!/bin/sh\necho document\necho why >&2\nexit 1\n", at: script)
+        let output = await XcslotQueueControl(binary: script).run(.status, store: rig.store, environment: ["PATH": "/usr/bin:/bin"])
+        #expect(output.map { String(decoding: $0, as: UTF8.self) } == "document\n")
+    }
+
+    @Test func aCancelThatCouldntRunIsAnInternalError() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let monitor = monitor(rig, FakeSlotQueueControl(["cancel": nil]))
+        await expectCode(.internalError) { try await monitor.cancel(SlotCancelParams(jobID: "xcode:7")) }
+    }
+
+    @Test func ticketWorktreesAndPoolNamesComeFromTheStatusDocument() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let control = FakeSlotQueueControl(["status": Self.status([("/r", running: true), ("/w", running: false)], pool: "screen")])
+        let monitor = monitor(rig, control)
+        #expect(await monitor.ticketWorktrees() == [TicketPlace(worktree: "/r", running: true), TicketPlace(worktree: "/w", running: false)])
+        #expect(await monitor.poolNames() == ["screen", "vm", "xcode"])
+        control.answer("status", with: nil)
+        #expect(await monitor.ticketWorktrees() == nil)
+        #expect(await monitor.poolNames() == ["vm", "xcode"])
+    }
+
+    @Test func requestsSpellTheCLIsArguments() {
+        #expect(SlotQueueRequest.status.arguments == ["status", "--no-devices", "--json", "--api", "1"])
+        #expect(SlotQueueRequest.prioritize(worktree: "/w", minutes: 5, exclude: ["/w/a", "/w/b"]).arguments
+            == ["prioritize", "/w", "--minutes", "5", "--exclude", "/w/a", "--exclude", "/w/b", "--json", "--api", "1"])
+        #expect(SlotQueueRequest.cancel(jobID: "xcode:7").arguments == ["cancel", "xcode:7", "--json", "--api", "1"])
+        // Each parses in this build's CLI.
+        for request: SlotQueueRequest in [.status, .prioritize(worktree: "/w", minutes: 5, exclude: ["/w/a"]), .cancel(jobID: "xcode:7")] {
+            #expect(throws: Never.self) { try CLIParse.parse(request.arguments, environment: [:]) }
+        }
+    }
+
+    /// The bundled binary runs on the monitor's store, whatever `XCSLOT_HOME` the environment inherited.
+    @Test func theBundledBinaryRunsOnTheStoresHome() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let script = rig.temp.url.appending(path: "xcslot")
+        try FakeExecutable.install("#!/bin/sh\necho \"$XCSLOT_HOME|$XCSLOT_LIVENESS|$*\"\n", at: script)
+        let control = XcslotQueueControl(binary: script)
+        let output = await control.run(.cancel(jobID: "xcode:7"), store: rig.store, environment: CoverageEnvironment.adding(to: ["XCSLOT_HOME": "/other", "PATH": "/usr/bin:/bin"]))
+        let home = rig.store.root.deletingLastPathComponent().path
+        #expect(output.map { String(decoding: $0, as: UTF8.self) } == "\(home)||cancel xcode:7 --json --api 1\n")
+        let missing = XcslotQueueControl(binary: rig.temp.url.appending(path: "none"))
+        #expect(await missing.run(.status, store: rig.store, environment: [:]) == nil)
+    }
+}

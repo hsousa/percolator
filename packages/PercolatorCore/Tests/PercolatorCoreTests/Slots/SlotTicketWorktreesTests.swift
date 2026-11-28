@@ -32,7 +32,7 @@ import Testing
         // The store root is a file: listing its pools fails with ENOTDIR.
         let root = rig.temp.url.appending(path: "blocked")
         try Data().write(to: root)
-        let monitor = SlotMonitor(store: SlotStore(root: root), sessions: rig.state, signal: { _, _ in 0 }, pollInterval: .seconds(2))
+        let monitor = SlotMonitor(store: SlotStore(root: root), sessions: rig.state, pollInterval: .seconds(2))
         #expect(await monitor.ticketWorktrees() == nil)
         await monitor.shutdown()
     }

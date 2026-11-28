@@ -104,11 +104,12 @@ import Testing
     @Test func theAPIParses() throws {
         func parse(_ args: [String]) throws -> CLICommand { try CLIParse.parse(args, environment: [:]) }
         #expect(try parse(["status", "--json", "--api", "1"]) == .status(json: true, pool: nil, api: 1))
+        #expect(try parse(["status", "--json", "--no-devices"]) == .status(json: true, pool: nil, devices: false))
         #expect(try parse(["watch", "--json"]) == .watch(pool: nil, api: nil, devices: false))
         #expect(try parse(["watch", "--json", "--api", "3", "--pool", "vm", "--devices"]) == .watch(pool: "vm", api: 3, devices: true))
         #expect(try parse(["api"]) == .api(json: false))
         #expect(try parse(["api", "--json"]) == .api(json: true))
-        for bad in [["status", "--api", "1"], ["status", "--json", "--api", "0"], ["status", "--devices"], ["watch", "--json", "--api", "x"], ["watch"], ["api", "x"]] {
+        for bad in [["status", "--api", "1"], ["status", "--json", "--api", "0"], ["status", "--devices"], ["watch", "--json", "--no-devices"], ["watch", "--json", "--api", "x"], ["watch"], ["api", "x"]] {
             #expect(throws: UsageError.self, Comment(rawValue: bad.joined(separator: " "))) { try parse(bad) }
         }
     }
@@ -174,6 +175,29 @@ import Testing
         #expect(XcslotChild.split(&state, Data("c\nlong-line".utf8), limit: 4) == ["bc"])
         #expect(XcslotChild.split(&state, Data("-still\nd\n".utf8), limit: 4) == ["d"], "the long line is skipped up to its newline")
         #expect(state.buffer.isEmpty && !state.skipping)
+    }
+
+    // MARK: prioritize, cancel (#1058)
+
+    @Test func theQueueDocumentsArePinned() throws {
+        let priority = SlotsPrioritized(worktree: "/w", until: Self.at, exclude: ["/w/n"])
+        #expect(try SlotsAPI.line(priority)
+            == #"{"api":1,"exclude":["/w/n"],"kind":"prioritized","until":"%T","worktree":"/w"}"#.replacingOccurrences(of: "%T", with: Self.atText))
+        #expect(try SlotsAPI.line(SlotsCancelled(id: "xcode:3")) == #"{"api":1,"id":"xcode:3","kind":"cancelled"}"#)
+        #expect(try SlotsAPI.line(SlotsQueueError(code: .notFound, message: "m")) == #"{"api":1,"code":"notFound","kind":"error","message":"m"}"#)
+        #expect(SlotsQueueReply<SlotsPrioritized>.decode(Data(try SlotsAPI.line(priority).utf8), kind: SlotsPrioritized.kind) == .value(priority))
+    }
+
+    @Test func queueRepliesDecodeLeniently() throws {
+        func reply(_ text: String) -> SlotsQueueReply<SlotsCancelled> { .decode(Data(text.utf8), kind: SlotsCancelled.kind) }
+        #expect(reply(#"{"api":1,"kind":"cancelled","future":true}"#) == .value(SlotsCancelled(id: "")))
+        #expect(reply(#"{"api":1,"kind":"error","code":"later","message":"m"}"#)
+            == .error(SlotsQueueError(code: SlotsQueueError.Code(rawValue: "later"), message: "m")), "an unknown code is kept")
+        #expect(reply(#"{"api":1,"kind":"error"}"#) == .error(SlotsQueueError(code: .failed, message: "")))
+        #expect(reply(#"{"api":2,"kind":"cancelled"}"#) == .unsupported(api: 2))
+        #expect(reply(#"{"api":1,"kind":"prioritized"}"#) == .malformed, "another kind")
+        for bad in ["", "garbage", #"{"kind":"cancelled"}"#] { #expect(reply(bad) == .malformed, Comment(rawValue: bad)) }
+        #expect(SlotsQueueReply<SlotsPrioritized>.decode(Data(#"{"api":1,"kind":"prioritized"}"#.utf8), kind: SlotsPrioritized.kind) == .malformed)
     }
 
     // MARK: sim (#1060)

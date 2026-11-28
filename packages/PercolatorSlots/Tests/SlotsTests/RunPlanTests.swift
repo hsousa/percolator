@@ -80,6 +80,9 @@ import Testing
         ["prioritize"],
         ["prioritize", "/a", "--for", "zz"],
         ["prioritize", "/a", "--clear"],
+        ["prioritize", "--clear", "--json"],
+        ["prioritize", "/a", "--exclude", ""],
+        ["prioritize", "/a", "--minutes", "999999999999999999"],
         ["sim"],
         ["sim", "register"],
         ["sim", "list", "--xml"],
@@ -110,6 +113,9 @@ import Testing
         #expect(try parse(["prioritize", "/a/wt"]) == .prioritize(worktree: "/a/wt", duration: nil, clear: false))
         #expect(try parse(["prioritize", "/a/wt", "--for", "2h"]) == .prioritize(worktree: "/a/wt", duration: .seconds(7200), clear: false))
         #expect(try parse(["prioritize", "--clear"]) == .prioritize(worktree: "", duration: nil, clear: true))
+        #expect(try parse(["prioritize", "/a", "--minutes", "5", "--exclude", "/a/n", "--exclude", "/a/m", "--json", "--api", "1"])
+            == .prioritize(worktree: "/a", duration: .seconds(300), clear: false, exclude: ["/a/n", "/a/m"], json: true, api: 1))
+        #expect(try parse(["cancel", "xcode:12", "--json"]) == .cancel(pool: "xcode", seq: 12, api: nil))
     }
 
     @Test func simForms() throws {

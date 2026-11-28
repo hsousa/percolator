@@ -1,24 +1,65 @@
 import Foundation
 import Slots
+import SlotsClient
 
-/// `xcslot prioritize <worktree> [--for D]` (default 30 min) / `--clear`: writes or removes every pool's `priority`.
+/// `xcslot prioritize <worktree> [--minutes N | --for D] [--exclude P]… [--json [--api N]]` (default 30 min) /
+/// `--clear`: writes or removes every pool's `priority`. `--json`: the `prioritized` document, else an `error` one.
 enum PrioritizeCommand {
-    static func run(worktree: String, duration: Duration?, clear: Bool, environment: [String: String]) -> Int32 {
+    static func run(
+        worktree: String, duration: Duration?, clear: Bool, exclude: [String], json: Bool, api: Int?, environment: [String: String]
+    ) -> Int32 {
+        if json, let refusal = APIVersion.refusal(api) { return refusal }
         let store = SlotStore(root: SlotStore.defaultRoot(environment: environment))
-        do {
-            if clear {
+        if clear {
+            do {
                 try store.clearPriority()
-                Console.error("xcslot: priority cleared")
-                return ExitCode.ok
+            } catch {
+                Console.error("xcslot: queue unavailable (\(error.reason))")
+                return ExitCode.failure
             }
-            let path = Paths.canonical(worktree)
-            let length = duration ?? CLIParse.defaultPriority
-            let until = Date().addingTimeInterval(TimeInterval(length.components.seconds))
-            try store.setPriority(worktree: path, until: until)
-            Console.error("xcslot: prioritized \(path) until \(until.formatted(date: .omitted, time: .shortened))")
+            Console.error("xcslot: priority cleared")
             return ExitCode.ok
+        }
+        let result = QueueAPI.prioritize(
+            worktree: Paths.canonical(worktree), duration: duration ?? CLIParse.defaultPriority, exclude: exclude.map(Paths.canonical),
+            store: store)
+        if json { return QueueDocument.print(result) }
+        switch result {
+        case .success(let priority):
+            Console.error("xcslot: prioritized \(priority.worktree) until \(priority.until.formatted(date: .omitted, time: .shortened))")
+            return ExitCode.ok
+        case .failure(let error):
+            Console.error("xcslot: \(error.message)")
+            return ExitCode.failure
+        }
+    }
+}
+
+/// `xcslot cancel <pool>:<seq> --json [--api N]`: SIGTERMs the job's run (`QueueAPI.cancel`); the `cancelled` document,
+/// else an `error` one.
+enum CancelCommand {
+    static func run(pool: String, seq: UInt64, api: Int?, environment: [String: String]) -> Int32 {
+        if let refusal = APIVersion.refusal(api) { return refusal }
+        let store = SlotStore(root: SlotStore.defaultRoot(environment: environment), liveness: .cli(environment: environment))
+        return QueueDocument.print(QueueAPI.cancel(pool: pool, seq: seq, store: store))
+    }
+}
+
+/// One document line on stdout: the result's, or its `error` one (message on stderr too, exit 1).
+enum QueueDocument {
+    static func print(_ result: Result<some Encodable, SlotsQueueError>) -> Int32 {
+        do {
+            switch result {
+            case .success(let document):
+                Console.out(try SlotsAPI.line(document))
+                return ExitCode.ok
+            case .failure(let error):
+                Console.error("xcslot: \(error.message)")
+                Console.out(try SlotsAPI.line(error))
+                return ExitCode.failure
+            }
         } catch {
-            Console.error("xcslot: queue unavailable (\(error.reason))")
+            Console.error("xcslot: \(error)")
             return ExitCode.failure
         }
     }

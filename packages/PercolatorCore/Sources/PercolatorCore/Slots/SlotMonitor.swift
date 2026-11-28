@@ -1,4 +1,3 @@
-import Darwin
 import Dispatch
 import Foundation
 import os
@@ -12,7 +11,7 @@ protocol SlotSubscribing: Sendable {
     func subscribe() async -> (snapshot: SlotSnapshot, events: AsyncStream<SlotSnapshot>)
     /// `notFound` for an unknown or archived session.
     func prioritize(_ params: SlotPrioritizeParams) async throws
-    /// `notFound` unless the job is live (its ticket re-read right before signalling) and its pid still exists.
+    /// `notFound` when xcslot finds no live job of that id.
     func cancel(_ params: SlotCancelParams) async throws
     /// Job `<pool>:<seq>`'s timeline: `invalidRequest` for a malformed id, `notFound` without a timeline dir.
     func followTimeline(_ jobID: String) async throws -> SlotTimelineFollow
@@ -22,8 +21,8 @@ protocol SlotSubscribing: Sendable {
 }
 
 /// While anyone subscribes, supervises one `xcslot watch --json` (`SlotStatusWatching`: respawned with backoff when it
-/// exits), maps its status lines to sessions, and pushes a snapshot only when its content changed. Requests that still
-/// touch the store (#1058) block on `flock`, so they run on `io`, never on the cooperative pool.
+/// exits), maps its status lines to sessions, and pushes a snapshot only when its content changed. Requests go through
+/// `xcslot`'s JSON API (`SlotQueueControl`); only `setBudget` still writes the store, on `io`.
 actor SlotMonitor: SlotSubscribing {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "slots")
     static let defaultPriorityMinutes = 30
@@ -47,7 +46,7 @@ actor SlotMonitor: SlotSubscribing {
         ProcessInfo.processInfo.environment.merging(["XCSLOT_MEMORY_PRESSURE": "normal"]) { $1 }
     }
     let sessions: StateStore
-    private let signal: @Sendable (Int32, Int32) -> Int32
+    private let control: any SlotQueueControl
     let pollInterval: Duration
     let io = DispatchQueue(label: "percolator.slots.io")
     /// Timeline reads (`live/`, no store lock): kept off `io` so a follow's reads and a flock-blocked store call never wait
@@ -91,48 +90,49 @@ actor SlotMonitor: SlotSubscribing {
     /// `subscribe` calls still reading the store: they keep the watch alive like a subscriber.
     private var joining = 0
 
-    /// - Parameter signal: `kill(2)`-like: returns 0 or the errno (tests record instead of signalling).
     /// - Parameter beforeArming: tests: runs on the watch queue before the in-process watch opens its first sources (a
     ///   slow start); ignored with an injected `watch`.
     /// - Parameter environment: budgets and memory gate (`SlotStore.snapshot(environment:)`).
     /// - Parameter pollInterval: the in-process watch's poll and the session re-map tick.
     /// - Parameter watch: the status stream (default: `StatusWatch` in process on `store`).
+    /// - Parameter control: on-demand status, prioritize and cancel (default: in process on `store`).
     init(
         store: SlotStore, sessions: StateStore, environment: [String: String] = SlotMonitor.storeEnvironment,
-        signal: @escaping @Sendable (Int32, Int32) -> Int32 = { kill($0, $1) == 0 ? 0 : errno },
         pollInterval: Duration = .seconds(2), clock: any Clock<Duration> = ContinuousClock(), beforeArming: (@Sendable () -> Void)? = nil,
-        watch: (any SlotStatusWatching)? = nil
+        watch: (any SlotStatusWatching)? = nil, control: (any SlotQueueControl)? = nil
     ) {
         self.init(
-            source: { Resolved(store: store, environment: environment) }, sessions: sessions, signal: signal, pollInterval: pollInterval,
-            clock: clock, watch: watch ?? InProcessStatusWatch(interval: pollInterval, beforeArming: beforeArming)
+            source: { Resolved(store: store, environment: environment) }, sessions: sessions, pollInterval: pollInterval,
+            clock: clock, watch: watch ?? InProcessStatusWatch(interval: pollInterval, beforeArming: beforeArming),
+            control: control ?? InProcessQueueControl()
         )
     }
 
     private init(
-        source: @escaping @Sendable () async -> Resolved, sessions: StateStore, signal: @escaping @Sendable (Int32, Int32) -> Int32,
-        pollInterval: Duration, clock: any Clock<Duration> = ContinuousClock(), watch: any SlotStatusWatching
+        source: @escaping @Sendable () async -> Resolved, sessions: StateStore, pollInterval: Duration,
+        clock: any Clock<Duration> = ContinuousClock(), watch: any SlotStatusWatching, control: any SlotQueueControl
     ) {
         self.source = source
         self.sessions = sessions
-        self.signal = signal
         self.pollInterval = pollInterval
         self.clock = clock
         self.watch = watch
+        self.control = control
     }
 
     /// The store `XCSLOT_HOME` names in `environment` (like the `xcslot` CLI), else the default one; `environment` is read
     /// on the first `slots.*` request, never at startup; budgets and the memory gate read it too (the environment agents'
-    /// xcslot runs under, not percolatord's launchd one). `xcslot`: the bundled binary whose `watch` is supervised (nil:
-    /// the in-process watch).
+    /// xcslot runs under, not percolatord's launchd one). `xcslot`: the bundled binary whose `watch` is supervised and
+    /// that answers requests (nil: both in process).
     init(environment: @escaping @Sendable () async -> [String: String], sessions: StateStore, xcslot: URL? = nil) {
         self.init(
             source: {
                 let environment = await environment()
                 return Resolved(store: await SlotMonitor.resolveStore { environment }, environment: environment)
             },
-            sessions: sessions, signal: { kill($0, $1) == 0 ? 0 : errno }, pollInterval: .seconds(2),
-            watch: xcslot.map { XcslotStatusWatch(binary: $0) } ?? InProcessStatusWatch()
+            sessions: sessions, pollInterval: .seconds(2),
+            watch: xcslot.map { XcslotStatusWatch(binary: $0) } ?? InProcessStatusWatch(),
+            control: xcslot.map { XcslotQueueControl(binary: $0) } ?? InProcessQueueControl()
         )
     }
 
@@ -153,16 +153,42 @@ actor SlotMonitor: SlotSubscribing {
 
     func resolvedStore() async -> SlotStore { await resolved().store }
 
-    /// The `worktree` of every ticket running or waiting, as written, and whether it runs; nil when the store can't be
-    /// read (#801: a disposable sweep then skips rather than guess). Read on `io` like every store call.
+    /// The `worktree` of every ticket running or waiting, as written, and whether it runs; nil when the queue can't be
+    /// read (#801: a disposable sweep then skips rather than guess).
     func ticketWorktrees() async -> [TicketPlace]? {
+        await queueStatus()?.pools.flatMap { pool in
+            pool.running.map { TicketPlace(worktree: $0.worktree, running: true) }
+                + pool.waiting.map { TicketPlace(worktree: $0.worktree, running: false) }
+        }
+    }
+
+    /// A fresh `xcslot status`; nil when it can't be run or read.
+    private func queueStatus() async -> SlotsStatus? {
         let resolved = await resolved()
-        let store = resolved.store, environment = resolved.environment
-        return try? await onIO {
-            try store.snapshot(environment: environment).pools.flatMap { pool in
-                pool.running.map { TicketPlace(worktree: $0.worktree, running: true) }
-                    + pool.waiting.map { TicketPlace(worktree: $0.worktree, running: false) }
-            }
+        guard let output = await control.run(.status, store: resolved.store, environment: resolved.environment),
+              case .status(let status) = SlotsWatchLine.decode(String(decoding: output, as: UTF8.self)) else { return nil }
+        return status
+    }
+
+    /// An action's document; anything else is `internalError`, except a cancel's `notFound`.
+    private func act<Document: Decodable & Sendable & Equatable>(
+        _ request: SlotQueueRequest, kind: String, as: Document.Type, failure: String
+    ) async throws {
+        let resolved = await resolved()
+        guard let output = await control.run(request, store: resolved.store, environment: resolved.environment) else {
+            throw ProtocolError(code: .internalError, message: "\(failure): xcslot couldn't be run")
+        }
+        switch SlotsQueueReply<Document>.decode(output, kind: kind) {
+        case .value:
+            return  // xcslot's watch prints the change
+        case .error(let error) where error.code == .notFound && kind == SlotsCancelled.kind:
+            throw ProtocolError(code: .notFound, message: error.message)
+        case .error(let error):
+            throw ProtocolError(code: .internalError, message: "\(failure): \(error.message)")
+        case .unsupported(let api):
+            throw ProtocolError(code: .internalError, message: "\(failure): xcslot answered api \(api)")
+        case .malformed:
+            throw ProtocolError(code: .internalError, message: "\(failure): xcslot's answer was unreadable")
         }
     }
 
@@ -414,24 +440,18 @@ actor SlotMonitor: SlotSubscribing {
         let minutes = params.minutes ?? Self.defaultPriorityMinutes
         guard minutes > 0 else { throw ProtocolError(code: .invalidRequest, message: "minutes must be positive") }
         let workspace = session.workspace(in: project)
-        let until = Date().addingTimeInterval(TimeInterval(min(minutes, Self.maxPriorityMinutes) * 60))
-        let store = await resolvedStore()
+        let queued = await queueStatus()?.pools.flatMap { $0.running + $0.waiting }.map(\.worktree) ?? []
         let state = await sessions.snapshot
-        do {
-            // realpath on `io` too: the filesystem may be slow. Sessions nested inside this one's root (a project root's
-            // worktrees) own their jobs (`SlotSessionMapper`), so their jobs don't ride on this priority; nor do queued jobs
-            // of other checkouts inside it (an outside tool's worktrees), which map to no enclosing session.
-            try await onIO {
-                let root = workspace.canonicalized.path
-                let queued = ((try? store.snapshot())?.pools ?? []).flatMap { $0.running + $0.waiting }.map(\.worktree)
-                let nested = SlotSessionMapper.nestedRoots(
-                    under: root, sessions: state.sessions, projects: state.projects, queued: queued
-                )
-                try store.setPriority(worktree: root, until: until, exclude: nested)
-            }
-        } catch {
-            throw ProtocolError(code: .internalError, message: "Couldn't write the slot priority: \(error)")
+        // realpath on `io`: the filesystem may be slow. Sessions nested inside this one's root (a project root's
+        // worktrees) own their jobs (`SlotSessionMapper`), so their jobs don't ride on this priority; nor do queued jobs
+        // of other checkouts inside it (an outside tool's worktrees), which map to no enclosing session.
+        let (root, nested) = try await onIO {
+            let root = workspace.canonicalized.path
+            return (root, SlotSessionMapper.nestedRoots(under: root, sessions: state.sessions, projects: state.projects, queued: queued))
         }
+        try await act(
+            .prioritize(worktree: root, minutes: min(minutes, Self.maxPriorityMinutes), exclude: nested),
+            kind: SlotsPrioritized.kind, as: SlotsPrioritized.self, failure: "Couldn't write the slot priority")
     }
 
     /// Writes `pool`'s machine-wide budget (`PoolConfig.setBudget`) on `io`; xcslot's watch prints it (root vnode).
@@ -442,52 +462,23 @@ actor SlotMonitor: SlotSubscribing {
 
     /// `xcode`, `vm` and every pool the store holds (an unreadable store adds none).
     func poolNames() async -> Set<String> {
-        let store = await resolvedStore()
-        let listed = (try? await onIO { try store.snapshot().pools.map(\.name) }) ?? []
+        let listed = await queueStatus()?.pools.map(\.name) ?? []
         return Set(listed).union([PoolConfig.xcodePool, PoolConfig.vmPool])
-    }
-
-    private enum CancelOutcome: Sendable {
-        case signalled, gone
-        case failed(Int32)
     }
 
     func cancel(_ params: SlotCancelParams) async throws {
         guard let (pool, seq) = Self.parseJobID(params.jobID) else {
             throw ProtocolError(code: .invalidRequest, message: "Malformed job id \(params.jobID)")
         }
-        let store = await resolvedStore(), signal = signal
-        let outcome: CancelOutcome
-        do {
-            // The fresh snapshot re-validates the ticket (still live, same pid from its file name) right before the signal,
-            // so a finished job's recycled pid is never signalled.
-            outcome = try await onIO {
-                let live = try store.snapshot().pools.first { $0.name == pool }.map { $0.running + $0.waiting } ?? []
-                guard let ticket = live.first(where: { $0.seq == seq }), ticket.pid > 1 else { return .gone }
-                let result = signal(ticket.pid, SIGTERM)
-                return result == 0 ? .signalled : result == ESRCH ? .gone : .failed(result)
-            }
-        } catch {
-            throw ProtocolError(code: .internalError, message: "Couldn't read the slot queue: \(error)")
-        }
-        switch outcome {
-        case .signalled:
-            break  // xcslot's watch prints the change
-        case .gone:
-            throw ProtocolError(code: .notFound, message: "No live job \(params.jobID)")
-        case .failed(let code):
-            throw ProtocolError(code: .internalError, message: "Couldn't signal job \(params.jobID): \(String(cString: strerror(code)))")
-        }
+        // The CLI reads a leading `-` as an option; no such pool holds a job.
+        guard !pool.hasPrefix("-") else { throw ProtocolError(code: .notFound, message: "No live job \(params.jobID)") }
+        try await act(
+            .cancel(jobID: "\(pool):\(seq)"), kind: SlotsCancelled.kind, as: SlotsCancelled.self,
+            failure: "Couldn't cancel job \(params.jobID)")
     }
 
     /// `<pool>:<seq>`.
-    static func parseJobID(_ id: String) -> (pool: String, seq: UInt64)? {
-        guard let colon = id.lastIndex(of: ":") else { return nil }
-        let pool = String(id[..<colon])
-        let digits = id[id.index(after: colon)...]
-        guard !pool.isEmpty, !digits.isEmpty, digits.utf8.allSatisfy({ (0x30...0x39).contains($0) }), let seq = UInt64(digits) else { return nil }
-        return (pool, seq)
-    }
+    static func parseJobID(_ id: String) -> (pool: String, seq: UInt64)? { SlotsJobID.parse(id) }
 }
 
 /// Where an xcslot ticket's build works (`SlotMonitor.ticketWorktrees`): a queued one (`running` false) hasn't started.

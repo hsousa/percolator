@@ -85,7 +85,7 @@ public struct SlotStore: Sendable {
                 seq: seq, pid: pid, pool: pool, weight: weight, project: identity.project, worktree: identity.worktree,
                 label: label, command: Ticket.commandLine(command), enqueuedAt: place.map { min($0.enqueuedAt, enqueuedAt) } ?? enqueuedAt,
                 maxRun: maxRun, maxIdle: maxIdle, cold: cold, buildFolder: buildFolder, orderSeq: place.map { min($0.lineSeq, seq) },
-                commandHash: commandHash
+                commandHash: commandHash, writerStartedAt: QueueAPI.processStart(pid)
             )
             let url = tickets.appending(path: Self.ticketName(seq: seq, pid: pid))
             let (data, onDisk) = try StoreCoding.encodeRoundTrip(ticket)

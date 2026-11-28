@@ -1,4 +1,5 @@
 import Foundation
+import SlotsClient
 
 // Pure decisions behind the `xcslot` CLI (spec §1 CLI): argument parsing, nesting, jobs hint, wait/stderr lines.
 
@@ -51,8 +52,9 @@ public struct RunOptions: Sendable, Equatable {
 
 public enum CLICommand: Sendable, Equatable {
     case run(RunOptions)
-    /// `status [--json] [--api N] [--pool P]`: `api` = the JSON version asked for (nil = current).
-    case status(json: Bool, pool: String?, api: Int? = nil)
+    /// `status [--json] [--api N] [--pool P] [--no-devices]`: `api` = the JSON version asked for (nil = current).
+    /// `devices` false: no device-lock probes (they take free locks for an instant; the daemon's reads).
+    case status(json: Bool, pool: String?, api: Int? = nil, devices: Bool = true)
     /// `watch --json [--api N] [--pool P] [--devices]` (ADR 0030): `status --json` lines, one per change, until killed or
     /// its parent exits.
     case watch(pool: String?, api: Int?, devices: Bool)
@@ -60,8 +62,11 @@ public enum CLICommand: Sendable, Equatable {
     case api(json: Bool)
     /// `history [--json] [--pool P]`: finished queued runs (`RunHistory`).
     case history(json: Bool, pool: String?)
-    /// `--clear` → `worktree` empty, `clear` true. `duration` nil = the default (30 min).
-    case prioritize(worktree: String, duration: Duration?, clear: Bool)
+    /// `prioritize <worktree> [--minutes N | --for D] [--exclude P]… [--json [--api N]]`. `--clear` → `worktree` empty,
+    /// `clear` true. `duration` nil = the default (30 min).
+    case prioritize(worktree: String, duration: Duration?, clear: Bool, exclude: [String] = [], json: Bool = false, api: Int? = nil)
+    /// `cancel <pool>:<seq> --json [--api N]`.
+    case cancel(pool: String, seq: UInt64, api: Int?)
     case simRegister(udid: String, worktree: String?)
     /// `sim list [--json [--api N]] [--inside P] [--gone] [--registry] [--prefix P] [--retention-days N]`.
     case simList(json: Bool, query: SimAPI.Query = SimAPI.Query(), api: Int? = nil)
@@ -110,11 +115,13 @@ public enum CLIParse {
     public static let usage = """
         usage: xcslot run [--pool P] [--weight N|auto[:N]] [--label L] [--max-wait D] [--no-wait]
                           [--max-run D] [--max-idle D] -- cmd args…
-               xcslot status [--json [--api N]] [--pool P]
+               xcslot status [--json [--api N]] [--pool P] [--no-devices]
                xcslot watch --json [--api N] [--pool P] [--devices]     status JSON lines, one per change
                xcslot api [--json]                                    JSON API versions
                xcslot history [--json] [--pool P]
-               xcslot prioritize <worktree> [--for D] | xcslot prioritize --clear
+               xcslot prioritize <worktree> [--minutes N | --for D] [--exclude PATH]… [--json [--api N]]
+               xcslot prioritize --clear
+               xcslot cancel <pool>:<seq> --json [--api N]
                xcslot sim register <udid> [--worktree PATH] | sim prune
                xcslot sim list [--json [--api N]] [--inside P] [--gone] [--registry] [--prefix P] [--retention-days N]
                xcslot sim ensure [--json [--api N]] --name N --type T [--runtime S] [--worktree PATH]
@@ -139,9 +146,9 @@ public enum CLIParse {
         switch verb {
         case "run": return .run(try parseRun(&rest, environment: environment))
         case "status":
-            let (json, pool, api, _) = try parseQueueListing(verb, &rest, watch: false)
+            let (json, pool, api, devices) = try parseQueueListing(verb, &rest, watch: false)
             if api != nil, !json { throw UsageError("status: --api needs --json") }
-            return .status(json: json, pool: pool, api: api)
+            return .status(json: json, pool: pool, api: api, devices: devices)
         case "watch":
             let (json, pool, api, devices) = try parseQueueListing(verb, &rest, watch: true)
             guard json else { throw UsageError("watch: needs --json (it has no text form)") }
@@ -157,6 +164,7 @@ public enum CLIParse {
             let (json, pool) = try parseListing(verb, &rest)
             return .history(json: json, pool: pool)
         case "prioritize": return try parsePrioritize(&rest)
+        case "cancel": return try parseCancel(&rest)
         case "sim": return try parseSim(&rest)
         case "shim": return try parseShim(&rest)
         case "shim-supports": return try parseShimSupports(&rest)
@@ -175,11 +183,12 @@ public enum CLIParse {
         }
     }
 
-    /// `[--json] [--api N] [--pool P]` of `status` and `watch`; `--devices` only for `watch` (`status` always probes them).
+    /// `[--json] [--api N] [--pool P]` of `status` and `watch`; `--no-devices` only for `status` (which lists them by
+    /// default), `--devices` only for `watch` (which doesn't).
     static func parseQueueListing(
         _ verb: String, _ rest: inout ArgumentCursor, watch: Bool
     ) throws(UsageError) -> (json: Bool, pool: String?, api: Int?, devices: Bool) {
-        var json = false, pool: String?, api: Int?, devices = false
+        var json = false, pool: String?, api: Int?, devices = !watch
         while let arg = rest.next() {
             switch arg {
             case "--json": json = true
@@ -189,6 +198,7 @@ public enum CLIParse {
                 guard let version = Int(text), version > 0 else { throw UsageError("\(verb): invalid --api '\(text)'") }
                 api = version
             case "--devices" where watch: devices = true
+            case "--no-devices" where !watch: devices = false
             default: throw UsageError("\(verb): unexpected argument '\(arg)'")
             }
         }
@@ -422,25 +432,54 @@ public enum CLIParse {
     }
 
     static func parsePrioritize(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
-        var worktree: String?, duration: Duration?, clear = false
+        var worktree: String?, duration: Duration?, clear = false, exclude: [String] = [], json = false, api: Int?
         while let arg = rest.next() {
             switch arg {
             case "--clear": clear = true
-            case "--for":
+            case "--for", "--minutes":
                 let text = try rest.value(for: arg)
-                guard let value = Self.duration(text) else { throw UsageError("--for: invalid duration '\(text)'") }
+                guard duration == nil else { throw UsageError("prioritize: one of --minutes or --for, once") }
+                let value = arg == "--for"
+                    ? Self.duration(text) : Int(text).flatMap { $0 > 0 && $0 <= Int.max / 60 ? Duration.seconds($0 * 60) : nil }
+                guard let value else { throw UsageError("\(arg): invalid duration '\(text)'") }
                 duration = value
+            case "--exclude":
+                let path = try rest.value(for: arg)
+                guard !path.isEmpty else { throw UsageError("--exclude: empty path") }
+                exclude.append(path)
+            case "--json": json = true
+            case "--api": api = try apiVersion("prioritize", &rest)
             default:
                 guard worktree == nil, !arg.hasPrefix("-") else { throw UsageError("prioritize: unexpected argument '\(arg)'") }
                 worktree = arg
             }
         }
         if clear {
-            guard worktree == nil, duration == nil else { throw UsageError("prioritize --clear takes no other arguments") }
+            guard worktree == nil, duration == nil, exclude.isEmpty, !json, api == nil else {
+                throw UsageError("prioritize --clear takes no other arguments")
+            }
             return .prioritize(worktree: "", duration: nil, clear: true)
         }
         guard let worktree, !worktree.isEmpty else { throw UsageError("prioritize: missing worktree") }
-        return .prioritize(worktree: worktree, duration: duration, clear: false)
+        guard json || api == nil else { throw UsageError("prioritize: --api needs --json") }
+        return .prioritize(worktree: worktree, duration: duration, clear: false, exclude: exclude, json: json, api: api)
+    }
+
+    static func parseCancel(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        var job: (pool: String, seq: UInt64)?, json = false, api: Int?
+        while let arg = rest.next() {
+            switch arg {
+            case "--json": json = true
+            case "--api": api = try apiVersion("cancel", &rest)
+            default:
+                guard job == nil, !arg.hasPrefix("-") else { throw UsageError("cancel: unexpected argument '\(arg)'") }
+                guard let parsed = SlotsJobID.parse(arg) else { throw UsageError("cancel: '\(arg)' is not <pool>:<seq>") }
+                job = parsed
+            }
+        }
+        guard let job else { throw UsageError("cancel: missing <pool>:<seq>") }
+        guard json else { throw UsageError("cancel: needs --json") }
+        return .cancel(pool: job.pool, seq: job.seq, api: api)
     }
 
     static func parseSim(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {

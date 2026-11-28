@@ -2,10 +2,10 @@ import Foundation
 import Slots
 import SlotsClient
 
-/// `xcslot status [--json [--api N]] [--pool P]`: JSON = the `api: 1` document (`StatusDocument`, one line). Text: per
+/// `xcslot status [--json [--api N]] [--pool P] [--no-devices]`: JSON = the `api: 1` document (`StatusDocument`, one line). Text: per
 /// pool `name used/budget`, then `running|waiting  project/worktree  label  weight  age` rows. `xcode` (or the `--pool` pool) is listed even when it has no directory yet.
 enum StatusCommand {
-    static func run(json: Bool, pool filter: String?, api: Int? = nil, environment: [String: String]) -> Int32 {
+    static func run(json: Bool, pool filter: String?, api: Int? = nil, devices: Bool, environment: [String: String]) -> Int32 {
         if json, let refusal = APIVersion.refusal(api) { return refusal }
         let store = SlotStore(root: SlotStore.defaultRoot(environment: environment), liveness: .cli(environment: environment))
         var snapshot: StoreSnapshot
@@ -21,7 +21,7 @@ enum StatusCommand {
             ?? MemoryGate.level(pool: PoolConfig.xcodePool, environment: environment)
         if let filter { snapshot.pools.removeAll { $0.name != filter } }
         // Informational: an unreadable `devices/` must not hide the pools.
-        snapshot.devices = (try? store.devices.snapshot()) ?? []
+        snapshot.devices = devices ? (try? store.devices.snapshot()) ?? [] : []
         if json {
             do {
                 Console.out(try SlotsAPI.line(StatusDocument.make(snapshot)))

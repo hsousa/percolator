@@ -42,12 +42,15 @@ public struct Ticket: Codable, Sendable, Equatable {
     /// `commandHash(argv)` of the whole command (`command` is cut at `maxCommandLength`): what a retry matches on
     /// (`AbandonedWait`, #1008). nil = an older writer.
     public var commandHash: String?
+    /// When the writer's process started (`QueueAPI.processStart` at enqueue): `cancel` signals only that process. nil =
+    /// an older writer, or unreadable. Not `enqueuedAt`, which a retry inherits.
+    public var writerStartedAt: Date?
 
     public init(
         formatVersion: Int = Ticket.currentFormatVersion, seq: UInt64, pid: Int32, pool: String, weight: Int,
         project: String, worktree: String, label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil,
         maxRun: Int? = nil, maxIdle: Int? = nil, lastActivityAt: Date? = nil, cold: Bool? = nil, ratioOrder: Bool? = true,
-        buildFolder: String? = nil, orderSeq: UInt64? = nil, commandHash: String? = nil
+        buildFolder: String? = nil, orderSeq: UInt64? = nil, commandHash: String? = nil, writerStartedAt: Date? = nil
     ) {
         self.formatVersion = formatVersion
         self.seq = seq
@@ -68,6 +71,7 @@ public struct Ticket: Codable, Sendable, Equatable {
         self.buildFolder = buildFolder.flatMap { $0.isEmpty ? nil : $0 }
         self.orderSeq = orderSeq
         self.commandHash = commandHash
+        self.writerStartedAt = writerStartedAt
     }
 
     /// 16 hex of FNV-1a 64 over `argv`, each argument followed by NUL (`["a b"]` and `["a", "b"]` differ).
@@ -99,7 +103,7 @@ public struct Ticket: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case formatVersion, seq, pid, pool, weight, project, worktree, label, command, enqueuedAt, admittedAt, maxRun, maxIdle, lastActivityAt, cold
-        case ratioOrder, buildFolder, orderSeq, commandHash
+        case ratioOrder, buildFolder, orderSeq, commandHash, writerStartedAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -123,6 +127,7 @@ public struct Ticket: Codable, Sendable, Equatable {
         buildFolder = ((try? c.decodeIfPresent(String.self, forKey: .buildFolder)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
         orderSeq = (try? c.decodeIfPresent(UInt64.self, forKey: .orderSeq)) ?? nil
         commandHash = ((try? c.decodeIfPresent(String.self, forKey: .commandHash)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
+        writerStartedAt = (try? c.decodeIfPresent(Date.self, forKey: .writerStartedAt)) ?? nil
     }
 
     /// Whether this ticket's worktree is `root` or inside it (path-component prefix: `/a/wt` contains `/a/wt/x`, not `/a/wt2`).

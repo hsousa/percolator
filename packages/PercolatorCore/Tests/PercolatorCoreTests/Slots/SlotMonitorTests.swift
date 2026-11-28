@@ -13,20 +13,6 @@ actor SlotPushes {
     var last: SlotSnapshot? { items.last }
 }
 
-/// Records `signal` calls and answers with `result`.
-final class SignalRecorder: Sendable {
-    private let state = Mutex<[(Int32, Int32)]>([])
-    let result: Int32
-    init(result: Int32 = 0) { self.result = result }
-    var calls: [(pid: Int32, signal: Int32)] { state.withLock { $0.map { (pid: $0.0, signal: $0.1) } } }
-    var function: @Sendable (Int32, Int32) -> Int32 {
-        { pid, signal in
-            self.state.withLock { $0.append((pid, signal)) }
-            return self.result
-        }
-    }
-}
-
 /// A temp `xcslot` store and a state store with a project (root session `home`) and a worktree session `wt` outside it.
 struct SlotRig {
     let temp: TempDir
@@ -72,9 +58,9 @@ struct SlotRig {
     }
 
     func monitor(
-        signal: SignalRecorder = SignalRecorder(), poll: Duration = .milliseconds(100), beforeArming: (@Sendable () -> Void)? = nil
+        poll: Duration = .milliseconds(100), beforeArming: (@Sendable () -> Void)? = nil
     ) -> SlotMonitor {
-        SlotMonitor(store: store, sessions: state, signal: signal.function, pollInterval: poll, beforeArming: beforeArming)
+        SlotMonitor(store: store, sessions: state, pollInterval: poll, beforeArming: beforeArming)
     }
 
     func enqueue(in path: String, label: String = "build") throws -> HeldTicket {
@@ -293,30 +279,6 @@ func slotExited(_ process: Process) async -> Bool {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func prioritizeRefusesUnknownAndArchivedSessionsAndNonPositiveMinutes() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let monitor = rig.monitor()
-        await expectCode(.notFound) {
-            try await monitor.prioritize(SlotPrioritizeParams(sessionID: SessionID(host: HostID(rawValue: "t"), local: "nope")))
-        }
-        try await rig.state.updateSession(rig.worktree.id) { $0.status = .archived }
-        do {
-            try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.worktree.id))
-            Issue.record("expected notFound")
-        } catch let error as ProtocolError {
-            #expect(error.code == .notFound)
-        }
-        do {
-            try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id, minutes: 0))
-            Issue.record("expected invalidRequest")
-        } catch let error as ProtocolError {
-            #expect(error.code == .invalidRequest)
-        }
-        #expect(try rig.store.snapshot().pools.isEmpty)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
     func prioritizeASessionWhoseWorktreeIsGoneStillWritesItsPath() async throws {
         let rig = try await SlotRig.make()
         defer { rig.temp.remove() }
@@ -325,65 +287,6 @@ func slotExited(_ process: Process) async -> Bool {
         try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.worktree.id))
         let priority = try #require(try rig.store.snapshot().pools.first?.priority)
         #expect(priority.worktree == rig.worktreePath)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func cancelSignalsTheLiveJobsPid() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let held = try rig.enqueue(in: rig.projectPath)
-        defer { held.release() }
-        let recorder = SignalRecorder()
-        let monitor = rig.monitor(signal: recorder)
-        try await monitor.cancel(SlotCancelParams(jobID: "xcode:\(held.ticket.seq)"))
-        #expect(recorder.calls.map(\.pid) == [getpid()])
-        #expect(recorder.calls.map(\.signal) == [SIGTERM])
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func cancelRefusesUnknownMalformedAndFinishedJobs() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let recorder = SignalRecorder()
-        let monitor = rig.monitor(signal: recorder)
-        let held = try rig.enqueue(in: rig.projectPath)
-        let seq = held.ticket.seq
-        for id in ["xcode:\(seq + 1)", "vm:\(seq)"] {
-            await expectCode(.notFound) {
-                try await monitor.cancel(SlotCancelParams(jobID: id))
-            }
-        }
-        for id in ["xcode", "xcode:", ":1", "xcode:-1", "xcode:1x"] {
-            do {
-                try await monitor.cancel(SlotCancelParams(jobID: id))
-                Issue.record("expected invalidRequest for \(id)")
-            } catch let error as ProtocolError {
-                #expect(error.code == .invalidRequest)
-            }
-        }
-        // The pid may be recycled by now: the ticket is re-read, and a released one is never signalled.
-        held.release()
-        await expectCode(.notFound) {
-            try await monitor.cancel(SlotCancelParams(jobID: "xcode:\(seq)"))
-        }
-        #expect(recorder.calls.isEmpty)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func cancelOfAProcessThatAlreadyExitedIsNotFound() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let held = try rig.enqueue(in: rig.projectPath)
-        defer { held.release() }
-        let recorder = SignalRecorder(result: ESRCH)
-        let monitor = rig.monitor(signal: recorder)
-        do {
-            try await monitor.cancel(SlotCancelParams(jobID: "xcode:\(held.ticket.seq)"))
-            Issue.record("expected notFound")
-        } catch let error as ProtocolError {
-            #expect(error.code == .notFound)
-        }
-        #expect(recorder.calls.count == 1)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -435,45 +338,6 @@ func slotExited(_ process: Process) async -> Bool {
         #expect(await !monitor.isWatching)
         let (_, late) = await monitor.subscribe()
         for await _ in late { Issue.record("expected no push after shutdown") }
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aSignalFailureOtherThanNoSuchProcessIsAnInternalError() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let held = try rig.enqueue(in: rig.projectPath)
-        defer { held.release() }
-        let monitor = rig.monitor(signal: SignalRecorder(result: EPERM))
-        await expectCode(.internalError) { try await monitor.cancel(SlotCancelParams(jobID: "xcode:\(held.ticket.seq)")) }
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aTicketClaimingPidOneIsNeverSignalled() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        // Pid liveness: `kill(1, 0)` fails with EPERM, so the ticket reads as live.
-        let store = SlotStore(root: rig.store.root, liveness: .pidAlive)
-        let tickets = store.root.appending(path: "pools/xcode/tickets", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: tickets, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: tickets.deletingLastPathComponent().appending(path: ".lock").path, contents: nil)  // like enqueue
-        try Data(#"{"seq":5,"pid":1,"pool":"xcode"}"#.utf8).write(to: tickets.appending(path: "5-1.json"))
-        #expect(try store.snapshot().pools.first?.waiting.map(\.pid) == [1])
-        let recorder = SignalRecorder()
-        let monitor = SlotMonitor(store: store, sessions: rig.state, signal: recorder.function)
-        await expectCode(.notFound) { try await monitor.cancel(SlotCancelParams(jobID: "xcode:5")) }
-        #expect(recorder.calls.isEmpty)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func priorityMinutesAreClampedToADay() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let monitor = rig.monitor()
-        let before = Date()
-        try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id, minutes: 100_000))
-        let priority = try #require(try rig.store.snapshot().pools.first?.priority)
-        #expect(abs(priority.until.timeIntervalSince(before) - 24 * 3_600) < 60)
-        await expectCode(.invalidRequest) { try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id, minutes: -5)) }
     }
 
     @Test(.timeLimit(.minutes(1)))

@@ -78,6 +78,10 @@ struct DeviceLeaseCLITests {
         let devices = try #require(object?["devices"] as? [[String: Any]])
         #expect(devices.first?["udid"] as? String == "A")
         #expect((devices.first?["waiting"] as? [Any])?.count == 1)
+        let quiet = try await box.run(["status", "--json", "--no-devices"])
+        let unprobed = try JSONSerialization.jsonObject(with: Data(quiet.job.stdout.utf8)) as? [String: Any]
+        #expect(quiet.status == 0, "stderr: \(quiet.job.stderr)")
+        #expect((unprobed?["devices"] as? [Any] ?? []).isEmpty)
 
         #expect(await waiter.wait() == 75)
         #expect(waiter.stderr.contains(#"xcslot: gave up after 4s waiting for device A (held by "#))

@@ -10,7 +10,7 @@ public enum Liveness: Sendable {
     /// with `ESRCH`.
     case pidAlive
 
-    /// The CLI's read paths (`status`, `watch`): `XCSLOT_LIVENESS=pid` -> `.pidAlive` (a client whose test tickets hold no
+    /// The CLI's `status`, `watch` and `cancel`: `XCSLOT_LIVENESS=pid` -> `.pidAlive` (a client whose test tickets hold no
     /// lock, e.g. the daemon's UI tests), else `.flock`.
     public static func cli(environment: [String: String]) -> Liveness {
         environment["XCSLOT_LIVENESS"] == "pid" ? .pidAlive : .flock

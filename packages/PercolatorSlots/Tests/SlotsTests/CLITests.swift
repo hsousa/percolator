@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Slots
+import SlotsClient
 import Testing
 
 /// End-to-end `xcslot` (built by `swift test`: the test target depends on it; located by `XcslotBinary`). Each test has its own
@@ -283,9 +284,7 @@ struct CLITests {
         #expect(box.orderLines() == ["h-start", "unqueued"])
         // Its ticket could not be unlinked while the dir was unreadable, but its lock died with the exec: no longer live.
         let status = try await box.run(["status", "--json"])
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let pool = try #require(try decoder.decode(StoreSnapshot.self, from: Data(status.job.stdout.utf8)).pools.first)
+        let pool = try #require(try SlotsAPI.decoder().decode(SlotsStatus.self, from: Data(status.job.stdout.utf8)).pools.first)
         #expect(pool.waiting.isEmpty)
         #expect(pool.running.count == 1)
         // `status` is read-only: the dead waiter's file waits for a mutating sweep (#1008).
@@ -521,9 +520,7 @@ struct CLITests {
 
         let json = try await box.run(["status", "--json"])
         #expect(json.status == 0)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let snapshot = try decoder.decode(StoreSnapshot.self, from: Data(json.job.stdout.utf8))
+        let snapshot = try SlotsAPI.decoder().decode(SlotsStatus.self, from: Data(json.job.stdout.utf8))
         let pool = try #require(snapshot.pools.first { $0.name == "xcode" })
         #expect(pool.budget == 1)
         #expect(pool.running.map(\.label) == ["holder-job"])
@@ -547,14 +544,13 @@ struct CLITests {
     /// #696: the JSON carries a gated pool's non-normal level, the listed-when-missing pool too.
     @Test func statusJSONCarriesTheMemoryLevel() async throws {
         let box = try CLISandbox(budget: 1)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        let decoder = SlotsAPI.decoder()
         let warn = try await box.run(["status", "--json"], env: ["XCSLOT_MEMORY_PRESSURE": "warn"])
         #expect(warn.status == 0)
-        let pools = try decoder.decode(StoreSnapshot.self, from: Data(warn.job.stdout.utf8)).pools
-        #expect(pools.map(\.name) == ["xcode"] && pools.first?.memory == .warn)
+        let pools = try decoder.decode(SlotsStatus.self, from: Data(warn.job.stdout.utf8)).pools
+        #expect(pools.map(\.name) == ["xcode"] && pools.first?.memory == "warn")
         let normal = try await box.run(["status", "--json"])
-        #expect(try decoder.decode(StoreSnapshot.self, from: Data(normal.job.stdout.utf8)).pools.first?.memory == nil)
+        #expect(try decoder.decode(SlotsStatus.self, from: Data(normal.job.stdout.utf8)).pools.first?.memory == nil)
         #expect(!normal.job.stdout.contains("\"memory\""))
     }
 
@@ -571,9 +567,7 @@ struct CLITests {
         #expect(!lines.contains { $0.contains("waiting") && $0.contains("idle") })
 
         let json = try await box.run(["status", "--json"])
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let snapshot = try decoder.decode(StoreSnapshot.self, from: Data(json.job.stdout.utf8))
+        let snapshot = try SlotsAPI.decoder().decode(SlotsStatus.self, from: Data(json.job.stdout.utf8))
         let pool = try #require(snapshot.pools.first { $0.name == "xcode" })
         #expect(pool.running.first?.lastActivityAt != nil)
         #expect(pool.waiting.first?.lastActivityAt == nil)

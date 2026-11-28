@@ -171,69 +171,6 @@ func slotExited(_ process: Process) async -> Bool {
         await monitor.shutdown()
     }
 
-    /// #615: the last subscriber leaving while another `subscribe` still reads the store leaves the watch on, so the
-    /// joining one gets the next change from the watch (the poll never fires here).
-    @Test(.timeLimit(.minutes(1)))
-    func theLastSubscriberLeavingWhileAnotherSubscribesKeepsTheWatch() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        try rig.enqueue(in: rig.projectPath).release()
-        let monitor = rig.monitor(poll: TestTiming.beyondTheTimeLimit)
-        let (_, first) = await monitor.subscribe()
-        let (_, leaving) = SlotRig.collect(first)
-        // Holding the pool's flock stalls the next subscribe's store read on `io` (flock is per open file, so this
-        // process's own second open blocks too).
-        let lockPath = rig.store.root.appending(path: "pools/xcode/.lock").path
-        let fd = Darwin.open(lockPath, O_RDWR | O_CLOEXEC)
-        try #require(fd >= 0)
-        var unlocked = false
-        defer { if !unlocked { _ = Darwin.close(fd) } }
-        try #require(flock(fd, LOCK_EX) == 0)
-        async let joined = monitor.subscribe()
-        #expect(await waitFor { await monitor.joiningCount == 1 })
-        leaving.cancel()
-        #expect(await waitFor { await monitor.subscriberCount() == 0 })
-        _ = Darwin.close(fd)
-        unlocked = true
-        let (initial, events) = await joined
-        #expect(initial.jobs.isEmpty)
-        #expect(await monitor.isWatching)
-        let (pushes, task) = SlotRig.collect(events)
-        defer { task.cancel() }
-        let held = try rig.enqueue(in: rig.projectPath)
-        defer { held.release() }
-        #expect(await waitFor { await pushes.last?.jobs.count == 1 })
-        await monitor.shutdown()
-    }
-
-    /// A shutdown while a `subscribe` still reads the store: that call ends with a finished stream, registers nothing and
-    /// leaves no watch behind.
-    @Test(.timeLimit(.minutes(1)))
-    func aShutdownWhileSubscribingEndsThatStreamAndStopsTheWatch() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        try rig.enqueue(in: rig.projectPath).release()
-        let monitor = rig.monitor(poll: TestTiming.beyondTheTimeLimit)
-        let lockPath = rig.store.root.appending(path: "pools/xcode/.lock").path
-        let fd = Darwin.open(lockPath, O_RDWR | O_CLOEXEC)
-        try #require(fd >= 0)
-        var unlocked = false
-        defer { if !unlocked { _ = Darwin.close(fd) } }
-        try #require(flock(fd, LOCK_EX) == 0)
-        async let joined = monitor.subscribe()
-        #expect(await waitFor { await monitor.joiningCount == 1 })
-        await monitor.shutdown()
-        _ = Darwin.close(fd)
-        unlocked = true
-        let (_, events) = await joined
-        var ended = true
-        for await _ in events { ended = false }
-        #expect(ended, "the stream was finished without an element")
-        #expect(await monitor.subscriberCount() == 0)
-        #expect(await monitor.joiningCount == 0)
-        #expect(await !monitor.isWatching)
-    }
-
     @Test(.timeLimit(.minutes(1)))
     func aPoolCreatedWhileSubscribedIsPickedUpByThePoll() async throws {
         let rig = try await SlotRig.make()

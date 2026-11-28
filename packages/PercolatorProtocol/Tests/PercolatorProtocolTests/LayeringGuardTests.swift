@@ -14,7 +14,7 @@ import Testing
 
     /// What each package may depend on and import. Core's Package.swift lists Client for its test target only;
     /// its sources are held to the stricter import rule below.
-    /// `PercolatorSlots` (#192) is a leaf whose library module is `Slots`; only Core may use it.
+    /// `PercolatorSlots` (#192) is a leaf whose library modules are `Slots` and `SlotsClient` (ADR 0030); only Core may use them.
     static let allowedDependencies: [String: Set<String>] = [
         "PercolatorProtocol": [],
         "PercolatorSlots": [],
@@ -24,9 +24,9 @@ import Testing
     ]
     static let allowedSourceImports: [String: Set<String>] = [
         "PercolatorProtocol": [],
-        "PercolatorSlots": ["Slots"],
+        "PercolatorSlots": ["Slots", "SlotsClient"],
         "PercolatorClient": ["PercolatorProtocol"],
-        "PercolatorCore": ["PercolatorProtocol", "Slots"],
+        "PercolatorCore": ["PercolatorProtocol", "Slots", "SlotsClient"],
         "PercolatorUI": ["PercolatorProtocol", "PercolatorClient"],
     ]
     /// Core's tool targets (#258, #431): `percolator-mcp`, `percolator-ui-harness` and their kits are daemon clients
@@ -46,7 +46,7 @@ import Testing
     /// Core's only remote packages.
     static let coreRemotePackages: Set<String> = ["SwiftLintPlugins", "GRDB.swift"]
     /// Module names the import parser collects besides `Percolator*`.
-    static let otherGuardedModules: Set<String> = ["Slots", "GRDB"]
+    static let otherGuardedModules: Set<String> = ["Slots", "SlotsClient", "GRDB"]
     static let allowedAppImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorUI"]
     /// Client apps (`apps/<name>`, ADR 0002) held to `allowedAppImports`, each with its own module names, which excuse
     /// only themselves. Mac: the app in each configuration (`@testable import Percolator_Dev` in the unit tests) and the

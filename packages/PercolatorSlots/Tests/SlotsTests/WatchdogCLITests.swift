@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Slots
+import SlotsClient
 import Testing
 
 /// End-to-end run cap / idle watchdog / kill / hang report (`xcslot` built by `swift test`). Short limits and test hooks:
@@ -87,9 +88,7 @@ struct WatchdogCLITests {
         #expect(job.stderr.contains("xcslot: exceeded max run 1s, killed"))
         #expect(fixture.box.tickets().isEmpty)
         let snapshot = try await fixture.box.run(["status", "--json"])
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let pools = try decoder.decode(StoreSnapshot.self, from: Data(snapshot.job.stdout.utf8)).pools
+        let pools = try SlotsAPI.decoder().decode(SlotsStatus.self, from: Data(snapshot.job.stdout.utf8)).pools
         #expect(pools.allSatisfy { $0.running.isEmpty && $0.waiting.isEmpty })
         #expect(try await fixture.box.run(["run", "--no-wait", "--", "true"]).status == 0, "the next run is admitted")
     }

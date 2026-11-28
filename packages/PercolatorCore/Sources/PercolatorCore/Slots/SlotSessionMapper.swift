@@ -1,8 +1,9 @@
 import Foundation
 import PercolatorProtocol
 import Slots
+import SlotsClient
 
-/// Turns the `xcslot` store into the wire `SlotSnapshot`, matching each job's worktree to a session.
+/// Turns `xcslot`'s status (`watch --json`) into the wire `SlotSnapshot`, matching each job's worktree to a session.
 enum SlotSessionMapper {
     private struct Root {
         let components: [String]
@@ -15,47 +16,61 @@ enum SlotSessionMapper {
     /// Longest canonical-path prefix (whole components) over the non-archived sessions' workspace roots; case ignored
     /// where the root's volume ignores it. A job whose worktree is a checkout of its own (`isCheckoutRoot`: another
     /// clone or linked worktree, e.g. an outside tool's worktree under the project) matches only a session rooted exactly
-    /// there, never one around it. Pools in store order, each running jobs then waiting ones; `position` 1-based among
-    /// the pool's waiting jobs; `memoryWait` = `StoreSnapshot.Pool.memoryHold` at `now` (#696), `folderWait` = `folderHold`
-    /// (#815), else `outsideHold` (#1009); `revision` 0 (the monitor numbers pushes). A VM run's test step (`testStepsOfVMRuns`) is no job of its own
+    /// there, never one around it. Pools in xcslot's order, each running jobs then waiting ones (xcslot's admission
+    /// order); `position` 1-based among the pool's listed waiting jobs; `memoryWait`/`folderWait` = xcslot's `hold`
+    /// (`memory`; `folder` -> the holder's job id, `outside` -> `outside:<pid>`; other kinds: none), never a client
+    /// guess; `revision` 0 (the monitor numbers pushes). A VM run's test step (`testStepsOfVMRuns`) is no job of its own
     /// (#963); pool counts keep it.
     static func map(
-        _ snapshot: StoreSnapshot, sessions: [Session], projects: [Project], now: Date = Date(),
+        _ status: SlotsStatus, sessions: [Session], projects: [Project],
         caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume },
         isCheckoutRoot: (String) -> Bool = WorkspaceIdentity.isCheckoutRoot
     ) -> SlotSnapshot {
         let roots = roots(sessions: sessions, projects: projects, caseInsensitive: caseInsensitive)
         var pools: [SlotPool] = []
         var jobs: [SlotJob] = []
-        let folded = testStepsOfVMRuns(snapshot)
-        func isListed(_ ticket: Ticket) -> Bool { !folded.contains(jobID(pool: ticket.pool, seq: ticket.seq)) }
-        for pool in snapshot.pools {
+        let folded = testStepsOfVMRuns(status)
+        func isListed(_ job: SlotsStatus.Job) -> Bool { !folded.contains(jobID(pool: job.pool, seq: job.seq)) }
+        for pool in status.pools {
             pools.append(SlotPool(name: pool.name, budget: pool.budget, used: pool.used))
-            for ticket in pool.running.filter(isListed) {
-                let session = match(ticket.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
-                jobs.append(job(ticket, state: .running, position: nil, session: session))
+            for running in pool.running.filter(isListed) {
+                let session = match(running.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
+                jobs.append(job(running, state: .running, position: nil, session: session))
             }
-            for (index, ticket) in pool.waiting.filter(isListed).enumerated() {
-                let session = match(ticket.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
-                var waiting = job(ticket, state: .waiting, position: index + 1, session: session)
-                waiting.memoryWait = pool.memoryHold(ticket, now: now).flatMap { SlotMemoryPressure(rawValue: $0.rawValue) }
-                // An outside build (#1009) has no job: `outside:<pid>` matches none, so clients say "another run".
-                let holderID = pool.folderHold(ticket, now: now).map { jobID(pool: $0.pool, seq: $0.seq) }
-                    ?? pool.outsideHold(ticket).map { "outside:\($0)" }
-                waiting.folderWait = holderID.flatMap { id in ticket.buildFolder.map { SlotFolderWait(folder: $0, holderID: id) } }
+            for (index, queued) in pool.waiting.filter(isListed).enumerated() {
+                let session = match(queued.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
+                var waiting = job(queued, state: .waiting, position: index + 1, session: session)
+                (waiting.memoryWait, waiting.folderWait) = waits(queued.hold, pool: pool.name)
                 jobs.append(waiting)
             }
         }
         return SlotSnapshot(revision: 0, pools: pools, jobs: jobs)
     }
 
+    /// The wire waits for xcslot's `hold`. An outside build (#1009) has no job: `outside:<pid>` matches none, so clients
+    /// say "another run".
+    private static func waits(_ hold: SlotsStatus.Hold?, pool: String) -> (SlotMemoryPressure?, SlotFolderWait?) {
+        guard let hold else { return (nil, nil) }
+        switch hold.kind {
+        // A newer level is still a memory wait.
+        case SlotsStatus.Hold.memoryKind: return (hold.level.map { SlotMemoryPressure(rawValue: $0) ?? .warn }, nil)
+        case SlotsStatus.Hold.folderKind:
+            guard let folder = hold.folder, let holder = hold.holder else { return (nil, nil) }
+            return (nil, SlotFolderWait(folder: folder, holderID: jobID(pool: pool, seq: holder)))
+        case SlotsStatus.Hold.outsideKind:
+            guard let folder = hold.folder, let pid = hold.pid else { return (nil, nil) }
+            return (nil, SlotFolderWait(folder: folder, holderID: "outside:\(pid)"))
+        default: return (nil, nil)
+        }
+    }
+
     static func jobID(pool: String, seq: UInt64) -> String { "\(pool):\(seq)" }
 
-    /// Job ids of the `tests` tickets that belong to a running `vm` ticket: a VM run wraps its guest test step in one with
+    /// Job ids of the `tests` jobs that belong to a running `vm` job: a VM run wraps its guest test step in one with
     /// the same worktree, labelled like the seat (`scripts/test-vm.sh`) or `test <label> vm` under a `vm <label>` seat
-    /// (`xcslot vm test`, #1044). Each `vm` ticket takes at most one (running before waiting).
-    private static func testStepsOfVMRuns(_ snapshot: StoreSnapshot) -> Set<String> {
-        func pools(_ name: String) -> [StoreSnapshot.Pool] { snapshot.pools.filter { $0.name == name } }
+    /// (`xcslot vm test`, #1044). Each `vm` job takes at most one (running before waiting).
+    private static func testStepsOfVMRuns(_ status: SlotsStatus) -> Set<String> {
+        func pools(_ name: String) -> [SlotsStatus.Pool] { status.pools.filter { $0.name == name } }
         var steps = pools(PoolConfig.testsPool).flatMap { $0.running + $0.waiting }
         var folded: Set<String> = []
         for run in pools(PoolConfig.vmPool).flatMap(\.running) {
@@ -123,11 +138,11 @@ enum SlotSessionMapper {
         return nested.sorted()
     }
 
-    private static func job(_ ticket: Ticket, state: SlotJobState, position: Int?, session: SessionID?) -> SlotJob {
+    private static func job(_ job: SlotsStatus.Job, state: SlotJobState, position: Int?, session: SessionID?) -> SlotJob {
         SlotJob(
-            id: jobID(pool: ticket.pool, seq: ticket.seq), pool: ticket.pool, weight: ticket.weight, state: state, position: position,
-            project: ticket.project, worktree: ticket.worktree, sessionID: session, label: ticket.label, command: ticket.command,
-            enqueuedAt: ticket.enqueuedAt, admittedAt: state == .running ? ticket.admittedAt : nil
+            id: jobID(pool: job.pool, seq: job.seq), pool: job.pool, weight: job.weight, state: state, position: position,
+            project: job.project, worktree: job.worktree, sessionID: session, label: job.label, command: job.command,
+            enqueuedAt: job.enqueuedAt, admittedAt: state == .running ? job.admittedAt : nil
         )
     }
 

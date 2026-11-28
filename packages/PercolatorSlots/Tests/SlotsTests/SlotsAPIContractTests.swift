@@ -1,0 +1,123 @@
+import Foundation
+@testable import Slots
+@testable import SlotsClient
+import Testing
+
+/// The frozen `api: 1` JSON (ADR 0030): `xcslot status --json` and every `watch --json` line. A failing golden here is a
+/// contract break: add fields, never rename or retype them (a breaking change is `--api 2`).
+@Suite(.timeLimit(.minutes(1))) struct SlotsAPIContractTests {
+    static let at = Date(timeIntervalSince1970: 1_800_000_000)
+    static let atText = "2027-01-15T08:00:00.000Z"
+
+    static func ticket(
+        _ seq: UInt64, label: String, folder: String? = nil, admitted: Bool = false, maxRun: Int? = nil
+    ) -> Ticket {
+        Ticket(
+            seq: seq, pid: Int32(9 + seq), pool: "xcode", weight: 1, project: "p", worktree: "/w/\(label)", label: label,
+            command: "xcodebuild \(label)", enqueuedAt: at, admittedAt: admitted ? at : nil, maxRun: maxRun, buildFolder: folder
+        )
+    }
+
+    /// A running build on `/dd/f`; waiting: one on the same folder, one on a folder an outside build locks, one held by
+    /// memory only.
+    static let snapshot = StoreSnapshot(
+        pools: [
+            StoreSnapshot.Pool(
+                name: "xcode", budget: 3, running: [ticket(1, label: "a", folder: "/dd/f", admitted: true, maxRun: 3600)],
+                waiting: [ticket(2, label: "b", folder: "/dd/f"), ticket(3, label: "c", folder: "/dd/g"), ticket(4, label: "d")],
+                priority: Priority(worktree: "/w", until: at.addingTimeInterval(600)), memory: .warn, outsideHolds: ["/dd/g": 99]
+            ),
+        ],
+        devices: [DeviceStatus(udid: "U", holder: DeviceClaim(udid: "U", pid: 10, label: "a", project: "p", worktree: "/w/a", since: at), waiting: [])]
+    )
+
+    /// One line, sorted keys, nil fields omitted, ISO 8601 with milliseconds.
+    static let golden = [
+        #"{"api":1,"devices":[{"holder":{"label":"a","pid":10,"project":"p","since":"%T","worktree":"/w/a"},"udid":"U","waiting":[]}],"#,
+        #""kind":"status","pools":[{"budget":3,"memory":"warn","name":"xcode","#,
+        #""priority":{"until":"2027-01-15T08:10:00.000Z","worktree":"/w"},"#,
+        #""running":[{"admittedAt":"%T","buildFolder":"/dd/f","command":"xcodebuild a","enqueuedAt":"%T","label":"a","maxRun":3600,"#,
+        #""pid":10,"pool":"xcode","project":"p","seq":1,"weight":1,"worktree":"/w/a"}],"used":1,"waiting":["#,
+        #"{"buildFolder":"/dd/f","command":"xcodebuild b","enqueuedAt":"%T","hold":{"folder":"/dd/f","holder":1,"kind":"folder"},"#,
+        #""label":"b","pid":11,"pool":"xcode","position":1,"project":"p","seq":2,"weight":1,"worktree":"/w/b"},"#,
+        #"{"buildFolder":"/dd/g","command":"xcodebuild c","enqueuedAt":"%T","hold":{"folder":"/dd/g","kind":"outside","pid":99},"#,
+        #""label":"c","pid":12,"pool":"xcode","position":2,"project":"p","seq":3,"weight":1,"worktree":"/w/c"},"#,
+        #"{"command":"xcodebuild d","enqueuedAt":"%T","hold":{"kind":"memory","level":"warn"},"#,
+        #""label":"d","pid":13,"pool":"xcode","position":3,"project":"p","seq":4,"weight":1,"worktree":"/w/d"}]}]}"#,
+    ].joined().replacingOccurrences(of: "%T", with: atText)
+
+    @Test func theStatusDocumentIsPinned() throws {
+        let line = try SlotsAPI.line(StatusDocument.make(Self.snapshot, now: Self.at))
+        #expect(line == Self.golden)
+        let decoded = try SlotsAPI.decoder().decode(SlotsStatus.self, from: Data(line.utf8))
+        #expect(decoded == StatusDocument.make(Self.snapshot, now: Self.at))
+        #expect(SlotsWatchLine.decode(line) == .status(decoded))
+    }
+
+    @Test func holdsAreXcslotsOwnAdmissionAnswers() throws {
+        let pool = try #require(StatusDocument.make(Self.snapshot, now: Self.at).pools.first)
+        #expect(pool.waiting.map(\.position) == [1, 2, 3])
+        #expect(pool.waiting.map(\.hold) == [.folder("/dd/f", holder: 1), .outside("/dd/g", pid: 99), .memory("warn")])
+        // Under normal pressure the last one waits on nothing but its place.
+        var normal = Self.snapshot
+        normal.pools[0].memory = nil
+        #expect(StatusDocument.make(normal, now: Self.at).pools[0].waiting.last?.hold == nil)
+        #expect(StatusDocument.make(normal, now: Self.at).pools[0].memory == nil)
+        // A folder taken by a waiter ahead that gets in first: `next for` it.
+        let ahead = StoreSnapshot(pools: [
+            StoreSnapshot.Pool(name: "xcode", budget: 2, running: [], waiting: [Self.ticket(5, label: "e", folder: "/dd/h"), Self.ticket(6, label: "f", folder: "/dd/h")]),
+        ])
+        #expect(StatusDocument.make(ahead, now: Self.at).pools[0].waiting.map(\.hold) == [nil, .folder("/dd/h", holder: 5)])
+        #expect(StatusDocument.make(ahead, includeDevices: false).devices == nil)
+    }
+
+    @Test func decodingIsLenient() throws {
+        let line = #"{"api":1,"future":{"x":1},"pools":[{"name":"xcode","budget":"three","memory":7,"running":[{"seq":1,"pid":2,"pool":"xcode","#
+            + #""weight":"heavy","admittedAt":"yesterday","position":-1,"new":true}],"waiting":[{"seq":"bad"},{"seq":3,"pid":4,"pool":"xcode","#
+            + #""enqueuedAt":"2027-01-15T08:00:00Z","hold":{"kind":"gpu","level":5,"holder":"x"}},{"seq":5,"pid":6,"pool":"xcode","hold":{}}]},"#
+            + #"{"budget":1}],"devices":[{"udid":"U","holder":{"pid":"x"},"waiting":[{"pid":3},7]}]}"#
+        guard case .status(let status) = SlotsWatchLine.decode(line) else { Issue.record("expected a status line"); return }
+        let pool = try #require(status.pools.first)
+        #expect(status.pools.count == 1, "a pool without a name is dropped")
+        #expect(pool.budget == 1 && pool.memory == nil && pool.used == 1)
+        #expect(pool.running.first?.weight == 1 && pool.running.first?.admittedAt == nil && pool.running.first?.position == nil)
+        #expect(pool.waiting.map(\.seq) == [3, 5], "an entry that doesn't decode is dropped")
+        #expect(pool.waiting.first?.enqueuedAt == Self.at, "whole-second dates decode")
+        #expect(pool.waiting.first?.hold == SlotsStatus.Hold(kind: "gpu"), "an unknown kind is kept, wrong-typed fields read as absent")
+        #expect(pool.waiting.last?.hold == nil)
+        #expect(status.devices == [SlotsStatus.Device(udid: "U", holder: nil, waiting: [SlotsStatus.Claim(pid: 3, label: "", project: "", worktree: "", since: Date(timeIntervalSince1970: 0))])])
+    }
+
+    @Test func watchLinesOfOtherKindsAndVersions() throws {
+        #expect(SlotsWatchLine.decode(#"{"api":1,"kind":"unavailable","reason":"pools: Permission denied"}"#)
+            == .unavailable(SlotsUnavailable(reason: "pools: Permission denied")))
+        #expect(try SlotsAPI.line(SlotsUnavailable(reason: "r")) == #"{"api":1,"kind":"unavailable","reason":"r"}"#)
+        #expect(SlotsWatchLine.decode(#"{"api":1,"kind":"screenRun","at":"x"}"#) == .other(kind: "screenRun"))
+        #expect(SlotsWatchLine.decode(#"{"api":2,"kind":"status","pools":[]}"#) == .unsupported(api: 2))
+        #expect(SlotsWatchLine.decode(#"{"api":1,"pools":[]}"#) == .status(SlotsStatus(pools: [])), "no kind = status")
+        #expect(SlotsWatchLine.decode(#"{"api":1,"kind":"status"}"#) == .status(SlotsStatus(pools: [])))
+        for bad in ["", "not json", "[1]", #"{"kind":"status"}"#, #"{"api":"1"}"#] {
+            #expect(SlotsWatchLine.decode(bad) == .malformed, Comment(rawValue: bad))
+        }
+    }
+
+    @Test func theAPIParses() throws {
+        func parse(_ args: [String]) throws -> CLICommand { try CLIParse.parse(args, environment: [:]) }
+        #expect(try parse(["status", "--json", "--api", "1"]) == .status(json: true, pool: nil, api: 1))
+        #expect(try parse(["watch", "--json"]) == .watch(pool: nil, api: nil, devices: false))
+        #expect(try parse(["watch", "--json", "--api", "3", "--pool", "vm", "--devices"]) == .watch(pool: "vm", api: 3, devices: true))
+        #expect(try parse(["api"]) == .api(json: false))
+        #expect(try parse(["api", "--json"]) == .api(json: true))
+        for bad in [["status", "--api", "1"], ["status", "--json", "--api", "0"], ["status", "--devices"], ["watch", "--json", "--api", "x"], ["watch"], ["api", "x"]] {
+            #expect(throws: UsageError.self, Comment(rawValue: bad.joined(separator: " "))) { try parse(bad) }
+        }
+    }
+
+    @Test func childLinesSplitOnNewlinesAndAnOversizedOneIsDroppedWhole() {
+        var state = XcslotChild.State()
+        #expect(XcslotChild.split(&state, Data("a\n\nb".utf8), limit: 4) == ["a"])
+        #expect(XcslotChild.split(&state, Data("c\nlong-line".utf8), limit: 4) == ["bc"])
+        #expect(XcslotChild.split(&state, Data("-still\nd\n".utf8), limit: 4) == ["d"], "the long line is skipped up to its newline")
+        #expect(state.buffer.isEmpty && !state.skipping)
+    }
+}

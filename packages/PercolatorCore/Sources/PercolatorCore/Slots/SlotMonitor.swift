@@ -4,6 +4,7 @@ import Foundation
 import os
 import PercolatorProtocol
 import Slots
+import SlotsClient
 
 /// Supplies the machine-wide build/test queue for `slots.*`; implemented by `SlotMonitor`.
 protocol SlotSubscribing: Sendable {
@@ -20,9 +21,9 @@ protocol SlotSubscribing: Sendable {
     func shutdown() async
 }
 
-/// Watches the `xcslot` store read-only (it never enqueues or admits) while anyone subscribes, maps jobs to sessions, and
-/// pushes a snapshot only when its content changed. Every store call blocks on `flock`, so it runs on `io`, never on the
-/// cooperative pool.
+/// While anyone subscribes, supervises one `xcslot watch --json` (`SlotStatusWatching`: respawned with backoff when it
+/// exits), maps its status lines to sessions, and pushes a snapshot only when its content changed. Requests that still
+/// touch the store (#1058) block on `flock`, so they run on `io`, never on the cooperative pool.
 actor SlotMonitor: SlotSubscribing {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "slots")
     static let defaultPriorityMinutes = 30
@@ -59,7 +60,27 @@ actor SlotMonitor: SlotSubscribing {
     let timelineFollows = TimelineFollows()
     private var subscribers: [UUID: AsyncStream<SlotSnapshot>.Continuation] = [:]
     private var latest = SlotSnapshot.empty
-    private var watcher: SlotWatcher?
+    private let watch: any SlotStatusWatching
+    /// Respawn delays after a watch ends; the last repeats. Reset once a watch lives through a re-map tick with a line.
+    static let respawnBackoff: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30)]
+    private var watching = false
+    /// +1 per spawn and per stop: a line or an end from an older watch is ignored.
+    private var generation = 0
+    private var child: SlotWatchChild?
+    /// The store and environment the current watch runs on (set when it starts; respawns reuse it).
+    private var watchResolved: Resolved?
+    private var tickTask: Task<Void, Never>?
+    private var readerTask: Task<Void, Never>?
+    private var backoffTask: Task<Void, Never>?
+    /// The current watch hasn't printed (nor ended) yet: `subscribe` waits for its first line.
+    private var awaitingFirst = false
+    private var firstWaiters: [CheckedContinuation<Void, Never>] = []
+    private var failures = 0
+    private var lineSinceTick = false
+    /// The last status line (nil = none yet, or the store/watch is unusable: an empty queue).
+    private var status: SlotsStatus?
+    /// Watches started so far (tests).
+    private(set) var spawns = 0
     private var refreshing = false
     private var dirty = false
     private var refreshWaiters: [CheckedContinuation<Void, Never>] = []
@@ -67,45 +88,51 @@ actor SlotMonitor: SlotSubscribing {
     /// How many times an unusable store was logged (tests).
     private(set) var unusableReports = 0
     private(set) var shuttingDown = false
-    private let beforeArming: (@Sendable () -> Void)?
     /// `subscribe` calls still reading the store: they keep the watch alive like a subscriber.
     private var joining = 0
 
     /// - Parameter signal: `kill(2)`-like: returns 0 or the errno (tests record instead of signalling).
-    /// - Parameter beforeArming: tests: runs on the watch queue before a watcher opens its first sources (a slow start).
+    /// - Parameter beforeArming: tests: runs on the watch queue before the in-process watch opens its first sources (a
+    ///   slow start); ignored with an injected `watch`.
     /// - Parameter environment: budgets and memory gate (`SlotStore.snapshot(environment:)`).
+    /// - Parameter pollInterval: the in-process watch's poll and the session re-map tick.
+    /// - Parameter watch: the status stream (default: `StatusWatch` in process on `store`).
     init(
         store: SlotStore, sessions: StateStore, environment: [String: String] = SlotMonitor.storeEnvironment,
         signal: @escaping @Sendable (Int32, Int32) -> Int32 = { kill($0, $1) == 0 ? 0 : errno },
-        pollInterval: Duration = .seconds(2), clock: any Clock<Duration> = ContinuousClock(), beforeArming: (@Sendable () -> Void)? = nil
+        pollInterval: Duration = .seconds(2), clock: any Clock<Duration> = ContinuousClock(), beforeArming: (@Sendable () -> Void)? = nil,
+        watch: (any SlotStatusWatching)? = nil
     ) {
         self.init(
-            source: { Resolved(store: store, environment: environment) }, sessions: sessions, signal: signal, pollInterval: pollInterval, clock: clock, beforeArming: beforeArming
+            source: { Resolved(store: store, environment: environment) }, sessions: sessions, signal: signal, pollInterval: pollInterval,
+            clock: clock, watch: watch ?? InProcessStatusWatch(interval: pollInterval, beforeArming: beforeArming)
         )
     }
 
     private init(
         source: @escaping @Sendable () async -> Resolved, sessions: StateStore, signal: @escaping @Sendable (Int32, Int32) -> Int32,
-        pollInterval: Duration, clock: any Clock<Duration> = ContinuousClock(), beforeArming: (@Sendable () -> Void)? = nil
+        pollInterval: Duration, clock: any Clock<Duration> = ContinuousClock(), watch: any SlotStatusWatching
     ) {
         self.source = source
         self.sessions = sessions
         self.signal = signal
         self.pollInterval = pollInterval
         self.clock = clock
-        self.beforeArming = beforeArming
+        self.watch = watch
     }
 
     /// The store `XCSLOT_HOME` names in `environment` (like the `xcslot` CLI), else the default one; `environment` is read
     /// on the first `slots.*` request, never at startup; budgets and the memory gate read it too (the environment agents'
-    /// xcslot runs under, not percolatord's launchd one).
-    init(environment: @escaping @Sendable () async -> [String: String], sessions: StateStore) {
+    /// xcslot runs under, not percolatord's launchd one). `xcslot`: the bundled binary whose `watch` is supervised (nil:
+    /// the in-process watch).
+    init(environment: @escaping @Sendable () async -> [String: String], sessions: StateStore, xcslot: URL? = nil) {
         self.init(
             source: {
                 let environment = await environment()
                 return Resolved(store: await SlotMonitor.resolveStore { environment }, environment: environment)
             },
-            sessions: sessions, signal: { kill($0, $1) == 0 ? 0 : errno }, pollInterval: .seconds(2)
+            sessions: sessions, signal: { kill($0, $1) == 0 ? 0 : errno }, pollInterval: .seconds(2),
+            watch: xcslot.map { XcslotStatusWatch(binary: $0) } ?? InProcessStatusWatch()
         )
     }
 
@@ -158,11 +185,10 @@ actor SlotMonitor: SlotSubscribing {
         }
         // Until registered this call holds the watch (`drop`): the last subscriber leaving meanwhile must not stop it.
         joining += 1
-        let root = await resolvedStore().root
-        startWatching(root)
-        // The sources open on the watch queue. Read only once they are armed: a change between the read and a later
-        // arming would raise no event and wait for the poll (#615).
-        await watcher?.armed()
+        await startWatching()
+        // xcslot opens its sources before its first read, so every change after the first line comes as a later line
+        // (#615). A running watch already printed: its last line is current.
+        if awaitingFirst { await withCheckedContinuation { firstWaiters.append($0) } }
         await refresh()
         joining -= 1
         guard !shuttingDown else {
@@ -184,40 +210,159 @@ actor SlotMonitor: SlotSubscribing {
     /// `subscribe` calls not yet registered (tests).
     var joiningCount: Int { joining }
 
-    /// Whether the store is being watched (tests).
-    var isWatching: Bool { watcher != nil }
+    /// Whether a watch is supervised (tests).
+    var isWatching: Bool { watching }
 
     func shutdown() {
         shuttingDown = true
         timelineFollows.stopAll()
-        watcher?.stop()
-        watcher = nil
+        stopWatching()
         let ending = subscribers.values
         subscribers = [:]
         for continuation in ending { continuation.finish() }
     }
 
-    private func startWatching(_ root: URL) {
-        guard watcher == nil, !shuttingDown else { return }
-        watcher = SlotWatcher(root: root, interval: pollInterval, beforeArming: beforeArming) { [weak self] in
-            Task { await self?.changed() }
+    private func drop(_ id: UUID) {
+        guard subscribers.removeValue(forKey: id) != nil, subscribers.isEmpty, joining == 0 else { return }
+        stopWatching()
+    }
+
+    // MARK: Watch supervision
+
+    private func startWatching() async {
+        guard !watching, !shuttingDown else { return }
+        watching = true
+        failures = 0
+        // Waiting from here: a `subscribe` joining while the store resolves must not answer before the first line.
+        awaitingFirst = true
+        let before = generation
+        let resolved = await resolved()
+        // A stop (and maybe a newer start) while resolving owns the watch now.
+        guard watching, !shuttingDown, generation == before else { return }
+        watchResolved = resolved
+        spawn(resolved)
+        let tick = pollInterval, clock = clock
+        tickTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await clock.sleep(for: tick) } catch { return }
+                await self?.tick()
+            }
         }
     }
 
-    private func drop(_ id: UUID) {
-        guard subscribers.removeValue(forKey: id) != nil, subscribers.isEmpty, joining == 0 else { return }
-        watcher?.stop()
-        watcher = nil
+    private func stopWatching() {
+        watching = false
+        generation += 1
+        child?.stop()
+        child = nil
+        for task in [tickTask, readerTask, backoffTask] { task?.cancel() }
+        (tickTask, readerTask, backoffTask) = (nil, nil, nil)
+        status = nil
+        resumeFirstWaiters()
     }
 
-    private func changed() async {
-        guard watcher != nil, !subscribers.isEmpty else { return }
+    /// Synchronous from the generation check to `child` being set: no suspension lets a stop or second spawn in between.
+    private func spawn(_ resolved: Resolved) {
+        generation += 1
+        let generation = generation
+        spawns += 1
+        awaitingFirst = true
+        lineSinceTick = false
+        let started: SlotWatchChild
+        do {
+            started = try watch.start(store: resolved.store, environment: resolved.environment)
+        } catch {
+            reportUnusable(resolved.store, "xcslot watch didn't start: \(error)")
+            ended(generation, gotLine: false)
+            return
+        }
+        child = started
+        readerTask = Task { [weak self] in
+            var gotLine = false
+            for await line in started.lines {
+                gotLine = true
+                await self?.received(line, generation: generation)
+            }
+            await self?.ended(generation, gotLine: gotLine, reason: started.ended())
+        }
+    }
+
+    private func received(_ line: String, generation: Int) async {
+        guard generation == self.generation, !shuttingDown, let store = watchResolved?.store else { return }
+        lineSinceTick = true
+        switch SlotsWatchLine.decode(line) {
+        case .status(let decoded):
+            status = decoded
+            reportedUnusable = false
+        case .unavailable(let unavailable):
+            status = nil
+            reportUnusable(store, unavailable.reason)
+        case .other:
+            return
+        case .unsupported(let api):
+            status = nil
+            reportUnusable(store, "xcslot watch printed api \(api), not \(SlotsAPI.current)")
+        case .malformed:
+            status = nil
+            reportUnusable(store, "xcslot watch printed a line that isn't api \(SlotsAPI.current) JSON")
+        }
+        resumeFirstWaiters()
         await refresh()
+    }
+
+    /// Respawns after `respawnBackoff`. A watch that ended without a line has nothing current: the queue reads empty until
+    /// the next one prints.
+    private func ended(_ generation: Int, gotLine: Bool, reason: String? = nil) {
+        guard generation == self.generation else { return }
+        child = nil
+        readerTask = nil
+        if let reason { Self.logger.notice("xcslot watch ended (\(reason, privacy: .public)); respawning") }
+        if !gotLine { status = nil }
+        resumeFirstWaiters()
+        guard watching, !shuttingDown else { return }
+        let delay = Self.respawnBackoff[min(failures, Self.respawnBackoff.count - 1)]
+        failures += 1
+        let clock = clock
+        backoffTask = Task { [weak self] in
+            do { try await clock.sleep(for: delay) } catch { return }
+            await self?.respawn(generation)
+        }
+        if !gotLine, !subscribers.isEmpty { Task { [weak self] in await self?.refresh() } }
+    }
+
+    /// No suspension before `spawn`: the guard still holds when it runs.
+    private func respawn(_ generation: Int) {
+        backoffTask = nil
+        guard watching, !shuttingDown, generation == self.generation, child == nil, let watchResolved else { return }
+        spawn(watchResolved)
+    }
+
+    /// Every `pollInterval` while watching: re-map (sessions change without a line); a watch that printed since the last
+    /// tick and still runs resets the backoff.
+    private func tick() async {
+        guard watching, !shuttingDown else { return }
+        if child != nil, lineSinceTick { failures = 0 }
+        lineSinceTick = false
+        if !subscribers.isEmpty { await refresh() }
+    }
+
+    private func resumeFirstWaiters() {
+        awaitingFirst = false
+        let waiting = firstWaiters
+        firstWaiters = []
+        for waiter in waiting { waiter.resume() }
+    }
+
+    private func reportUnusable(_ store: SlotStore, _ reason: String) {
+        guard !reportedUnusable else { return }
+        Self.logger.error("xcslot store at \(store.root.path, privacy: .public) unusable: \(reason, privacy: .public)")
+        reportedUnusable = true
+        unusableReports += 1
     }
 
     // MARK: Refresh
 
-    /// Reads the store (on `io`) and publishes it. Calls during a read wait for a read that starts after them.
+    /// Maps the last status (on `io`) and publishes it. Calls during a map wait for a map that starts after them.
     private func refresh() async {
         dirty = true
         if refreshing {
@@ -239,23 +384,11 @@ actor SlotMonitor: SlotSubscribing {
     }
 
     private func read() async -> SlotSnapshot {
+        guard let status else { return SlotSnapshot(revision: 0, pools: [], jobs: []) }
         let state = await sessions.snapshot
-        let resolved = await resolved()
-        let store = resolved.store, environment = resolved.environment
-        do {
-            let mapped = try await onIO {
-                SlotSessionMapper.map(try store.snapshot(environment: environment), sessions: state.sessions, projects: state.projects)
-            }
-            reportedUnusable = false
-            return mapped
-        } catch {
-            if !reportedUnusable {
-                Self.logger.error("xcslot store at \(store.root.path, privacy: .public) unusable: \(String(describing: error), privacy: .public)")
-                reportedUnusable = true
-                unusableReports += 1
-            }
-            return SlotSnapshot(revision: 0, pools: [], jobs: [])
-        }
+        return (try? await onIO {
+            SlotSessionMapper.map(status, sessions: state.sessions, projects: state.projects)
+        }) ?? SlotSnapshot(revision: 0, pools: [], jobs: [])
     }
 
     /// New content gets the next revision and goes to every subscriber; the same content again goes nowhere.
@@ -299,14 +432,12 @@ actor SlotMonitor: SlotSubscribing {
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't write the slot priority: \(error)")
         }
-        if !subscribers.isEmpty { await refresh() }
     }
 
-    /// Writes `pool`'s machine-wide budget (`PoolConfig.setBudget`) on `io`, then refreshes subscribers so it shows.
+    /// Writes `pool`'s machine-wide budget (`PoolConfig.setBudget`) on `io`; xcslot's watch prints it (root vnode).
     func setBudget(pool: String, budget: Int) async throws {
         let store = await resolvedStore()
         try await onIO { try store.setBudget(pool: pool, budget: budget) }
-        if !subscribers.isEmpty { await refresh() }
     }
 
     /// `xcode`, `vm` and every pool the store holds (an unreadable store adds none).
@@ -341,7 +472,7 @@ actor SlotMonitor: SlotSubscribing {
         }
         switch outcome {
         case .signalled:
-            if !subscribers.isEmpty { await refresh() }
+            break  // xcslot's watch prints the change
         case .gone:
             throw ProtocolError(code: .notFound, message: "No live job \(params.jobID)")
         case .failed(let code):
@@ -356,86 +487,6 @@ actor SlotMonitor: SlotSubscribing {
         let digits = id[id.index(after: colon)...]
         guard !pool.isEmpty, !digits.isEmpty, digits.utf8.allSatisfy({ (0x30...0x39).contains($0) }), let seq = UInt64(digits) else { return nil }
         return (pool, seq)
-    }
-}
-
-/// Vnode sources on `<root>/pools` and each pool directory and its `tickets/` (re-armed as they appear or are replaced),
-/// plus a poll timer (a crashed holder changes no directory entry; session changes need a re-map). Every source and the
-/// state below live on `queue`.
-final class SlotWatcher: @unchecked Sendable {
-    private let root: URL
-    private let queue = DispatchQueue(label: "percolator.slots.watch")
-    private let onChange: @Sendable () -> Void
-    private var sources: [String: any DispatchSourceFileSystemObject] = [:]
-    private var timer: (any DispatchSourceTimer)?
-    private var stopped = false
-
-    init(root: URL, interval: Duration, beforeArming: (@Sendable () -> Void)? = nil, onChange: @escaping @Sendable () -> Void) {
-        self.root = root
-        self.onChange = onChange
-        queue.async { [self] in
-            guard !stopped else { return }
-            beforeArming?()
-            rearm()
-            let timer = DispatchSource.makeTimerSource(queue: queue)
-            let tick = DispatchTimeInterval.milliseconds(max(1, Int(interval / .milliseconds(1))))
-            timer.schedule(deadline: .now() + tick, repeating: tick)
-            timer.setEventHandler { [weak self] in
-                guard let self, !stopped else { return }
-                rearm()
-                onChange()
-            }
-            timer.resume()
-            self.timer = timer
-        }
-    }
-
-    /// Returns once the directories that existed at `init` are watched (or the watcher was stopped): `queue` is serial,
-    /// so this runs after the arming block.
-    func armed() async {
-        await withCheckedContinuation { continuation in
-            queue.async { continuation.resume() }
-        }
-    }
-
-    func stop() {
-        queue.async { [self] in
-            stopped = true
-            timer?.cancel()
-            timer = nil
-            for source in sources.values { source.cancel() }
-            sources = [:]
-        }
-    }
-
-    /// Opens a source for every watched directory that exists and has none yet.
-    private func rearm() {
-        let pools = root.appending(path: "pools", directoryHint: .isDirectory)
-        var paths = [pools.path]
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: pools.path)) ?? []
-        for name in names where !name.hasPrefix(".") {
-            let pool = pools.appending(path: name, directoryHint: .isDirectory)
-            paths.append(pool.path)
-            paths.append(pool.appending(path: "tickets", directoryHint: .isDirectory).path)
-        }
-        for path in paths where sources[path] == nil {
-            let fd = Darwin.open(path, O_EVTONLY | O_CLOEXEC)
-            guard fd >= 0 else { continue }
-            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: queue)
-            source.setEventHandler { [weak self, weak source] in
-                guard let self, let source, !stopped else { return }
-                if !source.data.isDisjoint(with: [.rename, .delete]) {
-                    // The directory went away or moved: watch whatever takes its place.
-                    source.cancel()
-                    sources[path] = nil
-                }
-                rearm()
-                onChange()
-            }
-            source.setCancelHandler { _ = Darwin.close(fd) }
-            source.resume()
-            sources[path] = source
-        }
     }
 }
 

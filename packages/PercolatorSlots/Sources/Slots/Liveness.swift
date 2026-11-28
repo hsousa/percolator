@@ -10,6 +10,12 @@ public enum Liveness: Sendable {
     /// with `ESRCH`.
     case pidAlive
 
+    /// The CLI's read paths (`status`, `watch`): `XCSLOT_LIVENESS=pid` -> `.pidAlive` (a client whose test tickets hold no
+    /// lock, e.g. the daemon's UI tests), else `.flock`.
+    public static func cli(environment: [String: String]) -> Liveness {
+        environment["XCSLOT_LIVENESS"] == "pid" ? .pidAlive : .flock
+    }
+
     /// Whether the ticket at `path` (owned by `pid`) has a live owner. Under `.flock`, an unlocked probe means stale.
     /// The probe's lock drops when its fd closes, before anyone else can see it. Only `ENOENT` on open means gone; any
     /// other open failure (`EACCES`, `EMFILE`, …) falls back to the owner's pid (from the file name): live unless it no

@@ -44,7 +44,7 @@ struct OutsideBuildCLITests {
         let status = try await box.run(["status"])
         #expect(status.job.stdout.contains("folder in use by a build outside xcslot (pid \(outside.pid))"), "\(status.job.stdout)")
         let json = try await box.run(["status", "--json"])
-        #expect(json.job.stdout.contains(#""outsideHolds""#), "\(json.job.stdout)")
+        #expect(json.job.stdout.contains(#""kind":"outside""#), "\(json.job.stdout)")
         #expect(box.orderLines() == ["o-locked", "other"])
 
         box.go("o")

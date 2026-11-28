@@ -51,7 +51,13 @@ public struct RunOptions: Sendable, Equatable {
 
 public enum CLICommand: Sendable, Equatable {
     case run(RunOptions)
-    case status(json: Bool, pool: String?)
+    /// `status [--json] [--api N] [--pool P]`: `api` = the JSON version asked for (nil = current).
+    case status(json: Bool, pool: String?, api: Int? = nil)
+    /// `watch --json [--api N] [--pool P] [--devices]` (ADR 0030): `status --json` lines, one per change, until killed or
+    /// its parent exits.
+    case watch(pool: String?, api: Int?, devices: Bool)
+    /// `api [--json]`: the JSON API versions this binary prints.
+    case api(json: Bool)
     /// `history [--json] [--pool P]`: finished queued runs (`RunHistory`).
     case history(json: Bool, pool: String?)
     /// `--clear` → `worktree` empty, `clear` true. `duration` nil = the default (30 min).
@@ -93,7 +99,9 @@ public enum CLIParse {
     public static let usage = """
         usage: xcslot run [--pool P] [--weight N|auto[:N]] [--label L] [--max-wait D] [--no-wait]
                           [--max-run D] [--max-idle D] -- cmd args…
-               xcslot status [--json] [--pool P]
+               xcslot status [--json [--api N]] [--pool P]
+               xcslot watch --json [--api N] [--pool P] [--devices]     status JSON lines, one per change
+               xcslot api [--json]                                    JSON API versions
                xcslot history [--json] [--pool P]
                xcslot prioritize <worktree> [--for D] | xcslot prioritize --clear
                xcslot sim register <udid> [--worktree PATH] | sim list [--json] | sim prune
@@ -114,8 +122,20 @@ public enum CLIParse {
         switch verb {
         case "run": return .run(try parseRun(&rest, environment: environment))
         case "status":
-            let (json, pool) = try parseListing(verb, &rest)
-            return .status(json: json, pool: pool)
+            let (json, pool, api, _) = try parseQueueListing(verb, &rest, watch: false)
+            if api != nil, !json { throw UsageError("status: --api needs --json") }
+            return .status(json: json, pool: pool, api: api)
+        case "watch":
+            let (json, pool, api, devices) = try parseQueueListing(verb, &rest, watch: true)
+            guard json else { throw UsageError("watch: needs --json (it has no text form)") }
+            return .watch(pool: pool, api: api, devices: devices)
+        case "api":
+            var json = false
+            while let arg = rest.next() {
+                guard arg == "--json" else { throw UsageError("api: unexpected argument '\(arg)'") }
+                json = true
+            }
+            return .api(json: json)
         case "history":
             let (json, pool) = try parseListing(verb, &rest)
             return .history(json: json, pool: pool)
@@ -137,7 +157,27 @@ public enum CLIParse {
         }
     }
 
-    /// `[--json] [--pool P]` of `status` and `history`.
+    /// `[--json] [--api N] [--pool P]` of `status` and `watch`; `--devices` only for `watch` (`status` always probes them).
+    static func parseQueueListing(
+        _ verb: String, _ rest: inout ArgumentCursor, watch: Bool
+    ) throws(UsageError) -> (json: Bool, pool: String?, api: Int?, devices: Bool) {
+        var json = false, pool: String?, api: Int?, devices = false
+        while let arg = rest.next() {
+            switch arg {
+            case "--json": json = true
+            case "--pool": pool = try validPool(try rest.value(for: arg))
+            case "--api":
+                let text = try rest.value(for: arg)
+                guard let version = Int(text), version > 0 else { throw UsageError("\(verb): invalid --api '\(text)'") }
+                api = version
+            case "--devices" where watch: devices = true
+            default: throw UsageError("\(verb): unexpected argument '\(arg)'")
+            }
+        }
+        return (json, pool, api, devices)
+    }
+
+    /// `[--json] [--pool P]` of `history`.
     static func parseListing(_ verb: String, _ rest: inout ArgumentCursor) throws(UsageError) -> (json: Bool, pool: String?) {
         var json = false, pool: String?
         while let arg = rest.next() {

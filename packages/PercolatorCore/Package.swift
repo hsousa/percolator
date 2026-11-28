@@ -37,6 +37,7 @@ let package = Package(
                 "PercolatorStore",
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
                 .product(name: "Slots", package: "PercolatorSlots"),
+                .product(name: "SlotsClient", package: "PercolatorSlots"),
             ],
             // Agent notes (AGENTS.md + its CLAUDE.md stub) next to the code they describe; not sources or resources.
             // Add a directory here when it gets its own AGENTS.md.
@@ -138,6 +139,7 @@ let package = Package(
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
                 .product(name: "PercolatorClient", package: "PercolatorClient"),
                 .product(name: "Slots", package: "PercolatorSlots"),
+                .product(name: "SlotsClient", package: "PercolatorSlots"),
             ],
             // Read straight from the source tree via #filePath (see ClaudeFixtures), not bundled.
             exclude: ["Fixtures"],

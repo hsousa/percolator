@@ -1,8 +1,23 @@
 import Foundation
 import PercolatorProtocol
 import Slots
+import SlotsClient
 import Testing
 @testable import PercolatorCore
+
+extension SlotSessionMapper {
+    /// A store snapshot as `xcslot watch` prints it (`StatusDocument`, holds at `now`, through its JSON), then mapped: the
+    /// scenarios below pin that the daemon shows the jobs, holds and order it showed when it read the store itself.
+    static func map(
+        _ snapshot: StoreSnapshot, sessions: [Session], projects: [Project], now: Date = Date(),
+        caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume },
+        isCheckoutRoot: (String) -> Bool = WorkspaceIdentity.isCheckoutRoot
+    ) -> SlotSnapshot {
+        let line = try! SlotsAPI.line(StatusDocument.make(snapshot, now: now, includeDevices: false))
+        guard case .status(let status) = SlotsWatchLine.decode(line) else { fatalError("not a status line: \(line)") }
+        return map(status, sessions: sessions, projects: projects, caseInsensitive: caseInsensitive, isCheckoutRoot: isCheckoutRoot)
+    }
+}
 
 @Suite(.timeLimit(.minutes(1))) struct SlotSessionMapperTests {
     static let host = HostID(rawValue: "t")

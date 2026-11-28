@@ -1,11 +1,13 @@
 import Foundation
 import Slots
+import SlotsClient
 
-/// `xcslot status [--json] [--pool P]`: per pool `name used/budget`, then `running|waiting  project/worktree  label
-/// weight  age` rows. `xcode` (or the `--pool` pool) is listed even when it has no directory yet.
+/// `xcslot status [--json [--api N]] [--pool P]`: JSON = the `api: 1` document (`StatusDocument`, one line). Text: per
+/// pool `name used/budget`, then `running|waiting  project/worktree  label  weight  age` rows. `xcode` (or the `--pool` pool) is listed even when it has no directory yet.
 enum StatusCommand {
-    static func run(json: Bool, pool filter: String?, environment: [String: String]) -> Int32 {
-        let store = SlotStore(root: SlotStore.defaultRoot(environment: environment))
+    static func run(json: Bool, pool filter: String?, api: Int? = nil, environment: [String: String]) -> Int32 {
+        if json, let refusal = APIVersion.refusal(api) { return refusal }
+        let store = SlotStore(root: SlotStore.defaultRoot(environment: environment), liveness: .cli(environment: environment))
         var snapshot: StoreSnapshot
         do {
             snapshot = try store.snapshot(environment: environment)
@@ -13,15 +15,7 @@ enum StatusCommand {
             Console.error("xcslot: queue unavailable (\(error.reason))")
             return ExitCode.failure
         }
-        let wanted = filter ?? PoolConfig.xcodePool
-        if !snapshot.pools.contains(where: { $0.name == wanted }) {
-            let empty = StoreSnapshot.Pool(
-                name: wanted, budget: store.budget(pool: wanted, environment: environment), running: [], waiting: [],
-                memory: MemoryGate.gatingLevel(pool: wanted, environment: environment)
-            )
-            snapshot.pools.append(empty)
-            snapshot.pools.sort { PoolRank.rank($0.name) < PoolRank.rank($1.name) }
-        }
+        snapshot = store.listing(filter ?? PoolConfig.xcodePool, in: snapshot, environment: environment)
         // The header's level: the snapshot's own (one read), unless no gated pool is listed.
         let memory = snapshot.pools.lazy.compactMap(\.memory).first
             ?? MemoryGate.level(pool: PoolConfig.xcodePool, environment: environment)
@@ -30,7 +24,7 @@ enum StatusCommand {
         snapshot.devices = (try? store.devices.snapshot()) ?? []
         if json {
             do {
-                Console.out(try JSONOutput.encode(snapshot))
+                Console.out(try SlotsAPI.line(StatusDocument.make(snapshot)))
             } catch {
                 Console.error("xcslot: \(error.reason)")
                 return ExitCode.failure

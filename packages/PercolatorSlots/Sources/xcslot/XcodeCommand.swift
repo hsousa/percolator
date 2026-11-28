@@ -25,11 +25,14 @@ enum XcodeCommand {
         return ExitCode.ok
     }
 
+    /// Also the active and selected bundles wherever they live (an unindexed folder or volume); the selected one only
+    /// outside tests (`XCSLOT_XCODE_DIRS`: it is this Mac's).
     static func installed(environment: [String: String]) -> [InstalledXcode] {
-        XcodeInventory.list(
-            candidates: candidates(environment: environment), selected: selected(),
-            active: environment[XcodeShimChoice.variable].flatMap { $0.isEmpty ? nil : $0 }
-        )
+        let selected = selected()
+        let active = environment[XcodeShimChoice.variable].flatMap { $0.isEmpty ? nil : $0 }
+        let testing = environment[searchVariable].map { !$0.isEmpty } ?? false
+        let own = [active, testing ? nil : selected].compactMap { $0.flatMap(XcodeInventory.appPath(developerDir:)) }
+        return XcodeInventory.list(candidates: candidates(environment: environment) + own, selected: selected, active: active)
     }
 
     /// The shims' choice from the `.xcode-version` nearest `directory` (up to its checkout's top).

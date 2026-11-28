@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 @testable import Slots
+import SlotsClient
 import Testing
 
 /// Fake `tart` (`XCSLOT_TART`) and `xcodebuild`, installed as in `VMTestCLITests`: one fixed path, behaviour from files in
@@ -95,15 +96,32 @@ private enum FakeImageTart {
     static let current = "xcslot-golden-27C5001"
     static let ref = "ghcr.io/cirruslabs/macos-golden-gate-xcode:27.2"
 
+    static let tags = ["27", "27.1", "27.2", "27-beta-6", "latest"]
+
+    /// Installed Xcodes are fixture bundles in `apps` (`XCSLOT_XCODE_DIRS`): by default the host's 27.2 (27C5001). The
+    /// registry's tags come from `tags.json` (`XCSLOT_VM_TAGS_FILE`).
     struct Fixture {
         let box: CLISandbox
         let vm: URL
+        let apps: URL
 
-        init(rows: [String] = []) throws {
+        init(rows: [String] = [], tags: [String] = VMImageCLITests.tags) throws {
             box = try CLISandbox(budget: 1)
             vm = try box.makeDir("vm")
             _ = try box.makeDir("vm/pids")
+            apps = try box.makeDir("apps")
             try Data(rows.map { "\($0)\n" }.joined().utf8).write(to: vm.appending(path: "rows"))
+            try xcode("Xcode.app", version: "27.2", build: "27C5001")
+            try setTags(tags)
+        }
+
+        func xcode(_ name: String, version: String, build: String) throws {
+            try XcodeFixtures(dir: box.dir).app(name, folder: "apps", version: version, build: build)
+        }
+
+        func setTags(_ tags: [String]) throws {
+            let body = try JSONSerialization.data(withJSONObject: ["name": "cirruslabs/macos-golden-gate-xcode", "tags": tags])
+            try body.write(to: vm.appending(path: "tags.json"))
         }
 
         func set(_ name: String, _ text: String = "") throws { try Data(text.utf8).write(to: vm.appending(path: name)) }
@@ -112,7 +130,8 @@ private enum FakeImageTart {
             let fakes = FakeImageTart.directory.path
             return [
                 "XCSLOT_TART": "\(fakes)/tart", "FAKE_VM_DIR": vm.path, "PATH": "\(fakes):/usr/bin:/bin", "HOME": box.dir.path,
-                "XCSLOT_VM_POLL": "0.05", "XCSLOT_VM_FREE_BYTES": "200000000000",
+                "XCSLOT_VM_POLL": "0.05", "XCSLOT_VM_FREE_BYTES": "200000000000", "XCSLOT_XCODE_DIRS": apps.path,
+                "XCSLOT_VM_TAGS_FILE": vm.appending(path: "tags.json").path, "DEVELOPER_DIR": "",
             ].merging(extra) { $1 }
         }
 
@@ -329,10 +348,12 @@ private enum FakeImageTart {
     @Test func aVersionWithoutATagNeedsASource() async throws {
         let fixture = try Fixture()
         try fixture.set("host-version", "Xcode 28.0 beta\nBuild version 27C5001\n")
-        let refused = try await fixture.run(["create"])
+        let unlisted = try fixture.box.makeDir("no-apps")
+        let refused = try await fixture.run(["create"], env: ["XCSLOT_XCODE_DIRS": unlisted.path])
         #expect(refused.status == 1)
         #expect(refused.job.stderr.contains("pass --source"), "\(refused.job.stderr)")
-        let named = try await fixture.run(["create", "--source", "reg/x:beta"])
+        #expect(fixture.lines("calls").isEmpty)
+        let named = try await fixture.run(["create", "--source", "reg/x:beta"], env: ["XCSLOT_XCODE_DIRS": unlisted.path])
         #expect(named.status == 0, "\(named.job.stderr)")
     }
 
@@ -447,5 +468,119 @@ private enum FakeImageTart {
         let result = try await fixture.run(["create"])
         #expect(result.status == 1)
         #expect(result.job.stderr.contains("tart delete \(Self.current).tmp"), "\(result.job.stderr)")
+    }
+
+    // MARK: ADR 0031: any installed Xcode, tag pre-check, `update` spares installed Xcodes
+
+    @Test func createWithXcodeBuildsThatXcodesImageFromItsBetaTag() async throws {
+        let fixture = try Fixture(tags: Self.tags + ["27.3-beta-2"])
+        try fixture.xcode("Xcode-27.3-beta-2.app", version: "27.3", build: "27C5050a")
+        try fixture.set("guest-version", "Xcode 27.3\nBuild version 27C5050a\n")
+        let result = try await fixture.run(["create", "--xcode", "27.3 beta 2"])
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(fixture.lines("calls").first == "pull ghcr.io/cirruslabs/macos-golden-gate-xcode:27.3-beta-2")
+        #expect(fixture.names == ["xcslot-golden-27C5050a"])
+    }
+
+    @Test func aMissingTagFailsBeforeAnyPullAndListsTheTags() async throws {
+        let fixture = try Fixture()
+        try fixture.xcode("Xcode-27.3-beta-2.app", version: "27.3", build: "27C5050a")
+        let result = try await fixture.run(["create", "--xcode", "27C5050a", "--json"])
+        #expect(result.status == 1)
+        #expect(fixture.lines("calls").isEmpty)
+        #expect(result.job.stderr.contains("xcslot: vm image create failed: no registry image of Xcode 27.3 beta 2 (27C5050a)"),
+                "\(result.job.stderr)")
+        #expect(result.job.stderr.contains("pass --source"))
+        let document = try SlotsAPI.decoder().decode(SlotsVMImageSource.self, from: Data(result.job.stdout.utf8))
+        #expect(document.tag == "27.3-beta-2" && document.xcodeBuild == "27C5050a")
+        #expect(document.tags == Self.tags.sorted())
+        // Without --json: stderr only.
+        let text = try await fixture.run(["update", "--xcode", "27C5050a"])
+        #expect(text.status == 1 && text.job.stdout.isEmpty)
+    }
+
+    @Test func anXcodeThatIsNotInstalledIsRefused() async throws {
+        let fixture = try Fixture()
+        for verb in ["create", "update", "status"] {
+            let result = try await fixture.run([verb, "--xcode", "28.0"])
+            #expect(result.status == 1)
+            #expect(result.job.stderr.contains("no installed Xcode matches '28.0' (xcslot xcode list)"), "\(result.job.stderr)")
+        }
+        #expect(fixture.lines("calls").isEmpty)
+    }
+
+    @Test func anUnreachableRegistryIsANoteAndThePullGoesAhead() async throws {
+        let fixture = try Fixture()
+        let result = try await fixture.run(["create"], env: ["XCSLOT_VM_TAGS_FILE": fixture.box.dir.appending(path: "absent").path])
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(result.job.stderr.contains("xcslot: vm image: cannot read the registry's tags"), "\(result.job.stderr)")
+        #expect(fixture.lines("calls").first == "pull \(Self.ref)")
+    }
+
+    /// Decided from the Xcodes on disk, never a home's store: two homes keep the same images.
+    @Test func updateKeepsEveryInstalledXcodesImageInEveryHome() async throws {
+        let fixture = try Fixture(rows: [
+            "local \(Self.current) 85", "local xcslot-golden-27B52 80", "local xcslot-golden-26A1 80", "local xcslot-golden-26B2 80",
+        ])
+        try fixture.xcode("Xcode-27.1.app", version: "27.1", build: "27B52")
+        let held = try #require(try VMImageLock.acquire(folder: fixture.box.vmImages, image: "xcslot-golden-26B2", shared: true))
+        for home in ["home-a", "home-b"] {
+            let dir = try fixture.box.makeDir(home)
+            let result = try await fixture.run(["update"], env: ["XCSLOT_HOME": dir.path])
+            #expect(result.status == 0, "\(result.job.stderr)")
+            #expect(fixture.names == ["xcslot-golden-26B2", "xcslot-golden-27B52", Self.current], "\(home)")
+        }
+        #expect(!fixture.lines("calls").contains { $0.hasPrefix("pull") })
+        held.release()
+        // Its Xcode uninstalled: the next update deletes the image.
+        try FileManager.default.removeItem(at: fixture.apps.appending(path: "Xcode-27.1.app"))
+        #expect(try await fixture.run(["update"]).status == 0)
+        #expect(fixture.names == [Self.current])
+    }
+
+    @Test func updateWithAnUnreadableXcodeDeletesNoImage() async throws {
+        let fixture = try Fixture(rows: ["local \(Self.current) 85", "local xcslot-golden-26A1 80", "local xcslot-golden-25A1.tmp 80"])
+        try XcodeFixtures(dir: fixture.box.dir).app("Xcode-odd.app", folder: "apps", version: nil, build: nil, infoVersion: "27.1")
+        let result = try await fixture.run(["update"])
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(fixture.names == ["xcslot-golden-26A1", Self.current])
+        #expect(result.job.stderr.contains("keeping every image"), "\(result.job.stderr)")
+    }
+
+    @Test func statusWithXcodeReportsThatXcodesImage() async throws {
+        let fixture = try Fixture(rows: ["local xcslot-golden-27B52 80"])
+        try fixture.xcode("Xcode-27.1.app", version: "27.1", build: "27B52")
+        let result = try await fixture.run(["status", "--json", "--xcode", "27.1"])
+        #expect(result.status == 0, "\(result.job.stderr)")
+        let status = try JSONDecoder().decode(VMImagePlan.Status.self, from: Data(result.job.stdout.utf8))
+        #expect(status.current && status.currentBuild == "27B52")
+        let active = try await fixture.run(["status", "--json"])
+        #expect(try JSONDecoder().decode(VMImagePlan.Status.self, from: Data(active.job.stdout.utf8)).current == false)
+        let text = try await fixture.run(["status", "--xcode", "27.2"])
+        #expect(text.job.stdout.contains("no image for Xcode 27.2 (27C5001): xcslot vm image create --xcode 27.2"), "\(text.job.stdout)")
+    }
+
+    /// Unreadable tags: a note only when a pull follows; an unmapped Xcode is refused without one.
+    @Test func theOfflineNoteOnlyPrecedesAPull() async throws {
+        let fixture = try Fixture()
+        try fixture.xcode("Xcode-beta.app", version: "27.3", build: "27C5050a")
+        let result = try await fixture.run(["create", "--xcode", "27C5050a"], env: ["XCSLOT_VM_TAGS_FILE": fixture.box.dir.appending(path: "absent").path])
+        #expect(result.status == 1)
+        #expect(!result.job.stderr.contains("pulling anyway"), "\(result.job.stderr)")
+        #expect(result.job.stderr.contains("(tags unreadable)"), "\(result.job.stderr)")
+        try fixture.setTags([])
+        let empty = try await fixture.run(["create", "--xcode", "27C5050a"])
+        #expect(empty.job.stderr.contains("(no tags)"), "\(empty.job.stderr)")
+    }
+
+    /// The active Xcode in an unsearched folder (`DEVELOPER_DIR`): its bundle gives the beta number, hence the tag.
+    @Test func anUnlistedActiveBetaFindsItsTag() async throws {
+        let fixture = try Fixture(tags: Self.tags + ["27.4-beta-1"])
+        let app = try XcodeFixtures(dir: fixture.box.dir).app("Xcode-27.4-beta-1.app", folder: "volume", version: "27.4", build: "27D5001a")
+        try fixture.set("host-version", "Xcode 27.4\nBuild version 27D5001a\n")
+        try fixture.set("guest-version", "Xcode 27.4\nBuild version 27D5001a\n")
+        let result = try await fixture.run(["create"], env: ["DEVELOPER_DIR": app + "/Contents/Developer"])
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(fixture.lines("calls").first == "pull ghcr.io/cirruslabs/macos-golden-gate-xcode:27.4-beta-1")
     }
 }

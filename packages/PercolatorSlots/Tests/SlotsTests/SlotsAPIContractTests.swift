@@ -139,6 +139,26 @@ import Testing
         #expect(throws: DecodingError.self) { try SlotsAPI.decoder().decode(SlotsXcodes.self, from: Data(#"{"xcodes":[]}"#.utf8)) }
     }
 
+    /// `vm image create|update --json` when the registry has no image of the Xcode (ADR 0031): `tag` null when none maps.
+    @Test func theMissingSourceDocumentIsPinned() throws {
+        let document = SlotsVMImageSource(
+            xcodeVersion: "27.3", xcodeBuild: "27C5050a", beta: true, betaNumber: 2, tag: "27.3-beta-2", repository: "reg/x",
+            tags: ["27", "27.2"], hint: "pass --source <ref>"
+        )
+        let golden = #"{"api":1,"beta":true,"betaNumber":2,"hint":"pass --source <ref>","kind":"vmImageSource","repository":"reg/x","#
+            + #""tag":"27.3-beta-2","tags":["27","27.2"],"xcodeBuild":"27C5050a","xcodeVersion":"27.3"}"#
+        #expect(try SlotsAPI.line(document) == golden)
+        #expect(try SlotsAPI.decoder().decode(SlotsVMImageSource.self, from: Data(golden.utf8)) == document)
+        var unmapped = document
+        unmapped.tag = nil
+        unmapped.betaNumber = nil
+        let line = try SlotsAPI.line(unmapped)
+        #expect(line.contains(#""tag":null"#) && !line.contains("betaNumber"), "\(line)")
+        let lenient = #"{"api":1,"kind":"vmImageSource","tags":["27",3],"tag":7,"future":true}"#
+        #expect(try SlotsAPI.decoder().decode(SlotsVMImageSource.self, from: Data(lenient.utf8))
+            == SlotsVMImageSource(xcodeVersion: "", xcodeBuild: "", tag: nil, repository: "", tags: ["27"], hint: ""))
+    }
+
     @Test func theXcodeListParses() throws {
         func parse(_ args: [String]) throws -> CLICommand { try CLIParse.parse(args, environment: [:]) }
         #expect(try parse(["xcode", "list"]) == .xcodeList(json: false, api: nil))

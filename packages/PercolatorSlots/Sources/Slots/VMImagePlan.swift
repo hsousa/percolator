@@ -1,10 +1,11 @@
 import Foundation
+import SlotsClient
 
 /// Pure decisions of `xcslot vm image` (ADR 0029): the golden images, one per Xcode build, shared by every project; the
 /// I/O is `Sources/xcslot/VMImage*.swift`.
 public enum VMImagePlan {
     public enum Command: Equatable, Sendable {
-        case create(Options), update(Options), status(json: Bool), delete(build: String?)
+        case create(Options), update(Options), status(json: Bool, xcode: String? = nil), delete(build: String?)
         /// Hidden: the part of `create`/`update` that holds the VM seat.
         case stage([String])
     }
@@ -14,11 +15,21 @@ public enum VMImagePlan {
         public var source: String?
         public var cpu: Int
         public var memory: Int
+        /// `--xcode <version|build|path>`; nil = the active Xcode.
+        public var xcode: String?
+        /// `--json [--api N]`: a failed source check prints `SlotsVMImageSource`.
+        public var json: Bool
+        public var api: Int?
 
-        public init(source: String? = nil, cpu: Int = 4, memory: Int = 8192) {
+        public init(
+            source: String? = nil, cpu: Int = 4, memory: Int = 8192, xcode: String? = nil, json: Bool = false, api: Int? = nil
+        ) {
             self.source = source
             self.cpu = cpu
             self.memory = memory
+            self.xcode = xcode
+            self.json = json
+            self.api = api
         }
     }
 
@@ -104,7 +115,6 @@ public enum VMImagePlan {
         return !version.isEmpty && version.allSatisfy { $0.isASCII && ($0.isNumber || $0 == ".") } ? version : nil
     }
 
-    public static func sourceRef(xcodeVersion: String) -> String { "\(sourceRepository):\(xcodeVersion)" }
     public static func name(build: String) -> String { VMPlan.imagePrefix + build }
     public static func temporaryName(build: String) -> String { name(build: build) + temporarySuffix }
 
@@ -135,11 +145,115 @@ public enum VMImagePlan {
         name.hasSuffix(temporarySuffix) ? String(name.dropLast(temporarySuffix.count)) : name
     }
 
-    /// Of the local VMs, what `update` deletes (golden images and temporary clones other than the current image) and what it
-    /// spares because it is in use (`inUse` = locked image names).
-    public static func updatePlan(names: [String], currentBuild: String, inUse: Set<String>) -> (delete: [String], inUse: [String]) {
-        let current = name(build: currentBuild)
-        let superseded = names.filter { $0 != current && build(ofImage: lockedImage(of: $0)) != nil }.sorted()
+    public enum SourceCheck: Equatable, Sendable {
+        case found(String)
+        case missing(SlotsVMImageSource)
+    }
+
+    public static func sourceRef(tag: String) -> String { "\(sourceRepository):\(tag)" }
+    /// The Cirrus tag of `xcode` (ADR 0031): a release is its version without trailing zeros (`27.0` -> `27`), a beta
+    /// `<that>-beta-<n>` (`27-beta-6`, `27.3-beta-2`); nil for a beta without its number or an unreadable version.
+    public static func tag(for xcode: InstalledXcode) -> String? {
+        let parts = xcode.version.split(separator: ".", omittingEmptySubsequences: false)
+        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }) else { return nil }
+        let version = XcodeOrder.trimmed(parts.compactMap { Int($0) }).map(String.init).joined(separator: ".")
+        guard xcode.beta else { return version }
+        return xcode.betaNumber.map { "\(version)-beta-\($0)" }
+    }
+
+    /// Whether the registry has an image of `xcode` (`tags` nil = unreadable: trust the mapped tag, the pull will tell).
+    public static func checkSource(xcode: InstalledXcode, tags: [String]?) -> SourceCheck {
+        let tag = tag(for: xcode)
+        if let tag, tags?.contains(tag) ?? true { return .found(sourceRef(tag: tag)) }
+        return .missing(SlotsVMImageSource(
+            xcodeVersion: xcode.version, xcodeBuild: xcode.build, beta: xcode.beta, betaNumber: xcode.betaNumber, tag: tag,
+            repository: sourceRepository, tags: (tags ?? []).sorted(),
+            hint: "pass --source <ref> (an image of Xcode \(xcode.build)), e.g. \(sourceRepository):<tag>"
+        ))
+    }
+
+    /// The registry's `GET /v2/<repo>/tags/list` body.
+    public static func parse(tagList: Data) -> [String]? {
+        struct List: Decodable { var tags: [String]? }
+        return (try? JSONDecoder().decode(List.self, from: tagList)).map { $0.tags ?? [] }
+    }
+
+    /// The registry's anonymous token answer.
+    public static func parse(tokenResponse: Data) -> String? {
+        struct Token: Decodable { var token: String? }
+        return (try? JSONDecoder().decode(Token.self, from: tokenResponse))?.token.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    public static let registry = "https://ghcr.io"
+
+    /// The next page of a tag list from its `Link` header; only a path on the same registry.
+    public static func nextPage(link: String?) -> String? {
+        guard let link else { return nil }
+        for value in link.split(separator: ",") where value.contains(#"rel="next""#) {
+            guard let open = value.firstIndex(of: "<"), let close = value[open...].firstIndex(of: ">") else { return nil }
+            let target = value[value.index(after: open)..<close]
+            return target.hasPrefix("/v2/") ? registry + target : nil
+        }
+        return nil
+    }
+
+    /// 1000 tags a page: a list longer than this many pages is not Cirrus'.
+    public static let maxTagPages = 20
+
+    /// The repository's tags through `fetch` (GET `url` with the bearer token -> body and `Link` header, nil = failed):
+    /// an anonymous pull token, then every `tags/list` page. Nil when any step fails or the pages don't end.
+    public static func readTags(fetch: (URL, String?) -> (data: Data, link: String?)?) -> [String]? {
+        let repository = String(sourceRepository.drop { $0 != "/" }.dropFirst())
+        guard let tokenURL = URL(string: "\(registry)/token?scope=repository:\(repository):pull"),
+              let answer = fetch(tokenURL, nil), let token = parse(tokenResponse: answer.data) else { return nil }
+        var next: String? = "\(registry)/v2/\(repository)/tags/list?n=1000"
+        var tags: [String] = []
+        for _ in 0..<maxTagPages {
+            guard let page = next else { return tags }
+            guard let url = URL(string: page), let answer = fetch(url, token), let list = parse(tagList: answer.data) else { return nil }
+            tags += list
+            next = nextPage(link: answer.link)
+        }
+        return next == nil ? tags : nil
+    }
+
+    /// The installed Xcode `text` names: a path (`.app` or its developer dir; read from disk when not listed), else a
+    /// version or build matched as `.xcode-version` is.
+    public static func xcode(matching text: String, in installed: [InstalledXcode], read: (String) -> InstalledXcode?) -> InstalledXcode? {
+        if text.contains("/") {
+            guard let app = XcodeInventory.appPath(developerDir: text) else { return nil }
+            return installed.first { $0.path == app } ?? read(app)
+        }
+        return XcodeVersionFile.parse(text).flatMap { XcodeVersionFile.match($0, in: installed) }
+    }
+
+    /// The Xcode `xcodebuild -version` reports (the active one): its listed bundle (the active, then the selected one
+    /// first) for the beta facts, else what the output says.
+    public static func activeXcode(versionOutput: String, installed: [InstalledXcode]) -> InstalledXcode? {
+        guard let build = VMPlan.xcodeBuild(versionOutput: versionOutput) else { return nil }
+        let same = installed.filter { $0.build == build }
+        if let listed = same.first(where: \.active) ?? same.first(where: \.selected) ?? same.first { return listed }
+        return InstalledXcode(
+            path: "", version: xcodeVersion(versionOutput: versionOutput) ?? "", build: build,
+            beta: XcodeInventory.isBeta(build: build, name: "")
+        )
+    }
+
+    /// The builds whose images `update` keeps: every installed Xcode's and the one it builds. Nil = keep every finished
+    /// image: no Xcode found, or one whose build can't be read (nothing proves an image unneeded).
+    public static func keptBuilds(installed: [InstalledXcode], building: String) -> Set<String>? {
+        guard !installed.isEmpty, installed.allSatisfy({ !$0.build.isEmpty }) else { return nil }
+        return Set(installed.map(\.build) + [building])
+    }
+
+    /// Of the local VMs, what `update` deletes (temporary clones, and golden images of a build not in `keep`; nil keeps
+    /// every finished image) and what it spares because it is in use (`inUse` = locked image names).
+    public static func updatePlan(names: [String], keep: Set<String>?, inUse: Set<String>) -> (delete: [String], inUse: [String]) {
+        let superseded = names.filter { name in
+            guard let build = build(ofImage: lockedImage(of: name)) else { return false }
+            if name.hasSuffix(temporarySuffix) { return true }
+            return keep.map { !$0.contains(build) } ?? false
+        }.sorted()
         return (
             superseded.filter { !inUse.contains(lockedImage(of: $0)) }, superseded.filter { inUse.contains(lockedImage(of: $0)) }
         )

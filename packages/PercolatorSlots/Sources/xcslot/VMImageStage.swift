@@ -67,7 +67,7 @@ struct VMImageStage {
             return error.status
         }
         if let signal = steps.interrupted { return 128 + signal }
-        return options.update ? images.prune(currentBuild: options.build, locks: folder, interrupted: { steps.interrupted }) : ExitCode.ok
+        return options.update ? images.prune(building: options.build, locks: folder, environment: environment, interrupted: { steps.interrupted }) : ExitCode.ok
     }
 
     private func create(_ folder: URL) throws(Failure) {
@@ -176,7 +176,7 @@ struct VMImageStage {
         guard guest == options.build else {
             throw Failure(
                 step: "xcode",
-                why: "the guest's Xcode build (\(guest ?? "unknown")) is not this Mac's (\(options.build)): choose another --source"
+                why: "the guest's Xcode build (\(guest ?? "unknown")) is not the chosen Xcode's (\(options.build)): choose another --source"
             )
         }
     }

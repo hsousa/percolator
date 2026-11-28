@@ -356,12 +356,15 @@ public enum CLIParse {
         case "create": return .create(try parseVMImageOptions(verb, &rest))
         case "update": return .update(try parseVMImageOptions(verb, &rest))
         case "status":
-            var json = false
+            var json = false, xcode: String?
             while let arg = rest.next() {
-                guard arg == "--json" else { throw UsageError("vm image status: unexpected argument '\(arg)'") }
-                json = true
+                switch arg {
+                case "--json": json = true
+                case "--xcode": xcode = try xcodeArgument(&rest)
+                default: throw UsageError("vm image status: unexpected argument '\(arg)'")
+                }
             }
-            return .status(json: json)
+            return .status(json: json, xcode: xcode)
         case "delete":
             let build = rest.next()
             if let build, !VMImagePlan.isBuild(build) { throw UsageError("vm image delete: not an Xcode build: '\(build)'") }
@@ -384,10 +387,24 @@ public enum CLIParse {
                 let text = try rest.value(for: arg)
                 guard let value = Int(text), value > 0 else { throw UsageError("\(arg): not a positive number: '\(text)'") }
                 if arg == "--cpu" { options.cpu = value } else { options.memory = value }
+            case "--xcode": options.xcode = try xcodeArgument(&rest)
+            case "--json": options.json = true
+            case "--api":
+                let text = try rest.value(for: arg)
+                guard let version = Int(text), version > 0 else { throw UsageError("vm image \(verb): invalid --api '\(text)'") }
+                options.api = version
             default: throw UsageError("vm image \(verb): unexpected argument '\(arg)'")
             }
         }
+        if options.api != nil, !options.json { throw UsageError("vm image \(verb): --api needs --json") }
         return options
+    }
+
+    /// `--xcode <version|build|path>`.
+    private static func xcodeArgument(_ rest: inout ArgumentCursor) throws(UsageError) -> String {
+        let text = try rest.value(for: "--xcode")
+        guard !text.isEmpty, !text.hasPrefix("-") else { throw UsageError("--xcode: invalid Xcode '\(text)'") }
+        return text
     }
 
     static func parsePrioritize(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {

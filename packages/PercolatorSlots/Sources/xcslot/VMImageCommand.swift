@@ -1,5 +1,6 @@
 import Foundation
 import Slots
+import SlotsClient
 
 /// `xcslot vm image` (ADR 0029). `status` and `delete` answer at once; building an image becomes
 /// `xcslot run --pool vm -- xcslot vm image stage …` (`VMImageStage`): it boots a VM.
@@ -13,7 +14,7 @@ struct VMImageCommand {
 
     func execute(_ command: VMImagePlan.Command) -> Int32 {
         switch command {
-        case .status(let json): status(json: json)
+        case .status(let json, let xcode): status(json: json, xcode: xcode)
         case .delete(let build): delete(build: build)
         case .create(let options): build(options, update: false)
         case .update(let options): build(options, update: true)
@@ -22,7 +23,17 @@ struct VMImageCommand {
         }
     }
 
-    private func status(json: Bool) -> Int32 {
+    private func status(json: Bool, xcode: String?) -> Int32 {
+        // Unreadable active Xcode: reported as an unknown build; a named one that isn't installed: refused.
+        var chosen: InstalledXcode?
+        if xcode != nil {
+            switch choose(xcode) {
+            case .success(let found): chosen = found
+            case .failure(let refusal): return fail("status", refusal.why)
+            }
+        }
+        // The active build alone: no inventory (Spotlight) on a command the daemon polls.
+        let build = chosen?.build ?? (xcode == nil ? xcodeVersionOutput().flatMap(VMPlan.xcodeBuild) : nil)
         let tart = VMHost.tartPath(environment)
         var images: [VMImagePlan.Image] = []
         var version: String?
@@ -31,7 +42,6 @@ struct VMImageCommand {
             guard let entries = VMImages(tart: tart).entries() else { return fail("status", "tart list failed") }
             images = VMImagePlan.images(entries)
         }
-        let build = xcodeVersionOutput().flatMap(VMPlan.xcodeBuild)
         let status = VMImagePlan.Status(
             tart: tart != nil, tartVersion: version, images: images, current: images.contains { $0.build == build },
             currentBuild: build
@@ -42,10 +52,16 @@ struct VMImageCommand {
         }
         Console.out(tart.map { "tart \(version ?? "(unknown version)") at \($0)" } ?? VMImagePlan.installHint)
         for image in images {
-            let mark = image.build == build ? "  (this Mac's Xcode)" : ""
+            let mark = image.build == build ? (xcode == nil ? "  (this Mac's Xcode)" : "  (that Xcode)") : ""
             Console.out("\(image.name)  \(image.sizeBytes / 1_000_000_000) GB\(mark)")
         }
-        if !status.current { Console.out("no image for this Mac's Xcode (\(build ?? "unknown build")): xcslot vm image create") }
+        if !status.current {
+            if let xcode, let chosen {
+                Console.out("no image for Xcode \(XcodeShimChoice.describe(chosen)) (\(chosen.build)): xcslot vm image create --xcode \(xcode)")
+            } else {
+                Console.out("no image for this Mac's Xcode (\(build ?? "unknown build")): xcslot vm image create")
+            }
+        }
         return ExitCode.ok
     }
 
@@ -72,14 +88,14 @@ struct VMImageCommand {
 
     private func build(_ options: VMImagePlan.Options, update: Bool) -> Int32 {
         let verb = update ? "update" : "create"
+        if options.json, let refusal = APIVersion.refusal(options.api) { return refusal }
         guard let tart = VMHost.tartPath(environment) else { return fail(verb, VMImagePlan.installHint) }
-        guard let output = xcodeVersionOutput(), let build = VMPlan.xcodeBuild(versionOutput: output) else {
-            return fail(verb, "cannot read the Xcode build (xcodebuild -version)")
+        let xcode: InstalledXcode
+        switch choose(options.xcode) {
+        case .success(let found): xcode = found
+        case .failure(let refusal): return fail(verb, refusal.why)
         }
-        let version = VMImagePlan.xcodeVersion(versionOutput: output)
-        guard let source = options.source ?? version.map({ VMImagePlan.sourceRef(xcodeVersion: $0) }) else {
-            return fail(verb, "cannot read the Xcode version (xcodebuild -version): pass --source")
-        }
+        let build = xcode.build
         let images = VMImages(tart: tart)
         guard let entries = images.entries() else { return fail(verb, "tart list failed") }
         let name = VMImagePlan.name(build: build)
@@ -87,7 +103,17 @@ struct VMImageCommand {
         // Nothing to build: no seat needed.
         if entries.contains(where: { $0.source == "local" && $0.name == name }) {
             Console.error("xcslot: vm image: \(name) already exists")
-            return update ? images.prune(currentBuild: build, locks: lockFolder) : ExitCode.ok
+            return update ? images.prune(building: build, locks: lockFolder, environment: environment) : ExitCode.ok
+        }
+        let source: String
+        let checked = options.source.map { (check: VMImagePlan.SourceCheck.found($0), why: "") } ?? checkSource(xcode)
+        switch checked.check {
+        case .found(let ref): source = ref
+        case .missing(let document):
+            if options.json {
+                do { Console.out(try SlotsAPI.line(document)) } catch { return fail(verb, error.localizedDescription) }
+            }
+            return fail(verb, "\(checked.why): \(document.hint)")
         }
         guard let xcslot = ShimsCommand.runningExecutable() else { return fail(verb, "cannot determine the path of the running executable") }
         let stage = VMImageStage.Options(tart: tart, build: build, source: source, cpu: options.cpu, memory: options.memory, update: update)
@@ -100,6 +126,37 @@ struct VMImageCommand {
              "--max-idle", "\(idle.components.seconds)", "--", xcslot, "vm", "image", "stage"] + stage.arguments,
             mask: dispositions.inheritedMask
         )
+    }
+
+    struct Refusal: Error { var why: String }
+
+    /// The Xcode an image is for (ADR 0031): `--xcode` matched among the installed ones, else the active one.
+    private func choose(_ text: String?) -> Result<InstalledXcode, Refusal> {
+        guard let text else {
+            guard let xcode = xcodeVersionOutput().flatMap({ VMImagePlan.activeXcode(versionOutput: $0, installed: installed()) }) else {
+                return .failure(Refusal(why: "cannot read the Xcode build (xcodebuild -version)"))
+            }
+            return .success(xcode)
+        }
+        guard let xcode = VMImagePlan.xcode(matching: text, in: installed(), read: XcodeInventory.read(app:)) else {
+            return .failure(Refusal(why: "no installed Xcode matches '\(text)' (xcslot xcode list)"))
+        }
+        guard VMImagePlan.isBuild(xcode.build) else { return .failure(Refusal(why: "cannot read the build of \(xcode.path)")) }
+        return .success(xcode)
+    }
+
+    private func installed() -> [InstalledXcode] { XcodeCommand.installed(environment: environment) }
+
+    /// The registry pre-check: no download; unreadable tags = a note, the pull of the mapped tag goes ahead.
+    private func checkSource(_ xcode: InstalledXcode) -> (check: VMImagePlan.SourceCheck, why: String) {
+        let tags = VMRegistry.tags(environment: environment)
+        let check = VMImagePlan.checkSource(xcode: xcode, tags: tags)
+        if tags == nil, case .found = check {
+            Console.error("xcslot: vm image: cannot read the registry's tags (\(VMImagePlan.sourceRepository)), pulling anyway")
+        }
+        let which = xcode.version.isEmpty ? "of unknown version" : XcodeShimChoice.describe(xcode)
+        let list = tags.map { $0.isEmpty ? "no tags" : "tags: " + $0.sorted().joined(separator: ", ") } ?? "tags unreadable"
+        return (check, "no registry image of Xcode \(which) (\(xcode.build)) (\(list))")
     }
 
     /// `xcodebuild -version` of the active `DEVELOPER_DIR`, past our own shims.
@@ -129,23 +186,28 @@ struct VMImages {
     @discardableResult
     func delete(_ name: String) -> Bool { SimCommand.run(tart, ["delete", name], timeout: Self.deleteTimeout).status == 0 }
 
-    /// `update`'s deletions, each under its image's lock.
-    func prune(currentBuild: String, locks folder: URL, interrupted: () -> Int32? = { nil }) -> Int32 {
+    /// `update`'s deletions, each under its image's lock: images of no installed Xcode (read from disk now, never a
+    /// home's config) other than `building`'s, and leftover clones.
+    func prune(building: String, locks folder: URL, environment: [String: String], interrupted: () -> Int32? = { nil }) -> Int32 {
         guard let entries = entries() else {
             Console.error("xcslot: vm image update failed: tart list failed")
             return ExitCode.failure
+        }
+        let keep = VMImagePlan.keptBuilds(installed: XcodeCommand.installed(environment: environment), building: building)
+        if keep == nil {
+            Console.error("xcslot: vm image: no installed Xcode found, or one whose build can't be read: keeping every image")
         }
         let names = entries.filter { $0.source == "local" }.map(\.name)
         var locks: [String: VMImageLock] = [:]
         defer { for lock in locks.values { lock.release() } }
         var busy: Set<String> = []
-        for name in VMImagePlan.updatePlan(names: names, currentBuild: currentBuild, inUse: []).delete {
+        for name in VMImagePlan.updatePlan(names: names, keep: keep, inUse: []).delete {
             let image = VMImagePlan.lockedImage(of: name)
             guard locks[image] == nil, !busy.contains(image) else { continue }
             // Unlockable (I/O) counts as in use: never delete what we cannot prove free.
             if let lock = try? VMImageLock.acquire(folder: folder, image: image, shared: false) { locks[image] = lock } else { busy.insert(image) }
         }
-        let plan = VMImagePlan.updatePlan(names: names, currentBuild: currentBuild, inUse: busy)
+        let plan = VMImagePlan.updatePlan(names: names, keep: keep, inUse: busy)
         for name in plan.inUse { Console.error("xcslot: vm image: \(name) is in use, keeping it") }
         var status = ExitCode.ok
         for name in plan.delete {

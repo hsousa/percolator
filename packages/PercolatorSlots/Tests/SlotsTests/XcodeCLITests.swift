@@ -71,6 +71,20 @@ struct XcodeCLITests {
         #expect(try await fixture.box.run(["xcode", "list", "--json", "--api", "9"], env: fixture.env()).status == 64)
     }
 
+    /// An active Xcode (`DEVELOPER_DIR`) outside every searched folder (an unindexed volume) is still listed.
+    @Test func theActiveXcodeIsListedWhereverItLives() async throws {
+        let fixture = try Fixture()
+        let elsewhere = try XcodeFixtures(dir: fixture.box.dir).app("Xcode-27.4-beta-1.app", folder: "volume", version: "27.4", build: "27D5001a")
+        let (status, job) = try await fixture.box.run(["xcode", "list", "--json"], env: fixture.env(["DEVELOPER_DIR": elsewhere + "/Contents/Developer"]))
+        #expect(status == 0, "\(job.stderr)")
+        let xcodes = try SlotsAPI.decoder().decode(SlotsXcodes.self, from: Data(job.stdout.utf8)).xcodes
+        #expect(xcodes.map(\.build) == ["27D5001a", "27C5050a", "27B52"])
+        #expect(xcodes.first?.active == true && xcodes.first?.betaNumber == 1)
+        // Already listed: once.
+        let listed = try await fixture.box.run(["xcode", "list", "--json"], env: fixture.env(["DEVELOPER_DIR": fixture.release]))
+        #expect(try SlotsAPI.decoder().decode(SlotsXcodes.self, from: Data(listed.job.stdout.utf8)).xcodes.count == 2)
+    }
+
     /// The real search (Spotlight + `/Applications` + `~/Applications`, read-only): whatever this Mac has, each entry is a
     /// readable Xcode bundle, listed once, newest first.
     @Test func theRealSearchListsReadableBundles() async throws {

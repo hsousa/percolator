@@ -2,6 +2,7 @@ import Foundation
 @testable import PercolatorCore
 import PercolatorProtocol
 import PercolatorStore
+import Synchronization
 import Testing
 
 /// The live write path (#868, ADR 0028): what the hub folds is what the rows rebuild; rows are written when complete and
@@ -223,6 +224,50 @@ import Testing
         let fifth = BackupRotation.name(for: start.addingTimeInterval(4 * day))
         #expect(await waitFor { BackupRotation.backups(in: paths.databaseBackupsRoot).first?.lastPathComponent == fifth })
         await log.shutdown()
+    }
+
+    /// A backup under way when the daemon stops finishes before `shutdown` returns (#1054): after it the home's lock goes,
+    /// and another daemon may own the backup folder.
+    @Test func shutdownWaitsForTheBackupUnderWay() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let events = Mutex<[String]>([])
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let log = ConversationLog.open(paths: PercolatorPaths(root: temp.url), owner: { _ in nil })
+        await log.startBackups(clock: ManualClock(), interval: .seconds(60)) { _, _, _ in
+            events.withLock { $0.append("started") }
+            // Bounded: a broken test never strands an I/O thread.
+            _ = release.wait(timeout: .now() + 30)
+            events.withLock { $0.append("finished") }
+        }
+        #expect(await waitFor { events.withLock { $0 } == ["started"] })
+
+        let stopping = Task {
+            await log.shutdown()
+            events.withLock { $0.append("returned") }
+        }
+        #expect(await staysFalse(for: .milliseconds(300)) { events.withLock { $0.contains("returned") } })
+        release.signal()
+        #expect(await waitFor { events.withLock { $0.contains("returned") } })
+        stopping.cancel()
+        #expect(events.withLock { $0 } == ["started", "finished", "returned"])
+    }
+
+    /// Shutdown while the loop sleeps returns at once, and no backup runs after it.
+    @Test func noBackupRunsAfterShutdown() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let runs = Mutex(0)
+        let clock = ManualClock()
+        let log = ConversationLog.open(paths: PercolatorPaths(root: temp.url), owner: { _ in nil })
+        await log.startBackups(clock: clock, interval: .seconds(60)) { _, _, _ in runs.withLock { $0 += 1 } }
+        await clock.waitForSleepers()
+        #expect(runs.withLock { $0 } == 1)
+        await log.shutdown()
+        #expect(clock.sleeperCount == 0)
+        clock.advance(by: .seconds(60))
+        #expect(runs.withLock { $0 } == 1)
     }
 }
 

@@ -124,12 +124,15 @@ actor ConversationLog {
         }
     }
 
-    /// Flushes every agent's open turn, applies everything queued and stops backups (daemon shutdown).
+    /// Flushes every agent's open turn, applies everything queued and stops backups (daemon shutdown); returns once no
+    /// backup is writing (one under way finishes first).
     func shutdown() async {
         recorder.finishAll()
         await sync()
-        backupLoop?.cancel()
+        let backups = backupLoop
         backupLoop = nil
+        backups?.cancel()
+        await backups?.value
     }
 
     // MARK: Ops
@@ -374,20 +377,25 @@ actor ConversationLog {
 
     // MARK: Backups
 
-    /// Takes a backup whenever the newest is a day old, checking every `interval` on `clock`, until `shutdown`.
-    func startBackups(clock: any Clock<Duration>, interval: Duration = .seconds(3600)) {
+    /// One backup pass: `database` into the backup folder at `now`. Blocking: runs on `BlockingIO`.
+    typealias BackUp = @Sendable (_ database: DaemonDatabase, _ backups: URL, _ now: Date) throws -> Void
+
+    /// Backs up when the newest backup is a day old, rotating out the oldest.
+    static let backUpWhenDue: BackUp = { database, backups, now in
+        guard BackupRotation.isDue(in: backups, now: now) else { return }
+        _ = try BackupRotation.backUp(database, into: backups, now: now)
+    }
+
+    /// Runs `backUp` (default: whenever the newest is a day old) every `interval` on `clock`, until `shutdown`.
+    func startBackups(clock: any Clock<Duration>, interval: Duration = .seconds(3600), backUp: @escaping BackUp = backUpWhenDue) {
         guard backupLoop == nil, let database, let backups else { return }
         let now = now
         backupLoop = Task {
             while !Task.isCancelled {
-                do {
-                    _ = try await BlockingIO.run {
-                        guard BackupRotation.isDue(in: backups, now: now()) else { return }
-                        try BackupRotation.backUp(database, into: backups, now: now())
-                    }
-                } catch is CancellationError {
-                    return
-                } catch {
+                // Run to completion even when cancelled (#1054): `shutdown` awaits this loop, so a stopped daemon's
+                // `.partial` is renamed or removed before the home's lock goes.
+                let result = await BlockingIO.runToCompletion { Result { try backUp(database, backups, now()) } }
+                if case .failure(let error) = result {
                     Self.logger.error("Database backup failed: \(error.localizedDescription, privacy: .public)")
                 }
                 do { try await clock.sleep(for: interval) } catch { return }

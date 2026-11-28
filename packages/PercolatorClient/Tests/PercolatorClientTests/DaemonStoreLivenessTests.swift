@@ -97,9 +97,10 @@ import PercolatorProtocol
         await waitUntil { isConnected(store) && store.lastSeq == 1 }
         await store.checkLink()
         await waitUntil { store.lastSeq == 2 && isConnected(store) }
+        let naps = gate.durations.count // the check may have cut a backoff the dead link's redial already started
         second.drop()
         // The ordinary drop waits out its backoff: the skip was spent on the dead link.
-        #expect(await waitFor { !gate.durations.isEmpty })
+        #expect(await waitFor { gate.durations.count > naps })
         await store.stop()
     }
 

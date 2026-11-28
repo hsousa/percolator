@@ -181,24 +181,45 @@ import PercolatorProtocol
         await fixture.cleanUp()
     }
 
-    /// Waking from sleep: a dead link is redialled at once, and a host waiting out its backoff skips it.
-    @Test(.timeLimit(.minutes(1)))
-    func aWakeChecksLinksAndCutsTheBackoff() async throws {
+    /// Waking from sleep: a dead link is redialled at once, and a host waiting out its backoff skips it. The check may
+    /// find the store's loop before its backoff (which it then skips) or already sleeping it (which it cuts short):
+    /// each order is forced here (#1015).
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aWakeChecksLinksAndCutsTheBackoff(alreadyBackingOff: Bool) async throws {
         let fixture = try Fixture()
-        let first = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 1))
+        // Held in `close()`, the loop can't reach its backoff before the check is over.
+        let closing = alreadyBackingOff ? nil : Hold()
+        let checking = Hold()
+        let first = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 1), closeHold: closing)
         first.answersChecks = false
+        first.checkHold = checking
         fixture.connector.enqueue(first)
         fixture.lifecycle.start()
         await waitUntil { isConnected(fixture.store) }
         fixture.connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 2)))
         fixture.wakes.continuation.yield()
+        #expect(await waitFor { first.checkCount == 1 })
+        if alreadyBackingOff {
+            first.drop()
+            #expect(await waitFor { fixture.harness.gate.durations.count == 1 })
+        }
+        checking.release()
+        if let closing {
+            // Both the loop and the check are closing the link.
+            #expect(await waitFor { first.closeCount == 2 })
+            closing.release()
+        }
         await waitUntil { fixture.store.lastSeq == 2 && isConnected(fixture.store) }
         #expect(first.closed)
+        #expect(fixture.harness.gate.durations.count == (alreadyBackingOff ? 1 : 0))
 
         // A link lost on its own: the gate is never released, so only the wake gets the host back.
         let second = try #require(fixture.store.link as? ScriptedLink)
+        // The first redial may have recorded a backoff of its own: wait for this one.
+        let naps = fixture.harness.gate.durations.count
         second.drop()
-        #expect(await waitFor { !fixture.harness.gate.durations.isEmpty })
+        #expect(await waitFor { fixture.harness.gate.durations.count > naps })
+        #expect(!isConnected(fixture.store), "the wake must find the store backing off")
         fixture.connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 3)))
         fixture.wakes.continuation.yield()
         await waitUntil { fixture.store.lastSeq == 3 && isConnected(fixture.store) }

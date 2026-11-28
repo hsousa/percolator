@@ -10,7 +10,7 @@ final class ScriptedLink: DaemonLink, Sendable {
     let events: AsyncStream<SequencedEvent>
     private let continuation: AsyncStream<SequencedEvent>.Continuation
     private let recorded = Mutex<[Request]>([])
-    private let closedFlag = Mutex(false)
+    private let closeCounter = Mutex(0)
     private let responder: @Sendable (Request) -> Response
     private let beforeAnswering: @Sendable (Request) async -> Void
     private let closeHold: Hold?
@@ -34,7 +34,9 @@ final class ScriptedLink: DaemonLink, Sendable {
         (events, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
     }
 
-    var closed: Bool { closedFlag.withLock { $0 } }
+    var closed: Bool { closeCount > 0 }
+    /// Calls to `close()`, counted before each waits on `closeHold`.
+    var closeCount: Int { closeCounter.withLock { $0 } }
     /// What `checkAlive()` answers (#842): false = the link is silently dead (it stays open until the store closes it).
     var answersChecks: Bool {
         get { aliveFlag.withLock { $0 } }
@@ -82,7 +84,7 @@ final class ScriptedLink: DaemonLink, Sendable {
     }
 
     func close() async {
-        closedFlag.withLock { $0 = true }
+        closeCounter.withLock { $0 += 1 }
         await closeHold?.arrive()
         continuation.finish()
         finishNotifications()

@@ -102,7 +102,7 @@ actor HostSettingsService {
             binaryPaths: Self.binaryPaths(config), agentDefaults: config.hostAgentDefaults.filter { HostSettingKey.agentDefaultProviders.contains($0.key) },
             cliDefaults: cliDefaults, legacyAgentDefaults: Self.legacyAgentDefaults(config),
             autoCompactAfter: config.autoCompactAfter, idleCompaction: config.idleCompaction,
-            autoResumeOnLimit: config.autoResumeOnLimit, spawnBudget: config.spawnBudget,
+            autoResumeOnLimit: config.autoResumeOnLimit, planApproval: config.planApproval, maxLiveChildren: config.maxLiveChildren,
             browserPublicSites: config.browserPublicSites,
             name: HostName.resolve(configured: config.hostName, computerName: probes.computerName()),
             xcslotSimIsolation: config.xcslot.simIsolation, xcslotSimIdleShutdownMinutes: config.xcslot.simIdleShutdownMinutes
@@ -263,11 +263,16 @@ actor HostSettingsService {
             return .config(["agent", "autoResumeOnLimit"], .bool(value))
         case (HostSettingKey.autoResumeOnLimit, .unset):
             return .config(["agent", "autoResumeOnLimit"], nil)
-        case (HostSettingKey.spawnBudget, .int(let budget)):
-            guard (1...SpawnBudget.ceiling).contains(budget) else { throw invalid("\(key) is 1...\(SpawnBudget.ceiling)") }
-            return .config(["sessions", "spawnBudget"], .int(budget))
-        case (HostSettingKey.spawnBudget, .unset):
-            return .config(["sessions", "spawnBudget"], nil)
+        case (HostSettingKey.planApproval, .string(let mode)):
+            guard PlanApproval(rawValue: mode) != nil else { throw invalid("\(key) is ask or allow") }
+            return .config(["sessions", "planApproval"], .string(mode))
+        case (HostSettingKey.planApproval, .unset):
+            return .config(["sessions", "planApproval"], nil)
+        case (HostSettingKey.maxLiveChildren, .int(let cap)):
+            guard LiveChildrenCap.range.contains(cap) else { throw invalid("\(key) is \(LiveChildrenCap.range.lowerBound)...\(LiveChildrenCap.range.upperBound)") }
+            return .config(["sessions", "maxLiveChildren"], .int(cap))
+        case (HostSettingKey.maxLiveChildren, .unset):
+            return .config(["sessions", "maxLiveChildren"], nil)
         case (HostSettingKey.browserPublicSites, .string(let mode)):
             guard BrowserPublicSites(rawValue: mode) != nil else { throw invalid("\(key) is ask or allow") }
             return .config(["browser", "publicSites"], .string(mode))
@@ -346,7 +351,7 @@ actor HostSettingsService {
     private static let knownKeys: Set<String> = Set([
         HostSettingKey.autoNameEnabled, HostSettingKey.autoNameModel, HostSettingKey.autoNameInstructions,
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.autoCompactAfter,
-        HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.spawnBudget, HostSettingKey.agentModel,
+        HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.planApproval, HostSettingKey.maxLiveChildren, HostSettingKey.agentModel,
         HostSettingKey.browserPublicSites, HostSettingKey.hostName, HostSettingKey.xcslotSimIsolation,
         HostSettingKey.xcslotSimIdleShutdownMinutes,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))

@@ -37,7 +37,7 @@ import Testing
     @Test func anInvalidValueKeepsTheRestOfTheLayerAndIsReported() throws {
         try Data(#"{"browser":{"publicSites":"yes"},"sessions":{"spawnBudget":7}}"#.utf8).write(to: paths.configFile)
         let loaded = ConfigLoader(paths: paths).load(repositoryRoot: nil)
-        #expect(loaded.config.spawnBudget == 7)
+        #expect(loaded.config.maxLiveChildren == 7, "an older spawnBudget stands in for the unset cap")
         #expect(loaded.issues.contains { $0.message.contains("browser.publicSites") })
     }
 

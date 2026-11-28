@@ -1153,6 +1153,16 @@ extension WireSurfaceTests {
                 "providers", "sessions", "sidebar", "slashCommandDetails", "slashCommandUsage", "slashCommands", "usage", "vmImage",
             ],
         ],
+        152: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings", "xcode",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "drain", "fullDiskAccess", "hostSettings", "lowSpaceVolumes", "modelCatalogs", "projects",
+                "providers", "sessions", "sidebar", "slashCommandDetails", "slashCommandUsage", "slashCommands", "usage", "vmImage",
+            ],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedProjectAndSnapshotFields() throws {

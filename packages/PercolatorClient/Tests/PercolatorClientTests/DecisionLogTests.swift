@@ -32,22 +32,11 @@ import Testing
     static let spawnTool = "mcp__percolator__session_create"
     static let sendTool = "mcp__percolator__session_send"
 
-    @Test func aSpawnAnswerMarksTheNewestOpenSpawnCall() {
-        let conversation = Conversation(items: [Self.call("a", Self.spawnTool), Self.call("b", Self.spawnTool), Self.call("c", Self.sendTool)])
-        var log = DecisionLog()
-        log.recordSpawn(allowed: true, in: conversation)
-        #expect(log.tools == ["b": .allowed])
-        log.recordSpawn(allowed: false, in: conversation)
-        #expect(log.tools == ["b": .allowed, "a": .denied])
-        log.recordSpawn(allowed: true, in: conversation)
-        #expect(log.tools.count == 2, "no open spawn call left")
-    }
-
     @Test func aCallWithAResultIsNotOpen() {
-        var conversation = Conversation(items: [Self.call("a", Self.spawnTool)])
+        var conversation = Conversation(items: [Self.call("a", Self.sendTool)])
         conversation.toolResults["a"] = ToolResult(toolUseID: "a", content: "ok", isError: false, truncated: false)
         var log = DecisionLog()
-        log.recordSpawn(allowed: true, in: conversation)
+        log.recordHeld(released: true, in: conversation)
         #expect(log == DecisionLog())
     }
 

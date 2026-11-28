@@ -1,39 +1,221 @@
 import Foundation
 
-/// `Session.spawnBudget` (123, #699; one total since 131, #940, ADR 0023): how many sessions the person let this session's
-/// agent start without asking again, all of them allowed to run at once. Person-granted only (the answer to a spawn
-/// approval), revoked with `session.revokeSpawnBudget`. `spent` counts every child created under it, detached ones included.
-/// A stored budget that still carries `maxConcurrent` decodes; the field is ignored and never written.
-public struct SpawnBudget: Codable, Hashable, Sendable {
-    public static let defaultMax = 5
-    /// Upper bound the daemon accepts (a typed number can't open an unbounded budget).
-    public static let ceiling = 50
+extension CodingUserInfoKey {
+    /// `true` makes `SpawnPlanItem.encode` write its persistence-only `request` (an implicit item's full spawn request,
+    /// up to 64 KiB of prompt). Set only by the daemon's sessions-file writer, never on the wire (#1069).
+    public static let persistsSpawnRequests = CodingUserInfoKey(rawValue: "persistsSpawnRequests")!
+}
 
-    public var max: Int
-    public var spent: Int
+/// Whether agent-started sessions need the person's approval (ADR 0032, #1069). Host `sessions.planApproval`, a project's
+/// `Project.planApproval` override, or a session's `spawnGrant`: the most specific wins. Added in 152.
+public enum PlanApproval: String, Codable, Hashable, Sendable, CaseIterable {
+    /// Each plan raises a card the person answers (default).
+    case ask
+    /// Plans are approved at once; the plan shows as an info row in the transcript.
+    case allow
+}
 
-    public init(max: Int, spent: Int = 0) {
-        self.max = max
-        self.spent = spent
+/// Where a planned child works.
+public enum SpawnWorkspaceKind: String, Codable, Hashable, Sendable {
+    /// A new worktree (a non-git project's children always work in the root).
+    case worktree
+    case root
+}
+
+/// Whether the agent says it will run a plan's sessions at once or one after another: shown, never enforced.
+public enum SpawnPlanMode: String, Codable, Hashable, Sendable {
+    case parallel, sequential
+}
+
+/// One session a plan announces. `title`/`purpose` are the agent's words (display only, daemon-cleaned and cut).
+/// `provider`/`model`/`workspace` are enforced: a `session.spawn` spends the first unspent item they match.
+public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
+    public static let maxTitleLength = 120
+    public static let maxPurposeLength = 400
+
+    public var id: String
+    public var title: String
+    public var purpose: String
+    /// Nil = the parent's provider.
+    public var provider: ProviderID?
+    /// Nil = the host default.
+    public var model: String?
+    public var workspace: SpawnWorkspaceKind
+    /// The child that spent this item; nil while unspent.
+    public var childID: SessionID?
+    /// An implicit item's (a `session.spawn` with no plan item to spend) full request, kept so the daemon can start it on
+    /// Allow. Persistence only: decoded, encoded only under `persistsSpawnRequests`; clients see `promptExcerpt`.
+    public var request: SessionSpawnParams?
+    /// An implicit item's prompt as the person sees it (whitespace collapsed, cut at `maxPurposeLength`); nil for a declared item.
+    public var promptExcerpt: String?
+
+    public init(
+        id: String, title: String, purpose: String, provider: ProviderID? = nil, model: String? = nil,
+        workspace: SpawnWorkspaceKind = .worktree, childID: SessionID? = nil, request: SessionSpawnParams? = nil,
+        promptExcerpt: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.purpose = purpose
+        self.provider = provider
+        self.model = model
+        self.workspace = workspace
+        self.childID = childID
+        self.request = request
+        self.promptExcerpt = promptExcerpt
     }
 
-    /// `max` in `1...ceiling`.
-    public var isValid: Bool { (1...Self.ceiling).contains(max) && spent >= 0 }
+    public var isSpent: Bool { childID != nil }
+    /// An item the daemon starts itself on Allow (it carries the agent's request).
+    public var isImplicit: Bool { request != nil }
 
-    public var isExhausted: Bool { spent >= max }
+    private enum CodingKeys: String, CodingKey { case id, title, purpose, provider, model, workspace, childID, request, promptExcerpt }
 
-    private enum CodingKeys: String, CodingKey { case max, spent }
-
-    /// Tolerant: `spent` missing reads 0; a malformed budget is dropped by `Session`.
+    /// Tolerant optionals (malformed -> nil); an unknown `workspace` reads `worktree`.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        max = try container.decode(Int.self, forKey: .max)
-        spent = (try? container.decodeIfPresent(Int.self, forKey: .spent)) ?? 0
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        purpose = (try? container.decodeIfPresent(String.self, forKey: .purpose)) ?? ""
+        provider = (try? container.decodeIfPresent(ProviderID.self, forKey: .provider)) ?? nil
+        model = (try? container.decodeIfPresent(String.self, forKey: .model)) ?? nil
+        workspace = (try? container.decodeIfPresent(SpawnWorkspaceKind.self, forKey: .workspace)) ?? .worktree
+        childID = (try? container.decodeIfPresent(SessionID.self, forKey: .childID)) ?? nil
+        request = (try? container.decodeIfPresent(SessionSpawnParams.self, forKey: .request)) ?? nil
+        promptExcerpt = (try? container.decodeIfPresent(String.self, forKey: .promptExcerpt)) ?? nil
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(title, forKey: .title)
+        try container.encode(purpose, forKey: .purpose)
+        try container.encodeIfPresent(provider, forKey: .provider)
+        try container.encodeIfPresent(model, forKey: .model)
+        try container.encode(workspace, forKey: .workspace)
+        try container.encodeIfPresent(childID, forKey: .childID)
+        try container.encodeIfPresent(promptExcerpt, forKey: .promptExcerpt)
+        if encoder.userInfo[.persistsSpawnRequests] as? Bool == true {
+            try container.encodeIfPresent(request, forKey: .request)
+        }
+    }
+}
+
+/// A plan's state: `pending` shows a card (no expiry), `approved` lets its unspent items start unasked.
+public enum SpawnPlanState: String, Codable, Hashable, Sendable {
+    case pending, approved
+}
+
+/// Who approved a plan: the person's Allow, or the `allow` policy.
+public enum SpawnPlanApprover: String, Codable, Hashable, Sendable {
+    case person, policy
+}
+
+/// `Session.plan` (152, ADR 0032, #1069): the sessions this session's agent said it will start. One per session: a new
+/// declared plan replaces it; a `session.spawn` with no item to spend adds an implicit item to a pending plan (or opens
+/// one). Ends when every item is spent, the person denies or revokes it, or the session is archived.
+public struct SpawnPlan: Codable, Hashable, Sendable, Identifiable {
+    /// Most items a plan holds (the live-children cap's ceiling).
+    public static let maxItems = 50
+    public static let maxSummaryLength = 400
+
+    public var id: String
+    /// The agent's one-line summary (display only, daemon-cleaned); "" for a plan of implicit items only.
+    public var summary: String
+    public var mode: SpawnPlanMode
+    public var items: [SpawnPlanItem]
+    public var state: SpawnPlanState
+    /// Set once approved.
+    public var approvedBy: SpawnPlanApprover?
+    public var requestedAt: Date
+
+    public init(
+        id: String, summary: String, mode: SpawnPlanMode = .sequential, items: [SpawnPlanItem], state: SpawnPlanState = .pending,
+        approvedBy: SpawnPlanApprover? = nil, requestedAt: Date
+    ) {
+        self.id = id
+        self.summary = summary
+        self.mode = mode
+        self.items = items
+        self.state = state
+        self.approvedBy = approvedBy
+        self.requestedAt = requestedAt
+    }
+
+    public var isPending: Bool { state == .pending }
+    public var unspentItems: [SpawnPlanItem] { items.filter { !$0.isSpent } }
+    public var isSpent: Bool { !items.isEmpty && items.allSatisfy(\.isSpent) }
+
+    private enum CodingKeys: String, CodingKey { case id, summary, mode, items, state, approvedBy, requestedAt }
+
+    /// `id`, `items`, `state` and `requestedAt` required (else the plan is dropped by `Session`); items lossy (a bad item
+    /// is dropped alone, more than `maxItems` cut); unknown `mode` reads `sequential`, `approvedBy` malformed nil.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        summary = (try? container.decodeIfPresent(String.self, forKey: .summary)) ?? ""
+        mode = (try? container.decodeIfPresent(SpawnPlanMode.self, forKey: .mode)) ?? .sequential
+        items = Array(try container.decode([LossyPlanItem].self, forKey: .items).compactMap(\.item).prefix(Self.maxItems))
+        state = try container.decode(SpawnPlanState.self, forKey: .state)
+        approvedBy = (try? container.decodeIfPresent(SpawnPlanApprover.self, forKey: .approvedBy)) ?? nil
+        requestedAt = try container.decode(Date.self, forKey: .requestedAt)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(summary, forKey: .summary)
+        try container.encode(mode, forKey: .mode)
+        try container.encode(items, forKey: .items)
+        try container.encode(state, forKey: .state)
+        try container.encodeIfPresent(approvedBy, forKey: .approvedBy)
+        try container.encode(requestedAt, forKey: .requestedAt)
+    }
+}
+
+private struct LossyPlanItem: Decodable {
+    var item: SpawnPlanItem?
+    init(from decoder: any Decoder) throws { item = try? SpawnPlanItem(from: decoder) }
+}
+
+/// One item of `session.plan`, as the agent declares it.
+public struct SpawnPlanDraftItem: Codable, Hashable, Sendable {
+    public var title: String
+    public var purpose: String
+    public var provider: ProviderID?
+    public var model: String?
+    /// Work in the project root instead of a new worktree.
+    public var projectRoot: Bool?
+
+    public init(title: String, purpose: String, provider: ProviderID? = nil, model: String? = nil, projectRoot: Bool? = nil) {
+        self.title = title
+        self.purpose = purpose
+        self.provider = provider
+        self.model = model
+        self.projectRoot = projectRoot
+    }
+}
+
+/// `session.plan` (152, #1069): tool connections only. The calling session's agent declares the sessions it will start;
+/// answered with `.spawnPlan` at once (`pending` until the person answers; `approved` under the `allow` policy). Strict:
+/// 1...`SpawnPlan.maxItems` items, a blank title fails the request.
+public struct SessionPlanParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var summary: String
+    public var mode: SpawnPlanMode
+    public var items: [SpawnPlanDraftItem]
+
+    public init(sessionID: SessionID, summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem]) {
+        self.sessionID = sessionID
+        self.summary = summary
+        self.mode = mode
+        self.items = items
     }
 }
 
 /// `session.spawn` (123, #699): tool connections only. The calling session's agent asks for a child session; answered with
-/// `.sessionCreated` once the person allowed it (or a budget covered it).
+/// `.sessionCreated` when an approved plan item (or the `allow` policy) covers it, else `.spawnPending` at once (152,
+/// #1069: the child starts on the person's Allow; the agent hears of it in a later turn).
 public struct SessionSpawnParams: Codable, Hashable, Sendable {
     /// Longest `prompt` accepted, in UTF-8 bytes.
     public static let maxPromptBytes = 64 * 1024
@@ -85,46 +267,58 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
     }
 }
 
-/// The person's answer to a spawn approval.
-public enum SpawnApprovalAnswer: Codable, Hashable, Sendable {
-    /// Allow this spawn and, for this session, as many in all as the host's spawn budget setting says (`HostSettings.spawnBudget`).
+/// `.spawnPending` (152, #1069): the spawn waits for the person as an implicit item of the session's pending plan.
+public struct SpawnPending: Codable, Hashable, Sendable {
+    public var planID: String
+    public var itemID: String
+
+    public init(planID: String, itemID: String) {
+        self.planID = planID
+        self.itemID = itemID
+    }
+}
+
+/// The person's answer to a pending plan.
+public enum SpawnApprovalAnswer: String, Codable, Hashable, Sendable {
+    /// Approve the plan: its implicit items start now, its declared ones as the agent asks for them.
     case allow
     case deny
 }
 
-/// A pending spawn approval, pushed as `session.spawnApproval`; ends with `session.spawnApproval.resolved` (its `id`).
-/// Texts are daemon-worded; `promptExcerpt` is the agent's prompt cut to `maxExcerptLength` characters, display only.
-public struct SpawnApprovalRequest: Codable, Hashable, Sendable, Identifiable {
-    public static let maxExcerptLength = 400
-
-    public var id: String
-    /// The asking (parent) session.
+/// `session.plan.answer` (152, #1069): person-only -> `.accepted`. `notFound` unless the session's plan has `planID` and
+/// is still pending (answered, replaced, revoked or archived meanwhile).
+public struct SpawnPlanAnswerParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
-    public var sessionName: String
-    public var promptExcerpt: String
-    /// Where the child would work: "a new worktree off main", "the project root".
-    public var workspace: String
-    public var expiresAt: Date
+    public var planID: String
+    public var answer: SpawnApprovalAnswer
+    /// The items the card showed, in order: an Allow of a plan whose items differ is refused (`invalidRequest`), so it never
+    /// covers a session the person wasn't shown. Nil = not checked.
+    public var itemIDs: [String]?
 
-    public init(
-        id: String, sessionID: SessionID, sessionName: String, promptExcerpt: String, workspace: String, expiresAt: Date
-    ) {
-        self.id = id
+    public init(sessionID: SessionID, planID: String, answer: SpawnApprovalAnswer, itemIDs: [String]? = nil) {
         self.sessionID = sessionID
-        self.sessionName = sessionName
-        self.promptExcerpt = promptExcerpt
-        self.workspace = workspace
-        self.expiresAt = expiresAt
+        self.planID = planID
+        self.answer = answer
+        self.itemIDs = itemIDs
     }
 }
 
-/// `session.spawnApproval.answer`: person-only -> `.accepted`; unknown id `notFound`.
-public struct SpawnApprovalAnswerParams: Codable, Hashable, Sendable {
-    public var requestID: String
-    public var answer: SpawnApprovalAnswer
+/// `project.setPlanApproval` (152, #1069): person-only -> `.project`. `value` nil = use the host setting.
+public struct ProjectPlanApprovalParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var value: PlanApproval?
 
-    public init(requestID: String, answer: SpawnApprovalAnswer) {
-        self.requestID = requestID
-        self.answer = answer
+    public init(projectID: ProjectID, value: PlanApproval?) {
+        self.projectID = projectID
+        self.value = value
     }
+}
+
+/// The live-children cap (`sessions.maxLiveChildren`, ADR 0032): how many attached, unfinished children one session may
+/// have. THE range rule for daemon and clients.
+public enum LiveChildrenCap {
+    public static let defaultValue = 8
+    public static let range = 1...SpawnPlan.maxItems
+
+    public static func clamped(_ value: Int) -> Int { min(max(value, range.lowerBound), range.upperBound) }
 }

@@ -41,11 +41,11 @@ import Testing
         #expect(SidebarRowText.accessibilityLabel(content, provider: nil, now: Self.now) == "fix, from epic")
     }
 
-    @Test func aParentsTooltipHasItsBudgetLine() {
-        let budget = SpawnBudget(max: 5, spent: 3)
-        let content = SidebarRowContent(name: "epic", glyph: .idle, spawnBudget: budget)
-        #expect(SidebarRowText.help(content, now: Self.now) == "Spawn budget: 2 of 5 left")
-        #expect(!SidebarRowText.accessibilityLabel(content, provider: nil, now: Self.now).contains("Spawn budget"))
+    @Test func aParentsTooltipHasItsPlanLine() {
+        let plan = SpawnPlan(id: "p", summary: "", items: [SpawnPlanItem(id: "i", title: "t", purpose: "")], state: .approved, requestedAt: .distantPast)
+        let content = SidebarRowContent(name: "epic", glyph: .idle, plan: plan)
+        #expect(SidebarRowText.help(content, now: Self.now) == "Plan: 1 of 1 sessions left")
+        #expect(!SidebarRowText.accessibilityLabel(content, provider: nil, now: Self.now).contains("Plan"))
     }
 
     @Test func theOutcomeGlyphsKeepTheirWordsAndSummary() {
@@ -55,7 +55,7 @@ import Testing
 
     @Test func contentFromARowCarriesTheHierarchyFields() {
         var parent = Self.session("p")
-        parent.spawnBudget = SpawnBudget(max: 5)
+        parent.plan = SpawnPlan(id: "p", summary: "", items: [], requestedAt: .distantPast)
         var child = Self.session("c")
         child.parentID = parent.id
         let model = SidebarModel(projects: [Self.project], sessions: [parent, child], collapsedParents: [parent.id])
@@ -63,7 +63,7 @@ import Testing
         let parentContent = SidebarRowContent(row: rows[0])
         #expect(parentContent.childrenCollapsed)
         #expect(parentContent.childrenRollup?.count == 1)
-        #expect(parentContent.spawnBudget == parent.spawnBudget)
+        #expect(parentContent.plan == parent.plan)
         #expect(parentContent.hasChildren)
         #expect(!SidebarRowContent(row: rows[1]).hasChildren)
     }

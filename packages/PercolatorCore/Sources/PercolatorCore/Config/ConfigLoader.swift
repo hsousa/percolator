@@ -248,6 +248,7 @@ public struct ConfigLoader: Sendable {
 
     /// `browser.publicSites` isn't a known value (#962); agents ask.
     static let publicSitesInvalid = #""browser.publicSites" isn't "ask" or "allow"; agents ask"#
+    static let planApprovalInvalid = #""sessions.planApproval" isn't "ask" or "allow"; plans ask the person"#
 
     /// SHA-256 over the items' file, key and value, in a fixed order and unambiguous framing.
     static func hash(of items: [TrustItem]) -> String {
@@ -303,6 +304,9 @@ public struct ConfigLoader: Sendable {
                 // `RemoteConfig` reads a port outside 1-65535 as none (#780); say so, where `remote` applies at all.
                 if isGlobal, config.remote?.port == nil, (object["remote"] as? [String: Any])?["port"] is NSNumber {
                     issues.append(ConfigIssue(file: url.path, message: Self.remotePortOutOfRange))
+                }
+                if isGlobal, config.sessions?.invalidPlanApproval == true {
+                    issues.append(ConfigIssue(file: url.path, message: Self.planApprovalInvalid))
                 }
                 if isGlobal, config.browser?.invalid == true {
                     issues.append(ConfigIssue(file: url.path, message: Self.publicSitesInvalid))

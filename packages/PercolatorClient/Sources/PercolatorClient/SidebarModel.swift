@@ -43,8 +43,8 @@ public struct SidebarModel: Equatable, Sendable {
         public let hasAgent: Bool
         /// The session that spawned this one (`Session.parentID`, #704), as stored: it may be archived or gone.
         public let parentID: SessionID?
-        /// What the person let this session's agent spawn unasked (`Session.spawnBudget`); shown in its row menu.
-        public let spawnBudget: SpawnBudget?
+        /// The sessions this session's agent planned to start (`Session.plan`, #1069); shown in its row menu.
+        public let plan: SpawnPlan?
         /// The live parent's name (nested or not): the detach item and the cross-project marker read it.
         public fileprivate(set) var parentName: String?
         /// The row sits one step in under its parent (`parentID`): the parent is live in the same project and is itself a
@@ -72,7 +72,7 @@ public struct SidebarModel: Equatable, Sendable {
                 && lhs.runningTasks == rhs.runningTasks && lhs.glyph == rhs.glyph
                 && lhs.outcome == rhs.outcome && lhs.turnStartedAt == rhs.turnStartedAt
                 && lhs.pending == rhs.pending && lhs.pendingAgentID == rhs.pendingAgentID && lhs.git == rhs.git && lhs.hasAgent == rhs.hasAgent
-                && lhs.parentID == rhs.parentID && lhs.spawnBudget == rhs.spawnBudget && lhs.parentName == rhs.parentName
+                && lhs.parentID == rhs.parentID && lhs.plan == rhs.plan && lhs.parentName == rhs.parentName
                 && lhs.isNested == rhs.isNested && lhs.crossProjectParent == rhs.crossProjectParent
                 && lhs.children == rhs.children && lhs.childrenCollapsed == rhs.childrenCollapsed
         }
@@ -539,7 +539,7 @@ extension SidebarModel.Row {
         runningTasks = session.runningTasks
         outcome = session.outcome
         parentID = session.parentID
-        spawnBudget = session.spawnBudget
+        plan = session.plan
         sharedWorkspace = shared
         orderingActivity = byActivity ? session.lastActivityAt : nil
         hasAgent = SidebarModel.hasUsedAgent(session)

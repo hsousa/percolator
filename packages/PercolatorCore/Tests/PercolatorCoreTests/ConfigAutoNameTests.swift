@@ -116,25 +116,42 @@ import Testing
         #expect(messages.count == 2)
     }
 
-    @Test func repoSpawnBudgetIsDroppedWithAnIssue() throws {
+    @Test(arguments: ["spawnBudget", "maxLiveChildren", "planApproval"])
+    func repoSpawnConsentKeysAreDroppedWithAnIssue(key: String) throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        try f.write(#"{"sessions": {"spawnBudget": 3}}"#, to: f.global)
-        try f.write(#"{"sessions": {"spawnBudget": 50}}"#, to: f.repoFile)
-        try f.write(#"{"sessions": {"spawnBudget": 40}}"#, to: f.localFile)
+        let value = key == "planApproval" ? #""allow""# : "40"
+        try f.write(#"{"sessions": {"\#(key)": \#(value)}}"#, to: f.repoFile)
+        try f.write(#"{"sessions": {"\#(key)": \#(value)}}"#, to: f.localFile)
         let (config, issues) = ConfigLoader(paths: f.paths).loadApprovingLocal(repositoryRoot: f.repo)
-        #expect(config.spawnBudget == 3, "a repo can't raise the sessions its agent may start unasked")
-        #expect(issues.map(\.message).filter { $0.contains(#""sessions.spawnBudget" is only allowed in the global config"#) }.count == 2)
+        #expect(config.planApproval == .ask, "a repo can't let its agent start sessions unasked")
+        #expect(config.maxLiveChildren == LiveChildrenCap.defaultValue, "nor raise how many may run")
+        #expect(issues.map(\.message).filter { $0.contains(#""sessions.\#(key)" is only allowed in the global config"#) }.count == 2)
     }
 
-    @Test func spawnBudgetDefaultsAndClamps() throws {
+    @Test func theLiveChildrenCapDefaultsClampsAndFallsBackToTheOldBudget() throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.spawnBudget == SpawnBudget.defaultMax)
-        for (written, resolved) in [(0, 1), (-4, 1), (999, SpawnBudget.ceiling), (7, 7)] {
-            try f.write(#"{"sessions": {"spawnBudget": \#(written)}}"#, to: f.global)
-            #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.spawnBudget == resolved)
+        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.maxLiveChildren == LiveChildrenCap.defaultValue)
+        for (written, resolved) in [(0, 1), (-4, 1), (999, SpawnPlan.maxItems), (7, 7)] {
+            try f.write(#"{"sessions": {"maxLiveChildren": \#(written)}}"#, to: f.global)
+            #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.maxLiveChildren == resolved)
         }
+        try f.write(#"{"sessions": {"spawnBudget": 3}}"#, to: f.global)
+        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.maxLiveChildren == 3)
+        try f.write(#"{"sessions": {"spawnBudget": 3, "maxLiveChildren": 6}}"#, to: f.global)
+        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.maxLiveChildren == 6)
+    }
+
+    @Test func aMistakenPlanApprovalReadsAskWithAnIssueAndKeepsTheLayer() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"sessions": {"planApproval": "always", "maxLiveChildren": 5}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(config.planApproval == .ask && config.maxLiveChildren == 5)
+        #expect(issues.contains { $0.message == ConfigLoader.planApprovalInvalid })
+        try f.write(#"{"sessions": {"planApproval": "allow"}}"#, to: f.global)
+        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.planApproval == .allow)
     }
 
     @Test func repoInstructionsDoNotChangeTheTrustHash() throws {

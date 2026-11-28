@@ -6,12 +6,9 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-/// #699: the spawn card draws in an agent surface (only with an answer path) and in a row on its own.
+/// #699, #1069: the spawn plan card draws in an agent surface (only with an answer path) and in a row on its own.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct SpawnApprovalViewTests {
-    private let request = SpawnApprovalRequest(
-        id: "r", sessionID: SessionID(host: HostID(rawValue: "h"), local: "s"), sessionName: "epic", promptExcerpt: "fix the flaky test",
-        workspace: "the project root", expiresAt: Date(timeIntervalSince1970: 60)
-    )
+    private let request = SpawnApprovalModelTests.pending(items: 8)
 
     private func height(of view: some View) -> CGFloat {
         let hosting = NSHostingView(rootView: view.frame(width: 600))
@@ -23,14 +20,14 @@ import Testing
     }
 
     @Test func aRowDrawsTheCardAndItsButtonsArmAfterTheDelay() async {
-        let model = SpawnApprovalModel(request: request, hostName: "Studio") { _, _ in }
+        let model = SpawnApprovalModel(pending: request, hostName: "Studio") { _, _ in }
         #expect(height(of: SpawnApprovalCard(model: model)) > 100)
         #expect(await waitFor { model.isArmed })
-        #expect(height(of: SpawnApprovalRow(request: request) { _, _ in }) > 100)
+        #expect(height(of: SpawnApprovalRow(pending: request) { _, _ in }) > 100)
     }
 
     @Test func aFailedOrRefusedAnswerAddsALine() async {
-        let model = SpawnApprovalModel(request: request, hostName: nil) { _, _ in throw ProtocolError(code: .internalError, message: "x") }
+        let model = SpawnApprovalModel(pending: request, hostName: nil) { _, _ in throw ProtocolError(code: .internalError, message: "x") }
         model.arm()
         let plain = height(of: SpawnApprovalCard(model: model))
         await model.answer(.allow)
@@ -38,7 +35,7 @@ import Testing
     }
 
     @Test func aRefusalAsNotThePersonIsShownInsteadOfTheRetryLine() async {
-        let model = SpawnApprovalModel(request: request, hostName: nil) { _, _ in throw ProtocolError(code: .personRequired, message: "no") }
+        let model = SpawnApprovalModel(pending: request, hostName: nil) { _, _ in throw ProtocolError(code: .personRequired, message: "no") }
         model.arm()
         await model.answer(.deny)
         #expect(model.notThePerson)

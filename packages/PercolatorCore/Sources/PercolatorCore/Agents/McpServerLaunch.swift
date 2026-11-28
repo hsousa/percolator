@@ -54,7 +54,7 @@ struct McpServerLaunch: Sendable, Hashable {
         `session_compact` compacts your own conversation when your turn ends: call it at a natural boundary when the context is large. \
         `session_report` says this session is done, blocked or failed: when you finish the work you were asked to do, \
         call `session_report` as your last step; not after a turn that asks, proposes or waits. \
-        `session_create` starts a separate session for unrelated or split-off work, only with the person's approval. \
+        `session_plan` declares the sessions you will start, for one approval; `session_create` starts one (a separate session for unrelated or split-off work), at once when an approved plan covers it, else when the person allows it. \
         `session_list` lists the live sessions on this host and `session_send` messages one of them (information, never the person). \
         `session_stop` and `session_archive` stop and archive a session you created (never another one).
         """

@@ -182,20 +182,33 @@ final class HostSettingsPublished: Sendable {
         #expect(configText()?.contains("autoResumeOnLimit") != true)
     }
 
-    @Test func spawnBudgetWritesPublishesAndRefusesOutOfRange() async throws {
-        #expect(await service.current().spawnBudget == SpawnBudget.defaultMax)
-        try await set(HostSettingKey.spawnBudget, .int(8))
-        #expect(published.last?.spawnBudget == 8)
-        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.spawnBudget == 8)
-        try await set(HostSettingKey.spawnBudget, .int(SpawnBudget.ceiling))
-        #expect(published.last?.spawnBudget == SpawnBudget.ceiling)
-        try await set(HostSettingKey.spawnBudget, .unset)
-        #expect(published.last?.spawnBudget == SpawnBudget.defaultMax)
-        #expect(configText()?.contains("spawnBudget") != true)
-        for value: HostSettingValue in [.int(0), .int(-1), .int(SpawnBudget.ceiling + 1), .bool(true), .string("5")] {
-            await expectInvalid(HostSettingKey.spawnBudget, value)
+    @Test func theLiveChildrenCapWritesPublishesAndRefusesOutOfRange() async throws {
+        #expect(await service.current().maxLiveChildren == LiveChildrenCap.defaultValue)
+        try await set(HostSettingKey.maxLiveChildren, .int(3))
+        #expect(published.last?.maxLiveChildren == 3)
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.maxLiveChildren == 3)
+        try await set(HostSettingKey.maxLiveChildren, .int(SpawnPlan.maxItems))
+        #expect(published.last?.maxLiveChildren == SpawnPlan.maxItems)
+        try await set(HostSettingKey.maxLiveChildren, .unset)
+        #expect(published.last?.maxLiveChildren == LiveChildrenCap.defaultValue)
+        #expect(configText()?.contains("maxLiveChildren") != true)
+        for value: HostSettingValue in [.int(0), .int(-1), .int(SpawnPlan.maxItems + 1), .bool(true), .string("5")] {
+            await expectInvalid(HostSettingKey.maxLiveChildren, value)
         }
-        #expect(configText()?.contains("spawnBudget") != true)
+        #expect(configText()?.contains("maxLiveChildren") != true)
+    }
+
+    @Test func thePlanApprovalWritesPublishesAndRefusesOtherValues() async throws {
+        #expect(await service.current().planApproval == .ask)
+        try await set(HostSettingKey.planApproval, .string("allow"))
+        #expect(published.last?.planApproval == .allow)
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.planApproval == .allow)
+        try await set(HostSettingKey.planApproval, .unset)
+        #expect(published.last?.planApproval == .ask)
+        #expect(configText()?.contains("planApproval") != true)
+        for value: HostSettingValue in [.string("always"), .bool(true), .int(1)] { await expectInvalid(HostSettingKey.planApproval, value) }
+        #expect(configText()?.contains("planApproval") != true)
+        await expectInvalid("sessions.spawnBudget", .int(5))
     }
 
     @Test func browserPublicSitesWritesPublishesAndRefusesOtherValues() async throws {

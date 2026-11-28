@@ -30,7 +30,7 @@ import PercolatorProtocol
         ("account", { $0.accountID = "work" }),
         ("outcome", { $0.outcome = SessionOutcome(state: .done, summary: "ok", at: Date(timeIntervalSince1970: 5)) }),
         ("parent", { $0.parentID = SessionID(host: Fixtures.host, local: "s-o") }),
-        ("budget", { $0.spawnBudget = SpawnBudget(max: 5) }),
+        ("plan", { $0.plan = SpawnPlan(id: "p", summary: "", items: [], requestedAt: .distantPast) }),
         ("tabs", { $0.browserTabs = [BrowserTab(id: BrowserTabID(host: Fixtures.host, local: "t"), url: "u")] }),
     ]
 
@@ -81,10 +81,10 @@ import PercolatorProtocol
     /// and gets an entry in `edits`) or not.
     @Test func everySessionFieldIsClassifiedForTheFootprint() {
         let inFootprint: Set = [
-            "id", "projectID", "name", "workspace", "status", "agents", "createdAt", "lastActivityAt", "unread", "git", "outcome", "parentID", "spawnBudget",
+            "id", "projectID", "name", "workspace", "status", "agents", "createdAt", "lastActivityAt", "unread", "git", "outcome", "parentID", "plan",
         ]
         let notShown: Set = [
-            "terminals", "layout", "accountID", "namePending", "retitle", "browserTabs", "simulatorTabs", "previewTabs", "xcode",
+            "terminals", "layout", "accountID", "namePending", "retitle", "browserTabs", "simulatorTabs", "previewTabs", "xcode", "spawnGrant",
         ]
         let fields = Set(Mirror(reflecting: Fixtures.session("e", in: Self.alpha)).children.compactMap(\.label))
         #expect(fields == inFootprint.union(notShown))

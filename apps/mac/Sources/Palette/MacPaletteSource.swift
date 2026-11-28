@@ -153,10 +153,10 @@ import SwiftUI
         Task { await actions.requestArchive(target) }
     }
 
-    func revokeSpawnBudget(session: SessionID, on host: HostRef) {
+    func revokeSpawnPlan(session: SessionID, on host: HostRef) {
         guard let store = app.scope(for: host)?.store else { return }
         Task {
-            do { try await store.revokeSpawnBudget(sessionID: session) } catch {
+            do { try await store.revokeSpawnPlan(sessionID: session) } catch {
                 workspace(on: host)?.0.errorMessage = ErrorMessage.text(for: error)
             }
         }

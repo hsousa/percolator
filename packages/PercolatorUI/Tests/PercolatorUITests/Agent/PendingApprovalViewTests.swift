@@ -11,8 +11,8 @@ import Testing
     static let sessionID = SessionID(host: HostID(rawValue: "h"), local: "s")
     static let tool = PermissionRequest(id: "r", toolName: "Bash", toolUseID: "t1", input: .object(["command": .string("ls")]),
                                         description: "Lists", questions: nil)
-    static let spawn = SpawnApprovalRequest(id: "sp", sessionID: sessionID, sessionName: "epic", promptExcerpt: "fix it",
-                                            workspace: "the project root", expiresAt: Date(timeIntervalSince1970: 60))
+    static let spawn = PendingSpawnPlan(sessionID: sessionID, sessionName: "epic", plan: SpawnPlan(
+        id: "sp", summary: "s", items: [SpawnPlanItem(id: "i", title: "fix it", purpose: "")], requestedAt: Date(timeIntervalSince1970: 60)))
     static let held = HeldSessionMessage(id: "hm", from: sessionID, fromName: "epic", to: SessionID(host: HostID(rawValue: "h"), local: "c"),
                                          toName: "fix", excerpt: "hi", reason: "hop limit")
 
@@ -50,20 +50,18 @@ import Testing
         await session.stop()
     }
 
-    @Test func aSpawnAnswerMarksTheOpenCallOnceTheDaemonTookIt() async throws {
+    @Test func aPlanAnswerIsSentAndMarksNoCallButAHeldAnswerDoes() async throws {
         let session = await liveSession(calls: [call("sp1", "mcp__p__session_create"), call("se1", "mcp__p__session_send")])
         var answered: [String] = []
         let host = PendingQuestionHost(session: session, composerFocused: false, surfaceHasFocus: true,
-                                       spawnAnswer: { id, _ in answered.append(id) }, heldAnswer: { id, _ in answered.append(id) })
-        try await host.recordingSpawn()("sp", .allow)
+                                       spawnAnswer: { pending, _ in answered.append(pending.id) }, heldAnswer: { id, _ in answered.append(id) })
+        try await host.spawnAnswerPath()(Self.spawn, .allow)
         try await host.recordingHeld()("hm", false)
         #expect(answered == ["sp", "hm"])
-        #expect(session.decisions.tools == ["sp1": .allowed, "se1": .dropped])
-        // A refused answer leaves no mark.
+        #expect(session.decisions.tools == ["se1": .dropped], "the spawn call was answered at once (#1069)")
         let failing = PendingQuestionHost(session: session, composerFocused: false, surfaceHasFocus: true,
                                           spawnAnswer: { _, _ in throw ProtocolError(code: .internalError, message: "x") })
-        await #expect(throws: ProtocolError.self) { try await failing.recordingSpawn()("sp", .deny) }
-        #expect(session.decisions.tools.count == 2)
+        await #expect(throws: ProtocolError.self) { try await failing.spawnAnswerPath()(Self.spawn, .deny) }
         await session.stop()
     }
 

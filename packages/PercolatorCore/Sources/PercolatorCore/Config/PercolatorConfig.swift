@@ -59,12 +59,62 @@ public struct AutoNameConfig: Codable, Sendable, Equatable {
 public struct SessionsConfig: Codable, Sendable, Equatable {
     /// Protocol's type, so `project.updateSetting` validates exactly what this decodes (#874).
     public var defaultWorkspace: DefaultWorkspace?
-    /// Global only (#940, ADR 0023): sessions an agent may start without asking again; nil is `SpawnBudget.defaultMax`,
-    /// clamped to `1...SpawnBudget.ceiling` on resolve.
+    /// Legacy (#940, ADR 0023, superseded by ADR 0032): read only as `maxLiveChildren`'s fallback while that is unset.
+    /// Global only.
     public var spawnBudget: Int?
+    /// Global only (#1069, ADR 0032): whether agents' plans need the person; nil is `ask`. A value that isn't a
+    /// `PlanApproval` reads as `ask` (never `allow`) and sets `invalidPlanApproval`.
+    public var planApproval: PlanApproval?
+    /// Global only (#1069): attached, unfinished children one session may have; nil is `LiveChildrenCap.defaultValue`
+    /// (or `spawnBudget`), clamped to `LiveChildrenCap.range` on resolve.
+    public var maxLiveChildren: Int?
     public var autoName: AutoNameConfig?
+    /// `planApproval` held something else (reported by `ConfigLoader`); never encoded.
+    private(set) var invalidPlanApproval = false
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case defaultWorkspace, autoName, spawnBudget }
+    enum CodingKeys: String, CodingKey, CaseIterable { case defaultWorkspace, autoName, spawnBudget, planApproval, maxLiveChildren }
+
+    public init(
+        defaultWorkspace: DefaultWorkspace? = nil, spawnBudget: Int? = nil, planApproval: PlanApproval? = nil, maxLiveChildren: Int? = nil,
+        autoName: AutoNameConfig? = nil
+    ) {
+        self.defaultWorkspace = defaultWorkspace
+        self.spawnBudget = spawnBudget
+        self.planApproval = planApproval
+        self.maxLiveChildren = maxLiveChildren
+        self.autoName = autoName
+    }
+
+    /// A mistaken `planApproval` never fails the layer and never reads as `allow`.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        defaultWorkspace = try container.decodeIfPresent(DefaultWorkspace.self, forKey: .defaultWorkspace)
+        spawnBudget = try container.decodeIfPresent(Int.self, forKey: .spawnBudget)
+        maxLiveChildren = try container.decodeIfPresent(Int.self, forKey: .maxLiveChildren)
+        autoName = try container.decodeIfPresent(AutoNameConfig.self, forKey: .autoName)
+        if container.contains(.planApproval), (try? container.decodeNil(forKey: .planApproval)) != true {
+            if let value = try? container.decode(PlanApproval.self, forKey: .planApproval) {
+                planApproval = value
+            } else {
+                planApproval = .ask
+                invalidPlanApproval = true
+            }
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(defaultWorkspace, forKey: .defaultWorkspace)
+        try container.encodeIfPresent(spawnBudget, forKey: .spawnBudget)
+        try container.encodeIfPresent(planApproval, forKey: .planApproval)
+        try container.encodeIfPresent(maxLiveChildren, forKey: .maxLiveChildren)
+        try container.encodeIfPresent(autoName, forKey: .autoName)
+    }
+
+    public static func == (lhs: SessionsConfig, rhs: SessionsConfig) -> Bool {
+        lhs.defaultWorkspace == rhs.defaultWorkspace && lhs.spawnBudget == rhs.spawnBudget && lhs.planApproval == rhs.planApproval
+            && lhs.maxLiveChildren == rhs.maxLiveChildren && lhs.autoName == rhs.autoName
+    }
 }
 
 /// Global only (#962, ADR 0007).
@@ -476,6 +526,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             sessions: SessionsConfig(
                 defaultWorkspace: overlay.sessions?.defaultWorkspace ?? sessions?.defaultWorkspace,
                 spawnBudget: overlay.sessions?.spawnBudget ?? sessions?.spawnBudget,
+                planApproval: overlay.sessions?.planApproval ?? sessions?.planApproval,
+                maxLiveChildren: overlay.sessions?.maxLiveChildren ?? sessions?.maxLiveChildren,
                 autoName: AutoNameConfig(
                     enabled: overlay.sessions?.autoName?.enabled ?? sessions?.autoName?.enabled,
                     model: overlay.sessions?.autoName?.model ?? sessions?.autoName?.model,
@@ -595,6 +647,14 @@ extension PercolatorConfig {
         if sessions?.spawnBudget != nil {
             report("sessions.spawnBudget")
             copy.sessions?.spawnBudget = nil
+        }
+        if sessions?.planApproval != nil || sessions?.invalidPlanApproval == true {
+            report("sessions.planApproval")
+            copy.sessions?.planApproval = nil
+        }
+        if sessions?.maxLiveChildren != nil {
+            report("sessions.maxLiveChildren")
+            copy.sessions?.maxLiveChildren = nil
         }
         if disk?.lowSpace != nil {
             report("disk.lowSpace")

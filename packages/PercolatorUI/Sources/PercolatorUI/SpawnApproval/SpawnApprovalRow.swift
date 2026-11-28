@@ -1,17 +1,18 @@
+import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// One `SpawnApprovalCard` with its own model, kept while the request stays (`.id(request.id)` by the caller): the card's
-/// arm delay and edited budget numbers belong to that request.
+/// One `SpawnApprovalCard` with its own model, kept while the plan and its items stay (`.id(pending.cardKey)` by the caller: a grown plan is a new card): the card's
+/// arm delay and expanded list belong to that plan.
 public struct SpawnApprovalRow: View {
     @State private var model: SpawnApprovalModel
     var bodyMaxHeight: Double?
 
     public init(
-        request: SpawnApprovalRequest, hostName: String? = nil, bodyMaxHeight: Double? = nil,
-        answer: @escaping @MainActor (String, SpawnApprovalAnswer) async throws -> Void
+        pending: PendingSpawnPlan, hostName: String? = nil, bodyMaxHeight: Double? = nil,
+        answer: @escaping @MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void
     ) {
-        _model = State(initialValue: SpawnApprovalModel(request: request, hostName: hostName, answer: answer))
+        _model = State(initialValue: SpawnApprovalModel(pending: pending, hostName: hostName, answer: answer))
         self.bodyMaxHeight = bodyMaxHeight
     }
 

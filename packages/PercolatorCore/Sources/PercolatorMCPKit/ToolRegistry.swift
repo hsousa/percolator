@@ -32,6 +32,7 @@ public protocol ToolContext: Sendable {
     /// `session.spawn` (#699): asks the daemon (and through it the person) for a child session of this one. Never resent
     /// after a lost connection: the first request may have created the child.
     func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String?) async throws -> SpawnedSession
+    func planSessions(summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem]) async throws -> SpawnPlan
     /// `session.list` (#701): every live session on this host, metadata only. Resent after a lost connection: it only reads.
     func listSessions() async throws -> [SessionDigest]
     /// `session.send` (#701): messages the live session `to` (`host:local`). Never resent after a lost connection: the first
@@ -149,14 +150,11 @@ public struct ArchivedSession: Sendable, Equatable {
     }
 }
 
-/// The child `session_create` made (#699): its wire id (`host:local`) and name.
-public struct SpawnedSession: Sendable, Equatable {
-    public var id: String
-    public var name: String
-    public init(id: String, name: String) {
-        self.id = id
-        self.name = name
-    }
+/// What `session_create` did (#699, #1069): the child it made (wire id `host:local` and name), or the request waiting in
+/// the session's pending plan for the person.
+public enum SpawnedSession: Sendable, Equatable {
+    case created(id: String, name: String)
+    case pending(planID: String)
 }
 
 public struct ToolResult: Sendable, Equatable {

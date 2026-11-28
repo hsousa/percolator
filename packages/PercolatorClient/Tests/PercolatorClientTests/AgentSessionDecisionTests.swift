@@ -51,9 +51,8 @@ import Testing
         let session = makeSession(source)
         session.start()
         await waitUntil { session.phase == .live }
-        session.recordSpawnDecision(allowed: true)
         session.recordHeldDecision(released: false)
-        #expect(session.decisions.tools == ["sp": .allowed, "se": .dropped])
+        #expect(session.decisions.tools == ["se": .dropped], "a spawn call is never marked (#1069: answered at once)")
         await session.stop()
     }
 }

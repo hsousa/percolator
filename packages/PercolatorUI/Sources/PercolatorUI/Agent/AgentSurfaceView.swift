@@ -43,14 +43,13 @@ public struct AgentSurfaceView: View {
     let onNewSessionInstead: ((String) -> Void)?
     let onArchiveInstead: (() -> Void)?
     let providerRecovery: ProviderRecovery
-    /// Open spawn requests of this session's agents (#699) and the answer path; nil `onAnswerSpawn` (a host without one) shows none.
-    let spawnApprovals: [SpawnApprovalRequest]
-    let onAnswerSpawn: (@MainActor (String, SpawnApprovalAnswer) async throws -> Void)?
+    /// This session's pending spawn plan (#1069) and the answer path; nil `onAnswerSpawn` (a host without one) shows none.
+    let spawnApprovals: [PendingSpawnPlan]
+    let onAnswerSpawn: (@MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void)?
     /// Messages between sessions held for the person (#701) that this session sent, and the answer path (release or drop).
     let heldMessages: [HeldSessionMessage]
     let onAnswerHeld: (@MainActor (String, Bool) async throws -> Void)?
-    /// The host's spawn budget total (ADR 0023), named on a spawn card (#941), and a remote host's name for its cards.
-    let spawnBudget: Int
+    /// A remote host's name for its cards.
     let hostName: String?
     /// Fixes a refused model (#814, `ModelProblemFix`): the host applies the write to the layer it came from and surfaces a
     /// refusal itself. Nil hides the banner.
@@ -125,15 +124,14 @@ public struct AgentSurfaceView: View {
         attachments: ComposerAttachmentsInput? = nil, providerBlock: ProviderBlock? = nil,
         onNewSessionInstead: ((String) -> Void)? = nil, onArchiveInstead: (() -> Void)? = nil,
         providerRecovery: ProviderRecovery = ProviderRecovery(), state: AgentSurfaceState? = nil,
-        spawnApprovals: [SpawnApprovalRequest] = [],
-        onAnswerSpawn: (@MainActor (String, SpawnApprovalAnswer) async throws -> Void)? = nil,
+        spawnApprovals: [PendingSpawnPlan] = [],
+        onAnswerSpawn: (@MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void)? = nil,
         heldMessages: [HeldSessionMessage] = [],
         onAnswerHeld: (@MainActor (String, Bool) async throws -> Void)? = nil,
-        spawnBudget: Int = SpawnBudget.defaultMax, hostName: String? = nil,
+        hostName: String? = nil,
         onFixModel: ((ModelProblemFix.Action) -> Void)? = nil
     ) {
         self.onFixModel = onFixModel
-        self.spawnBudget = spawnBudget
         self.hostName = hostName
         self.spawnApprovals = spawnApprovals
         self.onAnswerSpawn = onAnswerSpawn
@@ -226,7 +224,7 @@ public struct AgentSurfaceView: View {
                     pendingQuestionHost: PendingQuestionHost(
                         session: session, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus,
                         onFocusGained: onFocusGained, spawnAnswer: onAnswerSpawn, heldAnswer: onAnswerHeld,
-                        spawnBudget: spawnBudget, hostName: hostName,
+                        hostName: hostName,
                         shortcutOwner: PendingQuestionInsertion.shortcutOwner(
                             requests: facts.pendingRequests, spawns: spawnApprovals, held: heldMessages)
                     ),

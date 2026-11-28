@@ -48,7 +48,6 @@ struct ManagerFixture {
         mcp: (tokens: ToolTokenRegistry, command: URL?)? = nil,
         upsertWindow: Duration = StateStore.defaultUpsertWindow,
         worktreeReuse: Bool = false,
-        spawnClock: any Clock<Duration> = ContinuousClock(),
         messageClock: ManualClock? = nil,
         /// A conversation log on `paths`' database (#868), as the daemon wires it; off by default.
         recordConversations: Bool = false
@@ -107,7 +106,7 @@ struct ManagerFixture {
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
             terminals: terminals, accounts: accounts, paths: paths, hostID: host, cleaner: cleaner, now: { now },
-            spawnClock: spawnClock, messageElapsed: messageElapsed
+            messageElapsed: messageElapsed
         )
         await manager.installQueueHooks()
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")

@@ -11,23 +11,19 @@ struct PendingQuestionHost: Equatable {
     let surfaceHasFocus: Bool
     /// A click on the card chooses this surface, so its keys bind (as a click in the composer does).
     var onFocusGained: (() -> Void)?
-    /// Answer paths for spawn approvals and held messages (#941); nil where the host has none.
-    var spawnAnswer: (@MainActor (String, SpawnApprovalAnswer) async throws -> Void)?
+    /// Answer paths for spawn plans and held messages (#941, #1069); nil where the host has none.
+    var spawnAnswer: (@MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void)?
     var heldAnswer: (@MainActor (String, Bool) async throws -> Void)?
-    /// The host's spawn budget total (ADR 0023), named on a spawn card.
-    var spawnBudget = SpawnBudget.defaultMax
     /// The asking host's name for a remote host.
     var hostName: String?
     /// The spawn/held card (row id) that takes ⌘↩ / ⌘⌫: the oldest, and only while no request waits.
     var shortcutOwner: String?
 
-    /// The spawn answer path, recording the person's answer on the asking session's call once the daemon took it (#941).
-    func recordingSpawn() -> @MainActor (String, SpawnApprovalAnswer) async throws -> Void {
-        let session = session, answer = spawnAnswer
-        return { id, choice in
-            try await answer?(id, choice)
-            session.recordSpawnDecision(allowed: choice == .allow)
-        }
+    /// The spawn plan answer path. No decision mark (#1069): the asking calls were answered at once; the agent hears
+    /// the person's answer in a later turn, which its transcript shows.
+    func spawnAnswerPath() -> @MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void {
+        let answer = spawnAnswer
+        return { pending, choice in try await answer?(pending, choice) }
     }
 
     /// The held-message answer path, recording the answer the same way.
@@ -41,7 +37,7 @@ struct PendingQuestionHost: Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.session === rhs.session && lhs.composerFocused == rhs.composerFocused && lhs.surfaceHasFocus == rhs.surfaceHasFocus
-            && lhs.spawnBudget == rhs.spawnBudget && lhs.hostName == rhs.hostName && lhs.shortcutOwner == rhs.shortcutOwner
+            && lhs.hostName == rhs.hostName && lhs.shortcutOwner == rhs.shortcutOwner
     }
 }
 
@@ -62,7 +58,7 @@ extension EnvironmentValues {
 extension PendingQuestionInsertion {
     /// The spawn/held row whose card takes the keys (#941): the oldest spawn, else the oldest held message, and only when no
     /// request waits (a request's card has them).
-    static func shortcutOwner(requests: [PermissionRequest], spawns: [SpawnApprovalRequest], held: [HeldSessionMessage]) -> String? {
+    static func shortcutOwner(requests: [PermissionRequest], spawns: [PendingSpawnPlan], held: [HeldSessionMessage]) -> String? {
         guard requests.isEmpty else { return nil }
         if let spawn = spawns.first { return PendingQuestion(spawn: spawn).id }
         return held.first.map { PendingQuestion(held: $0).id }
@@ -92,7 +88,7 @@ struct PendingQuestionRow: View {
             // A fresh card per request: hover, focus and the measured width never carry over.
             .id(request.id)
         case .request(let request): PendingToolApprovalRow(request: request, host: host)
-        case .spawn(let request): PendingSpawnRow(request: request, host: host)
+        case .spawn(let pending): PendingSpawnRow(pending: pending, host: host).id(pending.cardKey)
         case .held(let message): PendingHeldRow(message: message, host: host)
         }
     }

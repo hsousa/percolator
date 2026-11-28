@@ -31,8 +31,8 @@ public struct SidebarRowContent: Equatable, Sendable {
     public var childrenCollapsed: Bool
     /// The parent's name when it lives in another project: the row is top-level here with a ↗ marker.
     public var crossProjectParent: String?
-    /// What the person let this session's agent spawn unasked; its line is in the tooltip.
-    public var spawnBudget: SpawnBudget?
+    /// The sessions this session's agent planned to start (#1069); its line is in the tooltip.
+    public var plan: SpawnPlan?
 
     /// The leading glyph as drawn (#924): the row's `glyph`, except that build activity shows on a row with no news and no
     /// running turn (idle or background-only): its running job as `building`, its waiting one as `queued`, both above
@@ -50,7 +50,7 @@ public struct SidebarRowContent: Equatable, Sendable {
         fallbackBranch: String? = nil, account: SidebarAccountBadge? = nil,
         sharedWorkspace: Bool = false, slot: SlotStatus? = nil, kind: SidebarModel.Kind? = nil, outcomeSummary: String? = nil,
         childrenRollup: SidebarModel.Rollup? = nil, childrenCollapsed: Bool = false, crossProjectParent: String? = nil,
-        spawnBudget: SpawnBudget? = nil
+        plan: SpawnPlan? = nil
     ) {
         self.name = name
         self.glyph = glyph
@@ -67,7 +67,7 @@ public struct SidebarRowContent: Equatable, Sendable {
         self.childrenRollup = childrenRollup
         self.childrenCollapsed = childrenCollapsed
         self.crossProjectParent = crossProjectParent
-        self.spawnBudget = spawnBudget
+        self.plan = plan
     }
 
     public init(
@@ -78,7 +78,7 @@ public struct SidebarRowContent: Equatable, Sendable {
             pending: row.pending, git: row.git, hasAgent: row.hasAgent,
             fallbackBranch: fallbackBranch, account: account, sharedWorkspace: row.sharedWorkspace, slot: slot,
             kind: row.kind, outcomeSummary: row.outcome?.summary, childrenRollup: row.children,
-            childrenCollapsed: row.childrenCollapsed, crossProjectParent: row.crossProjectParent, spawnBudget: row.spawnBudget
+            childrenCollapsed: row.childrenCollapsed, crossProjectParent: row.crossProjectParent, plan: row.plan
         )
     }
 
@@ -163,7 +163,7 @@ enum SidebarRowText {
         if let tasks = RunningTasksPresentation(count: content.runningTasks) { lines.append(tasks.label) }
         if let parent = content.crossProjectParent { lines.append(String(localized: "From \(parent)", bundle: #bundle)) }
         if let children = childrenWords(content) { lines.append(children) }
-        if let budget = content.spawnBudget { lines.append(budget.menuLabel) }
+        if let plan = content.plan { lines.append(plan.menuLabel) }
         if let provider { lines.append(String(localized: "Provider: \(provider)", bundle: #bundle)) }
         if let account = content.account { lines.append(accountLabel(account)) }
         if let words = workspaceWords(content.kind) { lines.append(words) }

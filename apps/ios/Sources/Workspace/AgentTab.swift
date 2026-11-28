@@ -76,11 +76,10 @@ struct AgentTab: View {
             provider: inputs.providerInfo,
             providerBlock: inputs.providerBlock,
             providerRecovery: providerRecovery(inputs),
-            spawnApprovals: store.pendingSpawnApprovals.filter { $0.sessionID == sessionID },
-            onAnswerSpawn: { [weak store] id, answer in try await store?.answerSpawnApproval(id, answer) },
+            spawnApprovals: store.pendingSpawnPlans.filter { $0.sessionID == sessionID },
+            onAnswerSpawn: { [weak store] pending, answer in try await store?.answerSpawnPlan(pending, answer) },
             heldMessages: store.heldMessages.filter { $0.from == sessionID },
             onAnswerHeld: { [weak store] id, release in try await store?.answerHeldMessage(id, release: release) },
-            spawnBudget: SpawnBudgetSetting(host: store.hostSettings).total,
             hostName: hostName,
             onFixModel: { action in
                 guard let current = store.session(sessionID), let agent = current.agents.first(where: { $0.id == agentID }),

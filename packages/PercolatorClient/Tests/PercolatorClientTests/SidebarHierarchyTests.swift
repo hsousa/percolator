@@ -13,11 +13,11 @@ import PercolatorProtocol
 
     private static func session(
         _ name: String, in project: Project = alpha, parent: String? = nil, status: SessionStatus = .idle, created: TimeInterval = 0,
-        kind: PendingRequestSummary.Kind? = nil, outcome: SessionOutcomeState? = nil, budget: SpawnBudget? = nil
+        kind: PendingRequestSummary.Kind? = nil, outcome: SessionOutcomeState? = nil, plan: SpawnPlan? = nil
     ) -> Session {
         var session = Fixtures.session(name, in: project, status: status, created: created)
         session.parentID = parent.map(id)
-        session.spawnBudget = budget
+        session.plan = plan
         if let kind { session.agents[0].pendingRequest = PendingRequestSummary(requestID: "r-\(name)", kind: kind, tool: "Bash", detail: "ls") }
         if let outcome { session.outcome = SessionOutcome(state: outcome, summary: "s", at: now) }
         return session
@@ -194,19 +194,13 @@ import PercolatorProtocol
         #expect(section.visibleRows.map { section.hasSiblingBelow($0) } == [true, false])
     }
 
-    // MARK: Budget
+    // MARK: Plan
 
-    @Test func theParentRowCarriesItsBudgetAndTheChildDoesNot() {
-        let budget = SpawnBudget(max: 5, spent: 3)
-        let section = Self.alphaSection([Self.session("p", budget: budget), Self.session("c", parent: "p", created: 1)])
-        #expect(section.rows[0].spawnBudget == budget)
-        #expect(section.rows[1].spawnBudget == nil)
-    }
-
-    @Test func budgetLabelReadsLeftOfMaxAndConcurrent() {
-        #expect(SpawnBudget(max: 5, spent: 3).menuLabel == "Spawn budget: 2 of 5 left")
-        #expect(SpawnBudget(max: 5, spent: 5).menuLabel == "Spawn budget: 0 of 5 left")
-        #expect(SpawnBudget(max: 3, spent: 9).menuLabel == "Spawn budget: 0 of 3 left")
+    @Test func theParentRowCarriesItsPlanAndTheChildDoesNot() {
+        let plan = SpawnPlan(id: "p", summary: "s", items: [SpawnPlanItem(id: "i", title: "t", purpose: "")], requestedAt: .distantPast)
+        let section = Self.alphaSection([Self.session("p", plan: plan), Self.session("c", parent: "p", created: 1)])
+        #expect(section.rows[0].plan == plan)
+        #expect(section.rows[1].plan == nil)
     }
 
     // MARK: Detach

@@ -41,13 +41,17 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// The Xcode this project's agents and terminals launch with (ADR 0031): a version or build (`27.2`, `27C5050`), never a
     /// path; host-local, set by `project.setXcode`. Nil = none chosen. Malformed decodes nil. Added in 151 (#1066).
     public var xcode: String?
+    /// The person's override of the host's `sessions.planApproval` for this project's sessions (ADR 0032); nil = the host's.
+    /// Daemon-stored, set only by `project.setPlanApproval` (person-only; never a repo file). Malformed nil. Added in 152 (#1069).
+    public var planApproval: PlanApproval?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
         defaultAccountID: AccountID? = nil, agentDefaults: AgentSettings? = nil,
         slashCommands: [ProviderID: [String]]? = nil, defaultProvider: ProviderID? = nil,
         settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil, createdAt: Date? = nil,
-        trustedLocalHash: String? = nil, worktreePool: WorktreePoolCounts? = nil, xcode: String? = nil
+        trustedLocalHash: String? = nil, worktreePool: WorktreePoolCounts? = nil, xcode: String? = nil,
+        planApproval: PlanApproval? = nil
     ) {
         self.id = id
         self.name = name
@@ -65,11 +69,12 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.trustedLocalHash = trustedLocalHash
         self.worktreePool = worktreePool
         self.xcode = xcode
+        self.planApproval = planApproval
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands
-        case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool, xcode
+        case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool, xcode, planApproval
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a `project.json` written before 39) is Claude's.
@@ -96,6 +101,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         trustedLocalHash = try container.decodeIfPresent(String.self, forKey: .trustedLocalHash)
         worktreePool = (try? container.decodeIfPresent(WorktreePoolCounts.self, forKey: .worktreePool)) ?? nil
         xcode = (try? container.decodeIfPresent(String.self, forKey: .xcode)) ?? nil
+        planApproval = (try? container.decodeIfPresent(PlanApproval.self, forKey: .planApproval)) ?? nil
     }
 
     /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248) and `trustedLocalHash` (#517) unless the
@@ -119,6 +125,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(userSettings, forKey: .userSettings)
         try container.encodeIfPresent(createdAt, forKey: .createdAt)
         try container.encodeIfPresent(xcode, forKey: .xcode)
+        try container.encodeIfPresent(planApproval, forKey: .planApproval)
         if encoder.userInfo[.persistsLegacyProjectSettings] as? Bool != true {
             try container.encodeIfPresent(worktreePool, forKey: .worktreePool)
         }
@@ -458,11 +465,14 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var outcome: SessionOutcome?
     /// The session that spawned this one (`session.spawn`); nil for every other session, and after a detach. Added in 123 (#699).
     public var parentID: SessionID?
-    /// What the person let this session's agent spawn unasked; nil = ask each time. Added in 123 (#699).
-    public var spawnBudget: SpawnBudget?
     /// This session's Xcode (ADR 0031), over the project's: a version or build, never a path; set by `session.setXcode`,
     /// gone with the session. Nil = the project's. Malformed decodes nil. Added in 151 (#1066).
     public var xcode: String?
+    /// The sessions this session's agent declared it will start (ADR 0032); nil when none is pending or unspent. Added in 152 (#1069).
+    public var plan: SpawnPlan?
+    /// A daemon-set grant: this session's plans are approved without asking (`PlanApproval.allow`, most specific layer).
+    /// Set only by the daemon (a scheduled run, #383), never by a request. Added in 152 (#1069).
+    public var spawnGrant: PlanApproval?
 
     public init(
         id: SessionID,
@@ -485,8 +495,9 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         previewTabs: [PreviewTab]? = nil,
         outcome: SessionOutcome? = nil,
         parentID: SessionID? = nil,
-        spawnBudget: SpawnBudget? = nil,
-        xcode: String? = nil
+        xcode: String? = nil,
+        plan: SpawnPlan? = nil,
+        spawnGrant: PlanApproval? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -508,13 +519,14 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.previewTabs = previewTabs
         self.outcome = outcome
         self.parentID = parentID
-        self.spawnBudget = spawnBudget
         self.xcode = xcode
+        self.plan = plan
+        self.spawnGrant = spawnGrant
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, retitle, git, browserTabs,
-            simulatorTabs, previewTabs, outcome, parentID, spawnBudget, xcode
+            simulatorTabs, previewTabs, outcome, parentID, xcode, plan, spawnGrant
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -540,8 +552,10 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         previewTabs = container.decodeLossyPreviewTabs(forKey: .previewTabs)
         outcome = (try? container.decodeIfPresent(SessionOutcome.self, forKey: .outcome)) ?? nil
         parentID = (try? container.decodeIfPresent(SessionID.self, forKey: .parentID)) ?? nil
-        spawnBudget = (try? container.decodeIfPresent(SpawnBudget.self, forKey: .spawnBudget)) ?? nil
         xcode = (try? container.decodeIfPresent(String.self, forKey: .xcode)) ?? nil
+        // A `spawnBudget` (123-151, ADR 0023) is ignored.
+        plan = (try? container.decodeIfPresent(SpawnPlan.self, forKey: .plan)) ?? nil
+        spawnGrant = (try? container.decodeIfPresent(PlanApproval.self, forKey: .spawnGrant)) ?? nil
     }
 }
 

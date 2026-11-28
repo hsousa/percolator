@@ -7,7 +7,7 @@ import PercolatorProtocol
 /// answer first and send nothing. Tabs are named by references (`WorkspaceTab`): `diff`, `files`, `settings`,
 /// `agent:<id>`, `tasks:<id>`, `terminal:<id>`, `browser:<id>`, `simulator:<id>`, `preview:<id>`.
 public enum WorkspaceTools {
-    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact, report, create, list, send, stop, archive]
+    public static let all: [ToolDefinition] = [layout, open, close, move, reveal, region, rename, compact, report, plan, create, list, send, stop, archive]
 
     /// The `tab` argument of close/move/reveal. Etiquette lives in `MCPServer.instructions`.
     static let tabProperty: JSONValue = .object([
@@ -255,15 +255,80 @@ public enum WorkspaceTools {
         return ToolResult(text: "Reported this session as \(state.rawValue): \"\(summary)\".")
     }
 
-    /// `session_create` (#699, ADR 0012): a child session for separate work, with the person's approval.
+    /// `session_plan` (#1069, ADR 0032): the sessions this agent will start, for one approval.
+    static let plan = ToolDefinition(
+        name: "session_plan",
+        description: """
+            Before starting more than one session with session_create, declare them here: the person approves the whole plan \
+            once instead of one card per session. `summary` is one line saying what the sessions are for; `sessions` lists each \
+            one's `title` and `purpose` (one line each), and its `provider`, `model` or `project_root` if it won't use the \
+            defaults; `mode` says whether you will run them in `parallel` or `sequential` (one at a time). The answer comes at \
+            once: approved (the person's settings allow plans) or waiting for the person, who answers in a later turn of yours. \
+            Once approved, each session_create matching an unstarted entry (same provider, model and workspace) starts at once. \
+            A new plan replaces what is left of the last one. Declare only what you mean to start.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "summary": .object(["type": .string("string"), "description": .string("One line: what the sessions are for.")]),
+            "mode": .object([
+                "type": .string("string"), "enum": .array([.string("parallel"), .string("sequential")]),
+                "description": .string("parallel (all at once) or sequential (one at a time)."),
+            ]),
+            "sessions": .object([
+                "type": .string("array"),
+                "description": .string("The sessions you will start, 1...\(SpawnPlan.maxItems)."),
+                "items": .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "title": .object(["type": .string("string"), "description": .string("Short name, e.g. the issue it works on.")]),
+                        "purpose": .object(["type": .string("string"), "description": .string("One line: what it will do.")]),
+                        "provider": .object(["type": .string("string"), "description": .string("Agent provider id, if not this session's.")]),
+                        "model": .object(["type": .string("string"), "description": .string("Model, if not the host default.")]),
+                        "project_root": .object(["type": .string("boolean"), "description": .string("Works in the project root, no new worktree.")]),
+                    ]),
+                    "required": .array([.string("title"), .string("purpose")]),
+                ]),
+            ]),
+        ], required: ["summary", "mode", "sessions"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["summary", "mode", "sessions"])
+        let summary = try args.string("summary").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        guard summary.count <= SpawnPlan.maxSummaryLength else { throw ToolError("summary must be at most \(SpawnPlan.maxSummaryLength) characters") }
+        guard let mode = SpawnPlanMode(rawValue: try args.string("mode")) else { throw ToolError("mode must be parallel or sequential") }
+        guard let entries = args.values["sessions"]?.arrayValue, (1...SpawnPlan.maxItems).contains(entries.count) else {
+            throw ToolError("sessions must list 1...\(SpawnPlan.maxItems) sessions")
+        }
+        let items = try entries.map { entry -> SpawnPlanDraftItem in
+            let item = try Arguments(entry, allowed: ["title", "purpose", "provider", "model", "project_root"])
+            let title = try item.string("title").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { throw ToolError("every session needs a title") }
+            func short(_ name: String) throws -> String? {
+                guard let value = try item.optionalString(name)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+                guard value.utf8.count <= 256, !value.contains(where: \.isNewline) else { throw ToolError("\(name) must be one short line") }
+                return value
+            }
+            return SpawnPlanDraftItem(
+                title: title, purpose: try item.string("purpose"), provider: try short("provider").map { ProviderID(rawValue: $0) },
+                model: try short("model"), projectRoot: try item.optionalBool("project_root")
+            )
+        }
+        let plan = try await context.planSessions(summary: summary, mode: mode, items: items)
+        let count = "\(plan.items.count) session\(plan.items.count == 1 ? "" : "s")"
+        if plan.state == .approved {
+            return ToolResult(text: "Plan approved (\(count)): the person's settings allow it. Start each with session_create.")
+        }
+        return ToolResult(text: "Plan of \(count) is waiting for the person; you'll hear their answer in a later turn. Carry on with other work meanwhile.")
+    }
+
+    /// `session_create` (#699, ADR 0012; ADR 0032): a child session for separate work, covered by an approved plan or the person's answer.
     static let create = ToolDefinition(
         name: "session_create",
         description: """
             Start a new session (its own worktree and agent) for separate work: an unrelated bug you found, or one part of a \
-            bigger job you are splitting up. The person decides: each request asks them to allow it (or they have allowed a \
-            budget for this session), so the call can wait up to 45 seconds and can be refused. Don't use it for work that \
-            belongs in this session. `prompt` is the new agent's whole task, written so it needs no other context. A session \
-            made this way can't create sessions itself, and only a limited number run at once. `base` is the branch to start \
+            bigger job you are splitting up. Starting several? Declare them first with session_plan. The person decides: a \
+            session your approved plan covers (same provider, model and workspace) starts at once; otherwise the request waits \
+            for the person and the answer comes in a later turn of yours (the call itself never waits). Don't use it for work \
+            that belongs in this session. `prompt` is the new agent's whole task, written so it needs no other context. A session \
+            made this way can't create sessions itself, and only a limited number may be unfinished at once. `base` is the branch to start \
             from (default: the project's default branch), `project_root: true` works in the project folder instead of a new \
             worktree, `provider` picks another agent (default: this session's). `model` and `effort` choose the new agent's model and \
             effort (e.g. a cheaper model for routine work, a stronger one for design); omitted, the child starts on the host \
@@ -310,7 +375,12 @@ public enum WorkspaceTools {
             model: try oneLine("model"), effort: try oneLine("effort"),
             completion: completion
         )
-        return ToolResult(text: "Created session \(spawned.id) \"\(SimulatorFormat.sanitized(spawned.name, max: 200))\"; its agent is working on the prompt.")
+        switch spawned {
+        case let .created(id, name):
+            return ToolResult(text: "Created session \(id) \"\(SimulatorFormat.sanitized(name, max: 200))\"; its agent is working on the prompt.")
+        case .pending:
+            return ToolResult(text: "Waiting for the person to allow this session; you'll hear their answer (and the new session's id) in a later turn. Carry on meanwhile.")
+        }
     }
 
     /// `session_list` (#701, ADR 0012): the live sessions on this host, as metadata.

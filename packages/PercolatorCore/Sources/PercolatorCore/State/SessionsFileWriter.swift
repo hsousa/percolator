@@ -71,7 +71,7 @@ final class SessionsFileWriter: Sendable {
         _ value: some Encodable, to url: URL, of project: ProjectID, seq: UInt64, in files: inout Files
     ) throws -> Bool {
         guard !files.forgotten.contains(project), seq > files.written[project, default: 0] else { return false }
-        try StateStore.write(value, to: url)
+        try StateStore.write(value, to: url, userInfo: [.persistsSpawnRequests: true])
         files.written[project] = seq
         return true
     }

@@ -47,6 +47,13 @@ extension SessionManager {
         await deliverChildEvents(to: parent)
     }
 
+    /// An answer about `parent`'s own plan (#1069): queued for its next turn like a child's event.
+    func enqueuePlanEvent(_ event: ChildEvent, for parent: SessionID) async {
+        guard let parentSession = await store.session(parent), parentSession.status != .archived else { return }
+        append(event, to: parent)
+        await deliverChildEvents(to: parent)
+    }
+
     private func enqueueChildEvent(_ event: ChildEvent, of child: Session) async {
         guard let parent = child.parentID else { return }
         guard let parentSession = await store.session(parent), parentSession.status != .archived else { return }
@@ -80,6 +87,7 @@ extension SessionManager {
         var events: [ChildEvent] = []
         for event in childEvents.removeValue(forKey: parent) ?? [] {
             if case .detached = event.kind { events.append(event); continue }
+            if event.isAboutPlan { events.append(event); continue }
             if let child = event.child, await store.session(child)?.parentID == parent { events.append(event) }
         }
         guard !events.isEmpty, let prompt = await agents.continuationPrompt(ChildEvent.body(for: events), for: live) else { return }

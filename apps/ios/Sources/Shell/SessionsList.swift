@@ -56,13 +56,13 @@ struct SessionsList: View {
         // above a group header and above a project that follows another.
         let cards = SidebarModel.cards(items)
         return List(selection: $scene.selection) {
-            // Agents asking to start a child session (#699): the person answers here, oldest first (the Mac shows the card
-            // in the asking session's surface; this app has none yet).
-            if !store.pendingSpawnApprovals.isEmpty {
+            // Agents' plans to start child sessions (#1069): the person answers here, oldest first (the Mac shows the card
+            // in the asking session's surface).
+            if !store.pendingSpawnPlans.isEmpty {
                 Section {
-                    ForEach(store.pendingSpawnApprovals) { request in
-                        SpawnApprovalRow(request: request) { id, answer in try await store.answerSpawnApproval(id, answer) }
-                            .id(request.id)
+                    ForEach(store.pendingSpawnPlans) { pending in
+                        SpawnApprovalRow(pending: pending) { pending, answer in try await store.answerSpawnPlan(pending, answer) }
+                            .id(pending.cardKey)
                             .listRowInsets(EdgeInsets(top: 0, leading: Spacing.l, bottom: 0, trailing: Spacing.l))
                     }
                 }
@@ -157,9 +157,9 @@ struct SessionsList: View {
                 withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { scene.setParent(id, collapsed: collapsed) }
             },
             requestDetach: { detaching = $0 },
-            revokeBudget: { id in
+            revokePlan: { id in
                 Task {
-                    do { try await host.store.revokeSpawnBudget(sessionID: id) } catch { errorText = ErrorMessage.text(for: error) }
+                    do { try await host.store.revokeSpawnPlan(sessionID: id) } catch { errorText = ErrorMessage.text(for: error) }
                 }
             }
         )
@@ -327,7 +327,7 @@ private struct SessionRowActions {
     let toggleProject: (ProjectID, Bool) -> Void
     let toggleChildren: (SessionID, Bool) -> Void
     let requestDetach: (DetachConfirmation) -> Void
-    let revokeBudget: (SessionID) -> Void
+    let revokePlan: (SessionID) -> Void
 }
 
 /// A session row: its own view so only it follows its session's account and provider. The long-press menu holds the
@@ -359,9 +359,9 @@ private struct SessionRow: View {
                     actions.toggleChildren(row.id, !row.childrenCollapsed)
                 }
             }
-            if let budget = row.spawnBudget {
-                Text(budget.menuLabel)
-                Button("Revoke Spawn Budget") { actions.revokeBudget(row.id) }
+            if let plan = row.plan {
+                Text(plan.menuLabel)
+                Button("End Session Plan") { actions.revokePlan(row.id) }
             }
             if let parent = row.parentName {
                 Button(DetachConfirmation.menuTitle(parent: parent)) {

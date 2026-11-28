@@ -66,25 +66,6 @@ import Testing
         #expect(throws: DecodingError.self) { try decode(SessionSpawnParams.self, #"{"sessionID":"h:s"}"#) }
     }
 
-    @Test func theAnswerRequestsRoundTripWithGoldenJSON() throws {
-        let allow = Envelope.request(id: 1, .spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .allow)))
-        #expect(try json(allow) == #"{"id":1,"method":"session.spawnApproval.answer","params":{"answer":{"allow":{}},"requestID":"r"},"type":"req"}"#)
-        #expect(try decode(Envelope.self, try json(allow)) == allow)
-        let deny = Envelope.request(id: 3, .spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .deny)))
-        #expect(try decode(Envelope.self, try json(deny)) == deny)
-    }
-
-    @Test func anUnknownAnswerFailsTheRequest() {
-        #expect(throws: DecodingError.self) { try decode(SpawnApprovalAnswerParams.self, #"{"requestID":"r","answer":{"always":{}}}"#) }
-    }
-
-    @Test func theRevokeRequestRoundTrips() throws {
-        let envelope = Envelope.request(id: 5, .sessionRevokeSpawnBudget(SessionTarget(sessionID: session)))
-        let text = try json(envelope)
-        #expect(text.contains(#""method":"session.revokeSpawnBudget""#))
-        #expect(try decode(Envelope.self, text) == envelope)
-    }
-
     @Test func theDetachRequestRoundTripsWithGoldenJSON() throws {
         let envelope = Envelope.request(id: 6, .sessionDetach(SessionTarget(sessionID: session)))
         let text = try json(envelope)
@@ -99,72 +80,16 @@ import Testing
         #expect(try decode(Envelope.self, text) == envelope)
     }
 
-    @Test func theApprovalEventsRoundTrip() throws {
-        let request = SpawnApprovalRequest(
-            id: "r", sessionID: session, sessionName: "epic", promptExcerpt: "do x", workspace: "a new worktree off main",
-            expiresAt: Date(timeIntervalSince1970: 60)
-        )
-        let requested = Envelope.event(SequencedEvent(seq: 1, event: .spawnApprovalRequested(request)))
-        let text = try json(requested)
-        #expect(text.contains(#""event":"session.spawnApproval""#))
-        #expect(try decode(Envelope.self, text) == requested)
-        #expect(!text.contains("suggested"))
-        let resolved = Envelope.event(SequencedEvent(seq: 2, event: .spawnApprovalResolved("r")))
-        #expect(try json(resolved).contains(#""event":"session.spawnApproval.resolved""#))
-        #expect(try decode(Envelope.self, try json(resolved)) == resolved)
+    @Test func aSessionWithoutParentDecodesAndOmitsTheKey() throws {
+        let text = try json(makeSession())
+        #expect(!text.contains("parentID"))
+        #expect(try decode(Session.self, text).parentID == nil)
     }
 
-    @Test func theBudgetIsPinnedByGoldenJSONAndValidated() throws {
-        let budget = SpawnBudget(max: 5, spent: 1)
-        let text = try json(budget)
-        #expect(text == #"{"max":5,"spent":1}"#)
-        #expect(try decode(SpawnBudget.self, text) == budget)
-        #expect(try decode(SpawnBudget.self, #"{"max":5}"#).spent == 0)
-        #expect(budget.isValid && !budget.isExhausted)
-        #expect(SpawnBudget(max: 2, spent: 2).isExhausted)
-        #expect(!SpawnBudget(max: 0).isValid)
-        #expect(!SpawnBudget(max: SpawnBudget.ceiling + 1).isValid)
-        #expect(SpawnBudget(max: SpawnBudget.ceiling).isValid)
-        #expect(SpawnBudget.defaultMax == 5)
-    }
-
-    @Test func aBudgetStoredWithMaxConcurrentStillDecodesAndNeverEncodesIt() throws {
-        let old = try decode(SpawnBudget.self, #"{"max":5,"maxConcurrent":2,"spent":3}"#)
-        #expect(old == SpawnBudget(max: 5, spent: 3))
-        #expect(try json(old) == #"{"max":5,"spent":3}"#)
-    }
-
-    @Test func theHostSettingsCarryTheSpawnBudgetTolerantly() throws {
-        let settings = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, spawnBudget: 7)
-        let text = try json(settings)
-        #expect(text.contains(#""spawnBudget":7"#))
-        #expect(try decode(HostSettings.self, text).spawnBudget == 7)
-        #expect(try decode(HostSettings.self, text.replacingOccurrences(of: #""spawnBudget":7"#, with: #""spawnBudget":"x""#)).spawnBudget == nil)
-        #expect(HostSettingKey.spawnBudget == "sessions.spawnBudget")
-    }
-
-    @Test func aSessionWithoutParentOrBudgetDecodesAndOmitsTheKeys() throws {
-        let plain = makeSession()
-        let text = try json(plain)
-        #expect(!text.contains("parentID") && !text.contains("spawnBudget"))
-        let decoded = try decode(Session.self, text)
-        #expect(decoded.parentID == nil && decoded.spawnBudget == nil)
-    }
-
-    @Test func aSessionRoundTripsItsParentAndBudget() throws {
+    @Test func aMalformedParentReadsNilInsteadOfFailingTheSession() throws {
         var child = makeSession()
         child.parentID = SessionID(host: HostID(rawValue: "h"), local: "p0")
-        child.spawnBudget = SpawnBudget(max: 3, spent: 2)
-        let decoded = try decode(Session.self, try json(child))
-        #expect(decoded.parentID == child.parentID && decoded.spawnBudget == child.spawnBudget)
-    }
-
-    @Test func aMalformedParentOrBudgetReadsNilInsteadOfFailingTheSession() throws {
-        var child = makeSession()
-        child.parentID = SessionID(host: HostID(rawValue: "h"), local: "p0")
-        child.spawnBudget = SpawnBudget(max: 3, spent: 2)
-        let text = try json(child).replacingOccurrences(of: #""max":3"#, with: #""max":"many""#).replacingOccurrences(of: #""h:p0""#, with: "7")
-        let decoded = try decode(Session.self, text)
-        #expect(decoded.parentID == nil && decoded.spawnBudget == nil)
+        let text = try json(child).replacingOccurrences(of: #""h:p0""#, with: "7")
+        #expect(try decode(Session.self, text).parentID == nil)
     }
 }

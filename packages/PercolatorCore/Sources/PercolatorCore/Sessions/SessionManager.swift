@@ -24,8 +24,6 @@ public actor SessionManager {
     /// Settings of removed projects, restored when the folder is added again (#250).
     nonisolated let rememberedProjects: RememberedProjects
     let hostID: HostID
-    /// Open `session.spawn` approvals (#699, `+Spawn`).
-    let spawnApprovals: SpawnApprovals
     /// Child events waiting for their parent's next turn (#700, `+ChildEvents`).
     var childEvents: [SessionID: [ChildEvent]] = [:]
     /// Messages waiting for their recipient's next turn (#701, `+Messages`).
@@ -120,6 +118,8 @@ public actor SessionManager {
     /// Slot paths removed from a pool since start: never a new slot's path again this run, since their background
     /// cleanup deletes DerivedData and simulators by path and would hit the new slot's.
     var retiredSlotPaths: Set<String> = []
+    /// Children being created per parent (#1069): counted with the live ones so concurrent spawns can't pass the cap.
+    var startingChildren: [SessionID: Int] = [:]
     /// Test seam: runs in `removeProject` right before it waits for the project's pending cleanups.
     var beforeWorktreeCleanupWait: (@Sendable () async -> Void)?
     /// Applies `disk.disposable` (#801, `+DisposableSweep`).
@@ -175,12 +175,10 @@ public actor SessionManager {
         hostID: HostID,
         cleaner: (any WorktreeArtifactCleaning)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
-        spawnClock: any Clock<Duration> = ContinuousClock(),
         messageElapsed: (@Sendable () -> Duration)? = nil
     ) {
         let origin = ContinuousClock.now
         self.messageElapsed = messageElapsed ?? { origin.duration(to: .now) }
-        self.spawnApprovals = SpawnApprovals(publish: { await store.publishNotice($0) }, clock: spawnClock, now: now)
         self.cleaner = cleaner
         self.store = store
         self.worktrees = worktrees

@@ -136,12 +136,12 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     @ObservationIgnored var answeringPersonApprovals: Set<String> = []
     /// Of those, the ones a `person.approval.resolved` ended meanwhile: a failed answer must not put their row back.
     @ObservationIgnored var personResolvedWhileAnswering: Set<String> = []
-    /// Agents' `session.spawn` requests waiting for the person (#699, ADR 0012), in arrival order: `session.spawnApproval`
-    /// appends (by id), `.resolved` removes, `answerSpawnApproval` removes at once (restored on failure). Reset on every
-    /// (re)connect: the daemon replays what is pending after the Welcome.
-    public internal(set) var pendingSpawnApprovals: [SpawnApprovalRequest] = []
-    @ObservationIgnored var answeringSpawnApprovals: Set<String> = []
-    @ObservationIgnored var spawnResolvedWhileAnswering: Set<String> = []
+    /// Spawn plans waiting for the person (#1069, ADR 0032), oldest first: derived from `Session.plan` of unarchived
+    /// sessions (so the Welcome and every upsert keep it), minus the ones `answerSpawnPlan` is answering. Rebuilt only
+    /// when a session's plan or archived state changes.
+    public internal(set) var pendingSpawnPlans: [PendingSpawnPlan] = []
+    /// Plan ids with an `answerSpawnPlan` in flight: hidden until the daemon's upsert ends them, shown again on failure.
+    @ObservationIgnored var answeringSpawnPlans: Set<String> = []
     /// Messages between sessions the hop guard holds for the person (#701, ADR 0012), in arrival order: `session.messageHeld`
     /// appends (by id), `.resolved` removes, `answerHeldMessage` removes at once (restored on failure). Reset on every
     /// (re)connect: the daemon replays what is held after the Welcome.
@@ -407,6 +407,9 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         let counts = AttentionCounts(running: running, waiting: waiting)
         if counts != attention { attention = counts }
         if live != liveSessionCount { liveSessionCount = live }
+        if changed.contains(where: { $0.old?.plan != $0.new?.plan || ($0.old?.status == .archived) != ($0.new?.status == .archived) }) {
+            refreshPendingSpawnPlans()
+        }
     }
 
     /// The live `DaemonClient`, for views that subscribe to terminal or agent streams.
@@ -665,7 +668,6 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         accountLogins = [:]; diskScanProgress = [:]
         pendingBrowserApprovals = []
         pendingPersonApprovals = []
-        pendingSpawnApprovals = []
         heldMessages = []
         pendingPairing = nil
         devices = []
@@ -693,8 +695,6 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .browserApprovalResolved(let id): noteBrowserApprovalResolved(id)
         case .personApprovalRequested(let request): notePersonApproval(request)
         case .personApprovalResolved(let id): notePersonApprovalResolved(id)
-        case .spawnApprovalRequested(let request): noteSpawnApproval(request)
-        case .spawnApprovalResolved(let id): noteSpawnApprovalResolved(id)
         case .heldMessageHeld(let message): noteHeldMessage(message)
         case .heldMessageResolved(let id): noteHeldMessageResolved(id)
         default: break
@@ -749,7 +749,6 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .layoutRevealed(let reveal): layoutRevealFanOut.yield(reveal)
         case .browserApprovalRequested, .browserApprovalResolved: break  // applied above, before the seq guard
         case .personApprovalRequested, .personApprovalResolved: break  // applied above, before the seq guard
-        case .spawnApprovalRequested, .spawnApprovalResolved: break  // applied above, before the seq guard
         case .heldMessageHeld, .heldMessageResolved: break  // applied above, before the seq guard
         case .diskLowSpace(let report): lowSpaceReportFanOut.yield(report)  // one-shot; the menu bar helper notifies from it
         case .diskLowSpaceState(let state): lowSpaceVolumes = state.volumes

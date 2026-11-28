@@ -1,13 +1,14 @@
 import PercolatorProtocol
 import SwiftUI
 
-/// An agent's request for a child session (#699, ADR 0012): who asks, where the child would work, what it would be told,
-/// then Allow / Deny. Full width between hairlines like the other pending
-/// cards; text never truncates, the prompt scrolls past `PendingRequestLayout.approvalMaxHeight(bodyMaxHeight:)`. Ids:
-/// `spawn-approval`, `spawn-approval-allow|deny`.
+/// A session's spawn plan waiting for the person (#1069, ADR 0032): how many sessions, the agent's summary marked as its
+/// claim, one row per session, parallel or one at a time, then Deny / Allow N. Full width between hairlines like the other
+/// pending cards; text never truncates, the list scrolls past `PendingRequestLayout.approvalMaxHeight(bodyMaxHeight:)` and
+/// collapses after `SpawnApprovalModel.collapsedItems`. Ids: `spawn-approval`, `spawn-approval-allow|deny|show-all`.
 public struct SpawnApprovalCard: View {
-    let model: SpawnApprovalModel
+    @Bindable var model: SpawnApprovalModel
     var bodyMaxHeight: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(model: SpawnApprovalModel, bodyMaxHeight: Double? = nil) {
         self.model = model
@@ -21,15 +22,23 @@ public struct SpawnApprovalCard: View {
                 Label {
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         Text(model.title).font(.headline)
-                        if let host = model.hostLine { Text(host).font(.caption).foregroundStyle(.secondary) }
+                        Text(model.askerLine).font(.caption).foregroundStyle(.secondary)
                     }
                 } icon: {
                     Image(systemName: "plus.rectangle.on.rectangle").foregroundStyle(.statusWaiting)
                 }
                 CappedScroll(maxHeight: PendingRequestLayout.approvalMaxHeight(bodyMaxHeight: bodyMaxHeight)) {
-                    VStack(alignment: .leading, spacing: Spacing.xs) {
-                        Text(model.request.workspace).font(.callout).foregroundStyle(.secondary)
-                        Text(model.request.promptExcerpt).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                    VStack(alignment: .leading, spacing: Spacing.s) {
+                        if let summary = model.summaryLine { Text(summary).font(.callout).foregroundStyle(.secondary) }
+                        if let mode = model.modeLine { Text(mode).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                        ForEach(model.visibleItems) { item in itemRow(item).transition(.opacity) }
+                        if model.hiddenCount > 0 {
+                            Button { withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.isExpanded = true } } label: {
+                                Text("Show all \(model.items.count)", bundle: .module)
+                            }
+                            .linkButtonStyle()
+                            .accessibilityIdentifier("spawn-approval-show-all")
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -42,7 +51,7 @@ public struct SpawnApprovalCard: View {
                     Button { Task { await model.answer(.deny) } } label: { Text("Deny", bundle: .module) }
                         .accessibilityIdentifier("spawn-approval-deny")
                     Spacer(minLength: 0)
-                    Button { Task { await model.answer(.allow) } } label: { Text("Allow", bundle: .module) }
+                    Button { Task { await model.answer(.allow) } } label: { Text(model.allowTitle) }
                         .accessibilityIdentifier("spawn-approval-allow")
                 }
                 .disabled(!model.canAct)
@@ -56,5 +65,22 @@ public struct SpawnApprovalCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("spawn-approval")
+    }
+
+    private func itemRow(_ item: SpawnApprovalModel.Item) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+                Text(verbatim: "•").foregroundStyle(.secondary)
+                Text(item.title).font(.callout.weight(.medium))
+                if let detail = item.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+            if !item.text.isEmpty {
+                Text(item.text)
+                    .font(item.isPrompt ? .system(.callout, design: .monospaced) : .callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .padding(.leading, Spacing.m)
+            }
+        }
     }
 }

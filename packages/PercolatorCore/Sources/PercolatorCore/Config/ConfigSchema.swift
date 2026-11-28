@@ -114,7 +114,7 @@ extension HostConfig: ConfigTable {
 extension SessionsConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .defaultWorkspace, .spawnBudget: .value
+        case .defaultWorkspace, .spawnBudget, .planApproval, .maxLiveChildren: .value
         case .autoName: AutoNameConfig.schema
         }
     }

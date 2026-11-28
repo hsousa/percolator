@@ -32,7 +32,7 @@ struct PendingApprovalCard: View {
                             Text(verbatim: secondary).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                         }
                         requestText
-                        if let line = content.budgetLine {
+                        if let line = content.footnote {
                             Text(verbatim: line).font(.callout).foregroundStyle(.secondary)
                         }
                     }

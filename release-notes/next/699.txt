@@ -1,1 +1,1 @@
-NEW: Agents can create child sessions with session_create, after you allow it once or grant a budget of sessions from the approval card. (#699)
+NEW: Agents start child sessions after you allow their plan, or always, by project or host setting. (#699, #1069)

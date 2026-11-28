@@ -153,14 +153,13 @@ public struct RequestHandler: RequestHandling {
 
     public func pendingNotices(scope: ToolScope?) async -> [Event] {
         guard scope == nil else { return [] }
-        let spawns = await manager.pendingSpawnApprovals().map { Event.spawnApprovalRequested($0) }
-            + (await manager.pendingHeldMessages()).map { Event.heldMessageHeld($0) }
-        guard let browser else { return spawns }
-        return await browser.pendingApprovals().map { .browserApprovalRequested($0) } + spawns
+        // Pending spawn plans ride the sessions themselves (`Session.plan`, #1069).
+        let held = (await manager.pendingHeldMessages()).map { Event.heldMessageHeld($0) }
+        guard let browser else { return held }
+        return await browser.pendingApprovals().map { .browserApprovalRequested($0) } + held
     }
 
     public func connectionClosing(_ connection: UUID) async {
-        await manager.spawnAskerGone(connection)
         await browser?.callerClosing(connection)
     }
 
@@ -208,7 +207,13 @@ public struct RequestHandler: RequestHandling {
             case .sessionSpawn(let params):
                 // Only a tool's agent spawns (`allows` pins its own session); the person and the apps never send it.
                 guard isTool else { return .failure(ProtocolError(code: .permissionDenied, message: "session.spawn is only for an agent's tool")) }
-                return .sessionCreated(try await manager.spawnSession(params, asker: connection))
+                switch try await manager.spawnSession(params) {
+                case .created(let created): return .sessionCreated(created)
+                case .pending(let pending): return .spawnPending(pending)
+                }
+            case .sessionPlan(let params):
+                guard isTool else { return .failure(ProtocolError(code: .permissionDenied, message: "session.plan is only for an agent's tool")) }
+                return .spawnPlan(try await manager.planSessions(params))
             case .sessionList(let params):
                 guard isTool else { return .failure(ProtocolError(code: .permissionDenied, message: "session.list is only for an agent's tool")) }
                 return .sessionDigests(try await manager.listSessions(for: params.sessionID))
@@ -219,12 +224,14 @@ public struct RequestHandler: RequestHandling {
                 // Person-only (`PersonOnly.candidate`): the gate admitted it.
                 try await manager.answerHeldMessage(params)
                 return .accepted
-            case .spawnApprovalAnswer(let params):
+            case .sessionPlanAnswer(let params):
                 // Person-only (`PersonOnly.candidate`): the gate admitted it.
-                try await manager.answerSpawnApproval(params)
+                try await manager.answerPlan(params)
                 return .accepted
-            case .sessionRevokeSpawnBudget(let target):
-                return .session(try await manager.revokeSpawnBudget(target.sessionID))
+            case .sessionRevokePlan(let target):
+                return .session(try await manager.revokePlan(target.sessionID))
+            case .projectSetPlanApproval(let params):
+                return .project(try await manager.setProjectPlanApproval(params))
             case .sessionDetach(let target):
                 return .session(try await manager.detachSession(target.sessionID))
             case .sessionStop(let target):
@@ -459,6 +466,9 @@ public struct RequestHandler: RequestHandling {
             return await store.session(params.sessionID)?.parentID == scope.sessionID
         case .sessionSpawn(let params):
             // `session_create` (#699): spawned from its own session only (the daemon refuses a child, asks the person).
+            return params.sessionID == scope.sessionID
+        case .sessionPlan(let params):
+            // `session_plan` (#1069): the calling session's own plan only.
             return params.sessionID == scope.sessionID
         case .agentCompact(let params):
             // `session_compact` (#905): the calling agent's own conversation only.

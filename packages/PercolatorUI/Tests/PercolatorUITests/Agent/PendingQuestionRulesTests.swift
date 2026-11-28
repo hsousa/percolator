@@ -212,8 +212,8 @@ import Testing
     /// Spawn approvals and held messages follow the requests, oldest first, each its own row (#941).
     @Test func spawnApprovalsAndHeldMessagesAreRowsAfterTheRequests() {
         let rows = [C.prompt("u0")]
-        let spawn = SpawnApprovalRequest(id: "s1", sessionID: SessionID(host: HostID(rawValue: "h"), local: "p"), sessionName: "epic", promptExcerpt: "go",
-                                         workspace: "a new worktree off main", expiresAt: Date(timeIntervalSince1970: 0))
+        let spawn = PendingSpawnPlan(sessionID: SessionID(host: HostID(rawValue: "h"), local: "p"), sessionName: "epic", plan: SpawnPlan(
+            id: "s1", summary: "", items: [SpawnPlanItem(id: "i", title: "go", purpose: "")], requestedAt: Date(timeIntervalSince1970: 0)))
         let held = HeldSessionMessage(id: "m1", from: SessionID(host: HostID(rawValue: "h"), local: "p"), fromName: "epic", to: SessionID(host: HostID(rawValue: "h"), local: "c"),
                                       toName: "fix", excerpt: "hi", reason: "hop limit")
         let out = PendingQuestionInsertion.rows(rows, pending: [Self.approval], spawns: [spawn], held: [held], isTurnActive: true)

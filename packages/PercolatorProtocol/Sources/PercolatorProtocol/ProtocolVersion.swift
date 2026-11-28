@@ -195,6 +195,14 @@
 ///     `VMImageProgress`), event `vmImage.updated`, `Snapshot.vmImage` (optional, #1045)
 /// 151: `project.setXcode` (`ProjectXcodeParams`), `session.setXcode` (`SessionXcodeParams`), `xcode.list` -> `.xcodes`
 ///     (`XcodeList`, `XcodeInstall`), `Project.xcode`, `Session.xcode` (optional, #1066)
+/// 152: spawn consent is a declared plan (ADR 0032, #1069): `session.plan` (`SessionPlanParams`) -> `.spawnPlan`
+///     (`SpawnPlan`), `session.spawn` may answer `.spawnPending` (`SpawnPending`), `session.plan.answer`
+///     (`SpawnPlanAnswerParams`) -> `.accepted`, `session.revokePlan` -> `.session`, `project.setPlanApproval`
+///     (`ProjectPlanApprovalParams`) -> `.project`; `Session.plan|spawnGrant`, `Project.planApproval`,
+///     `HostSettings.planApproval|maxLiveChildren`, `HostSettingKey.planApproval|maxLiveChildren` (all optional). Gone:
+///     `session.spawnApproval.answer`, `session.revokeSpawnBudget`, events `session.spawnApproval|.resolved`,
+///     `SpawnBudget`/`Session.spawnBudget` (an older stored one decodes, ignored), `HostSettings.spawnBudget`,
+///     `HostSettingKey.spawnBudget`
 public enum ProtocolVersion {
-    public static let current = 151
+    public static let current = 152
 }

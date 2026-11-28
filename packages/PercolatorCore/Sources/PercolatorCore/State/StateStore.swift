@@ -351,6 +351,11 @@ public actor StateStore {
         sessionsByID.values.filter { $0.parentID == parent }
     }
 
+    /// Unarchived sessions other than `excluded` whose spawn plan waits for the person (#1069).
+    public func pendingPlanCount(excluding excluded: SessionID) -> Int {
+        sessionsByID.values.filter { $0.id != excluded && $0.status != .archived && $0.plan?.isPending == true }.count
+    }
+
     public func session(containingAgent id: AgentID) -> Session? {
         sessionsByID.values.first { $0.agents.contains { $0.id == id } }
     }

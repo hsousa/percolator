@@ -29,8 +29,8 @@ struct AgentTranscriptSection: View {
     let linkPreviewer: LinkPreviewer?
     /// What the pending question rows need (#939).
     let pendingQuestionHost: PendingQuestionHost
-    /// This session's spawn approvals and held messages (#941), rows on the Mac.
-    var spawnApprovals: [SpawnApprovalRequest] = []
+    /// This session's pending spawn plan and held messages (#941, #1069), rows on the Mac.
+    var spawnApprovals: [PendingSpawnPlan] = []
     var heldMessages: [HeldSessionMessage] = []
     /// The transcript's rows, rebuilt per publish only where the conversation changed (#628).
     @State private var transcript = IncrementalTranscript(showingActivity: true, groupingToolCalls: IncrementalTranscript.groupsToolCallsHere)

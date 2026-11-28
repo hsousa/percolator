@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
@@ -21,20 +22,19 @@ import Testing
         #expect(PendingApprovalContent.tool(Self.request(tool: "mcp__x__y"), summary: "x").question == "Allow this tool call?")
     }
 
-    @Test func aSpawnApprovalQuotesThePromptAndStatesTheBudget() {
-        let request = SpawnApprovalRequest(id: "s", sessionID: SessionID(host: HostID(rawValue: "h"), local: "p"), sessionName: "epic",
-                                           promptExcerpt: "Fix the bug", workspace: "a new worktree off main",
-                                           expiresAt: Date(timeIntervalSince1970: 0))
-        let content = PendingApprovalContent.spawn(request, budget: 3)
-        #expect(content.eyebrow == "New session · from “epic”")
-        #expect(content.question == "Start a new session?")
-        #expect(content.meta == "a new worktree off main")
-        #expect(content.body == "Fix the bug")
-        #expect(content.budgetLine == "Allow lets “epic” start up to 3 sessions without asking again. You can revoke it in the session's settings.")
-        #expect(content.denyTitle == "Deny" && content.allowTitle == "Allow")
+    @MainActor @Test func aSpawnPlanListsItsSessionsAndSaysWhatAllowCovers() {
+        let model = SpawnApprovalModel(pending: SpawnApprovalModelTests.pending(), hostName: nil) { _, _ in }
+        let content = PendingApprovalContent.spawn(model)
+        #expect(content.eyebrow == "New sessions · from “epic”")
+        #expect(content.question == "Start 2 sessions?")
+        #expect(content.meta == "As described by the agent: work the epic · In parallel")
+        #expect(content.body == "• #0\n   part 0\n• #1 (project root · codex · m)\n   part 1")
+        #expect(content.footnote == "Allow covers exactly these 2 sessions; anything else the agent wants asks you again.")
+        #expect(content.denyTitle == "Deny" && content.allowTitle == "Allow 2")
         #expect(content.cardID == "spawn-approval" && content.allowID == "spawn-approval-allow" && content.denyID == "spawn-approval-deny")
-        let one = PendingApprovalContent.spawn(request, budget: 1)
-        #expect(one.budgetLine == "Allow lets “epic” start 1 session without asking again. You can revoke it in the session's settings.")
+        let one = PendingApprovalContent.spawn(SpawnApprovalModel(pending: SpawnApprovalModelTests.pending(items: 1, summary: ""), hostName: nil) { _, _ in })
+        #expect(one.meta == nil && one.allowTitle == "Allow")
+        #expect(one.footnote == "Allow starts this session only; anything else the agent wants asks you again.")
     }
 
     @Test func aHeldMessageAsksToReleaseIt() {

@@ -91,9 +91,11 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var defaultWorkspace: DefaultWorkspace
     /// `sessions.defaultWorkspace` when no layer sets it; Settings shows it as inherited (#874).
     public static let builtInDefaultWorkspace = DefaultWorkspace.worktree
-    /// `sessions.spawnBudget` (#940, global only): sessions an agent may start without asking again, in
-    /// `1...SpawnBudget.ceiling`; default `SpawnBudget.defaultMax`.
-    public var spawnBudget: Int
+    /// `sessions.planApproval` (#1069, ADR 0032, global only): default `ask`; a project's `Project.planApproval` overrides it.
+    public var planApproval: PlanApproval
+    /// `sessions.maxLiveChildren` (#1069, global only): `LiveChildrenCap.clamped`, default `LiveChildrenCap.defaultValue`; an
+    /// older `sessions.spawnBudget` stands in while it is unset.
+    public var maxLiveChildren: Int
     /// `browser.publicSites` (#962, global only): default `allow`.
     public var browserPublicSites: BrowserPublicSites
     /// `host.name` as written (#974); `HostName.resolve` cleans it.
@@ -166,7 +168,8 @@ public struct ResolvedConfig: Sendable, Equatable {
         defaultWorkspace = config.sessions?.defaultWorkspace ?? Self.builtInDefaultWorkspace
         browserPublicSites = config.browser?.publicSites ?? .allow
         hostName = config.host?.name
-        spawnBudget = min(max(config.sessions?.spawnBudget ?? SpawnBudget.defaultMax, 1), SpawnBudget.ceiling)
+        planApproval = config.sessions?.planApproval ?? .ask
+        maxLiveChildren = LiveChildrenCap.clamped(config.sessions?.maxLiveChildren ?? config.sessions?.spawnBudget ?? LiveChildrenCap.defaultValue)
         worktreeDirectoryTemplate = config.worktrees?.directory
         baseRef = config.worktrees?.baseRef ?? "HEAD"
         branchPrefix = config.worktrees?.branchPrefix ?? ""

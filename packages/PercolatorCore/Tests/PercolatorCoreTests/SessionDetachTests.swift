@@ -12,7 +12,7 @@ import PercolatorProtocol
     }
 
     private func rig() async throws -> Rig {
-        let f = try await ManagerFixture.make(spawnClock: ManualClock())
+        let f = try await ManagerFixture.make()
         let project = try await f.manager.addProject(path: f.repo.path)
         let parent = try await f.rootSession(in: project.id, named: "epic")
         // The child stays in its turn: one that ends or crashes prompts the parent, whose operation guard that delivery
@@ -94,12 +94,18 @@ import PercolatorProtocol
         #expect(stored.parentID == nil)
     }
 
-    @Test func aDetachedChildStillCountsAgainstTheParentsBudget() async throws {
+    @Test func aDetachedChildKeepsItsPlanItemSpentAndLeavesTheLiveCount() async throws {
         let rig = try await rig()
         defer { Task { await stop(rig) } }
-        _ = try await rig.f.store.updateSession(rig.parent.id) { $0.spawnBudget = SpawnBudget(max: 3, spent: 1) }
+        let plan = SpawnPlan(
+            id: "p", summary: "s", items: [SpawnPlanItem(id: "i", title: "t", purpose: "", childID: rig.child.id), SpawnPlanItem(id: "j", title: "u", purpose: "")],
+            state: .approved, approvedBy: .person, requestedAt: ManagerFixture.now
+        )
+        _ = try await rig.f.store.updateSession(rig.parent.id) { $0.plan = plan }
+        #expect(await rig.f.manager.liveChildren(of: rig.parent.id) == 1)
         _ = try await rig.f.manager.detachSession(rig.child.id)
-        #expect(await rig.f.store.session(rig.parent.id)?.spawnBudget?.spent == 1)
+        #expect(await rig.f.store.session(rig.parent.id)?.plan?.items.first?.childID == rig.child.id)
+        #expect(await rig.f.manager.liveChildren(of: rig.parent.id) == 0)
     }
 
     @Test func detachingIsPersonOnlyAndRoutedByTheHandler() async throws {

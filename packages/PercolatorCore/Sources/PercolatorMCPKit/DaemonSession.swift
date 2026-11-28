@@ -122,16 +122,29 @@ public actor DaemonSession: ToolContext {
         guard case .session = response else { throw Self.unexpected(response) }
     }
 
-    /// `session.spawn` from this session (#699). Waits for the person's answer (the daemon bounds it at 45 s); never resent
-    /// (a lost answer may hide a created child: the sidebar shows it). Daemon refusals are the tool error.
+    /// `session.spawn` from this session (#699). Answered at once: the child, or pending in the session's plan (#1069);
+    /// never resent (a lost answer may hide a created child: the sidebar shows it). Daemon refusals are the tool error.
     public func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String?) async throws -> SpawnedSession {
         let params = SessionSpawnParams(
             sessionID: sessionID, prompt: prompt, base: base, projectRoot: projectRoot, provider: provider.map { ProviderID(rawValue: $0) },
             model: model, effort: effort, completion: completion
         )
         let response = try await send(.sessionSpawn(params), resend: false, what: "session_create", lost: .session)
-        guard case .sessionCreated(let created) = response else { throw Self.unexpected(response) }
-        return SpawnedSession(id: created.session.id.description, name: created.session.name)
+        switch response {
+        case .sessionCreated(let created): return .created(id: created.session.id.description, name: created.session.name)
+        case .spawnPending(let pending): return .pending(planID: pending.planID)
+        default: throw Self.unexpected(response)
+        }
+    }
+
+    /// `session.plan` from this session (#1069). Never resent: a lost answer may hide a plan that replaced the last one.
+    public func planSessions(summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem]) async throws -> SpawnPlan {
+        let response = try await send(
+            .sessionPlan(SessionPlanParams(sessionID: sessionID, summary: summary, mode: mode, items: items)),
+            resend: false, what: "session_plan", lost: .session
+        )
+        guard case .spawnPlan(let plan) = response else { throw Self.unexpected(response) }
+        return plan
     }
 
     /// `session.list` from this session (#701). Resent after a lost connection: it only reads.

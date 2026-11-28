@@ -41,12 +41,14 @@ public enum Request: Sendable, Equatable {
     case sessionRename(SessionRenameParams)
     /// `session.report`: the session's own agent reports done/blocked/failed; answered with `.session`. Added in 122 (#698).
     case sessionReport(SessionReportParams)
-    /// `session.spawn`: a tool's agent asks for a child session; answered with `.sessionCreated` after the person's approval. Tool only. Added in 123 (#699).
+    /// `session.spawn`: a tool's agent asks for a child session -> `.sessionCreated` (an approved plan item or the `allow` policy covers it) or `.spawnPending` (152). Tool only. Added in 123 (#699).
     case sessionSpawn(SessionSpawnParams)
-    /// `session.spawnApproval.answer`: the person answers a spawn approval -> `.accepted`. Person-only. Added in 123 (#699).
-    case spawnApprovalAnswer(SpawnApprovalAnswerParams)
-    /// `session.revokeSpawnBudget`: clears the session's spawn budget -> `.session`. Person-only. Added in 123 (#699).
-    case sessionRevokeSpawnBudget(SessionTarget)
+    /// `session.plan`: a tool's agent declares the sessions it will start -> `.spawnPlan`. Tool only. Added in 152 (#1069).
+    case sessionPlan(SessionPlanParams)
+    /// `session.plan.answer`: the person allows or denies a session's pending plan -> `.accepted`. Person-only. Added in 152 (#1069).
+    case sessionPlanAnswer(SpawnPlanAnswerParams)
+    /// `session.revokePlan`: ends the session's plan (pending or approved) -> `.session`. Person-only. Added in 152 (#1069).
+    case sessionRevokePlan(SessionTarget)
     /// `session.detach`: the person detaches a child session from its parent -> `.session` (the child, `parentID` nil). Person-only. Added in 124 (#704).
     case sessionDetach(SessionTarget)
     /// `session.stop`: interrupts the turn of every agent in a session -> `.session`. A tool may stop only its own attached children. Added in 127 (#702).
@@ -190,6 +192,8 @@ public enum Request: Sendable, Equatable {
     case projectSetXcode(ProjectXcodeParams)
     case sessionSetXcode(SessionXcodeParams)
     case xcodeList
+    /// `project.setPlanApproval`: the person's per-project plan approval override -> `.project`. Person-only. Added in 152 (#1069).
+    case projectSetPlanApproval(ProjectPlanApprovalParams)
     /// `account.setDefault`: set the host-wide default account (nil is the Default account); answered with `.defaultAccount`. Added in 33.
     case accountSetDefault(SetDefaultAccountParams)
     /// `usage.refresh`: re-read one account's usage now (its key: an account id or a System id); answered `.accepted`
@@ -298,11 +302,12 @@ public enum Request: Sendable, Equatable {
         case .sessionRename: "session.rename"
         case .sessionReport: "session.report"
         case .sessionSpawn: "session.spawn"
-        case .spawnApprovalAnswer: "session.spawnApproval.answer"
+        case .sessionPlan: "session.plan"
+        case .sessionPlanAnswer: "session.plan.answer"
         case .sessionList: "session.list"
         case .sessionSend: "session.send"
         case .heldMessageAnswer: "session.heldMessage.answer"
-        case .sessionRevokeSpawnBudget: "session.revokeSpawnBudget"
+        case .sessionRevokePlan: "session.revokePlan"
         case .sessionDetach: "session.detach"
         case .sessionStop: "session.stop"
         case .projectBranches: "project.branches"
@@ -396,6 +401,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetXcode: "project.setXcode"
         case .sessionSetXcode: "session.setXcode"
         case .xcodeList: "xcode.list"
+        case .projectSetPlanApproval: "project.setPlanApproval"
         case .accountSetDefault: "account.setDefault"
         case .usageRefresh: "usage.refresh"
         case .slashCommandUsed: "slashCommands.used"
@@ -474,11 +480,12 @@ public enum Request: Sendable, Equatable {
         case .sessionRename(let params): try container.encode(params, forKey: key)
         case .sessionReport(let params): try container.encode(params, forKey: key)
         case .sessionSpawn(let params): try container.encode(params, forKey: key)
-        case .spawnApprovalAnswer(let params): try container.encode(params, forKey: key)
+        case .sessionPlan(let params): try container.encode(params, forKey: key)
+        case .sessionPlanAnswer(let params): try container.encode(params, forKey: key)
         case .sessionList(let params): try container.encode(params, forKey: key)
         case .sessionSend(let params): try container.encode(params, forKey: key)
         case .heldMessageAnswer(let params): try container.encode(params, forKey: key)
-        case .sessionRevokeSpawnBudget(let target): try container.encode(target, forKey: key)
+        case .sessionRevokePlan(let target): try container.encode(target, forKey: key)
         case .sessionDetach(let target): try container.encode(target, forKey: key)
         case .sessionStop(let target): try container.encode(target, forKey: key)
         case .projectBranches(let params): try container.encode(params, forKey: key)
@@ -564,6 +571,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetDefault(let params): try container.encode(params, forKey: key)
         case .projectSetXcode(let params): try container.encode(params, forKey: key)
         case .sessionSetXcode(let params): try container.encode(params, forKey: key)
+        case .projectSetPlanApproval(let params): try container.encode(params, forKey: key)
         case .accountSetDefault(let params): try container.encode(params, forKey: key)
         case .usageRefresh(let params): try container.encode(params, forKey: key)
         case .slashCommandUsed(let params): try container.encode(params, forKey: key)
@@ -622,11 +630,12 @@ public enum Request: Sendable, Equatable {
         case "session.rename": .sessionRename(try container.decode(SessionRenameParams.self, forKey: key))
         case "session.report": .sessionReport(try container.decode(SessionReportParams.self, forKey: key))
         case "session.spawn": .sessionSpawn(try container.decode(SessionSpawnParams.self, forKey: key))
-        case "session.spawnApproval.answer": .spawnApprovalAnswer(try container.decode(SpawnApprovalAnswerParams.self, forKey: key))
+        case "session.plan": .sessionPlan(try container.decode(SessionPlanParams.self, forKey: key))
+        case "session.plan.answer": .sessionPlanAnswer(try container.decode(SpawnPlanAnswerParams.self, forKey: key))
         case "session.list": .sessionList(try container.decode(SessionListParams.self, forKey: key))
         case "session.send": .sessionSend(try container.decode(SessionSendParams.self, forKey: key))
         case "session.heldMessage.answer": .heldMessageAnswer(try container.decode(HeldMessageAnswerParams.self, forKey: key))
-        case "session.revokeSpawnBudget": .sessionRevokeSpawnBudget(try container.decode(SessionTarget.self, forKey: key))
+        case "session.revokePlan": .sessionRevokePlan(try container.decode(SessionTarget.self, forKey: key))
         case "session.detach": .sessionDetach(try container.decode(SessionTarget.self, forKey: key))
         case "session.stop": .sessionStop(try container.decode(SessionTarget.self, forKey: key))
         case "project.branches": .projectBranches(try container.decode(ProjectBranchesParams.self, forKey: key))
@@ -720,6 +729,7 @@ public enum Request: Sendable, Equatable {
         case "project.setXcode": .projectSetXcode(try container.decode(ProjectXcodeParams.self, forKey: key))
         case "session.setXcode": .sessionSetXcode(try container.decode(SessionXcodeParams.self, forKey: key))
         case "xcode.list": .xcodeList
+        case "project.setPlanApproval": .projectSetPlanApproval(try container.decode(ProjectPlanApprovalParams.self, forKey: key))
         case "account.setDefault": .accountSetDefault(try container.decode(SetDefaultAccountParams.self, forKey: key))
         case "usage.refresh": .usageRefresh(try container.decode(AccountTarget.self, forKey: key))
         case "slashCommands.used": .slashCommandUsed(try container.decode(SlashCommandUsedParams.self, forKey: key))
@@ -794,6 +804,10 @@ public enum Response: Sendable, Equatable {
     case session(Session)
     /// `session.create`'s answer. Added in 37.
     case sessionCreated(SessionCreated)
+    /// `session.plan`'s answer: the plan as stored. Added in 152 (#1069).
+    case spawnPlan(SpawnPlan)
+    /// `session.spawn`'s answer while the person decides. Added in 152 (#1069).
+    case spawnPending(SpawnPending)
     /// `session.list`'s answer. Added in 126 (#701).
     case sessionDigests(SessionDigests)
     /// `session.send`'s answer. Added in 126 (#701).
@@ -919,6 +933,8 @@ public enum Response: Sendable, Equatable {
         case .trustFile(let value): try put("trustFile", value)
         case .session(let value): try put("session", value)
         case .sessionCreated(let value): try put("sessionCreated", value)
+        case .spawnPlan(let value): try put("spawnPlan", value)
+        case .spawnPending(let value): try put("spawnPending", value)
         case .sessionDigests(let value): try put("sessionDigests", value)
         case .sessionSent(let value): try put("sessionSent", value)
         case .agent(let value): try put("agent", value)
@@ -997,6 +1013,8 @@ public enum Response: Sendable, Equatable {
         case "trustFile": .trustFile(try container.decode(TrustFile.self, forKey: key))
         case "session": .session(try container.decode(Session.self, forKey: key))
         case "sessionCreated": .sessionCreated(try container.decode(SessionCreated.self, forKey: key))
+        case "spawnPlan": .spawnPlan(try container.decode(SpawnPlan.self, forKey: key))
+        case "spawnPending": .spawnPending(try container.decode(SpawnPending.self, forKey: key))
         case "sessionDigests": .sessionDigests(try container.decode(SessionDigests.self, forKey: key))
         case "sessionSent": .sessionSent(try container.decode(SessionSent.self, forKey: key))
         case "agent": .agent(try container.decode(Agent.self, forKey: key))
@@ -1131,10 +1149,6 @@ public enum Event: Sendable, Equatable {
     /// A person-only request from a client that isn't the person waits for the person's answer; shown until
     /// `personApprovalResolved`. Added in 87 (#488, ADR 0005).
     case personApprovalRequested(PersonApprovalRequest)
-    /// A tool's agent asked to spawn a child session and waits for the person; ends with `spawnApprovalResolved`. Added in 123 (#699).
-    case spawnApprovalRequested(SpawnApprovalRequest)
-    /// The spawn approval with this id was answered, expired or its asker went away. Added in 123 (#699).
-    case spawnApprovalResolved(String)
     /// The hop guard holds a message for the person; ends with `heldMessageResolved`. Added in 126 (#701).
     case heldMessageHeld(HeldSessionMessage)
     /// The held message with this id was released, dropped or its sender/recipient went away. Added in 126 (#701).
@@ -1183,8 +1197,6 @@ public enum Event: Sendable, Equatable {
         case .browserApprovalResolved: "browser.approval.resolved"
         case .layoutRevealed: "layout.revealed"
         case .personApprovalRequested: "person.approval"
-        case .spawnApprovalRequested: "session.spawnApproval"
-        case .spawnApprovalResolved: "session.spawnApproval.resolved"
         case .heldMessageHeld: "session.messageHeld"
         case .heldMessageResolved: "session.messageHeld.resolved"
         case .personApprovalResolved: "person.approval.resolved"
@@ -1229,8 +1241,6 @@ public enum Event: Sendable, Equatable {
         case .browserApprovalResolved(let id): try container.encode(id, forKey: key)
         case .layoutRevealed(let params): try container.encode(params, forKey: key)
         case .personApprovalRequested(let request): try container.encode(request, forKey: key)
-        case .spawnApprovalRequested(let request): try container.encode(request, forKey: key)
-        case .spawnApprovalResolved(let id): try container.encode(id, forKey: key)
         case .heldMessageHeld(let message): try container.encode(message, forKey: key)
         case .heldMessageResolved(let id): try container.encode(id, forKey: key)
         case .personApprovalResolved(let id): try container.encode(id, forKey: key)
@@ -1273,8 +1283,6 @@ public enum Event: Sendable, Equatable {
         case "browser.approval.resolved": .browserApprovalResolved(try container.decode(String.self, forKey: key))
         case "layout.revealed": .layoutRevealed(try container.decode(LayoutRevealParams.self, forKey: key))
         case "person.approval": .personApprovalRequested(try container.decode(PersonApprovalRequest.self, forKey: key))
-        case "session.spawnApproval": .spawnApprovalRequested(try container.decode(SpawnApprovalRequest.self, forKey: key))
-        case "session.spawnApproval.resolved": .spawnApprovalResolved(try container.decode(String.self, forKey: key))
         case "session.messageHeld": .heldMessageHeld(try container.decode(HeldSessionMessage.self, forKey: key))
         case "session.messageHeld.resolved": .heldMessageResolved(try container.decode(String.self, forKey: key))
         case "person.approval.resolved": .personApprovalResolved(try container.decode(String.self, forKey: key))

@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 
 /// What waits on the person as the transcript's last row (#939, #941): a question (`AskUserQuestion`), a tool approval, a
@@ -6,14 +7,14 @@ import PercolatorProtocol
 public struct PendingQuestion: Equatable, Identifiable, Sendable {
     public enum Payload: Hashable, Sendable {
         case request(PermissionRequest)
-        case spawn(SpawnApprovalRequest)
+        case spawn(PendingSpawnPlan)
         case held(HeldSessionMessage)
     }
 
     public let payload: Payload
 
     public init(request: PermissionRequest) { payload = .request(request) }
-    public init(spawn: SpawnApprovalRequest) { payload = .spawn(spawn) }
+    public init(spawn: PendingSpawnPlan) { payload = .spawn(spawn) }
     public init(held: HeldSessionMessage) { payload = .held(held) }
 
     /// The permission request behind a question or tool approval row; nil for a spawn approval or held message.
@@ -49,7 +50,7 @@ final class PendingQuestionInsertion {
     private var output = TranscriptRows()
 
     /// The reference.
-    static func rows(_ rows: [TranscriptRow], pending: [PermissionRequest], spawns: [SpawnApprovalRequest] = [],
+    static func rows(_ rows: [TranscriptRow], pending: [PermissionRequest], spawns: [PendingSpawnPlan] = [],
                      held: [HeldSessionMessage] = [], isTurnActive: Bool) -> [TranscriptRow] {
         let questions = questionRequests(pending)
         let hidden = Set(hiddenIndices(rows, pending: questions, isTurnActive: isTurnActive))
@@ -57,7 +58,7 @@ final class PendingQuestionInsertion {
             + cards(pending, spawns: spawns, held: held)
     }
 
-    func rows(_ base: TranscriptRows, pending: [PermissionRequest], spawns: [SpawnApprovalRequest] = [],
+    func rows(_ base: TranscriptRows, pending: [PermissionRequest], spawns: [PendingSpawnPlan] = [],
               held: [HeldSessionMessage] = [], isTurnActive: Bool) -> TranscriptRows {
         defer { baseGeneration = base.generation }
         let questions = Self.questionRequests(pending)
@@ -108,7 +109,7 @@ final class PendingQuestionInsertion {
     }
 
     /// Requests (questions and tool approvals) first in their order, then spawn approvals, then held messages.
-    private static func cards(_ requests: [PermissionRequest], spawns: [SpawnApprovalRequest],
+    private static func cards(_ requests: [PermissionRequest], spawns: [PendingSpawnPlan],
                               held: [HeldSessionMessage]) -> [TranscriptRow] {
         requests.map { .pendingQuestion(PendingQuestion(request: $0)) }
             + spawns.map { .pendingQuestion(PendingQuestion(spawn: $0)) }

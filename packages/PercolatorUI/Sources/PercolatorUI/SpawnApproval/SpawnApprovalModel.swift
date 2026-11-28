@@ -3,19 +3,32 @@ import Observation
 import PercolatorClient
 import PercolatorProtocol
 
-/// One agent's `session.spawn` request as the person answers it (#699, ADR 0012): Allow (the host's spawn budget, ADR 0023,
-/// then covers this session's next children) or Deny. Shared by the Mac
-/// card (in the asking session's surface) and the iOS row. The buttons work only once the card has been up for
-/// `armDelay` (`arm()`), so a click aimed at something else as a request pops up never answers it. `notFound` (answered
-/// elsewhere, expired, the agent left) needs nothing: the store dropped the row and the card goes with it.
+/// One session's pending spawn plan as the person answers it (#1069, ADR 0032): what the agent says it will start (its
+/// words, shown as its claim), then Allow (exactly this plan) or Deny. Never expires. Shared by the Mac card (in the
+/// asking session's surface) and the iOS row. The buttons work only once the card has been up for `armDelay` (`arm()`),
+/// so a click aimed at something else as a card pops up never answers it. `notFound` (answered elsewhere, replaced or
+/// revoked) needs nothing: the session's upsert ends the card.
 @MainActor @Observable
 public final class SpawnApprovalModel {
     /// How long after the card appears its buttons wait before they work.
     public static let armDelay: Duration = .seconds(1)
+    /// Items shown before "Show all".
+    public static let collapsedItems = 5
 
     public enum Choice: Sendable { case allow, deny }
 
-    nonisolated public let request: SpawnApprovalRequest
+    /// One planned session as a row shows it.
+    public struct Item: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var title: String
+        /// The agent's purpose; an implicit item's prompt excerpt (`isPrompt`).
+        public var text: String
+        public var isPrompt: Bool
+        /// Non-default choices: "project root", provider, model; nil when none.
+        public var detail: String?
+    }
+
+    nonisolated public let pending: PendingSpawnPlan
     /// The asking host's name for a remote host; nil for This Mac.
     public let hostName: String?
     public private(set) var isWorking = false
@@ -23,13 +36,15 @@ public final class SpawnApprovalModel {
     /// The daemon refused the answer as not the person's (`personRequired`).
     public private(set) var notThePerson = false
     public private(set) var isArmed = false
+    public var isExpanded = false
 
-    @ObservationIgnored private let answerAction: @MainActor (String, SpawnApprovalAnswer) async throws -> Void
+    @ObservationIgnored private let answerAction: @MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void
 
     public init(
-        request: SpawnApprovalRequest, hostName: String?, answer: @escaping @MainActor (String, SpawnApprovalAnswer) async throws -> Void
+        pending: PendingSpawnPlan, hostName: String?,
+        answer: @escaping @MainActor (PendingSpawnPlan, SpawnApprovalAnswer) async throws -> Void
     ) {
-        self.request = request
+        self.pending = pending
         self.hostName = hostName
         answerAction = answer
     }
@@ -38,13 +53,51 @@ public final class SpawnApprovalModel {
 
     public var canAct: Bool { isArmed && !isWorking && !notThePerson }
 
-    /// "“epic” wants to start a session".
+    private var count: Int { pending.plan.items.count }
+
+    /// "Start 4 sessions?" / "Start a session?".
     public var title: String {
-        String(localized: "“\(request.sessionName)” wants to start a session", bundle: #bundle)
+        count == 1 ? String(localized: "Start a session?", bundle: #bundle) : String(localized: "Start \(count) sessions?", bundle: #bundle)
     }
 
-    /// "On Studio" for a remote host's request; nil for This Mac's.
-    public var hostLine: String? { hostName.map { String(localized: "On \($0)", bundle: #bundle) } }
+    /// "“epic” asks", plus "on Studio" for a remote host.
+    public var askerLine: String {
+        if let hostName { return String(localized: "“\(pending.sessionName)” on \(hostName) asks", bundle: #bundle) }
+        return String(localized: "“\(pending.sessionName)” asks", bundle: #bundle)
+    }
+
+    /// "As described by the agent: …"; nil when the plan has no summary (only implicit requests).
+    public var summaryLine: String? {
+        pending.plan.summary.isEmpty ? nil : String(localized: "As described by the agent: \(pending.plan.summary)", bundle: #bundle)
+    }
+
+    /// "Parallel" / "One at a time": only for more than one session.
+    public var modeLine: String? {
+        guard count > 1 else { return nil }
+        return pending.plan.mode == .parallel ? String(localized: "In parallel", bundle: #bundle) : String(localized: "One at a time", bundle: #bundle)
+    }
+
+    public var items: [Item] {
+        pending.plan.items.map { item in
+            var details: [String] = []
+            if item.workspace == .root { details.append(String(localized: "project root", bundle: #bundle)) }
+            if let provider = item.provider { details.append(provider.rawValue) }
+            if let model = item.model { details.append(model) }
+            let prompt = item.promptExcerpt
+            return Item(
+                id: item.id, title: item.title, text: prompt ?? item.purpose, isPrompt: prompt != nil,
+                detail: details.isEmpty ? nil : details.joined(separator: " · ")
+            )
+        }
+    }
+
+    /// The rows shown: every one when expanded or few, else the first `collapsedItems`.
+    public var visibleItems: [Item] { isExpanded ? items : Array(items.prefix(Self.collapsedItems)) }
+    /// Rows behind "Show all"; 0 when none.
+    public var hiddenCount: Int { isExpanded ? 0 : max(0, count - Self.collapsedItems) }
+
+    /// "Allow 4" / "Allow".
+    public var allowTitle: String { count == 1 ? String(localized: "Allow", bundle: #bundle) : String(localized: "Allow \(count)", bundle: #bundle) }
 
     public static let notThePersonLine = PersonVerification.refusal
 
@@ -59,9 +112,9 @@ public final class SpawnApprovalModel {
         answerFailed = false
         defer { isWorking = false }
         do {
-            try await answerAction(request.id, answer)
+            try await answerAction(pending, answer)
         } catch let error as ProtocolError where error.code == .notFound {
-            // Answered elsewhere, expired or the agent left: the store dropped it already.
+            // Answered elsewhere, replaced or revoked: the session's upsert ends the card.
         } catch let error as ProtocolError where error.code == .personRequired {
             notThePerson = true
         } catch {

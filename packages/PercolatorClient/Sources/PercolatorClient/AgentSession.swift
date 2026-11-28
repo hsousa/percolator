@@ -261,7 +261,6 @@ public final class AgentSession {
     }
 
     /// A spawn approval's answer, once the daemon took it (#941).
-    public func recordSpawnDecision(allowed: Bool) { decisions.recordSpawn(allowed: allowed, in: conversation) }
 
     /// A held message's answer, once the daemon took it (#941).
     public func recordHeldDecision(released: Bool) { decisions.recordHeld(released: released, in: conversation) }

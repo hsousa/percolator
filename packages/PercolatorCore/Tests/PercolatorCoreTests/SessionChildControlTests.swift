@@ -13,7 +13,7 @@ import PercolatorProtocol
     }
 
     private func rig() async throws -> Rig {
-        let f = try await ManagerFixture.make(spawnClock: ManualClock())
+        let f = try await ManagerFixture.make()
         let project = try await f.manager.addProject(path: f.repo.path)
         let parent = try await f.rootSession(in: project.id, named: "epic")
         let child = try await f.manager.createSession(

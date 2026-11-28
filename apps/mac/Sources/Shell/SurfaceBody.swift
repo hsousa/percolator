@@ -291,14 +291,12 @@ private struct AgentSurfaceHost: View, Equatable {
             providerRecovery: providerRecovery,
             // The window's per-agent state (ADR 0016): fetched here, never an `AgentTab` input (#634).
             state: scene.surfaceState(for: agentID),
-            // Agents of this session asking to start a child session (#699): answered in the card, person-only.
-            spawnApprovals: store.pendingSpawnApprovals.filter { $0.sessionID == sessionID },
-            onAnswerSpawn: { [weak store] id, answer in try await store?.answerSpawnApproval(id, answer) },
+            // This session's plan to start child sessions (#1069): answered in the card, person-only.
+            spawnApprovals: store.pendingSpawnPlans.filter { $0.sessionID == sessionID },
+            onAnswerSpawn: { [weak store] pending, answer in try await store?.answerSpawnPlan(pending, answer) },
             // Messages this session's agents sent that the hop guard holds (#701): released or dropped in the card, person-only.
             heldMessages: store.heldMessages.filter { $0.from == sessionID },
             onAnswerHeld: { [weak store] id, release in try await store?.answerHeldMessage(id, release: release) },
-            // The host's spawn budget (ADR 0023), named on a spawn card (#941).
-            spawnBudget: SpawnBudgetSetting(host: store.hostSettings).total,
             // A refused model (#814): the write goes to the layer it came from (`ModelProblemFix`), read when clicked.
             onFixModel: { action in
                 guard let current = store.session(sessionID), let agent = current.agents.first(where: { $0.id == agentID }),

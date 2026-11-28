@@ -314,9 +314,12 @@ import PercolatorProtocol
             .sessionReport(SessionReportParams(sessionID: rig.other.id, state: .done, summary: "x")),
             // Allowed only from the caller's own session (`SessionCreateToolTests`): another's is denied.
             .sessionSpawn(SessionSpawnParams(sessionID: rig.other.id, prompt: "x")),
-            // The person's (#699): a tool never answers a spawn approval or clears a budget.
-            .spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .allow)),
-            .sessionRevokeSpawnBudget(SessionTarget(sessionID: session)),
+            // Allowed only for the caller's own session (`SessionPlanTests`): another's plan is denied.
+            .sessionPlan(SessionPlanParams(sessionID: rig.other.id, summary: "s", mode: .parallel, items: [SpawnPlanDraftItem(title: "t", purpose: "p")])),
+            // The person's (#1069): a tool never answers a plan, ends one or sets a project's policy.
+            .sessionPlanAnswer(SpawnPlanAnswerParams(sessionID: session, planID: "p", answer: .allow)),
+            .sessionRevokePlan(SessionTarget(sessionID: session)),
+            .projectSetPlanApproval(ProjectPlanApprovalParams(projectID: rig.other.projectID, value: .allow)),
             // The person's (#704): a tool never detaches a child from its parent.
             .sessionDetach(SessionTarget(sessionID: session)),
             // Allowed only for the caller's own attached children (`SessionChildControlTests`): not a session that isn't one.
@@ -459,7 +462,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
-    static let kindCount = 170
+    static let kindCount = 172
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -658,8 +661,10 @@ import PercolatorProtocol
         case .attachmentDiscardPending: 151
         case .sessionReport: 152
         case .sessionSpawn: 153
-        case .spawnApprovalAnswer: 154
-        case .sessionRevokeSpawnBudget: 155
+        case .sessionPlanAnswer: 154
+        case .sessionRevokePlan: 155
+        case .sessionPlan: 170
+        case .projectSetPlanApproval: 171
         case .sessionDetach: 156
         case .sessionList: 157
         case .sessionSend: 158

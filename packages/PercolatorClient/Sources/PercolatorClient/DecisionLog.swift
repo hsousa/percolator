@@ -6,8 +6,9 @@ public enum DecisionMark: String, Hashable, Sendable {
 }
 
 /// The answers the person gave in one agent's session, kept in memory (never persisted: a restart shows the daemon's own
-/// `denial`s only), by the tool call each one answered. A tool approval names its call (`toolUseID`); a spawn or held-message
-/// answer carries no call id, so it marks the newest `session_create` / `session_send` call still without a result.
+/// `denial`s only), by the tool call each one answered. A tool approval names its call (`toolUseID`); a held-message answer
+/// carries no call id, so it marks the newest `session_send` call still without a result. A spawn plan's answer marks
+/// nothing (#1069): its calls were answered at once, and the agent hears the answer in a later turn.
 public struct DecisionLog: Equatable, Sendable {
     public private(set) var tools: [String: DecisionMark] = [:]
 
@@ -23,18 +24,11 @@ public struct DecisionLog: Equatable, Sendable {
         }
     }
 
-    /// A spawn approval's answer: marks the agent's newest open spawn call.
-    public mutating func recordSpawn(allowed: Bool, in conversation: Conversation) {
-        record(allowed ? .allowed : .denied, onCallMatching: Self.isSpawnCall, in: conversation)
-    }
-
     /// A held message's answer: marks the agent's newest open send call.
     public mutating func recordHeld(released: Bool, in conversation: Conversation) {
         record(released ? .released : .dropped, onCallMatching: Self.isSendCall, in: conversation)
     }
 
-    /// `session_create` is the MCP tool behind a spawn approval (ADR 0012); `session_spawn` is matched too.
-    static func isSpawnCall(_ name: String) -> Bool { name.hasSuffix("session_create") || name.hasSuffix("session_spawn") }
     static func isSendCall(_ name: String) -> Bool { name.hasSuffix("session_send") }
 
     private mutating func record(_ mark: DecisionMark, onCallMatching matches: (String) -> Bool, in conversation: Conversation) {

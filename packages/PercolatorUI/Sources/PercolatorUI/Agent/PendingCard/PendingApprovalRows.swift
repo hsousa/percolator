@@ -25,23 +25,23 @@ struct PendingToolApprovalRow: View {
     }
 }
 
-/// A spawn approval as a transcript row (#941, ADR 0012/0023): Deny | Allow, armed after `SpawnApprovalModel.armDelay`.
+/// A spawn plan as a transcript row (#941, #1069, ADR 0032): Deny | Allow N, armed after `SpawnApprovalModel.armDelay`.
 struct PendingSpawnRow: View {
-    let request: SpawnApprovalRequest
+    let pending: PendingSpawnPlan
     let host: PendingQuestionHost
     @State private var model: SpawnApprovalModel
 
-    init(request: SpawnApprovalRequest, host: PendingQuestionHost) {
-        self.request = request
+    init(pending: PendingSpawnPlan, host: PendingQuestionHost) {
+        self.pending = pending
         self.host = host
-        _model = State(initialValue: SpawnApprovalModel(request: request, hostName: host.hostName, answer: host.recordingSpawn()))
+        _model = State(initialValue: SpawnApprovalModel(pending: pending, hostName: host.hostName, answer: host.spawnAnswerPath()))
     }
 
     var body: some View {
         PendingApprovalCard(
-            content: .spawn(request, budget: host.spawnBudget),
+            content: .spawn(model),
             canAct: model.canAct,
-            bindsShortcuts: host.shortcutOwner == PendingQuestion(spawn: request).id && host.surfaceHasFocus && !host.composerFocused,
+            bindsShortcuts: host.shortcutOwner == PendingQuestion(spawn: pending).id && host.surfaceHasFocus && !host.composerFocused,
             notice: model.notThePerson ? SpawnApprovalModel.notThePersonLine
                 : model.answerFailed ? String(localized: "Couldn't send your answer. Try again.", bundle: #bundle) : nil,
             deny: { Task { await model.answer(.deny) } },
@@ -53,7 +53,6 @@ struct PendingSpawnRow: View {
         }
         .simultaneousGesture(TapGesture().onEnded { host.onFocusGained?() })
         .padding(.vertical, TranscriptRowInsets.standard)
-        .id(request.id)
     }
 }
 

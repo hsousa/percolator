@@ -47,6 +47,7 @@ actor FakeToolContext: ToolContext {
         case rename(String)
         case report(SessionOutcomeState, String)
         case spawn(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String? = nil)
+        case plan(summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem])
         case list
         case send(to: String, text: String)
         case stop(String)
@@ -162,7 +163,18 @@ actor FakeToolContext: ToolContext {
     }
 
     /// What the daemon answers `session.spawn` (#699).
-    var spawnAnswer = SpawnedSession(id: "test:child-1", name: "Fix the flaky test")
+    var spawnAnswer = SpawnedSession.created(id: "test:child-1", name: "Fix the flaky test")
+    /// What the daemon answers `session.plan` (#1069).
+    var planAnswer = SpawnPlan(id: "p", summary: "s", items: [SpawnPlanItem(id: "i", title: "t", purpose: "")], requestedAt: Date(timeIntervalSince1970: 0))
+
+    func answerSpawns(with answer: SpawnedSession) { spawnAnswer = answer }
+    func answerPlans(with plan: SpawnPlan) { planAnswer = plan }
+
+    func planSessions(summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem]) async throws -> SpawnPlan {
+        workspaceCalls.append(.plan(summary: summary, mode: mode, items: items))
+        if let failure { throw failure }
+        return planAnswer
+    }
 
     func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String?) async throws -> SpawnedSession {
         workspaceCalls.append(.spawn(prompt: prompt, base: base, projectRoot: projectRoot, provider: provider, model: model, effort: effort, completion: completion))

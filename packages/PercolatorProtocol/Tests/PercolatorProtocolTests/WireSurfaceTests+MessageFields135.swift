@@ -13,7 +13,7 @@ extension WireSurfaceTests {
             (try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any])?.keys.sorted() ?? []
         }
         var settings = HostSettingsWireTests.sample
-        settings.spawnBudget = 5
+        settings.planApproval = .ask  // 131-151 pinned `spawnBudget` here; 152 replaced it (#1069)
         settings.unavailableModels = [.claude: ["m"]]
         return try ["HostSettings": keys(settings)]
     }

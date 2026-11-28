@@ -808,23 +808,23 @@ struct SidebarView: View {
     private func hierarchyItems(
         _ row: SidebarModel.Row, store: DaemonStore, section: SidebarModel.ProjectSection?, layout: SidebarLayout
     ) -> some View {
-        if row.children != nil || row.spawnBudget != nil || row.parentName != nil { Divider() }
+        if row.children != nil || row.plan != nil || row.parentName != nil { Divider() }
         if row.children != nil {
             Button(row.childrenCollapsed ? "Expand Children" : "Collapse Children") {
                 setParent(row.id, collapsed: !row.childrenCollapsed)
             }
             .accessibilityIdentifier("session-menu-collapse-children")
         }
-        if let budget = row.spawnBudget {
-            Text(budget.menuLabel)
-            Button("Revoke Spawn Budget") {
+        if let plan = row.plan {
+            Text(plan.menuLabel)
+            Button("End Session Plan") {
                 Task {
-                    do { try await store.revokeSpawnBudget(sessionID: row.id) } catch {
+                    do { try await store.revokeSpawnPlan(sessionID: row.id) } catch {
                         scene.errorMessage = ErrorMessage.text(for: error)
                     }
                 }
             }
-            .accessibilityIdentifier("session-menu-revoke-budget")
+            .accessibilityIdentifier("session-menu-revoke-plan")
         }
         if let parent = row.parentName {
             // A child of another project's session is top-level here: detaching moves nothing.

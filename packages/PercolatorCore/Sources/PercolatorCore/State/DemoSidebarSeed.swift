@@ -27,7 +27,7 @@ enum DemoSidebarSeed {
         var folder: String?
         /// The id of the session that spawned this one (#704).
         var parent: String?
-        var budget: SpawnBudget?
+        var plan: SpawnPlan?
     }
 
     private struct ProjectSpec {
@@ -35,8 +35,17 @@ enum DemoSidebarSeed {
         var sessions: [Spec]
     }
 
+    /// The demo parent's approved plan: 5 items, 3 spent by its seeded children.
+    static let demoPlan = SpawnPlan(
+        id: "demo-plan", summary: "Refactor the settings pane", mode: .parallel,
+        items: (0..<5).map { index in
+            SpawnPlanItem(id: "demo-item-\(index)", title: "Part \(index + 1)", purpose: "", childID: index < 3 ? SessionID(host: HostID(rawValue: "demo"), local: "demo-child-\(index)") : nil)
+        },
+        state: .approved, approvedBy: .person, requestedAt: Date(timeIntervalSince1970: 0)
+    )
+
     private static let everyState: [Spec] = [
-        Spec(name: "refactor the settings pane", status: .running, budget: SpawnBudget(max: 5, spent: 3)),
+        Spec(name: "refactor the settings pane", status: .running, plan: DemoSidebarSeed.demoPlan),
         Spec(name: "approve the migration", status: .waiting, pending: .approval, worktree: true),
         Spec(name: "which database should it use?", status: .waiting, pending: .question),
         Spec(name: "fix flaky login test", unread: true, worktree: true),
@@ -139,7 +148,7 @@ enum DemoSidebarSeed {
             id: id, projectID: project.id, name: spec.name, workspace: workspace, status: spec.status, agents: [agent],
             createdAt: created, lastActivityAt: now.addingTimeInterval(-order * 60), unread: spec.unread,
             outcome: spec.outcome.map { SessionOutcome(state: $0, summary: Self.summary(of: $0), at: now) },
-            parentID: spec.parent.map { SessionID(host: id.host, local: $0) }, spawnBudget: spec.budget
+            parentID: spec.parent.map { SessionID(host: id.host, local: $0) }, plan: spec.plan
         )
     }
 

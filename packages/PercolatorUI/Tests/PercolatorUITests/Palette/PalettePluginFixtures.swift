@@ -81,7 +81,7 @@ enum PaletteFixtures {
     }
     func openProjectSettings(of project: ProjectID, on host: HostRef) { log.append("project-settings \(project)") }
     func archive(session: SessionID, on host: HostRef) { log.append("archive \(session)") }
-    func revokeSpawnBudget(session: SessionID, on host: HostRef) { log.append("revokeSpawnBudget \(session)") }
+    func revokeSpawnPlan(session: SessionID, on host: HostRef) { log.append("revokeSpawnPlan \(session)") }
     func copy(_ text: String) { log.append("copy \(text)") }
     func revealInFinder(_ path: String) { log.append("finder \(path)") }
     func openSettings(pane: String) { log.append("settings \(pane)") }

@@ -41,12 +41,12 @@ import Testing
         #expect(Set(items.map(\.id)).count == items.count)
     }
 
-    @Test func aSessionWithASpawnBudgetOffersToRevokeIt() throws {
-        #expect(plugin.items(in: F.context(session: current)).allSatisfy { $0.title != "Revoke Session Creation Budget" })
-        source.sessions[.local]?[0].spawnBudget = SpawnBudget(max: 5, spent: 1)
-        let revoke = try row("Revoke Session Creation Budget")
-        revoke.run("revoke-spawn-budget")
-        #expect(actions.log == ["revokeSpawnBudget mac:s1"])
+    @Test func aSessionWithASpawnPlanOffersToEndIt() throws {
+        #expect(plugin.items(in: F.context(session: current)).allSatisfy { $0.title != "End Session Plan" })
+        source.sessions[.local]?[0].plan = SpawnPlan(id: "p", summary: "", items: [], requestedAt: .distantPast)
+        let revoke = try row("End Session Plan")
+        revoke.run("revoke-spawn-plan")
+        #expect(actions.log == ["revokeSpawnPlan mac:s1"])
     }
 
     @Test func theEmptyStateShowsThemAllAndRecentsNone() {

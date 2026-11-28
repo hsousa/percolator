@@ -48,11 +48,12 @@ import Testing
         case .sessionRename: "session.rename"
         case .sessionReport: "session.report"
         case .sessionSpawn: "session.spawn"
-        case .spawnApprovalAnswer: "session.spawnApproval.answer"
+        case .sessionPlan: "session.plan"
+        case .sessionPlanAnswer: "session.plan.answer"
         case .sessionList: "session.list"
         case .sessionSend: "session.send"
         case .heldMessageAnswer: "session.heldMessage.answer"
-        case .sessionRevokeSpawnBudget: "session.revokeSpawnBudget"
+        case .sessionRevokePlan: "session.revokePlan"
         case .sessionDetach: "session.detach"
         case .sessionStop: "session.stop"
         case .layoutApply: "layout.apply"
@@ -135,6 +136,7 @@ import Testing
         case .sessionSetAccount: "session.setAccount"
         case .projectSetDefaultAccount: "project.setDefaultAccount"
         case .projectSetDefault: "project.setDefault"
+        case .projectSetPlanApproval: "project.setPlanApproval"
         case .accountSetDefault: "account.setDefault"
         case .usageRefresh: "usage.refresh"
         case .slashCommandUsed: "slashCommands.used"
@@ -206,6 +208,8 @@ import Testing
         case .trustFile: "trustFile"
         case .session: "session"
         case .sessionCreated: "sessionCreated"
+        case .spawnPlan: "spawnPlan"
+        case .spawnPending: "spawnPending"
         case .sessionDigests: "sessionDigests"
         case .sessionSent: "sessionSent"
         case .agent: "agent"
@@ -303,8 +307,6 @@ import Testing
         case .browserApprovalRequested: "browser.approval"
         case .browserApprovalResolved: "browser.approval.resolved"
         case .layoutRevealed: "layout.revealed"
-        case .spawnApprovalRequested: "session.spawnApproval"
-        case .spawnApprovalResolved: "session.spawnApproval.resolved"
         case .heldMessageHeld: "session.messageHeld"
         case .heldMessageResolved: "session.messageHeld.resolved"
         case .personApprovalRequested: "person.approval"
@@ -516,6 +518,7 @@ import Testing
         149: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         150: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         151: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        152: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -625,6 +628,7 @@ import Testing
         149: ["mac", "ios", "cli", "test", "tool"],
         150: ["mac", "ios", "cli", "test", "tool"],
         151: ["mac", "ios", "cli", "test", "tool"],
+        152: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -731,6 +735,7 @@ import Testing
         149: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         150: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         151: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
+        152: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -777,11 +782,12 @@ import Testing
             .sessionRename(SessionRenameParams(sessionID: session.id, name: "n", branch: "b")),
             .sessionReport(SessionReportParams(sessionID: session.id, state: .done, summary: "s")),
             .sessionSpawn(SessionSpawnParams(sessionID: session.id, prompt: "p")),
-            .spawnApprovalAnswer(SpawnApprovalAnswerParams(requestID: "r", answer: .deny)),
+            .sessionPlan(SessionPlanParams(sessionID: session.id, summary: "s", mode: .parallel, items: [SpawnPlanDraftItem(title: "t", purpose: "p")])),
+            .sessionPlanAnswer(SpawnPlanAnswerParams(sessionID: session.id, planID: "p", answer: .deny)),
             .sessionList(SessionListParams(sessionID: session.id)),
             .sessionSend(SessionSendParams(sessionID: session.id, to: session.id, text: "t")),
             .heldMessageAnswer(HeldMessageAnswerParams(messageID: "m", release: true)),
-            .sessionRevokeSpawnBudget(SessionTarget(sessionID: session.id)),
+            .sessionRevokePlan(SessionTarget(sessionID: session.id)),
             .sessionDetach(SessionTarget(sessionID: session.id)),
             .sessionStop(SessionTarget(sessionID: session.id)),
             .layoutApply(LayoutApplyParams(sessionID: session.id, op: .closeTab(.diff))),
@@ -843,6 +849,7 @@ import Testing
             .sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: nil)),
             .projectSetDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: nil)),
             .projectSetDefault(SetProjectDefaultParams(projectID: project.id)),
+            .projectSetPlanApproval(ProjectPlanApprovalParams(projectID: project.id, value: .allow)),
             .accountSetDefault(SetDefaultAccountParams(accountID: nil)),
             .usageRefresh(AccountTarget(accountID: "a")),
             .slashCommandUsed(SlashCommandUsedParams(provider: .claude, name: "a")),
@@ -925,6 +932,8 @@ import Testing
             .trustFile(TrustFile(file: ".mcp.json", current: .absent, approved: nil)),
             .session(session),
             .sessionCreated(SessionCreated(session: session, promptError: nil)),
+            .spawnPlan(SpawnPlanWireTests.plan),
+            .spawnPending(SpawnPending(planID: "p", itemID: "i")),
             .sessionDigests(SessionDigests(sessions: [])),
             .sessionSent(SessionSent(status: .held, reason: "r")),
             .agent(Agent(id: agent, conversationID: nil, previousConversationIDs: [])),
@@ -1007,10 +1016,6 @@ import Testing
             .browserApprovalRequested(BrowserApprovalRequest(id: "r", sessionID: session.id, tabID: browserTab, project: "/p", site: "example.com", url: "https://example.com/", firstGrant: true)),
             .browserApprovalResolved("r"),
             .layoutRevealed(LayoutRevealParams(sessionID: session.id, surface: .diff)),
-            .spawnApprovalRequested(SpawnApprovalRequest(
-                id: "r", sessionID: session.id, sessionName: "n", promptExcerpt: "p", workspace: "w", expiresAt: Date(timeIntervalSince1970: 0)
-            )),
-            .spawnApprovalResolved("r"),
             .heldMessageHeld(HeldSessionMessage(id: "m", from: session.id, fromName: "a", to: session.id, toName: "b", excerpt: "e", reason: "r")),
             .heldMessageResolved("m"),
             .personApprovalRequested(PersonApprovalRequest(id: "r", summary: "s", origin: "o", provenance: "p", expiresAt: Date(timeIntervalSince1970: 0))),
@@ -1237,6 +1242,7 @@ import Testing
         149: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         150: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         151: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        152: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1414,5 +1420,6 @@ extension WireSurfaceTests {
         149: [64, 96, 96],
         150: [64, 96, 96],
         151: [64, 96, 96],
+        152: [64, 96, 96],
     ]
 }

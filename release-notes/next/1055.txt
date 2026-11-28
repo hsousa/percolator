@@ -1,0 +1,1 @@
+INTERNAL: The composer type-ahead binding test checks each focus precondition on its own, so its rare full-run flake names its cause next time. (#1055)

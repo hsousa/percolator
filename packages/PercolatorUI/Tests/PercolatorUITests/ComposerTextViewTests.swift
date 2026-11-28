@@ -581,7 +581,18 @@ import Testing
             context: nil, characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18))
         #expect(!monitor.claimsClicks)
         #expect(!monitor.focusField(for: digit))
-        #expect(monitor.focusField(for: event))
+        // Each of `focusField`'s preconditions on its own, so a failure names the one that broke (#1055: flaked once in a
+        // full run, never reproduced; the window losing key to a parallel suite's is common and harmless).
+        #expect(monitor.isActive)
+        #expect(monitor.surfaceHasFocus)
+        #expect(hosted.field.window === hosted.window)
+        #expect(event.window === hosted.window)
+        #expect(hosted.window.firstResponder === hosted.window)
+        #expect(hosted.window.attachedSheet == nil)
+        #expect(hosted.field.isEditable)
+        #expect(hosted.field.acceptsFirstResponder)
+        let wasKey = hosted.window.isKeyWindow
+        #expect(monitor.focusField(for: event), "key window: \(wasKey), first responder: \(String(describing: hosted.window.firstResponder))")
 
         model.isDisabled = true
         try await Self.settle { !monitor.isActive }

@@ -302,6 +302,12 @@ public struct RequestHandler: RequestHandling {
                 return try await handleQueue(request)
             case .sessionSetAccount(let params):
                 return .session(try await manager.setSessionAccount(params))
+            case .projectSetXcode(let params):
+                return .project(try await manager.setProjectXcode(params))
+            case .sessionSetXcode(let params):
+                return .session(try await manager.setSessionXcode(params))
+            case .xcodeList:
+                return .xcodes(try await manager.listXcodes())
             case .pairingApprove, .pairingDeny, .deviceList, .deviceRevoke, .remoteStatus, .remoteConfigure, .remoteInterfaces, .invitationCreate, .invitationCancel:
                 return await handleRemote(request)
             case .hostCheckAccess:

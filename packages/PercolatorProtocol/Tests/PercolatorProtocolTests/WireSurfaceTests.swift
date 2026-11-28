@@ -155,6 +155,9 @@ import Testing
         case .vmImageSetup: "vmImage.setup"
         case .vmImageCancel: "vmImage.cancel"
         case .vmImageDelete: "vmImage.delete"
+        case .projectSetXcode: "project.setXcode"
+        case .sessionSetXcode: "session.setXcode"
+        case .xcodeList: "xcode.list"
         case .providersCheck: "providers.check"
         case .hostSetSetting: "host.setSetting"
         case .simulatorList: "simulator.list"
@@ -234,6 +237,7 @@ import Testing
         case .conversation: "conversation"
         case .history: "history"
         case .historySearch: "historySearch"
+        case .xcodes: "xcodes"
         case .taskOutput: "taskOutput"
         case .queueTaken: "queueTaken"
         case .attachmentUpload: "attachmentUpload"
@@ -511,6 +515,7 @@ import Testing
         148: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         149: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         150: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        151: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -619,6 +624,7 @@ import Testing
         148: ["mac", "ios", "cli", "test", "tool"],
         149: ["mac", "ios", "cli", "test", "tool"],
         150: ["mac", "ios", "cli", "test", "tool"],
+        151: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -724,6 +730,7 @@ import Testing
         148: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         149: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         150: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
+        151: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -850,6 +857,8 @@ import Testing
             .daemonShutdown(DaemonShutdownParams(restart: true)),
             .daemonCancelDrain,
             .hostCheckAccess, .vmImageStatus, .vmImageSetup, .vmImageCancel, .vmImageDelete(VMImageDeleteParams(build: "27A1")),
+            .projectSetXcode(ProjectXcodeParams(projectID: project.id, xcode: "27.2")),
+            .sessionSetXcode(SessionXcodeParams(sessionID: session.id, xcode: nil)), .xcodeList,
             .providersCheck,
             .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(false))),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting], viewing: [session.id])),
@@ -947,6 +956,7 @@ import Testing
             .conversation(ConversationSnapshot(agentID: agent, conversation: Conversation(), seq: 0)),
             .history(AgentHistoryPage(agentID: agent, firstIndex: 0, items: [], toolResults: [:], hasMore: false)),
             .historySearch(HistorySearchResults(hits: [])),
+            .xcodes(XcodeList(xcodes: [XcodeInstall(path: "/Applications/Xcode.app", version: "27.2", build: "27C5050")])),
             .taskOutput(TaskOutput(text: "", nextOffset: 0, running: false, truncated: false)),
             .queueTaken(QueueTaken(text: "")),
             .attachmentUpload(AttachmentUpload(uploadID: 1)),
@@ -1226,6 +1236,7 @@ import Testing
         148: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         149: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         150: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        151: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1402,5 +1413,6 @@ extension WireSurfaceTests {
         148: [64, 96, 96],
         149: [64, 96, 96],
         150: [64, 96, 96],
+        151: [64, 96, 96],
     ]
 }

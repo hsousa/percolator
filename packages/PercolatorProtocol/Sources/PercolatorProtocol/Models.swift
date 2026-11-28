@@ -38,13 +38,16 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// The worktree pool's counts (nil: not a git project, or not computed yet). Live: on the wire, never in
     /// `project.json`. Malformed decodes nil. Added in 103 (#750).
     public var worktreePool: WorktreePoolCounts?
+    /// The Xcode this project's agents and terminals launch with (ADR 0031): a version or build (`27.2`, `27C5050`), never a
+    /// path; host-local, set by `project.setXcode`. Nil = none chosen. Malformed decodes nil. Added in 151 (#1066).
+    public var xcode: String?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
         defaultAccountID: AccountID? = nil, agentDefaults: AgentSettings? = nil,
         slashCommands: [ProviderID: [String]]? = nil, defaultProvider: ProviderID? = nil,
         settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil, createdAt: Date? = nil,
-        trustedLocalHash: String? = nil, worktreePool: WorktreePoolCounts? = nil
+        trustedLocalHash: String? = nil, worktreePool: WorktreePoolCounts? = nil, xcode: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -61,11 +64,12 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.trustedLocalHash = trustedLocalHash
         self.worktreePool = worktreePool
+        self.xcode = xcode
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands
-        case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool
+        case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool, xcode
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a `project.json` written before 39) is Claude's.
@@ -91,6 +95,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
         trustedLocalHash = try container.decodeIfPresent(String.self, forKey: .trustedLocalHash)
         worktreePool = (try? container.decodeIfPresent(WorktreePoolCounts.self, forKey: .worktreePool)) ?? nil
+        xcode = (try? container.decodeIfPresent(String.self, forKey: .xcode)) ?? nil
     }
 
     /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248) and `trustedLocalHash` (#517) unless the
@@ -113,6 +118,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(settings, forKey: .settings)
         try container.encodeIfPresent(userSettings, forKey: .userSettings)
         try container.encodeIfPresent(createdAt, forKey: .createdAt)
+        try container.encodeIfPresent(xcode, forKey: .xcode)
         if encoder.userInfo[.persistsLegacyProjectSettings] as? Bool != true {
             try container.encodeIfPresent(worktreePool, forKey: .worktreePool)
         }
@@ -454,6 +460,9 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var parentID: SessionID?
     /// What the person let this session's agent spawn unasked; nil = ask each time. Added in 123 (#699).
     public var spawnBudget: SpawnBudget?
+    /// This session's Xcode (ADR 0031), over the project's: a version or build, never a path; set by `session.setXcode`,
+    /// gone with the session. Nil = the project's. Malformed decodes nil. Added in 151 (#1066).
+    public var xcode: String?
 
     public init(
         id: SessionID,
@@ -476,7 +485,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         previewTabs: [PreviewTab]? = nil,
         outcome: SessionOutcome? = nil,
         parentID: SessionID? = nil,
-        spawnBudget: SpawnBudget? = nil
+        spawnBudget: SpawnBudget? = nil,
+        xcode: String? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -499,11 +509,12 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.outcome = outcome
         self.parentID = parentID
         self.spawnBudget = spawnBudget
+        self.xcode = xcode
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, retitle, git, browserTabs,
-            simulatorTabs, previewTabs, outcome, parentID, spawnBudget
+            simulatorTabs, previewTabs, outcome, parentID, spawnBudget, xcode
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -530,6 +541,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         outcome = (try? container.decodeIfPresent(SessionOutcome.self, forKey: .outcome)) ?? nil
         parentID = (try? container.decodeIfPresent(SessionID.self, forKey: .parentID)) ?? nil
         spawnBudget = (try? container.decodeIfPresent(SpawnBudget.self, forKey: .spawnBudget)) ?? nil
+        xcode = (try? container.decodeIfPresent(String.self, forKey: .xcode)) ?? nil
     }
 }
 

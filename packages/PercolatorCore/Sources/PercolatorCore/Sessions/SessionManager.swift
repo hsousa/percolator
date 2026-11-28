@@ -138,6 +138,8 @@ public actor SessionManager {
     var volumeSpace: any VolumeSpaceReading = SystemVolumeSpace()
     /// The host's golden VM images (#1044); nil without an `xcslot` beside the daemon.
     var vmImages: (any VMImageManaging)?
+    /// Project and session Xcode choices resolved at launch, and `xcode.list` (#1066).
+    var xcodeChoices = XcodeChoices(listing: nil)
     /// `XCSLOT_VM_RESULTS_KEEP` as the agents' environment has it (#1044).
     var vmResultsKeepSetting: (@Sendable () async -> String?)?
     /// The newest low-space check; each waits for the one before.

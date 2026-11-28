@@ -193,6 +193,8 @@
 ///     `vmImage` with `DiskReclaimItem.build` (optional, #1044)
 /// 150: `vmImage.status`/`setup`/`cancel`/`delete` (`VMImageDeleteParams`) -> `.vmImage` (`VMImageState`, `VMImage`,
 ///     `VMImageProgress`), event `vmImage.updated`, `Snapshot.vmImage` (optional, #1045)
+/// 151: `project.setXcode` (`ProjectXcodeParams`), `session.setXcode` (`SessionXcodeParams`), `xcode.list` -> `.xcodes`
+///     (`XcodeList`, `XcodeInstall`), `Project.xcode`, `Session.xcode` (optional, #1066)
 public enum ProtocolVersion {
-    public static let current = 150
+    public static let current = 151
 }

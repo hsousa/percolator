@@ -1,0 +1,1 @@
+INTERNAL: The daemon stores an Xcode choice per project and per session and starts new agents and terminals with that Xcode. (#1066)

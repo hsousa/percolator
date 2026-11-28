@@ -235,6 +235,8 @@ public final class Daemon: Sendable {
         systemAccountStatus: Bool = false, gitStatus: Bool = false, remoteAnyPort: Bool = false,
         linkPreviews linkPreviewsOverride: LinkPreviewService? = nil,
         fullDiskAccess: FullDiskAccessProbe? = nil, hostSettingsProbes: HostSettingsService.Probes = .system, xcslotBinary: URL? = XcslotHelper.url,
+        /// Test seam: the installed Xcodes (#1066); nil = `xcslot xcode list` through `xcslotBinary` (none without one).
+        xcodeListing: (any XcodeListing)? = nil,
         simctl: (any SimctlRunning)? = nil, simWorkerFactory: (@Sendable (String) -> any SimWorking)? = nil,
         simulatorIDValidator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID,
         frameEncoderFactory: @escaping FrameEncoderFactory = { VideoToolboxEncoder() },
@@ -328,6 +330,14 @@ public final class Daemon: Sendable {
         // Golden VM images in `disk.usage`/`disk.reclaim` (#1044), through the `xcslot` the shims exec.
         if let xcslotBinary { await manager.setVMImages(XcslotVMImages(binary: xcslotBinary, environment: base)) }
         await manager.setVMResultsKeepSetting { await base()["XCSLOT_VM_RESULTS_KEEP"] }
+        // Project and session Xcode choices (#1066, ADR 0031), resolved at each agent and terminal launch.
+        let xcodeChoices = XcodeChoices(listing: xcodeListing ?? xcslotBinary.map { XcslotXcodes(binary: $0, environment: base) })
+        await xcodeChoices.setWarn { [hub = agents.hub] agent, text in
+            hub.publish(.notice(AgentNotice(level: .warning, text: text, sentAt: Date())), for: agent)
+        }
+        await agents.setXcodeChoices(xcodeChoices)
+        await terminals.setXcodeChoices(xcodeChoices)
+        await manager.setXcodeChoices(xcodeChoices)
         // A disposable sweep (#801) skips a checkout an xcslot ticket is held or queued for.
         await manager.setTicketWorktrees { await slots.ticketWorktrees() }
         // Before any prompt: a turn's end starts the agent's next queued prompt.

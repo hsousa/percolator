@@ -45,7 +45,7 @@ import Testing
         #expect(!launch.contains(ManagerFixture.forkSourceID))
     }
 
-    @Test func theForkInheritsAccountProviderAndSettings() async throws {
+    @Test func theForkInheritsAccountProviderSettingsAndXcode() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let source = try await f.rootSession()
@@ -54,9 +54,11 @@ import Testing
         try await f.store.updateSession(source.id) {
             $0.accountID = Account.systemID(for: .claude)
             $0.agents[0].settings = settings
+            $0.xcode = "27.3 beta 2"
         }
         let fork = try await f.fork(source).session
         #expect(fork.accountID == Account.systemID(for: .claude))
+        #expect(fork.xcode == "27.3 beta 2")
         #expect(fork.agents[0].settings == settings)
         #expect(fork.agents[0].resolvedProvider == .claude)
     }

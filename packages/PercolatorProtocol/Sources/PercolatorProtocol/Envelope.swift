@@ -185,6 +185,11 @@ public enum Request: Sendable, Equatable {
     case sessionSetAccount(SetAccountParams)
     case projectSetDefaultAccount(SetProjectAccountParams)
     case projectSetDefault(SetProjectDefaultParams)
+    /// The Xcode choice (ADR 0031, #1066): `project.setXcode` answers `.project`, `session.setXcode` `.session` (nil clears);
+    /// `xcode.list` answers `.xcodes` with the host's installed Xcodes. Added in 151.
+    case projectSetXcode(ProjectXcodeParams)
+    case sessionSetXcode(SessionXcodeParams)
+    case xcodeList
     /// `account.setDefault`: set the host-wide default account (nil is the Default account); answered with `.defaultAccount`. Added in 33.
     case accountSetDefault(SetDefaultAccountParams)
     /// `usage.refresh`: re-read one account's usage now (its key: an account id or a System id); answered `.accepted`
@@ -388,6 +393,9 @@ public enum Request: Sendable, Equatable {
         case .sessionSetAccount: "session.setAccount"
         case .projectSetDefaultAccount: "project.setDefaultAccount"
         case .projectSetDefault: "project.setDefault"
+        case .projectSetXcode: "project.setXcode"
+        case .sessionSetXcode: "session.setXcode"
+        case .xcodeList: "xcode.list"
         case .accountSetDefault: "account.setDefault"
         case .usageRefresh: "usage.refresh"
         case .slashCommandUsed: "slashCommands.used"
@@ -554,6 +562,8 @@ public enum Request: Sendable, Equatable {
         case .sessionSetAccount(let params): try container.encode(params, forKey: key)
         case .projectSetDefaultAccount(let params): try container.encode(params, forKey: key)
         case .projectSetDefault(let params): try container.encode(params, forKey: key)
+        case .projectSetXcode(let params): try container.encode(params, forKey: key)
+        case .sessionSetXcode(let params): try container.encode(params, forKey: key)
         case .accountSetDefault(let params): try container.encode(params, forKey: key)
         case .usageRefresh(let params): try container.encode(params, forKey: key)
         case .slashCommandUsed(let params): try container.encode(params, forKey: key)
@@ -587,7 +597,7 @@ public enum Request: Sendable, Equatable {
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
         case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .vmImageStatus, .vmImageSetup,
              .vmImageCancel, .providersCheck, .slotsSubscribe, .slotsUnsubscribe, .slotsTimelines,
-            .daemonCancelDrain: break
+            .daemonCancelDrain, .xcodeList: break
         }
     }
 
@@ -707,6 +717,9 @@ public enum Request: Sendable, Equatable {
         case "session.setAccount": .sessionSetAccount(try container.decode(SetAccountParams.self, forKey: key))
         case "project.setDefaultAccount": .projectSetDefaultAccount(try container.decode(SetProjectAccountParams.self, forKey: key))
         case "project.setDefault": .projectSetDefault(try container.decode(SetProjectDefaultParams.self, forKey: key))
+        case "project.setXcode": .projectSetXcode(try container.decode(ProjectXcodeParams.self, forKey: key))
+        case "session.setXcode": .sessionSetXcode(try container.decode(SessionXcodeParams.self, forKey: key))
+        case "xcode.list": .xcodeList
         case "account.setDefault": .accountSetDefault(try container.decode(SetDefaultAccountParams.self, forKey: key))
         case "usage.refresh": .usageRefresh(try container.decode(AccountTarget.self, forKey: key))
         case "slashCommands.used": .slashCommandUsed(try container.decode(SlashCommandUsedParams.self, forKey: key))
@@ -841,6 +854,8 @@ public enum Response: Sendable, Equatable {
     case conversation(ConversationSnapshot)
     case history(AgentHistoryPage)
     case historySearch(HistorySearchResults)
+    /// `xcode.list`'s answer: the host's installed Xcodes, newest first. Added in 151 (#1066).
+    case xcodes(XcodeList)
     case taskOutput(TaskOutput)
     /// `agent.queueTake`'s answer: the text of the prompt taken out of the queue. Added in 33.
     case queueTaken(QueueTaken)
@@ -937,6 +952,7 @@ public enum Response: Sendable, Equatable {
         case .conversation(let value): try put("conversation", value)
         case .history(let value): try put("history", value)
         case .historySearch(let value): try put("historySearch", value)
+        case .xcodes(let value): try put("xcodes", value)
         case .taskOutput(let value): try put("taskOutput", value)
         case .queueTaken(let value): try put("queueTaken", value)
         case .attachmentUpload(let value): try put("attachmentUpload", value)
@@ -1013,6 +1029,7 @@ public enum Response: Sendable, Equatable {
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
         case "historySearch": .historySearch(try container.decode(HistorySearchResults.self, forKey: key))
+        case "xcodes": .xcodes(try container.decode(XcodeList.self, forKey: key))
         case "taskOutput": .taskOutput(try container.decode(TaskOutput.self, forKey: key))
         case "queueTaken": .queueTaken(try container.decode(QueueTaken.self, forKey: key))
         case "attachmentUpload": .attachmentUpload(try container.decode(AttachmentUpload.self, forKey: key))

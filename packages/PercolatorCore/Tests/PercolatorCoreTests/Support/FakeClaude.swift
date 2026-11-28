@@ -32,6 +32,7 @@ struct FakeClaude {
     print -r -- "${ZDOTDIR-}|${PERCOLATOR_SHIMS_DIR-}" >> "$dir/zsh.log"
     print -r -- "${XCSLOT_CHECKOUT-unset}|${XCSLOT_CHECKOUT_LABEL-unset}|${XCSLOT_SIM_ISOLATION-unset}" >> "$dir/checkout.log"
     print -r -- "${XCSLOT_HOME-unset}|${XCSLOT_SIM_PREFIX-unset}" >> "$dir/xcslot.log"
+    print -r -- "${DEVELOPER_DIR-unset}" >> "$dir/xcode.log"
     session="" prompt="" request=""
     for (( i = 1; i < $#; i++ )); do
       case ${@[i]} in --session-id|--resume) session=${@[i+1]} ;; esac
@@ -149,6 +150,12 @@ struct FakeClaude {
     /// `XCSLOT_CHECKOUT|XCSLOT_CHECKOUT_LABEL|XCSLOT_SIM_ISOLATION` of each launch so far ("unset" for a missing one).
     func launchCheckouts() -> [String] {
         guard let log = try? String(contentsOf: directory.appending(path: "checkout.log"), encoding: .utf8) else { return [] }
+        return log.split(separator: "\n").map(String.init)
+    }
+
+    /// `DEVELOPER_DIR` of each launch so far ("unset" when missing, #1066).
+    func launchDeveloperDirs() -> [String] {
+        guard let log = try? String(contentsOf: directory.appending(path: "xcode.log"), encoding: .utf8) else { return [] }
         return log.split(separator: "\n").map(String.init)
     }
 

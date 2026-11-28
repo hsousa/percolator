@@ -63,6 +63,8 @@ actor TerminalSupervisor: TerminalAttaching {
     private let now: @Sendable () -> Date
     private var entries: [TerminalID: Entry] = [:]
     private var shuttingDown = false
+    /// Resolves the session's or project's Xcode at each launch (#1066); nil = none (tests).
+    private var xcodeChoices: XcodeChoices?
     // `close` and `teardown` work during shutdown on purpose: an explicit close or archive must still remove terminals. A clean
     // stop leaves them on disk because `shutdown()` terminates processes without going through `teardown`.
     /// Terminals `restoreAll` has yet to start. A close that gets there first removes the id, so the restore skips it.
@@ -140,12 +142,17 @@ actor TerminalSupervisor: TerminalAttaching {
         )
     }
 
-    /// A shell's environment in `session`: `base` with its checkout, then the config's `env`.
-    private nonisolated func launchEnvironment(
+    /// Sets the Xcode choices every launch resolves (#1066); `Daemon` sets it once, before serving.
+    func setXcodeChoices(_ choices: XcodeChoices) { xcodeChoices = choices }
+
+    /// A shell's environment in `session`: `base` with its checkout and chosen Xcode (#1066), then the config's `env` (an
+    /// explicit `DEVELOPER_DIR` there wins).
+    private func launchEnvironment(
         _ base: [String: String], session: Session, project: Project, config: ResolvedConfig
-    ) -> [String: String] {
-        TerminalLaunch.environment(
-            base: CheckoutEnvironment.adding(to: base, session: session, project: project, config: config), config: config)
+    ) async -> [String: String] {
+        var launch = CheckoutEnvironment.adding(to: base, session: session, project: project, config: config)
+        if let xcodeChoices { launch = await xcodeChoices.adding(to: launch, session: session, project: project, notify: nil) }
+        return TerminalLaunch.environment(base: launch, config: config)
     }
 
     /// Persists and starts a terminal in `session`'s workspace.
@@ -160,7 +167,7 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         let base = await environment()
         let configuration = ptyConfiguration(
-            command: command, environment: launchEnvironment(base, session: session, project: project, config: config), workspace: workspace, size: size
+            command: command, environment: await launchEnvironment(base, session: session, project: project, config: config), workspace: workspace, size: size
         )
         let info = TerminalInfo(
             id: TerminalID(host: session.id.host),
@@ -301,7 +308,7 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         let base = await environment()
         let configuration = ptyConfiguration(
-            command: command, environment: launchEnvironment(base, session: session, project: project, config: config), workspace: workspace,
+            command: command, environment: await launchEnvironment(base, session: session, project: project, config: config), workspace: workspace,
             size: PTYSize(cols: cols, rows: rows)
         )
         info.state = .running
@@ -750,7 +757,7 @@ extension TerminalSupervisor {
                 if failure == nil {
                     info.command = command
                     configuration = ptyConfiguration(
-                        command: command, environment: launchEnvironment(base, session: session, project: project, config: config),
+                        command: command, environment: await launchEnvironment(base, session: session, project: project, config: config),
                         workspace: workspace, size: PTYSize(cols: 80, rows: 24)
                     )
                 }

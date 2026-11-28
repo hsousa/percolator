@@ -59,7 +59,7 @@ extension SessionManager {
         )
         let session = Session(
             id: SessionID(host: hostID), projectID: project.id, name: name, workspace: workspace, status: .idle, agents: [forked],
-            createdAt: timestamp, lastActivityAt: timestamp, accountID: source.accountID
+            createdAt: timestamp, lastActivityAt: timestamp, accountID: source.accountID, xcode: source.xcode
         )
         // Before the insert publishes the fork: a prompt sent the moment it appears must find its open conversation.
         await agents.conversations.fork(

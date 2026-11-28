@@ -58,6 +58,8 @@ actor AgentSupervisor {
     var queues: [AgentID: PromptQueue] = [:]
     /// A drain held the queues for its restart (#494): every later write keeps them loading as stored.
     var holdsQueuesForRestart = false
+    /// Resolves the session's or project's Xcode into `DEVELOPER_DIR` at each launch (#1066); nil = none (tests).
+    private var xcodeChoices: XcodeChoices?
     /// Told when an agent's stored limit with a known reset time passed (timer, or startup past it) and was cleared (#912).
     var limitResetHandler: (@Sendable (AgentID, SessionID) async -> Void)?
     /// Told when an agent's turn settles (`setTurnSettledHandler`): the queue's dispatcher (`SessionManager+Queue`).
@@ -228,10 +230,13 @@ actor AgentSupervisor {
                 await self.runBeforeLaunch()
                 // A fresh token per launch, released by the runner once this launch's process is gone.
                 let grant = await self.mcp?.grant(session: sessionID, agent: agentID)
+                let launchBase = await self.withXcode(
+                    CheckoutEnvironment.adding(to: shell, session: session, project: project, config: config),
+                    session: session, project: project, agent: agentID)
                 let configuration = provider.launch(
                     binary: binary, conversation: conversation, config: config, settings: settings,
                     projectPath: project.path, workspace: workspace,
-                    baseEnvironment: CheckoutEnvironment.adding(to: shell, session: session, project: project, config: config),
+                    baseEnvironment: launchBase,
                     accountOverlay: accountOverlay,
                     mcp: grant?.launch
                 )
@@ -269,6 +274,17 @@ actor AgentSupervisor {
             return try await accountsProvider.accountOverlay(for: session.accountID, store: accounts)
         }
         return try await provider.accountOverlay(for: session.accountID, store: accounts)
+    }
+
+    /// Sets the Xcode choices every launch resolves (#1066); `Daemon` sets it once, before serving.
+    func setXcodeChoices(_ choices: XcodeChoices) { xcodeChoices = choices }
+
+    /// `base` with the session's or project's Xcode as they are stored at this launch (a change applies to the next launch).
+    private func withXcode(_ base: [String: String], session: Session, project: Project, agent: AgentID) async -> [String: String] {
+        guard let xcodeChoices else { return base }
+        let current = await store.session(session.id) ?? session
+        let currentProject = await store.project(project.id) ?? project
+        return await xcodeChoices.adding(to: base, session: current, project: currentProject, notify: agent)
     }
 
     private func ensureRunning() throws {

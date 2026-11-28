@@ -241,9 +241,9 @@ private struct AgentSurfaceHost: View, Equatable {
                 }
             },
             statusBar: inputs.statusBar,
-            // Read by the status bar itself: a machine-wide queue push must not re-run this tab.
+            // Read by the transcript itself: a machine-wide queue push must not re-run this tab.
             slot: { [slots = actions.host.slots] in slots.status(for: sessionID) },
-            // Read by the status bar too (#630): `agent.context` ticks with every reply.
+            // Read by the status bar itself (#630): `agent.context` ticks with every reply.
             context: { [weak store] in store?.context(ofAgent: agentID) },
             onPick: { settings in await StatusBarPicks.apply(settings, agentID: agentID, store: store, scene: scene) },
             onClear: {

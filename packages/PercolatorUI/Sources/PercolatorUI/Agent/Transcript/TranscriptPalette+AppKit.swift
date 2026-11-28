@@ -52,6 +52,7 @@ enum AppKitTranscriptColours {
         // The asset catalog's.
         case .diffAdded: NSColor(Color.diffAdded)
         case .diffRemoved: NSColor(Color.diffRemoved)
+        case .waitingText: NSColor(Color.statusWaitingText)
         }
     }
 

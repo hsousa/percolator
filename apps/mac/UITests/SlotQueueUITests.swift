@@ -18,7 +18,7 @@ final class SlotQueueUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [expanded], timeout: 5), .completed, "the queue card didn't expand")
     }
 
-    func testTheQueueShowsInTheSidebarAndStatusBarAndRunsNextAndCancels() async throws {
+    func testTheQueueShowsInTheSidebarAndRunsNextAndCancels() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature", "other"])
         let feature = seed.sessions[1]
         let other = seed.sessions[2]
@@ -36,12 +36,6 @@ final class SlotQueueUITests: PercolatorUITestCase {
 
         row.click()
         waitForWindowTitle("feature")
-
-        // The status bar under the session's composer says the same.
-        let status = element("status-slot")
-        XCTAssertTrue(status.waitForExistence(timeout: 20), "no status-slot in the status bar")
-        let statusQueued = NSPredicate(format: "label CONTAINS 'Queued · 1st' OR value CONTAINS 'Queued · 1st'")
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: statusQueued, object: status)], timeout: 10), .completed)
 
         // The queue lives in the sidebar footer now: the toolbar has no button for it.
         XCTAssertFalse(element("toolbar-slots").exists, "the toolbar still has the queue button")

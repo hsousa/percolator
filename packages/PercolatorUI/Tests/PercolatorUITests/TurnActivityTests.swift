@@ -54,6 +54,81 @@ import Testing
         #expect(TranscriptBuilder.rows(from: conversation, activity: Self.running).map(\.id) == ["u"])
     }
 
+    // MARK: Build queue (#1073)
+
+    static let waitingSlot = SlotStatus(
+        job: SlotPresentationTests.job("xcode:1", state: .waiting, position: 1),
+        phase: .waiting(position: 1, behind: nil))
+    static let runningSlot = SlotStatus(
+        job: SlotPresentationTests.job("xcode:1", state: .running, admittedAgo: 180),
+        phase: .running(since: SlotPresentationTests.now.addingTimeInterval(-180)))
+
+    static func queueRows(_ conversation: Conversation, slot: SlotStatus?, now: Date = SlotPresentationTests.now) -> TurnActivity? {
+        let rows = TranscriptBuilder.rows(from: conversation, activity: running, now: now, showingActivity: true, slot: slot)
+        for case let .activity(turn) in rows { return turn }
+        return nil
+    }
+
+    static let bash = Conversation(items: [Builder.user("u", "go"), Builder.assistant("m", [use("t", "Bash")])])
+
+    @Test(arguments: [TurnActivity.Status.tool("Bash"), .tools(2), .subagents(1)])
+    func aRunningToolCarriesTheSessionsQueueNote(status: TurnActivity.Status) {
+        #expect(TurnActivityRules.queue(for: status, slot: Self.waitingSlot, now: SlotPresentationTests.now)
+            == TurnActivity.Queue(text: "Queued \u{B7} 1st", isWaiting: true))
+    }
+
+    @Test(arguments: [TurnActivity.Status.working, .thinking, .writing, .checkingPermission, .compacting])
+    func noNoteWithoutARunningTool(status: TurnActivity.Status) {
+        #expect(TurnActivityRules.queue(for: status, slot: Self.waitingSlot, now: SlotPresentationTests.now) == nil)
+    }
+
+    @Test func noNoteWithoutASlotJob() {
+        #expect(TurnActivityRules.queue(for: .tool("Bash"), slot: nil, now: SlotPresentationTests.now) == nil)
+    }
+
+    @Test func theNoteTicksWithNowAndLeavesWithTheJob() {
+        #expect(Self.queueRows(Self.bash, slot: Self.runningSlot)?.queue
+            == TurnActivity.Queue(text: Self.runningSlot.chipText(now: SlotPresentationTests.now), isWaiting: false))
+        let later = SlotPresentationTests.now.addingTimeInterval(600)
+        #expect(Self.queueRows(Self.bash, slot: Self.runningSlot, now: later)?.queue?.text == Self.runningSlot.chipText(now: later))
+        #expect(Self.queueRows(Self.bash, slot: nil)?.queue == nil)
+    }
+
+    @Test func aFinishedToolDropsTheNoteThoughTheJobIsStillListed() {
+        var conversation = Self.bash
+        conversation.toolResults = ["t": Self.result("t")]
+        #expect(Self.queueRows(conversation, slot: Self.runningSlot)?.queue == nil)
+    }
+
+    /// Only the slot changed: the incremental transcript follows, and equals a full build.
+    @MainActor @Test func theIncrementalTranscriptFollowsASlotOnlyChange() {
+        let transcript = IncrementalTranscript(showingActivity: true)
+        let now = SlotPresentationTests.now
+        func rows(_ slot: SlotStatus?) -> [TranscriptRow] {
+            Array(transcript.rows(
+                from: Self.bash, revision: 1, changes: ConversationChanges(), activity: Self.running, now: now, slot: slot))
+        }
+        for slot in [nil, Self.waitingSlot, Self.runningSlot, nil] {
+            #expect(rows(slot) == TranscriptBuilder.rows(
+                from: Self.bash, activity: Self.running, now: now, markingForkPoints: true, showingActivity: true, slot: slot))
+        }
+    }
+
+    /// The note's ages tick every 30 s until cancelled.
+    @MainActor @Test func theNoteTickerFiresEveryIntervalUntilCancelled() async {
+        let clock = ManualClock()
+        var ticks = 0
+        let task = Task { await SlotNoteTicker.run(clock: clock) { ticks += 1 } }
+        for expected in 1...2 {
+            await clock.waitForSleepers()
+            clock.advance(by: SlotNoteTicker.interval)
+            await waitFor { ticks == expected }
+        }
+        task.cancel()
+        await task.value
+        #expect(ticks == 2)
+    }
+
     // MARK: Compaction (#910)
 
     @Test func aRunningCompactionReplacesWorkingWithTheCompactingStatusAndItsOwnStart() {

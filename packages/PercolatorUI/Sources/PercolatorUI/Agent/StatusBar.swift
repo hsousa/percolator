@@ -2,7 +2,7 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// Under the composer: the model, effort and permission mode menus on the left; live status on the right: queue text,
+/// Under the composer: the model, effort and permission mode menus on the left; live status on the right:
 /// background-tasks chip, usage gauge (opening `UsagePopover`) in the trailing corner (#933). A pick shows a spinner by its menu while
 /// `onPick` runs; `onPick` surfaces a refusal itself (the Mac app puts it in the window's alert). It re-reads the
 /// clock every 30 s, so reset times, elapsed ticks and "updated … ago" stay current.
@@ -15,16 +15,14 @@ struct StatusBar: View {
     static let bottomGap = ComposerMetrics.gapBelowBar
 
     let input: StatusBarModel.Input
-    /// Read here, not by the host: replaces `input.slot`, so a machine-wide queue push re-runs only this view.
-    var slot: (@MainActor () -> SlotStatus?)?
-    /// Read here too (#630): replaces `input.agent.context`, so an `agent.context` tick re-runs only this view.
+    /// Read here, not by the host (#630): replaces `input.agent.context`, so an `agent.context` tick re-runs only this view.
     var context: (@MainActor () -> ContextUsage?)?
     let onPick: (AgentSettings) async -> Void
     /// The shown agent's pick in flight and popover (kept across agents: no per-agent `.id`, #794).
     let state: StatusBarState
     /// Where each menu's value comes from, as its hover text (New Session, #866); nil: no hover text.
     var source: ((Field) -> String?)?
-    /// The background-tasks chip (#363), between the queue text and the gauge.
+    /// The background-tasks chip (#363), before the gauge.
     var tasksChip: AgentTasksChip?
     /// What the gauge's menu offers and runs (#935); nil: the gauge opens Usage & limits directly.
     var contextActions: ContextActions?
@@ -36,7 +34,7 @@ struct StatusBar: View {
 
     var body: some View {
         Perf.client.emitEvent(Perf.Name.viewBody, "statusbar")
-        let input = input.reading(slot: slot.map { $0() }, context: context.map { $0() })
+        let input = input.reading(context: context.map { $0() })
         return TimelineView(.periodic(from: .now, by: 30)) { [input] context in
             let model = StatusBarModel(input, now: context.date)
             // The first step that fits the bar's own width (#937): `ViewThatFits` measures each, so a narrow Mac agent
@@ -46,7 +44,6 @@ struct StatusBar: View {
                 content(model, .shortGauge)
                 content(model, .tasksCount)
                 content(model, .mergedSettings)
-                content(model, .queueIcon)
             }
         }
         .onChange(of: StatusBarStateIdentity(state: state)) { old, _ in old.state.endPresentations() }
@@ -70,8 +67,6 @@ struct StatusBar: View {
                     .transition(.opacity)
             }
             Spacer(minLength: Spacing.m)
-            // Live status, outermost first: the ticking queue text never shifts the clickable chip or the gauge.
-            if let slot = model.slotText { slotItem(slot, asIcon: step.showsQueueAsIcon).transition(.opacity) }
             if let tasksChip { tasksChip.compacted(step.showsTasksCountOnly) }
             if let chip = model.limitChip {
                 limitChipButton(chip, model, short: step.showsTasksCountOnly).transition(.opacity)
@@ -82,7 +77,6 @@ struct StatusBar: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsUsage)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModels)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsEffort)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.slotText == nil)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.limitChip)
         .font(ComposerMetrics.statusBarFont)
         .foregroundStyle(.secondary)
@@ -91,26 +85,6 @@ struct StatusBar: View {
         .padding(.bottom, Self.bottomGap)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("status-bar")
-    }
-
-    /// The queue text, or its icon on the narrowest bar: the time stays in the tooltip and the accessibility value.
-    @ViewBuilder
-    private func slotItem(_ slot: String, asIcon: Bool) -> some View {
-        if asIcon {
-            Image(systemName: "hourglass")
-                .help(slot)
-                .accessibilityElement()
-                .accessibilityLabel(Text("Queue", bundle: .module))
-                .accessibilityValue(Text(verbatim: slot))
-                .accessibilityIdentifier("status-slot")
-        } else {
-            Text(verbatim: slot)
-                .monospacedDigit()
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(slot)
-                .accessibilityIdentifier("status-slot")
-        }
     }
 
     /// Overlaid in the gap before its menu (the mode menu's sits in the bar's inset), so it takes no layout space.

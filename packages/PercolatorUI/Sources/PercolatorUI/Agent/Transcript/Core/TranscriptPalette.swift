@@ -48,6 +48,8 @@ struct TranscriptPalette {
             case syntax(AppearanceColor)
             /// The asset catalog's `Color.diffAdded` / `.diffRemoved`.
             case diffAdded, diffRemoved
+            /// The asset catalog's `Color.statusWaitingText`.
+            case waitingText
         }
 
         var base: Base
@@ -99,6 +101,7 @@ struct TranscriptPalette {
         case .property: Spec(base: .syntax(SyntaxPalette.property))
         case .added: Spec(base: .diffAdded)
         case .removed: Spec(base: .diffRemoved)
+        case .waiting: Spec(base: .waitingText)
         }
     }
 
@@ -107,6 +110,8 @@ struct TranscriptPalette {
         // SwiftUI's `.quaternary` shape style.
         case .quaternary: Spec(base: .quaternaryLabel)
         case .quaternaryHalf: Spec(base: .quaternaryLabel, opacity: 0.5)
+        // `Color.statusWaiting`, washed.
+        case .waitingWash: Spec(base: .orange, opacity: TurnActivityMetrics.waitingWashOpacity)
         // `Color.diffAdded` / `.diffRemoved` at `DiffLayout.washOpacity`.
         case .diffAdded: Spec(base: .diffAdded, opacity: DiffLayout.washOpacity)
         case .diffRemoved: Spec(base: .diffRemoved, opacity: DiffLayout.washOpacity)

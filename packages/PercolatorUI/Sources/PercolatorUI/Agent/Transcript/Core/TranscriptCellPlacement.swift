@@ -30,6 +30,9 @@ struct TranscriptCellPlacement: Equatable {
     /// Chevrons (unturned) with the expansion key each shows: the row's one toggle's, then each fold's not folded away.
     var chevrons: [Keyed] = []
 
+    /// Hover tooltips with their text (the Mac's; touch shows none).
+    var toolTips: [Keyed] = []
+
     /// What the cell's surface offers.
     struct Actions {
         var retry = false
@@ -57,6 +60,7 @@ struct TranscriptCellPlacement: Equatable {
                 placement.clipRects.append(moved(slot.rect))
             case .copyCode(let rect, let code): placement.copies.append(Keyed(rect: moved(rect), value: code))
             case .openDiff(let rect, let path): if actions.openDiff { placement.openDiffs.append(Keyed(rect: moved(rect), value: path)) }
+            case .toolTip(let rect, let text): placement.toolTips.append(Keyed(rect: moved(rect), value: text))
             default: break
             }
         }

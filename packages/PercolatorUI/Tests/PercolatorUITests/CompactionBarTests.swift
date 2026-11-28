@@ -72,5 +72,18 @@ import Testing
         #expect(found.first?.isSliding == true)
         window.close()
     }
+
+    /// The SwiftUI twin with a queue note (#1073): the chip draws in the time's place, the line keeps its height.
+    @Test(arguments: [true, false])
+    func theHostedLineAddsTheQueueChip(waiting: Bool) {
+        func size(_ queue: TurnActivity.Queue?) -> CGSize {
+            let row = TurnActivityRow(activity: TurnActivity(status: .tool("Bash"), startedAt: nil, queue: queue))
+            return NSHostingView(rootView: row.fixedSize()).fittingSize
+        }
+        let plain = size(nil)
+        let noted = size(TurnActivity.Queue(text: "Queued behind another worktree", isWaiting: waiting))
+        #expect(noted.width > plain.width + 100)
+        #expect(noted.height == plain.height)
+    }
 }
 #endif

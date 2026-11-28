@@ -10,11 +10,10 @@ import Testing
 @MainActor @Suite(.timeLimit(.minutes(1))) struct StatusBarLadderHostedTests {
     static let input: StatusBarModel.Input = {
         let settings = AgentSettings(model: "opus", effort: "high")
-        let job = SlotPresentationTests.job("xcode:1", state: .running, admittedAgo: 180)
         return StatusBarModel.Input(
             agent: StatusBarModelTests.agent(settings: settings, effective: settings, context: ContextUsage(usedTokens: 68_000, windowTokens: 200_000)),
             projectDefaults: nil, catalog: StatusBarModelTests.catalog, usage: nil, accountName: "Work", limitActive: false,
-            provider: FooterModelTests.claude, slot: SlotStatus(job: job, phase: .running(since: SlotPresentationTests.now.addingTimeInterval(-180))))
+            provider: FooterModelTests.claude)
     }()
 
     private func host(_ view: some View, width: CGFloat) -> NSWindow {

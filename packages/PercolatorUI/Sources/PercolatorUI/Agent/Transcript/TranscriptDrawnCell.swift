@@ -311,6 +311,7 @@ final class TranscriptDrawnCell: NSView {
                 retry: retry != nil, openTask: openTask != nil, taskKeys: taskKeys, openDiff: openDiff != nil))
         } ?? TranscriptCellPlacement()
         let spinnerRects = placement.spinners, barRects = placement.bars
+        placeToolTips(placement.toolTips.map { ($0.rect, $0.value) })
         placeOpenDiffs(placement.openDiffs.map { ($0.rect, $0.value) })
         placeOpenTask(placement.openTask.map { ($0.rect, $0.value) })
         if let retryRect = placement.retry {
@@ -498,6 +499,17 @@ final class TranscriptDrawnCell: NSView {
     /// cell's (`Press.retry`, `.openTask`), as Copy's: one press path for every click in a drawn row (#765).
     final class TranscriptCellButton: NSButton {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    // MARK: Tooltips
+
+    /// The layout's tooltip rects as registered (`placeToolTips`), each with its text.
+    private(set) var toolTips: [(rect: CGRect, text: String, tag: NSView.ToolTipTag)] = []
+
+    private func placeToolTips(_ wanted: [(CGRect, String)]) {
+        guard !wanted.elementsEqual(toolTips, by: { $0.0 == $1.rect && $0.1 == $1.text }) else { return }
+        toolTips.forEach { removeToolTip($0.tag) }
+        toolTips = wanted.map { ($0.0, $0.1, addToolTip($0.0, owner: self, userData: nil)) }
     }
 
     // MARK: Elapsed time
@@ -713,6 +725,13 @@ final class TranscriptDrawnCell: NSView {
         let line = CTLineCreateWithAttributedString(string)
         context.textPosition = CGPoint(x: x + piece.origin.x + slot.x, y: piece.origin.y + slot.baseline)
         CTLineDraw(line, context)
+    }
+}
+
+extension TranscriptDrawnCell: NSViewToolTipOwner {
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint,
+              userData data: UnsafeMutableRawPointer?) -> String {
+        toolTips.first { $0.tag == tag }?.text ?? ""
     }
 }
 #endif

@@ -11,6 +11,8 @@ enum TextRole: Int, Sendable {
     case keyword, string, comment, number, function, type, property
     /// An edit's "+N" / "−M" (`Color.diffAdded` / `.diffRemoved`).
     case added, removed
+    /// The activity line's queue chip while waiting (`Color.statusWaitingText`).
+    case waiting
 
     /// A highlight span's role: its `SyntaxPalette` kind, else the text colour.
     static func syntax(_ kind: HighlightKind) -> TextRole {

@@ -13,12 +13,13 @@ public enum TranscriptBuilder {
     /// passes true.
     /// `showingActivity` ends a working turn's rows with the live `.activity` row (#579), before the queued prompts;
     /// the agent surface passes true.
+    /// `slot` (the session's place in the build/test queue) puts its chip, as of `now`, on that row while a tool runs.
     /// `groupingToolCalls` turns each run of 2+ tool calls into one `.toolGroup` row (#580, `grouping(_:)`), at every
     /// level; off where the host draws no groups (iOS until #847).
     public static func rows(
         from conversation: Conversation, activity: AgentActivity = AgentActivity(), now: Date = .now,
         markingForkPoints: Bool = false, showingActivity: Bool = false, groupingToolCalls: Bool = false,
-        sending: UserMessage? = nil
+        sending: UserMessage? = nil, slot: SlotStatus? = nil
     ) -> [TranscriptRow] {
         let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptRows, id: Perf.transcript.makeSignpostID())
         defer { Perf.transcript.endInterval(Perf.Name.transcriptRows, signpost) }
@@ -47,7 +48,8 @@ public enum TranscriptBuilder {
         var rows = build(top, context, visited: &visited)
         if groupingToolCalls { rows = grouping(rows) }
         if markingForkPoints { rows = Self.markingForkPoints(rows, isTurnActive: activity.isTurnActive) }
-        rows.append(contentsOf: tail(of: conversation, activity: activity, after: rows, showingActivity: showingActivity, sending: sending))
+        rows.append(contentsOf: tail(
+            of: conversation, activity: activity, after: rows, showingActivity: showingActivity, sending: sending, slot: slot, now: now))
         return rows
     }
 
@@ -56,7 +58,8 @@ public enum TranscriptBuilder {
     /// transcript.
     static func tail(
         of conversation: Conversation, activity: AgentActivity, after body: some RandomAccessCollection<TranscriptRow>,
-        showingActivity: Bool, sending: UserMessage? = nil
+        showingActivity: Bool, sending: UserMessage? = nil,
+        slot: SlotStatus? = nil, now: Date = .now
     ) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
         if showingActivity, TurnActivityRules.shows(activity: activity, conversation: conversation), !TurnActivityRules.endsFinished(body) {
@@ -65,7 +68,8 @@ public enum TranscriptBuilder {
                 rows.append(.activity(TurnActivity(status: .compacting, startedAt: compaction.startedAt ?? activity.turnStartedAt)))
             } else {
                 let status = TurnActivityRules.status(for: body, streamingEmptyThought: streamsEmptyThought(conversation, activity: activity))
-                rows.append(.activity(TurnActivity(status: status, startedAt: activity.turnStartedAt)))
+                let queue = TurnActivityRules.queue(for: status, slot: slot, now: now)
+                rows.append(.activity(TurnActivity(status: status, startedAt: activity.turnStartedAt, queue: queue)))
             }
         }
         if let queue = conversation.queue {

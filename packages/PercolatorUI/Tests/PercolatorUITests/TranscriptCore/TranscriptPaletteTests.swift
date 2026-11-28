@@ -10,11 +10,11 @@ import Testing
     nonisolated static let appearances: [NSAppearance.Name] = [.aqua, .darkAqua]
 
     static let roles: [TextRole] = [.primary, .secondary, .link, .code, .error, .keyword, .string, .comment, .number,
-                                    .function, .type, .property, .added, .removed]
+                                    .function, .type, .property, .added, .removed, .waiting]
     static let colours: [TranscriptPalette.Colour] =
         roles.map { .text($0) }
         + ([.primary, .secondary, .tertiary, .error, .waiting, .success, .accent] as [SymbolSlot.Tint]).map { .tint($0) }
-        + ([.quaternary, .quaternaryHalf, .diffAdded, .diffRemoved, .code] as [PieceLayout.FillStyle]).map { .fill($0) }
+        + ([.quaternary, .quaternaryHalf, .waitingWash, .diffAdded, .diffRemoved, .code] as [PieceLayout.FillStyle]).map { .fill($0) }
         + [.rule, .bubble, .chip, .token, .quoteBar, .thoughtBar, .imagePlaceholder, .selection(emphasized: true),
            .selection(emphasized: false)]
 
@@ -42,6 +42,15 @@ import Testing
         for colour in [TranscriptPalette.Colour.text(.primary), .fill(.code), .text(.keyword)] {
             #expect(try Self.srgb(light(colour)) != Self.srgb(dark(colour)), "\(colour)")
         }
+    }
+
+    /// The queue chip's waiting wash (#1073) is orange at its metric's opacity.
+    @Test func theWaitingWashIsTranslucentOrange() throws {
+        let palette = TranscriptPalette.appKit(in: NSAppearance(named: .aqua))
+        let wash = try Self.srgb(palette(.fill(.waitingWash)))
+        try #require(wash.count == 4)
+        #expect(abs(wash[3] - TurnActivityMetrics.waitingWashOpacity) < 0.002)
+        #expect(wash[0] > wash[2])
     }
 
     /// The platform-free opacity multiplies a colour's own alpha (#813), never replaces it.

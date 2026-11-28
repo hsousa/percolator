@@ -10,13 +10,10 @@ enum StatusBarLadder: Int, CaseIterable, Comparable, Sendable {
     case tasksCount
     /// The model and effort menus merge into one: `Opus · High ▾`, effort as a submenu.
     case mergedSettings
-    /// The queue text becomes an icon (the time stays in its tooltip and accessibility value).
-    case queueIcon
 
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 
     var dropsGaugeWindow: Bool { self >= .shortGauge }
     var showsTasksCountOnly: Bool { self >= .tasksCount }
     var mergesSettings: Bool { self >= .mergedSettings }
-    var showsQueueAsIcon: Bool { self >= .queueIcon }
 }

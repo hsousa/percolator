@@ -42,6 +42,7 @@ enum UIKitTranscriptColours {
         case .syntax(let color): dynamic(color)
         case .diffAdded: UIColor(Color.diffAdded)
         case .diffRemoved: UIColor(Color.diffRemoved)
+        case .waitingText: UIColor(Color.statusWaitingText)
         }
     }
 

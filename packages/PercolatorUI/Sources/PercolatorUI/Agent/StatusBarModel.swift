@@ -20,8 +20,6 @@ public struct StatusBarModel: Equatable, Sendable {
         /// What the agent's provider supports (`DaemonStore.providerInfo(for:)`); nil, and Claude's own entry while it is
         /// unavailable (not yet reported), mean Claude's built-in modes, efforts, models and usage windows.
         public var provider: ProviderInfo?
-        /// The session's place in the build/test queue (`SlotQueue.status(for:)`); nil hides the item.
-        public var slot: SlotStatus?
         /// `usage`'s key (`Account.usageKey`), refreshed when the popover opens (#826); nil refreshes nothing.
         public var usageAccount: AccountID?
         /// When the limit in force ends (#936); re-checked against `now`, so the chip drops while the bar is on screen.
@@ -29,12 +27,11 @@ public struct StatusBarModel: Equatable, Sendable {
 
         public init(
             agent: Agent, projectDefaults: AgentSettings?, catalog: [ModelInfo], usage: AccountUsage?, accountName: String,
-            limitActive: Bool, provider: ProviderInfo? = nil, slot: SlotStatus? = nil, usageAccount: AccountID? = nil,
+            limitActive: Bool, provider: ProviderInfo? = nil, usageAccount: AccountID? = nil,
             limitResetsAt: Date? = nil
         ) {
             self.limitResetsAt = limitResetsAt
             self.usageAccount = usageAccount
-            self.slot = slot
             self.provider = provider
             self.agent = agent
             self.projectDefaults = projectDefaults
@@ -44,11 +41,10 @@ public struct StatusBarModel: Equatable, Sendable {
             self.limitActive = limitActive
         }
 
-        /// The input with the values the bar reads itself (`StatusBar`): a given value (nil too) replaces the host's;
-        /// none keeps it. `context` (#630) is current with `agent.context`, which `agent` lags behind.
-        func reading(slot: SlotStatus?? = .none, context: ContextUsage?? = .none) -> Self {
+        /// The input with the context the bar reads itself (`StatusBar`, #630): a given value (nil too) replaces
+        /// `agent.context`, which `agent` lags behind; none keeps it.
+        func reading(context: ContextUsage?? = .none) -> Self {
             var input = self
-            if case .some(let slot) = slot { input.slot = slot }
             if case .some(let context) = context { input.agent.context = context }
             return input
         }
@@ -132,8 +128,6 @@ public struct StatusBarModel: Equatable, Sendable {
     public let showsEffort: Bool
     /// The usage gauge and its popover are shown (the provider reports usage windows).
     public let showsUsage: Bool
-    /// `Queued · 2nd, behind snout/snt-2 (test --ui, 6m)`, `Running build · 3m`; nil when the session has no job.
-    public let slotText: String?
     /// The provider is Claude (or unknown yet, which behaves as Claude).
     public let isClaude: Bool
     /// The mode menu has entries (a non-Claude provider that is unavailable or unknown offers none, so the menu is hidden).
@@ -203,7 +197,6 @@ public struct StatusBarModel: Equatable, Sendable {
         let providerEfforts = choices.efforts
         showsEffort = !providerEfforts.isEmpty
         showsUsage = choices.usageWindows
-        slotText = input.slot?.chipText(now: now)
 
         let models = choices.models(catalog: input.catalog)
         self.models = models

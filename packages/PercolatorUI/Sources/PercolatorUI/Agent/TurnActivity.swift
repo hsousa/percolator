@@ -21,15 +21,31 @@ public struct TurnActivity: Equatable, Hashable, Sendable {
         case compacting
     }
 
+    /// The session's place in the build/test queue while a tool of the turn runs (#1073): what the line's chip says.
+    public struct Queue: Equatable, Hashable, Sendable {
+        /// `SlotStatus.chipText`, as of the rows' `now`.
+        public var text: String
+        /// Not admitted yet: the chip takes the waiting tint.
+        public var isWaiting: Bool
+
+        public init(text: String, isWaiting: Bool) {
+            self.text = text
+            self.isWaiting = isWaiting
+        }
+    }
+
     public static let rowID = "turn-activity"
 
     public var status: Status
     /// The daemon's `Agent.turnStartedAt`; nil shows no elapsed time.
     public var startedAt: Date?
+    /// Takes the elapsed time's place while set; nil: no slot job.
+    public var queue: Queue?
 
-    public init(status: Status, startedAt: Date?) {
+    public init(status: Status, startedAt: Date?, queue: Queue? = nil) {
         self.status = status
         self.startedAt = startedAt
+        self.queue = queue
     }
 }
 
@@ -39,11 +55,31 @@ enum TurnActivityMetrics {
     static let markSize = 12.0
     /// The compacting card's indeterminate bar (#910).
     static let barHeight = 4.0
+    /// The queue chip (#1073): as tall as the row, so it never moves the transcript end.
+    static let chipPadding = Double(Spacing.s)
+    static let chipRadius = 4.0
+    static let waitingWashOpacity = 0.14
 }
 
 enum TurnActivityRules {
     /// Elapsed time shows from here on, so a short turn gets no counter.
     static let elapsedThreshold = 10
+
+    /// The chip for `slot`: only while a tool call runs (the job is one of its commands).
+    static func queue(for status: TurnActivity.Status, slot: SlotStatus?, now: Date) -> TurnActivity.Queue? {
+        switch status {
+        case .tool, .tools, .subagents: break
+        case .working, .thinking, .writing, .checkingPermission, .compacting: return nil
+        }
+        guard let slot else { return nil }
+        let isWaiting = if case .waiting = slot.phase { true } else { false }
+        return TurnActivity.Queue(text: slot.chipText(now: now), isWaiting: isWaiting)
+    }
+
+    /// What the line reads as: its words, then the queue chip's.
+    static func spoken(_ activity: TurnActivity) -> String {
+        activity.queue.map { "\(text(activity.status)), \($0.text)" } ?? text(activity.status)
+    }
 
     /// The agent is working: a turn runs and nothing waits on the person. A pending request counts as soon as the
     /// conversation has it, which can be before the session's status says waiting.

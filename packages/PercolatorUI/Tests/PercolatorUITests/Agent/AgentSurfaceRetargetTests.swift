@@ -90,6 +90,27 @@ import Testing
         await sessionOther.stop()
     }
 
+    /// #1073: the surface hands the session's queue status to the transcript's activity line.
+    @Test func theActivityLineShowsTheSurfacesSlot() async {
+        let source = IncrementalTranscriptTests.Source([
+            .user(UserMessage(id: "u", text: "go", parentToolUseID: nil)),
+            TranscriptBuilderTests.assistant("m", [TurnActivityTests.use("t", "Bash")]),
+        ])
+        let session = AgentSession(agent: AgentID(host: HostID(rawValue: "h"), local: "a"), source: { source }, flushInterval: .zero)
+        session.start()
+        #expect(await waitUntil { session.phase == .live && session.conversation.items.count == 2 })
+        let hosting = NSHostingView(rootView: AgentSurfaceView(
+            session: session, activity: TurnActivityTests.running, slot: { TurnActivityTests.waitingSlot },
+            state: AgentSurfaceState()))
+        let window = window(hosting)
+        func note() -> String? {
+            coordinator(in: window)?.core.rows.lazy.compactMap { if case .activity(let turn) = $0 { turn.queue?.text } else { nil } }.first
+        }
+        #expect(await waitUntil { note() == "Queued \u{B7} 1st" })
+        window.close()
+        await session.stop()
+    }
+
     @MainActor final class Gains { var count = 0 }
 
     private func emptySession(_ local: String) async -> AgentSession {

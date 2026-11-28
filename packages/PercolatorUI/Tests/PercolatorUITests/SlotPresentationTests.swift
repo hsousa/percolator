@@ -279,21 +279,6 @@ import Testing
         #expect(UsageMeter.fillWidth(fraction: 2, width: 120) == 120)
         #expect(UsageMeter.fillWidth(fraction: -1, width: 120) == 0)
     }
-
-    // MARK: Status bar
-
-    @Test func theStatusBarShowsTheSessionsSlotOnlyWhenItHasOne() throws {
-        let agent = Agent(id: AgentID(host: Self.host, local: "a"), conversationID: nil, previousConversationIDs: [])
-        func model(_ slot: SlotStatus?) -> StatusBarModel {
-            StatusBarModel(
-                StatusBarModel.Input(
-                    agent: agent, projectDefaults: nil, catalog: [], usage: nil, accountName: "", limitActive: false, slot: slot),
-                now: Self.now)
-        }
-        #expect(model(nil).slotText == nil)
-        let snapshot = SlotSnapshot(revision: 1, pools: [], jobs: [Self.job("xcode:1", state: .waiting, position: 1)])
-        #expect(model(SlotStatus.of(Self.mine, in: snapshot)).slotText == "Queued · 1st")
-    }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SlotPoolNameTests {

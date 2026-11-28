@@ -1,0 +1,1 @@
+INTERNAL: Moved the build queue wait from the status bar to the transcript's activity line. (#1073)

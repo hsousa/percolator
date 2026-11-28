@@ -82,8 +82,10 @@ public struct AgentSurfaceView: View {
     /// tab, with a task selected when given a key (nil hides the tasks chip and "Open in Tasks").
     /// The status bar under the composer shows `statusBar` (nil hides it) and sends its picks to
     /// `onPick`, which surfaces a refusal itself (the Mac app puts it in the window's alert).
-    /// `slot` (read by the status bar itself, so a queue push re-runs only it) replaces `statusBar.slot` when given;
-    /// `context` (#630, read the same way: an `agent.context` tick re-runs only the bar) replaces `statusBar.agent.context`.
+    /// `slot` (the session's place in the build/test queue, read by the transcript only, so a queue push re-runs just it)
+    /// shows on the activity line while a tool runs (#1073);
+    /// `context` (#630, read by the status bar itself: an `agent.context` tick re-runs only the bar) replaces
+    /// `statusBar.agent.context`.
     /// `onClear` runs `/clear` (a throw is shown
     /// inline in the composer); `sessionHooks` run `/archive`, `/rename`, `/diff` and `/fork` (`fork` is dropped where Fork isn't
     /// offered: `AgentSurfaceRules.offersFork`); nil hides/sends those commands as prompts. `projectCommands` (the project's last known slash
@@ -229,7 +231,8 @@ public struct AgentSurfaceView: View {
                             requests: facts.pendingRequests, spawns: spawnApprovals, held: heldMessages)
                     ),
                     spawnApprovals: onAnswerSpawn == nil ? [] : spawnApprovals,
-                    heldMessages: onAnswerHeld == nil ? [] : heldMessages
+                    heldMessages: onAnswerHeld == nil ? [] : heldMessages,
+                    slot: slot
                 )
             }
             if let limit = LimitBannerModel.bannerLimit(for: activity) {
@@ -280,7 +283,7 @@ public struct AgentSurfaceView: View {
             .contentColumn()
             if let statusBar, let onPick {
                 // Kept across agents (its menus are AppKit pop-ups): per-agent state in `surface.statusBar` (#794).
-                StatusBar(input: statusBar, slot: slot, context: context, onPick: onPick, state: surface.statusBar,
+                StatusBar(input: statusBar, context: context, onPick: onPick, state: surface.statusBar,
                           tasksChip: AgentTasksChip(session: session, provider: provider, onOpenTasks: onOpenTasks),
                           contextActions: contextActions)
                     .contentColumn()

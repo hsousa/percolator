@@ -32,6 +32,10 @@ struct AgentTranscriptSection: View {
     /// This session's pending spawn plan and held messages (#941, #1069), rows on the Mac.
     var spawnApprovals: [PendingSpawnPlan] = []
     var heldMessages: [HeldSessionMessage] = []
+    /// The session's place in the build/test queue (#1073), read here: a queue push re-runs only this section.
+    var slot: (@MainActor () -> SlotStatus?)?
+    /// Bumped while `slot` has a status, so its ages tick.
+    @State private var slotTick = 0
     /// The transcript's rows, rebuilt per publish only where the conversation changed (#628).
     @State private var transcript = IncrementalTranscript(showingActivity: true, groupingToolCalls: IncrementalTranscript.groupsToolCallsHere)
     /// The task card (#363): its place from the conversation, re-scanned only when a publish touched a todo call
@@ -44,11 +48,13 @@ struct AgentTranscriptSection: View {
     @State private var decisionMarks = DecisionMarkInsertion()
 
     var body: some View {
-        TranscriptView(
+        let status = slot?()
+        _ = slotTick
+        return TranscriptView(
             rows: pendingQuestions.rows(
                 decisionMarks.rows(
                     todoCard.rows(
-                        transcript.rows(for: session, activity: activity), placement: todos.placement(for: session),
+                        transcript.rows(for: session, activity: activity, slot: status), placement: todos.placement(for: session),
                         isTurnActive: activity.isTurnActive
                     ),
                     marks: session.decisions.tools
@@ -75,6 +81,10 @@ struct AgentTranscriptSection: View {
             guard let jump = state.jumpToRow else { return }
             state.finishJump(jump.id, await TranscriptJump.run(jump.target, in: session))
         }
+        .task(id: status != nil) {
+            guard status != nil else { return }
+            await SlotNoteTicker.run { slotTick &+= 1 }
+        }
         .environment(\.pendingQuestionHost, pendingQuestionHost)
         .environment(\.transcriptCatchesUp, session.isCatchingUp)
         .environment(\.taskKeysByToolUse, Dictionary(
@@ -88,6 +98,18 @@ struct AgentTranscriptSection: View {
             // A send from here: the transcript re-pins.
             state.follow()
             Task { await session.send(prompt.text, attachments: prompt.attachments) }
+        }
+    }
+}
+
+/// Calls `tick` every `interval` until cancelled: the queue note's ages are minutes, formatted when the rows are built.
+enum SlotNoteTicker {
+    static let interval = Duration.seconds(30)
+
+    @MainActor static func run(clock: any Clock<Duration> = ContinuousClock(), tick: () -> Void) async {
+        while !Task.isCancelled {
+            do { try await clock.sleep(for: interval) } catch { return }
+            tick()
         }
     }
 }

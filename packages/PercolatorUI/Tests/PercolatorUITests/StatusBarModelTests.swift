@@ -50,16 +50,12 @@ import Testing
         let stale = ContextUsage(usedTokens: 10, windowTokens: 100)
         let input = StatusBarModel.Input(
             agent: Self.agent(context: stale), projectDefaults: nil, catalog: Self.catalog, usage: nil, accountName: "Personal",
-            limitActive: false, slot: SlotStatus(job: SlotJob(
-                id: "xcode:1", pool: "xcode", weight: 1, state: .running, position: nil, project: "p", worktree: "/w/a",
-                sessionID: nil, label: "build", command: "xcodebuild", enqueuedAt: Self.now, admittedAt: Self.now
-            ), phase: .running(since: Self.now)))
+            limitActive: false)
         #expect(input.reading() == input, "nothing read: the host's values stand")
 
         let current = ContextUsage(usedTokens: 50, windowTokens: 100)
-        let read = input.reading(slot: .some(nil), context: .some(current))
+        let read = input.reading(context: .some(current))
         #expect(read.agent.context == current, "`agent.context` is newer than the session's agent")
-        #expect(read.slot == nil, "a read nil clears")
         #expect(StatusBarModel(read, now: Self.now).gaugeText == "50%")
         #expect(input.reading(context: .some(nil)).agent.context == nil)
     }
@@ -198,8 +194,8 @@ import Testing
     }
 
     @Test func theLadderStepsAccumulateInOrder() {
-        #expect(StatusBarLadder.allCases == [.full, .shortGauge, .tasksCount, .mergedSettings, .queueIcon])
-        let flags: [(StatusBarLadder) -> Bool] = [\.dropsGaugeWindow, \.showsTasksCountOnly, \.mergesSettings, \.showsQueueAsIcon]
+        #expect(StatusBarLadder.allCases == [.full, .shortGauge, .tasksCount, .mergedSettings])
+        let flags: [(StatusBarLadder) -> Bool] = [\.dropsGaugeWindow, \.showsTasksCountOnly, \.mergesSettings]
         for step in StatusBarLadder.allCases {
             // Step n turns on exactly the first n flags.
             #expect(flags.map { $0(step) } == flags.indices.map { $0 < step.rawValue })

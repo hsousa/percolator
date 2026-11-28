@@ -84,6 +84,8 @@ struct PieceLayout: Sendable {
         /// A diff block's Open in Diff Pane (#851): the cell places a native button here when the surface has an opener;
         /// a press opens the Diff tab on `path`.
         case openDiff(CGRect, path: String)
+        /// A hover tooltip over a rect: text the drawing may cut (the activity line's queue chip).
+        case toolTip(CGRect, String)
     }
 
     /// What a `.fill` (or a backdrop) paints with; the cell resolves each per appearance.
@@ -92,6 +94,8 @@ struct PieceLayout: Sendable {
         case quaternary
         /// `.quaternary.opacity(0.5)`: a raw JSON tile.
         case quaternaryHalf
+        /// `.statusWaiting` at `TurnActivityMetrics.waitingWashOpacity`: the activity line's queue chip while waiting (#1073).
+        case waitingWash
         /// `.diffAdded`/`.diffRemoved` at `InlineDiffView`'s 0.18.
         case diffAdded, diffRemoved
         /// A code block's fill (`SyntaxPalette.fill`).

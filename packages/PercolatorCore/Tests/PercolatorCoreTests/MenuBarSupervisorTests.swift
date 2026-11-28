@@ -93,8 +93,9 @@ import Testing
         #expect(!dump.contains("PERCOLATOR_TEST_SECRET"))
         let pid = try #require(helper.pids.first)
         #expect(getpgid(pid) == pid)
-        // Registered like every other child, so the shutdown watchdog and the ledger cover it.
-        #expect(registry.live.contains(pid))
+        // Registered like every other child, so the shutdown watchdog and the ledger cover it. The parent registers after
+        // the spawn returns, so the child can be writing its files before that.
+        #expect(await pollUntil { registry.live.contains(pid) })
         await supervisor.stop()
         #expect(kill(pid, 0) == -1 && errno == ESRCH)
         #expect(await pollUntil { !registry.live.contains(pid) })

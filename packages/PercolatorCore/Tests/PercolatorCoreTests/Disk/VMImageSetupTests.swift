@@ -16,9 +16,18 @@ import Testing
             echo "$4" >> "$d/deletes"
             if [ -f "$d/in-use" ]; then echo "xcslot: vm image delete failed: image $4 is in use" >&2; exit 1; fi
             cp "$d/after.json" "$d/status.json" ;;
-        create)
+        create|update)
             trap 'echo term >> "$d/signals"; exit 143' TERM
             echo run >> "$d/creates"
+            echo "$*" >> "$d/args"
+            if [ -f "$d/no-source" ]; then
+                case " $* " in
+                *" --source "*) ;;
+                *) cat "$d/no-source"; echo
+                   echo "xcslot: vm image $3 failed: no registry image of Xcode 27.3 (27D5) (tags: 27): pass --source" >&2
+                   exit 1 ;;
+                esac
+            fi
             [ -f "$d/exit" ] && exit "$(cat "$d/exit")"
             [ -f "$d/crash" ] && kill -9 $$
             if [ -f "$d/orphan" ]; then
@@ -155,7 +164,7 @@ import Testing
     @Test func setUpRunsCreateReportsProgressAndEndsReady() async throws {
         let fixture = try Fixture()
         _ = await fixture.setup.status()
-        let started = await fixture.setup.setUp()
+        let started = try await fixture.setup.setUp()
         #expect(started.setup != nil && started.images == [])
         #expect(await waitFor { fixture.published.last?.setup?.step?.hasPrefix("waiting for vm") == true })
         try fixture.write("seat")
@@ -172,11 +181,11 @@ import Testing
 
     @Test func aSecondSetUpJoinsTheRunningOne() async throws {
         let fixture = try Fixture()
-        async let first = fixture.setup.setUp()
-        async let second = fixture.setup.setUp()
-        _ = await (first, second)
+        async let first = try fixture.setup.setUp()
+        async let second = try fixture.setup.setUp()
+        _ = try await (first, second)
         #expect(await waitFor { !fixture.lines("creates").isEmpty })
-        _ = await fixture.setup.setUp()
+        _ = try await fixture.setup.setUp()
         try fixture.write("go")
         #expect(await waitFor { fixture.published.last?.setup == nil })
         #expect(fixture.lines("creates") == ["run"])
@@ -185,13 +194,13 @@ import Testing
 
     @Test func aFailedSetUpKeepsItsReasonUntilTheNext() async throws {
         let fixture = try Fixture()
-        _ = await fixture.setup.setUp()
+        _ = try await fixture.setup.setUp()
         try fixture.write("fail")
         #expect(await waitFor { fixture.published.last?.setup == nil && fixture.published.last?.failure != nil })
         #expect(fixture.published.last?.failure == "tart exited 1")
         #expect(await fixture.setup.status().failure == "tart exited 1")
         try FileManager.default.removeItem(at: fixture.temp.url.appending(path: "fail"))
-        #expect(await fixture.setup.setUp().failure == nil)
+        #expect(try await fixture.setup.setUp().failure == nil)
         await fixture.end()
     }
 
@@ -202,7 +211,7 @@ import Testing
     func aSetUpThatSaysNothingIsToldByItsExit(file: String, text: String, reason: String) async throws {
         let fixture = try Fixture()
         try fixture.write(file, text)
-        _ = await fixture.setup.setUp()
+        _ = try await fixture.setup.setUp()
         #expect(await waitFor { fixture.published.last?.setup == nil })
         #expect(fixture.published.last?.failure == reason)
         await fixture.end()
@@ -211,7 +220,7 @@ import Testing
     @Test func aSetUpThatCannotStartSaysSo() async throws {
         // Past ARG_MAX: the spawn fails.
         let fixture = try Fixture(extra: ["HUGE": String(repeating: "x", count: 4_000_000)])
-        _ = await fixture.setup.setUp()
+        _ = try await fixture.setup.setUp()
         #expect(await waitFor { fixture.published.last?.setup == nil })
         #expect(fixture.published.last?.failure == "xcslot couldn't be started")
         await fixture.end()
@@ -220,7 +229,7 @@ import Testing
     @Test func somethingLeftHoldingTheOutputNeverKeepsTheJobRunning() async throws {
         let fixture = try Fixture()
         try fixture.write("orphan")
-        _ = await fixture.setup.setUp()
+        _ = try await fixture.setup.setUp()
         // The drain deadline, armed once `create` exited.
         await fixture.clock.waitForSleepers(1)
         fixture.clock.advance(by: .seconds(2))
@@ -249,7 +258,7 @@ import Testing
 
     @Test func cancelTerminatesCreateWithoutAFailure() async throws {
         let fixture = try Fixture()
-        _ = await fixture.setup.setUp()
+        _ = try await fixture.setup.setUp()
         #expect(await waitFor { !fixture.lines("creates").isEmpty })
         _ = await fixture.setup.cancel()
         #expect(await waitFor { fixture.published.last?.setup == nil })
@@ -260,9 +269,9 @@ import Testing
 
     @Test func cancelBeforeTheProcessStartsNeverStartsIt() async throws {
         let fixture = try Fixture()
-        async let started = fixture.setup.setUp()
+        async let started = try fixture.setup.setUp()
         async let cancelled = fixture.setup.cancel()
-        _ = await (started, cancelled)
+        _ = try await (started, cancelled)
         #expect(await waitFor { await fixture.setup.status().setup == nil })
         await fixture.end()
     }
@@ -275,11 +284,11 @@ import Testing
 
     @Test func stoppingEndsTheJobAndStartsNoOther() async throws {
         let fixture = try Fixture()
-        _ = await fixture.setup.setUp()
+        _ = try await fixture.setup.setUp()
         #expect(await waitFor { !fixture.lines("creates").isEmpty })
         await fixture.setup.stop()
         #expect(fixture.lines("signals") == ["term"])
-        #expect(await fixture.setup.setUp().setup == nil)
+        #expect(try await fixture.setup.setUp().setup == nil)
         #expect(fixture.lines("creates") == ["run"])
         await fixture.end()
     }
@@ -306,7 +315,7 @@ import Testing
         let fixture = try Fixture(status: Fixture.ready)
         _ = try await fixture.setup.delete(build: "27A1")
         #expect(fixture.drops == 1)
-        _ = await fixture.setup.setUp()
+        _ = try await fixture.setup.setUp()
         try fixture.write("go")
         #expect(await waitFor { fixture.published.last?.setup == nil })
         #expect(fixture.drops == 2)
@@ -321,7 +330,7 @@ import Testing
         let runner = HeldStatus()
         let fixture = try Fixture(runner: runner)
         try fixture.write("go")
-        _ = await fixture.setup.setUp()
+        _ = try await fixture.setup.setUp()
         #expect(await waitFor { runner.asked == 1 })
         let deleted = Task { try await fixture.setup.delete(build: "27A1") }
         #expect(await waitFor { runner.asked == 2 })
@@ -354,6 +363,89 @@ import Testing
         #expect(await waitFor { fixture.published.last?.screenRunAt == date })
         #expect(fixture.published.last?.tart == nil, "the marker never runs xcslot")
         await fixture.setup.stop()
+        await fixture.end()
+    }
+
+    // Per installed Xcode (#1067, ADR 0031)
+
+    static let noSource = #"{"api":1,"kind":"vmImageSource","xcodeVersion":"27.3","xcodeBuild":"27D5","beta":false,"tag":"27.3","#
+        + #""repository":"ghcr.io/c/x","tags":["27","27.1"],"hint":"pass --source <ref>"}"#
+
+    @Test func setUpAsksForTheActiveXcodeByDefault() async throws {
+        let fixture = try Fixture()
+        try fixture.write("go")
+        _ = try await fixture.setup.setUp()
+        #expect(await waitFor { fixture.published.last?.setup == nil })
+        #expect(fixture.lines("args") == ["vm image create --json --api 1"])
+        await fixture.end()
+    }
+
+    @Test func setUpPassesTheXcodeTheSourceAndTheVerb() async throws {
+        let fixture = try Fixture()
+        let started = try await fixture.setup.setUp(VMImageSetupParams(xcode: "27D5", source: "ghcr.io/c/x:27.1", update: true))
+        #expect(started.setup?.xcode == "27D5")
+        #expect(await waitFor { !fixture.lines("args").isEmpty })
+        #expect(fixture.lines("args") == ["vm image update --xcode 27D5 --source ghcr.io/c/x:27.1 --json --api 1"])
+        #expect(await waitFor { fixture.published.last?.setup?.step?.hasPrefix("waiting") == true })
+        #expect(fixture.published.last?.setup?.xcode == "27D5", "a step keeps the Xcode")
+        try fixture.write("go")
+        #expect(await waitFor { fixture.published.last?.setup == nil })
+        await fixture.end()
+    }
+
+    @Test func aFailedPreCheckAsksForASourceAndARetryWithOneClearsIt() async throws {
+        let fixture = try Fixture()
+        try fixture.write("no-source", Self.noSource)
+        _ = try await fixture.setup.setUp(VMImageSetupParams(xcode: "27D5"))
+        #expect(await waitFor { fixture.published.last?.setup == nil })
+        let needed = VMImageSourceNeeded(
+            xcode: "27D5", xcodeVersion: "27.3", xcodeBuild: "27D5", tag: "27.3", repository: "ghcr.io/c/x", tags: ["27", "27.1"])
+        #expect(fixture.published.last?.sourceNeeded == needed)
+        #expect(fixture.published.last?.failure == nil, "the source row says why")
+        #expect(await fixture.setup.status().sourceNeeded == needed, "a read keeps it")
+        let retried = try await fixture.setup.setUp(VMImageSetupParams(xcode: "27D5", source: needed.source(tag: "27.1")))
+        #expect(retried.sourceNeeded == nil)
+        try fixture.write("go")
+        #expect(await waitFor { fixture.published.last?.setup == nil })
+        #expect(fixture.published.last?.sourceNeeded == nil && fixture.published.last?.failure == nil)
+        #expect(fixture.lines("args").last == "vm image create --xcode 27D5 --source ghcr.io/c/x:27.1 --json --api 1")
+        await fixture.end()
+    }
+
+    @Test func aCancelledRetryLeavesNoSourceRequest() async throws {
+        let fixture = try Fixture()
+        try fixture.write("no-source", Self.noSource)
+        _ = try await fixture.setup.setUp(VMImageSetupParams(xcode: "27D5"))
+        #expect(await waitFor { fixture.published.last?.sourceNeeded != nil && fixture.published.last?.setup == nil })
+        _ = try await fixture.setup.setUp(VMImageSetupParams(xcode: "27D5", source: "ghcr.io/c/x:27"))
+        #expect(await waitFor { fixture.lines("creates").count == 2 })
+        _ = await fixture.setup.cancel()
+        #expect(await waitFor { fixture.published.last?.setup == nil })
+        #expect(fixture.published.last?.sourceNeeded == nil && fixture.published.last?.failure == nil)
+        await fixture.end()
+    }
+
+    @Test func aJSONLineOfAnotherKindIsNoSourceRequest() async throws {
+        let fixture = try Fixture()
+        try fixture.write("no-source", #"{"api":1,"kind":"other","xcodeBuild":"27D5","repository":"r"}"#)
+        _ = try await fixture.setup.setUp(VMImageSetupParams(xcode: "27D5"))
+        #expect(await waitFor { fixture.published.last?.setup == nil })
+        #expect(fixture.published.last?.sourceNeeded == nil)
+        #expect(fixture.published.last?.failure?.hasPrefix("no registry image") == true)
+        await fixture.end()
+    }
+
+    @Test(arguments: [
+        VMImageSetupParams(xcode: ""), VMImageSetupParams(xcode: "-x"), VMImageSetupParams(xcode: "../Xcode"),
+        VMImageSetupParams(xcode: "27 2"), VMImageSetupParams(xcode: String(repeating: "2", count: 65)),
+        VMImageSetupParams(source: ""), VMImageSetupParams(source: "--all"), VMImageSetupParams(source: "a b"),
+        VMImageSetupParams(source: "r:\n27"), VMImageSetupParams(source: String(repeating: "r", count: 257)),
+    ])
+    func setUpRefusesWhatIsNoXcodeOrSource(params: VMImageSetupParams) async throws {
+        let fixture = try Fixture()
+        await #expect(throws: ProtocolError.self) { try await fixture.setup.setUp(params) }
+        #expect(await fixture.setup.status().setup == nil)
+        #expect(fixture.lines("creates").isEmpty)
         await fixture.end()
     }
 }

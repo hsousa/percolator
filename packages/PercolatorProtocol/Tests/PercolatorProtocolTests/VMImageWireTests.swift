@@ -20,7 +20,7 @@ import Testing
 
     @Test func requestsHaveTheirMethods() throws {
         let requests: [(Request, String)] = [
-            (.vmImageStatus, "vmImage.status"), (.vmImageSetup, "vmImage.setup"), (.vmImageCancel, "vmImage.cancel"),
+            (.vmImageStatus, "vmImage.status"), (.vmImageSetup(VMImageSetupParams()), "vmImage.setup"), (.vmImageCancel, "vmImage.cancel"),
             (.vmImageDelete(VMImageDeleteParams(build: "27A1")), "vmImage.delete"),
         ]
         for (request, method) in requests {
@@ -53,5 +53,44 @@ import Testing
         #expect(try decoder.decode(Snapshot.self, from: Data((plain + #","vmImage":4}"#).utf8)).vmImage == nil)
         let snapshot = Snapshot(projects: [], sessions: [], vmImage: Self.state)
         #expect(try decoder.decode(Snapshot.self, from: PercolatorJSON.encoder().encode(snapshot)).vmImage == Self.state)
+    }
+
+    // 153 (#1067)
+
+    @Test func setupParamsGolden() throws {
+        let full = Envelope.request(id: 1, .vmImageSetup(VMImageSetupParams(xcode: "27.2", source: "r:27.1", update: true)))
+        #expect(try roundTrip(full).contains(#""params":{"source":"r:27.1","update":true,"xcode":"27.2"}"#))
+        // `update` false and nil fields are omitted.
+        #expect(try roundTrip(.request(id: 1, .vmImageSetup(VMImageSetupParams()))).contains(#""params":{}"#))
+    }
+
+    @Test func aSetupWithoutParamsCreatesForTheActiveXcode() throws {
+        let json = #"{"type":"req","id":1,"method":"vmImage.setup"}"#
+        let envelope = try PercolatorJSON.decoder().decode(Envelope.self, from: Data(json.utf8))
+        #expect(envelope == .request(id: 1, .vmImageSetup(VMImageSetupParams())))
+    }
+
+    @Test func malformedSetupParamsFailTheRequest() {
+        for params in [#"{"xcode":1}"#, #"{"source":[]}"#, #"{"update":"yes"}"#] {
+            let json = #"{"type":"req","id":1,"method":"vmImage.setup","params":\#(params)}"#
+            #expect(throws: (any Error).self) { try PercolatorJSON.decoder().decode(Envelope.self, from: Data(json.utf8)) }
+        }
+    }
+
+    @Test func theSourceNeededAndTheSetupsXcodeRoundTrip() throws {
+        let needed = VMImageSourceNeeded(
+            xcode: "27D5", xcodeVersion: "27.3", xcodeBuild: "27D5", tag: "27.3", repository: "ghcr.io/c/x", tags: ["27", "27.1"])
+        let state = VMImageState(setup: VMImageProgress(step: "s", xcode: "27D5"), sourceNeeded: needed)
+        let data = try PercolatorJSON.encoder().encode(state)
+        #expect(try PercolatorJSON.decoder().decode(VMImageState.self, from: data) == state)
+        #expect(needed.source(tag: "27.1") == "ghcr.io/c/x:27.1")
+    }
+
+    @Test func aHostileSourceNeededReadsAsNone() throws {
+        #expect(try decode(#"{"sourceNeeded":{"xcodeBuild":1,"repository":"r"}}"#).sourceNeeded == nil)
+        #expect(try decode(#"{"sourceNeeded":{"xcodeBuild":"B"}}"#).sourceNeeded == nil)
+        let lossy = try decode(#"{"sourceNeeded":{"xcodeBuild":"B","repository":"r","tags":[1,"27"],"tag":3,"xcodeVersion":[]},"setup":{"xcode":2}}"#)
+        #expect(lossy.sourceNeeded == VMImageSourceNeeded(xcodeVersion: "", xcodeBuild: "B", repository: "r", tags: ["27"]))
+        #expect(lossy.setup == VMImageProgress())
     }
 }

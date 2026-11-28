@@ -203,6 +203,8 @@
 ///     `session.spawnApproval.answer`, `session.revokeSpawnBudget`, events `session.spawnApproval|.resolved`,
 ///     `SpawnBudget`/`Session.spawnBudget` (an older stored one decodes, ignored), `HostSettings.spawnBudget`,
 ///     `HostSettingKey.spawnBudget`
+/// 153: `vmImage.setup` params (`VMImageSetupParams`, optional), `VMImageProgress.xcode`, `VMImageState.sourceNeeded`
+///     (`VMImageSourceNeeded`), all optional (#1067)
 public enum ProtocolVersion {
-    public static let current = 152
+    public static let current = 153
 }

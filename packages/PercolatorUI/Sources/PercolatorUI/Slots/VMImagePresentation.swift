@@ -32,6 +32,77 @@ public struct VMImagePresentation: Equatable, Sendable {
         localized: "Setting up downloads about 60 GB. The image takes about 85 GB of disk, and 150 GB must be free to start.",
         bundle: #bundle)
 
+    /// One installed Xcode's image (#1067).
+    public struct XcodeRow: Identifiable, Equatable, Sendable {
+        public enum State: Equatable, Sendable {
+            case missing
+            case ready(name: String)
+            case settingUp(step: String?, percent: Int?)
+        }
+
+        public enum Action: Equatable, Sendable {
+            /// `vm image create --xcode <build>`.
+            case setUp
+            /// `vm image update --xcode <build>`: also deletes the images of Xcodes no longer installed.
+            case update
+            /// Again, with the source the person picked (`sourceRequest`).
+            case retry
+            case cancel
+        }
+
+        /// The Xcode's build: what a setup asks for.
+        public let build: String
+        public let title: String
+        /// `xcode-select`'s choice.
+        public let isDefault: Bool
+        public let image: Image?
+        public let state: State
+        /// Nil while another Xcode's setup runs.
+        public let action: Action?
+        /// Set after this Xcode's setup stopped at the registry pre-check.
+        public let sourceRequest: SourceRequest?
+        public var id: String { build }
+    }
+
+    /// What a failed pre-check offers: the registry's tags as a picker and a free-text source (#1067).
+    public struct SourceRequest: Hashable, Sendable {
+        public static let maxBytes = VMImageSetupParams.maxBytes
+
+        /// The build the retry asks for.
+        public let xcode: String
+        public let repository: String
+        public let tags: [String]
+        /// Picked at first: the Xcode's own tag when listed; never another Xcode's (its guest check fails after the pull).
+        public let suggestedTag: String?
+        /// The tag this Xcode maps to, which the registry lacks; nil when none does.
+        public let missingTag: String?
+
+        public init(xcode: String, repository: String, tags: [String], suggestedTag: String?, missingTag: String?) {
+            self.xcode = xcode
+            self.repository = repository
+            self.tags = tags
+            self.suggestedTag = suggestedTag
+            self.missingTag = missingTag
+        }
+
+        public init(_ needed: VMImageSourceNeeded) {
+            self.init(
+                xcode: needed.xcodeBuild, repository: needed.repository, tags: needed.tags,
+                suggestedTag: needed.tags.contains { $0 == needed.tag } ? needed.tag : nil, missingTag: needed.tag)
+        }
+
+        /// The source a retry sends: typed text (trimmed) over the picked tag; nil when it can't be one (empty, an option,
+        /// spaces, too long), as the daemon would refuse it.
+        public func source(tag: String?, typed: String) -> String? {
+            let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+            let source = text.isEmpty ? tag.map { "\(repository):\($0)" } : text
+            guard let source, !source.hasPrefix("-"), source.utf8.count <= Self.maxBytes,
+                  source.unicodeScalars.allSatisfy({ (0x21...0x7E).contains($0.value) })
+            else { return nil }
+            return source
+        }
+    }
+
     public let status: Status
     /// The current Xcode's first, then newest build first.
     public let images: [Image]
@@ -39,8 +110,22 @@ public struct VMImagePresentation: Equatable, Sendable {
     public var offersSetUp: Bool {
         if case .noImage = status { true } else { false }
     }
+    /// Newest Xcode first; empty without Tart, before the first read or without the host's Xcode list.
+    public let xcodeRows: [XcodeRow]
+    /// Images of no installed Xcode (all of them without the list).
+    public let otherImages: [Image]
+    /// A failed pre-check no row shows (no list, or an Xcode no longer listed): shown with the status.
+    public let unclaimedSourceRequest: SourceRequest?
+    /// The host's Xcode list is known: rows replace the single setup status.
+    public let usesXcodeRows: Bool
+    /// The single status line shows: no rows, or a setup no row claims (an Xcode no longer listed: its Cancel is there).
+    public var showsStatus: Bool {
+        guard usesXcodeRows, !xcodeRows.isEmpty else { return true }
+        if case .settingUp = status { return !xcodeRows.contains { $0.action == .cancel } }
+        return false
+    }
 
-    public init(state: VMImageState?) {
+    public init(state: VMImageState?, xcodes: [XcodeInstall]? = nil) {
         let state = state ?? VMImageState()
         failure = state.failure
         images = (state.images ?? []).map { image in
@@ -59,6 +144,43 @@ public struct VMImagePresentation: Equatable, Sendable {
             status = images.first(where: \.isCurrent).map { .ready(name: $0.name) } ?? .noImage(build: build)
         } else {
             status = state.tart == nil && state.failure == nil ? .checking : .unknown
+        }
+        usesXcodeRows = xcodes != nil
+        let installs = XcodePickerModel.distinct(xcodes ?? [])
+        unclaimedSourceRequest = state.setup == nil
+            ? state.sourceNeeded.flatMap { needed in
+                state.tart == true && state.images != nil && installs.contains { $0.build == needed.xcodeBuild }
+                    ? nil : SourceRequest(needed)
+            }
+            : nil
+        let byBuild = Dictionary(images.map { ($0.build, $0) }) { first, _ in first }
+        otherImages = images.filter { image in !installs.contains { $0.build == image.build } }
+        guard state.tart == true, state.images != nil else {
+            xcodeRows = []
+            return
+        }
+        // The Xcode it was asked for; none = the active one.
+        let running = state.setup.flatMap { setup in
+            setup.xcode.map { XcodePickerModel.install(matching: $0, in: installs)?.build } ?? state.currentBuild
+        }
+        xcodeRows = installs.map { install in
+            let image = byBuild[install.build]
+            let rowState: XcodeRow.State
+            let action: XcodeRow.Action?
+            var request: SourceRequest?
+            if let setup = state.setup, running == install.build {
+                rowState = .settingUp(step: setup.step, percent: setup.percent)
+                action = .cancel
+            } else {
+                rowState = image.map { .ready(name: $0.name) } ?? .missing
+                if state.setup == nil, let needed = state.sourceNeeded, needed.xcodeBuild == install.build {
+                    request = SourceRequest(needed)
+                }
+                action = state.setup != nil ? nil : request != nil ? .retry : image != nil ? .update : .setUp
+            }
+            return XcodeRow(
+                build: install.build, title: XcodePickerModel.title(install, in: installs), isDefault: install.selected,
+                image: image, state: rowState, action: action, sourceRequest: request)
         }
     }
 }

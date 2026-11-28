@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorProtocol
 import Slots
+import SlotsClient
 
 /// The host's UI-test VM images for Settings (#1045): reads them, runs `xcslot vm image create` as the host's one setup
 /// job, deletes images, and reads the marker `xcslot` leaves when a UI run takes the screen for lack of one.
@@ -15,7 +16,10 @@ actor VMImageSetup {
     private static let drainGrace = Duration.seconds(2)
 
     private struct Job {
-        var progress = VMImageProgress()
+        var params: VMImageSetupParams
+        var progress: VMImageProgress
+        /// `xcslot`'s pre-check refusal (`vmImageSource` on stdout).
+        var sourceNeeded: VMImageSourceNeeded?
         var process: ManagedProcess?
         var cancelled = false
         /// The last `… failed: <why>` line's why.
@@ -35,6 +39,8 @@ actor VMImageSetup {
     /// Why the last setup or delete failed; cleared by the next one.
     private var operationFailure: String?
     private var readFailure: String?
+    /// The last setup stopped at the registry pre-check; cleared by the next one.
+    private var sourceNeeded: VMImageSourceNeeded?
     /// The newest read applied: an older one finishing later never overwrites it.
     private var reads = 0
     private var applied = 0
@@ -73,12 +79,16 @@ actor VMImageSetup {
         return state
     }
 
-    /// Starts `create` unless it runs already.
-    func setUp() async -> VMImageState {
+    /// Starts `create` (or `update`) for `params.xcode` unless a setup runs already.
+    func setUp(_ params: VMImageSetupParams = VMImageSetupParams()) async throws -> VMImageState {
+        // They become arguments: never an option, a path or a second word.
+        if let xcode = params.xcode, !Self.isXcode(xcode) { throw ProtocolError(code: .invalidRequest, message: "Not an Xcode version or build") }
+        if let source = params.source, !Self.isSource(source) { throw ProtocolError(code: .invalidRequest, message: "Not an image reference") }
         guard job == nil, !stopped else { return state }
         // Before any await: a second caller finds it.
-        job = Job()
+        job = Job(params: params, progress: VMImageProgress(xcode: params.xcode))
         operationFailure = nil
+        sourceNeeded = nil
         job?.task = Task { await self.run() }
         await publish()
         return state
@@ -88,7 +98,8 @@ actor VMImageSetup {
     func cancel() async -> VMImageState {
         guard job != nil, job?.cancelled == false else { return state }
         job?.cancelled = true
-        job?.progress = VMImageProgress(step: "cancelling")
+        let xcode = job?.params.xcode
+        job?.progress = VMImageProgress(step: "cancelling", xcode: xcode)
         if let process = job?.process {
             Task { await process.terminate(grace: Self.cancelGrace) }
         }
@@ -123,6 +134,7 @@ actor VMImageSetup {
         var state = known
         state.setup = job?.progress
         state.failure = operationFailure ?? readFailure
+        state.sourceNeeded = sourceNeeded
         return state
     }
 
@@ -179,7 +191,7 @@ actor VMImageSetup {
                 let process = try ManagedProcess.launch(ProcessConfiguration(
                     // Progress is on stderr, Tart's percentages on stdout: one stream.
                     executable: URL(filePath: "/bin/sh"),
-                    arguments: ["-c", #"exec "$0" "$@" 2>&1"#, binary.path, "vm", "image", "create"],
+                    arguments: ["-c", #"exec "$0" "$@" 2>&1"#, binary.path] + Self.arguments(job?.params ?? VMImageSetupParams()),
                     environment: environment, currentDirectory: URL(filePath: "/")
                 ))
                 job?.process = process
@@ -201,7 +213,9 @@ actor VMImageSetup {
             }
         }
         let ended = job
-        if ended?.cancelled == false, status != .exited(0) {
+        if ended?.cancelled == false, let needed = ended?.sourceNeeded {
+            sourceNeeded = needed
+        } else if ended?.cancelled == false, status != .exited(0) {
             operationFailure = ended?.failure ?? Self.reason(status)
         }
         // Before the job goes: the state never says "no image, not setting up" in between.
@@ -215,10 +229,36 @@ actor VMImageSetup {
 
     private func read(line: String) async {
         guard var current = job, !current.cancelled else { return }
+        if let source = VMImageOutput.source(line) {
+            current.sourceNeeded = VMImageSourceNeeded(
+                xcode: current.params.xcode, xcodeVersion: source.xcodeVersion, xcodeBuild: source.xcodeBuild, tag: source.tag,
+                repository: source.repository, tags: source.tags)
+            job = current
+            return
+        }
         VMImageOutput.read(line, progress: &current.progress, failure: &current.failure)
         let changed = current.progress != job?.progress
         job = current
         if changed { await publish() }
+    }
+
+    static func arguments(_ params: VMImageSetupParams) -> [String] {
+        var arguments = ["vm", "image", params.update ? "update" : "create"]
+        if let xcode = params.xcode { arguments += ["--xcode", xcode] }
+        if let source = params.source { arguments += ["--source", source] }
+        return arguments + ["--json", "--api", "\(SlotsAPI.current)"]
+    }
+
+    /// A version or build (`27.2`, `27C5050`).
+    static func isXcode(_ text: String) -> Bool {
+        (1...XcodeChoice.maxBytes).contains(text.utf8.count) && !text.hasPrefix("-") && !text.hasPrefix(".")
+            && text.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
+    }
+
+    /// A Tart image reference: printable ASCII, no space, never an option.
+    static func isSource(_ text: String) -> Bool {
+        (1...VMImageSetupParams.maxBytes).contains(text.utf8.count) && !text.hasPrefix("-")
+            && text.unicodeScalars.allSatisfy { (0x21...0x7E).contains($0.value) }
     }
 
     private static func reason(_ status: Termination?) -> String? {
@@ -250,6 +290,15 @@ enum VMImageOutput {
             return
         }
         if message.hasPrefix("vm image: ") { message = message.dropFirst("vm image: ".count) }
-        progress = VMImageProgress(step: String(message.prefix(maxStep)))
+        progress = VMImageProgress(step: String(message.prefix(maxStep)), xcode: progress.xcode)
+    }
+
+    /// `create|update --json`'s pre-check refusal: a `vmImageSource` line.
+    static func source(_ line: String) -> SlotsVMImageSource? {
+        struct Kind: Decodable { var kind: String? }
+        let data = Data(line.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+        guard data.first == UInt8(ascii: "{"), (try? JSONDecoder().decode(Kind.self, from: data))?.kind == SlotsVMImageSource.kind
+        else { return nil }
+        return try? JSONDecoder().decode(SlotsVMImageSource.self, from: data)
     }
 }

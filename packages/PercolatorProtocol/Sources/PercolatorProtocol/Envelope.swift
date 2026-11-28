@@ -222,7 +222,7 @@ public enum Request: Sendable, Equatable {
     /// The UI-test VM images (#1045): read them again, set up the current Xcode's, cancel that, delete one. Each answers
     /// `.vmImage`. Person-only (tools denied). Added in 150.
     case vmImageStatus
-    case vmImageSetup
+    case vmImageSetup(VMImageSetupParams)
     case vmImageCancel
     case vmImageDelete(VMImageDeleteParams)
     /// `providers.check`: capture the login-shell environment now and re-probe every provider; answered `.providers`
@@ -527,6 +527,7 @@ public enum Request: Sendable, Equatable {
         case .agentHistory(let params): try container.encode(params, forKey: key)
         case .historySearch(let params): try container.encode(params, forKey: key)
         case .vmImageDelete(let params): try container.encode(params, forKey: key)
+        case .vmImageSetup(let params): try container.encode(params, forKey: key)
         case .agentClear(let params): try container.encode(params, forKey: key)
         case .agentSetProvider(let params): try container.encode(params, forKey: key)
         case .agentCompact(let params): try container.encode(params, forKey: key)
@@ -603,7 +604,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorSetTabDevice(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
-        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .vmImageStatus, .vmImageSetup,
+        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .vmImageStatus,
              .vmImageCancel, .providersCheck, .slotsSubscribe, .slotsUnsubscribe, .slotsTimelines,
             .daemonCancelDrain, .xcodeList: break
         }
@@ -746,7 +747,7 @@ public enum Request: Sendable, Equatable {
         case "daemon.shutdown": .daemonShutdown(try container.decodeIfPresent(DaemonShutdownParams.self, forKey: key) ?? DaemonShutdownParams())
         case "host.checkAccess": .hostCheckAccess
         case "vmImage.status": .vmImageStatus
-        case "vmImage.setup": .vmImageSetup
+        case "vmImage.setup": .vmImageSetup(try container.decodeIfPresent(VMImageSetupParams.self, forKey: key) ?? VMImageSetupParams())
         case "vmImage.cancel": .vmImageCancel
         case "vmImage.delete": .vmImageDelete(try container.decode(VMImageDeleteParams.self, forKey: key))
         case "providers.check": .providersCheck

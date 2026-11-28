@@ -398,7 +398,7 @@ import PercolatorProtocol
             .daemonShutdown(DaemonShutdownParams(restart: false)),
             .daemonCancelDrain,
             .hostCheckAccess,
-            .vmImageStatus, .vmImageSetup, .vmImageCancel, .vmImageDelete(VMImageDeleteParams(build: "27A1")),
+            .vmImageStatus, .vmImageSetup(VMImageSetupParams()), .vmImageCancel, .vmImageDelete(VMImageDeleteParams(build: "27A1")),
             .projectSetXcode(ProjectXcodeParams(projectID: project, xcode: "27.2")),
             .sessionSetXcode(SessionXcodeParams(sessionID: session, xcode: "27.2")), .xcodeList,
             .providersCheck,

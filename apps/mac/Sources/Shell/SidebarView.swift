@@ -219,6 +219,8 @@ struct SidebarView: View {
     @State private var highlightedGroup: GroupID?
     /// The drag's unobserved bookkeeping: the List's and rows' frames for the List-level drop, the drag's source row.
     @State private var tracking = SidebarDragTracking()
+    /// The host's installed Xcodes for the session menus' Xcode submenu (#1067): read here, a menu builds only when open.
+    @State private var installedXcodes: [XcodeInstall]?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// No leading or trailing List inset on header and session rows: their views inset their own content
@@ -395,6 +397,9 @@ struct SidebarView: View {
         // A project or group removed here or by another client closes the sheet naming it.
         .onChange(of: SidebarPresentationTargets(store: store)) { _, targets in dropStalePresentations(targets) }
         .onChange(of: host.ref) { endDrag() }
+        .task(id: InstalledXcodes.key(host)) {
+            installedXcodes = await InstalledXcodes.read(host.store)
+        }
         // The drag's safety net: a cancelled drag (released outside the List or the window) reports `.ended` only once
         // its image has slid back, ~2 s after the release (VM-traced); Esc is untraced. Like a tab drag (#265), two
         // released-button ticks end it (`TabDragWatchdog`), so rows never stay dimmed after the button is up.
@@ -792,6 +797,9 @@ struct SidebarView: View {
             if offersAccountMenu(for: session, store: store) {
                 SessionAccountMenu(session: session, scene: scene, host: host)
             }
+            SessionXcodeMenu(
+                session: session, projectChoice: store.project(session.projectID)?.xcode, installed: installedXcodes, scene: scene,
+                host: host)
             hierarchyItems(row, store: store, section: section, layout: layout)
             Divider()
             // Asks only when something still runs (#836): `WorkspaceActions.requestArchive`.

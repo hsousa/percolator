@@ -39,10 +39,15 @@ import PercolatorProtocol
         let store = await connected(link)
         try await store.refreshVMImage()
         try await store.setUpVMImage()
+        try await store.setUpVMImage(xcode: "27D5", source: "r:27.1", update: true)
         try await store.cancelVMImageSetup()
         try await store.deleteVMImage(build: "27A1")
         let sent = link.intents.filter { $0.method.hasPrefix("vmImage.") }
-        #expect(sent == [.vmImageStatus, .vmImageSetup, .vmImageCancel, .vmImageDelete(VMImageDeleteParams(build: "27A1"))])
+        #expect(sent == [
+            .vmImageStatus, .vmImageSetup(VMImageSetupParams()),
+            .vmImageSetup(VMImageSetupParams(xcode: "27D5", source: "r:27.1", update: true)), .vmImageCancel,
+            .vmImageDelete(VMImageDeleteParams(build: "27A1")),
+        ])
         #expect(store.vmImage == Self.ready)
         await store.stop()
     }

@@ -12,7 +12,7 @@ import Testing
         """#
 
     private static let requests: [Request] = [
-        .vmImageStatus, .vmImageSetup, .vmImageCancel, .vmImageDelete(VMImageDeleteParams(build: "27A1")),
+        .vmImageStatus, .vmImageSetup(VMImageSetupParams()), .vmImageCancel, .vmImageDelete(VMImageDeleteParams(build: "27A1")),
     ]
 
     @Test func theDaemonAnswersStatusAndTheWelcomeCarriesIt() async throws {

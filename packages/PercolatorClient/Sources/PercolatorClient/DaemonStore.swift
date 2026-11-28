@@ -943,7 +943,11 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// `vmImage.*` (#1045). The answers are dropped: every change arrives as `vmImage.updated`, and an answer may come
     /// after a newer one.
     public func refreshVMImage() async throws { try await sendVMImage(.vmImageStatus) }
-    public func setUpVMImage() async throws { try await sendVMImage(.vmImageSetup) }
+    /// `xcode` = a version or build (nil: the active Xcode); `source` = the image to pull instead of the registry's tag;
+    /// `update` also deletes the images of Xcodes no longer installed (#1067).
+    public func setUpVMImage(xcode: String? = nil, source: String? = nil, update: Bool = false) async throws {
+        try await sendVMImage(.vmImageSetup(VMImageSetupParams(xcode: xcode, source: source, update: update)))
+    }
     public func cancelVMImageSetup() async throws { try await sendVMImage(.vmImageCancel) }
     public func deleteVMImage(build: String) async throws {
         try await sendVMImage(.vmImageDelete(VMImageDeleteParams(build: build)))

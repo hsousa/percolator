@@ -519,6 +519,7 @@ import Testing
         150: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         151: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         152: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        153: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -629,6 +630,7 @@ import Testing
         150: ["mac", "ios", "cli", "test", "tool"],
         151: ["mac", "ios", "cli", "test", "tool"],
         152: ["mac", "ios", "cli", "test", "tool"],
+        153: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -736,6 +738,7 @@ import Testing
         150: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         151: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         152: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
+        153: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -863,7 +866,7 @@ import Testing
             .invitationCreate, .invitationCancel(id: "i"),
             .daemonShutdown(DaemonShutdownParams(restart: true)),
             .daemonCancelDrain,
-            .hostCheckAccess, .vmImageStatus, .vmImageSetup, .vmImageCancel, .vmImageDelete(VMImageDeleteParams(build: "27A1")),
+            .hostCheckAccess, .vmImageStatus, .vmImageSetup(VMImageSetupParams(xcode: "27.2", source: "r:27", update: true)), .vmImageCancel, .vmImageDelete(VMImageDeleteParams(build: "27A1")),
             .projectSetXcode(ProjectXcodeParams(projectID: project.id, xcode: "27.2")),
             .sessionSetXcode(SessionXcodeParams(sessionID: session.id, xcode: nil)), .xcodeList,
             .providersCheck,
@@ -1243,6 +1246,7 @@ import Testing
         150: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         151: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         152: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        153: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1421,5 +1425,6 @@ extension WireSurfaceTests {
         150: [64, 96, 96],
         151: [64, 96, 96],
         152: [64, 96, 96],
+        153: [64, 96, 96],
     ]
 }

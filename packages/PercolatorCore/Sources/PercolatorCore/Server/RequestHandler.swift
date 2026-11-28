@@ -968,7 +968,7 @@ public struct RequestHandler: RequestHandling {
         }
         switch request {
         case .vmImageStatus: return .vmImage(await vmImages.status())
-        case .vmImageSetup: return .vmImage(await vmImages.setUp())
+        case .vmImageSetup(let params): return .vmImage(try await vmImages.setUp(params))
         case .vmImageCancel: return .vmImage(await vmImages.cancel())
         case .vmImageDelete(let params): return .vmImage(try await vmImages.delete(build: params.build))
         default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not a VM image request"))

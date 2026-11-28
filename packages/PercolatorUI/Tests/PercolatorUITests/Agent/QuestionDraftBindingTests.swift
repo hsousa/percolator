@@ -79,7 +79,7 @@ import Testing
         let reads = Reads()
         let stored = session.questionDraftBinding(for: Self.request)
         let draft = Binding(get: { reads.values.append(stored.wrappedValue); return stored.wrappedValue }, set: { stored.wrappedValue = $0 })
-        let view = PendingRequestView(request: Self.request, draft: draft, isResponding: false, bindsShortcuts: false) { _ in }
+        let view = QuestionBlock(request: Self.request, draft: draft, isResponding: false, bindsShortcuts: false) { _ in }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view)

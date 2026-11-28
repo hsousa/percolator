@@ -175,6 +175,31 @@ import Testing
         #expect(core.counters.landings == 1)
     }
 
+    /// #984: the body size (iOS Dynamic Type) and the action strip are the layout context's: a new size asks every row
+    /// again and the rows take the new size's heights once they land; going back to a size laid out before shows at once.
+    @Test func bodySizeIsPartOfTheContext() async {
+        let (core, viewport) = Self.make()
+        core.actionStrip = 0
+        #expect(core.layoutContext.actionStrip == 0)
+        Self.update(core, [Self.text("a", String(repeating: "Some words that wrap. ", count: 40))])
+        #expect(await Self.waitForLandings(core, 1))
+        viewport.drain()
+        let small = core.height(ofItem: 0)
+        let requests = core.counters.layoutRequests
+        core.bodySize = 28
+        #expect(core.layoutContext.bodySize == 28)
+        core.requestLayoutsIfStale()
+        #expect(core.counters.layoutRequests == requests + 1, "the row is asked again at the new size")
+        #expect(await Self.waitForLandings(core, 1))
+        viewport.drain()
+        #expect(core.height(ofItem: 0) > small, "larger type, taller row")
+        #expect(viewport.noted[0] == core.height(ofItem: 0), "the view took the new height")
+        core.bodySize = TranscriptType.defaultBodySize
+        core.requestLayoutsIfStale()
+        #expect(core.height(ofItem: 0) == small, "the old size's layout is still in the store")
+        #expect(viewport.noted[0] == small)
+    }
+
     // MARK: Retarget and resume
 
     /// A retarget clears every per-agent state and bumps the epoch; the memory takes where the agent was left.

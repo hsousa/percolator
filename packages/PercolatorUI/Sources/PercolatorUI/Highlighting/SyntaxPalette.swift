@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 /// An sRGB colour as 8-bit components, so contrast is computed without a colour space.
-struct RGB: Equatable, Sendable {
+struct RGB: Hashable, Sendable {
     let red: UInt8
     let green: UInt8
     let blue: UInt8
@@ -32,7 +32,7 @@ struct RGB: Equatable, Sendable {
 }
 
 /// One colour per appearance.
-struct AppearanceColor: Equatable, Sendable {
+struct AppearanceColor: Hashable, Sendable {
     let light: RGB
     let dark: RGB
     /// Built once: a dynamic colour made per use compares unequal to the last one, so highlighted text from the cache
@@ -48,6 +48,11 @@ struct AppearanceColor: Equatable, Sendable {
     func value(dark isDark: Bool) -> RGB { isDark ? dark : light }
 
     static func == (lhs: AppearanceColor, rhs: AppearanceColor) -> Bool { lhs.light == rhs.light && lhs.dark == rhs.dark }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(light)
+        hasher.combine(dark)
+    }
 }
 
 /// Code colours (#660): fixed per appearance, each at least `minimumContrast` against the code block `fill` (system

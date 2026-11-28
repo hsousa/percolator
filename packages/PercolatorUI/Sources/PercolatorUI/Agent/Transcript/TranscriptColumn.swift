@@ -20,6 +20,11 @@ enum TranscriptColumn {
         return max(usable - horizontalPadding, minimumWidth)
     }
 
+    /// How far a row's cell reaches past each side of the transcript (#984: iOS insets 16 pt compact, 24 pt regular,
+    /// #718) so its content, `horizontalPadding / 2` inside the cell, starts `inset` from the transcript's edge: 0 for
+    /// an inset of half the padding or more.
+    static func cellOutset(forInset inset: Double) -> Double { max(0, horizontalPadding / 2 - inset) }
+
     /// The action strip under a top-level prompt or reply: macOS only (elsewhere the actions are a context menu).
     static var messageStrip: Double {
         #if os(macOS)

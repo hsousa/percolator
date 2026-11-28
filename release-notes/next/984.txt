@@ -1,0 +1,1 @@
+INTERNAL: Replaced the iOS stopgap transcript with a collection view over the shared drawn transcript. (#984)

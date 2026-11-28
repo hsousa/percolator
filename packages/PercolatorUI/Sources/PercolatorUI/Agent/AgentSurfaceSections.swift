@@ -53,13 +53,12 @@ struct AgentTranscriptSection: View {
                     ),
                     marks: session.decisions.tools
                 ),
-                pending: PendingQuestionInsertion.inRows(session.pendingRequests),
-                spawns: PendingQuestionInsertion.inRows(spawnApprovals), held: PendingQuestionInsertion.inRows(heldMessages),
+                pending: session.pendingRequests,
+                spawns: spawnApprovals, held: heldMessages,
                 isTurnActive: activity.isTurnActive
             ),
             isTurnActive: activity.isTurnActive,
-            hasPendingAsk: !session.pendingRequests.isEmpty || !PendingQuestionInsertion.inRows(spawnApprovals).isEmpty
-                || !PendingQuestionInsertion.inRows(heldMessages).isEmpty,
+            hasPendingAsk: !session.pendingRequests.isEmpty || !spawnApprovals.isEmpty || !heldMessages.isEmpty,
             retry: providerBlock == nil ? retry : nil,
             hasMore: session.hasMore,
             isLoadingOlder: session.isLoadingOlder,

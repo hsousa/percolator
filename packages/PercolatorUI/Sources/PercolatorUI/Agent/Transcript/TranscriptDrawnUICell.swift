@@ -1,0 +1,543 @@
+#if os(iOS)
+import CoreText
+import SwiftUI
+import UIKit
+
+/// The UIKit twin of `TranscriptDrawnCell` (#984, ADR 0014): a collection view cell drawing a finished `RowLayout`
+/// through `TranscriptRowPainter` in `draw(_:)`, with the native views the layout reserves placed per the shared
+/// `TranscriptCellPlacement`, made on first need. A tap on a toggle toggles it (`TranscriptRowState`); on a picture or
+/// a loaded file image it opens the viewer. Motion (fades, sweeps, chevron turns) is #643 F, selection G, links D.
+final class TranscriptDrawnUICell: UICollectionViewCell {
+    static let reuseIdentifier = "transcript-drawn-cell"
+
+    private(set) var rowLayout: RowLayout?
+    private(set) var expansion: Expansion = [:]
+    var isExpanded: Bool { rowLayout?.isExpanded(in: expansion) ?? false }
+
+    /// Thumbnails of file images come from here; nil: images are unavailable.
+    var files: TranscriptFiles? {
+        didSet {
+            guard files !== oldValue else { return }
+            dropThumbnails()
+            if let rowLayout { loadThumbnails(rowLayout) }
+            canvas.setNeedsDisplay()
+        }
+    }
+    /// A tap on a toggle: its `TranscriptRowState` key and default.
+    var onToggle: ((String, Bool) -> Void)?
+    var openTask: ((String) -> Void)?
+    var openDiff: ((String) -> Void)?
+    var taskKeys: [String: String] = [:]
+    var retry: (() -> Void)?
+    var attachments: TranscriptAttachments?
+    var reduceMotion = false
+    var pasteboard: MessagePasteboard = .system
+    /// Now, for the activity row's ticking time (tests set it).
+    var now: () -> Date = Date.init
+    /// The host's `agentEpoch` when this cell last took a row: a cell from before a retarget forgets its row first.
+    var agentEpoch = 0
+
+    /// Draws the row (a subview, so the native views sit above it).
+    private let canvas = Canvas()
+    private(set) var retryButton: UIButton?
+    private(set) var spinners: [GlyphSpinnerUIView] = []
+    private(set) var progressBars: [CompactionBarUIView] = []
+    private(set) var openTaskButton: UIButton?
+    private var openTaskKey: String?
+    private(set) var openDiffButtons: [UIButton] = []
+    private var openDiffPaths: [String] = []
+    private(set) var clipViews: [TranscriptClipUIView] = []
+    private(set) var copyButtons: [TranscriptCopyCodeUIButton] = []
+    private(set) var chevrons: [UIImageView] = []
+    private var attachmentHost: UIHostingController<AnyView>?
+    /// What the tiles' root was built from: rebuilt when any of them changes.
+    private var attachmentRoot: (slot: AttachmentRowSlot, rowID: String, source: TranscriptAttachments?)?
+    private var elapsedTimer: Timer?
+    private var thumbnails: [String: TranscriptThumbnail] = [:]
+    private var thumbnailLoads: [String: Task<Void, Never>] = [:]
+    /// The accessibility elements of the shown row's regions (#741's, read by UI tests; full parity is #643 E).
+    private var regionElements: [RegionElement] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.clipsToBounds = true
+        canvas.cell = self
+        canvas.backgroundColor = .clear
+        canvas.isOpaque = false
+        canvas.contentMode = .redraw
+        contentView.addSubview(canvas)
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (cell: Self, _) in
+            cell.canvas.setNeedsDisplay()
+            cell.placeSubviews()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    isolated deinit {
+        thumbnailLoads.values.forEach { $0.cancel() }
+        elapsedTimer?.invalidate()
+    }
+
+    /// Shows `layout` in `expansion` (a key absent: its default). Another row drops the last one's thumbnails and flashes.
+    func show(_ layout: RowLayout, expansion: Expansion) {
+        let expansion = layout.expansion { key, defaultValue in expansion[key] ?? defaultValue }
+        guard layout.id != rowLayout?.id || layout.version != rowLayout?.version || layout.context != rowLayout?.context
+            || expansion != self.expansion else {
+            // The same row: the surface's actions (Retry, Open in Tasks/Diff) may have changed since `configure`, and a
+            // reuse stopped the elapsed timer.
+            placeSubviews()
+            updateElapsedTimer()
+            return
+        }
+        if layout.id != rowLayout?.id {
+            dropThumbnails()
+            copyButtons.forEach { $0.resetFlash() }
+        }
+        rowLayout = layout
+        self.expansion = expansion
+        placeSubviews()
+        updateElapsedTimer()
+        loadThumbnails(layout)
+        canvas.setNeedsDisplay()
+    }
+
+    /// The host shows another agent: the next row shown is another row even under the same id.
+    func forgetRow() {
+        rowLayout = nil
+        attachmentRoot = nil
+        clipViews.forEach { $0.forgetRow() }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        canvas.frame = contentView.bounds
+        placeSubviews()
+    }
+
+    // MARK: Native views
+
+    var placement: TranscriptCellPlacement {
+        guard let rowLayout else { return TranscriptCellPlacement() }
+        return TranscriptCellPlacement.make(rowLayout, expansion: expansion, width: Double(bounds.width), actions: .init(
+            retry: retry != nil, openTask: openTask != nil, taskKeys: taskKeys, openDiff: openDiff != nil))
+    }
+
+    /// Places the native views the row's shown state reserves (hidden when it has none).
+    func placeSubviews() {
+        let placement = self.placement
+        placeRetry(placement.retry)
+        placeOpenTask(placement.openTask)
+        placeOpenDiffs(placement.openDiffs)
+        place(&spinners, at: placement.spinners, make: GlyphSpinnerUIView.init) { [traitCollection, reduceMotion] view in
+            view.arc.update(color: UIColor.secondaryLabel.resolvedColor(with: traitCollection).cgColor, reduceMotion: reduceMotion)
+        }
+        place(&progressBars, at: placement.bars, make: CompactionBarUIView.init) { [reduceMotion] in $0.update(reduceMotion: reduceMotion) }
+        placeTiles(placement.tiles)
+        placeClips(placement)
+        placeCopies(placement.copies)
+        placeChevrons(placement.chevrons)
+        updateAccessibilityElements()
+    }
+
+    /// One view per rect (made on first need, the rest hidden).
+    private func place<View: UIView>(_ views: inout [View], at rects: [CGRect], make: () -> View, configure: (View) -> Void = { _ in }) {
+        while views.count < rects.count {
+            let view = make()
+            contentView.addSubview(view)
+            views.append(view)
+        }
+        for (index, view) in views.enumerated() {
+            view.isHidden = index >= rects.count
+            guard index < rects.count else { continue }
+            view.frame = rects[index]
+            configure(view)
+        }
+    }
+
+    private func placeRetry(_ rect: CGRect?) {
+        guard let rect else {
+            retryButton?.isHidden = true
+            return
+        }
+        let button = retryButton ?? {
+            var configuration = UIButton.Configuration.bordered()
+            configuration.title = String(localized: "Retry", bundle: .module)
+            configuration.buttonSize = .small
+            let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in self?.retry?() })
+            button.accessibilityIdentifier = "agent-retry"
+            contentView.addSubview(button)
+            retryButton = button
+            return button
+        }()
+        button.isHidden = false
+        let size = button.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: rect.height))
+        button.frame = CGRect(x: rect.maxX - size.width, y: rect.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
+    private func placeOpenTask(_ placement: TranscriptCellPlacement.Keyed?) {
+        guard let placement else {
+            openTaskButton?.isHidden = true
+            openTaskKey = nil
+            return
+        }
+        let button = openTaskButton ?? {
+            var configuration = UIButton.Configuration.plain()
+            configuration.title = String(localized: "Open in Tasks", bundle: .module)
+            configuration.contentInsets = .zero
+            let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+                if let key = self?.openTaskKey { self?.openTask?(key) }
+            })
+            button.titleLabel?.font = .preferredFont(forTextStyle: .caption1)
+            button.accessibilityIdentifier = "open-in-tasks"
+            contentView.addSubview(button)
+            openTaskButton = button
+            return button
+        }()
+        openTaskKey = placement.value
+        button.isHidden = false
+        let size = button.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: placement.rect.height))
+        button.frame = CGRect(x: placement.rect.minX, y: placement.rect.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
+    private func placeOpenDiffs(_ opens: [TranscriptCellPlacement.Keyed]) {
+        openDiffPaths = opens.map(\.value)
+        place(&openDiffButtons, at: opens.map(\.rect), make: { [unowned self] in
+            let title = String(localized: "Open in Diff Pane", bundle: .module)
+            let button = UIButton(type: .system)
+            button.setImage(UIImage(systemName: "arrow.up.right.square"), for: .normal)
+            button.tintColor = .secondaryLabel
+            button.accessibilityLabel = title
+            button.accessibilityIdentifier = "diff-block-open"
+            button.addAction(UIAction { [weak self, weak button] _ in
+                guard let self, let button, let index = self.openDiffButtons.firstIndex(of: button),
+                      self.openDiffPaths.indices.contains(index) else { return }
+                self.openDiff?(self.openDiffPaths[index])
+            }, for: .primaryActionTriggered)
+            return button
+        })
+    }
+
+    /// A prompt's attachment tiles: the shared SwiftUI row (`PromptAttachmentRow`: thumbnails via
+    /// `TranscriptAttachments.previews`, a tap previews where the host offers one), hosted only in the rows that have tiles.
+    private func placeTiles(_ tiles: TranscriptCellPlacement.Tiles?) {
+        guard let tiles, let rowLayout else {
+            attachmentHost?.view.isHidden = true
+            return
+        }
+        let host = attachmentHost ?? {
+            let host = UIHostingController(rootView: AnyView(EmptyView()))
+            host.sizingOptions = []
+            host.view.backgroundColor = .clear
+            contentView.addSubview(host.view)
+            attachmentHost = host
+            return host
+        }()
+        let built = attachmentRoot.map { $0.slot == tiles.slot && $0.rowID == rowLayout.id && $0.source === attachments } ?? false
+        if !built {
+            attachmentRoot = (tiles.slot, rowLayout.id, attachments)
+            let attachments = tiles.slot.tiles.map(\.attachment)
+            host.rootView = AnyView(
+                PromptAttachmentRow(attachments: attachments, rowID: rowLayout.id)
+                    .environment(\.transcriptAttachments, self.attachments)
+                    .frame(maxWidth: .infinity, alignment: .trailing))
+        }
+        host.view.isHidden = false
+        host.view.alpha = tiles.opacity
+        host.view.frame = tiles.rect
+    }
+
+    private func placeClips(_ placement: TranscriptCellPlacement) {
+        place(&clipViews, at: placement.clipRects, make: TranscriptClipUIView.init)
+        guard let id = rowLayout?.id else { return }
+        for (view, slot) in zip(clipViews, placement.clips) { view.show(slot, rowID: id) }
+    }
+
+    private func placeCopies(_ copies: [TranscriptCellPlacement.Keyed]) {
+        place(&copyButtons, at: copies.map(\.rect), make: { [unowned self] in
+            let button = TranscriptCopyCodeUIButton()
+            button.onCopy = { [weak self] code in self?.pasteboard.setString(code) }
+            return button
+        })
+        for (button, copy) in zip(copyButtons, copies) { button.code = copy.value }
+        for button in copyButtons.dropFirst(copies.count) { button.resetFlash() }
+    }
+
+    /// Disclosure chevrons, pointing down while expanded (turns animate with #643 F).
+    private func placeChevrons(_ placements: [TranscriptCellPlacement.Keyed]) {
+        place(&chevrons, at: placements.map(\.rect), make: {
+            let view = UIImageView()
+            view.contentMode = .center
+            view.tintColor = .secondaryLabel
+            view.isAccessibilityElement = false
+            return view
+        })
+        for (view, placement) in zip(chevrons, placements) {
+            view.image = UIKitTranscriptSymbols.symbol("chevron.right", size: placement.rect.height, weight: .semibold)
+            view.transform = .identity
+            view.frame = placement.rect
+            view.transform = isExpanded(placement.value) ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
+        }
+    }
+
+    func isExpanded(_ key: String) -> Bool {
+        expansion[key] ?? rowLayout?.folds.first { $0.key == key }?.expandsByDefault ?? false
+    }
+
+    // MARK: Taps
+
+    @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
+        tap(at: recognizer.location(in: contentView))
+    }
+
+    /// A tap at `point` (cell coordinates): a toggle toggles, a picture or loaded file image opens the viewer.
+    @discardableResult
+    func tap(at point: CGPoint) -> Bool {
+        guard let rowLayout else { return false }
+        let width = Double(bounds.width)
+        let x = TranscriptRowPainter.contentX(width: width)
+        if let files {
+            let geometry = FoldGeometry(folds: rowLayout.folds, expansion: expansion)
+            for placed in rowLayout.pieces where TranscriptRowPainter.isShown(placed, in: rowLayout, expansion: expansion) {
+                for decoration in placed.layout.decorations {
+                    let origin = CGPoint(x: x + placed.origin.x, y: geometry.y(placed.origin.y))
+                    switch decoration {
+                    case .picture(let slot) where slot.rect.offsetBy(dx: origin.x, dy: origin.y).contains(point):
+                        files.view(.picture(slot.picture.data, path: slot.path))
+                        return true
+                    case .image(let slot) where slot.rect.offsetBy(dx: origin.x, dy: origin.y).contains(point):
+                        guard let path = slot.path, thumbnails[path]?.isImage == true else { continue }
+                        files.view(.file(path))
+                        return true
+                    default: continue
+                    }
+                }
+            }
+        }
+        guard let toggle = TranscriptCellPlacement.toggle(at: point, in: rowLayout, expansion: expansion, rowExpanded: isExpanded,
+                                                          width: width) else { return false }
+        onToggle?(toggle.key, toggle.defaultValue)
+        return true
+    }
+
+    // MARK: Elapsed time
+
+    var elapsedSlot: (slot: ElapsedSlot, origin: CGPoint)? {
+        guard let rowLayout else { return nil }
+        for (shown, origin) in TranscriptCellPlacement.shownDecorations(rowLayout, expansion: expansion) {
+            if case .elapsed(let slot) = shown.decoration { return (slot, origin) }
+        }
+        return nil
+    }
+
+    /// Once a second from the turn's start while the row shows a time slot in a window; only the slot redraws.
+    private func updateElapsedTimer() {
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
+        guard let (slot, _) = elapsedSlot, window != nil else { return }
+        let fraction = now().timeIntervalSince(slot.start).truncatingRemainder(dividingBy: 1)
+        let timer = Timer(fire: now().addingTimeInterval(1 - max(fraction, 0)), interval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.canvas.setNeedsDisplay() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        elapsedTimer = timer
+    }
+
+    var isTicking: Bool { elapsedTimer?.isValid == true }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateElapsedTimer()
+    }
+
+    // MARK: Thumbnails
+
+    private func loadThumbnails(_ layout: RowLayout) {
+        for case .image(let slot) in layout.pieces.flatMap(\.layout.decorations) {
+            let key = slot.path ?? ""
+            guard thumbnails[key] == nil else { continue }
+            guard let path = slot.path, let files else {
+                thumbnails[key] = .unavailable
+                continue
+            }
+            if let cached = files.thumbnails.cached(.init(session: files.session, row: layout.id, path: path)) {
+                thumbnails[key] = .image(cached)
+                continue
+            }
+            thumbnails[key] = .loading
+            let row = layout.id
+            thumbnailLoads[key] = Task { [weak self] in
+                let image = await files.thumbnail(row: row, path: path)
+                guard let self, !Task.isCancelled, self.rowLayout?.id == row, self.files === files else { return }
+                self.thumbnailLoads[key] = nil
+                self.thumbnails[key] = image.map(TranscriptThumbnail.image) ?? .unavailable
+                self.canvas.setNeedsDisplay()
+            }
+        }
+    }
+
+    private func dropThumbnails() {
+        thumbnailLoads.values.forEach { $0.cancel() }
+        thumbnailLoads.removeAll()
+        thumbnails.removeAll()
+    }
+
+    // MARK: Drawing
+
+    /// What the painter draws now.
+    var paintedRow: TranscriptRowPainter.Row? {
+        guard let rowLayout else { return nil }
+        let thumbnails = self.thumbnails
+        return TranscriptRowPainter.Row(layout: rowLayout, width: Double(bounds.width), expansion: expansion,
+                                        thumbnail: { thumbnails[$0 ?? ""] })
+    }
+
+    fileprivate func draw(_ rect: CGRect, in context: CGContext) {
+        guard let row = paintedRow else { return }
+        TranscriptRowPainter.paint(row, dirty: rect, passes: [StreamingReveal.Pass(after: nil, through: nil, alpha: 1)],
+                                   palette: .uiKit(traits: traitCollection), symbols: UIKitTranscriptSymbols(traits: traitCollection),
+                                   in: context)
+        drawElapsed(in: context)
+    }
+
+    /// The activity row's time in its slot (tertiary, monospaced digits), as of now.
+    private func drawElapsed(in context: CGContext) {
+        guard let (slot, origin) = elapsedSlot, let text = TurnActivityRules.elapsed(since: slot.start, now: now()) else { return }
+        let x = TranscriptRowPainter.contentX(width: Double(bounds.width))
+        let font = UIFont.monospacedDigitSystemFont(ofSize: slot.fontSize, weight: .regular)
+        let color = UIColor.tertiaryLabel.resolvedColor(with: traitCollection)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color]))
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.textPosition = CGPoint(x: x + origin.x + slot.x, y: origin.y + slot.baseline)
+        CTLineDraw(line, context)
+    }
+
+    private final class Canvas: UIView {
+        weak var cell: TranscriptDrawnUICell?
+
+        override func draw(_ rect: CGRect) {
+            guard let context = UIGraphicsGetCurrentContext() else { return }
+            cell?.draw(rect, in: context)
+        }
+    }
+
+    // MARK: Accessibility
+
+    /// The row's regions as elements (text read as static text, toggles as buttons with their state), then its native
+    /// views: what VoiceOver and UI tests reach. Links, images and the full Mac set are #643 E.
+    private func updateAccessibilityElements() {
+        // On the content view: a collection view cell's accessibility walks it, never the cell's own list.
+        guard let rowLayout else {
+            contentView.accessibilityElements = nil
+            return
+        }
+        let x = TranscriptRowPainter.contentX(width: Double(bounds.width))
+        let geometry = FoldGeometry(folds: rowLayout.folds, expansion: expansion)
+        let regions = (rowLayout.regions.isEmpty ? rowLayout.textRegions() : rowLayout.regions).filter { region in
+            !geometry.hides(top: region.rect.minY, bottom: region.rect.maxY) && (!region.expandedOnly || isExpanded)
+                && { if case .image = region.kind { false } else { true } }()
+        }
+        if regionElements.count != regions.count { regionElements = regions.map { _ in RegionElement(accessibilityContainer: contentView) } }
+        for (element, region) in zip(regionElements, regions) {
+            let key = region.key ?? rowLayout.expansionID
+            let expanded = region.kind == .toggle ? isExpanded(key) : isExpanded
+            element.cell = self
+            element.toggleKey = region.kind == .toggle
+                ? (key, rowLayout.folds.first { $0.key == key }?.expandsByDefault ?? false) : nil
+            element.accessibilityIdentifier = region.id
+            element.accessibilityFrameInContainerSpace = geometry.rect(region.rect(expanded: expanded)).offsetBy(dx: x, dy: 0)
+            let text = region.text(expanded: expanded)
+            switch region.kind {
+            case .toggle:
+                element.accessibilityTraits = .button
+                element.accessibilityLabel = text
+                element.accessibilityValue = AccessibleRegion.toggleValue(onOff: region.onOff, expanded: expanded)
+            case .picture:
+                element.accessibilityTraits = .button
+                element.accessibilityLabel = text
+                element.accessibilityValue = nil
+            case .text, .container, .image:
+                element.accessibilityTraits = .staticText
+                element.accessibilityLabel = text
+                element.accessibilityValue = text
+            }
+        }
+        var views: [UIView] = []
+        if let retryButton, !retryButton.isHidden { views.append(retryButton) }
+        if let openTaskButton, !openTaskButton.isHidden { views.append(openTaskButton) }
+        if let host = attachmentHost, !host.view.isHidden { views.append(host.view) }
+        views += openDiffButtons.filter { !$0.isHidden } as [UIView]
+        views += copyButtons.filter { !$0.isHidden } as [UIView]
+        views += clipViews.filter { !$0.isHidden } as [UIView]
+        contentView.accessibilityElements = regionElements + views
+    }
+
+    private final class RegionElement: UIAccessibilityElement {
+        weak var cell: TranscriptDrawnUICell?
+        var toggleKey: (String, Bool)?
+
+        override func accessibilityActivate() -> Bool {
+            guard let toggleKey, let cell else { return false }
+            cell.onToggle?(toggleKey.0, toggleKey.1)
+            return true
+        }
+    }
+}
+
+/// A row not laid out yet (#742's placeholder): empty at `TranscriptColumn.placeholderHeight`.
+final class TranscriptPlaceholderUICell: UICollectionViewCell {
+    static let reuseIdentifier = "transcript-placeholder-cell"
+}
+
+/// The Load earlier row (#984, `TranscriptLoadEarlierCell`'s twin): a button, a spinner while a page loads.
+final class TranscriptLoadEarlierUICell: UICollectionViewCell {
+    static let reuseIdentifier = "transcript-load-earlier-cell"
+    static let height = 2 * TranscriptRowInsets.standard + 32
+
+    var onPress: (() -> Void)?
+    var isLoading = false {
+        didSet {
+            button.isHidden = isLoading
+            if isLoading { spinner.startAnimating() } else { spinner.stopAnimating() }
+        }
+    }
+
+    private let button: UIButton = {
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = String(localized: "Load earlier", bundle: .module)
+        let button = UIButton(configuration: configuration)
+        button.accessibilityIdentifier = "load-earlier"
+        return button
+    }()
+    private let spinner = UIActivityIndicatorView(style: .medium)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        button.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .primaryActionTriggered)
+        spinner.hidesWhenStopped = true
+        contentView.addSubview(button)
+        contentView.addSubview(spinner)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        button.sizeToFit()
+        button.center = CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
+        spinner.center = button.center
+    }
+}
+#endif

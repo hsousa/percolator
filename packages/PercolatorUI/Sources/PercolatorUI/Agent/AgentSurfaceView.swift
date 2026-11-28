@@ -70,8 +70,6 @@ public struct AgentSurfaceView: View {
     private var surface: AgentSurfaceState { state ?? ownState }
     /// The agent shown now, for work that finishes after a switch (it focuses only its own agent's composer).
     @State private var shown = AgentSurfaceShown()
-    /// The surface's height: a pending request's body scrolls past a share of it (#583).
-    @State private var surfaceHeight = 0.0
     /// The transcript's attachment thumbnails and Quick Look for this agent (one per surface: the table compares identity).
     @State private var transcriptAttachmentsHolder = TranscriptAttachmentsHolder()
     /// Marks `surface.body` of the session switch this surface was built for (#743).
@@ -236,34 +234,6 @@ public struct AgentSurfaceView: View {
                     heldMessages: onAnswerHeld == nil ? [] : heldMessages
                 )
             }
-            Group { pendingRequests(facts.pendingRequests) }.id(session.agentID)
-            #if os(iOS)
-            if let onAnswerSpawn {
-                // This session's agents asking to start a child (#699): the person answers here, oldest first.
-                ForEach(spawnApprovals) { request in
-                    SpawnApprovalRow(
-                        request: request, bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(surfaceHeight: surfaceHeight, requests: facts.pendingRequests.count + spawnApprovals.count),
-                        answer: onAnswerSpawn
-                    )
-                    .id(request.id)
-                    .agentBlockInset()
-                    .contentColumn()
-                }
-            }
-
-            if let onAnswerHeld {
-                // Messages this session's agents sent that the hop guard holds (#701): the person releases or drops them here.
-                ForEach(heldMessages) { message in
-                    HeldMessageRow(
-                        message: message, bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(surfaceHeight: surfaceHeight, requests: facts.pendingRequests.count + heldMessages.count),
-                        answer: onAnswerHeld
-                    )
-                    .id(message.id)
-                    .agentBlockInset()
-                    .contentColumn()
-                }
-            }
-            #endif
             if let limit = LimitBannerModel.bannerLimit(for: activity) {
                 LimitBanner(
                     limit: limit, accountName: limitAccountName, accountChoices: accountChoices,
@@ -327,7 +297,6 @@ public struct AgentSurfaceView: View {
         // The height the surface is offered, not what its children add up to: measuring an overflowing stack would raise
         // the cap that made it overflow.
         .frame(minHeight: 0, maxHeight: .infinity)
-        .onGeometryChange(for: Double.self) { $0.size.height } action: { surfaceHeight = $0 }
         // The composer's slash popover floats over everything above the composer, from a layer the size of the surface.
         .overlayPreferenceValue(SlashPopoverRequestKey.self) { request in
             SlashPopoverLayer(request: request)
@@ -382,30 +351,6 @@ public struct AgentSurfaceView: View {
         .environment(\.openTask, TasksGating.gated(onOpenTasks.map { open in { key in open(key) } }, provider: provider))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-surface")
-    }
-
-    /// The pending-request cards pinned over the composer (`PendingQuestionInsertion.pinned`: on the Mac questions are
-    /// transcript rows, #939): throwaway per-agent leaves (ADR 0016, `.id` by the caller). `index` counts every pending
-    /// request, so only the oldest binds keys wherever it shows.
-    @ViewBuilder
-    private func pendingRequests(_ requests: [PermissionRequest]) -> some View {
-        let pinned = Set(PendingQuestionInsertion.pinned(requests).map(\.id))
-        ForEach(Array(requests.enumerated()).filter { pinned.contains($0.element.id) }, id: \.element.id) { index, request in
-            PendingRequestView(
-                request: request,
-                draft: session.questionDraftBinding(for: request),
-                isResponding: session.respondingTo.contains(request.id),
-                // Only the oldest request answers to ⏎ / ⌘⌫, and not while the person is typing in the composer.
-                bindsShortcuts: PendingShortcuts.binds(index: index, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus),
-                bodyMaxHeight: PendingRequestLayout.bodyMaxHeight(surfaceHeight: surfaceHeight, requests: pinned.count + (onAnswerSpawn == nil ? 0 : spawnApprovals.count))
-            ) { decision in
-                Task { await session.respond(to: request.id, decision: decision) }
-            }
-            // A click on the request chooses this surface, so its keys bind (as a click in the composer does).
-            .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
-            .agentBlockInset()
-            .contentColumn()
-        }
     }
 
     /// The body's session reads, counted as one `view.body` run (#638).

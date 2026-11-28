@@ -35,4 +35,83 @@ struct TranscriptPalette {
     static func opacity(_ color: CGColor, _ factor: Double) -> CGColor {
         color.copy(alpha: color.alpha * factor) ?? color
     }
+
+    /// The system colour a palette colour is, by meaning (#984): each platform maps `Base` to its own dynamic colour
+    /// (NSColor, UIColor) and applies `opacity` the SwiftUI way (multiplied), so both apps paint the same roles.
+    struct Spec: Hashable, Sendable {
+        enum Base: Hashable, Sendable {
+            case label, secondaryLabel, tertiaryLabel, quaternaryLabel, separator, secondarySystemFill
+            case red, orange, green, accent
+            /// The text selection's highlight, emphasized (the row has focus in the key window) or not.
+            case selection(emphasized: Bool)
+            /// `SyntaxPalette`'s colours, light and dark.
+            case syntax(AppearanceColor)
+            /// The asset catalog's `Color.diffAdded` / `.diffRemoved`.
+            case diffAdded, diffRemoved
+        }
+
+        var base: Base
+        var opacity = 1.0
+    }
+
+    static func spec(_ colour: Colour) -> Spec {
+        switch colour {
+        case .text(let role): spec(role)
+        case .tint(let tint): Spec(base: base(tint))
+        case .fill(let style): spec(style)
+        case .rule: Spec(base: .separator)
+        case .bubble: Spec(base: .secondarySystemFill)
+        case .chip: Spec(base: .label, opacity: ChipRects.opacity)
+        case .token: Spec(base: .label, opacity: PromptTokenRuns.chipBackgroundOpacity)
+        case .quoteBar: Spec(base: .secondaryLabel, opacity: 0.5)
+        case .thoughtBar, .imagePlaceholder: Spec(base: .quaternaryLabel)
+        case .selection(let emphasized): Spec(base: .selection(emphasized: emphasized))
+        }
+    }
+
+    private static func base(_ tint: SymbolSlot.Tint) -> Spec.Base {
+        switch tint {
+        case .primary: .label
+        case .secondary: .secondaryLabel
+        case .tertiary: .tertiaryLabel
+        // `Color.statusError` / `.statusWaiting` / `.statusSuccess`.
+        case .error: .red
+        case .waiting: .orange
+        case .success: .green
+        case .accent: .accent
+        }
+    }
+
+    private static func spec(_ role: TextRole) -> Spec {
+        switch role {
+        case .primary, .code: Spec(base: .label)
+        case .secondary: Spec(base: .secondaryLabel)
+        // SwiftUI `Text` links draw in the tint: the accent colour.
+        case .link: Spec(base: .accent)
+        // `Color.statusError`.
+        case .error: Spec(base: .red)
+        case .keyword: Spec(base: .syntax(SyntaxPalette.keyword))
+        case .string: Spec(base: .syntax(SyntaxPalette.string))
+        case .comment: Spec(base: .syntax(SyntaxPalette.comment))
+        case .number: Spec(base: .syntax(SyntaxPalette.number))
+        case .function: Spec(base: .syntax(SyntaxPalette.function))
+        case .type: Spec(base: .syntax(SyntaxPalette.type))
+        case .property: Spec(base: .syntax(SyntaxPalette.property))
+        case .added: Spec(base: .diffAdded)
+        case .removed: Spec(base: .diffRemoved)
+        }
+    }
+
+    private static func spec(_ style: PieceLayout.FillStyle) -> Spec {
+        switch style {
+        // SwiftUI's `.quaternary` shape style.
+        case .quaternary: Spec(base: .quaternaryLabel)
+        case .quaternaryHalf: Spec(base: .quaternaryLabel, opacity: 0.5)
+        // `Color.diffAdded` / `.diffRemoved` at `DiffLayout.washOpacity`.
+        case .diffAdded: Spec(base: .diffAdded, opacity: DiffLayout.washOpacity)
+        case .diffRemoved: Spec(base: .diffRemoved, opacity: DiffLayout.washOpacity)
+        // `SyntaxPalette.fill`.
+        case .code: Spec(base: .syntax(SyntaxPalette.fill))
+        }
+    }
 }

@@ -13,19 +13,7 @@ final class TranscriptPendingQuestionCell: NSView {
     private var measuredWidth = 0.0
     var onHeight: ((String, Double) -> Void)?
 
-    /// The card at its own height (top-aligned, never stretched to the row), reporting that height.
-    struct Root: View {
-        let pending: PendingQuestion
-        let host: PendingQuestionHost
-        let report: (Double) -> Void
-
-        var body: some View {
-            PendingQuestionRow(pending: pending, host: host)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: Double.self) { $0.size.height } action: { report($0) }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-    }
+    typealias Root = TranscriptPendingQuestionRoot
 
     /// The surface's focus closure, refreshed on every update (`PendingQuestionHost` equality ignores it: no re-root).
     private final class FocusRelay {

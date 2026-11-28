@@ -1,0 +1,602 @@
+#if os(iOS)
+import PercolatorProtocol
+import SwiftUI
+import UIKit
+
+/// The transcript's iOS container (#984, twin of `TranscriptTable`): a `UICollectionView` of drawn cells over layouts
+/// built off main (ADR 0014), each at its layout's height (`TranscriptStackGeometry` over the core's heights, never
+/// self-sized or estimated). The shared `TranscriptHostCore` keeps the bottom (pinned) or the reading position through
+/// every change; this side measures and moves the collection view.
+struct TranscriptCollection: UIViewRepresentable {
+    let rows: TranscriptRows
+    let isTurnActive: Bool
+    let retry: (() -> Void)?
+    let showsLoadEarlier: Bool
+    let isLoadingOlder: Bool
+    let loadOlder: (@MainActor @Sendable () async -> Bool)?
+    let followRequest: Int
+    let jumpRequest: Int
+    let memory: TranscriptMemory?
+    var reveal: TranscriptReveal?
+    @Binding var jumpPill: JumpPillState.Mirror
+
+    func makeCoordinator() -> TranscriptCollectionCoordinator { TranscriptCollectionCoordinator() }
+
+    func makeUIView(context: Context) -> TranscriptCollectionView { context.coordinator.makeCollectionView() }
+
+    func updateUIView(_ view: TranscriptCollectionView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.core.jumpPill = $jumpPill
+        coordinator.core.environmentReducesMotion = context.environment.accessibilityReduceMotion
+        coordinator.core.textMotion = context.environment.textMotion
+        coordinator.setSideInset(Double(AgentSurfaceRules.blockInset(context.environment.horizontalSizeClass)))
+        coordinator.update(TranscriptCollectionCoordinator.Input(
+            rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
+            isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
+            memory: memory, openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse,
+            diffOpener: context.environment.diffOpener, messageActionContext: context.environment.messageActionContext,
+            providerInfo: context.environment.providerInfo, transcriptAttachments: context.environment.transcriptAttachments,
+            transcriptFiles: context.environment.transcriptFiles, transcriptLayouts: context.environment.transcriptLayouts,
+            catchesUp: context.environment.transcriptCatchesUp, pendingQuestionHost: context.environment.pendingQuestionHost,
+            reveal: reveal))
+    }
+
+    static func dismantleUIView(_ view: TranscriptCollectionView, coordinator: TranscriptCollectionCoordinator) {
+        coordinator.dismantle()
+    }
+}
+
+/// The collection view: tells its coordinator when its size changes (a width lays rows out again; a height, the
+/// keyboard or a growing composer, keeps a pinned end in view).
+final class TranscriptCollectionView: UICollectionView {
+    weak var coordinator: TranscriptCollectionCoordinator?
+    private var lastSize = CGSize.zero
+
+    override func layoutSubviews() {
+        if bounds.size != lastSize {
+            let old = lastSize
+            lastSize = bounds.size
+            coordinator?.sizeChanged(from: old, to: bounds.size)
+        }
+        super.layoutSubviews()
+    }
+
+    override init(frame: CGRect, collectionViewLayout layout: UICollectionViewLayout) {
+        super.init(frame: frame, collectionViewLayout: layout)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: Self, _) in
+            view.coordinator?.contentSizeCategoryChanged()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+}
+
+/// Places the items one under the other at the coordinator's geometry; cells reach `outset` past each side (#718).
+final class TranscriptCollectionLayout: UICollectionViewLayout {
+    weak var coordinator: TranscriptCollectionCoordinator?
+
+    private var geometry: TranscriptStackGeometry { coordinator?.geometry ?? TranscriptStackGeometry() }
+    private var outset: Double { coordinator?.outset ?? 0 }
+
+    override var collectionViewContentSize: CGSize {
+        CGSize(width: collectionView?.bounds.width ?? 0, height: geometry.contentHeight)
+    }
+
+    private func attributes(_ index: Int) -> UICollectionViewLayoutAttributes {
+        let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: index, section: 0))
+        let width = Double(collectionView?.bounds.width ?? 0) + 2 * outset
+        attributes.frame = geometry.rect(ofItem: index, width: width).offsetBy(dx: -outset, dy: 0)
+        return attributes
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        let shown = geometry.items(from: Double(rect.minY), to: Double(rect.maxY))
+        return shown.map(attributes)
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard indexPath.item < geometry.count else { return nil }
+        return attributes(indexPath.item)
+    }
+
+    /// Changes snap (#643 F adds motion): items appear and go where they are, never fading or sliding in.
+    override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        layoutAttributesForItem(at: itemIndexPath)
+    }
+
+    override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        nil
+    }
+
+    /// Scrolling moves nothing; a new width is the coordinator's width pass.
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        abs(newBounds.width - (collectionView?.bounds.width ?? 0)) >= 0.5
+    }
+}
+
+/// The collection view's data source and delegate (#984): the UIKit adapter over the shared `TranscriptHostCore`, as
+/// `TranscriptTableCoordinator` is the NSTableView one. Item `i` is index path `(0, i)`; the top inset is the geometry's.
+@MainActor
+final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate {
+    struct Input {
+        var rows: TranscriptRows
+        var isTurnActive: Bool
+        var retry: (() -> Void)?
+        var showsLoadEarlier: Bool
+        var isLoadingOlder: Bool
+        var loadOlder: (@MainActor @Sendable () async -> Bool)?
+        var followRequest: Int
+        var jumpRequest: Int
+        var memory: TranscriptMemory?
+        var openTask: ((String) -> Void)?
+        var taskKeys: [String: String]
+        var diffOpener: DiffOpener?
+        var messageActionContext: MessageActionContext
+        var providerInfo: ProviderInfo?
+        var transcriptAttachments: TranscriptAttachments?
+        var transcriptFiles: TranscriptFiles?
+        var transcriptLayouts: TranscriptLayoutSource?
+        var catchesUp = false
+        var pendingQuestionHost: PendingQuestionHost?
+        var reveal: TranscriptReveal?
+    }
+
+    let core: TranscriptHostCore
+    private(set) weak var collectionView: TranscriptCollectionView?
+    private(set) var layout = TranscriptCollectionLayout()
+    /// Where the items sit (the core's heights): what the layout places and the viewport reads.
+    private(set) var geometry = TranscriptStackGeometry()
+    /// How far cells reach past each side (`TranscriptColumn.cellOutset`).
+    private(set) var outset = 0.0
+
+    private var retry: (() -> Void)?
+    private var loadOlder: (@MainActor @Sendable () async -> Bool)?
+    private var openTask: ((String) -> Void)?
+    private var taskKeys: [String: String] = [:]
+    private var diffOpener: DiffOpener?
+    private var messageActionContext = MessageActionContext()
+    private var providerInfo: ProviderInfo?
+    private var transcriptAttachments: TranscriptAttachments?
+    private var transcriptFiles: TranscriptFiles?
+    private var isLoadingOlder = false
+    /// The kept request cards (#939), one per pending request, and what they host.
+    private var pendingHost: PendingQuestionHost?
+    private(set) var pendingCards: [String: TranscriptPendingQuestionView] = [:]
+    private var followLink: CADisplayLink?
+    private var widthPassScheduled = false
+    /// The drawn cells the collection view has handed out (counted once each: `Counters.drawnCellsMade`).
+    private var madeCells = Set<ObjectIdentifier>()
+
+    init(layoutStore: TranscriptLayoutStore? = nil) {
+        core = TranscriptHostCore(layoutStore: layoutStore)
+        super.init()
+        core.viewport = self
+        core.actionStrip = 0  // actions are a context menu here
+    }
+
+    // MARK: Setup
+
+    func makeCollectionView() -> TranscriptCollectionView {
+        layout.coordinator = self
+        let view = TranscriptCollectionView(frame: .zero, collectionViewLayout: layout)
+        view.coordinator = self
+        view.backgroundColor = .clear
+        view.contentInsetAdjustmentBehavior = .never
+        view.alwaysBounceVertical = true
+        view.showsHorizontalScrollIndicator = false
+        view.keyboardDismissMode = .interactive
+        view.allowsSelection = false
+        view.isPrefetchingEnabled = false
+        view.register(TranscriptDrawnUICell.self, forCellWithReuseIdentifier: TranscriptDrawnUICell.reuseIdentifier)
+        view.register(TranscriptPlaceholderUICell.self, forCellWithReuseIdentifier: TranscriptPlaceholderUICell.reuseIdentifier)
+        view.register(TranscriptLoadEarlierUICell.self, forCellWithReuseIdentifier: TranscriptLoadEarlierUICell.reuseIdentifier)
+        view.register(TranscriptPendingQuestionUICell.self,
+                      forCellWithReuseIdentifier: TranscriptPendingQuestionUICell.reuseIdentifier)
+        view.dataSource = self
+        view.delegate = self
+        // On the collection view only (never the representable: two matches).
+        view.accessibilityIdentifier = "transcript"
+        collectionView = view
+        core.bodySize = Self.bodySize(view.traitCollection)
+        return view
+    }
+
+    func dismantle() {
+        stopFollowFrames()
+        core.close()
+    }
+
+    /// Prose body size at the content size category (Dynamic Type): `.body`'s.
+    static func bodySize(_ traits: UITraitCollection) -> Double {
+        Double(UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize)
+    }
+
+    // MARK: Updates
+
+    func update(_ input: Input) {
+        core.counters.updates += 1
+        // Another agent (ADR 0016): everything below runs as a new host's first update.
+        let retargets = core.hasUpdated && input.transcriptLayouts?.agent != core.layoutSource?.agent
+        if retargets { retarget() }
+        let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
+        let begun = core.begin(TranscriptHostCore.Update(
+            rows: input.rows, isTurnActive: input.isTurnActive, followRequest: input.followRequest,
+            jumpRequest: input.jumpRequest, memory: input.memory, catchesUp: input.catchesUp, showsLoadEarlier: leading == 1,
+            reveal: input.reveal))
+        let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
+            || (input.openTask == nil) != (openTask == nil) || input.taskKeys != taskKeys
+            || input.diffOpener?.root != diffOpener?.root || input.providerInfo != providerInfo
+            || input.transcriptAttachments !== transcriptAttachments || input.transcriptFiles !== transcriptFiles
+        retry = input.retry
+        loadOlder = input.loadOlder
+        openTask = input.openTask
+        taskKeys = input.taskKeys
+        diffOpener = input.diffOpener
+        providerInfo = input.providerInfo
+        transcriptAttachments = input.transcriptAttachments
+        transcriptFiles = input.transcriptFiles
+        messageActionContext = input.messageActionContext
+        isLoadingOlder = input.isLoadingOlder
+        core.layoutSource = input.transcriptLayouts
+        core.linksFiles = transcriptFiles != nil
+        core.providerInfo = providerInfo
+        core.diffRoot = diffOpener?.root
+        pendingHost = input.pendingQuestionHost  // before the rows: a cell made for them shows it
+        let diff = core.applyRows(input.rows, leading: leading, replacing: retargets, resuming: begun.resumed)
+        updatePendingCards()
+        core.rowsApplied()
+        if contextChanged, !diff.isFullReplace { refreshCells(nil, turning: false) }
+        core.requestLayoutsIfStale()
+        core.finish(begun, diff: diff)
+    }
+
+    /// Shown another agent (ADR 0016): the core starts over and so do the kept cards.
+    private func retarget() {
+        core.retarget()
+        for card in pendingCards.values { card.removeFromSuperview() }
+        pendingCards.removeAll()
+    }
+
+    /// The side inset (16 pt compact, 24 pt regular, #718): cells reach past the sides so content starts there.
+    func setSideInset(_ inset: Double) {
+        let outset = TranscriptColumn.cellOutset(forInset: inset)
+        guard outset != self.outset else { return }
+        self.outset = outset
+        scheduleWidthPass()
+    }
+
+    // MARK: Data source
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { core.items.count }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let index = indexPath.item
+        core.counters.viewRequests += 1
+        guard index < core.items.count else { return placeholder(collectionView, indexPath) }
+        switch core.items[index] {
+        case .bottom: return placeholder(collectionView, indexPath)
+        case .loadEarlier:
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: TranscriptLoadEarlierUICell.reuseIdentifier,
+                                                          for: indexPath) as! TranscriptLoadEarlierUICell  // swiftlint:disable:this force_cast
+            cell.isLoading = isLoadingOlder
+            cell.onPress = { [weak self] in self?.loadEarlier() }
+            return cell
+        case .row: break
+        }
+        switch core.kind(ofItem: index) {
+        case .hosted(let pending):
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: TranscriptPendingQuestionUICell.reuseIdentifier,
+                                                          for: indexPath) as! TranscriptPendingQuestionUICell  // swiftlint:disable:this force_cast
+            if let card = pendingCard(pending) { cell.show(card) }
+            return cell
+        case .drawn(let layout), .waiting(.some(let layout)):
+            let reused = collectionView.dequeueReusableCell(withReuseIdentifier: TranscriptDrawnUICell.reuseIdentifier, for: indexPath)
+            let cell = reused as! TranscriptDrawnUICell  // swiftlint:disable:this force_cast
+            if madeCells.insert(ObjectIdentifier(cell)).inserted { core.counters.drawnCellsMade += 1 }
+            prepare(cell, layout, id: core.items[index].id)
+            return cell
+        case .waiting(.none):
+            core.counters.placeholders += 1
+            return placeholder(collectionView, indexPath)
+        }
+    }
+
+    private func placeholder(_ collectionView: UICollectionView, _ indexPath: IndexPath) -> UICollectionViewCell {
+        collectionView.dequeueReusableCell(withReuseIdentifier: TranscriptPlaceholderUICell.reuseIdentifier, for: indexPath)
+    }
+
+    /// `cell` set up to show row `id` with `layout`.
+    private func prepare(_ cell: TranscriptDrawnUICell, _ layout: RowLayout, id: String) {
+        _ = core.shows(layout, id: id)
+        if cell.agentEpoch != core.agentEpoch + 1 {
+            // Last used for another agent (or new): its row is not this one, even under the same id.
+            cell.agentEpoch = core.agentEpoch + 1
+            cell.forgetRow()
+        }
+        configure(cell)
+        cell.onToggle = { [weak self] key, defaultValue in self?.core.rowState.toggle(key, default: defaultValue) }
+        cell.show(layout, expansion: core.expansion(of: layout))
+        if let index = core.indexByID[id] { core.spendQuiet(index, shown: layout) }
+    }
+
+    private func configure(_ cell: TranscriptDrawnUICell) {
+        core.counters.cellConfigures += 1
+        cell.files = transcriptFiles
+        cell.attachments = transcriptAttachments
+        cell.reduceMotion = core.reduceMotion
+        cell.retry = retry == nil ? nil : { [weak self] in self?.retry?() }
+        cell.openTask = openTask == nil ? nil : { [weak self] key in self?.openTask?(key) }
+        cell.taskKeys = taskKeys
+        cell.openDiff = diffOpener == nil ? nil : { [weak self] path in self?.diffOpener?.open(path) }
+        cell.pasteboard = messageActionContext.pasteboard
+    }
+
+    // MARK: Pending request cards
+
+    private func pendingCard(_ pending: PendingQuestion) -> TranscriptPendingQuestionView? {
+        guard let host = pendingHost else { return nil }
+        if let card = pendingCards[pending.id] { return card }
+        let card = TranscriptPendingQuestionView(pending: pending, host: host)
+        card.onHeight = { [weak self] id, _ in self?.pendingCardHeightChanged(id) }
+        pendingCards[pending.id] = card
+        return card
+    }
+
+    /// The kept cards take the current host and request; cards of requests no row shows any more go.
+    private func updatePendingCards() {
+        var shown: [String: PendingQuestion] = [:]
+        for item in core.items {
+            if case .row(.pendingQuestion(let pending)) = item { shown[pending.id] = pending }
+        }
+        for (id, card) in pendingCards {
+            if let pending = shown[id], let pendingHost {
+                card.update(pending: pending, host: pendingHost)
+            } else {
+                card.removeFromSuperview()
+                pendingCards[id] = nil
+            }
+        }
+    }
+
+    /// The card's height in the current width (no host: an empty 1 pt row).
+    func pendingCardHeight(_ pending: PendingQuestion) -> Double {
+        guard let card = pendingCard(pending) else { return 1 }
+        return max(viewportWidth > 0 ? card.measure(width: viewportWidth) : (card.measured ?? 0), 1)
+    }
+
+    /// The card grew or shrank (an option's Other field, the note): the row follows, animated as the card's own change
+    /// is (`Motion.toggle`); a pinned view keeps the bottom.
+    private func pendingCardHeightChanged(_ id: String) {
+        guard let index = core.indexByID[id], abs(core.height(ofItem: index) - geometry.height(ofItem: index)) > 0.5 else { return }
+        core.changeHeights(IndexSet(integer: index), duration: Motion.toggleDuration(reduceMotion: core.reduceMotion))
+    }
+
+    // MARK: Scrolling and size
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { core.scrolled() }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { core.liveScrollStarted() }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { core.liveScrollEnded() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { core.liveScrollEnded() }
+
+    /// The status bar tap scrolls to the top: the person's scroll, unpinning as any scroll up does.
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        core.liveScrollStarted()
+        return true
+    }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { core.liveScrollEnded() }
+
+    func sizeChanged(from old: CGSize, to new: CGSize) {
+        if abs(old.width - new.width) >= 0.5 { scheduleWidthPass() }
+        if abs(old.height - new.height) >= 0.5 { core.viewportHeightChanged() }
+    }
+
+    private func scheduleWidthPass() {
+        guard !widthPassScheduled, collectionView != nil else { return }
+        widthPassScheduled = true
+        core.onNextTurn { [weak self] _ in self?.runWidthPass() }
+    }
+
+    /// The width changed: rows take their layouts at the new column and the anchor (or the bottom) keeps its place.
+    private func runWidthPass() {
+        widthPassScheduled = false
+        guard collectionView != nil, viewportWidth > 0 else { return }
+        core.holdableReply = nil
+        let anchor = core.currentAnchor()
+        core.isAdjusting = true
+        rebuildGeometry()
+        layout.invalidateLayout()
+        fitDocument()
+        core.restore(anchor, eligible: nil)
+        core.isAdjusting = false
+        core.requestLayoutsIfStale()
+        core.observeGeometry()
+    }
+
+    /// Dynamic Type changed: rows lay out at the new body size (the store keeps the old size's per its LRU).
+    func contentSizeCategoryChanged() {
+        guard let collectionView else { return }
+        core.bodySize = Self.bodySize(collectionView.traitCollection)
+        core.requestLayoutsIfStale()
+    }
+
+    // MARK: Load earlier
+
+    @discardableResult func loadEarlier() -> Task<Void, Never>? { core.loadEarlier(loadOlder) }
+
+    // MARK: Geometry
+
+    /// Every item's height from the core, the top inset its.
+    func rebuildGeometry() {
+        geometry.topInset = core.topInset
+        geometry.replace(heights: core.items.indices.map(core.height(ofItem:)))
+    }
+
+    @objc fileprivate func followFrame(_ link: CADisplayLink) { core.stepFollow() }
+
+    fileprivate func withoutAnimation(_ change: () -> Void) {
+        UIView.performWithoutAnimation(change)
+    }
+}
+
+// MARK: - Viewport
+
+extension TranscriptCollectionCoordinator: TranscriptViewport {
+    var hasView: Bool { collectionView != nil }
+    var visibleTop: Double { Double(collectionView?.contentOffset.y ?? 0) }
+    var contentHeight: Double { geometry.contentHeight }
+    var viewportHeight: Double { Double(collectionView?.bounds.height ?? 0) }
+    /// The cells' width: the transcript's plus the outsets.
+    var viewportWidth: Double {
+        guard let collectionView, collectionView.bounds.width > 0 else { return 0 }
+        return Double(collectionView.bounds.width) + 2 * outset
+    }
+    var isInWindow: Bool { collectionView?.window != nil }
+    var isInLiveResize: Bool { false }
+
+    func top(ofItem index: Int) -> Double { geometry.top(ofItem: index) }
+    func shownHeight(ofItem index: Int) -> Double { geometry.height(ofItem: index) }
+    func hit(atOffset y: Double) -> TranscriptViewportHit { geometry.hit(atOffset: y) }
+
+    func itemsInView() -> Range<Int> { geometry.items(from: visibleTop, to: visibleTop + viewportHeight) }
+
+    func itemsNearView() -> IndexSet {
+        let margin = max(viewportHeight, TranscriptHostCore.prefetchMargin)
+        return IndexSet(integersIn: geometry.items(from: visibleTop - margin, to: visibleTop + viewportHeight + margin))
+    }
+
+    func hostedHeight(_ pending: PendingQuestion) -> Double { pendingCardHeight(pending) }
+    var loadEarlierHeight: Double { TranscriptLoadEarlierUICell.height }
+
+    func setOffset(_ offset: Double) {
+        guard let collectionView else { return }
+        let maximum = max(0, geometry.contentHeight - Double(collectionView.bounds.height))
+        collectionView.contentOffset = CGPoint(x: 0, y: min(max(0, offset), maximum))
+    }
+
+    func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode) {
+        guard let collectionView else { return }
+        rebuildGeometry()
+        withoutAnimation {
+            switch mode {
+            case .reload, .renumber:
+                // A renumber keeps cells: `reloadData` dequeues the shown ones again, each retaking the row now at its index.
+                collectionView.reloadData()
+            case .incremental:
+                let known = collectionView.numberOfItems(inSection: 0)
+                guard known - diff.removed.count + diff.inserted.count == core.items.count else {
+                    // Never loaded with the old items (out of a window): nothing to move.
+                    collectionView.reloadData()
+                    return
+                }
+                if !diff.removed.isEmpty || !diff.inserted.isEmpty {
+                    collectionView.performBatchUpdates {
+                        collectionView.deleteItems(at: diff.removed.map { IndexPath(item: $0, section: 0) })
+                        collectionView.insertItems(at: diff.inserted.map { IndexPath(item: $0, section: 0) })
+                    }
+                }
+                // In place: drawn rows keep their last layout until the new one lands.
+                if !diff.reloaded.isEmpty { refreshCells(diff.reloaded, turning: false) }
+            }
+            collectionView.layoutIfNeeded()
+        }
+    }
+
+    func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
+        guard let collectionView else { return }
+        geometry.topInset = core.topInset
+        var changes: [Int: Double] = [:]
+        for index in items where index < core.items.count { changes[index] = core.height(ofItem: index) }
+        geometry.setHeights(changes)
+        layout.invalidateLayout()
+        guard duration > 0 else {
+            withoutAnimation { collectionView.layoutIfNeeded() }
+            completion?()
+            return
+        }
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+            collectionView.layoutIfNeeded()
+        } completion: { _ in
+            completion?()
+        }
+    }
+
+    func fitDocument() {
+        guard let collectionView else { return }
+        if abs(Double(collectionView.contentSize.height) - geometry.contentHeight) >= 0.5 {
+            layout.invalidateLayout()
+            withoutAnimation { collectionView.layoutIfNeeded() }
+        }
+    }
+
+    func refreshCells(_ items: IndexSet?, turning: Bool) {
+        guard let collectionView else { return }
+        var replace: [IndexPath] = []
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            let index = indexPath.item
+            guard index < core.items.count, items?.contains(index) ?? true else { continue }
+            let cell = collectionView.cellForItem(at: indexPath)
+            switch core.items[index] {
+            case .loadEarlier:
+                (cell as? TranscriptLoadEarlierUICell)?.isLoading = isLoadingOlder
+                continue
+            case .bottom: continue
+            case .row: break
+            }
+            switch core.kind(ofItem: index) {
+            case .drawn(let layout), .waiting(.some(let layout)):
+                if let cell = cell as? TranscriptDrawnUICell {
+                    configure(cell)
+                    cell.show(layout, expansion: core.expansion(of: layout))
+                    core.spendQuiet(index, shown: layout)
+                } else {
+                    replace.append(indexPath)
+                }
+            case .waiting(.none):
+                if !(cell is TranscriptPlaceholderUICell) { replace.append(indexPath) }
+            case .hosted(let pending):
+                if (cell as? TranscriptPendingQuestionUICell)?.card !== pendingCard(pending) { replace.append(indexPath) }
+            }
+        }
+        guard !replace.isEmpty else { return }
+        withoutAnimation { collectionView.reloadItems(at: replace) }
+    }
+
+    func perform(nextTurn work: @escaping @MainActor () -> Void) {
+        let work = UncheckedWork(work)
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated { work.work() }
+        }
+    }
+
+    func startFollowFrames() {
+        guard followLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(followFrame(_:)))
+        link.add(to: .main, forMode: .common)
+        followLink = link
+    }
+
+    func stopFollowFrames() {
+        followLink?.invalidate()
+        followLink = nil
+    }
+
+    func noteGeometryChange(_ event: String) {}
+    func heightsChanged(animating: Bool) {}
+    func heightAnimationEnded(sameAgent: Bool) {}
+    func positionChanged() {}
+    func pruned(keeping ids: Set<String>) {}
+}
+
+/// A main-actor block handed through an API that takes a plain one (the run loop).
+private struct UncheckedWork: @unchecked Sendable {
+    let work: @MainActor () -> Void
+    init(_ work: @escaping @MainActor () -> Void) { self.work = work }
+}
+#endif

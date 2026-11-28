@@ -14,8 +14,18 @@ struct FixtureSpec: Encodable {
     /// Later session names archived once made (#892).
     var archived: [String] = []
     var group: Group?
-    /// The recorded fake `claude`, and one turn run in the home session (#982).
-    var fakeClaudeTurn = false
+    /// The recorded fake `claude`, and this turn run in the home session (#982; `FixtureSpec.FakeTurn` on the Mac side).
+    var fakeClaudeTurn: FakeTurn?
+
+    enum FakeTurn: String, Encodable {
+        /// "Say hello to the phone" -> "Hello from Claude."
+        case text
+        /// #984: past the snapshot budget (Load earlier), "Paragraph 1." ... "Paragraph 60.", then a `ToolSearch` line and
+        /// the closing text ("TodoWrite isn't available …").
+        case long
+        /// #984: waits on "Which card layout do you prefer?" (Stacked / Side by side); answered -> "Stacked. …".
+        case question
+    }
 }
 
 /// The harness's answer (`FixtureInfo`): one fresh `percolatord` on the Mac with the fixture and an open invitation.

@@ -1,0 +1,118 @@
+import CoreGraphics
+
+/// Where a drawn row's native views go (#984), in the cell's coordinates: what both cells (Mac `TranscriptDrawnCell`,
+/// iOS `TranscriptDrawnUICell`) place over the painted row. Only decorations of pieces shown in the drawn state count; a
+/// button whose action the surface lacks (Retry, Open in Tasks, Open in Diff Pane) gets no slot.
+struct TranscriptCellPlacement: Equatable {
+    struct Tiles: Equatable {
+        var slot: AttachmentRowSlot
+        var rect: CGRect
+        var opacity: Double
+    }
+
+    struct Keyed: Equatable {
+        var rect: CGRect
+        var value: String
+    }
+
+    var retry: CGRect?
+    var spinners: [CGRect] = []
+    var bars: [CGRect] = []
+    var tiles: Tiles?
+    /// Open in Tasks with the task key it opens.
+    var openTask: Keyed?
+    var clips: [ClipSlot] = []
+    var clipRects: [CGRect] = []
+    /// Copy buttons with the code they copy.
+    var copies: [Keyed] = []
+    /// Open in Diff Pane buttons with the file they open.
+    var openDiffs: [Keyed] = []
+    /// Chevrons (unturned) with the expansion key each shows: the row's one toggle's, then each fold's not folded away.
+    var chevrons: [Keyed] = []
+
+    /// What the cell's surface offers.
+    struct Actions {
+        var retry = false
+        var openTask = false
+        var taskKeys: [String: String] = [:]
+        var openDiff = false
+    }
+
+    /// `layout` drawn in `expansion` (the shown state: a collapse keeps the state before it) in a cell `width` wide.
+    static func make(_ layout: RowLayout, expansion: Expansion, width: Double, actions: Actions) -> Self {
+        var placement = Self()
+        let x = TranscriptRowPainter.contentX(width: width)
+        for (decoration, origin) in shownDecorations(layout, expansion: expansion) {
+            let dx = x + origin.x, dy = origin.y
+            func moved(_ rect: CGRect) -> CGRect { rect.offsetBy(dx: dx, dy: dy) }
+            switch decoration.decoration {
+            case .retry(let rect): if actions.retry { placement.retry = moved(rect) }
+            case .spinner(let rect): placement.spinners.append(moved(rect))
+            case .indeterminateBar(let rect): placement.bars.append(moved(rect))
+            case .attachments(let slot): placement.tiles = Tiles(slot: slot, rect: moved(slot.rect), opacity: decoration.opacity)
+            case .openInTasks(let rect, let tool):
+                if actions.openTask, let key = actions.taskKeys[tool] { placement.openTask = Keyed(rect: moved(rect), value: key) }
+            case .clip(let slot):
+                placement.clips.append(slot)
+                placement.clipRects.append(moved(slot.rect))
+            case .copyCode(let rect, let code): placement.copies.append(Keyed(rect: moved(rect), value: code))
+            case .openDiff(let rect, let path): if actions.openDiff { placement.openDiffs.append(Keyed(rect: moved(rect), value: path)) }
+            default: break
+            }
+        }
+        placement.chevrons = chevrons(layout, expansion: expansion, x: x)
+        return placement
+    }
+
+    /// A shown piece's decoration with its piece's opacity.
+    struct Shown {
+        var decoration: PieceLayout.Decoration
+        var opacity: Double
+    }
+
+    /// The decorations of the pieces drawn in `expansion`, with their pieces' origins as drawn (moved past collapsed
+    /// folds), in the layout's coordinates.
+    static func shownDecorations(_ layout: RowLayout, expansion: Expansion) -> [(Shown, CGPoint)] {
+        let geometry = FoldGeometry(folds: layout.folds, expansion: expansion)
+        return layout.pieces.filter { TranscriptRowPainter.isShown($0, in: layout, expansion: expansion) }.flatMap { placed in
+            let origin = CGPoint(x: placed.origin.x, y: geometry.y(placed.origin.y))
+            return placed.layout.decorations.map { (Shown(decoration: $0, opacity: placed.opacity), origin) }
+        }
+    }
+
+    /// A toggle a press toggles: its `TranscriptRowState` key and default.
+    struct Toggle: Equatable {
+        var key: String
+        var defaultValue: Bool
+    }
+
+    /// The toggle under `point` (cell coordinates) in a cell `width` wide: the innermost (last) shown fold's, else the
+    /// row's own where it sits `rowExpanded` or not; `expansion` = the drawn state (where the folds show).
+    static func toggle(at point: CGPoint, in layout: RowLayout, expansion: Expansion, rowExpanded: Bool, width: Double) -> Toggle? {
+        let point = CGPoint(x: point.x - TranscriptRowPainter.contentX(width: width), y: point.y)
+        let geometry = FoldGeometry(folds: layout.folds, expansion: expansion)
+        for fold in layout.folds.reversed() where !geometry.hides(top: fold.toggle.minY, bottom: fold.toggle.maxY) {
+            if geometry.rect(fold.toggle).contains(point) { return Toggle(key: fold.key, defaultValue: fold.expandsByDefault) }
+        }
+        if let toggle = layout.toggle(expanded: rowExpanded), toggle.contains(point) {
+            return Toggle(key: layout.expansionID, defaultValue: false)
+        }
+        return nil
+    }
+
+    /// The chevrons shown (unturned) with their keys: the one-toggle row's, then each fold's not folded away.
+    static func chevrons(_ layout: RowLayout, expansion: Expansion, x: Double) -> [Keyed] {
+        var result: [Keyed] = []
+        for placed in layout.pieces {
+            for case .chevron(let rect) in placed.layout.decorations {
+                result.append(Keyed(rect: rect.offsetBy(dx: x + placed.origin.x, dy: placed.origin.y), value: layout.expansionID))
+            }
+        }
+        let geometry = FoldGeometry(folds: layout.folds, expansion: expansion)
+        for fold in layout.folds {
+            guard let rect = fold.chevron, !geometry.hides(top: rect.minY, bottom: rect.maxY) else { continue }
+            result.append(Keyed(rect: geometry.rect(rect).offsetBy(dx: x, dy: 0), value: fold.key))
+        }
+        return result
+    }
+}

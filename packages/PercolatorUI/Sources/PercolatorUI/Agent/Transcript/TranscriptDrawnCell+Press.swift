@@ -94,12 +94,10 @@ extension TranscriptDrawnCell {
                 return .picture(slot)
             }
         }
-        let geometry = self.geometry
-        for fold in rowLayout.folds.reversed() where !geometry.hides(top: fold.toggle.minY, bottom: fold.toggle.maxY) {
-            if geometry.rect(fold.toggle).contains(point) { return .toggle(key: fold.key, default: fold.expandsByDefault) }
-        }
-        if let toggle = rowLayout.toggle(expanded: isExpanded), toggle.contains(point) {
-            return .toggle(key: rowLayout.expansionID, default: false)
+        if let toggle = TranscriptCellPlacement.toggle(
+            at: CGPoint(x: point.x + x, y: point.y), in: rowLayout, expansion: shownExpansion, rowExpanded: isExpanded,
+            width: Double(bounds.width)) {
+            return .toggle(key: toggle.key, default: toggle.defaultValue)
         }
         if openLink != nil, let url = link(at: CGPoint(x: point.x + x, y: point.y)) { return .link(url) }
         return nil

@@ -4,8 +4,8 @@ import Foundation
 /// is a root session named after the project; every later name is a new worktree session. `group` (#621): more
 /// projects (each with one root session named after it) in one sidebar group, listed before `project`, which
 /// stays top-level. `archived` (#892): later session names archived once made (a project page's history). `fakeClaudeTurn`
-/// (#982): `claude` is the recorded fake (`fake-claude`) and the root session's agent has run one turn
-/// (`prompt` -> "Hello from Claude."). Missing keys take the defaults.
+/// (#982): `claude` is the recorded fake (`fake-claude`) and the root session's agent has run that turn (`FakeTurn`).
+/// Missing keys take the defaults.
 public struct FixtureSpec: Codable, Equatable, Sendable {
     public static let maxSessions = 8
     public static let maxGroupProjects = 4
@@ -24,14 +24,33 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     public var sessions: [String]
     public var group: Group?
     public var archived: [String]
-    public var fakeClaudeTurn: Bool
+    public var fakeClaudeTurn: FakeTurn?
 
-    /// The prompt a `fakeClaudeTurn` fixture sends.
-    public static let prompt = "Say hello to the phone"
+    /// The turn the fake `claude` replays, picked by the prompt the fixture sends (`fake-claude` matches it).
+    public enum FakeTurn: String, Codable, Sendable {
+        /// The recorded text turn: "Hello from Claude.".
+        case text
+        /// #984: six 1 MB thinking items (past the 4 MiB snapshot budget: Load earlier), then `longParagraphs` text
+        /// items "Paragraph <n>." (taller than a screen), then the recorded thinking-and-tool turn (a `ToolSearch` line).
+        case long
+        /// #984: the recorded `AskUserQuestion` turn ("Which card layout do you prefer?", Stacked / Side by side),
+        /// waiting on the answer; the seed returns while it waits.
+        case question
+
+        public static let longParagraphs = 60
+
+        public var prompt: String {
+            switch self {
+            case .text: "Say hello to the phone"
+            case .long: "Tell the phone a long story"
+            case .question: "Ask the phone a question"
+            }
+        }
+    }
 
     public init(
         project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = [],
-        fakeClaudeTurn: Bool = false
+        fakeClaudeTurn: FakeTurn? = nil
     ) {
         self.fakeClaudeTurn = fakeClaudeTurn
         self.project = project
@@ -46,7 +65,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         sessions = try container.decodeIfPresent([String].self, forKey: .sessions) ?? ["main"]
         group = try container.decodeIfPresent(Group.self, forKey: .group)
         archived = try container.decodeIfPresent([String].self, forKey: .archived) ?? []
-        fakeClaudeTurn = try container.decodeIfPresent(Bool.self, forKey: .fakeClaudeTurn) ?? false
+        fakeClaudeTurn = try container.decodeIfPresent(FakeTurn.self, forKey: .fakeClaudeTurn)
     }
 
     /// Why the spec can't be built, nil when it can: names become directory and branch names, so only `[A-Za-z0-9._-]`,

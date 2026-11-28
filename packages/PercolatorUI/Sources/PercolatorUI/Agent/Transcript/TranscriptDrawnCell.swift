@@ -306,29 +306,14 @@ final class TranscriptDrawnCell: NSView {
     /// Retry, the spinners, Open in Tasks and the tiles where the layout put them (hidden when it has none, Retry also
     /// without `retry`, Open in Tasks without `openTask` or a task for the call).
     func placeSubviews() {
-        let x = Self.contentX(width: Double(bounds.width))
-        var retryRect: CGRect?, spinnerRects: [CGRect] = [], barRects: [CGRect] = [], openRect: (CGRect, String)?
-        var tiles: (AttachmentRowSlot, CGRect, Double)?
-        var clips: [(ClipSlot, CGRect)] = [], copies: [(CGRect, String)] = [], opens: [(CGRect, String)] = []
-        for (decoration, placed) in shownDecorations() {
-            let origin = CGPoint(x: x + placed.origin.x, y: placed.origin.y)
-            switch decoration {
-            case .retry(let rect): retryRect = rect.offsetBy(dx: origin.x, dy: origin.y)
-            case .spinner(let rect): spinnerRects.append(rect.offsetBy(dx: origin.x, dy: origin.y))
-            case .indeterminateBar(let rect): barRects.append(rect.offsetBy(dx: origin.x, dy: origin.y))
-            case .attachments(let slot): tiles = (slot, slot.rect.offsetBy(dx: origin.x, dy: origin.y), placed.opacity)
-            case .openInTasks(let rect, let tool):
-                if openTask != nil, let key = taskKeys[tool] { openRect = (rect.offsetBy(dx: origin.x, dy: origin.y), key) }
-            case .clip(let slot): clips.append((slot, slot.rect.offsetBy(dx: origin.x, dy: origin.y)))
-            case .copyCode(let rect, let code): copies.append((rect.offsetBy(dx: origin.x, dy: origin.y), code))
-            case .openDiff(let rect, let path):
-                if openDiff != nil { opens.append((rect.offsetBy(dx: origin.x, dy: origin.y), path)) }
-            default: break
-            }
-        }
-        placeOpenDiffs(opens)
-        placeOpenTask(openRect)
-        if let retryRect, retry != nil {
+        let placement = rowLayout.map {
+            TranscriptCellPlacement.make($0, expansion: shownExpansion, width: Double(bounds.width), actions: .init(
+                retry: retry != nil, openTask: openTask != nil, taskKeys: taskKeys, openDiff: openDiff != nil))
+        } ?? TranscriptCellPlacement()
+        let spinnerRects = placement.spinners, barRects = placement.bars
+        placeOpenDiffs(placement.openDiffs.map { ($0.rect, $0.value) })
+        placeOpenTask(placement.openTask.map { ($0.rect, $0.value) })
+        if let retryRect = placement.retry {
             let button = retryButton ?? {
                 let button = TranscriptCellButton(title: String(localized: "Retry", bundle: .module), target: self,
                                       action: #selector(retryPressed))
@@ -378,7 +363,8 @@ final class TranscriptDrawnCell: NSView {
             view.frame = barRects[index]
             view.update(reduceMotion: reduceMotion)
         }
-        if let (slot, rect, opacity) = tiles {
+        if let tiles = placement.tiles {
+            let (slot, rect, opacity) = (tiles.slot, tiles.rect, tiles.opacity)
             let row = attachmentRow ?? {
                 let row = TranscriptAttachmentRowView()
                 addSubview(row)
@@ -392,8 +378,8 @@ final class TranscriptDrawnCell: NSView {
         } else {
             attachmentRow?.isHidden = true
         }
-        placeClips(clips)
-        placeCopies(copies)
+        placeClips(Array(zip(placement.clips, placement.clipRects)))
+        placeCopies(placement.copies.map { ($0.rect, $0.value) })
         updateClipHighlights()
         rowLinks = rowLayout?.links(geometry: geometry, isShown: isShown) ?? []
         invalidateAccessibilityChildren()
@@ -639,19 +625,8 @@ final class TranscriptDrawnCell: NSView {
     /// folded away.
     private var chevronPlacements: [(key: String, rect: CGRect)] {
         guard let rowLayout else { return [] }
-        let x = Self.contentX(width: Double(bounds.width))
-        var result: [(key: String, rect: CGRect)] = []
-        for placed in rowLayout.pieces {
-            for case .chevron(let rect) in placed.layout.decorations {
-                result.append((rowLayout.expansionID, rect.offsetBy(dx: x + placed.origin.x, dy: placed.origin.y)))
-            }
-        }
-        let geometry = self.geometry
-        for fold in rowLayout.folds {
-            guard let rect = fold.chevron, !geometry.hides(top: rect.minY, bottom: rect.maxY) else { continue }
-            result.append((fold.key, geometry.rect(rect).offsetBy(dx: x, dy: 0)))
-        }
-        return result
+        return TranscriptCellPlacement.chevrons(rowLayout, expansion: shownExpansion, x: Self.contentX(width: Double(bounds.width)))
+            .map { ($0.value, $0.rect) }
     }
 
     /// Places the chevrons, turning those of `turned` keys animated.

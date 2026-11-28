@@ -41,7 +41,7 @@ extension TranscriptHostCore {
     var layoutContext: TranscriptLayoutContext {
         TranscriptLayoutContext(
             width: TranscriptColumn.contentWidth(forColumn: width > 0 ? width : Double(ContentWidth.conversation)),
-            bodySize: TranscriptType.defaultBodySize, linkingFiles: linksFiles, actionStrip: TranscriptColumn.messageStrip,
+            bodySize: bodySize, linkingFiles: linksFiles, actionStrip: actionStrip,
             showsCost: ProviderInfo.showsCost(providerInfo), diffRoot: diffRoot
         )
     }

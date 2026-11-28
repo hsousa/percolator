@@ -1,8 +1,27 @@
 #!/bin/zsh -f
 # The recorded fake `claude` of the iOS UI lane (#982, `FixtureSpec.fakeClaudeTurn`): signed in, reads past the
-# daemon's unanswered control requests to the prompt, replays the recorded text turn and idles. Checked in and never
-# rewritten (Gatekeeper scans each new executable once).
+# daemon's unanswered control requests to the prompt, replays the turn the prompt names (`FixtureSpec.FakeTurn.prompt`)
+# and idles. Checked in and never rewritten (Gatekeeper scans each new executable once).
 [[ $1 == auth ]] && { print -r -- '{"loggedIn":true,"email":"ui@example.com"}'; exit 0 }
+fixtures=${0:A:h}/../../Tests/PercolatorCoreTests/Fixtures/claude
 while IFS= read -r input || exit 0; [[ $input == *'"type":"control_request"'* ]]; do :; done
-cat -- ${0:A:h}/../../Tests/PercolatorCoreTests/Fixtures/claude/text-turn.jsonl
+case $input in
+  (*'Tell the phone a long story'*)
+    # `.long` (#984): the thinking-and-tool turn's init, six 1 MB thinking items, 60 paragraphs, then the rest of it.
+    head -n 1 $fixtures/thinking-and-tool.jsonl
+    filler=${(l:1000000::x:)}
+    for i in {0..5}; do
+      print -r -- '{"type":"assistant","message":{"id":"msg_bulk_'$i'","role":"assistant","content":[{"type":"thinking","thinking":"'$filler'"}]},"parent_tool_use_id":null}'
+    done
+    for i in {1..60}; do
+      print -r -- '{"type":"assistant","message":{"id":"msg_paragraph_'$i'","role":"assistant","content":[{"type":"text","text":"Paragraph '$i'."}]},"parent_tool_use_id":null}'
+    done
+    tail -n +2 $fixtures/thinking-and-tool.jsonl ;;
+  (*'Ask the phone a question'*)
+    # `.question` (#984): the recorded turn up to its `can_use_tool` request, the rest once the daemon answers.
+    sed '/"subtype":"can_use_tool"/q' $fixtures/ask-question-preview.jsonl
+    while IFS= read -r input || exit 0; [[ $input != *'"type":"control_response"'* ]]; do :; done
+    sed '1,/"subtype":"can_use_tool"/d' $fixtures/ask-question-preview.jsonl ;;
+  (*) cat -- $fixtures/text-turn.jsonl ;;
+esac
 while IFS= read -r input; do :; done

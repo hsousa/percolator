@@ -57,6 +57,12 @@ import SwiftUI
     var linksFiles = false
     var providerInfo: ProviderInfo?
     var diffRoot: String?
+    /// The prose body size rows lay out at (#984: iOS follows Dynamic Type; a change lays rows out again, the store keeps
+    /// the old context's layouts per its LRU).
+    var bodySize = TranscriptType.defaultBodySize
+    /// Room under a reply for its action strip: the Mac's `TranscriptColumn.messageStrip`; 0 where actions are a context
+    /// menu (iOS).
+    var actionStrip = TranscriptColumn.messageStrip
 
     // MARK: Position
 

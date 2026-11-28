@@ -2,8 +2,8 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The document-style transcript: follows its newest output while pinned (`TranscriptPin`), keeps the reading position
-/// otherwise, and shows a Latest pill while not pinned. On macOS the rows live in a table that measures only
-/// what shows (`TranscriptTable`).
+/// otherwise, and shows a Latest pill while not pinned. The rows are drawn cells in a host that builds only what shows:
+/// `TranscriptTable` on macOS, `TranscriptCollection` on iOS (#984), both over `TranscriptHostCore`.
 public struct TranscriptView: View {
     let rows: TranscriptRows
     let isTurnActive: Bool
@@ -23,11 +23,6 @@ public struct TranscriptView: View {
     #if os(macOS)
     /// How far the table runs under a top bar (#886: the tab strip, the toolbar): its first row starts below it.
     @State private var obscuredTop = 0.0
-    #else
-    @Environment(\.transcriptFiles) private var files
-    #if !os(macOS)
-    @Environment(\.linkPreviewer) private var linkPreviewer
-    #endif
     #endif
 
     public init(
@@ -89,33 +84,12 @@ public struct TranscriptView: View {
         .ignoresSafeArea(.container, edges: .top)
         .onGeometryChange(for: Double.self) { Double($0.safeAreaInsets.top) } action: { obscuredTop = $0 }
         #else
-        // A platform host (`UICollectionView`) comes with the iOS app; until then a plain stack, which drops Load
-        // earlier, follow and jump requests (it only starts at the bottom) and the Jump to latest pill.
-        ScrollView {
-            // Each row's own insets, as the Mac table's cells have them (#660: one-liners closer together).
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(rows) { row in
-                    TranscriptRowView(row: row, retry: retry).id(row.id)
-                        .padding(.vertical, TranscriptRowInsets.vertical(for: .row(row)))
-                        // Nothing reaches the system's open unasked (`LinkClickRoute`).
-                        .linkPreviews(linkPreviewer, files: files, item: row.id)
-                }
-            }
-            .environment(\.messageActionsEnabled, true)
-            .environment(\.capsProseWidth, true)
-            // No table measures these rows: a reply parses as it shows, as before #629 (the UIKit twin gets the pending path).
-            .environment(\.markdownParsesOnMiss, true)
-            .agentBlockInset()
-            .padding(.vertical, Spacing.xl)
-            .contentColumn(alignment: .leading)
-        }
-        .defaultScrollAnchor(.bottom)
-        .accessibilityIdentifier("transcript")
-        // Finished replies parsed ahead (#556) each time their number changes (a reply finishes, a page loads), not
-        // per streamed chunk; texts already cached cost a lookup.
-        .task(id: MarkdownPrewarm.finishedCount(rows)) {
-            MarkdownPrewarm.schedule(MarkdownPrewarm.texts(rows), linkingFiles: files != nil)
-        }
+        // The id is the collection view's own (set by its coordinator): never on the representable (two matches).
+        TranscriptCollection(
+            rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: hasMore, isLoadingOlder: isLoadingOlder,
+            loadOlder: loadOlder, followRequest: requests.followRequest, jumpRequest: requests.jumpRequest,
+            memory: requests.transcript, reveal: requests.reveal, jumpPill: $jumpPill
+        )
         #endif
     }
 }

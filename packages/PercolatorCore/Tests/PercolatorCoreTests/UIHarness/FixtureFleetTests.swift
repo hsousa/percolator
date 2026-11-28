@@ -86,17 +86,62 @@ import PercolatorMCPKit
         let temp = try TempDir()
         defer { temp.remove() }
         let fleet = try Self.fleet(root: temp.url)
-        let info = try await fleet.start(FixtureSpec(project: "app", fakeClaudeTurn: true))
+        let info = try await fleet.start(FixtureSpec(project: "app", fakeClaudeTurn: .text))
+        let (snapshot, client, _) = try await Self.rootSnapshot(info, in: fleet)
+        let text = String(describing: snapshot.conversation.items)
+        #expect(text.contains(FixtureSpec.FakeTurn.text.prompt))
+        #expect(text.contains("Hello from Claude."))
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
+    /// `.long` (#984): past the snapshot budget (earlier items to load), its newest items a run of paragraphs and a tool
+    /// turn.
+    @Test func aLongFakeTurnLeavesEarlierItemsToLoad() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", fakeClaudeTurn: .long))
+        let (snapshot, client, _) = try await Self.rootSnapshot(info, in: fleet)
+        #expect(snapshot.hasMore)
+        let text = String(describing: snapshot.conversation.items)
+        #expect(!text.contains(FixtureSpec.FakeTurn.long.prompt))
+        #expect(text.contains("Paragraph \(FixtureSpec.FakeTurn.longParagraphs)."))
+        #expect(text.contains("ToolSearch"))
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
+    /// `.question` (#984): the agent waits on the recorded `AskUserQuestion`; answering it finishes the turn.
+    @Test func aQuestionFakeTurnWaitsOnItsQuestionUntilAnswered() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", fakeClaudeTurn: .question))
+        let (snapshot, client, events) = try await Self.rootSnapshot(info, in: fleet)
+        let request = try #require(snapshot.conversation.pendingRequests.first)
+        #expect(request.questions?.first?.question == "Which card layout do you prefer?")
+        let answer = QuestionAnswer(question: "Which card layout do you prefer?", answer: "Stacked")
+        try await client.respond(to: request.id, decision: .answers([answer]), agent: snapshot.agentID)
+        var completed = false
+        for await event in events {
+            if case .turnCompleted = event.event { completed = true; break }
+        }
+        #expect(completed)
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
+    /// The fixture's root session agent's snapshot and stream, on a fresh local connection the caller closes.
+    static func rootSnapshot(
+        _ info: FixtureInfo, in fleet: FixtureFleet
+    ) async throws -> (ConversationSnapshot, DaemonClient, AsyncStream<AgentStreamEvent>) {
         let daemon = try #require(await fleet.daemon(info.id))
         let (client, welcome) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
         let session = try #require(welcome.snapshot.sessions.first { $0.id.description == info.sessions.first?.id })
         let agent = try #require(session.agents.first)
-        let conversation = try await client.subscribe(agent: agent.id).snapshot.conversation
-        let text = String(describing: conversation.items)
-        #expect(text.contains(FixtureSpec.prompt))
-        #expect(text.contains("Hello from Claude."))
-        await client.close()
-        #expect(await fleet.stop(info.id))
+        let (snapshot, events) = try await client.subscribe(agent: agent.id)
+        return (snapshot, client, events)
     }
 
     @Test func fixturesRunSideBySideAndStopAlone() async throws {

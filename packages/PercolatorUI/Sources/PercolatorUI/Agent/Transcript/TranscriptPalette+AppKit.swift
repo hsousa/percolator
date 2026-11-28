@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Synchronization
 import SwiftUI
 
 extension TranscriptPalette {
@@ -16,79 +17,43 @@ extension TranscriptPalette {
     }
 }
 
-/// The palette's colours as dynamic `NSColor`s (they resolve per appearance when asked for their `cgColor`).
+/// The palette's colours as dynamic `NSColor`s (they resolve per appearance when asked for their `cgColor`), per the
+/// shared `TranscriptPalette.spec` (#984: the iOS palette reads the same roles), each made once.
 enum AppKitTranscriptColours {
-    static func color(_ colour: TranscriptPalette.Colour) -> NSColor {
-        switch colour {
-        case .text(let role): color(role)
-        case .tint(let tint): color(tint)
-        case .fill(let style): color(style)
-        case .rule: .separatorColor
-        case .bubble: .secondarySystemFill
-        case .chip: chip
-        case .token: token
-        case .quoteBar: quoteBar
-        case .thoughtBar, .imagePlaceholder: .quaternaryLabelColor
+    static func color(_ colour: TranscriptPalette.Colour) -> NSColor { color(TranscriptPalette.spec(colour)) }
+
+    static func color(_ tint: SymbolSlot.Tint) -> NSColor { color(.tint(tint)) }
+
+    static func color(_ spec: TranscriptPalette.Spec) -> NSColor {
+        if let hit = made.withLock({ $0[spec] }) { return hit }
+        let base = color(spec.base)
+        let color = spec.opacity == 1 ? base : opacity(base, spec.opacity)
+        made.withLock { $0[spec] = color }
+        return color
+    }
+
+    private static let made = Mutex<[TranscriptPalette.Spec: NSColor]>([:])
+
+    private static func color(_ base: TranscriptPalette.Spec.Base) -> NSColor {
+        switch base {
+        case .label: .labelColor
+        case .secondaryLabel: .secondaryLabelColor
+        case .tertiaryLabel: .tertiaryLabelColor
+        case .quaternaryLabel: .quaternaryLabelColor
+        case .separator: .separatorColor
+        case .secondarySystemFill: .secondarySystemFill
+        case .red: .systemRed
+        case .orange: .systemOrange
+        case .green: .systemGreen
+        case .accent: .controlAccentColor
         case .selection(let emphasized):
             emphasized ? .selectedTextBackgroundColor : .unemphasizedSelectedTextBackgroundColor
+        case .syntax(let color): dynamic(color)
+        // The asset catalog's.
+        case .diffAdded: NSColor(Color.diffAdded)
+        case .diffRemoved: NSColor(Color.diffRemoved)
         }
     }
-
-    static let chip = opacity(.labelColor, ChipRects.opacity)
-    static let quoteBar = opacity(.secondaryLabelColor, 0.5)
-    static let token = opacity(.labelColor, PromptTokenRuns.chipBackgroundOpacity)
-
-    static func color(_ tint: SymbolSlot.Tint) -> NSColor {
-        switch tint {
-        case .primary: .labelColor
-        case .secondary: .secondaryLabelColor
-        case .tertiary: .tertiaryLabelColor
-        // `Color.statusError` / `.statusWaiting` / `.statusSuccess`.
-        case .error: .systemRed
-        case .waiting: .systemOrange
-        case .success: .systemGreen
-        case .accent: .controlAccentColor
-        }
-    }
-
-    static func color(_ role: TextRole) -> NSColor {
-        switch role {
-        case .primary, .code: .labelColor
-        case .secondary: .secondaryLabelColor
-        // SwiftUI `Text` links draw in the tint: the accent colour.
-        case .link: .controlAccentColor
-        // `Color.statusError`.
-        case .error: .systemRed
-        case .keyword: syntaxColors.keyword
-        case .string: syntaxColors.string
-        case .comment: syntaxColors.comment
-        case .number: syntaxColors.number
-        case .function: syntaxColors.function
-        case .type: syntaxColors.type
-        case .property: syntaxColors.property
-        case .added: diffAddedText
-        case .removed: diffRemovedText
-        }
-    }
-
-    static func color(_ style: PieceLayout.FillStyle) -> NSColor {
-        switch style {
-        // SwiftUI's `.quaternary` shape style.
-        case .quaternary: .quaternaryLabelColor
-        case .quaternaryHalf: quaternaryHalf
-        case .diffAdded: diffAddedWash
-        case .diffRemoved: diffRemovedWash
-        // `SyntaxPalette.fill`.
-        case .code: codeFill
-        }
-    }
-
-    private static let quaternaryHalf = opacity(.quaternaryLabelColor, 0.5)
-    /// `Color.diffAdded` / `.diffRemoved` (the asset catalog's) at `DiffLayout.washOpacity`.
-    private static let diffAddedWash = opacity(NSColor(Color.diffAdded), DiffLayout.washOpacity)
-    private static let diffRemovedWash = opacity(NSColor(Color.diffRemoved), DiffLayout.washOpacity)
-    private static let diffAddedText = NSColor(Color.diffAdded)
-    private static let diffRemovedText = NSColor(Color.diffRemoved)
 
     /// SwiftUI's `color.opacity(factor)`: the colour's own alpha times `factor`, per appearance (#813). Never
     /// `withAlphaComponent`: it replaces the alpha, and the label colours are translucent (quaternary 0.1 at "half" drew
@@ -102,16 +67,6 @@ enum AppKitTranscriptColours {
             return resolved.withAlphaComponent(resolved.alphaComponent * factor)
         }
     }
-
-    private static let codeFill = dynamic(SyntaxPalette.fill)
-
-    /// `SyntaxPalette` as dynamic colours, made once.
-    private static let syntaxColors = (
-        keyword: dynamic(SyntaxPalette.keyword), string: dynamic(SyntaxPalette.string),
-        comment: dynamic(SyntaxPalette.comment), number: dynamic(SyntaxPalette.number),
-        function: dynamic(SyntaxPalette.function), type: dynamic(SyntaxPalette.type),
-        property: dynamic(SyntaxPalette.property)
-    )
 
     private static func dynamic(_ color: AppearanceColor) -> NSColor {
         func make(_ rgb: RGB) -> NSColor {

@@ -57,36 +57,15 @@ extension EnvironmentValues {
     }
 }
 
+/// Pending requests (questions, approvals; #941), spawn approvals and held messages are the transcript's last rows on
+/// both apps (#984), never pinned over the composer.
 extension PendingQuestionInsertion {
-    /// Pending requests (questions, approvals; #941) are transcript rows on the Mac; iOS keeps them pinned over the composer
-    /// until #438.
-    static var inTranscript: Bool {
-        #if os(macOS)
-        true
-        #else
-        false
-        #endif
-    }
-
-    /// The requests that stay pinned over the composer: none where they are rows.
-    static func pinned(_ requests: [PermissionRequest]) -> [PermissionRequest] {
-        inTranscript ? [] : requests
-    }
-
-    /// The spawn approvals and held messages that become rows (Mac only: iOS keeps its own placements).
-    static func inRows<T>(_ items: [T]) -> [T] { inTranscript ? items : [] }
-
     /// The spawn/held row whose card takes the keys (#941): the oldest spawn, else the oldest held message, and only when no
     /// request waits (a request's card has them).
     static func shortcutOwner(requests: [PermissionRequest], spawns: [SpawnApprovalRequest], held: [HeldSessionMessage]) -> String? {
         guard requests.isEmpty else { return nil }
         if let spawn = spawns.first { return PendingQuestion(spawn: spawn).id }
         return held.first.map { PendingQuestion(held: $0).id }
-    }
-
-    /// The requests that become transcript rows.
-    static func inRows(_ requests: [PermissionRequest]) -> [PermissionRequest] {
-        inTranscript ? requests : []
     }
 }
 

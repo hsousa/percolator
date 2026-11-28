@@ -155,7 +155,7 @@ actor FixtureDaemon {
     /// with a root session named after it, plus one worktree session per name after the first, then an invitation.
     func seed(_ spec: FixtureSpec, remotePort: UInt16) async throws -> FixtureInfo {
         // Read by the daemon at the agent's start: before any session is made.
-        if spec.fakeClaudeTurn {
+        if spec.fakeClaudeTurn != nil {
             try Data(Self.configJSON(claude: Self.fakeClaude.path).utf8).write(to: home.appending(path: "config.json"))
         }
         var groupRepos: [URL] = []
@@ -225,7 +225,7 @@ actor FixtureDaemon {
         // daemon's project home used to be, so a test's fixture looks the same.
         let root = try await addRootSession(client, to: project)
         var sessions: [FixtureInfo.SessionInfo] = [.init(id: root.id.description, name: root.name)]
-        if spec.fakeClaudeTurn { try await runTurn(client, in: root) }
+        if let turn = spec.fakeClaudeTurn { try await runTurn(turn, client, in: root) }
         for name in spec.sessions.dropFirst() {
             let params = SessionCreateParams(projectID: project.id, name: name, workspace: .newWorktree(branch: nil, baseRef: nil))
             guard case let .sessionCreated(created) = try await client.request(.sessionCreate(params)) else {
@@ -249,15 +249,16 @@ actor FixtureDaemon {
             id: id, link: invitation.link, hostID: hostID, project: spec.project, sessions: sessions, remotePort: remotePort)
     }
 
-    /// Sends `FixtureSpec.prompt` to the session's agent and waits for the turn to finish.
-    private func runTurn(_ client: DaemonClient, in session: Session) async throws {
+    /// Sends the turn's prompt to the session's agent and waits for the turn to finish (a question: to ask).
+    private func runTurn(_ turn: FixtureSpec.FakeTurn, _ client: DaemonClient, in session: Session) async throws {
         guard let agent = session.agents.first else { throw FixtureError.unexpectedResponse("session.create: no agent") }
         // Subscribed first: the turn can't finish unseen.
         let events = try await client.subscribe(agent: agent.id).events
-        try await client.prompt(FixtureSpec.prompt, to: agent.id)
+        try await client.prompt(turn.prompt, to: agent.id)
         for await event in events {
             switch event.event {
             case .turnCompleted: return
+            case .permissionRequested where turn == .question: return
             case .processExited(let exit): throw FixtureError.unexpectedResponse("the fake claude exited: \(exit)")
             default: continue
             }

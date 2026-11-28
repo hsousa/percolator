@@ -180,17 +180,6 @@ import Testing
         #expect(out.last?.id == "pending-question-p")
     }
 
-    /// What stays pinned over the composer (#941): on the Mac nothing (approvals and questions are rows); elsewhere everything.
-    @Test func nothingStaysPinnedOnTheMac() {
-        let question = Self.request("p", tool: "k")
-        let pinned = PendingQuestionInsertion.pinned([question, Self.approval])
-        #if os(macOS)
-        #expect(pinned.isEmpty)
-        #else
-        #expect(pinned == [question, Self.approval])
-        #endif
-    }
-
     /// Only the oldest pending request's card takes the keys; one just answered (no longer pending, its row about to go)
     /// never does, even with no other request left.
     @Test func onlyTheOldestPendingCardBindsTheKeys() {

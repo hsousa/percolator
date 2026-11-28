@@ -12,9 +12,9 @@ import Testing
     static let agentDirectory = "packages/PercolatorUI/Sources/PercolatorUI/Agent"
     static let surfaceBody = "apps/mac/Sources/Shell/SurfaceBody.swift"
     /// Leaves allowed a per-agent `.id`, by the start of the line their chain opens on.
-    static let allowedLeaves = ["ProviderUnavailableBanner(", "Group { pendingRequests("]
+    static let allowedLeaves = ["ProviderUnavailableBanner("]
     /// The types those leaves draw; their files must hold no AppKit-backed view.
-    static let leafTypes = ["ProviderUnavailableBanner", "PendingRequestView"]
+    static let leafTypes = ["ProviderUnavailableBanner"]
     /// What makes an AppKit view on macOS.
     static let appKitBacked = ["Representable", "Menu {", "Picker("]
     /// Leaves allowed a pop-up anyway, with why: shown only while the agent's provider is unavailable, and its Check Again
@@ -139,7 +139,7 @@ import Testing
                 block: block
             )
             .id(session.agentID)
-            Group { pendingRequests(requests) }.id(session.agentID)
+            ProviderUnavailableBanner(block: block).id(session.agentID)
             Text("x").id(row.id)
             """
         #expect(Self.scan(source).isEmpty)

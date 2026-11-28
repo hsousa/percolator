@@ -13,6 +13,12 @@ final class NewSessionUITests: PercolatorUITestCase {
 
     override func makeDaemon() throws -> TestDaemon { try TestDaemon(autoName: true) }
 
+    /// New Session's toolbar row (#1071), inside its composer's bubble (the window's agent composer has the same ids).
+    private func newSessionToolbar() -> XCUIElement {
+        newSessionPage().descendants(matching: .any).matching(identifier: "composer")
+            .firstMatch.descendants(matching: .any).matching(identifier: "composer-toolbar").firstMatch
+    }
+
     /// Seeds `demo` (+ branches), launches and opens New Session from the header's `+`. `beforeLaunch` runs once the
     /// project is seeded (its root session needs a provider that runs, #893).
     private func openPalette(seedBranches: [String] = [], beforeLaunch: () throws -> Void = {}) async throws {
@@ -115,11 +121,11 @@ final class NewSessionUITests: PercolatorUITestCase {
         app.typeText("high")
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(newSessionField().waitForExistence(timeout: 5), "the pick didn't go back to New Session")
-        let effort = newSessionPage().descendants(matching: .any).matching(identifier: "status-effort").firstMatch
+        let effort = newSessionToolbar().descendants(matching: .any).matching(identifier: "status-effort").firstMatch
         // A menu shows its text as its title.
         let says = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS 'High' OR value CONTAINS 'High' OR title CONTAINS 'High'"), object: effort)
-        XCTAssertEqual(XCTWaiter().wait(for: [says], timeout: 5), .completed, "the status bar reads \(effort.title)")
+        XCTAssertEqual(XCTWaiter().wait(for: [says], timeout: 5), .completed, "the toolbar reads \(effort.title)")
     }
 
     /// The draft is the window's (#866): closing the palette keeps the text, ⌘N reopens it.
@@ -180,11 +186,13 @@ final class NewSessionUITests: PercolatorUITestCase {
         waitForWindowTitle(containing: "· feature-x")
     }
 
-    /// The status bar under the composer is the session's own (#866): a model picked there is the agent's at create.
-    func testAModelPickedInTheStatusBarIsTheNewAgents() async throws {
+    /// The composer's toolbar row is the session's own (#866, #1071: inside the bubble): a model picked there is the
+    /// agent's at create.
+    func testAModelPickedInTheToolbarIsTheNewAgents() async throws {
         try installRecordedFakeClaude()
         try await openPalette()
-        let model = newSessionPage().descendants(matching: .any).matching(identifier: "status-model").firstMatch
+        XCTAssertFalse(newSessionPage().descendants(matching: .any).matching(identifier: "status-bar").firstMatch.exists)
+        let model = newSessionToolbar().descendants(matching: .any).matching(identifier: "status-model").firstMatch
         XCTAssertTrue(model.waitForExistence(timeout: 5), "no model menu in New Session")
         model.click()
         let opus = app.menuItems["Opus"]

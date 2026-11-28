@@ -5,7 +5,7 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-/// #947: + and Send are one square each, level with the field's last line.
+/// #947: the field's single line is one button square tall, and each extra line adds exactly its height.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct ComposerRowAlignmentTests {
     private func fieldHeight(_ text: String, width: CGFloat = 400) -> CGFloat {
         let (scroll, field) = ComposerNSTextView.makeScrollable()
@@ -35,12 +35,13 @@ import Testing
         #expect(abs(ComposerNSTextView.verticalInset + line / 2 - ComposerMetrics.buttonSide / 2) <= 0.5)
     }
 
-    /// The chip is the bar's capsule (#1050): inside the row, whatever its text.
-    @Test func theTasksChipIsTheBarsCapsuleHeight() throws {
-        let model = try #require(TasksChipModel(tasks: [TasksChipModelTests.task("a", .running)]))
-        let chip = NSHostingView(rootView: TasksChip(model: model, action: {})).fittingSize.height
-        #expect(chip == ComposerMetrics.statusBarCapsuleHeight)
-        #expect(chip < ComposerMetrics.statusBarRowHeight)
+    /// The tasks badge is the toolbar row's capsule (#1050, #1071): inside the row, whatever its count.
+    @Test func theTasksBadgeIsTheRowsCapsuleHeight() {
+        for running in [1, 12] {
+            let badge = NSHostingView(rootView: TasksBadge(running: running, action: {})).fittingSize.height
+            #expect(badge == ComposerMetrics.statusBarCapsuleHeight)
+            #expect(badge < ComposerMetrics.statusBarRowHeight)
+        }
     }
 }
 #endif

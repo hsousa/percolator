@@ -37,6 +37,10 @@ final class SlotQueueUITests: PercolatorUITestCase {
         row.click()
         waitForWindowTitle("feature")
 
+        // #1071: the queue text left the composer (the transcript's activity line shows it, #1073).
+        XCTAssertTrue(element("composer-toolbar").waitForExistence(timeout: 20))
+        XCTAssertFalse(element("status-slot").exists, "the composer still shows the queue")
+
         // The queue lives in the sidebar footer now: the toolbar has no button for it.
         XCTAssertFalse(element("toolbar-slots").exists, "the toolbar still has the queue button")
         let queue = element("footer-queue")

@@ -108,6 +108,28 @@ import Testing
         #expect(used == ["clear"], "an unknown command isn't counted")
     }
 
+    /// #1071: the toolbar row carries the settings commands: with it `/effort` is native and runs through its `onPick`;
+    /// without it the popover doesn't offer it.
+    @Test func theToolbarCarriesTheSettingsCommands() async throws {
+        let session = AgentSession(agent: Self.agent, source: { nil })
+        final class Picks { var all: [AgentSettings] = [] }
+        let picks = Picks()
+        let toolbar = ComposerToolbar(
+            input: ComposerToolbarHostedTests.input, onPick: { @MainActor in picks.all.append($0) }, state: StatusBarState())
+        let composer = Composer(
+            session: session, isTurnActive: false, focus: .constant(false), initialText: "/effort low", toolbar: toolbar,
+            model: ComposerModel())
+        #expect(composer.statusBar == ComposerToolbarHostedTests.input)
+        composer.send()
+        try #require(composer.notice == nil, "the command didn't run: \(String(describing: composer.notice))")
+        #expect(await waitFor { !picks.all.isEmpty })
+        #expect(picks.all.first?.effort == "low")
+
+        let bare = Composer(session: session, isTurnActive: false, focus: .constant(false), initialText: "/eff", model: ComposerModel())
+        #expect(bare.onPick == nil)
+        #expect(bare.slashRows?.contains { $0.name == "effort" } != true)
+    }
+
     @Test func attachPutsTheTokenAtTheConvertedCaretAndTheCaretAfterIt() throws {
         let draft = Self.draft()
         let text = "🙂 look here"

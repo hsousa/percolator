@@ -40,7 +40,7 @@ final class StatusBarUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         openMainAndSendPrompt()
 
-        XCTAssertTrue(element("status-bar").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("composer-toolbar").waitForExistence(timeout: 10))
         expectText("status-model", contains: "Sonnet")
         pick(menu: "status-model", item: "status-model-opus")
         expectText("status-model", contains: "Opus")
@@ -48,23 +48,40 @@ final class StatusBarUITests: PercolatorUITestCase {
         expectText("status-effort", contains: "High")
     }
 
-    /// #933: settings on the left (model, effort, mode), live status on the right (tasks, gauge), the gauge last.
-    func testSettingsSitLeftAndLiveStatusRight() async throws {
+    /// #1071: one bubble. Under the field, one toolbar row inside the composer's glass: `+`, settings (model, effort, mode),
+    /// live status (tasks, gauge), then Stop/Send. No queue text and no separate status row.
+    func testTheToolbarRowSitsInsideTheBubbleUnderTheField() async throws {
         try installControlFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         openMainAndSendPrompt()
 
         XCTAssertTrue(element("status-usage").waitForExistence(timeout: 10))
-        // The tasks chip only shows while there is something to say: check those present.
-        let order = ["status-model", "status-effort", "status-mode", "tasks-chip", "status-usage"]
+        let composer = element("composer").frame
+        let field = element("composer-field").frame
+        let toolbar = element("composer-toolbar")
+        XCTAssertTrue(toolbar.exists)
+        XCTAssertFalse(element("status-bar").exists, "the separate status row is gone")
+        XCTAssertFalse(element("status-slot").exists, "the queue text left the composer")
+        XCTAssertTrue(composer.contains(toolbar.frame), "the toolbar row is inside the bubble")
+        XCTAssertGreaterThanOrEqual(toolbar.frame.minY, field.maxY - 1, "the row sits under the field")
+        // The tasks badge and Stop only show while there is something to say: check those present.
+        let order = ["composer-add", "status-model", "status-effort", "status-mode", "tasks-chip", "status-usage", "composer-interrupt", "composer-send"]
         let frames = order.compactMap { id -> (String, CGRect)? in
             let item = element(id)
             return item.exists ? (id, item.frame) : nil
         }
-        XCTAssertTrue(frames.contains { $0.0 == "status-model" } && frames.contains { $0.0 == "status-usage" })
+        for id in ["composer-add", "status-model", "status-usage", "composer-send"] {
+            XCTAssertTrue(frames.contains { $0.0 == id }, "\(id) is missing")
+        }
+        for (id, frame) in frames {
+            XCTAssertTrue(composer.contains(frame), "\(id) is outside the bubble")
+            XCTAssertEqual(frame.midY, toolbar.frame.midY, accuracy: 4, "\(id) is off the toolbar row")
+        }
         for (left, right) in zip(frames, frames.dropFirst()) {
             XCTAssertLessThanOrEqual(left.1.maxX, right.1.minX + 1, "\(left.0) should end before \(right.0) starts")
         }
+        // Send is dimmed, never hidden, while the field is empty.
+        XCTAssertFalse(element("composer-send").isEnabled, "Send is enabled with nothing to send")
     }
 
     func testTheUsagePopoverShowsContextAndBothWindows() async throws {

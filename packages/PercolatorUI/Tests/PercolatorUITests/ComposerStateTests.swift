@@ -150,6 +150,14 @@ import Testing
     @Test func aComposerWithoutAFieldShowsOnlyWhenItHasSomethingToDo() {
         #expect(ComposerState.showsCapsule(hasField: true, isTurnActive: false, hasMessage: false))
         #expect(!ComposerState.showsCapsule(hasField: false, isTurnActive: false, hasMessage: false))
+        // #1071: the toolbar row lives in the bubble, so a toolbar alone draws it.
+        #expect(ComposerState.showsCapsule(hasField: false, hasToolbar: true, isTurnActive: false, hasMessage: false))
+        #expect(!ComposerState.showsToolbarRow(hasField: false, hasToolbar: false, canAttach: false, isTurnActive: false),
+                "a bubble with only a notice draws no blank row")
+        #expect(ComposerState.showsToolbarRow(hasField: true, hasToolbar: false, canAttach: false, isTurnActive: false))
+        #expect(ComposerState.showsToolbarRow(hasField: false, hasToolbar: true, canAttach: false, isTurnActive: false))
+        #expect(ComposerState.showsToolbarRow(hasField: false, hasToolbar: false, canAttach: true, isTurnActive: false))
+        #expect(ComposerState.showsToolbarRow(hasField: false, hasToolbar: false, canAttach: false, isTurnActive: true))
         #expect(ComposerState.showsCapsule(hasField: false, isTurnActive: true, hasMessage: false))
         #expect(ComposerState.showsCapsule(hasField: false, isTurnActive: false, hasMessage: true))
     }

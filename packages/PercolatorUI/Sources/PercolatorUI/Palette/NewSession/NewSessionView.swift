@@ -3,8 +3,8 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The palette's New Session page (#866): a header line (project ▾ · workspace ▾, each a list step), the real composer
-/// (↵ creates), the last refusal, and the session's own status bar (provider + account, model, effort, mode; where each
-/// comes from on hover). Draws `NewSessionDraft` only.
+/// (↵ creates; its toolbar row holds provider + account, model, effort, mode, where each comes from on hover) and the
+/// last refusal. Draws `NewSessionDraft` only.
 public struct NewSessionView: View {
     let model: PaletteModel
     let draft: NewSessionDraft
@@ -35,12 +35,11 @@ public struct NewSessionView: View {
                 session: draft.composerAgent, isTurnActive: false, focus: $focused, disabled: nil,
                 // The draft's text target, one writer (`NewSessionDraft.composerTarget`).
                 initialText: draft.composerTarget.initialText, onDraftChange: draft.composerTarget.write,
-                statusBar: draft.statusBarInput, onPick: { [draft] in draft.pick($0) },
+                toolbar: toolbar,
                 model: draft.composer, projectCommands: draft.projectCommands, hostCommands: draft.hostCommands,
                 providerID: draft.target.provider.rawValue, providerSlashCommands: draft.providerInfo.slashCommands, attachments: draft.attachmentsInput,
                 commandDetails: draft.commandDetails, commandUsage: draft.commandUsage,
                 onSlashCommandUsed: { [draft] in draft.slashCommandUsed($0) })
-            statusBar
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: draft.error)
         .overlayPreferenceValue(SlashPopoverRequestKey.self) { request in
@@ -96,8 +95,8 @@ public struct NewSessionView: View {
         .accessibilityIdentifier(id)
     }
 
-    private var statusBar: some View {
-        StatusBar(
+    private var toolbar: ComposerToolbar {
+        ComposerToolbar(
             input: draft.statusBarInput, onPick: { [draft] in draft.pick($0) }, state: draft.statusBarState,
             source: { [draft] field in draft.sourceText(field.defaultsField) }, account: accountMenu)
     }
@@ -110,7 +109,7 @@ public struct NewSessionView: View {
     }
 }
 
-extension StatusBar.Field {
+extension ComposerToolbar.Field {
     /// The host-setting field it shows.
     var defaultsField: AgentDefaultsPresentation.Field {
         switch self {

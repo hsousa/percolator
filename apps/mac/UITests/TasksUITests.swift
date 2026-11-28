@@ -49,18 +49,18 @@ final class TasksUITests: PercolatorUITestCase {
         XCTAssertTrue(tail.waitForExistence(timeout: 10))
     }
 
-    func testStoppingTheCommandMovesItToFinishedAndTheChipOffersTheList() async throws {
+    /// #1071: the badge counts running tasks only; once nothing runs it leaves (the task card keeps the finished ones).
+    func testStoppingTheCommandMovesItToFinishedAndTheBadgeLeaves() async throws {
         let agent = try await startTasks()
         XCTAssertTrue(element("tasks-chip").waitForExistence(timeout: 20))
         element("tasks-chip").click()
         XCTAssertTrue(element("task-stop-cmd1").waitForExistence(timeout: 10))
         element("task-stop-cmd1").click()
         waitUntilGone("task-stop-cmd1", timeout: 20)
-        // Back to the agent: nothing runs, but tasks exist.
+        // Back to the agent: nothing runs, so no badge.
         element("tab-agent:\(agent)").click()
-        let chip = element("tasks-chip")
-        XCTAssertTrue(chip.waitForExistence(timeout: 10))
-        XCTAssertTrue(chip.label.contains("View tasks"), "got \(chip.label)")
+        XCTAssertTrue(element("composer-toolbar").waitForExistence(timeout: 10))
+        waitUntilGone("tasks-chip", timeout: 10)
     }
 
     /// The row's text block is one element: the tasks icon is decorative and its words ("1 running task") are in the

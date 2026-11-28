@@ -59,10 +59,16 @@ enum ComposerState {
     /// can queue as Return does.
     static func showsSendWhileBusy(text: String, isTurnActive: Bool) -> Bool { isTurnActive && !isEmpty(text) }
 
-    /// Whether the composer draws at all: always with a field. Without one (iOS until #437) only while it has something
-    /// to offer or say: Interrupt, a notice or a failure.
-    static func showsCapsule(hasField: Bool, isTurnActive: Bool, hasMessage: Bool) -> Bool {
-        hasField || isTurnActive || hasMessage
+    /// Whether the composer draws at all: always with a field or a toolbar row. Without either (iOS until #437, no agent
+    /// yet) only while it has something to offer or say: Stop, a notice or a failure.
+    static func showsCapsule(hasField: Bool, hasToolbar: Bool = false, isTurnActive: Bool, hasMessage: Bool) -> Bool {
+        hasField || hasToolbar || isTurnActive || hasMessage
+    }
+
+    /// The bubble's toolbar row has something to draw (#1071): Send (with a field), the toolbar, `+` or Stop. iOS has no
+    /// field yet (#437), so a bubble showing only a notice draws no blank row under it.
+    static func showsToolbarRow(hasField: Bool, hasToolbar: Bool, canAttach: Bool, isTurnActive: Bool) -> Bool {
+        hasField || hasToolbar || canAttach || isTurnActive
     }
 
     /// Nothing but whitespace: nothing a queued message's Edit would overwrite.
@@ -104,12 +110,13 @@ struct ComposerInsertion: Equatable {
     var attachments: [PromptAttachment] = []
 }
 
-/// The glass capsule pinned under the transcript: multiline field, send (return; shift-return for a newline) and, while a
-/// turn runs, interrupt (with send beside it once there is text: the daemon queues what is sent meanwhile). Model, effort
-/// and mode live in the `StatusBar` below it.
+/// The glass bubble pinned under the transcript (#1071): notice, failure and attachment strip, the multiline field, then
+/// one toolbar row: `+` · settings menus · live status (`ComposerToolbar`) · Stop · Send. Send (return; shift-return for a
+/// newline) is dimmed, never hidden, while there is nothing to send; while a turn runs Stop shows, with Send beside it once
+/// there is text (the daemon queues what is sent meanwhile).
 ///
-/// A `/word` first goes through `SlashCommandPlan`: `/model`, `/effort`, `/permissions` (validated against `statusBar`, sent to
-/// `onPick`), `/clear` (`onClear`) and `/archive`, `/rename`, `/diff`, `/fork` (`sessionHooks`) run here; a command claude lists — the agent's united
+/// A `/word` first goes through `SlashCommandPlan`: `/model`, `/effort`, `/permissions` (validated against the toolbar's
+/// input, sent to its `onPick`), `/clear` (`onClear`) and `/archive`, `/rename`, `/diff`, `/fork` (`sessionHooks`) run here; a command claude lists — the agent's united
 /// with the caller's `projectCommands`, else its `hostCommands` — is a prompt; any other `/word` is sent after an inline notice. A capability whose hook
 /// is nil sends its command as a prompt.
 struct Composer: View {
@@ -125,10 +132,11 @@ struct Composer: View {
     var onSend: () -> Void = {}
     /// Reports the unsent text (debounced while typing, at once when emptied or on disappear) so the caller can keep it as a draft.
     var onDraftChange: (String) -> Void = { _ in }
-    /// What the status bar would show: the data `/model`, `/effort` and `/permissions` validate against. With `onPick`, both
-    /// are needed for those commands to run here.
-    var statusBar: StatusBarModel.Input?
-    var onPick: ((AgentSettings) async -> Void)?
+    /// The toolbar row's settings and live status; its input is what `/model`, `/effort` and `/permissions` validate
+    /// against and its `onPick` runs them. Nil: no toolbar, and those commands are sent as prompts.
+    var toolbar: ComposerToolbar?
+    var statusBar: StatusBarModel.Input? { toolbar?.input }
+    var onPick: ((AgentSettings) async -> Void)? { toolbar?.onPick }
     /// `/clear`; a throw is shown inline.
     var onClear: (() async throws -> Void)?
     /// `/archive`, `/rename`, `/diff` and `/fork`.
@@ -183,7 +191,7 @@ struct Composer: View {
     init(
         session: any ComposerAgent, isTurnActive: Bool, focus: Binding<Bool>, disabled: ComposerDisabledReason? = nil,
         initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in },
-        statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
+        toolbar: ComposerToolbar? = nil,
         onClear: (() async throws -> Void)? = nil,
         sessionHooks: SessionSlashHooks = SessionSlashHooks(), model: ComposerModel,
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
@@ -207,8 +215,7 @@ struct Composer: View {
         self.disabled = disabled
         self.onSend = onSend
         self.onDraftChange = onDraftChange
-        self.statusBar = statusBar
-        self.onPick = onPick
+        self.toolbar = toolbar
         self.onClear = onClear
         self.sessionHooks = sessionHooks
         self.model = model
@@ -252,7 +259,7 @@ struct Composer: View {
         return providerID == ProviderID.claude.rawValue ? ProviderDisplay.name(for: nil) : providerID
     }
 
-    private var hasSettingsCommands: Bool { statusBar != nil && onPick != nil }
+    private var hasSettingsCommands: Bool { toolbar != nil }
 
     private var knownCommands: [String] {
         SlashCommandSource.known(
@@ -295,7 +302,8 @@ struct Composer: View {
         let anchor = anchorOffset.map { SlashAnchorRules.anchor(for: slashAnchorReport, offset: $0, in: text) }
             .map { $0.offsetBy(dx: slashFieldFrame.minX, dy: slashFieldFrame.minY) } ?? .pending
         let drawn = ComposerState.showsCapsule(
-            hasField: Self.hasField, isTurnActive: isTurnActive, hasMessage: notice != nil || session.failure != nil)
+            hasField: Self.hasField, hasToolbar: toolbar != nil, isTurnActive: isTurnActive,
+            hasMessage: notice != nil || session.failure != nil)
         attachmentHandling(Group { if drawn { capsule(slashAnchor: anchorOffset) } })
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashCapsuleFrame = $0 }
             .preference(key: SlashPopoverRequestKey.self, value: state.map { state in
@@ -306,7 +314,7 @@ struct Composer: View {
             })
             .padding(.horizontal, ComposerMetrics.capsulePadding)
             .padding(.top, ComposerMetrics.topPadding(meetsTranscript: meetsTranscript))
-            .padding(.bottom, ComposerMetrics.bottomPadding(hasStatusBar: showsStatusBar))
+            .padding(.bottom, ComposerMetrics.capsulePadding)
             // A draft's sends run their after-send step from the draft (`ComposerDraft.Hooks.didSend`, #800), shown or not.
             // The draft changed its own text (a stored attach, a kept press's send): a text change for the notice and popover.
             .onChange(of: draft.map { ComposerDraftState(draft: $0, value: $0.text) }) { old, new in
@@ -327,9 +335,9 @@ struct Composer: View {
             }
     }
 
-    /// The glass capsule: notice, attachment strip, failure, field and buttons.
+    /// The glass bubble: notice, failure, attachment strip, field, then the toolbar row.
     private func capsule(slashAnchor: Int?) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
+        VStack(alignment: .leading, spacing: ComposerMetrics.inputGap) {
             if let notice {
                 ComposerNoticeView(notice: notice, onChoose: { apply($0.settings) })
                     .transition(.opacity)
@@ -350,30 +358,15 @@ struct Composer: View {
                     onResize: { number, preset in input.draft.resize(number, to: preset) })
                     .transition(.opacity)
             }
-            HStack(alignment: .bottom, spacing: ComposerMetrics.inputGap) {
-                if attachmentsInput != nil { attachMenu }
-                field(slashAnchor: slashAnchor)
-                if isTurnActive {
-                    if showsSendWhileBusy {
-                        sendButton.transition(.opacity.combined(with: .scale))
-                    }
-                    Button(action: interrupt) {
-                        Label { Text("Interrupt", bundle: .module) } icon: { Image(systemName: "stop.circle.fill") }
-                    }
-                    .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2).composerSquare()
-                    .keyboardShortcut(".", modifiers: .command)
-                    .help(Text("Interrupt (Esc)", bundle: .module))
-                    .accessibilityIdentifier("composer-interrupt")
-                } else if Self.hasField {
-                    sendButton
-                }
-            }
+            if Self.hasField { field(slashAnchor: slashAnchor) }
+            if hasToolbarRow { toolbarRow }
         }
         .padding(Spacing.l)
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
         // Outside the glass, so the capsule's height eases with the strip instead of jumping while the strip slides.
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: isTurnActive && showsSendWhileBusy)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: isTurnActive)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsSendWhileBusy)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: attachments.isEmpty)
         .overlay { dropTarget }
         .overlay {
@@ -394,8 +387,32 @@ struct Composer: View {
         .accessibilityIdentifier("composer")
     }
 
-    /// The status bar draws under the composer: the capsule's bottom gap shrinks.
-    private var showsStatusBar: Bool { hasSettingsCommands }
+    private var hasToolbarRow: Bool {
+        ComposerState.showsToolbarRow(hasField: Self.hasField, hasToolbar: toolbar != nil, canAttach: attachmentsInput != nil, isTurnActive: isTurnActive)
+    }
+
+    /// `+` · settings · live status · Stop · Send. The toolbar takes the width the buttons leave and shrinks to it
+    /// (`ComposerToolbarLadder`); the buttons never go.
+    private var toolbarRow: some View {
+        HStack(spacing: ComposerMetrics.inputGap) {
+            if attachmentsInput != nil { attachMenu }
+            // Equal by data: a keystroke rebuilds the row but never re-runs the toolbar's body.
+            if let toolbar { toolbar.equatable().frame(maxWidth: .infinity) } else { Spacer(minLength: 0) }
+            if isTurnActive {
+                Button(action: interrupt) {
+                    Label { Text("Interrupt", bundle: .module) } icon: { Image(systemName: "stop.fill") }
+                }
+                .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.semibold)).composerCircle()
+                .keyboardShortcut(".", modifiers: .command)
+                .help(Text("Interrupt (Esc)", bundle: .module))
+                .accessibilityIdentifier("composer-interrupt")
+                .transition(.opacity.combined(with: .scale))
+            }
+            if Self.hasField && (!isTurnActive || showsSendWhileBusy) {
+                sendButton.transition(.opacity.combined(with: .scale))
+            }
+        }
+    }
 
     private func interrupt() { Task { await session.interrupt() } }
 
@@ -434,21 +451,27 @@ struct Composer: View {
 
     private var showsSendWhileBusy: Bool { ComposerState.showsSendWhileBusy(text: text, isTurnActive: isTurnActive) }
 
-    /// Send, alone while idle; beside Interrupt while a turn runs and there is text (the daemon queues it).
-    /// While a press waits for uploads it shows a spinner (and can't be pressed again); a send under way shows in the
-    /// transcript, not here.
+    /// Send: accent-tinted glass circle, dimmed (never hidden) while there is nothing to send, so nothing moves while typing; beside
+    /// Stop while a turn runs and there is text (the daemon queues it). While a press waits for uploads it shows a spinner
+    /// (and can't be pressed again); a send under way shows in the transcript, not here.
     private var sendButton: some View {
-        Button(action: send) {
+        let enabled = ComposerState.canSend(text: text, attachments: attachments, isSending: isBusy, isDisabled: isDisabled)
+        return Button(action: send) {
             Label { Text("Send", bundle: .module) } icon: {
                 if draft?.showsProgress == true {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: "arrow.up.circle.fill")
+                    Image(systemName: "arrow.up")
                 }
             }
         }
-        .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2).composerSquare()
-        .disabled(!ComposerState.canSend(text: text, attachments: attachments, isSending: isBusy, isDisabled: isDisabled))
+        .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.semibold)).foregroundStyle(.white)
+        .frame(width: ComposerMetrics.buttonSide, height: ComposerMetrics.buttonSide)
+        .contentShape(.circle)
+        // Prominent glass: the accent tints the circle's glass (the other buttons' plain glass), lighter while dimmed.
+        .glassEffect(.regular.tint(Color.accentColor.opacity(enabled ? 1 : 0.4)).interactive(enabled), in: .circle)
+        .disabled(!enabled)
+        .help(Text("Send (Return)", bundle: .module))
         .accessibilityIdentifier("composer-send")
     }
 
@@ -565,8 +588,10 @@ struct ComposerEmptyReport: Equatable {
 }
 
 extension View {
-    /// One `ComposerMetrics.buttonSide` square for the composer's icon buttons (+, Send, Stop).
-    func composerSquare() -> some View {
+    /// One `ComposerMetrics.buttonSide` glass circle for the toolbar row's icon buttons (`+`, Stop; #1071).
+    func composerCircle() -> some View {
         frame(width: ComposerMetrics.buttonSide, height: ComposerMetrics.buttonSide)
+            .contentShape(.circle)
+            .glassEffect(.regular.interactive(), in: .circle)
     }
 }

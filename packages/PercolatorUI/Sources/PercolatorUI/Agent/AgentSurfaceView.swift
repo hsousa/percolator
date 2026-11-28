@@ -79,12 +79,12 @@ public struct AgentSurfaceView: View {
     /// `LimitBannerModel.accountName`), `accountChoices` are the accounts the session can switch to
     /// (`LimitBannerModel.switchChoices`; a started session's switch asks first in the host; empty hides Switch account, as does a nil `onSwitchAccount`), and
     /// `onOpenURL` opens Get more usage's page (the app decides whether it really opens). `onOpenTasks` opens the Tasks
-    /// tab, with a task selected when given a key (nil hides the tasks chip and "Open in Tasks").
-    /// The status bar under the composer shows `statusBar` (nil hides it) and sends its picks to
+    /// tab, with a task selected when given a key (nil hides the tasks badge and "Open in Tasks").
+    /// The composer's toolbar row (#1071) shows `statusBar` (nil hides its settings and gauge) and sends its picks to
     /// `onPick`, which surfaces a refusal itself (the Mac app puts it in the window's alert).
     /// `slot` (the session's place in the build/test queue, read by the transcript only, so a queue push re-runs just it)
     /// shows on the activity line while a tool runs (#1073);
-    /// `context` (#630, read by the status bar itself: an `agent.context` tick re-runs only the bar) replaces
+    /// `context` (#630, read by the toolbar itself: an `agent.context` tick re-runs only it) replaces
     /// `statusBar.agent.context`.
     /// `onClear` runs `/clear` (a throw is shown
     /// inline in the composer); `sessionHooks` run `/archive`, `/rename`, `/diff` and `/fork` (`fork` is dropped where Fork isn't
@@ -177,6 +177,17 @@ public struct AgentSurfaceView: View {
         self.activity = activity
     }
 
+    /// The composer's toolbar row (#1071), kept across agents (its menus are AppKit pop-ups): per-agent state in
+    /// `surface.statusBar` (#794). Nil without a status input or `onPick`.
+    private var toolbar: ComposerToolbar? {
+        guard let statusBar, let onPick else { return nil }
+        let open = TasksGating.gated(onOpenTasks, provider: provider)
+        return ComposerToolbar(
+            input: statusBar, context: context, onPick: onPick, state: surface.statusBar,
+            runningTasks: { [session] in session.tasks.filter(\.isRunning).count },
+            onOpenTasks: open.map { open in { open(nil) } }, contextActions: contextActions)
+    }
+
     /// The gauge menu's facts and commands (#935). Failures go to the toast: a command sent from here is not the composer's.
     private var contextActions: ContextActions {
         let info = ProviderInfo.effective(provider)
@@ -266,7 +277,7 @@ public struct AgentSurfaceView: View {
                 session: session, isTurnActive: activity.isTurnActive, focus: shown.focus($composerFocused, for: session.agentID),
                 disabled: AgentSurfaceRules.composerDisabled(block: providerBlock),
                 initialText: draft, onSend: { [surface] in surface.follow(); onSent() }, onDraftChange: onDraftChange,
-                statusBar: statusBar, onPick: onPick, onClear: onClear,
+                toolbar: toolbar, onClear: onClear,
                 sessionHooks: composerSessionHooks, model: surface.composer,
                 projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
                 providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
@@ -281,16 +292,6 @@ public struct AgentSurfaceView: View {
             // responder while this surface wasn't the chosen one).
             .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
             .contentColumn()
-            if let statusBar, let onPick {
-                // Kept across agents (its menus are AppKit pop-ups): per-agent state in `surface.statusBar` (#794).
-                StatusBar(input: statusBar, context: context, onPick: onPick, state: surface.statusBar,
-                          tasksChip: AgentTasksChip(session: session, provider: provider, onOpenTasks: onOpenTasks),
-                          contextActions: contextActions)
-                    .contentColumn()
-            } else {
-                // No status bar: the chip keeps its own trailing line (none without a chip).
-                AgentTasksChip(session: session, provider: provider, onOpenTasks: onOpenTasks, standalone: true).contentColumn()
-            }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: startError)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: activity.modelProblem)

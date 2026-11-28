@@ -2,17 +2,16 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// Under the composer: the model, effort and permission mode menus on the left; live status on the right:
-/// background-tasks chip, usage gauge (opening `UsagePopover`) in the trailing corner (#933). A pick shows a spinner by its menu while
-/// `onPick` runs; `onPick` surfaces a refusal itself (the Mac app puts it in the window's alert). It re-reads the
-/// clock every 30 s, so reset times, elapsed ticks and "updated … ago" stay current.
-struct StatusBar: View {
+/// The composer bubble's toolbar row between `+` and Stop/Send (#1071): the model, effort and permission mode menus on the
+/// left, live status on the right (`LiveStatus`: running-tasks badge, a critical plan-limit chip, the context gauge with its
+/// menu). A pick shows a spinner by its menu while `onPick` runs; `onPick` surfaces a refusal itself (the Mac app puts it
+/// in the window's alert). It re-reads the clock every 30 s, so reset times and "updated … ago" stay current. Kept across
+/// agents (its menus are AppKit pop-ups): per-agent state in `state` (#794).
+struct ComposerToolbar: View {
     enum Field: Hashable { case model, effort, mode }
 
-    /// The gap between items, wide enough to hold a pick's spinner so it never moves the bar.
+    /// The gap between items, wide enough to hold a pick's spinner so it never moves the row.
     static let itemSpacing = Spacing.l
-    /// Under the bar, to the window's edge (more than the composer's gap above it, #947).
-    static let bottomGap = ComposerMetrics.gapBelowBar
 
     let input: StatusBarModel.Input
     /// Read here, not by the host (#630): replaces `input.agent.context`, so an `agent.context` tick re-runs only this view.
@@ -22,11 +21,13 @@ struct StatusBar: View {
     let state: StatusBarState
     /// Where each menu's value comes from, as its hover text (New Session, #866); nil: no hover text.
     var source: ((Field) -> String?)?
-    /// The background-tasks chip (#363), before the gauge.
-    var tasksChip: AgentTasksChip?
+    /// Running background tasks, read here so a task change re-runs only this view (already gated by `TasksGating`).
+    var runningTasks: (@MainActor () -> Int)?
+    /// Opens the tasks tab (the badge's click); nil: no badge.
+    var onOpenTasks: (() -> Void)?
     /// What the gauge's menu offers and runs (#935); nil: the gauge opens Usage & limits directly.
     var contextActions: ContextActions?
-    /// The provider + account menu leading the bar (New Session); nil: none.
+    /// The provider + account menu leading the row (New Session); nil: none.
     var account: ProviderAccountPicker?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -35,59 +36,56 @@ struct StatusBar: View {
     var body: some View {
         Perf.client.emitEvent(Perf.Name.viewBody, "statusbar")
         let input = input.reading(context: context.map { $0() })
-        return TimelineView(.periodic(from: .now, by: 30)) { [input] context in
-            let model = StatusBarModel(input, now: context.date)
-            // The first step that fits the bar's own width (#937): `ViewThatFits` measures each, so a narrow Mac agent
-            // view and an iPhone shrink alike.
+        let running = onOpenTasks == nil ? 0 : runningTasks?() ?? 0
+        return TimelineView(.periodic(from: .now, by: 30)) { [input] timeline in
+            let model = StatusBarModel(input, now: timeline.date)
+            // The first step that fits the row's own width: `ViewThatFits` measures each, so a narrow Mac agent view and
+            // an iPhone shrink alike.
             ViewThatFits(in: .horizontal) {
-                content(model, .full)
-                content(model, .shortGauge)
-                content(model, .tasksCount)
-                content(model, .mergedSettings)
+                ForEach(ComposerToolbarLadder.allCases, id: \.self) { step in
+                    content(model, LiveStatus(model, runningTasks: running, step: step), step)
+                }
             }
         }
         .onChange(of: StatusBarStateIdentity(state: state)) { old, _ in old.state.endPresentations() }
         .onDisappear { state.endPresentations() }
     }
 
-    private func content(_ model: StatusBarModel, _ step: StatusBarLadder) -> some View {
+    private func content(_ model: StatusBarModel, _ status: LiveStatus, _ step: ComposerToolbarLadder) -> some View {
         HStack(spacing: Self.itemSpacing) {
             if let account { account.statusBarStyle() }
             if model.showsModels {
-                modelMenu(model, merged: step.mergesSettings && model.showsEffort)
-                    .overlay(alignment: .leading) { spinner(.model, alsoFor: step.mergesSettings ? .effort : nil) }
+                modelMenu(model, merged: step.compactsSettings && model.showsEffort)
+                    .overlay(alignment: .leading) { spinner(.model, alsoFor: step.compactsSettings ? .effort : nil) }
                     .transition(.opacity)
             }
-            if model.showsEffort && !step.mergesSettings {
+            if model.showsEffort && !step.compactsSettings {
                 effortMenu(model).overlay(alignment: .leading) { spinner(.effort) }
                     .transition(.opacity)
             }
             if model.showsModes {
-                modeMenu(model).overlay(alignment: .leading) { spinner(.mode) }
+                modeMenu(model, glyph: step.compactsSettings).overlay(alignment: .leading) { spinner(.mode) }
                     .transition(.opacity)
             }
-            Spacer(minLength: Spacing.m)
-            if let tasksChip { tasksChip.compacted(step.showsTasksCountOnly) }
-            if let chip = model.limitChip {
-                limitChipButton(chip, model, short: step.showsTasksCountOnly).transition(.opacity)
+            Spacer(minLength: 0)
+            if let count = status.tasksBadge, let onOpenTasks {
+                TasksBadge(running: count, action: onOpenTasks).transition(.opacity)
             }
-            if model.showsUsage { usageButton(model, short: step.dropsGaugeWindow).transition(.opacity) }
+            if let chip = status.limitChip { limitChipButton(chip, model).transition(.opacity) }
+            if status.showsGauge { usageButton(model, status).transition(.opacity) }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModes)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsUsage)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModels)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsEffort)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.limitChip)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: status)
         .font(ComposerMetrics.statusBarFont)
         .foregroundStyle(.secondary)
         .frame(height: ComposerMetrics.statusBarRowHeight)
-        .padding(.horizontal, Spacing.xl)
-        .padding(.bottom, Self.bottomGap)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("status-bar")
+        .accessibilityIdentifier("composer-toolbar")
     }
 
-    /// Overlaid in the gap before its menu (the mode menu's sits in the bar's inset), so it takes no layout space.
+    /// Overlaid in the gap before its menu, so it takes no layout space.
     @ViewBuilder
     private func spinner(_ field: Field, alsoFor other: Field? = nil) -> some View {
         if pending == field || (other != nil && pending == other) {
@@ -99,7 +97,8 @@ struct StatusBar: View {
 
     // MARK: Menus
 
-    private func modeMenu(_ model: StatusBarModel) -> some View {
+    /// `glyph` (ladder step ①): the label is the mode's symbol, its name spoken and in the tooltip.
+    private func modeMenu(_ model: StatusBarModel, glyph: Bool) -> some View {
         Menu {
             ForEach(model.modes, id: \.self) { mode in
                 item(isOn: model.checkedMode == mode, id: "status-mode-\(mode)", field: .mode, pick: model.pickMode(mode)) {
@@ -107,14 +106,14 @@ struct StatusBar: View {
                 }
             }
         } label: {
-            StatusMenuLabel(text: model.modeLabel)
+            StatusMenuLabel(text: model.modeLabel, symbol: glyph ? StatusBarModel.modeSymbol(model.checkedMode) : nil)
         }
         .statusMenu(disabled: pending != nil)
-        .help(source?(.mode) ?? "")
+        .help(source?(.mode) ?? (glyph ? model.modeLabel : ""))
         .accessibilityIdentifier("status-mode")
     }
 
-    /// `merged` (#937): effort joins the menu as a submenu and the label names both; the ids stay.
+    /// `merged` (ladder step ①): effort joins the menu as a submenu and the label names both; the ids stay.
     private func modelMenu(_ model: StatusBarModel, merged: Bool = false) -> some View {
         Menu {
             if let note = model.modelProblemNote {
@@ -189,26 +188,28 @@ struct StatusBar: View {
 
     // MARK: Usage
 
-    /// The plan-limit chip (#936): glyph + capsule carry the level without colour; a click opens Usage & limits.
-    private func limitChipButton(_ chip: StatusBarModel.LimitChip, _ model: StatusBarModel, short: Bool) -> some View {
+    /// A critical plan limit's chip (#936; a warning one merges into the gauge): glyph + capsule carry the level without
+    /// colour; a click opens Usage & limits.
+    private func limitChipButton(_ chip: StatusBarModel.LimitChip, _ model: StatusBarModel) -> some View {
         @Bindable var state = state
         return Button { state.showsUsage = true } label: {
             HStack(spacing: Spacing.xs) {
                 Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).accessibilityHidden(true)
-                Text(verbatim: short ? chip.shortText : chip.text).monospacedDigit().lineLimit(1)
+                Text(verbatim: chip.shortText).monospacedDigit().lineLimit(1)
                     .contentTransition(.numericText())
             }
             .foregroundStyle(chip.level.style)
-            .statusCapsule(AnyShapeStyle(chip.level.style.opacity(chip.level == .critical ? 0.15 : 0.1)))
+            .statusCapsule(AnyShapeStyle(chip.level.style.opacity(0.15)))
         }
         .buttonStyle(.borderless)
         .fixedSize()
+        .help(chip.text)
         .accessibilityLabel(Text(verbatim: chip.spoken))
         .accessibilityIdentifier("status-limit")
         .popover(isPresented: $state.showsUsage, arrowEdge: .top) { UsagePopover(model: model) }
     }
 
-    private func usageButton(_ model: StatusBarModel, short: Bool) -> some View {
+    private func usageButton(_ model: StatusBarModel, _ status: LiveStatus) -> some View {
         @Bindable var state = state
         let menu = contextActions.map { $0.menu(header: model.gaugeHeader) }
         return Menu {
@@ -227,17 +228,18 @@ struct StatusBar: View {
             Button { state.showsUsage = true } label: { Text("Usage & limits…", bundle: .module) }
                 .accessibilityIdentifier("status-context-usage")
         } label: {
-            GaugeMenuLabel(model: model, short: short)
+            GaugeMenuLabel(status: status, fraction: model.contextFraction ?? 0)
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)
         .menuIndicator(.hidden)
         .fixedSize()
+        .help(model.gaugeHeader)
         .accessibilityLabel(Text("Context", bundle: .module))
-        .accessibilityValue(Text(verbatim: model.gaugeSpoken))
+        .accessibilityValue(Text(verbatim: status.spoken))
         .accessibilityIdentifier("status-usage")
         // With the limit chip showing, the popover anchors on the chip (the click that opens it).
-        .popover(isPresented: model.limitChip == nil ? $state.showsUsage : .constant(false), arrowEdge: .top) {
+        .popover(isPresented: status.limitChip == nil ? $state.showsUsage : .constant(false), arrowEdge: .top) {
             UsagePopover(model: model)
         }
         .confirmationDialog(
@@ -252,56 +254,88 @@ struct StatusBar: View {
     }
 }
 
-/// The gauge's label: ring, level glyph, figure and (critical) the Compact capsule. A macOS `Menu` label keeps only text
-/// and SF Symbol images, so a drawn ring and a capsule background vanish (#947): `GaugeMenuLabel` hands the menu this
-/// view rendered as an image.
+/// The running background tasks' count badge (#1071): a click opens the tasks tab.
+struct TasksBadge: View {
+    let running: Int
+    let action: () -> Void
+
+    var body: some View {
+        let label = String(localized: "\(running) running", bundle: #bundle)
+        Button(action: action) {
+            HStack(spacing: Spacing.xs) {
+                Image(systemName: "list.bullet.rectangle").imageScale(.small).accessibilityHidden(true)
+                Text(verbatim: "\(running)").monospacedDigit().contentTransition(.numericText())
+            }
+            .font(ComposerMetrics.statusBarFont)
+            .statusCapsule(AnyShapeStyle(Color.accentColor.opacity(0.15)))
+            .contentShape(Capsule().inset(by: -Spacing.xs))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.accentColor)
+        .fixedSize()
+        .help(Text("Background tasks: \(label)", bundle: .module))
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityIdentifier("tasks-chip")
+    }
+}
+
+/// The gauge's label (`LiveStatus`): ring, the figure and "Compact" past normal, a merged warning limit. A macOS `Menu`
+/// label keeps only text and SF Symbol images, so a drawn ring and a capsule background vanish (#947): `GaugeMenuLabel`
+/// hands the menu this view rendered as an image.
 struct GaugeLabel: View {
-    let model: StatusBarModel
-    let short: Bool
+    let status: LiveStatus
+    /// Context used (0...1), the ring's fill.
+    let fraction: Double
 
     var body: some View {
         HStack(spacing: Spacing.xs) {
-            UsageRing(fraction: model.contextFraction ?? 0, level: model.level)
-            if model.level != .normal {
-                Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).foregroundStyle(model.level.style)
+            if status.showsRing { UsageRing(fraction: fraction, level: status.level) }
+            if let figure = status.figure {
+                Text(verbatim: figure).monospacedDigit().fontWeight(.medium).foregroundStyle(status.level.style)
             }
-            Text(verbatim: short ? model.gaugeShortFigure : model.gaugeFigure).monospacedDigit()
-                .fontWeight(model.level == .normal ? .regular : .medium)
-                .foregroundStyle(model.level == .normal ? AnyShapeStyle(.primary) : model.level.style)
-            if model.level == .critical {
-                Text("Compact", bundle: .module).fontWeight(.medium).foregroundStyle(model.level.style)
+            if status.showsCompact {
+                Text("Compact", bundle: .module).fontWeight(.medium).foregroundStyle(status.level.style)
+            }
+            if let limit = status.mergedLimit {
+                Image(systemName: "exclamationmark.triangle.fill").imageScale(.small)
+                    .foregroundStyle(StatusBarModel.Level.warning.style)
+                Text(verbatim: limit).monospacedDigit().fontWeight(.medium).foregroundStyle(StatusBarModel.Level.warning.style)
             }
         }
         .font(ComposerMetrics.statusBarFont)
-        .statusCapsule(
-            model.level == .critical ? AnyShapeStyle(model.level.style.opacity(0.15)) : AnyShapeStyle(.clear),
-            padding: model.level == .critical ? Spacing.m : 0)
+        .statusCapsule(fill, padding: status.level == .normal && status.mergedLimit == nil ? 0 : Spacing.m)
+    }
+
+    private var fill: AnyShapeStyle {
+        if status.level != .normal { return AnyShapeStyle(status.level.style.opacity(0.15)) }
+        if status.mergedLimit != nil { return AnyShapeStyle(StatusBarModel.Level.warning.style.opacity(0.1)) }
+        return AnyShapeStyle(.clear)
     }
 }
 
 /// What the `Menu` shows for the gauge: the label itself on iOS, an image of it on macOS (see `GaugeLabel`).
 struct GaugeMenuLabel: View {
-    let model: StatusBarModel
-    let short: Bool
+    let status: LiveStatus
+    let fraction: Double
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         #if os(macOS)
-        if let image = Self.image(model: model, short: short, scheme: colorScheme, scale: displayScale) {
+        if let image = Self.image(status: status, fraction: fraction, scheme: colorScheme, scale: displayScale) {
             Image(nsImage: image)
         } else {
-            GaugeLabel(model: model, short: short)
+            GaugeLabel(status: status, fraction: fraction)
         }
         #else
-        GaugeLabel(model: model, short: short)
+        GaugeLabel(status: status, fraction: fraction)
         #endif
     }
 
     #if os(macOS)
     /// The label drawn with `scheme`'s colours (nil: nothing to draw).
-    @MainActor static func image(model: StatusBarModel, short: Bool, scheme: ColorScheme, scale: CGFloat) -> NSImage? {
-        let renderer = ImageRenderer(content: GaugeLabel(model: model, short: short).environment(\.colorScheme, scheme))
+    @MainActor static func image(status: LiveStatus, fraction: Double, scheme: ColorScheme, scale: CGFloat) -> NSImage? {
+        let renderer = ImageRenderer(content: GaugeLabel(status: status, fraction: fraction).environment(\.colorScheme, scheme))
         renderer.scale = scale
         return renderer.nsImage
     }
@@ -319,22 +353,35 @@ struct ContextActions {
     var compact: () -> Void
     var clear: () -> Void
 
+    /// Everything but the commands: what the menu's rules read (`ComposerToolbar`'s equality).
+    var facts: Facts {
+        Facts(providerListsCommands: providerListsCommands, known: known, canClear: canClear, disabled: disabled, isTurnActive: isTurnActive)
+    }
+
+    struct Facts: Equatable {
+        var providerListsCommands: Bool
+        var known: [String]
+        var canClear: Bool
+        var disabled: ComposerDisabledReason?
+        var isTurnActive: Bool
+    }
+
     func menu(header: String) -> ContextMenuModel {
         .make(header: header, providerListsCommands: providerListsCommands, known: known, canClear: canClear,
               disabled: disabled, isTurnActive: isTurnActive)
     }
 }
 
-/// The status bar's per-agent state (ADR 0016, #794), held by `AgentSurfaceState`: one status bar, and its menus' AppKit
+/// The toolbar row's per-agent state (ADR 0016, #794), held by `AgentSurfaceState`: one toolbar, and its menus' AppKit
 /// pop-up buttons, is kept across agents. A pick in flight is its agent's wherever it lands.
 @MainActor @Observable final class StatusBarState {
     /// The field whose pick is in flight: its spinner shows and every menu is disabled.
-    private(set) var pending: StatusBar.Field?
+    private(set) var pending: ComposerToolbar.Field?
     var showsUsage = false
     /// Clear's confirmation is showing (#935).
     var confirmsClear = false
 
-    func run(_ field: StatusBar.Field, _ pick: AgentSettings, _ onPick: @escaping (AgentSettings) async -> Void) {
+    func run(_ field: ComposerToolbar.Field, _ pick: AgentSettings, _ onPick: @escaping (AgentSettings) async -> Void) {
         pending = field
         Task {
             await onPick(pick)
@@ -342,7 +389,7 @@ struct ContextActions {
         }
     }
 
-    /// The usage popover belongs to the bar showing this agent: it ends when the bar stops showing it, so it never
+    /// The usage popover belongs to the toolbar showing this agent: it ends when the toolbar stops showing it, so it never
     /// reopens on its own when the agent shows again.
     func endPresentations() {
         showsUsage = false
@@ -350,7 +397,7 @@ struct ContextActions {
     }
 }
 
-/// Changes when the bar is handed another agent's state.
+/// Changes when the toolbar is handed another agent's state.
 struct StatusBarStateIdentity: Equatable {
     let state: StatusBarState
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.state === rhs.state }
@@ -388,6 +435,8 @@ struct StatusMenuLabel: View {
     let text: String
     /// The error tone (#814: the provider refused the model it names).
     var warning = false
+    /// Shown instead of the text (the compact toolbar's mode glyph, #1071); the text is then spoken.
+    var symbol: String?
     @Environment(\.isEnabled) private var isEnabled
 
     /// The text's and the chevron's levels: primary and secondary, or tertiary and quaternary while disabled.
@@ -401,6 +450,9 @@ struct StatusMenuLabel: View {
             if warning, isEnabled {
                 Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).foregroundStyle(.statusError).accessibilityHidden(true)
                 Text(verbatim: text).foregroundStyle(.statusError)
+            } else if let symbol {
+                Image(systemName: symbol).foregroundStyle(emphasis.text.style)
+                    .accessibilityLabel(Text(verbatim: text))
             } else {
                 Text(verbatim: text).foregroundStyle(emphasis.text.style)
             }
@@ -425,7 +477,7 @@ extension StatusMenuLabel.Emphasis {
 }
 
 extension View {
-    /// The bar's one capsule: same height, side padding and weight for everything drawn in one.
+    /// The toolbar's one capsule: same height, side padding and weight for everything drawn in one.
     func statusCapsule(_ fill: AnyShapeStyle, padding: CGFloat = Spacing.m) -> some View {
         fontWeight(.medium)
             .padding(.horizontal, padding)
@@ -444,5 +496,17 @@ private extension View {
             .tint(.primary)
             .fixedSize()
             .disabled(disabled)
+    }
+}
+
+/// Inside the composer the toolbar is rebuilt on every keystroke: equal by what it shows (input, the agent's state, which
+/// readers and actions exist, the gauge menu's facts, the account menu), never by its closures, which never compare equal.
+/// The composer draws it `.equatable()`, so its body re-runs only when one of those changes.
+extension ComposerToolbar: @MainActor Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.input == rhs.input && lhs.state === rhs.state
+            && (lhs.context == nil) == (rhs.context == nil) && (lhs.source == nil) == (rhs.source == nil)
+            && (lhs.runningTasks == nil) == (rhs.runningTasks == nil) && (lhs.onOpenTasks == nil) == (rhs.onOpenTasks == nil)
+            && lhs.contextActions?.facts == rhs.contextActions?.facts && lhs.account?.shown == rhs.account?.shown
     }
 }

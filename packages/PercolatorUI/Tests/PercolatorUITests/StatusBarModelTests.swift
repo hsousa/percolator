@@ -57,7 +57,7 @@ import Testing
         let read = input.reading(context: .some(current))
         #expect(read.agent.context == current, "`agent.context` is newer than the session's agent")
         #expect(StatusBarModel(read, now: Self.now).gaugeText == "50%")
-        #expect(input.reading(context: .some(nil)).agent.context == nil)
+        #expect(input.reading(context: .some(nil)).agent.context == nil, "a read nil clears")
     }
 
     // MARK: Labels
@@ -167,18 +167,6 @@ import Testing
         #expect(Self.model(limitActive: true).level == .normal)
     }
 
-    @Test func theGaugeFigureIsUsedOverWindow() {
-        #expect(Self.model(Self.agent(context: ContextUsage(usedTokens: 68_000, windowTokens: 200_000))).gaugeFigure == "68k / 200k")
-        #expect(Self.model(Self.agent(context: ContextUsage(usedTokens: 68_000))).gaugeFigure == "68k")
-        #expect(Self.model().gaugeFigure == "—")
-    }
-
-    @Test func theNarrowGaugeDropsTheWindow() {
-        #expect(Self.model(Self.agent(context: ContextUsage(usedTokens: 68_000, windowTokens: 200_000))).gaugeShortFigure == "68k")
-        #expect(Self.model(Self.agent(context: ContextUsage(usedTokens: 68_000))).gaugeShortFigure == "68k")
-        #expect(Self.model().gaugeShortFigure == "—")
-    }
-
     @Test func theMergedMenuNamesModelAndEffortAndKeepsTheChecks() {
         let settings = AgentSettings(model: "opus", effort: "high")
         let merged = Self.model(Self.agent(settings: settings, effective: settings))
@@ -191,15 +179,6 @@ import Testing
     @Test func theMergedLabelIsJustTheModelWithoutAnEffort() {
         let none = Self.model()
         #expect(none.mergedSettingsLabel == none.modelLabel)
-    }
-
-    @Test func theLadderStepsAccumulateInOrder() {
-        #expect(StatusBarLadder.allCases == [.full, .shortGauge, .tasksCount, .mergedSettings])
-        let flags: [(StatusBarLadder) -> Bool] = [\.dropsGaugeWindow, \.showsTasksCountOnly, \.mergesSettings]
-        for step in StatusBarLadder.allCases {
-            // Step n turns on exactly the first n flags.
-            #expect(flags.map { $0(step) } == flags.indices.map { $0 < step.rawValue })
-        }
     }
 
     @Test func theGaugeSpokenValueNamesTheLevelAtWarningAndCritical() {

@@ -2,7 +2,7 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// What the status bar under the composer shows and sends: the model, effort and mode labels and menus, the usage gauge
+/// What the composer's toolbar row shows and sends (#1071): the model, effort and mode labels and menus, the usage gauge
 /// and its popover rows, and the merged settings a pick sends. Pure, so the wording and the merges are tested; `now`,
 /// `locale` and `timeZone` are injected for that.
 public struct StatusBarModel: Equatable, Sendable {
@@ -41,8 +41,8 @@ public struct StatusBarModel: Equatable, Sendable {
             self.limitActive = limitActive
         }
 
-        /// The input with the context the bar reads itself (`StatusBar`, #630): a given value (nil too) replaces
-        /// `agent.context`, which `agent` lags behind; none keeps it.
+        /// The input with the values the toolbar reads itself (`ComposerToolbar`): a given value (nil too) replaces the
+        /// host's; none keeps it. `context` (#630) is current with `agent.context`, which `agent` lags behind.
         func reading(context: ContextUsage?? = .none) -> Self {
             var input = self
             if case .some(let context) = context { input.agent.context = context }
@@ -145,11 +145,7 @@ public struct StatusBarModel: Equatable, Sendable {
     public let contextFraction: Double?
     /// The gauge's level: context only (the plan limits have their own chip).
     public let level: Level
-    /// The gauge's text: "68k / 200k", "68k" while the window is unknown, a dash before the first reply.
-    public let gaugeFigure: String
-    /// The gauge's text without the window (the narrow bar, #937): "68k", a dash before the first reply.
-    public let gaugeShortFigure: String
-    /// The merged model and effort menu's label (#937): "Opus · High"; just the model while the effort is unknown or absent.
+    /// The merged model and effort menu's label (the compact toolbar, #1071): "Opus · High"; just the model while the effort is unknown or absent.
     public let mergedSettingsLabel: String
     /// The gauge's accessibility value: "68k of 200k used, 34%", plus ", warning" / ", critical" at those levels.
     public let gaugeSpoken: String
@@ -258,11 +254,6 @@ public struct StatusBarModel: Equatable, Sendable {
             : nil
 
         level = contextLevel
-        gaugeFigure = context.map { usage in
-            let used = Self.tokens(usage.usedTokens)
-            return usage.windowTokens.map { "\(used) / \(Self.tokens($0))" } ?? used
-        } ?? Self.dash
-        gaugeShortFigure = context.map { Self.tokens($0.usedTokens) } ?? Self.dash
         mergedSettingsLabel = showsEffort && checkedEffort != nil ? "\(modelLabel) · \(effortLabel)" : modelLabel
         let levelWord: String? = switch level {
         case .normal: nil

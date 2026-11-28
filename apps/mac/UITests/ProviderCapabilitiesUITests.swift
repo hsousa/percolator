@@ -57,7 +57,7 @@ final class ProviderCapabilitiesUITests: PercolatorUITestCase {
         waitForReply()
         XCTAssertFalse(element("composer-unknown-command").exists, "Codex's /nonsense got the unknown-command note")
 
-        XCTAssertTrue(element("status-bar").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("composer-toolbar").waitForExistence(timeout: 10))
         XCTAssertFalse(element("status-usage").exists, "a provider without usage windows shows the usage button")
 
         element("status-mode").click()

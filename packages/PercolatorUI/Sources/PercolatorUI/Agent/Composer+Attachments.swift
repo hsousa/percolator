@@ -20,7 +20,7 @@ extension Composer {
             Label { Text("Attach", bundle: .module) } icon: { Image(systemName: "plus") }
         }
         .menuStyle(.button).buttonStyle(.plain).labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize()
-        .font(.title3).composerSquare()
+        .font(.body.weight(.semibold)).composerCircle()
         .disabled(isDisabled)
         .help(Text("Attach files or images", bundle: .module))
         .accessibilityIdentifier("composer-add")

@@ -26,7 +26,16 @@ public struct ProviderAccountPicker: View {
 
     private var inStatusBar = false
 
-    /// As a status bar item: no form label or system indicator, the bar's font, primary text like its other menus.
+    /// What the menu shows (the toolbar's equality, #1071): its id, groups and current pick.
+    struct Shown: Equatable {
+        var id: String
+        var groups: [ProviderAccountGroup]
+        var selection: ProviderAccountChoice
+    }
+
+    var shown: Shown { Shown(id: identifier, groups: groups, selection: selection) }
+
+    /// As a toolbar row item (#1071): no form label or system indicator, the row's font, primary text like its other menus.
     func statusBarStyle() -> Self {
         var copy = self
         copy.inStatusBar = true

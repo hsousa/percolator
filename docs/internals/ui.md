@@ -49,6 +49,13 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 - Overlay priority (`SimulatorOverlay.make`): unavailable > fused > notBooted > attachFailed (explicit `attachError`, never keyed off `attachment == nil`) > decodeFailed > elsewhere > connecting > noPicture > none. Recover for fused+attachFailed; Retry/Show Here -> `actions.retryDecode`.
 - Screenshot toast: rules pure in `SimulatorToastFullResolution` (which PNG saves: `simulator-picture.md`). Layout `ViewThatFits` wide, else compact with stacked buttons (never truncated). Saved file: `simulator-toast-saved` (value = path) + Reveal (any host: files are on this Mac).
 
+## Composer toolbar (#1071)
+
+- One glass bubble: notice / failure / attachment strip, field (full width), then the toolbar row `+` · `ComposerToolbar` (model / effort / mode menus, live status) · Stop · Send. Nothing of the composer sits outside the bubble (New Session's palette page too). `+`, Stop and Send are glass circles that never drop; Send is accent-tinted glass, dimmed (never hidden) while `ComposerState.canSend` is false; Stop shows while a turn runs, Send beside it only with text (`showsSendWhileBusy`).
+- Narrowing: `ComposerToolbarLadder`, the first step whose row fits the width the buttons leave (`ViewThatFits`): ① model + effort merge (`mergedSettingsLabel`, effort a submenu), the mode menu shows `StatusBarModel.modeSymbol` (name spoken + tooltip) ② tasks badge hides ③ ring hides while context is normal. Ids never change across steps.
+- `LiveStatus` (one gauge item, `status-usage`): normal = ring only; warning/critical = ring + percent in the level's tint, critical adds "Compact" and a capsule; a warning plan limit merges in (⚠ + `LimitChip.shortText`, spoken after the gauge's value); a critical limit (behind pace or in force) keeps its own chip `status-limit`, which the popover then anchors on. Tasks badge `tasks-chip` = running count only (none when nothing runs). The gauge item hides only when nothing is left to show.
+- No queue text in the composer: the transcript's activity line shows the xcslot wait (#1073).
+
 ## Gauge menu (#935)
 
 - Click on the context gauge = native `Menu`: header (`StatusBarModel.gaugeHeader`), Compact (sends `/compact` as a prompt), Clear (composer's `onClear` = `agent.clear`; "New Chat" for a provider that reports no slash commands, i.e. Codex), Usage & limits… (opens `UsagePopover`). Rules pure in `ContextMenuModel`: with a non-empty provider command list an item shows only if the list has it (empty list = not reported yet: shown).

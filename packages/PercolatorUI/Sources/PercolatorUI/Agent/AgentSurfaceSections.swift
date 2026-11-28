@@ -113,37 +113,3 @@ enum SlotNoteTicker {
         }
     }
 }
-
-/// The background-tasks chip (#363: at the status bar's trailing end until #849): reads `session.tasks`, so a task change
-/// re-runs only it.
-struct AgentTasksChip: View {
-    let session: AgentSession
-    let provider: ProviderInfo?
-    let onOpenTasks: ((String?) -> Void)?
-    /// On a line of its own, trailing (no status bar under the composer).
-    var standalone = false
-    /// Only the count (#937: the narrow status bar).
-    var compact = false
-
-    func compacted(_ compact: Bool) -> Self {
-        var copy = self
-        copy.compact = compact
-        return copy
-    }
-
-    var body: some View {
-        if let chip = TasksGating.gated(TasksChipModel(tasks: session.tasks), provider: provider),
-           let open = TasksGating.gated(onOpenTasks, provider: provider) {
-            if standalone {
-                HStack {
-                    Spacer()
-                    TasksChip(model: chip) { open(nil) }
-                }
-                .padding(.horizontal, Spacing.xl)
-                .padding(.bottom, Spacing.s)
-            } else {
-                TasksChip(model: chip, action: { open(nil) }, compact: compact)
-            }
-        }
-    }
-}

@@ -437,12 +437,12 @@ final class SlashCommandsUITests: PercolatorUITestCase {
 
         let composer = element("composer")
         let field = element("composer-field")
-        let statusBar = element("status-bar")
+        let toolbar = element("composer-toolbar")
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
-        XCTAssertTrue(statusBar.waitForExistence(timeout: 10))
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 10))
         field.click()
         waitUntilStill(composer)
-        let before = (composer: composer.frame, field: field.frame, status: statusBar.frame)
+        let before = (composer: composer.frame, field: field.frame, toolbar: toolbar.frame)
 
         field.typeText("/c")
         let popover = element("slash-popover")
@@ -451,7 +451,7 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         XCTAssertEqual(composer.frame, before.composer, "the popover never resizes or moves the composer")
         XCTAssertEqual(field.frame.minY, before.field.minY, "the field stays put")
         XCTAssertEqual(field.frame.height, before.field.height)
-        XCTAssertEqual(statusBar.frame, before.status, "the status bar below stays put")
+        XCTAssertEqual(toolbar.frame, before.toolbar, "the toolbar row below the field stays put")
 
         let shown = popover.frame
         XCTAssertLessThanOrEqual(shown.maxY, field.frame.minY, "the popover's bottom is above the field")

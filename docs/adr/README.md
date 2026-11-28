@@ -34,3 +34,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0028](0028-conversation-store-schema.md) Conversation store schema: own ids, item-index positions, rows rewritten until turn end, blobs by hash, head+tail tool output (#868)
 - [0029](0029-vm-ui-tests-in-xcslot.md) Any project's Mac UI tests run in a Tart VM driven by xcslot; the shim routes them, Tart optional (#1012)
 - [0030](0030-xcslot-standalone-tool-daemon-api-client.md) xcslot is a standalone tool; percolatord is a client of its JSON API; one store per Percolator home; amends 0013, 0027, 0029 (#1046)
+- [0031](0031-xcode-choice-per-project-and-session.md) The Xcode is chosen per session, project or repo `.xcode-version`, by version; xcslot owns Xcode discovery, images per installed Xcode, runtime-aware sims; amends 0027, 0029 (#1053)

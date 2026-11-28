@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import Slots
 import SlotsClient
 import Synchronization
 import Testing
@@ -121,7 +122,9 @@ final class CatalogSimctl: SimctlRunning, Sendable {
 
     private struct SetupFailed: Error {}
 
-    private static func run(_ simctl: CatalogSimctl, config: String? = nil, _ body: (Rig) async throws -> Void) async throws {
+    private static func run(
+        _ simctl: CatalogSimctl, config: String? = nil, xcodes: FakeXcodeListing? = nil, _ body: (Rig) async throws -> Void
+    ) async throws {
         let sims = FakeSimRegistry()
         // As xcslot: the type's private simulator of the label, created once, then reused.
         sims.update { state in
@@ -145,7 +148,7 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         let environment = values
         let daemon = try await Daemon(
             paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),
-            simctl: simctl, simWorkerFactory: { _ in StubWorker() }, simulatorStatePollInterval: .seconds(3600), simulatorRegistry: sims)
+            xcodeListing: xcodes, simctl: simctl, simWorkerFactory: { _ in StubWorker() }, simulatorStatePollInterval: .seconds(3600), simulatorRegistry: sims)
         try await daemon.start()
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         do {
@@ -223,6 +226,19 @@ final class CatalogSimctl: SimctlRunning, Sendable {
             #expect(Self.owned(try await rig.list(rig.first.session.id)) == [device.udid])
             let second = try await rig.list(rig.second.session.id)
             #expect(Self.owned(second).isEmpty)
+        }
+    }
+
+    /// #1065: the sim is for the Xcode the session's builds get (its or its project's choice, #1066), not the daemon's.
+    @Test func ensureRunsUnderTheSessionsXcode() async throws {
+        let xcodes = FakeXcodeListing([InstalledXcode(path: "/Applications/Xcode-26.4.app", version: "26.4", build: "26E100")])
+        try await Self.run(CatalogSimctl(), xcodes: xcodes) { rig in
+            _ = try await rig.ensure(rig.second.session.id)
+            #expect(rig.ensureEnvironments.last == ["XCSLOT_SIM_ENSURE_WAIT": "30"], "no choice: xcslot's own rules")
+            _ = try await rig.client.request(.sessionSetXcode(SessionXcodeParams(sessionID: rig.first.session.id, xcode: "26.4")))
+            _ = try await rig.ensure(rig.first.session.id)
+            #expect(rig.ensureEnvironments.last
+                == ["XCSLOT_SIM_ENSURE_WAIT": "30", "DEVELOPER_DIR": "/Applications/Xcode-26.4.app/Contents/Developer"])
         }
     }
 

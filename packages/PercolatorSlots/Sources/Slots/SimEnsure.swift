@@ -94,7 +94,8 @@ public enum SimEnsureError: Error, Sendable, Equatable {
         switch self {
         case .unknownType(let type): "no simulator device type named '\(type)'"
         case .unknownRuntime(let spec): "no available simulator runtime matches '\(spec)'"
-        case .noRuntime(let type, nil): "no available iOS runtime supports '\(type)'; install one (Xcode > Settings > Components)"
+        case .noRuntime(let type, nil):
+            "no available iOS runtime supports '\(type)' that the active Xcode runs; install one (Xcode > Settings > Components)"
         case .noRuntime(let type, let spec?): "runtime '\(spec)' does not support '\(type)'"
         case .ownedElsewhere(let udid, let worktree): "simulator \(udid) belongs to \(worktree); pick another name"
         }
@@ -114,14 +115,14 @@ public struct SimNamedPlan: Sendable, Equatable {
 
 /// Pure decisions of `xcslot sim ensure` (I/O in `Sources/xcslot/SimCommand.swift`).
 public enum SimEnsure {
-    /// Name match: available devices called exactly `name` (on the `runtime` spec's runtime when given), this
-    /// worktree's own first, else the newest runtime's. A device on a removed runtime (`isAvailable` false) counts as
-    /// missing. The type only matters for a create. Create: the type by name or identifier, on the `runtime` spec's
-    /// runtime, else the newest available iOS runtime supporting it. Ownership: a registry entry for another worktree
+    /// Name match: available devices called exactly `name` (on the `runtime` spec's runtime when given, else on one
+    /// `support` runs: #1065), this worktree's own first, else the newest runtime's. A device on a removed runtime
+    /// (`isAvailable` false) counts as missing. The type only matters for a create. Create: the type by name or
+    /// identifier, on the `runtime` spec's runtime, else the newest available iOS runtime `support` runs supporting it. Ownership: a registry entry for another worktree
     /// that is not gone (`SimRegistry.worktreeIsGone`, as prune) refuses; one for a gone worktree is adopted.
     public static func plan(
         catalog: SimCatalog, name: String, type: String, runtime spec: String?, registry: [SimRegistry.Entry], worktree: String,
-        isDirectory: (String) -> Bool
+        isDirectory: (String) -> Bool, support: SimRuntimeSupport = .any
     ) throws(SimEnsureError) -> SimEnsurePlan {
         let deviceType = catalog.deviceTypes.first { $0.name == type } ?? catalog.deviceTypes.first { $0.identifier == type }
         let pinned = try spec.map { spec throws(SimEnsureError) -> SimCatalog.Runtime in
@@ -134,8 +135,10 @@ public enum SimEnsure {
         }
         let owners = Dictionary(registry.map { ($0.udid, $0.worktree) }, uniquingKeysWith: { $1 })
         // Newest runtime first, but this worktree's own simulator before any other.
+        // A pinned runtime is the caller's choice; otherwise only runtimes the active Xcode runs (#1065).
         let existing = catalog.devices
-            .filter { $0.name == name && $0.isAvailable && (pinned == nil || $0.runtime == pinned?.identifier) }
+            .filter { $0.name == name && $0.isAvailable }
+            .filter { device in pinned.map { device.runtime == $0.identifier } ?? support.supports(runtimeID: device.runtime, in: catalog) }
             .sorted { versionKey(for: $0.runtime, in: catalog) > versionKey(for: $1.runtime, in: catalog) }
         if let device = existing.first(where: { owners[$0.udid] == worktree }) ?? existing.first {
             let owner = owners[device.udid]
@@ -145,8 +148,15 @@ public enum SimEnsure {
             }
             return .reuse(udid: device.udid, register: owner != worktree)
         }
+        // A name another live worktree owns stays refused when its device is on a runtime this Xcode can't run.
+        if pinned == nil, let theirs = catalog.devices.first(where: { device in
+            guard device.name == name, device.isAvailable, let owner = owners[device.udid], owner != worktree else { return false }
+            return !SimRegistry.worktreeIsGone(owner, isDirectory: isDirectory)
+        }), let owner = owners[theirs.udid] {
+            throw .ownedElsewhere(udid: theirs.udid, worktree: owner)
+        }
         guard let deviceType else { throw .unknownType(type) }
-        let candidates = pinned.map { [$0] } ?? catalog.runtimes.filter { $0.isAvailable && $0.platform == "iOS" }
+        let candidates = pinned.map { [$0] } ?? catalog.runtimes.filter { $0.isAvailable && $0.platform == "iOS" && support.supports($0) }
         guard let chosen = candidates.filter({ $0.supportedDeviceTypes.contains(deviceType.identifier) })
             .max(by: { versionKey($0.version) < versionKey($1.version) })
         else { throw .noRuntime(type: type, runtime: spec) }
@@ -159,13 +169,13 @@ public enum SimEnsure {
     /// plain one is refused as `ownedElsewhere`; else plain.
     public static func privatePlan(
         catalog: SimCatalog, prefix: String, label: String, type: String, runtime: String?, registry: [SimRegistry.Entry],
-        worktree: String, isDirectory: (String) -> Bool
+        worktree: String, isDirectory: (String) -> Bool, support: SimRuntimeSupport = .any
     ) throws(SimEnsureError) -> SimNamedPlan {
         let names = SimDestination.privateNames(prefix: prefix, label: label, name: type, worktree: worktree)
         func named(_ name: String) throws(SimEnsureError) -> SimNamedPlan {
             SimNamedPlan(name: name, plan: try plan(
                 catalog: catalog, name: name, type: type, runtime: runtime, registry: registry, worktree: worktree,
-                isDirectory: isDirectory))
+                isDirectory: isDirectory, support: support))
         }
         let plain: Result<SimNamedPlan, SimEnsureError>
         do throws(SimEnsureError) {
@@ -185,9 +195,9 @@ public enum SimEnsure {
     }
 
     /// The type an ensure without one gets: the last `iPhone…` device type (Apple lists newest last) the newest available
-    /// iOS runtime supports.
-    public static func defaultType(in catalog: SimCatalog) -> String? {
-        let newest = catalog.runtimes.filter { $0.isAvailable && $0.platform == "iOS" }
+    /// iOS runtime `support` runs supports.
+    public static func defaultType(in catalog: SimCatalog, support: SimRuntimeSupport = .any) -> String? {
+        let newest = catalog.runtimes.filter { $0.isAvailable && $0.platform == "iOS" && support.supports($0) }
             .max { versionKey($0.version) < versionKey($1.version) }
         let supported = Set(newest?.supportedDeviceTypes ?? [])
         return catalog.deviceTypes.last { $0.name.hasPrefix("iPhone") && supported.contains($0.identifier) }?.name

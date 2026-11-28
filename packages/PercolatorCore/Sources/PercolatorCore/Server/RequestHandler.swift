@@ -640,9 +640,12 @@ public struct RequestHandler: RequestHandling {
         guard simulatorOwnership.isolationEnabled() else {
             return .failure(ProtocolError(code: .invalidRequest, message: "simulator isolation is off"))
         }
-        guard let checkout = await simulatorCheckout(params.sessionID) else {
+        guard let session = await store.session(params.sessionID), session.status != .archived,
+              let project = await store.project(session.projectID) else {
             return .failure(ProtocolError(code: .notFound, message: "No such session"))
         }
+        var checkout = CheckoutEnvironment.checkout(session: session, project: project)
+        checkout.developerDir = await manager.developerDir(session: session, project: project)
         return .simulatorDevice(try await simulators.ensure(type: params.type, checkout: checkout, ownership: simulatorOwnership))
     }
 

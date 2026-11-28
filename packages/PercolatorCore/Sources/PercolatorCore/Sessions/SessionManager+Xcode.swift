@@ -29,6 +29,11 @@ extension SessionManager {
         return try await store.updateSession(params.sessionID, durable: true) { $0.xcode = value }
     }
 
+    /// The `DEVELOPER_DIR` `session`'s launches get (its or its project's Xcode, resolved); nil = none chosen or resolved.
+    func developerDir(session: Session, project: Project) async -> String? {
+        await xcodeChoices.adding(to: [:], session: session, project: project, notify: nil)["DEVELOPER_DIR"]
+    }
+
     /// `xcode.list`: the installed Xcodes as xcslot reads them now.
     public func listXcodes() async throws -> XcodeList {
         try await xcodeChoices.list()

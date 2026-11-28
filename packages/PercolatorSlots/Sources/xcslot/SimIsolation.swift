@@ -25,15 +25,21 @@ enum SimIsolation {
         let sims = SlotStore(root: SlotStore.defaultRoot(environment: environment)).sims
         let worktree = Paths.canonical(checkout.path)
         let prefix = SimDestination.prefix(environment: environment)
+        // The Xcode the build gets: `DEVELOPER_DIR`, else the `.xcode-version` a nested shim applies (#1065).
+        let support = SimRuntimeSupport.active(
+            environment: SimCommand.withXcodeChoice(environment, directory: Paths.currentDirectory.path))
         var udids: [Int: String] = [:]
         var unchecked: [SimCommand.Ensured] = []
         for request in requests {
             let names = SimDestination.privateNames(prefix: prefix, label: checkout.label, name: request.name, worktree: worktree)
-            // Without `OS=`, the checkout's one registered private simulator of the type needs no `simctl`.
-            let known = request.os == nil ? registered(names, worktree: worktree, sims: sims, environment: environment) : nil
+            // Without `OS=`, a registered private simulator of the type on a recorded runtime needs no `simctl`.
+            let known = request.os == nil
+                ? registered(names, worktree: worktree, sims: sims, support: support, environment: environment) : nil
             if let known { unchecked.append(known) }
             let resolved = known.map { .success($0) }
-                ?? resolve(request, names: names, prefix: prefix, label: checkout.label, worktree: worktree, sims: sims, environment: environment)
+                ?? resolve(
+                    request, names: names, prefix: prefix, label: checkout.label, worktree: worktree, sims: sims, support: support,
+                    environment: environment)
             switch resolved {
             case .success(let simulator):
                 // Fail open: the use is only bookkeeping.
@@ -68,7 +74,7 @@ enum SimIsolation {
     /// As `sim ensure`: no usable registry hit (none, or one per runtime after `OS=` runs).
     private static func resolve(
         _ request: SimDestination.Request, names: [String], prefix: String, label: String, worktree: String, sims: SimRegistry,
-        environment: [String: String]
+        support: SimRuntimeSupport, environment: [String: String]
     ) -> Result<SimCommand.Ensured, SimCommand.EnsureFailure> {
         let wait = seconds("XCSLOT_SIM_ENSURE_WAIT", environment) ?? defaultEnsureWait
         let body = {
@@ -79,7 +85,7 @@ enum SimIsolation {
                 plan: { catalog, registry throws(SimEnsureError) in
                     try SimEnsure.privatePlan(
                         catalog: catalog, prefix: prefix, label: label, type: request.name, runtime: request.os, registry: registry,
-                        worktree: worktree, isDirectory: SimRegistry.mayBeDirectory)
+                        worktree: worktree, isDirectory: SimRegistry.mayBeDirectory, support: support)
                 })
         }
         // One wait for both locks; `waiting` = the one being taken, for the note.
@@ -99,18 +105,24 @@ enum SimIsolation {
         }
     }
 
-    /// The one registered simulator of `names` with its data folder present and not marked `runtimeMissing`.
+    /// The registered simulator of `names` with its data folder present, not marked `runtimeMissing`, on the newest
+    /// recorded runtime `support` runs (#1065), plain name first. Any usable one without a recorded runtime (older writers) = nil: `simctl`
+    /// records it.
     private static func registered(
-        _ names: [String], worktree: String, sims: SimRegistry, environment: [String: String]
+        _ names: [String], worktree: String, sims: SimRegistry, support: SimRuntimeSupport, environment: [String: String]
     ) -> SimCommand.Ensured? {
         let devices = environment["XCSLOT_SIM_DEVICES_ROOT"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Developer/CoreSimulator/Devices")
-        let usable = ((try? sims.entries()) ?? []).compactMap { entry -> SimCommand.Ensured? in
-            guard entry.worktree == worktree, entry.runtimeMissing != true, let name = entry.name, names.contains(name),
-                  FileManager.default.fileExists(atPath: devices.appending(path: "\(entry.udid)/device.plist").path) else { return nil }
-            return SimCommand.Ensured(udid: entry.udid, name: name, created: false)
+        let usable = ((try? sims.entries()) ?? []).filter { entry in
+            guard entry.worktree == worktree, entry.runtimeMissing != true, let name = entry.name, names.contains(name) else { return false }
+            return FileManager.default.fileExists(atPath: devices.appending(path: "\(entry.udid)/device.plist").path)
         }
-        return usable.count == 1 ? usable[0] : nil
+        guard !usable.contains(where: { $0.runtime == nil }) else { return nil }
+        // As `privatePlan`: the plain name's before the suffixed one's.
+        let supported = usable.filter { support.supports(runtimeID: $0.runtime ?? "") }
+        let newest = (supported.contains { $0.name == names[0] } ? supported.filter { $0.name == names[0] } : supported)
+            .max { SimEnsure.versionKey($0.runtime ?? "") < SimEnsure.versionKey($1.runtime ?? "") }
+        return newest.flatMap { entry in entry.name.map { SimCommand.Ensured(udid: entry.udid, name: $0, created: false) } }
     }
 
     static func seconds(_ variable: String, _ environment: [String: String]) -> Int? {

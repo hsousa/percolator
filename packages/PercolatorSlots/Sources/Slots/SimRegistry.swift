@@ -16,6 +16,9 @@ public struct SimRegistry: Sendable {
         /// True after a run on it failed with its runtime not installed (#1030): `xcslot` asks `simctl` again instead of
         /// taking it on sight. A later use or registration clears it.
         public var runtimeMissing: Bool?
+        /// The runtime identifier it was created or last used on (#1065: one private sim per name and runtime); nil from
+        /// older writers until a use records the one `simctl` lists it under.
+        public var runtime: String?
 
         public init(udid: String, worktree: String, registeredAt: Date, name: String? = nil, lastUsed: Date? = nil) {
             self.udid = udid
@@ -33,12 +36,14 @@ public struct SimRegistry: Sendable {
     var file: URL { root.appending(path: "sims.json") }
     var lockPath: String { root.appending(path: ".sims.lock").path }
 
-    /// Adds `udid`, replacing an existing entry for it (whose name stays when `name` is nil).
-    public func register(udid: String, worktree: String, name: String? = nil, now: Date = Date()) throws {
+    /// Adds `udid`, replacing an existing entry for it (whose name and runtime stay when nil).
+    public func register(udid: String, worktree: String, name: String? = nil, runtime: String? = nil, now: Date = Date()) throws {
         try mutate { entries in
-            let name = name ?? entries.first { $0.udid == udid }?.name
+            let existing = entries.first { $0.udid == udid }
             entries.removeAll { $0.udid == udid }
-            entries.append(Entry(udid: udid, worktree: worktree, registeredAt: now, name: name, lastUsed: now))
+            var entry = Entry(udid: udid, worktree: worktree, registeredAt: now, name: name ?? existing?.name, lastUsed: now)
+            entry.runtime = runtime ?? existing?.runtime
+            entries.append(entry)
         }
     }
 
@@ -56,13 +61,14 @@ public struct SimRegistry: Sendable {
         return added
     }
 
-    /// Records a use of `udid` under `name`. An unregistered one stays unregistered.
-    public func touch(udid: String, name: String, now: Date = Date()) throws {
+    /// Records a use of `udid` under `name` (and `runtime` when given). An unregistered one stays unregistered.
+    public func touch(udid: String, name: String, runtime: String? = nil, now: Date = Date()) throws {
         try mutate { entries in
             guard let index = entries.firstIndex(where: { $0.udid == udid }) else { return }
             entries[index].name = name
             entries[index].lastUsed = now
             entries[index].runtimeMissing = nil
+            if let runtime { entries[index].runtime = runtime }
         }
     }
 

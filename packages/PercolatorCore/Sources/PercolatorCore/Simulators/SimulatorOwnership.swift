@@ -9,6 +9,9 @@ struct SimulatorOwnership: Sendable {
     struct Checkout: Sendable, Equatable {
         var worktree: String
         var label: String
+        /// The session's chosen Xcode (#1066) its ensures run under, so the sim is on a runtime it runs (#1065); nil =
+        /// xcslot's own (`.xcode-version`, else the daemon's `DEVELOPER_DIR`/`xcode-select`).
+        var developerDir: String?
     }
 
     /// Longest wait for another ensure of the same names (xcslot's `XCSLOT_SIM_ENSURE_WAIT`, both names in total).
@@ -35,9 +38,12 @@ struct SimulatorOwnership: Sendable {
     func ensure(type: String?, checkout: Checkout) async throws -> String {
         let request = SimRegistryRequest.ensurePrivate(type: type, label: checkout.label, worktree: checkout.worktree)
         let registry = registry
+        var environment = ["XCSLOT_SIM_ENSURE_WAIT": "\(Self.lockWait)"]
+        if let developerDir = checkout.developerDir { environment["DEVELOPER_DIR"] = developerDir }
+        let extra = environment
         // Unstructured: a cancelled caller must not kill `xcslot` mid-create.
         let result = await Task {
-            await registry.call(request, as: SlotsSimEnsured.self, environment: ["XCSLOT_SIM_ENSURE_WAIT": "\(Self.lockWait)"])
+            await registry.call(request, as: SlotsSimEnsured.self, environment: extra)
         }.value
         switch result {
         case .success(let ensured): return ensured.udid

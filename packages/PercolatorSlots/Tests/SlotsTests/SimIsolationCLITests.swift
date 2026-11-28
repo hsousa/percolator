@@ -74,13 +74,89 @@ struct SimIsolationCLITests {
     @Test func aRegisteredSimulatorWithItsPlistNeedsNoSimctl() async throws {
         let fixture = try Fixture()
         let old = Date(timeIntervalSince1970: 1_000_000)
-        try fixture.box.store.sims.register(udid: "KNOWN", worktree: fixture.sim.worktree.path, name: Self.privateName, now: old)
+        try fixture.box.store.sims.register(
+            udid: "KNOWN", worktree: fixture.sim.worktree.path, name: Self.privateName, runtime: "rt-27", now: old)
         try fixture.addDevicePlist("KNOWN")
-        let result = try await fixture.run(fixture.command())
+        let result = try await fixture.run(fixture.command(), env: ["DEVELOPER_DIR": try xcode("27.2", fixture)])
         #expect(result.status == 0)
         #expect(result.job.stdout.contains("id=KNOWN\n"))
         #expect(fixture.sim.calls.isEmpty)
         #expect(try #require(try fixture.sim.registry().first?.lastUsed) > old)
+    }
+
+    func xcode(_ ios: String, _ fixture: Fixture) throws -> String {
+        try SimRuntimeSupportTests.makeXcode(in: fixture.box.dir, "Xcode-\(ios)", ios: ios).path
+    }
+
+    /// #1065: one registered sim per runtime: the newest the active Xcode runs, still without `simctl`.
+    @Test func theFastPathTakesTheNewestRegisteredRuntimeTheXcodeRuns() async throws {
+        let fixture = try Fixture()
+        for (udid, runtime) in [("ON-26", "rt-26"), ("ON-27", "rt-27")] {
+            try fixture.box.store.sims.register(udid: udid, worktree: fixture.sim.worktree.path, name: Self.privateName, runtime: runtime)
+            try fixture.addDevicePlist(udid)
+        }
+        let newer = try await fixture.run(fixture.command(), env: ["DEVELOPER_DIR": try xcode("27.2", fixture)])
+        #expect(newer.job.stdout.contains("id=ON-27\n"))
+        let older = try await fixture.run(fixture.command(), env: ["DEVELOPER_DIR": try xcode("26.4", fixture)])
+        #expect(older.job.stdout.contains("id=ON-26\n"))
+        #expect(fixture.sim.calls.isEmpty)
+    }
+
+    /// As ensure (`privatePlan`): the checkout's plain-named sim before its suffixed one, whatever their runtimes.
+    @Test func theFastPathTakesThePlainNameBeforeTheSuffixedOne() async throws {
+        let fixture = try Fixture()
+        let suffixed = SimDestination.privateNames(
+            prefix: "xcslot-", label: "app-wt-1", name: "iPhone 17", worktree: fixture.sim.worktree.path)[1]
+        try fixture.box.store.sims.register(udid: "PLAIN", worktree: fixture.sim.worktree.path, name: Self.privateName, runtime: "rt-26")
+        try fixture.box.store.sims.register(udid: "SUFFIXED", worktree: fixture.sim.worktree.path, name: suffixed, runtime: "rt-27")
+        try fixture.addDevicePlist("PLAIN")
+        try fixture.addDevicePlist("SUFFIXED")
+        let result = try await fixture.run(fixture.command(), env: ["DEVELOPER_DIR": try xcode("27.2", fixture)])
+        #expect(result.job.stdout.contains("id=PLAIN\n"))
+        #expect(fixture.sim.calls.isEmpty)
+    }
+
+    /// The only registered sim is on a runtime the Xcode can't run: never taken on sight.
+    @Test func theFastPathSkipsASimOnARuntimeTheXcodeCannotRun() async throws {
+        let fixture = try Fixture()
+        try fixture.box.store.sims.register(udid: "ON-27", worktree: fixture.sim.worktree.path, name: Self.privateName, runtime: "rt-27")
+        try fixture.addDevicePlist("ON-27")
+        let result = try await fixture.run(fixture.command(), env: ["DEVELOPER_DIR": try xcode("26.4", fixture)])
+        #expect(!result.job.stdout.contains("id=ON-27"))
+        #expect(fixture.sim.calls.first == "simctl list -j")
+    }
+
+    /// `xcslot run -- xcodebuild test` from a checkout with `.xcode-version`: the nested shim builds with that Xcode,
+    /// so the rewrite picks for it, not for `xcode-select`'s.
+    @Test func theRunsCheckoutXcodeVersionPicksTheRuntime() async throws {
+        let fixture = try Fixture()
+        let apps = try fixture.box.makeDir("apps")
+        _ = try XcodeFixtures(dir: fixture.box.dir).app("Xcode-26.app", folder: "apps", version: "26.4", build: "26E100")
+        _ = try SimRuntimeSupportTests.makeXcode(in: apps, "Xcode-26", ios: "26.4")
+        _ = try fixture.box.makeDir("wt/.git")
+        try "26.4\n".write(to: fixture.sim.worktree.appending(path: ".xcode-version"), atomically: true, encoding: .utf8)
+        try fixture.box.store.sims.register(udid: "ON-27", worktree: fixture.sim.worktree.path, name: Self.privateName, runtime: "rt-27")
+        try fixture.addDevicePlist("ON-27")
+        let result = try await fixture.box.run(
+            ["run", "--"] + fixture.command(), cwd: fixture.sim.worktree,
+            env: fixture.environment.merging(["XCSLOT_XCODE_DIRS": apps.path, "DEVELOPER_DIR": ""]) { $1 })
+        #expect(!result.job.stdout.contains("id=ON-27"), "\(result.job.stdout)")
+        #expect(fixture.sim.calls.first == "simctl list -j")
+    }
+
+    /// An entry from before #1065 asks `simctl` once, which records its runtime; the next run takes the fast path.
+    @Test func anEntryWithoutARuntimeAsksSimctlOnceAndRecordsIt() async throws {
+        let fixture = try Fixture(simulators: #"{"rt-27":[{"name":"\#(Self.privateName)","udid":"OLD","isAvailable":true}]}"#)
+        try fixture.box.store.sims.register(udid: "OLD", worktree: fixture.sim.worktree.path, name: Self.privateName)
+        try fixture.addDevicePlist("OLD")
+        let env = ["DEVELOPER_DIR": try xcode("27.2", fixture)]
+        let first = try await fixture.run(fixture.command(), env: env)
+        #expect(first.job.stdout.contains("id=OLD\n"))
+        #expect(fixture.sim.calls == ["simctl list -j"])
+        #expect(try fixture.sim.registry().first?.runtime == "rt-27")
+        let second = try await fixture.run(fixture.command(), env: env)
+        #expect(second.job.stdout.contains("id=OLD\n"))
+        #expect(fixture.sim.calls == ["simctl list -j"])
     }
 
     @Test func anEntryWithoutItsPlistGoesThroughEnsure() async throws {
@@ -213,7 +289,7 @@ struct SimIsolationCLITests {
     /// A registered private simulator the fast path takes, listed under `runtime` (the catalog has `rt-27` only).
     private func known(on runtime: String) throws -> Fixture {
         let fixture = try Fixture(simulators: #"{"\#(runtime)":[{"name":"\#(Self.privateName)","udid":"KNOWN","isAvailable":false}]}"#)
-        try fixture.box.store.sims.register(udid: "KNOWN", worktree: fixture.sim.worktree.path, name: Self.privateName)
+        try fixture.box.store.sims.register(udid: "KNOWN", worktree: fixture.sim.worktree.path, name: Self.privateName, runtime: runtime)
         try fixture.addDevicePlist("KNOWN")
         return fixture
     }

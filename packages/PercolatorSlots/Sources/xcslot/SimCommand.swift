@@ -34,7 +34,7 @@ enum SimCommand {
         if let refusal = APIVersion.refusal(api) { return refusal }
         let path = request.worktree.map(Paths.canonical) ?? WorkspaceIdentity.detect(from: Paths.currentDirectory).worktree
         let result = SimAPI.ensure(
-            request, worktree: path, context: SimAPI.Context(environment: environment),
+            request, worktree: path, context: SimAPI.Context(environment: withXcodeChoice(environment, directory: path)),
             onWait: { Console.error("xcslot: waiting for another 'sim ensure' of \($0)") }, note: { Console.error("xcslot: \($0)") })
         switch result {
         case .success(let ensured): return print(ensured)
@@ -117,7 +117,8 @@ enum SimCommand {
                 plan: { catalog, registry throws(SimEnsureError) in
                     SimNamedPlan(name: name, plan: try SimEnsure.plan(
                         catalog: catalog, name: name, type: type, runtime: runtime, registry: registry, worktree: path,
-                        isDirectory: SimRegistry.mayBeDirectory))
+                        isDirectory: SimRegistry.mayBeDirectory,
+                        support: SimRuntimeSupport.active(environment: withXcodeChoice(environment, directory: path))))
                 }
             ) {
             case .success(let ensured):
@@ -182,6 +183,14 @@ enum SimCommand {
     }
 
     static func xcrun(_ environment: [String: String]) -> String { SimAPI.xcrun(environment) }
+
+    /// `environment` with the Xcode the shims give a build under `directory` (`.xcode-version` while `DEVELOPER_DIR` is
+    /// unset, ADR 0031): an ensure picks a runtime that Xcode runs (#1065). Its note is the shim's to print.
+    static func withXcodeChoice(_ environment: [String: String], directory: String) -> [String: String] {
+        guard let developerDir = XcodeCommand.shimChoice(directory: URL(fileURLWithPath: directory), environment: environment).developerDir
+        else { return environment }
+        return environment.merging([XcodeShimChoice.variable: developerDir]) { $1 }
+    }
 
     private static func perform(_ environment: [String: String], _ body: (SimRegistry) throws -> Void) -> Int32 {
         do {

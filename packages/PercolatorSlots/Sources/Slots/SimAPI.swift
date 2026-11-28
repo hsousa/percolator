@@ -110,11 +110,13 @@ public enum SimAPI {
         public var now: @Sendable () -> Date
         /// `isDirectory` for "gone" decisions (`SimRegistry.mayBeDirectory`).
         public var mayBeDirectory: @Sendable (String) -> Bool
+        /// The runtimes `ensure` may reuse or create on (#1065).
+        public var runtimeSupport: SimRuntimeSupport
 
         public init(
             store: SlotStore, xcrun: String, simctlTimeout: Int = SimAPI.defaultSimctlTimeout, ensureWait: Int = SimAPI.defaultEnsureWait,
             defaultPrefix: String = SimDestination.defaultPrefix, checkoutLabel: String? = nil, now: @escaping @Sendable () -> Date = { Date() },
-            mayBeDirectory: @escaping @Sendable (String) -> Bool = SimRegistry.mayBeDirectory
+            mayBeDirectory: @escaping @Sendable (String) -> Bool = SimRegistry.mayBeDirectory, runtimeSupport: SimRuntimeSupport = .any
         ) {
             self.store = store
             self.xcrun = xcrun
@@ -124,10 +126,12 @@ public enum SimAPI {
             self.checkoutLabel = checkoutLabel
             self.now = now
             self.mayBeDirectory = mayBeDirectory
+            self.runtimeSupport = runtimeSupport
         }
 
         /// As the CLI reads them: the store (`XCSLOT_HOME`), `XCSLOT_XCRUN`, `XCSLOT_SIMCTL_TIMEOUT`,
-        /// `XCSLOT_SIM_ENSURE_WAIT`, `XCSLOT_SIM_PREFIX`, `XCSLOT_CHECKOUT_LABEL`.
+        /// `XCSLOT_SIM_ENSURE_WAIT`, `XCSLOT_SIM_PREFIX`, `XCSLOT_CHECKOUT_LABEL`; the runtimes of the active Xcode
+        /// (`DEVELOPER_DIR`, else `xcode-select`'s).
         public init(environment: [String: String]) {
             func seconds(_ name: String) -> Int? { environment[name].flatMap { Int($0) }.flatMap { $0 >= 0 ? $0 : nil } }
             self.init(
@@ -135,7 +139,8 @@ public enum SimAPI {
                 simctlTimeout: seconds("XCSLOT_SIMCTL_TIMEOUT") ?? SimAPI.defaultSimctlTimeout,
                 ensureWait: seconds("XCSLOT_SIM_ENSURE_WAIT") ?? SimAPI.defaultEnsureWait,
                 defaultPrefix: SimDestination.prefix(environment: environment),
-                checkoutLabel: environment[SimDestination.labelVariable].flatMap { $0.isEmpty ? nil : $0 })
+                checkoutLabel: environment[SimDestination.labelVariable].flatMap { $0.isEmpty ? nil : $0 },
+                runtimeSupport: SimRuntimeSupport.active(environment: environment))
         }
     }
 
@@ -227,9 +232,9 @@ public enum SimAPI {
             guard listed.status == 0, let catalog = try? SimCatalog.parse(listed.stdout) else {
                 return .failure(SlotsSimError(code: .failed, message: "xcrun simctl list failed (\(listed.failureDetail))"))
             }
-            guard let found = SimEnsure.defaultType(in: catalog) else {
+            guard let found = SimEnsure.defaultType(in: catalog, support: context.runtimeSupport) else {
                 return .failure(SlotsSimError(
-                    code: .failed, message: "no available iOS runtime supports an iPhone; install one (Xcode > Settings > Components)"))
+                    code: .failed, message: "no available iOS runtime supports an iPhone that the active Xcode runs; install one (Xcode > Settings > Components)"))
             }
             type = found
         }
@@ -242,7 +247,7 @@ public enum SimAPI {
             plan = { catalog, registry throws(SimEnsureError) in
                 SimNamedPlan(name: name, plan: try SimEnsure.plan(
                     catalog: catalog, name: name, type: typeName, runtime: request.runtime, registry: registry, worktree: worktree,
-                    isDirectory: context.mayBeDirectory))
+                    isDirectory: context.mayBeDirectory, support: context.runtimeSupport))
             }
         case .privateFor(let label):
             let label = SimDestination.label(label ?? context.checkoutLabel ?? URL(fileURLWithPath: worktree).lastPathComponent)
@@ -251,7 +256,7 @@ public enum SimAPI {
             plan = { catalog, registry throws(SimEnsureError) in
                 try SimEnsure.privatePlan(
                     catalog: catalog, prefix: prefix, label: label, type: typeName, runtime: request.runtime, registry: registry,
-                    worktree: worktree, isDirectory: context.mayBeDirectory)
+                    worktree: worktree, isDirectory: context.mayBeDirectory, support: context.runtimeSupport)
             }
         }
         func body() -> Result<Ensured, EnsureFailure> {
@@ -347,20 +352,22 @@ public enum SimAPI {
             return .failure(EnsureFailure(message: error.message, reason: error))
         }
         let name = named.name
-        func register(_ udid: String) {
+        func register(_ udid: String, runtime: String?) {
             do {
-                try sims.register(udid: udid, worktree: worktree, name: name)
+                try sims.register(udid: udid, worktree: worktree, name: name, runtime: runtime)
             } catch {
                 note("could not register \(name) (\(udid)) (\(error.reason)); delete it by hand once \(worktree) is gone")
             }
         }
         switch named.plan {
         case .reuse(let udid, let needsRegister):
+            // The runtime it is listed under: recorded for older entries too (#1065).
+            let runtime = catalog.devices.first { $0.udid == udid }?.runtime
             if needsRegister {
-                register(udid)
+                register(udid, runtime: runtime)
             } else {
                 // Recorded as used (#1019); fail open.
-                try? sims.touch(udid: udid, name: name)
+                try? sims.touch(udid: udid, name: name, runtime: runtime)
             }
             return .success(Ensured(udid: udid, name: name, created: false))
         case .create(let typeID, let runtimeID, let runtimeName):
@@ -369,7 +376,7 @@ public enum SimAPI {
             guard created.status == 0, let udid = SimEnsure.createdUDID(created.stdout) else {
                 return failed("xcrun simctl create failed (\(created.failureDetail))")
             }
-            register(udid)
+            register(udid, runtime: runtimeID)
             return .success(Ensured(udid: udid, name: name, created: true))
         }
     }

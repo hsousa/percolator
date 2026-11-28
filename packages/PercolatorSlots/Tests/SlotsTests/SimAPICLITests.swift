@@ -67,6 +67,22 @@ import Testing
             """.utf8).write(to: sims.appending(path: "list.json"))
         }
 
+        /// iOS 26.0 (`rt-26`) and 27.0 (`rt-27`), both running iPhone 17; `devices`: (udid, name, runtime), shut down.
+        func setRuntimes(_ devices: [(String, String, String)]) throws {
+            let lists = Dictionary(grouping: devices, by: \.2).map { runtime, list in
+                "\"\(runtime)\":[" + list.map { udid, name, _ in
+                    #"{"name":"\#(name)","udid":"\#(udid)","state":"Shutdown","isAvailable":true,"dataPath":"/devs/\#(udid)/data"}"#
+                }.joined(separator: ",") + "]"
+            }
+            try Data("""
+            {"devicetypes":[{"name":"iPhone 17","identifier":"type-17"}],
+             "runtimes":[
+              {"platform":"iOS","isAvailable":true,"version":"26.0","name":"iOS 26.0","identifier":"rt-26","supportedDeviceTypes":[{"identifier":"type-17"}]},
+              {"platform":"iOS","isAvailable":true,"version":"27.0","name":"iOS 27.0","identifier":"rt-27","supportedDeviceTypes":[{"identifier":"type-17"}]}],
+             "devices":{\(lists.joined(separator: ","))},"pairs":{}}
+            """.utf8).write(to: sims.appending(path: "list.json"))
+        }
+
         func touch(_ name: String, _ text: String = "") throws {
             try Data(text.utf8).write(to: sims.appending(path: name))
         }
@@ -262,6 +278,83 @@ import Testing
         #expect(!fixture.calls.contains { $0.contains("create") })
     }
 
+    // MARK: Xcodes (#1065)
+
+    /// Two Xcodes with different SDKs, one checkout: each gets a sim it can run under the one private name, switching back
+    /// reuses it, and deleting the checkout's sims removes both.
+    @Test func twoXcodesGetASimEachUnderOneNameAndADeleteRemovesBoth() async throws {
+        let fixture = try Fixture()
+        let xcode26 = try SimRuntimeSupportTests.makeXcode(in: fixture.box.dir, "Xcode-26", ios: "26.4").path
+        let xcode27 = try SimRuntimeSupportTests.makeXcode(in: fixture.box.dir, "Xcode-27", ios: "27.2").path
+        let name = "ptr-proj-wt-iPhone 17"
+        let args = ["ensure", "--json", "--private", "--label", "proj-wt", "--type", "iPhone 17", "--worktree", fixture.worktree.path]
+        try fixture.setRuntimes([])
+        try fixture.touch("new-udid", "ON-27\n")
+        let newer = try await fixture.run(args, env: ["DEVELOPER_DIR": xcode27])
+        #expect(fixture.decode(newer.job, SlotsSimEnsured.kind) == .value(SlotsSimEnsured(udid: "ON-27", name: name, created: true)))
+        #expect(fixture.calls.last == "simctl create \(name) type-17 rt-27")
+        try fixture.setRuntimes([("ON-27", name, "rt-27")])
+        try fixture.touch("new-udid", "ON-26\n")
+        let older = try await fixture.run(args, env: ["DEVELOPER_DIR": xcode26])
+        #expect(fixture.decode(older.job, SlotsSimEnsured.kind) == .value(SlotsSimEnsured(udid: "ON-26", name: name, created: true)))
+        #expect(fixture.calls.last == "simctl create \(name) type-17 rt-26")
+        try fixture.setRuntimes([("ON-27", name, "rt-27"), ("ON-26", name, "rt-26")])
+        for (xcode, udid) in [(xcode27, "ON-27"), (xcode26, "ON-26")] {
+            let back = try await fixture.run(args, env: ["DEVELOPER_DIR": xcode])
+            #expect(fixture.decode(back.job, SlotsSimEnsured.kind) == .value(SlotsSimEnsured(udid: udid, name: name, created: false)))
+        }
+        #expect(fixture.calls.filter { $0.hasPrefix("simctl create") }.count == 2)
+        #expect(try fixture.registry.entries().map { "\($0.udid) \($0.name ?? "-") \($0.runtime ?? "-")" }.sorted()
+            == ["ON-26 \(name) rt-26", "ON-27 \(name) rt-27"])
+        let deleted = try await fixture.run(["delete", "--json", "--inside", fixture.worktree.path])
+        #expect(fixture.decode(deleted.job, SlotsSimChanges.kind, as: SlotsSimChanges.self).value?.deleted.sorted() == ["ON-26", "ON-27"])
+        #expect(try fixture.registry.entries().isEmpty)
+    }
+
+    /// The checkout's `.xcode-version` is the Xcode its builds get (the shims apply it), so ensure picks for it too;
+    /// an explicit `DEVELOPER_DIR` still wins.
+    @Test func ensureHonoursTheCheckoutsXcodeVersionUnlessDeveloperDirIsSet() async throws {
+        let fixture = try Fixture()
+        let apps = try fixture.box.makeDir("apps")
+        _ = try XcodeFixtures(dir: fixture.box.dir).app("Xcode-26.app", folder: "apps", version: "26.4", build: "26E100")
+        _ = try SimRuntimeSupportTests.makeXcode(in: apps, "Xcode-26", ios: "26.4")
+        let xcode27 = try SimRuntimeSupportTests.makeXcode(in: fixture.box.dir, "Xcode-27", ios: "27.2").path
+        _ = try fixture.box.makeDir("wt/.git")
+        try "26.4\n".write(to: fixture.worktree.appending(path: ".xcode-version"), atomically: true, encoding: .utf8)
+        try fixture.setRuntimes([])
+        let args = ["ensure", "--json", "--private", "--label", "proj-wt", "--type", "iPhone 17", "--worktree", fixture.worktree.path]
+        let pinned = try await fixture.run(args, env: ["XCSLOT_XCODE_DIRS": apps.path, "DEVELOPER_DIR": ""])
+        #expect(pinned.status == 0, "\(pinned.job.stderr)")
+        #expect(fixture.calls.last == "simctl create ptr-proj-wt-iPhone 17 type-17 rt-26")
+        _ = try await fixture.run(args, env: ["XCSLOT_XCODE_DIRS": apps.path, "DEVELOPER_DIR": xcode27])
+        #expect(fixture.calls.last == "simctl create ptr-proj-wt-iPhone 17 type-17 rt-27")
+    }
+
+    @Test func expireDeletesEveryRuntimesEntryOfAName() async throws {
+        let fixture = try Fixture()
+        try fixture.setRuntimes([("ON-27", "ptr-a", "rt-27"), ("ON-26", "ptr-a", "rt-26")])
+        try fixture.registry.register(udid: "ON-27", worktree: fixture.worktree.path, name: "ptr-a", runtime: "rt-27", now: Self.old)
+        try fixture.registry.register(udid: "ON-26", worktree: fixture.worktree.path, name: "ptr-a", runtime: "rt-26", now: Self.old)
+        let result = try await fixture.run(["expire", "--json", "--delete-expired"])
+        #expect(fixture.decode(result.job, SlotsSimChanges.kind, as: SlotsSimChanges.self).value?.deleted.sorted() == ["ON-26", "ON-27"])
+        #expect(try fixture.registry.entries().isEmpty)
+    }
+
+    /// An entry written before #1065 has no runtime: a use records the one `simctl` lists it under.
+    @Test func anOlderEntryGetsTheRuntimeItIsListedUnder() async throws {
+        let fixture = try Fixture()
+        let name = "ptr-proj-wt-iPhone 17"
+        try fixture.setRuntimes([("OLD", name, "rt-27")])
+        try fixture.register("OLD", name: name)
+        #expect(try fixture.registry.entries().first?.runtime == nil)
+        let xcode27 = try SimRuntimeSupportTests.makeXcode(in: fixture.box.dir, "Xcode-27", ios: "27.2").path
+        let result = try await fixture.run(
+            ["ensure", "--json", "--private", "--label", "proj-wt", "--type", "iPhone 17", "--worktree", fixture.worktree.path],
+            env: ["DEVELOPER_DIR": xcode27])
+        #expect(fixture.decode(result.job, SlotsSimEnsured.kind) == .value(SlotsSimEnsured(udid: "OLD", name: name, created: false)))
+        #expect(try fixture.registry.entries().first?.runtime == "rt-27")
+    }
+
     // MARK: delete
 
     @Test func deleteByUDIDInsideAndGone() async throws {
@@ -370,5 +463,12 @@ import Testing
         #expect(fixture.decode(again.job, SlotsSimImported.kind) == .value(SlotsSimImported(added: 0)))
         let itself = try await fixture.run(["import", "--json", "--from", fixture.box.store.root.path, "--inside", "/"])
         #expect(fixture.decode(itself.job, SlotsSimImported.kind) == .value(SlotsSimImported(added: 0)))
+    }
+}
+
+private extension SlotsSimReply {
+    var value: Document? {
+        if case .value(let document) = self { return document }
+        return nil
     }
 }

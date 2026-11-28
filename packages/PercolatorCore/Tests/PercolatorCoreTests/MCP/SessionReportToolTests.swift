@@ -49,6 +49,16 @@ import PercolatorProtocol
         #expect(tool.description.contains("not after every turn"))
     }
 
+    /// #1014: every agent is told, in every project, to end finished work with a report: the tool description (the only
+    /// text Codex sees) and Claude's launch hint carry the rule; the MCP instructions don't repeat the hint.
+    @Test func everyAgentIsToldToEndFinishedWorkWithAReport() throws {
+        let tool = try #require(WorkspaceTools.all.first { $0.name == "session_report" })
+        #expect(!MCPServer.instructions.contains("session_report"))
+        for text in [tool.description, McpServerLaunch.workspaceHint] {
+            #expect(text.contains("call `session_report` as your last step"), "\(text.prefix(80))")
+        }
+    }
+
     private static func session(_ rig: Rig) async throws -> DaemonSession {
         let scope = try rig.scope(of: rig.mine)
         let token = await rig.tokens.mint(scope: scope)

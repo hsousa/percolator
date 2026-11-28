@@ -230,8 +230,10 @@ public enum WorkspaceTools {
         name: "session_report",
         description: """
             Tell the person how this session's work ended up: `done` (finished), `blocked` (stuck, needs them or something \
-            external) or `failed` (gave up). Report only when the work is really finished or stuck, not after every turn: \
-            a normal reply needs no report. It replaces the ordinary "finished" notification for this turn and clears when \
+            external) or `failed` (gave up). When you finish the work you were asked to do (delivered, merged, pushed or \
+            answered, waiting for nothing), call `session_report` as your last step, `done` with your final message's gist; \
+            when you can't go on, `blocked` or `failed`. Report not after every turn: a reply that asks, proposes or waits for the \
+            person needs no report. It replaces the ordinary "finished" notification for this turn and clears when \
             the next turn starts. When this session was started by another one, this is also how the parent hears the outcome: \
             `session_report` is the completion channel, and you need no `session_send` for it. `summary` is one line (at most \(SessionOutcome.maxSummaryLength) characters).
             """,

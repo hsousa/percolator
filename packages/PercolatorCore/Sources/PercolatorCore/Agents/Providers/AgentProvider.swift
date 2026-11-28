@@ -155,6 +155,9 @@ protocol AgentProvider: Sendable {
     func namingModel(catalog: [ModelInfo]) -> String?
     /// Names one task: one prompt, no tools. nil on any failure/timeout/cancel; the process(es) are gone on return.
     func generateName(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> GeneratedName?
+    /// Whether `request.task`, a turn's final message, reads as finished work (#1014, `TurnOutcomePrompt`): the naming
+    /// one-shot's launch with the outcome prompt. nil on any failure, or for a provider without one (the default).
+    func judgeFinished(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> Bool?
 
     // MARK: CLI defaults (#668)
 
@@ -192,6 +195,9 @@ extension AgentProvider {
     func namingModel(catalog: [ModelInfo]) -> String? { nil }
 
     func generateName(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> GeneratedName? { nil }
+
+    /// None: only a provider that compacts (Claude) has a use for it.
+    func judgeFinished(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> Bool? { nil }
 
     /// None (Codex: clients take its catalog's first model, the CLI's default).
     func cliDefaultsFiles(environment: [String: String]) -> [URL] { [] }

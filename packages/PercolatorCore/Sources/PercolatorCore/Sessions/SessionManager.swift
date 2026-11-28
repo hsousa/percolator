@@ -57,6 +57,11 @@ public actor SessionManager {
     var sendNowArmed: [AgentID: String] = [:]
     /// When each agent was last compacted by the context threshold (#905), for `autoCompactCooldown`.
     var autoCompactedAt: [AgentID: Date] = [:]
+    /// Reads a large turn's final message before it is compacted (#1014); nil = no inference, compact as before.
+    private(set) var outcomeJudge: (any TurnOutcomeJudging)?
+    /// The final assistant message id each agent's judge read as finished (#1014, memory only): holds while that is still
+    /// the conversation's last message, so the next message (any new turn) drops it.
+    var judgedFinished: [AgentID: String] = [:]
     /// Sessions whose guard queue work holds (a dispatch, a Send now, a prompt joining the queue): `claimForPrompt` waits.
     var queueOperations: Set<SessionID> = []
     /// Test seam: runs in `deliver` once it saw a turn running, before the prompt joins the queue.
@@ -452,6 +457,7 @@ public actor SessionManager {
     // MARK: Sessions
 
     func setNamer(_ namer: (any SessionNaming)?) { self.namer = namer }
+    func setOutcomeJudge(_ judge: (any TurnOutcomeJudging)?) { outcomeJudge = judge }
 
     func setBeforeForkInsertForTesting(_ hook: (@Sendable () async -> Void)?) { beforeForkInsert = hook }
     func setBeforeWorktreeAddForTesting(_ hook: (@Sendable (URL) async -> Void)?) { beforeWorktreeAdd = hook }

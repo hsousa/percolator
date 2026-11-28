@@ -40,10 +40,57 @@ extension SessionManager {
         guard threshold > 0, used >= threshold else { return }
         if let last = autoCompactedAt[agentID], now().timeIntervalSince(last) < Self.autoCompactCooldown { return }
         guard await agents.queue(of: agentID, in: session).isEmpty else { return }
+        // A finished session (#1014) is not continued: a summary pass over its context buys nothing. A new prompt clears
+        // the report (`.turnStarted`), so that turn's end compacts as usual. Blocked/failed ones are likely continued.
+        if session.outcome?.state == .done {
+            compactLogger.log("auto-compaction of \(agentID.local, privacy: .public) at \(used) tokens skipped: reported done")
+            return
+        }
+        if await judgeFinished(agentID, in: session) {
+            compactLogger.log("auto-compaction of \(agentID.local, privacy: .public) at \(used) tokens skipped: its last message reads as done")
+            return
+        }
         autoCompactedAt[agentID] = now()
         // A refusal (a provider that can't compact) is the same as nothing queued: the next turn tries again after the cooldown.
         let queued = (try? await compactAgent(AgentCompactParams(agentID: agentID)))?.queued ?? false
         compactLogger.log("auto-compaction of \(agentID.local, privacy: .public) at \(used) tokens: \(queued ? "queued" : "not queued", privacy: .public)")
+    }
+
+    /// Whether the outcome judge (#1014) reads the agent's final message as finished work, remembered for that message
+    /// (`judgedFinished`, which idle compaction reads too). False without a judge, a message or a verdict, and when a turn
+    /// started or a prompt queued while it judged (that one is not finished).
+    func judgeFinished(_ agentID: AgentID, in session: Session) async -> Bool {
+        guard let judge = outcomeJudge, let agent = session.agents.first(where: { $0.id == agentID }),
+              let message = finalMessage(of: agentID) else { return false }
+        if judgedFinished[agentID] == message.id { return true }
+        let finished = await judge.isFinished(finalMessage: message.text, provider: agent.resolvedProvider, account: session.accountID)
+        guard finished == true, finalMessage(of: agentID)?.id == message.id, await !agents.isInTurn(agentID),
+              await agents.queue(of: agentID, in: session).isEmpty else { return false }
+        judgedFinished[agentID] = message.id
+        return true
+    }
+
+    /// The agent's last main-thread assistant message with text, unless a person's message followed it (a turn that
+    /// produced no reply yet).
+    func finalMessage(of agentID: AgentID) -> (id: String, text: String)? {
+        for item in conversationItems(agent: agentID).reversed() {
+            switch item {
+            case .user: return nil
+            case let .assistant(message) where message.parentToolUseID == nil:
+                let text = message.blocks.compactMap { block -> String? in
+                    if case let .text(text) = block { text } else { nil }
+                }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { return (message.id, text) }
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    /// Whether the judge's last verdict on the agent (#1014) still holds: its final message is the one judged finished.
+    func isJudgedFinished(_ agentID: AgentID) -> Bool {
+        guard let judged = judgedFinished[agentID] else { return false }
+        return finalMessage(of: agentID)?.id == judged
     }
 
     /// `agent.compact` (#905): queues the agent's compaction, a visible `/compact <focus>` turn, then the continue prompt,

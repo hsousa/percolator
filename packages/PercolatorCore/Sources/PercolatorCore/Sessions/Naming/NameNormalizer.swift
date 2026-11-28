@@ -39,6 +39,12 @@ enum NameNormalizer {
         return name
     }
 
+    /// `result` of a `claude -p --output-format json` answer that isn't an error; nil for anything else.
+    static func resultText(oneShotOutput: Data) -> String? {
+        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: oneShotOutput), envelope.isError != true else { return nil }
+        return envelope.result
+    }
+
     /// A model's raw title and branch normalized (`title(_:)`, `branch(_:)`); nil when either normalizes to nothing.
     static func generated(title rawTitle: String, branch rawBranch: String) -> GeneratedName? {
         guard let title = title(rawTitle), let branch = branch(rawBranch) else { return nil }

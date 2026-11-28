@@ -14,6 +14,11 @@ enum ClaudeNameOneShot {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "naming")
 
     static func arguments(model: String, task: String, instructions: String?) -> [String] {
+        arguments(model: model, system: NamingPrompt.system, user: NamingPrompt.user(task: task, instructions: instructions))
+    }
+
+    /// The flags every one-shot shares, then `system` and `user`.
+    private static func arguments(model: String, system: String, user: String) -> [String] {
         [
             "-p", "--model", model, "--output-format", "json", "--tools", "", "--setting-sources", "", "--disable-slash-commands",
             // No transcript on disk: a naming run is not a conversation anyone resumes.
@@ -21,7 +26,7 @@ enum ClaudeNameOneShot {
             // No MCP servers: `--tools ""` drops only the built-in tools, and the account's claude.ai connectors (or
             // `~/.claude.json` servers) that connect before the request is sent add their tool schemas to it (#218: ~47k
             // input tokens per name instead of ~1.2k).
-            "--strict-mcp-config", "--system-prompt", NamingPrompt.system, NamingPrompt.user(task: task, instructions: instructions)
+            "--strict-mcp-config", "--system-prompt", system, user
         ]
     }
 
@@ -35,8 +40,25 @@ enum ClaudeNameOneShot {
                 arguments: arguments(model: request.model, task: request.task, instructions: request.instructions),
                 environment: request.environment, currentDirectory: request.directory
             ),
-            timeout: timeout, registry: registry, clock: clock
+            timeout: timeout, registry: registry, clock: clock, parse: NameNormalizer.parse(oneShotOutput:)
         )
+    }
+
+    /// Judges whether `request.task`, a turn's final message, reads as finished work (#1014, `TurnOutcomePrompt`): the
+    /// naming one-shot's launch with the outcome prompt. `request.instructions` is not used. Nil like `generate`.
+    static func judgeFinished(
+        _ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry, clock: any Clock<Duration> = ContinuousClock()
+    ) async -> Bool? {
+        await run(
+            ProcessConfiguration(
+                executable: request.binary,
+                arguments: arguments(
+                    model: request.model, system: TurnOutcomePrompt.system, user: TurnOutcomePrompt.user(finalMessage: request.task)
+                ),
+                environment: request.environment, currentDirectory: request.directory
+            ),
+            timeout: timeout, registry: registry, clock: clock
+        ) { line in NameNormalizer.resultText(oneShotOutput: line).flatMap(TurnOutcomePrompt.verdict) }
     }
 
     /// Ends the process group and waits until it is empty (and unregistered). In a task of its own: a cancelled caller's
@@ -46,9 +68,24 @@ enum ClaudeNameOneShot {
         await Task { await process.terminate(grace: terminateGrace) }.value
     }
 
-    private static func run(
-        _ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry, clock: any Clock<Duration>
-    ) async -> GeneratedName? {
+    /// One launch, its stdout lines read by `parse` (last line first: the answer is one JSON line, anything else on stdout,
+    /// a warning, is skipped).
+    private static func run<Answer>(
+        _ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry, clock: any Clock<Duration>,
+        parse: (Data) -> Answer?
+    ) async -> Answer? {
+        guard let lines = await output(of: configuration, timeout: timeout, registry: registry, clock: clock) else { return nil }
+        for line in lines.reversed() {
+            if let answer = parse(line) { return answer }
+        }
+        logger.info("claude one-shot gave no usable answer")
+        return nil
+    }
+
+    /// The launch's stdout lines once it exited 0; nil on a spawn failure, a non-zero exit, the timeout or cancellation.
+    private static func output(
+        of configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry, clock: any Clock<Duration>
+    ) async -> [Data]? {
         guard !Task.isCancelled else { return nil }
         let process: ManagedProcess
         do {
@@ -99,11 +136,6 @@ enum ClaudeNameOneShot {
             logger.info("claude one-shot ended \(String(describing: termination), privacy: .public): \(stderr, privacy: .private)")
             return nil
         }
-        // The answer is one JSON line; anything else on stdout (a warning) is skipped, the last answer wins.
-        for line in lines.reversed() {
-            if let name = NameNormalizer.parse(oneShotOutput: line) { return name }
-        }
-        logger.info("claude one-shot gave no usable name")
-        return nil
+        return lines
     }
 }

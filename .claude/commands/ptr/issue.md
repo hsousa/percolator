@@ -37,7 +37,9 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
 
 ## 3. Design
 
-- **Routine:** approach in chat: files, approach, edge-path tests. Wait for confirmation (never compact here: the compaction would continue you past it). Issue underspecified → `/ptr:grill` first. `AskUserQuestion` only for genuine decisions.
+- **Routine:** approach in chat: files, approach, edge-path tests. Issue underspecified → `/ptr:grill` first. `AskUserQuestion` only for genuine decisions.
+  - **Go on without waiting** only when ALL hold: the issue already states the approach (behaviour, where, tests), nothing is left to decide (no option you'd weigh, no scope you'd trim), and the diff touches no wire/protocol, persisted format, security/consent or ADR. Post the approach as a short note ("Proceeding: …", so the person can interrupt), then go to Implement in the same turn.
+  - Otherwise wait for confirmation (never compact here: the compaction would continue you past it).
 - **Design-heavy:** `/ptr:grill` (it records ADR / issue comment / sub-issues), then stop and hand off the sub-issue list. Implement only if the user says so.
 - Turns design-heavy midway → stop, say so, switch.
 

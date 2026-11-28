@@ -112,6 +112,28 @@ import Testing
         #expect(r.registry.live.isEmpty)
     }
 
+    /// #1014: the outcome judge launches like naming, on the provider's cheapest model; a provider without a judge is nil.
+    @Test(.timeLimit(.minutes(1)))
+    func theOutcomeJudgeRunsOnTheCheapestModelAndOnlyWhereTheProviderJudges() async throws {
+        let r = try await Rig()
+        defer { r.temp.remove() }
+        try r.install(#"echo '{"is_error":false,"result":"DONE"}'"#)
+        let judge = ProviderTurnOutcomeJudge(launcher: r.oneShot(providers: r.providers()))
+        #expect(await judge.isFinished(finalMessage: "Merged.", provider: .claude, account: nil) == true)
+        let argv = try r.argv()
+        let model = try #require(argv.firstIndex(of: "--model"))
+        #expect(argv[model + 1] == "haiku")
+        #expect(argv.last == TurnOutcomePrompt.user(finalMessage: "Merged."))
+        await Self.expectGone(try r.pid())
+        try FileManager.default.removeItem(at: r.file("pid"))
+        #expect(await judge.isFinished(finalMessage: "Merged.", provider: Rig.second, account: nil) == nil)
+        #expect(!r.launched, "the second provider has no judge")
+        // A provider that doesn't compact (Codex) has no judge of its own: the default answers nil without launching.
+        let request = NameRequest(binary: r.claude, environment: [:], directory: r.home, task: "Merged.", instructions: nil, model: "m")
+        #expect(await CodexProvider().judgeFinished(request, timeout: .seconds(30), registry: r.registry) == nil)
+        #expect(!r.launched)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func theConfiguredModelIsPassed() async throws {
         let r = try await Rig()

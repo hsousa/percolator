@@ -788,18 +788,18 @@ public final class Daemon: Sendable {
         base: @escaping @Sendable () async -> [String: String], home: URL, registry: ProcessGroupRegistry,
         providers: AgentProviders
     ) async -> SessionNamer {
+        let oneShots = ProviderNameGenerator(
+            accounts: accounts, providers: providers, catalog: { id in await store.modelCatalogs[id] ?? [] },
+            config: { loader.load(repositoryRoot: nil).config }, environment: base, home: home, registry: registry
+        )
         let namer = SessionNamer(
             manager: manager,
-            generator: NameGeneratorRouter(
-                onDevice: OnDeviceNameGenerator(),
-                fallback: ProviderNameGenerator(
-                    accounts: accounts, providers: providers, catalog: { id in await store.modelCatalogs[id] ?? [] },
-                    config: { loader.load(repositoryRoot: nil).config }, environment: base, home: home, registry: registry
-                )
-            ),
+            generator: NameGeneratorRouter(onDevice: OnDeviceNameGenerator(), fallback: oneShots),
             resolver: ReferenceResolver(environment: base)
         )
         await manager.setNamer(namer)
+        // The outcome judge (#1014) rides the same switch: `autoName: false` (tests) launches no one-shot at all.
+        await manager.setOutcomeJudge(ProviderTurnOutcomeJudge(launcher: oneShots))
         return namer
     }
 

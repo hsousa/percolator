@@ -16,6 +16,8 @@ enum IdleCompactionSkip: Equatable, Sendable {
     case disabled
     /// Archived, or its workspace is missing.
     case unavailable
+    /// The work is finished (#1014): the agent reported done, or its last turn read as done. Nobody continues it.
+    case finished
     case inTurn
     case noConversation
     /// Prompts wait in the agent's queue: they run first, on the warm cache.
@@ -33,10 +35,15 @@ enum IdleCompactionRules {
     /// Housekeeping never spends the last of the person's quota.
     static let usageCeiling = 0.9
 
-    static func skip(session: Session, agent: Agent, enabled: Bool, usage: AccountUsage?, now: Date) -> IdleCompactionSkip? {
+    /// `judgedFinished`: the outcome judge read the agent's final message as finished (#1014).
+    static func skip(
+        session: Session, agent: Agent, enabled: Bool, usage: AccountUsage?, now: Date, judgedFinished: Bool = false
+    ) -> IdleCompactionSkip? {
         guard enabled else { return .disabled }
         guard session.status != .archived, session.status != .missing else { return .unavailable }
+        guard session.outcome?.state != .done else { return .finished }
         guard agent.turn == nil else { return .inTurn }
+        guard !judgedFinished else { return .finished }
         guard agent.conversationID != nil else { return .noConversation }
         guard agent.limit == nil else { return .nearUsageLimit }
         let windows = [usage?.fiveHour, usage?.sevenDay].compactMap(\.self)
@@ -52,6 +59,7 @@ extension SessionManager {
     /// start, like a prompt: a prompt sent while it runs queues behind it. Returns why it didn't run, nil when it started.
     @discardableResult
     func idleCompact(_ agentID: AgentID) async -> IdleCompactionSkip? {
+        await judgeBeforeIdleCompaction(agentID)
         let skip = await startIdleCompaction(agentID)
         // Default level, which macOS keeps (#757): why a session wasn't compacted is asked about after the fact.
         if let skip {
@@ -60,6 +68,21 @@ extension SessionManager {
             idleLogger.log("idle compaction of \(agentID.local, privacy: .public) started")
         }
         return skip
+    }
+
+    /// A conversation the turn-end judge never read (#1014: under `agent.autoCompactAfter`) is judged here, only when
+    /// nothing else would skip the compaction, and before the session's guard is taken: a prompt the person sends while
+    /// the judge reads starts at once. The verdict is left in `judgedFinished` for the rules to read.
+    private func judgeBeforeIdleCompaction(_ agentID: AgentID) async {
+        guard outcomeJudge != nil, !shuttingDown, !draining, !isJudgedFinished(agentID),
+              let session = await store.session(containingAgent: agentID), let project = await store.project(session.projectID),
+              let agent = session.agents.first(where: { $0.id == agentID }) else { return }
+        let config = await configs.config(for: project)
+        let usage = await store.usage[Account.usageKey(pin: session.accountID, provider: agent.resolvedProvider)]
+        guard IdleCompactionRules.skip(session: session, agent: agent, enabled: config.idleCompaction, usage: usage, now: now()) == nil,
+              await agents.hasIdleCompaction(agent), await !agents.isInTurn(agentID),
+              await agents.queue(of: agentID, in: session).isEmpty else { return }
+        _ = await judgeFinished(agentID, in: session)
     }
 
     private func startIdleCompaction(_ agentID: AgentID) async -> IdleCompactionSkip? {
@@ -77,7 +100,10 @@ extension SessionManager {
               let agent = current.agents.first(where: { $0.id == agentID }) else { return .gone }
         let config = await configs.config(for: project)
         let usage = await store.usage[Account.usageKey(pin: current.accountID, provider: agent.resolvedProvider)]
-        if let skip = IdleCompactionRules.skip(session: current, agent: agent, enabled: config.idleCompaction, usage: usage, now: now()) {
+        if let skip = IdleCompactionRules.skip(
+            session: current, agent: agent, enabled: config.idleCompaction, usage: usage, now: now(),
+            judgedFinished: isJudgedFinished(agentID)
+        ) {
             return skip
         }
         guard await agents.hasIdleCompaction(agent) else { return .unsupported }

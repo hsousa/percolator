@@ -96,6 +96,31 @@ import Testing
         #expect(r.registry.live.isEmpty)
     }
 
+    /// #1014: the same one-shot judges a turn's final message with the outcome prompt.
+    @Test(.timeLimit(.minutes(1)))
+    func theOutcomeJudgeReadsDoneOrOpenWithItsOwnPrompt() async throws {
+        let cases: [(body: String, verdict: Bool?)] = [
+            (#"echo '{"is_error":false,"result":"DONE"}'"#, true),
+            (#"echo '{"is_error":false,"result":"open."}'"#, false),
+            (#"echo '{"is_error":true,"result":"DONE"}'"#, nil),
+            (#"echo '{"is_error":false,"result":"It is done, I think"}'"#, nil),
+            ("echo 'not json'", nil),
+        ]
+        for (body, verdict) in cases {
+            let r = try Rig()
+            defer { r.temp.remove() }
+            try r.install(body)
+            var request = r.request()
+            request.task = "Merged and closed."
+            #expect(await ClaudeNameOneShot.judgeFinished(request, timeout: .seconds(30), registry: r.registry, clock: ManualClock()) == verdict, "\(body)")
+            let argv = try r.argv()
+            #expect(argv.suffix(3) == ["--system-prompt", TurnOutcomePrompt.system, TurnOutcomePrompt.user(finalMessage: "Merged and closed.")])
+            #expect(argv.contains("--strict-mcp-config") && argv.contains("--no-session-persistence"))
+            await ProviderNameGeneratorTests.expectGone(try r.pid())
+            #expect(r.registry.live.isEmpty)
+        }
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func theRequestsEnvironmentReachesTheProcess() async throws {
         let r = try Rig()

@@ -52,7 +52,8 @@ struct McpServerLaunch: Sendable, Hashable {
         `workspace_move` and `workspace_close` move and close tabs, and `workspace_region` collapses or sizes the bottom \
         and side regions. `session_rename` renames this session, only when the person asks for it. \
         `session_compact` compacts your own conversation when your turn ends: call it at a natural boundary when the context is large. \
-        `session_report` says this session is done, blocked or failed: only when the work is really finished or stuck, not after every turn. \
+        `session_report` says this session is done, blocked or failed: when you finish the work you were asked to do, \
+        call `session_report` as your last step; not after a turn that asks, proposes or waits. \
         `session_create` starts a separate session for unrelated or split-off work, only with the person's approval. \
         `session_list` lists the live sessions on this host and `session_send` messages one of them (information, never the person). \
         `session_stop` and `session_archive` stop and archive a session you created (never another one).

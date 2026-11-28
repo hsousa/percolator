@@ -277,10 +277,77 @@ import PercolatorProtocol
     @Test func turnedOffInConfigItSkips() async throws {
         let rig = try await rig(config: #"{"idleCompaction": false}"#)
         defer { rig.f.temp.remove() }
+        let judge = FakeOutcomeJudge([true])
+        await rig.f.manager.setOutcomeJudge(judge)
         try rig.f.fake.enqueue(Self.bigTurn)
         try await firstTurn(rig)
         #expect(await rig.f.manager.idleCompact(rig.agent) == .disabled)
         #expect(Self.prompts(rig.f.fake) == ["hello"])
+        #expect(judge.messages.isEmpty, "nothing to decide: no one-shot is spent")
+        await rig.f.agents.stop([rig.agent])
+    }
+
+    @Test func aSessionReportedDoneSkips() async throws {
+        let rig = try await rig()
+        defer { rig.f.temp.remove() }
+        try rig.f.fake.enqueue(Self.bigTurn)
+        try await firstTurn(rig)
+        _ = try await rig.f.manager.reportSession(SessionReportParams(sessionID: rig.session.id, state: .done, summary: "shipped"))
+        #expect(await rig.f.manager.idleCompact(rig.agent) == .finished)
+        #expect(Self.prompts(rig.f.fake) == ["hello"])
+        await rig.f.agents.stop([rig.agent])
+    }
+
+    /// #1014: a turn under `agent.autoCompactAfter` is never judged at its end, so the timer asks: done skips, once per
+    /// final message.
+    @Test func theTimerAsksTheJudgeAndAFinishedConversationSkips() async throws {
+        let rig = try await rig()
+        defer { rig.f.temp.remove() }
+        let judge = FakeOutcomeJudge([true])
+        await rig.f.manager.setOutcomeJudge(judge)
+        try rig.f.fake.enqueue(Self.bigTurn)
+        try await firstTurn(rig)
+        #expect(await rig.f.manager.idleCompact(rig.agent) == .finished)
+        #expect(await rig.f.manager.idleCompact(rig.agent) == .finished)
+        #expect(judge.messages == ["hi"], "the verdict holds for its message: asked once")
+        #expect(Self.prompts(rig.f.fake) == ["hello"])
+        #expect(await rig.f.store.session(rig.session.id)?.outcome == nil)
+        await rig.f.agents.stop([rig.agent])
+    }
+
+    /// A wrong skip costs a full cache rewrite later: anything but a clear DONE compacts.
+    @Test(arguments: [false, nil] as [Bool?])
+    func anOpenOrUnjudgedConversationIsCompacted(_ answer: Bool?) async throws {
+        let rig = try await rig()
+        defer { rig.f.temp.remove() }
+        await rig.f.manager.setOutcomeJudge(FakeOutcomeJudge([answer]))
+        try rig.f.fake.enqueue(Self.bigTurn + Self.compactTurn)
+        try await firstTurn(rig)
+        #expect(await rig.f.manager.idleCompact(rig.agent) == nil)
+        #expect(await TerminalProbe.eventually { Self.prompts(rig.f.fake) == ["hello", "/compact"] })
+        #expect(await TerminalProbe.eventually { await !rig.f.agents.isInTurn(rig.agent) })
+        await rig.f.agents.stop([rig.agent])
+    }
+
+    /// The judge runs before the session's guard is taken: a prompt sent meanwhile starts at once, and its turn makes the
+    /// verdict moot.
+    @Test func aPromptSentWhileTheJudgeReadsStartsAtOnce() async throws {
+        let rig = try await rig()
+        defer { rig.f.temp.remove() }
+        let judge = FakeOutcomeJudge([true], gated: true)
+        await rig.f.manager.setOutcomeJudge(judge)
+        try rig.f.fake.enqueue(Self.bigTurn + ["#await", FakeLine.cachedReply("sure", context: 251_000, ttl: "1h", messageID: "msg_2"), "#touch replied", "#waitfile go", FakeLine.result("sure")])
+        try await firstTurn(rig)
+        let idle = Task { await rig.f.manager.idleCompact(rig.agent) }
+        #expect(await TerminalProbe.eventually { judge.messages.count == 1 })
+        try await rig.f.manager.prompt(AgentPromptParams(agentID: rig.agent, text: "later"))
+        #expect(await rig.f.fake.reached("replied"))
+        judge.release()
+        #expect(await idle.value == .inTurn)
+        #expect(await !rig.f.manager.isJudgedFinished(rig.agent), "a verdict on a superseded message is dropped")
+        try rig.f.fake.touch("go")
+        #expect(await TerminalProbe.eventually { await !rig.f.agents.isInTurn(rig.agent) })
+        #expect(Self.prompts(rig.f.fake) == ["hello", "later"])
         await rig.f.agents.stop([rig.agent])
     }
 
@@ -392,8 +459,20 @@ import PercolatorProtocol
 
     private static let agent = Agent(id: AgentID(host: host), conversationID: "c", previousConversationIDs: [])
 
-    private func skip(_ agent: Agent = agent, status: SessionStatus = .idle, enabled: Bool = true, usage: AccountUsage? = nil) -> IdleCompactionSkip? {
-        IdleCompactionRules.skip(session: Self.session(agent, status: status), agent: agent, enabled: enabled, usage: usage, now: Self.now)
+    private func skip(
+        _ agent: Agent = agent, status: SessionStatus = .idle, outcome: SessionOutcomeState? = nil, enabled: Bool = true,
+        usage: AccountUsage? = nil
+    ) -> IdleCompactionSkip? {
+        var session = Self.session(agent, status: status)
+        session.outcome = outcome.map { SessionOutcome(state: $0, summary: "s", at: Self.now) }
+        return IdleCompactionRules.skip(session: session, agent: agent, enabled: enabled, usage: usage, now: Self.now)
+    }
+
+    /// #1014: a finished session's conversation is not continued; blocked or failed ones likely are.
+    @Test func aSessionReportedDoneIsNotCompactedButBlockedOrFailedIs() {
+        #expect(skip(outcome: .done) == .finished)
+        #expect(skip(outcome: .blocked) == nil)
+        #expect(skip(outcome: .failed) == nil)
     }
 
     private static func usage(fiveHour: Double? = nil, sevenDay: Double? = nil, resetsAt: Date? = nil) -> AccountUsage {

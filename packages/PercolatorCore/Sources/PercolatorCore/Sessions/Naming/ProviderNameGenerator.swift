@@ -48,6 +48,17 @@ struct ProviderNameGenerator: NameGenerating {
     func generate(
         task: String, instructions: String?, model: String, provider providerID: ProviderID, account: AccountID?
     ) async -> GeneratedName? {
+        guard let (provider, request) = await prepare(
+            task: task, instructions: instructions, model: model, provider: providerID, account: account
+        ) else { return nil }
+        return await provider.generateName(request, timeout: timeout, registry: registry)
+    }
+
+    /// The checks and launch every one-shot shares (naming, the outcome judge #1014): the provider, the resolved model, the
+    /// account's overlay and the binary; nil (logged) when any of them can't be had.
+    func prepare(
+        task: String, instructions: String?, model: String, provider providerID: ProviderID, account: AccountID?
+    ) async -> (any AgentProvider, NameRequest)? {
         // The model may come from a repo's config: one that would read as a flag never reaches the command line, nor
         // does the on-device token (`OnDeviceNameGenerator` answers it).
         let requested = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -90,6 +101,19 @@ struct ProviderNameGenerator: NameGenerating {
         let request = NameRequest(
             binary: binary, environment: agentEnvironment, directory: home, task: task, instructions: instructions, model: model
         )
-        return await provider.generateName(request, timeout: timeout, registry: registry)
+        return (provider, request)
+    }
+}
+
+/// The outcome judge (#1014) on the session's provider's cheapest naming model (`ProviderNameGenerator.cheapestToken`),
+/// under the session's account, launched like a naming one-shot.
+struct ProviderTurnOutcomeJudge: TurnOutcomeJudging {
+    let launcher: ProviderNameGenerator
+
+    func isFinished(finalMessage: String, provider: ProviderID, account: AccountID?) async -> Bool? {
+        guard let (agentProvider, request) = await launcher.prepare(
+            task: finalMessage, instructions: nil, model: ProviderNameGenerator.cheapestToken, provider: provider, account: account
+        ) else { return nil }
+        return await agentProvider.judgeFinished(request, timeout: launcher.timeout, registry: launcher.registry)
     }
 }

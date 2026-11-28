@@ -210,6 +210,10 @@ struct ClaudeProvider: AgentProvider {
         await ClaudeNameOneShot.generate(request, timeout: timeout, registry: registry)
     }
 
+    func judgeFinished(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> Bool? {
+        await ClaudeNameOneShot.judgeFinished(request, timeout: timeout, registry: registry)
+    }
+
     // MARK: Accounts
 
     /// `AccountEnvironment.overlay`: `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR`.

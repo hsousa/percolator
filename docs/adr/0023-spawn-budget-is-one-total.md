@@ -1,6 +1,6 @@
 # 0023. The spawn budget is one total, set in Settings
 
-- Status: Accepted
+- Status: Superseded by 0032
 - Issue: #940
 
 ## Context

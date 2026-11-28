@@ -15,7 +15,7 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0009](0009-own-markdown-renderer.md) Render agent Markdown ourselves on SwiftUI Text (#376)
 - [0010](0010-prose-rows-for-lists-and-quotes.md) Lists and quotes are rows, each its own Text (#555)
 - [0011](0011-checked-in-xcode-json-projects.md) Checked-in Xcode JSON projects replace XcodeGen (#574)
-- [0012](0012-agents-create-and-message-sessions.md) Agents create, message and manage sessions (#697)
+- [0012](0012-agents-create-and-message-sessions.md) Agents create, message and manage sessions (#697); consent superseded by 0032
 - [0013](0013-xcslot-per-job-timeline.md) xcslot per-job timeline: store files written by xcslot, streamed by the daemon (#609)
 - [0014](0014-custom-drawn-transcript-rows.md) Transcript rows are CoreText layouts built off main, drawn by thin cells (#729)
 - [0015](0015-worktree-pool.md) Pool and reuse worktrees in stable slots (#748)
@@ -26,7 +26,7 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0020](0020-projects-have-no-home-session.md) Projects have no home session; project UI is a client-side project page (#703)
 - [0021](0021-client-minted-pending-agent-attachments.md) New Session stages attachments under a client-minted core agent id (#901)
 - [0022](0022-local-files-in-browser-tabs.md) Local files open in browser tabs as file:// pages (#929)
-- [0023](0023-spawn-budget-is-one-total.md) The spawn budget is one total, set in Settings; supersedes the budget shape of 0012 (#940)
+- [0023](0023-spawn-budget-is-one-total.md) The spawn budget is one total, set in Settings; supersedes the budget shape of 0012 (#940); superseded by 0032
 - [0024](0024-agent-private-network-pages.md) Agents open private-network pages behind site approval (#958)
 - [0025](0025-remote-access-listens-on-networks.md) Remote access listens on allowed networks (tailscale or subnets), re-resolved on network change; no All Networks in the UI (#967)
 - [0026](0026-daemon-database.md) One daemon database (SQLite via GRDB); conversations from the live stream only; no terminal hand-off (#890)
@@ -35,3 +35,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0029](0029-vm-ui-tests-in-xcslot.md) Any project's Mac UI tests run in a Tart VM driven by xcslot; the shim routes them, Tart optional (#1012)
 - [0030](0030-xcslot-standalone-tool-daemon-api-client.md) xcslot is a standalone tool; percolatord is a client of its JSON API; one store per Percolator home; amends 0013, 0027, 0029 (#1046)
 - [0031](0031-xcode-choice-per-project-and-session.md) The Xcode is chosen per session, project or repo `.xcode-version`, by version; xcslot owns Xcode discovery, images per installed Xcode, runtime-aware sims; amends 0027, 0029 (#1053)
+- [0032](0032-spawn-consent-is-a-declared-plan.md) Spawn consent is a declared plan, approved asynchronously; ask|allow policy per host/project/session grant; live-children cap (#1031)

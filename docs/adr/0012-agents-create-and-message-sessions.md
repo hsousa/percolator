@@ -1,6 +1,6 @@
 # 0012. Agents create, message and manage sessions
 
-- Status: Accepted
+- Status: Accepted; Consent superseded by 0032
 - Issue: #697
 
 ## Context

@@ -1,11 +1,19 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// The composer bubble's sizes and gaps in one place (#947, #1071), shared by the Mac view and the iOS twin's logic.
 /// macOS has no Dynamic Type: the field matches the transcript's prose (what you type matches the bubble it becomes) and
 /// the toolbar row its metadata; iOS keeps `.body` / `.caption`.
 enum ComposerMetrics {
-    /// `+`, Stop and Send: one glass circle each, so the toolbar row's height never depends on what it shows.
+    /// `+`, Stop and Send: one glass circle each, so the toolbar row's height never depends on what it shows (iOS: touch
+    /// targets, #1075).
+    #if os(macOS)
     static let buttonSide: CGFloat = 26
+    #else
+    static let buttonSide: CGFloat = 36
+    #endif
     /// Between the bubble's sections (notice, strip, field, toolbar row) and the row's buttons and items.
     static let inputGap = Spacing.m
     /// Above the bubble. None right under the Mac transcript, whose fading edge (#949) meets the composer; a banner or
@@ -30,5 +38,9 @@ enum ComposerMetrics {
     static let statusBarFont = TranscriptType.metadata
     #else
     static let statusBarFont = Font.caption
+    /// The iOS field's text style (17 pt at the default size, scaled with Dynamic Type, #1075).
+    static let fieldTextStyle = UIFont.TextStyle.body
+    /// Above and below the iOS field's text, inside the bubble.
+    static let fieldVerticalInset: CGFloat = 6
     #endif
 }

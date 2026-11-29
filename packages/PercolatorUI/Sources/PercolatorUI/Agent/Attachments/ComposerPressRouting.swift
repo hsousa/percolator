@@ -1,0 +1,43 @@
+/// What a hardware-keyboard key does in the iOS composer field (#1075), the same rules as the Mac field's `doCommand(by:)`:
+/// bare ↑ ↓ Tab Esc Return are offered to `onKey` first (the slash popover, Esc's interrupt); Return it leaves submits,
+/// Shift-Return adds a line (a list or quote continues), Return with another modifier submits; Tab/Shift-Tab nest and
+/// un-nest a list item; an input method composing owns every key. The on-screen keyboard's Return never comes here: it adds a line (Send is the button).
+enum ComposerPressRouting {
+    enum Key: Equatable { case returnKey, up, down, tab, escape }
+
+    struct Modifiers: OptionSet, Equatable {
+        let rawValue: Int
+        static let shift = Modifiers(rawValue: 1)
+        static let control = Modifiers(rawValue: 2)
+        static let option = Modifiers(rawValue: 4)
+        static let command = Modifiers(rawValue: 8)
+    }
+
+    enum Action: Equatable {
+        /// The text view's own handling (move the caret, the system's Tab and Esc).
+        case system
+        /// A new line (Shift-Return): the next list item when in one.
+        case newline
+        case submit
+        /// Nest (`outdent` false) or un-nest a list item; the system's own handling outside one.
+        case reindent(outdent: Bool)
+        /// `onKey` first; `otherwise` when it leaves the key.
+        indirect case offer(ComposerKey, otherwise: Action)
+    }
+
+    static func action(for key: Key, modifiers: Modifiers, composing: Bool) -> Action {
+        guard !composing else { return .system }
+        let bare = modifiers.isEmpty
+        switch key {
+        case .returnKey:
+            if modifiers == .shift { return .newline }
+            return bare ? .offer(.returnKey, otherwise: .submit) : .submit
+        case .up: return bare ? .offer(.up, otherwise: .system) : .system
+        case .down: return bare ? .offer(.down, otherwise: .system) : .system
+        case .tab:
+            if bare { return .offer(.tab, otherwise: .reindent(outdent: false)) }
+            return modifiers == .shift ? .reindent(outdent: true) : .system
+        case .escape: return bare ? .offer(.escape, otherwise: .system) : .system
+        }
+    }
+}

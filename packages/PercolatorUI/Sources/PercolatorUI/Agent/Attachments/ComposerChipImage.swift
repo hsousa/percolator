@@ -1,22 +1,39 @@
+import CoreGraphics
 #if os(macOS)
 import AppKit
+#endif
 
 /// The picture of one composer chip (#270): an 18 pt rounded capsule holding a 14 pt thumbnail or kind symbol (`photo`/`doc`)
 /// and `#n`. Detached: the whole chip at 0.45 alpha with a ⚠ before `#n` (as `AttachmentTile`'s detached style); missing or
 /// failed: the warning symbol in place of the icon, red label. Colours are dynamic, resolved when drawn (light/dark).
+/// Drawing per platform: below (AppKit), `ComposerChipImage+iOS.swift` (UIKit twin, #1075).
 enum ComposerChipImage {
     static let height: CGFloat = 18
     static let iconSide: CGFloat = 14
     static let detachedAlpha: CGFloat = 0.45
     static let cornerRadius: CGFloat = 5
-    private static let leading: CGFloat = 3
-    private static let gap: CGFloat = 3
-    private static let trailing: CGFloat = 6
-    private static let warningSide: CGFloat = 11
+    static let leading: CGFloat = 3
+    static let gap: CGFloat = 3
+    static let trailing: CGFloat = 6
+    static let warningSide: CGFloat = 11
+    static let labelPointSize: CGFloat = 12
 
     /// The chip's y offset from the baseline: centred on the cap height so it sits with the text around it.
-    static func baselineOffset(for font: NSFont) -> CGFloat {
-        ((font.capHeight - height) / 2).rounded()
+    static func baselineOffset(capHeight: CGFloat) -> CGFloat {
+        ((capHeight - height) / 2).rounded()
+    }
+
+    static func baselineOffset(for font: PlatformFont) -> CGFloat { baselineOffset(capHeight: font.capHeight) }
+
+    /// The chip's width for a `labelWidth`-wide `#n` (a detached chip adds its ⚠).
+    static func width(labelWidth: CGFloat, isDetached: Bool) -> CGFloat {
+        (leading + iconSide + gap + (isDetached ? warningSide + 2 : 0) + labelWidth + trailing).rounded(.up)
+    }
+
+    static func accessibilityName(for token: ComposerTokenText.Token) -> String {
+        token.isImage
+            ? String(localized: "Image #\(token.number)", bundle: .module)
+            : String(localized: "File #\(token.number)", bundle: .module)
     }
 
     /// The symbol drawn as the icon, nil when a thumbnail is.
@@ -28,16 +45,17 @@ enum ComposerChipImage {
             return token.isImage ? "photo" : "doc"
         }
     }
+}
 
+#if os(macOS)
+extension ComposerChipImage {
     static func image(for token: ComposerTokenText.Token, style: ComposerChipStyle) -> NSImage {
         let label = "#\(token.number)"
         let isError = style.state == .missing || style.state == .failed
         let isDetached = style.state == .detached
-        let labelFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+        let labelFont = NSFont.systemFont(ofSize: labelPointSize, weight: .medium)
         let labelSize = (label as NSString).size(withAttributes: [.font: labelFont])
-        let warningWidth = isDetached ? warningSide + 2 : 0
-        let width = (leading + iconSide + gap + warningWidth + labelSize.width + trailing).rounded(.up)
-        let size = NSSize(width: width, height: height)
+        let size = NSSize(width: width(labelWidth: labelSize.width, isDetached: isDetached), height: height)
         let symbol = iconSymbol(for: token, style: style)
         let thumbnail = symbol == nil ? style.thumbnail : nil
         let image = NSImage(size: size, flipped: false) { rect in
@@ -45,9 +63,7 @@ enum ComposerChipImage {
                  isError: isError, isDetached: isDetached)
             return true
         }
-        image.accessibilityDescription = token.isImage
-            ? String(localized: "Image #\(token.number)", bundle: .module)
-            : String(localized: "File #\(token.number)", bundle: .module)
+        image.accessibilityDescription = accessibilityName(for: token)
         return image
     }
 

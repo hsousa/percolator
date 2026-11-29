@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The agent tab (#982): leases the agent's shared `AgentSession` from the host's registry while on screen and shows the
 /// shared agent surface over it. Mac-only parts (links, files, attachments, the Tasks tab, account
-/// switching) are left out until their iOS twins land; the composer has no field until #437.
+/// switching) are left out until their iOS twins land; the composer field is the UITextView twin (#1075).
 struct AgentTab: View {
     let agentID: AgentID
     let session: Session

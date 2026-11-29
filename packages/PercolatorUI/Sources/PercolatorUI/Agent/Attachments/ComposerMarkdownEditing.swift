@@ -3,7 +3,7 @@ import Foundation
 /// Markdown editing in the composer (#129), on display text (UTF-16; a chip is one U+FFFC, never inside an edit's
 /// replacement, so chips survive): formatting shortcuts that wrap or unwrap the selection, Shift-Return continuing a list
 /// or quote, Tab/Shift-Tab nesting list items. Edits are small changes (insertions/deletions around text), never a
-/// rewrite of the selection. Shared with the iOS twin (#437).
+/// rewrite of the selection. Shared with the iOS twin (#1075).
 enum ComposerMarkdownEditing {
     /// One replacement in the text before the edit.
     struct Change: Equatable, Sendable {

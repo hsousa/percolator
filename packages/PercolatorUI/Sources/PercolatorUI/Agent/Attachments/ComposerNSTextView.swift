@@ -57,7 +57,6 @@ final class ComposerNSTextView: NSTextView {
         return max(0, ((ComposerMetrics.buttonSide - line) / 2).rounded(.down))
     }()
     static var baseAttributes: [NSAttributedString.Key: Any] { [.font: bodyFont, .foregroundColor: NSColor.labelColor] }
-    private static let markerUnit: unichar = 0xFFFC
 
     /// Responder identity for the paste monitor and drop retargeting (Task 4/5): the first responder is a composer field.
     static func isComposerField(_ responder: NSResponder?) -> Bool { responder is ComposerNSTextView }
@@ -114,27 +113,12 @@ final class ComposerNSTextView: NSTextView {
     // MARK: Model <-> storage
 
     /// The model text: tokens as `[Image #n]`/`[File #n]`.
-    var modelText: String {
-        let scanned = scan()
-        return ComposerTokenText.model(display: scanned.display, tokens: scanned.tokens)
-    }
+    var modelText: String { textStorage.map { ComposerStorage.modelText($0) } ?? "" }
 
     /// The selection in model offsets. Setting clamps to the model text; a range ending inside a token covers its chip.
     var modelSelection: ComposerSelection {
-        get {
-            let text = adapter
-            let length = text.display.utf16.count
-            let range = selectedRange()
-            let lower = min(range.location, length)
-            return ComposerSelection(range: text.modelRange(forDisplay: lower..<min(max(lower, NSMaxRange(range)), length)))
-        }
-        set {
-            let text = adapter
-            let length = text.modelOffset(forDisplayOffset: text.display.utf16.count)
-            let lower = min(max(0, newValue.range.lowerBound), length)
-            let display = text.displayRange(forModel: lower..<min(max(lower, newValue.range.upperBound), length))
-            setSelectedRange(NSRange(location: display.lowerBound, length: display.count))
-        }
+        get { ComposerStorage.modelSelection(forDisplay: selectedRange(), in: storage) }
+        set { setSelectedRange(ComposerStorage.displayRange(forModel: newValue.range, in: storage)) }
     }
 
     /// Sets the text with no undo step and the caret at the end (a new field).
@@ -163,96 +147,31 @@ final class ComposerNSTextView: NSTextView {
 
     /// A display (storage) range as model offsets (accessibility).
     func modelRange(forDisplay range: NSRange) -> NSRange {
-        let text = adapter
-        let length = text.display.utf16.count
-        let lower = min(max(0, range.location), length)
-        let model = text.modelRange(forDisplay: lower..<min(max(lower, NSMaxRange(range)), length))
+        let model = ComposerStorage.modelSelection(forDisplay: range, in: storage).range
         return NSRange(location: model.lowerBound, length: model.count)
     }
 
     /// A model range as a display (storage) range, clamped; one ending inside a token covers its chip (accessibility).
     func displayRange(forModel range: NSRange) -> NSRange {
-        let text = adapter
-        let length = text.modelOffset(forDisplayOffset: text.display.utf16.count)
-        let lower = min(max(0, range.location), length)
-        let display = text.displayRange(forModel: lower..<min(max(lower, NSMaxRange(range)), length))
-        return NSRange(location: display.lowerBound, length: display.count)
+        ComposerStorage.displayRange(forModel: range.location..<max(range.location, NSMaxRange(range)), in: storage)
     }
 
-    /// The storage's adapter (stray markers, which never outlive an edit, left out).
-    private var adapter: ComposerTokenText {
-        let scanned = scan()
-        return ComposerTokenText(display: scanned.display, tokens: scanned.tokens)
-    }
-
-    /// The storage's text in `range` (all by default) with markers lacking a chip dropped, and its chips' tokens in order.
-    private func scan(_ range: NSRange? = nil) -> (display: String, tokens: [ComposerTokenText.Token]) {
-        guard let storage = textStorage else { return ("", []) }
-        let whole = range ?? NSRange(location: 0, length: storage.length)
-        let string = storage.string as NSString
-        var tokens: [ComposerTokenText.Token] = []
-        var strays: [Int] = []
-        var location = whole.location
-        while location < NSMaxRange(whole) {
-            let found = string.range(of: "\u{FFFC}", options: .literal, range: NSRange(location: location, length: NSMaxRange(whole) - location))
-            guard found.location != NSNotFound else { break }
-            if let chip = storage.attribute(.attachment, at: found.location, effectiveRange: nil) as? TokenAttachment {
-                tokens.append(chip.token)
-            } else {
-                strays.append(found.location - whole.location)
-            }
-            location = NSMaxRange(found)
-        }
-        let display = NSMutableString(string: string.substring(with: whole))
-        for stray in strays.reversed() { display.deleteCharacters(in: NSRange(location: stray, length: 1)) }
-        return (display as String, tokens)
-    }
+    /// The storage (an empty one before TextKit made it: never in practice).
+    private var storage: NSAttributedString { textStorage ?? NSAttributedString() }
 
     private func attributed(_ text: ComposerTokenText) -> NSAttributedString {
-        let out = NSMutableAttributedString(string: text.display, attributes: Self.baseAttributes)
-        let string = text.display as NSString
-        var next = 0
-        for index in 0..<string.length where string.character(at: index) == Self.markerUnit && next < text.tokens.count {
-            let token = text.tokens[next]
-            next += 1
-            out.addAttribute(.attachment, value: TokenAttachment(token: token, style: chipStyles[token.number] ?? .normal, font: Self.bodyFont),
-                             range: NSRange(location: index, length: 1))
+        ComposerStorage.attributed(text, attributes: Self.baseAttributes) { [chipStyles] token in
+            TokenAttachment(token: token, style: chipStyles[token.number] ?? .normal, font: Self.bodyFont)
         }
-        return out
     }
 
     /// Replaces the storage with `target`'s display, touching only the differing middle (chips outside it are kept, so their
     /// identity and the undo history around them survive).
     private func replace(with target: ComposerTokenText, keepingModelSelection: Bool) {
-        guard let storage = textStorage else { return }
-        let old = storage.string as NSString
-        let new = target.display as NSString
-        var newTokens: [Int: ComposerTokenText.Token] = [:]
-        var next = 0
-        for index in 0..<new.length where new.character(at: index) == Self.markerUnit && next < target.tokens.count {
-            newTokens[index] = target.tokens[next]
-            next += 1
-        }
-        func same(_ oldIndex: Int, _ newIndex: Int) -> Bool {
-            let unit = old.character(at: oldIndex)
-            guard unit == new.character(at: newIndex) else { return false }
-            guard unit == Self.markerUnit else { return true }
-            let chip = storage.attribute(.attachment, at: oldIndex, effectiveRange: nil) as? TokenAttachment
-            return chip != nil && chip?.token == newTokens[newIndex]
-        }
-        let shorter = min(old.length, new.length)
-        var prefix = 0
-        while prefix < shorter, same(prefix, prefix) { prefix += 1 }
-        var suffix = 0
-        while suffix < shorter - prefix, same(old.length - 1 - suffix, new.length - 1 - suffix) { suffix += 1 }
-        // Never split a surrogate pair.
-        if prefix > 0, UTF16.isLeadSurrogate(new.character(at: prefix - 1)) { prefix -= 1 }
-        if suffix > 0, UTF16.isTrailSurrogate(new.character(at: new.length - suffix)) { suffix -= 1 }
-        let oldRange = NSRange(location: prefix, length: old.length - prefix - suffix)
-        let newRange = NSRange(location: prefix, length: new.length - prefix - suffix)
-        guard oldRange.length > 0 || newRange.length > 0 else { return }
+        guard let storage = textStorage,
+              let edit = ComposerStorage.replacement(in: storage, with: target, attributed: attributed(target)) else { return }
+        let (oldRange, replacement) = edit
         let selection = keepingModelSelection ? modelSelection : nil
-        let replacement = attributed(target).attributedSubstring(from: newRange)
         // Setting `isEditable` also turns `isSelectable` on, and restoring it doesn't turn it off: restore both.
         let wasEditable = isEditable, wasSelectable = isSelectable
         isEditable = true
@@ -293,34 +212,15 @@ final class ComposerNSTextView: NSTextView {
               let storage = textStorage else { return }
         let edit = pendingEdit
         pendingEdit = .none
-        if case .lines(let range) = edit, !mayNeedCanonicalizing(range, in: storage) { return }
+        if case .lines(let range) = edit, !ComposerStorage.mayNeedCanonicalizing(range, in: storage) { return }
         canonicalizeScans += 1
-        let scanned = scan()
-        let target = ComposerTokenText(model: ComposerTokenText.model(display: scanned.display, tokens: scanned.tokens))
-        guard target.display != storage.string || target.tokens != scanned.tokens else { return }
+        guard let target = ComposerStorage.canonicalTarget(storage) else { return }
         isCanonicalizing = true
         defer { isCanonicalizing = false }
         // Its own undo operation (in the edit's group), never merged into the open typing one or the typing after it.
         breakUndoCoalescing()
         replace(with: target, keepingModelSelection: true)
         breakUndoCoalescing()
-    }
-
-    /// Whether the lines around `range` (storage offsets after the edit) could hold literal token text or a chip-less marker.
-    private func mayNeedCanonicalizing(_ range: NSRange, in storage: NSTextStorage) -> Bool {
-        let string = storage.string as NSString
-        let location = min(max(0, range.location), string.length)
-        let line = string.lineRange(for: NSRange(location: location, length: min(range.length, string.length - location)))
-        if string.range(of: "[", options: .literal, range: line).location != NSNotFound,
-           string.range(of: "]", options: .literal, range: line).location != NSNotFound { return true }
-        var next = line.location
-        while next < NSMaxRange(line) {
-            let found = string.range(of: "\u{FFFC}", options: .literal, range: NSRange(location: next, length: NSMaxRange(line) - next))
-            guard found.location != NSNotFound else { return false }
-            if !(storage.attribute(.attachment, at: found.location, effectiveRange: nil) is TokenAttachment) { return true }
-            next = NSMaxRange(found)
-        }
-        return false
     }
 
     /// A composition committed in place (no `insertText`) reports a text change: the delegate writes the field's text back
@@ -349,39 +249,20 @@ final class ComposerNSTextView: NSTextView {
     /// Records where an allowed edit lands for `canonicalize`; a second edit before it runs (a composition's steps, an
     /// edit during undo) makes it scan everything once.
     private func noteEdit(_ ranges: [NSRange], _ strings: [String]?) {
-        guard case .none = pendingEdit, let first = ranges.first, let last = ranges.last else {
+        guard case .none = pendingEdit, let range = ComposerStorage.editedRange(ranges, strings) else {
             pendingEdit = .unknown
             return
         }
-        let inserted = strings.map { $0.reduce(0) { $0 + $1.utf16.count } } ?? ranges.reduce(0) { $0 + $1.length }
-        let removed = ranges.reduce(0) { $0 + $1.length }
-        let length = NSMaxRange(last) - first.location + inserted - removed
-        pendingEdit = .lines(NSRange(location: first.location, length: max(0, length)))
+        pendingEdit = .lines(range)
     }
 
-    /// Whether replacing `ranges` (ascending, disjoint) with `strings` adds literal token text (chips' markers left out).
-    /// Only the edited lines are compared (a token never spans a line break); lines without both brackets after the edit
-    /// can't hold a new one, so ordinary typing runs no regex.
+    /// Whether replacing `ranges` with `strings` adds literal token text (`ComposerStorage.makesALiteralToken`; counted
+    /// when its regex ran: ordinary typing runs none).
     private func makesALiteralToken(replacing ranges: [NSRange], with strings: [String]) -> Bool {
-        guard let storage = textStorage, ranges.count == strings.count, let first = ranges.first, let last = ranges.last else { return false }
-        let old = storage.string as NSString
-        guard first.location != NSNotFound, NSMaxRange(last) <= old.length else { return false }
-        // One past the edit too: deleting a line break joins the next line to the edited one.
-        let end = min(NSMaxRange(last) + 1, old.length)
-        let line = old.lineRange(for: NSRange(location: first.location, length: end - first.location))
-        let before = old.substring(with: line)
-        let after = NSMutableString(string: before)
-        for (range, string) in zip(ranges, strings).reversed() {
-            guard range.location >= line.location else { return false }
-            after.replaceCharacters(in: NSRange(location: range.location - line.location, length: range.length), with: string)
-        }
-        guard after.range(of: "[", options: .literal).location != NSNotFound,
-              after.range(of: "]", options: .literal).location != NSNotFound else { return false }
+        guard let storage = textStorage, let makes = ComposerStorage.makesALiteralToken(storage, replacing: ranges, with: strings)
+        else { return false }
         literalTokenChecks += 1
-        func literalTokens(_ text: String) -> Int {
-            ComposerTokenText(model: text.replacingOccurrences(of: "\u{FFFC}", with: "")).tokens.count
-        }
-        return literalTokens(after as String) > literalTokens(before)
+        return makes
     }
 
     /// Typed or composed text never carries a bare U+FFFC (the field reserves it for chips).
@@ -401,11 +282,7 @@ final class ComposerNSTextView: NSTextView {
 
     /// Model text of the selection (each selected range, in order).
     private var selectedModelText: String {
-        selectedRanges.map { value in
-            let scanned = scan(value.rangeValue)
-            return ComposerTokenText.model(display: scanned.display, tokens: scanned.tokens)
-        }
-        .joined()
+        selectedRanges.map { ComposerStorage.modelText(storage, range: $0.rangeValue) }.joined()
     }
 
     override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }

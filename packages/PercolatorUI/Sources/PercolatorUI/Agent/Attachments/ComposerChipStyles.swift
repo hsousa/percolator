@@ -1,4 +1,3 @@
-#if os(macOS)
 import CoreGraphics
 import PercolatorClient
 
@@ -23,4 +22,3 @@ enum ComposerChipStyles {
         return styles
     }
 }
-#endif

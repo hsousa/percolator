@@ -122,7 +122,7 @@ public struct QueueActions: Sendable {
     /// disabled with that reason; Cancel still works. Nil while sending works.
     public var locked: ComposerDisabledReason?
     public var revision: Int
-    /// False where no composer can take the text back (iOS until #437): Edit isn't listed.
+    /// False where no composer can take the text back: Edit isn't listed.
     public var offersEdit = true
 
     public init(

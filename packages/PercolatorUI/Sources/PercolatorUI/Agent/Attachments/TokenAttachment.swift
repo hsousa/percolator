@@ -1,5 +1,8 @@
 #if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 
 /// How a chip in the composer field draws (#270), per attachment number: `.normal`, `.detached` (dimmed + ⚠, as the strip's
 /// detached tile), `.missing`/`.failed` (warning symbol), plus an image's local preview as the chip's thumbnail.
@@ -26,18 +29,18 @@ struct ComposerChipStyle: Equatable {
     }
 }
 
-/// One chip in the composer field: the attachment on a U+FFFC standing for the token `[Image #n]`/`[File #n]`. The field's
-/// model text is rebuilt from these (`ComposerTokenText.model(display:tokens:)`); a fresh instance per chip (two tokens with
-/// one number are two chips). Draws through `image` + `bounds` (no attachment cell: a cell would drop the view to TextKit 1).
+/// One chip in the composer field (both twins): the attachment on a U+FFFC standing for the token `[Image #n]`/`[File #n]`.
+/// The field's model text is rebuilt from these (`ComposerStorage`); a fresh instance per chip (two tokens with one number
+/// are two chips). Draws through `image` + `bounds` (no attachment cell: a cell would drop the Mac view to TextKit 1).
 final class TokenAttachment: NSTextAttachment {
     let token: ComposerTokenText.Token
     private(set) var style: ComposerChipStyle
-    private let font: NSFont
+    private let font: PlatformFont
 
     var number: Int { token.number }
     var isImage: Bool { token.isImage }
 
-    init(token: ComposerTokenText.Token, style: ComposerChipStyle, font: NSFont) {
+    init(token: ComposerTokenText.Token, style: ComposerChipStyle, font: PlatformFont) {
         self.token = token
         self.style = style
         self.font = font
@@ -56,10 +59,10 @@ final class TokenAttachment: NSTextAttachment {
         return true
     }
 
-    private func redraw() {
+    /// Draws the chip again (iOS: its picture resolved colours for the appearance it was drawn in).
+    func redraw() {
         let chip = ComposerChipImage.image(for: token, style: style)
         image = chip
         bounds = CGRect(origin: CGPoint(x: 0, y: ComposerChipImage.baselineOffset(for: font)), size: chip.size)
     }
 }
-#endif

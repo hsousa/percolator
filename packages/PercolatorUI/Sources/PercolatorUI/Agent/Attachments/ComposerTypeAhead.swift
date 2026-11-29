@@ -1,25 +1,57 @@
+import SwiftUI
 #if os(macOS)
 import AppKit
-import SwiftUI
+#endif
 
 /// Type-ahead into the composer (#600): while the agent surface has focus and nothing that takes keys does (a click on
-/// transcript text, empty space), a printable keystroke focuses the composer's field and is delivered to it (the event is
-/// let through after the first-responder change, so the field interprets it: IME and dead keys compose there, the text
-/// goes in at the field's kept caret).
-@MainActor enum ComposerTypeAhead {
+/// transcript text, empty space), a printable keystroke focuses the composer's field and is delivered to it. Mac: the
+/// event is let through after the first-responder change, so the field interprets it (IME and dead keys compose there, the
+/// text goes in at the field's kept caret). iOS (#1075): a key catcher holds the keys while nothing else does and hands
+/// a printable press's characters to the field (`ComposerTypeAheadCatcher`).
+enum ComposerTypeAhead {
     /// A keystroke that types: no ⌘/⌃, every character printable (a dead key's `characters` is empty: its unmodified
     /// character decides). Never control characters (Tab, Return, Esc, Delete), function keys (arrows, Page Up/Down,
-    /// Home/End, F-keys: U+F700…U+F7FF) or a plain Space (it scrolls the transcript).
+    /// Home/End, F-keys: U+F700…U+F7FF; UIKit's `UIKeyInput…Arrow` strings are such too) or a plain Space (it scrolls
+    /// the transcript). Bare digits up to `keptDigits` stay with a question card that binds them (#930).
     static func redirects(
-        characters: String?, charactersIgnoringModifiers: String?, modifiers: NSEvent.ModifierFlags, keptDigits: Int = 0
+        characters: String?, charactersIgnoringModifiers: String?, command: Bool, control: Bool, keptDigits: Int = 0
     ) -> Bool {
-        guard modifiers.isDisjoint(with: [.command, .control]) else { return false }
+        guard !command, !control else { return false }
         let typed = characters.flatMap { $0.isEmpty ? nil : $0 } ?? charactersIgnoringModifiers ?? ""
         guard !typed.isEmpty, typed != " " else { return false }
         if typed.count == 1, let digit = Int(typed), digit >= 1, digit <= keptDigits { return false }
         return typed.unicodeScalars.allSatisfy { scalar in
             !scalar.properties.generalCategory.isControlOrFunction && !(0xF700...0xF7FF).contains(scalar.value)
         }
+    }
+
+    /// Whether the iOS key catcher holds the keys (#1075): type-ahead on, the field enabled and not focused, this surface
+    /// the focused one, no sheet over it, and nothing else (a terminal, a browser, a rename field) is first responder;
+    /// the catcher itself counts as nothing.
+    static func catcherHoldsKeys(
+        typeAhead: Bool, fieldEnabled: Bool, fieldFocused: Bool, surfaceHasFocus: Bool, otherResponder: Bool, sheetShown: Bool
+    ) -> Bool {
+        typeAhead && fieldEnabled && !fieldFocused && surfaceHasFocus && !otherResponder && !sheetShown
+    }
+}
+
+private extension Unicode.GeneralCategory {
+    var isControlOrFunction: Bool {
+        switch self {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .unassigned: true
+        default: false
+        }
+    }
+}
+
+#if os(macOS)
+@MainActor extension ComposerTypeAhead {
+    static func redirects(
+        characters: String?, charactersIgnoringModifiers: String?, modifiers: NSEvent.ModifierFlags, keptDigits: Int = 0
+    ) -> Bool {
+        redirects(
+            characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers,
+            command: modifiers.contains(.command), control: modifiers.contains(.control), keptDigits: keptDigits)
     }
 
     static func redirects(_ event: NSEvent, keptDigits: Int = 0) -> Bool {
@@ -59,7 +91,9 @@ import SwiftUI
         return !view.isDescendant(of: transcript)
     }
 }
+#endif
 
+#if os(macOS)
 /// This surface's transcript, for its composer's type-ahead (`ComposerTypeAhead.takesKeys`): the agent surface owns one and
 /// hands it down (`\.composerTypeAheadLink`); its `TranscriptTable` sets itself here.
 @MainActor final class ComposerTypeAheadLink {
@@ -79,14 +113,6 @@ extension EnvironmentValues {
     }
 }
 
-private extension Unicode.GeneralCategory {
-    var isControlOrFunction: Bool {
-        switch self {
-        case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .unassigned: true
-        default: false
-        }
-    }
-}
 #endif
 
 #if os(macOS)

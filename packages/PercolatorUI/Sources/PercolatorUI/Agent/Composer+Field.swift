@@ -20,12 +20,8 @@ extension Composer {
         }
     }
 
-    /// This platform has a text field (iOS: the UITextView twin, #437).
-    #if os(macOS)
+    /// Both platforms have the text field (iOS: the UITextView twin, #1075).
     static let hasField = true
-    #else
-    static let hasField = false
-    #endif
 
     /// `slashAnchor`: the model UTF-16 offset of the popover's token `/` while it shows (the field reports where it is, #280).
     @ViewBuilder func field(slashAnchor: Int?) -> some View {
@@ -47,8 +43,21 @@ extension Composer {
             .background { pasteMonitor }
             .task(id: chipThumbnailKey) { await loadChipThumbnails() }
         #else
-        // iOS field: the UITextView composer twin (#437).
-        EmptyView()
+        // The UITextView twin (#1075). No attachments on iOS yet: a typed token's chip draws detached.
+        ComposerTextView(
+            text: textBinding, selection: selectionBinding, owner: model,
+            placeholder: Self.placeholder(for: disabled),
+            isDisabled: isDisabled,
+            chipStyles: ComposerChipStyles.styles(attachments: attachments, text: text, thumbnails: [:]),
+            focus: focus,
+            onSubmit: { if SlashPopoverRules.submitsOnReturn(popoverShowing: slashRows != nil) { send() } },
+            onKey: { handleSlashKey($0) || handleEscape($0) },
+            anchorOffset: slashAnchor,
+            onAnchor: { slashAnchorReport = $0 },
+            typeAhead: typeAhead, typeAheadKeptDigits: typeAheadKeptDigits,
+            typeAheadClaimsClicks: typeAheadClaimsClicks, surfaceHasFocus: surfaceHasFocus)
+            .opacity(Self.fieldOpacity(isDisabled: isDisabled))
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashFieldFrame = $0 }
         #endif
     }
 

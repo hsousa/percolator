@@ -2,7 +2,7 @@ import SwiftUI
 
 /// What an agent with no messages shows in place of the transcript: an invitation to type the first prompt.
 struct AgentEmptyState: View {
-    /// Never invites typing where the composer has no field (iOS until #437).
+    /// Never invites typing where the composer has no field.
     static func message(hasField: Bool) -> String {
         hasField
             ? String(localized: "Message the agent below to give it its first task.", bundle: #bundle)

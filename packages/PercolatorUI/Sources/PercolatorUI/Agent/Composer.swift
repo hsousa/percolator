@@ -59,14 +59,14 @@ enum ComposerState {
     /// can queue as Return does.
     static func showsSendWhileBusy(text: String, isTurnActive: Bool) -> Bool { isTurnActive && !isEmpty(text) }
 
-    /// Whether the composer draws at all: always with a field or a toolbar row. Without either (iOS until #437, no agent
-    /// yet) only while it has something to offer or say: Stop, a notice or a failure.
+    /// Whether the composer draws at all: always with a field or a toolbar row. Without either only while it has
+    /// something to offer or say: Stop, a notice or a failure.
     static func showsCapsule(hasField: Bool, hasToolbar: Bool = false, isTurnActive: Bool, hasMessage: Bool) -> Bool {
         hasField || hasToolbar || isTurnActive || hasMessage
     }
 
-    /// The bubble's toolbar row has something to draw (#1071): Send (with a field), the toolbar, `+` or Stop. iOS has no
-    /// field yet (#437), so a bubble showing only a notice draws no blank row under it.
+    /// The bubble's toolbar row has something to draw (#1071): Send (with a field), the toolbar, `+` or Stop; a bubble
+    /// without any shows no blank row under its notice.
     static func showsToolbarRow(hasField: Bool, hasToolbar: Bool, canAttach: Bool, isTurnActive: Bool) -> Bool {
         hasField || hasToolbar || canAttach || isTurnActive
     }

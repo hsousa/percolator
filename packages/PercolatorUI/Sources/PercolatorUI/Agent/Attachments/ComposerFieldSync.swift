@@ -1,4 +1,4 @@
-/// What the composer's text view does with an update from SwiftUI (both twins: AppKit `ComposerTextView`, UIKit #437).
+/// What the composer's text view does with an update from SwiftUI (both twins: AppKit and UIKit `ComposerTextView`, #1075).
 /// A kept field is one text view for every agent (ADR 0016, #792): handed another agent's state (`ownerChanged`), it
 /// drops an open input-method composition, loads that agent's text and selection even when equal to what it shows, and
 /// starts a fresh undo history, so nothing typed, composed or undoable crosses agents.

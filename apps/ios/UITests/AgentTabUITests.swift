@@ -3,6 +3,7 @@ import XCTest
 /// The agent tab (#982) against a fixture whose agent has run a recorded turn: the shared surface shows the
 /// transcript, and is back after another tab was shown. The collection-view transcript (#984): it opens at the newest
 /// row, loads earlier pages, jumps back to the latest, toggles a tool line, and hosts a pending question as its last row.
+/// The composer field (#1075) sends a typed prompt.
 final class AgentTabUITests: PercolatorCompanionUITestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
@@ -130,6 +131,26 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(card.waitForNonExistence(timeout: 10), app.debugDescription)
         let reply = transcriptText(app, containing: "Keep the spacing tight")
         XCTAssertTrue(waitShown(reply, in: app, timeout: 20), app.debugDescription)
+    }
+
+    /// The composer field (#1075): typing enables Send, Send puts the prompt in the transcript and empties the field; while
+    /// the turn runs (the fake replays nothing more) Stop shows beside it.
+    func testTheComposerSendsATypedPrompt() async throws {
+        let app = try await openAgent(.text)
+        XCTAssertTrue(transcriptText(app, containing: "Hello from Claude").waitForExistence(timeout: 30), app.debugDescription)
+        let field = element(app, "composer-field")
+        let send = element(app, "composer-send")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(send.exists)
+        XCTAssertFalse(send.isEnabled, "dimmed while there is nothing to send")
+        field.tap()
+        field.typeText("Ping from the phone")
+        XCTAssertTrue(field.waitForValue("Ping from the phone", timeout: 5), "\(field.value ?? "nil")")
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertTrue(transcriptText(app, containing: "Ping from the phone").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(field.waitForValue("", timeout: 5), "\(field.value ?? "nil")")
+        XCTAssertTrue(element(app, "composer-interrupt").waitForExistence(timeout: 10), app.debugDescription)
     }
 
     func testTheTranscriptShowsTheTurnAndIsBackAfterAnotherTab() async throws {

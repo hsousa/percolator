@@ -54,6 +54,8 @@ struct ClaudeAdapter {
     private var lastAssistantModel: String?
     /// The turn's main-thread assistant message said `error: "model_not_found"` (#814); reported at the turn's result.
     private var modelNotFoundInTurn = false
+    /// A `rate_limit_event` refused this turn (#1079): its error result hit the limit, whatever its text says.
+    private var limitRefusedInTurn = false
 
     /// The turn being decoded is the daemon's idle compaction (#449, `ClaudeConnection.beginTurn`): its compaction notice
     /// says "Compacted while idle".
@@ -163,26 +165,7 @@ struct ClaudeAdapter {
         case "user":
             return (mode == .stream ? Self.backgroundOutput(json) : []) + user(json, parent: parent, sentAt: sentAt()).map { .event($0) }
         case "result":
-            let result = TurnResult(
-                isError: json["is_error"]?.boolValue ?? false,
-                subtype: json["subtype"]?.stringValue ?? "unknown",
-                text: json["result"]?.stringValue,
-                durationMs: json["duration_ms"]?.intValue,
-                costUSD: json["total_cost_usd"]?.doubleValue
-            )
-            let window = contextWindow(json["modelUsage"]).map { [ProviderOutput.contextWindow($0.window, model: $0.model)] } ?? []
-            // A turn a background task's notification woke the idle agent for (#484), said right before its end.
-            var woken: [ProviderOutput] = json["origin"]?["kind"]?.stringValue == Self.taskNotificationOrigin ? [.taskNotificationTurn] : []
-            // The prompts this turn answered (#992): one Claude folded into a notification's turn is listed here.
-            let answered = json["user_message_uuids"]?.arrayValue?.compactMap(\.stringValue) ?? []
-            if !answered.isEmpty { woken.append(.answeredPrompts(answered)) }
-            // A turn refused for its model (#814): said right before its end, so the problem is recorded with it.
-            if takeModelNotFound(json, isError: result.isError) { woken.append(.modelUnavailable) }
-            // A turn refused by a usage limit: the limit first, so it is recorded before the turn ends.
-            if result.isError, let limit = LimitDetector.limit(fromResultText: result.text, apiErrorStatus: json["api_error_status"]?.intValue) {
-                return window + [.event(.limitReached(limit))] + woken + [.event(.turnCompleted(result))]
-            }
-            return window + woken + [.event(.turnCompleted(result))]
+            return resultOutputs(json)
         case "control_response":
             return controlResponse(json["response"] ?? .null).map { [$0] } ?? []
         case "control_request":
@@ -193,20 +176,55 @@ struct ClaudeAdapter {
             guard let id = json["request_id"]?.stringValue else { return [] }
             return [.controlCancelled(requestID: id)]
         default:
-            // Claude reports its rate limit windows as it goes; only one that refuses (not "allowed") means anything.
-            if type == "rate_limit_event" {
-                let info = json["rate_limit_info"] ?? .null
-                var outputs: [ProviderOutput] = []
-                let windows = info["unifiedWindows"]
-                let fiveHour = Self.usageWindow(windows?["five_hour"], minutes: Self.fiveHourMinutes)
-                let sevenDay = Self.usageWindow(windows?["seven_day"], minutes: Self.sevenDayMinutes)
-                if fiveHour != nil || sevenDay != nil { outputs.append(.usageWindows(fiveHour: fiveHour, sevenDay: sevenDay)) }
-                if let limit = LimitDetector.limit(fromInfo: info) { outputs.append(.event(.limitReached(limit))) }
-                return outputs
-            }
+            if type == "rate_limit_event" { return rateLimitOutputs(json) }
             if type == "tool_progress" { return Self.toolProgress(json).map { [.event(.toolActivity($0))] } ?? [] }
             return Self.ignoredTypes.contains(type) ? [] : [.event(.unrecognized(Self.capped(json)))]
         }
+    }
+
+    /// A `result` line: the turn's end, after what it says about the turn (context window, woken, answered prompts,
+    /// a refused model, a usage limit). `hitLimit` (#1079) when the result is a limit or a `rate_limit_event` refused
+    /// this turn.
+    private mutating func resultOutputs(_ json: JSONValue) -> [ProviderOutput] {
+        var result = TurnResult(
+            isError: json["is_error"]?.boolValue ?? false,
+            subtype: json["subtype"]?.stringValue ?? "unknown",
+            text: json["result"]?.stringValue,
+            durationMs: json["duration_ms"]?.intValue,
+            costUSD: json["total_cost_usd"]?.doubleValue
+        )
+        let window = contextWindow(json["modelUsage"]).map { [ProviderOutput.contextWindow($0.window, model: $0.model)] } ?? []
+        // A turn a background task's notification woke the idle agent for (#484), said right before its end.
+        var woken: [ProviderOutput] = json["origin"]?["kind"]?.stringValue == Self.taskNotificationOrigin ? [.taskNotificationTurn] : []
+        // The prompts this turn answered (#992): one Claude folded into a notification's turn is listed here.
+        let answered = json["user_message_uuids"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        if !answered.isEmpty { woken.append(.answeredPrompts(answered)) }
+        // A turn refused for its model (#814): said right before its end, so the problem is recorded with it.
+        if takeModelNotFound(json, isError: result.isError) { woken.append(.modelUnavailable) }
+        let refused = limitRefusedInTurn
+        limitRefusedInTurn = false
+        // A turn refused by a usage limit: the limit first, so it is recorded before the turn ends.
+        if result.isError, let limit = LimitDetector.limit(fromResultText: result.text, apiErrorStatus: json["api_error_status"]?.intValue) {
+            result.hitLimit = true
+            return window + [.event(.limitReached(limit))] + woken + [.event(.turnCompleted(result))]
+        }
+        if result.isError, refused { result.hitLimit = true }
+        return window + woken + [.event(.turnCompleted(result))]
+    }
+
+    /// Claude reports its rate limit windows as it goes; only one that refuses (not "allowed") means anything.
+    private mutating func rateLimitOutputs(_ json: JSONValue) -> [ProviderOutput] {
+        let info = json["rate_limit_info"] ?? .null
+        var outputs: [ProviderOutput] = []
+        let windows = info["unifiedWindows"]
+        let fiveHour = Self.usageWindow(windows?["five_hour"], minutes: Self.fiveHourMinutes)
+        let sevenDay = Self.usageWindow(windows?["seven_day"], minutes: Self.sevenDayMinutes)
+        if fiveHour != nil || sevenDay != nil { outputs.append(.usageWindows(fiveHour: fiveHour, sevenDay: sevenDay)) }
+        if let limit = LimitDetector.limit(fromInfo: info) {
+            limitRefusedInTurn = true
+            outputs.append(.event(.limitReached(limit)))
+        }
+        return outputs
     }
 
     /// Claude's error for a model the API doesn't know or the account can't use, on the synthetic assistant message.
@@ -219,41 +237,6 @@ struct ClaudeAdapter {
         guard isError else { return false }
         let notFound = json["api_error_status"]?.intValue == 404 && json["api_error_type"]?.stringValue == "not_found_error"
         return modelNotFoundInTurn || notFound
-    }
-
-    /// A `tool_progress` line (#586) as the running tool's elapsed time. A heartbeat's own `tool_use_id` is synthetic
-    /// (`<tool>-heartbeat-<n>`): the running tool is `parent_tool_use_id`, else a non-heartbeat id. Nil (dropped, never a
-    /// row) without a tool or a usable elapsed time.
-    static func toolProgress(_ json: JSONValue) -> ToolActivity? {
-        let own = json["tool_use_id"]?.stringValue.flatMap { $0.contains("-heartbeat-") ? nil : $0 }
-        guard let tool = json["parent_tool_use_id"]?.stringValue ?? own, !tool.isEmpty,
-              let seconds = json["elapsed_time_seconds"]?.doubleValue, seconds.isFinite, seconds >= 0 else { return nil }
-        return ToolActivity(toolUseID: tool, elapsedSeconds: Int(min(seconds, Double(maxElapsedSeconds))))
-    }
-
-    /// A `system`/`permission_check_status` line (#586): auto mode checking whether a tool call may run (`checking`) or
-    /// done checking (`done`). Nil (dropped) without a tool or for another status.
-    static func permissionCheck(_ json: JSONValue) -> ToolActivity? {
-        guard let tool = json["tool_use_id"]?.stringValue, !tool.isEmpty else { return nil }
-        switch json["status"]?.stringValue {
-        case "checking": return ToolActivity(toolUseID: tool, checkingPermission: true)
-        case "done": return ToolActivity(toolUseID: tool, checkingPermission: false)
-        default: return nil
-        }
-    }
-
-    /// Claude's fixed window lengths, in minutes (`UsageWindow.durationMinutes`).
-    static let fiveHourMinutes = 300
-    static let sevenDayMinutes = 10_080
-
-    /// A subscription window of `minutes`, utilization clamped to 0...1; nil without a numeric utilization.
-    static func usageWindow(_ window: JSONValue?, minutes: Int) -> UsageWindow? {
-        guard let utilization = window?["utilization"]?.doubleValue else { return nil }
-        return UsageWindow(
-            utilization: min(max(utilization, 0), 1),
-            resetsAt: window?["resetsAt"]?.doubleValue.map { Date(timeIntervalSince1970: $0) },
-            durationMinutes: minutes
-        )
     }
 
     /// The context window in a result's `modelUsage`: the entry of the main thread's last assistant model, else the largest.

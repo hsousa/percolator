@@ -37,7 +37,7 @@ public final class IncrementalTranscript {
     private var base = 0
     private var itemCount = 0
     private var streamingOffset: Int?
-    private var limitTurn: (offset: Int, limit: AgentLimit)?
+    private var limitTurn: Int?
     private var isTurnActive = false
     /// The output's last rows come from `TranscriptBuilder.tail` (activity row, queue, exit row).
     private var tailCount = 0
@@ -327,6 +327,10 @@ public final class IncrementalTranscript {
         for offset in itemCount ..< items.count {
             guard register(offset, in: items) else { return nil }
             dirty.insert(itemOwner[offset])
+            // A turn's end that hit a limit may hide the reply before it (`TranscriptBuilder.hidesLimitReply`).
+            if case .turnResult = items[offset], offset > 0, TranscriptBuilder.hidesLimitReply(at: offset - 1, in: items) {
+                dirty.insert(itemOwner[offset - 1])
+            }
         }
         itemCount = items.count
         dirty.formUnion(registerDirty)
@@ -340,8 +344,8 @@ public final class IncrementalTranscript {
             streamingOffset = streaming
         }
         let limit = TranscriptBuilder.limitTurn(top: topOffsets.reversed(), items: items, activity: activity, now: now)
-        if limit?.offset != limitTurn?.offset || limit?.limit != limitTurn?.limit {
-            for offset in [limitTurn?.offset, limit?.offset].compactMap(\.self) { dirty.insert(offset) }
+        if limit != limitTurn {
+            for offset in [limitTurn, limit].compactMap(\.self) { dirty.insert(offset) }
             limitTurn = limit
         }
         return dirty

@@ -17,16 +17,15 @@ enum StatusRowLayout {
 
     // MARK: Turn footer
 
-    /// The quiet line that ends a turn: a clock (limit) or warning (failed) glyph, then `TurnFooterText` in the
-    /// metadata style, secondary (error red when failed), monospaced digits.
-    static func turn(id: String, result: TurnResult, limit: AgentLimit?, at: Date? = nil, version: Int,
-                     context: TranscriptLayoutContext) -> RowLayout {
+    /// The quiet line that ends a turn: a warning glyph when failed, then `TurnFooterText` in the metadata style,
+    /// secondary (error red when failed), monospaced digits.
+    static func turn(id: String, result: TurnResult, at: Date? = nil, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         let size = TranscriptType.size(.metadata, bodySize: context.bodySize)
         let font = TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: size))
-        let string = TurnFooterText.text(for: result, limit: limit, showsCost: context.showsCost, at: at)
-        let symbol: (String, SymbolSlot.Tint)? = limit != nil ? ("clock.fill", .waiting)
-            : result.isError ? ("exclamationmark.triangle.fill", .error) : nil
-        let role: TextRole = limit == nil && result.isError ? .error : .secondary
+        let string = TurnFooterText.text(for: result, showsCost: context.showsCost, at: at)
+        let isError = TurnFooterText.isErrorTone(result)
+        let symbol: (String, SymbolSlot.Tint)? = isError ? ("exclamationmark.triangle.fill", .error) : nil
+        let role: TextRole = isError ? .error : .secondary
         return line(id: id, version: version, context: context, symbol: symbol, symbolSize: size, spacing: Double(Spacing.s),
                     text: TranscriptText.plain(string, font: font, role: role), region: (nil, string))
     }

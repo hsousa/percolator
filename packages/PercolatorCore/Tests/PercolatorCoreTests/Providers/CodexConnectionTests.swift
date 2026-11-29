@@ -434,7 +434,7 @@ enum CodexReplay {
         )))
         #expect(events == [
             .limitReached(AgentLimit(kind: .other)),
-            .turnCompleted(TurnResult(isError: true, subtype: "failed", text: "Rate limit reached", durationMs: nil, costUSD: nil)),
+            .turnCompleted(TurnResult(isError: true, subtype: "failed", text: "Rate limit reached", durationMs: nil, costUSD: nil, hitLimit: true)),
         ])
     }
 
@@ -449,7 +449,7 @@ enum CodexReplay {
         )))
         #expect(events == [
             .limitReached(AgentLimit(kind: .session, resetsAt: Date(timeIntervalSince1970: 1_793_497_394))),
-            .turnCompleted(TurnResult(isError: true, subtype: "failed", text: "You've hit your usage limit", durationMs: nil, costUSD: nil)),
+            .turnCompleted(TurnResult(isError: true, subtype: "failed", text: "You've hit your usage limit", durationMs: nil, costUSD: nil, hitLimit: true)),
         ])
     }
 

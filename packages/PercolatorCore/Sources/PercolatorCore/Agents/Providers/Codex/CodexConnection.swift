@@ -399,11 +399,14 @@ struct CodexConnection: ProviderConnection {
             return (open, fields.lastError, fields.lastAgentText, limit, modelNotFound)
         }
         var outputs: [ProviderOutput] = open.map { .event(.toolResult(CodexItemMapper.unfinished(toolUseID: $0, reason: .turnEnded(status: status)))) }
-        let result = CodexItemMapper.turnResult(
+        var result = CodexItemMapper.turnResult(
             status: status, durationMs: turn["durationMs"]?.intValue, finalText: finalText,
             errorMessage: error?["message"]?.stringValue ?? lastError?["message"]?.stringValue
         )
-        if let limit, result.isError { outputs.append(.event(.limitReached(limit))) }
+        if let limit, result.isError {
+            outputs.append(.event(.limitReached(limit)))
+            result.hitLimit = true  // #1079: shown as a past limit, never an error, once it clears
+        }
         if modelNotFound { outputs.append(.modelUnavailable) }
         outputs.append(.event(.turnCompleted(result)))
         return outputs

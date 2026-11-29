@@ -180,7 +180,7 @@ import Testing
         let stores = TranscriptLayoutStores()
         let store = stores.store(for: Rows.agent)
         let rows: [TranscriptRow] = [
-            Prompts.prompt("hello"), .text(id: "r", text: "Hi", isStreaming: false), .turn(id: "t", Self.done, limit: nil),
+            Prompts.prompt("hello"), .text(id: "r", text: "Hi", isStreaming: false), .turn(id: "t", Self.done),
             .agentNotice(id: "n", AgentNotice(level: .warning, text: "Careful")),
             .exit(id: "x", ProcessExit(status: 1, signaled: false, message: "boom")),
         ]
@@ -231,7 +231,7 @@ import Testing
     /// The footer's cost follows the provider: the context carries it.
     @Test func theContextCarriesWhetherCostShows() async throws {
         let stores = TranscriptLayoutStores()
-        let model = Rows.model([.turn(id: "t", Self.done, limit: nil)], stores: stores)
+        let model = Rows.model([.turn(id: "t", Self.done)], stores: stores)
         let probe = await Probe(model)
         let coordinator = try Rows.coordinator(probe)
         #expect(coordinator.layoutContext.showsCost)
@@ -375,7 +375,7 @@ import Testing
     /// A failed turn's glyph draws in error red.
     @Test func aFailedFootersGlyphIsRed() throws {
         let failed = TurnResult(isError: true, subtype: "error", text: "Boom", durationMs: nil, costUSD: nil)
-        let (cell, layout) = try Self.cell(.turn(id: "t", failed, limit: nil))
+        let (cell, layout) = try Self.cell(.turn(id: "t", failed))
         let piece = try #require(layout.pieces.first)
         let glyph = try #require(StatusRowLayoutTests.symbols(layout).first)
         let x = TranscriptDrawnCell.contentX(width: Self.width) + piece.origin.x

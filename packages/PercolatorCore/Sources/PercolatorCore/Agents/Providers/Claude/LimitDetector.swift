@@ -13,6 +13,10 @@ enum LimitDetector {
     private static var qualifiedLimitReached: Regex<Substring> {
         #/(?:^|[^a-z])(?:usage|session|weekly|daily|your|\d+[- ]?hours?|\d+h|\d+[- ]?days?|seven[- ]days?) limit reached/#
     }
+    /// "hit your <qualifier> limit" ("You've hit your 5-hour limit", #1079); "hit your context limit" isn't one.
+    private static var hitQualifiedLimit: Regex<Substring> {
+        #/hit your (?:usage|session|weekly|daily|\d+[- ]?hours?|\d+h|\d+[- ]?days?|seven[- ]days?) limit/#
+    }
     /// Epoch seconds beyond this (the year 5138) are garbage, not a reset.
     private static let latestEpoch: Double = 1e11
 
@@ -33,13 +37,13 @@ enum LimitDetector {
     }
 
     /// From an error `result`: `apiErrorStatus == 429`, or capped text that mentions a usage limit ("usage limit", "hit
-    /// your limit", or "limit reached" after a usage qualifier such as "5-hour"). Parses "resets <time>" (or Claude's older "…limit reached|<epoch>") when it is an ISO
+    /// your limit", "hit your 5-hour limit", or "limit reached" after a usage qualifier such as "5-hour"). Parses "resets <time>" (or Claude's older "…limit reached|<epoch>") when it is an ISO
     /// date or epoch seconds; otherwise nil reset.
     static func limit(fromResultText text: String?, apiErrorStatus: Int?) -> AgentLimit? {
         let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let capped = trimmed.count <= maxTextLength ? trimmed.lowercased() : nil
         let mentionsLimit = capped.map { text in
-            phrases.contains(where: text.contains) || text.contains(qualifiedLimitReached)
+            phrases.contains(where: text.contains) || text.contains(qualifiedLimitReached) || text.contains(hitQualifiedLimit)
         } ?? false
         guard apiErrorStatus == 429 || mentionsLimit else { return nil }
         return AgentLimit(kind: .other, resetsAt: capped.flatMap(reset))

@@ -32,7 +32,7 @@ import Testing
 
     /// A finished turn: duration and cost, secondary, no glyph, no action strip.
     @Test func aFinishedTurnShowsDurationAndCost() throws {
-        let row = try Self.layout(.turn(id: "t", Self.done, limit: nil))
+        let row = try Self.layout(.turn(id: "t", Self.done))
         #expect(Self.texts(row) == ["Worked for 4m 12s · $0.13"])
         #expect(Self.symbols(row).isEmpty)
         #expect(Self.roles(row) == [.secondary])
@@ -45,13 +45,13 @@ import Testing
     @Test func costFollowsTheProvider() throws {
         var context = Self.context
         context.showsCost = false
-        #expect(Self.texts(try Self.layout(.turn(id: "t", Self.done, limit: nil), context: context)) == ["Worked for 4m 12s"])
+        #expect(Self.texts(try Self.layout(.turn(id: "t", Self.done), context: context)) == ["Worked for 4m 12s"])
     }
 
     /// A failed turn: the warning glyph in error red, its text in the error role; an interrupt says so.
     @Test func aFailedTurnIsAnErrorLine() throws {
         let failed = TurnResult(isError: true, subtype: "error", text: "Boom", durationMs: nil, costUSD: nil)
-        let row = try Self.layout(.turn(id: "t", failed, limit: nil))
+        let row = try Self.layout(.turn(id: "t", failed))
         #expect(Self.texts(row) == ["Boom"])
         #expect(Self.symbols(row).map(\.name) == ["exclamationmark.triangle.fill"])
         #expect(Self.symbols(row).map(\.tint) == [.error])
@@ -60,16 +60,15 @@ import Testing
         let glyph = try #require(Self.symbols(row).first)
         #expect(near(text.origin.x, glyph.rect.maxX + Double(Spacing.s)))
         let interrupted = TurnResult(isError: true, subtype: "interrupted", text: nil, durationMs: nil, costUSD: nil)
-        #expect(Self.texts(try Self.layout(.turn(id: "t", interrupted, limit: nil))) == ["Interrupted"])
+        #expect(Self.texts(try Self.layout(.turn(id: "t", interrupted))) == ["Interrupted"])
     }
 
-    /// A turn waiting on the usage limit: the clock in the waiting tone, "Limit reached" in secondary.
-    @Test func aLimitedTurnWaits() throws {
-        let failed = TurnResult(isError: true, subtype: "error", text: "rate", durationMs: nil, costUSD: nil)
-        let limit = AgentLimit(kind: .session, resetsAt: nil)
-        let row = try Self.layout(.turn(id: "t", failed, limit: limit))
-        #expect(Self.texts(row) == ["Limit reached"])
-        #expect(Self.symbols(row).map(\.name) == ["clock.fill"] && Self.symbols(row).map(\.tint) == [.waiting])
+    /// A turn that hit a usage limit since cleared (#1079): "Limit reset" in secondary, no glyph, never the error.
+    @Test func aTurnThatHitALimitReadsLimitReset() throws {
+        let limited = TurnResult(isError: true, subtype: "error", text: "rate", durationMs: nil, costUSD: nil, hitLimit: true)
+        let row = try Self.layout(.turn(id: "t", limited))
+        #expect(Self.texts(row) == ["Limit reset"])
+        #expect(Self.symbols(row).isEmpty)
         #expect(Self.roles(row) == [.secondary])
     }
 

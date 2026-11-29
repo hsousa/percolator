@@ -6,20 +6,25 @@ enum TurnFooterText {
     /// A successful turn shows a footer only when it ran at least this long, seconds.
     static let minimumSuccessSeconds = 30.0
 
-    /// Whether a turn gets a footer row: failures, interrupts and limit waits always; a success only when it ran
-    /// `minimumSuccessSeconds` or more (no duration: not known to be long, so no row).
-    static func isShown(_ result: TurnResult, limit: AgentLimit?) -> Bool {
-        if limit != nil || result.isError { return true }
+    /// Whether a turn gets a footer row: failures, interrupts and past limits always; a success only when it ran
+    /// `minimumSuccessSeconds` or more (no duration: not known to be long, so no row). A turn the limit banner speaks
+    /// for gets none (`TranscriptBuilder`).
+    static func isShown(_ result: TurnResult) -> Bool {
+        if result.hitLimit == true || result.isError { return true }
         guard let ms = result.durationMs else { return false }
         return Double(ms) / 1000 >= minimumSuccessSeconds
     }
 
+    /// Failed turns read in the error tone; a turn that hit a usage limit (#1079) was a wait, not a failure.
+    static func isErrorTone(_ result: TurnResult) -> Bool {
+        result.isError && result.hitLimit != true
+    }
+
     /// `Worked for 4m 12s · 9:47 · $0.03`: the clock time (with the date when `at` isn't today) only when known.
-    /// `limit` is set only for the turn that hit the usage limit still in force (`TranscriptBuilder`): a wait, said
-    /// plainly instead of Claude's raw error text.
-    static func text(for result: TurnResult, limit: AgentLimit? = nil, showsCost: Bool = true, at: Date? = nil,
+    /// A turn that hit a usage limit (only shown once it cleared) says "Limit reset", never the provider's raw text.
+    static func text(for result: TurnResult, showsCost: Bool = true, at: Date? = nil,
                      now: Date = .now, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
-        if limit != nil { return String(localized: "Limit reached", bundle: #bundle) }
+        if result.hitLimit == true { return String(localized: "Limit reset", bundle: #bundle) }
         if result.isError {
             // Claude reports a user interrupt as an execution error, Codex as an `interrupted` turn.
             return ["error_during_execution", "interrupted"].contains(result.subtype)
@@ -77,19 +82,15 @@ enum ExitRowText {
 /// The quiet line that ends a turn.
 struct TurnFooter: View {
     let result: TurnResult
-    var limit: AgentLimit?
     var at: Date?
     @Environment(\.providerInfo) private var provider
 
     var body: some View {
         HStack(spacing: Spacing.s) {
-            if limit != nil {
-                // A wait, not a failure: the status language's clock in the waiting tone.
-                Image(systemName: "clock.fill").foregroundStyle(.statusWaiting).accessibilityHidden(true)
-            } else if result.isError {
+            if TurnFooterText.isErrorTone(result) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusError).accessibilityHidden(true)
             }
-            Text(verbatim: TurnFooterText.text(for: result, limit: limit, showsCost: ProviderInfo.showsCost(provider), at: at))
+            Text(verbatim: TurnFooterText.text(for: result, showsCost: ProviderInfo.showsCost(provider), at: at))
                 .monospacedDigit().foregroundStyle(style)
         }
         .font(TranscriptType.metadata)
@@ -97,8 +98,7 @@ struct TurnFooter: View {
     }
 
     private var style: AnyShapeStyle {
-        if limit != nil { return AnyShapeStyle(.secondary) }
-        return result.isError ? AnyShapeStyle(Color.statusError) : AnyShapeStyle(.secondary)
+        TurnFooterText.isErrorTone(result) ? AnyShapeStyle(Color.statusError) : AnyShapeStyle(.secondary)
     }
 }
 

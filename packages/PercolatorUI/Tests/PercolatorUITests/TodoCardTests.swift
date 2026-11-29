@@ -125,7 +125,7 @@ import Testing
     static let items = [TodoPlacementTests.item("a", .inProgress)]
     static func prompt(_ id: String) -> TranscriptRow { .prompt(UserMessage(id: id, text: id, parentToolUseID: nil)) }
     static func reply(_ id: String) -> TranscriptRow { .text(id: id, text: id, isStreaming: false) }
-    static let footer = TranscriptRow.turn(id: "t", TurnResult(isError: false, subtype: "success", text: nil, durationMs: 60_000, costUSD: nil), limit: nil)
+    static let footer = TranscriptRow.turn(id: "t", TurnResult(isError: false, subtype: "success", text: nil, durationMs: 60_000, costUSD: nil))
 
     /// Always the last row: below the activity line, queued prompts and the exit row; live while a turn runs.
     @Test func theCardIsTheLastRow() {

@@ -35,7 +35,7 @@ struct TranscriptOpenBenchmark {
             .tool(ToolRow(id: "bash-\(index)", name: "Bash", input: .object(["command": .string("swift test")]), result: bash, children: [])),
             .text(id: "reply-\(index)#0", text: TranscriptRenderTests.paragraph(index) + "\n```swift\n" + lines(30, "code") + "\n```\n"
                 + String(repeating: "A longer explanation sentence with `code` and **bold**. ", count: 20), isStreaming: false, sentAt: Date()),
-            .turn(id: "turn-\(index)", TurnResult(isError: false, subtype: "success", text: nil, durationMs: 1000, costUSD: 0.01), limit: nil),
+            .turn(id: "turn-\(index)", TurnResult(isError: false, subtype: "success", text: nil, durationMs: 1000, costUSD: 0.01)),
         ]
     }
 

@@ -38,7 +38,7 @@ import Testing
         let rows: [TranscriptRow] = [
             .thinking(id: "th", text: "hmm", isStreaming: false),
             .tool(ToolRow(id: "k", name: "Bash", input: .object([:]), result: nil, children: [])),
-            .turn(id: "u", result, limit: nil),
+            .turn(id: "u", result),
             .exit(id: "e", ProcessExit(status: 1, signaled: false, message: nil)),
             .agentExit(AgentExit(reason: .crashed, message: nil, at: .now)),
             .notice(id: "n", .object([:])),

@@ -71,6 +71,9 @@ import PercolatorProtocol
         "Weekly limit reached",
         "You've hit your limit",
         "  YOU'VE HIT YOUR LIMIT  ",
+        "You've hit your 5-hour limit · resets 12am (Europe/Lisbon)",
+        "You’ve hit your weekly limit",
+        "You've hit your session limit",
     ])
     func limitTextIsALimit(_ text: String) {
         #expect(LimitDetector.limit(fromResultText: text, apiErrorStatus: nil) == AgentLimit(kind: .other))
@@ -82,6 +85,8 @@ import PercolatorProtocol
         // "limit reached" with a qualifier that isn't a usage limit.
         "Context limit reached", "Max turns limit reached", "Error: context limit reached, compact the conversation",
         "Output token limit reached", "limit reached",
+        // "hit your … limit" only with a usage qualifier.
+        "You've hit your context limit", "You've hit your token limit",
     ])
     func ordinaryErrorsAreNoLimit(_ text: String) {
         #expect(LimitDetector.limit(fromResultText: text, apiErrorStatus: nil) == nil)

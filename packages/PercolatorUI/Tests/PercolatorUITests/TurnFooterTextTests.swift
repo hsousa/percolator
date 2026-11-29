@@ -17,17 +17,17 @@ import Testing
     }
 
     @Test func aSuccessfulTurnShowsAFooterOnlyFromThirtySeconds() {
-        #expect(!TurnFooterText.isShown(Self.ok(29.9), limit: nil))
-        #expect(TurnFooterText.isShown(Self.ok(30), limit: nil))
-        #expect(!TurnFooterText.isShown(TurnResult(isError: false, subtype: "success", text: nil, durationMs: nil, costUSD: 1), limit: nil))
+        #expect(!TurnFooterText.isShown(Self.ok(29.9)))
+        #expect(TurnFooterText.isShown(Self.ok(30)))
+        #expect(!TurnFooterText.isShown(TurnResult(isError: false, subtype: "success", text: nil, durationMs: nil, costUSD: 1)))
     }
 
-    @Test func failuresInterruptsAndLimitsAlwaysShow() {
+    @Test func failuresInterruptsAndPastLimitsAlwaysShow() {
         let failed = TurnResult(isError: true, subtype: "error_max_turns", text: "Too many", durationMs: 100, costUSD: nil)
-        #expect(TurnFooterText.isShown(failed, limit: nil))
+        #expect(TurnFooterText.isShown(failed))
         let interrupted = TurnResult(isError: true, subtype: "interrupted", text: nil, durationMs: 100, costUSD: nil)
-        #expect(TurnFooterText.isShown(interrupted, limit: nil))
-        #expect(TurnFooterText.isShown(Self.ok(1), limit: AgentLimit(kind: .session)))
+        #expect(TurnFooterText.isShown(interrupted))
+        #expect(TurnFooterText.isShown(Self.limited("x", durationMs: 1)))
     }
 
     @Test func workedForFormatsMinutesAndHours() {
@@ -64,10 +64,15 @@ import Testing
         #expect(TurnFooterText.text(for: blank) == "Failed")
     }
 
-    @Test func aTurnThatHitALimitSaysSoInsteadOfTheRawError() {
-        let limited = TurnResult(isError: true, subtype: "success", text: "Claude AI usage limit reached|1793000000", durationMs: nil, costUSD: nil)
-        #expect(TurnFooterText.text(for: limited, limit: AgentLimit(kind: .session)) == "Limit reached")
-        #expect(TurnFooterText.text(for: limited) == "Claude AI usage limit reached|1793000000")
+    /// #1079: a turn that hit a limit since cleared is a neutral past-tense note, never the error tone or its raw text.
+    @Test func aTurnThatHitAClearedLimitSaysLimitReset() {
+        let limited = Self.limited("Claude AI usage limit reached|1793000000")
+        #expect(TurnFooterText.text(for: limited) == "Limit reset")
+        #expect(!TurnFooterText.isErrorTone(limited))
+        let older = TurnResult(isError: true, subtype: "success", text: "Claude AI usage limit reached|1793000000", durationMs: nil, costUSD: nil)
+        #expect(TurnFooterText.text(for: older) == "Claude AI usage limit reached|1793000000")
+        #expect(TurnFooterText.isErrorTone(older))
+        #expect(!TurnFooterText.isErrorTone(Self.ok(30)))
     }
 
     // MARK: Which turn is the limit's (TranscriptBuilder)
@@ -76,6 +81,9 @@ import Testing
     static func failed(_ text: String) -> ConversationItem {
         .turnResult(TurnResult(isError: true, subtype: "success", text: text, durationMs: nil, costUSD: nil))
     }
+    static func limited(_ text: String, durationMs: Int? = nil) -> TurnResult {
+        TurnResult(isError: true, subtype: "success", text: text, durationMs: durationMs, costUSD: nil, hitLimit: true)
+    }
     static let items: [ConversationItem] = [
         .user(UserMessage(id: "u1", text: "one", parentToolUseID: nil)), failed("Overloaded"),
         .user(UserMessage(id: "u2", text: "two", parentToolUseID: nil)), failed("usage limit reached"),
@@ -83,19 +91,68 @@ import Testing
 
     static func footers(_ activity: AgentActivity) -> [String] {
         TranscriptBuilder.rows(from: Conversation(items: items), activity: activity, now: now).compactMap {
-            if case let .turn(_, result, limit, at) = $0 { TurnFooterText.text(for: result, limit: limit, at: at) } else { nil }
+            if case let .turn(_, result, at) = $0 { TurnFooterText.text(for: result, at: at) } else { nil }
         }
     }
 
-    @Test func onlyTheLastTurnIsTheLimitsAndOlderErrorsKeepTheirText() {
+    /// #1079: while the banner is up the limited turn has no footer (the banner says it); older errors keep theirs.
+    @Test func theLimitedTurnHasNoFooterWhileTheBannerIsUp() {
         let limit = AgentLimit(kind: .session, resetsAt: Self.now.addingTimeInterval(600))
-        #expect(Self.footers(AgentActivity(limit: limit)) == ["Overloaded", "Limit reached"])
+        #expect(LimitBannerModel.bannerLimit(for: AgentActivity(limit: limit)) == limit)
+        #expect(Self.footers(AgentActivity(limit: limit)) == ["Overloaded"])
         #expect(Self.footers(AgentActivity()) == ["Overloaded", "usage limit reached"])
+    }
+
+    @Test func aTurnThatHitALimitReadsLimitResetOnceItClears() {
+        let items: [ConversationItem] = [.user(UserMessage(id: "u1", text: "one", parentToolUseID: nil)), .turnResult(Self.limited("x"))]
+        let limit = AgentLimit(kind: .session, resetsAt: Self.now.addingTimeInterval(600))
+        #expect(Self.footers(items, AgentActivity(limit: limit)) == [])
+        #expect(Self.footers(items, AgentActivity()) == ["Limit reset"])
+        // Past its reset, not cleared by the daemon yet: the banner is gone, so is the wait.
+        #expect(Self.footers(items, AgentActivity(limit: AgentLimit(kind: .session, resetsAt: Self.now))) == ["Limit reset"])
+    }
+
+    // MARK: The provider's own limit reply (#1079)
+
+    static func reply(_ text: String, id: String = "a1") -> ConversationItem {
+        .assistant(AssistantMessage(id: id, parentToolUseID: nil, blocks: [.text(text)], sentAt: nil))
+    }
+    static func texts(_ items: [ConversationItem], _ activity: AgentActivity = AgentActivity()) -> [String] {
+        TranscriptBuilder.rows(from: Conversation(items: items), activity: activity, now: now).compactMap {
+            if case let .text(_, text, _, _, _) = $0 { text } else { nil }
+        }
+    }
+
+    @Test func theReplyRepeatingTheLimitIsHiddenWhetherOrNotTheLimitStillHolds() {
+        let items: [ConversationItem] = [
+            .user(UserMessage(id: "u1", text: "one", parentToolUseID: nil)), Self.reply("Working on it", id: "a0"),
+            // Claude's reply uses a curly apostrophe, its result a straight one.
+            Self.reply("You’ve hit your 5-hour limit · resets 12am (Europe/Lisbon)\n"),
+            .turnResult(Self.limited("You've hit your 5-hour limit · resets 12am (Europe/Lisbon)")),
+        ]
+        #expect(Self.texts(items) == ["Working on it"])
+        #expect(Self.texts(items, AgentActivity(limit: AgentLimit(kind: .session))) == ["Working on it"])
+    }
+
+    @Test func aReplyIsKeptUnlessItRepeatsTheLimitOfTheTurnItEnds() {
+        let user = ConversationItem.user(UserMessage(id: "u1", text: "one", parentToolUseID: nil))
+        // Different text.
+        #expect(Self.texts([user, Self.reply("Something else"), .turnResult(Self.limited("You've hit your limit"))]) == ["Something else"])
+        // Same text, but the turn didn't hit a limit (an older daemon, another provider).
+        #expect(Self.texts([user, Self.reply("Boom"), Self.failed("Boom")]) == ["Boom"])
+        // Not the turn's last item.
+        let notLast: [ConversationItem] = [user, Self.reply("Limit"), .notice(AgentNotice(level: .info, text: "n")), .turnResult(Self.limited("Limit"))]
+        #expect(Self.texts(notLast) == ["Limit"])
+        // A reply with more than the limit text keeps its other blocks.
+        let mixed = ConversationItem.assistant(AssistantMessage(id: "a1", parentToolUseID: nil, blocks: [.text("Before"), .text("Limit")], sentAt: nil))
+        #expect(Self.texts([user, mixed, .turnResult(Self.limited("Limit"))]) == ["Before"])
+        // No text to compare: nothing is hidden.
+        #expect(Self.texts([user, Self.reply(""), .turnResult(Self.limited(""))]) == [""])
     }
 
     static func footers(_ items: [ConversationItem], _ activity: AgentActivity) -> [String] {
         TranscriptBuilder.rows(from: Conversation(items: items), activity: activity, now: now).compactMap {
-            if case let .turn(_, result, limit, at) = $0 { TurnFooterText.text(for: result, limit: limit, at: at) } else { nil }
+            if case let .turn(_, result, at) = $0 { TurnFooterText.text(for: result, at: at) } else { nil }
         }
     }
 
@@ -131,7 +188,7 @@ import Testing
             }
         }
         #expect(turns(29.9).isEmpty)
-        guard case let .turn(_, _, _, at)? = turns(30).first else { Issue.record("no footer row"); return }
+        guard case let .turn(_, _, at)? = turns(30).first else { Issue.record("no footer row"); return }
         #expect(at == Self.at)
     }
 }

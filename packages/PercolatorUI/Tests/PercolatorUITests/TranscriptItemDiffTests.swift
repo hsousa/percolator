@@ -193,11 +193,11 @@ import Testing
         #expect(running.contentVersion != sent.contentVersion)
     }
 
-    @Test func turnLimitChangesVersion() {
-        let result = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 1, costUSD: nil)
-        let plain = TranscriptItem.row(.turn(id: "u", result, limit: nil))
-        let limited = TranscriptItem.row(.turn(id: "u", result, limit: AgentLimit(kind: .session, resetsAt: nil)))
-        #expect(plain.contentVersion != limited.contentVersion)
+    @Test func turnHitLimitChangesVersion() {
+        let result = TurnResult(isError: true, subtype: "error", text: "x", durationMs: 1, costUSD: nil)
+        var limited = result
+        limited.hitLimit = true
+        #expect(TranscriptItem.row(.turn(id: "u", result)).contentVersion != TranscriptItem.row(.turn(id: "u", limited)).contentVersion)
     }
 
     // MARK: Following a change hint (#628)

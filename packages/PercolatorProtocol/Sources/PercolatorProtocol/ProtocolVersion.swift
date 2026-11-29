@@ -207,6 +207,7 @@
 ///     (`VMImageSourceNeeded`), all optional (#1067)
 /// 154: `project.setUITestsScreen` (`ProjectUITestsScreenParams`) -> `.project`, `Project.uiTestsScreen` (optional),
 ///     `host.setUserShims` (`HostUserShimsParams`) -> `.accepted` (#1011)
+/// 155: `TurnResult.hitLimit` (optional, only true kept, #1079)
 public enum ProtocolVersion {
-    public static let current = 154
+    public static let current = 155
 }

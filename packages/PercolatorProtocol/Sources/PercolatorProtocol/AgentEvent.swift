@@ -476,9 +476,13 @@ public struct TurnResult: Codable, Hashable, Sendable {
     /// The prompt cache TTL in seconds the turn's requests wrote with (147, #869: idle compaction arms from it after a
     /// restart); nil when unknown. Malformed or <= 0 decodes nil.
     public var cacheTTL: Int?
+    /// True when the provider recognised the turn's end as a usage limit (155, #1079): the transcript shows it as a
+    /// wait (or, once cleared, "Limit reset"), never as an error. Only true is kept: anything else decodes nil.
+    public var hitLimit: Bool?
 
     public init(
-        isError: Bool, subtype: String, text: String?, durationMs: Int?, costUSD: Double?, endedAt: Date? = nil, cacheTTL: Int? = nil
+        isError: Bool, subtype: String, text: String?, durationMs: Int?, costUSD: Double?, endedAt: Date? = nil, cacheTTL: Int? = nil,
+        hitLimit: Bool? = nil
     ) {
         self.isError = isError
         self.subtype = subtype
@@ -487,9 +491,10 @@ public struct TurnResult: Codable, Hashable, Sendable {
         self.costUSD = costUSD
         self.endedAt = endedAt
         self.cacheTTL = cacheTTL
+        self.hitLimit = hitLimit == true ? true : nil
     }
 
-    private enum CodingKeys: String, CodingKey { case isError, subtype, text, durationMs, costUSD, endedAt, cacheTTL }
+    private enum CodingKeys: String, CodingKey { case isError, subtype, text, durationMs, costUSD, endedAt, cacheTTL, hitLimit }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -500,6 +505,7 @@ public struct TurnResult: Codable, Hashable, Sendable {
         costUSD = try container.decodeIfPresent(Double.self, forKey: .costUSD)
         endedAt = try? container.decodeIfPresent(Date.self, forKey: .endedAt)
         cacheTTL = (try? container.decodeIfPresent(Int.self, forKey: .cacheTTL)).flatMap { $0 > 0 ? $0 : nil }
+        hitLimit = (try? container.decodeIfPresent(Bool.self, forKey: .hitLimit)) == true ? true : nil
     }
 }
 

@@ -114,7 +114,7 @@ import Testing
             Self.check(driver, transcript, previous: &previous)
         }
         func footerTimes() -> [Date?] {
-            (previous.map(Array.init) ?? []).compactMap { if case let .turn(_, _, _, at) = $0 { at } else { nil } }
+            (previous.map(Array.init) ?? []).compactMap { if case let .turn(_, _, at) = $0 { at } else { nil } }
         }
         step(Self.user("u1"))
         step(Self.start("m1"), Self.block("m1", 0, .text("hi")))
@@ -167,7 +167,13 @@ import Testing
         step(Self.block("m4", 1, .thinking("")))
         step(Self.block("m4", 2, .text("ok")))
         step(.notice(AgentNotice(level: .info, text: "note")), .unrecognized(.string("?")))
-        step(Self.turn(error: true), activity: AgentActivity(limit: AgentLimit(kind: .session)))
+        // #1079: the reply repeating the limit, then the turn's end that hit it: the reply's row goes when the end lands.
+        step(Self.start("m4b"), Self.final("m4b", [.text("You’ve hit your limit")]))
+        step(.turnCompleted(TurnResult(isError: true, subtype: "error", text: "You've hit your limit", durationMs: 10, costUSD: nil, hitLimit: true)),
+             activity: AgentActivity(limit: AgentLimit(kind: .session)))
+        // Cleared: "Limit reset" replaces no footer.
+        step(activity: AgentActivity())
+        step(activity: AgentActivity(limit: AgentLimit(kind: .session)))
         // The limit labels the latest error result; a new prompt moves it off.
         step(.queueChanged(PromptQueue(items: [QueuedPrompt(id: "q", text: "later", queuedAt: driver.now)], paused: false)))
         step(Self.user("u3"), activity: AgentActivity(isTurnActive: true))

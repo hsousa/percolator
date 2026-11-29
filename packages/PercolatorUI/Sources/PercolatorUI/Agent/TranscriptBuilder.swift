@@ -7,8 +7,9 @@ public enum TranscriptBuilder {
     /// `activity` comes from the daemon: only a running turn streams, and an abnormal end the transcript doesn't show
     /// (launch failure, daemon restart) gets an exit row with Retry.
     /// Item rows are keyed by absolute index (`Conversation.baseIndex` + offset), so prepending an older page keeps every row's id.
-    /// An idle agent's usage limit still in force at `now` labels the latest turn's error result (the turn that hit it;
-    /// the daemon clears the limit when the next turn starts), never an older one.
+    /// An idle agent's usage limit still in force at `now` takes the latest turn's error result's footer away (the
+    /// limit banner speaks for it, #1079; the daemon clears the limit when the next turn starts), never an older one's.
+    /// A turn's last reply repeating the limit it ended on (`hidesLimitReply`) gets no row.
     /// `markingForkPoints` marks each finished turn's last reply (`markingForkPoints(_:isTurnActive:)`); the agent surface
     /// passes true.
     /// `showingActivity` ends a working turn's rows with the live `.activity` row (#579), before the queued prompts;
@@ -188,7 +189,8 @@ public enum TranscriptBuilder {
         let children: [String: [Int]]
         let streamingOffset: Int?
         let base: Int
-        let limitTurn: (offset: Int, limit: AgentLimit)?
+        /// The turn result the limit banner speaks for (`limitTurn`): no footer row.
+        let limitTurn: Int?
         /// The newest notice naming each tool call in the conversation (#812, `AgentNotice.toolUseID`): shown on that
         /// call's row, never as a row of its own. A notice naming no call here stays a notice row.
         let denials: [String: AgentNotice]
@@ -196,13 +198,13 @@ public enum TranscriptBuilder {
         let groupsToolCalls: Bool
     }
 
-    /// The turn result the usage limit labels: the latest turn's own error result (after the latest top-level prompt),
-    /// so a successful turn (overage) or a previous turn's ordinary error keeps its footer. It relies on the daemon
-    /// clearing an expired limit (and `isActive(at:)` for one not cleared yet); nothing here ages it.
-    /// `top` = the top-level item offsets, newest first.
+    /// The turn result the limit banner speaks for: the latest turn's own error result (after the latest top-level
+    /// prompt), so a successful turn (overage) or a previous turn's ordinary error keeps its footer. Its conditions are
+    /// the banner's (`LimitBannerModel.bannerLimit`, `isActive(at:)`): it relies on the daemon clearing an expired
+    /// limit; nothing here ages it. `top` = the top-level item offsets, newest first.
     static func limitTurn(
         top: some Sequence<Int>, items: [ConversationItem], activity: AgentActivity, now: Date
-    ) -> (offset: Int, limit: AgentLimit)? {
+    ) -> Int? {
         guard !activity.isTurnActive, let limit = activity.limit, limit.isActive(at: now) else { return nil }
         guard let last = top.first(where: { if case .turnResult = items[$0] { true } else { false } }),
               case .turnResult(let result) = items[last], result.isError
@@ -212,7 +214,24 @@ public enum TranscriptBuilder {
             if offset <= last { break }
             if case .user(let message) = items[offset], message.parentToolUseID == nil { return nil }
         }
-        return (last, limit)
+        return last
+    }
+
+    /// Whether the top-level reply at `offset` ends on the usage limit text of the turn it ends (#1079): its last
+    /// block is text equal to the result's (`hitLimit`), the result the very next item. That block gets no row; the
+    /// banner, then "Limit reset", says it. Compared, never parsed: the UI doesn't know a provider's wording.
+    static func hidesLimitReply(at offset: Int, in items: [ConversationItem]) -> Bool {
+        guard offset + 1 < items.count, case .assistant(let message) = items[offset], message.parentToolUseID == nil,
+              case .text(let text)? = message.blocks.last,
+              case .turnResult(let result) = items[offset + 1], result.hitLimit == true
+        else { return false }
+        let reply = limitTextKey(text)
+        return !reply.isEmpty && reply == limitTextKey(result.text ?? "")
+    }
+
+    /// Trimmed, curly apostrophes straightened: Claude's reply says "You’ve", its result "You've".
+    private static func limitTextKey(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).replacing("\u{2019}", with: "'").replacing("\u{2018}", with: "'")
     }
 
     static func parentToolUseID(of item: ConversationItem) -> String? {
@@ -249,7 +268,8 @@ public enum TranscriptBuilder {
                 if message.parentToolUseID == nil, message.isInterruptMarker { continue }
                 rows.append(.prompt(message))
             case .assistant(let message):
-                for (index, block) in message.blocks.enumerated() {
+                let hidden = hidesLimitReply(at: offset, in: context.items) ? message.blocks.count - 1 : nil
+                for (index, block) in message.blocks.enumerated() where index != hidden {
                     let id = "\(message.id)#\(index)"
                     let streaming = context.streamingOffset == offset && index == message.blocks.count - 1
                     switch block {
@@ -276,9 +296,8 @@ public enum TranscriptBuilder {
                     }
                 }
             case .turnResult(let result):
-                let limit = context.limitTurn.flatMap { $0.offset == offset ? $0.limit : nil }
-                if TurnFooterText.isShown(result, limit: limit) {
-                    rows.append(.turn(id: "item-\(context.base + offset)", result, limit: limit, at: lastReplyTime(before: offset, context)))
+                if context.limitTurn != offset, TurnFooterText.isShown(result) {
+                    rows.append(.turn(id: "item-\(context.base + offset)", result, at: lastReplyTime(before: offset, context)))
                 }
             case .processExit(let exit): rows.append(.exit(id: "item-\(context.base + offset)", exit))
             case .unrecognized(let value): rows.append(.notice(id: "item-\(context.base + offset)", value))

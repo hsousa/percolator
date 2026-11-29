@@ -3,8 +3,10 @@ import PercolatorProtocol
 import SwiftUI
 
 /// Above the composer while the agent's account is at a usage limit: which limit, when it resets, and what the person
-/// can do. A wait, not a failure, so it uses the waiting tone. It re-reads the clock every 30 s, so a limit that passes
-/// its reset disappears without waiting for the daemon to clear it.
+/// can do. A wait, not a failure, so it uses the waiting tone. A card lined up with the composer bubble (#1079: rounded,
+/// inset, a quiet tint, standard buttons), never a full-width band. It re-reads the clock every 30 s, so a limit that
+/// passes its reset disappears without waiting for the daemon to clear it. While it shows, the turn it speaks for has
+/// no footer (`TranscriptBuilder.limitTurn`).
 struct LimitBanner: View {
     let limit: AgentLimit
     let accountName: String?
@@ -38,6 +40,7 @@ struct LimitBanner: View {
             Spacer()
             if let usageURL {
                 Button { onOpenURL(usageURL) } label: { Text("Get more usage", bundle: .module) }
+                    .buttonStyle(.bordered)
                     .accessibilityIdentifier("limit-usage")
             }
             if model.showsSwitchAccount, let onSwitchAccount {
@@ -53,14 +56,20 @@ struct LimitBanner: View {
                 } label: {
                     Text("Switch account", bundle: .module)
                 }
+                .menuStyle(.button)
+                .buttonStyle(.bordered)
                 .fixedSize()
                 .accessibilityIdentifier("limit-switch-account")
             }
         }
-        // The background spans the surface, the content lines up with the blocks above.
-        .agentBlockInset()
+        .controlSize(.small)
+        .padding(.horizontal, PendingCardStyle.horizontalPadding)
         .padding(.vertical, Spacing.m)
-        .background(.statusWaiting.opacity(0.12))
+        .background(.statusWaiting.opacity(LimitBannerStyle.tint), in: .rect(cornerRadius: PendingCardStyle.cornerRadius))
+        .overlay(RoundedRectangle(cornerRadius: PendingCardStyle.cornerRadius).strokeBorder(PendingCardStyle.hairline))
+        // The card's edges line up with the composer bubble's below it.
+        .padding(.horizontal, ComposerMetrics.capsulePadding)
+        .padding(.top, Spacing.s)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("limit-banner")
     }
@@ -70,4 +79,9 @@ struct LimitBanner: View {
         let parts = [model.resetText, model.accountName].compactMap(\.self)
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
+}
+
+enum LimitBannerStyle {
+    /// The waiting tone's fill under the card: quiet, the clock glyph carries the colour.
+    static let tint = 0.06
 }

@@ -25,12 +25,7 @@ enum TranscriptColumn {
     /// an inset of half the padding or more.
     static func cellOutset(forInset inset: Double) -> Double { max(0, horizontalPadding / 2 - inset) }
 
-    /// The action strip under a top-level prompt or reply: macOS only (elsewhere the actions are a context menu).
-    static var messageStrip: Double {
-        #if os(macOS)
-        MessageActions.stripHeight
-        #else
-        0
-        #endif
-    }
+    /// The room under a top-level prompt or reply for its action strip, on every platform: iOS shows the actions as a
+    /// context menu but keeps the room so messages are spaced as on the Mac.
+    static let messageStrip = MessageActions.stripHeight
 }

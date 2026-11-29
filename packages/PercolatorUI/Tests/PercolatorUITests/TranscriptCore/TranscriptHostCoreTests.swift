@@ -179,6 +179,13 @@ import Testing
         #expect(core.counters.landings == 1)
     }
 
+    /// Every host (iOS too, where the actions are a context menu) keeps the action strip's room under a message, so
+    /// messages are spaced alike on both apps.
+    @Test func everyHostKeepsTheActionStripRoom() {
+        let (core, _) = Self.make()
+        #expect(core.layoutContext.actionStrip == MessageActions.stripHeight)
+    }
+
     /// #984: the body size (iOS Dynamic Type) and the action strip are the layout context's: a new size asks every row
     /// again and the rows take the new size's heights once they land; going back to a size laid out before shows at once.
     @Test func bodySizeIsPartOfTheContext() async {

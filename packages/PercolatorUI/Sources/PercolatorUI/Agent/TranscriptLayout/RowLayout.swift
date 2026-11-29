@@ -9,8 +9,8 @@ struct TranscriptLayoutContext: Hashable, Sendable {
     var width: Double
     var bodySize: Double
     var linkingFiles: Bool
-    /// Room under a reply for its message action strip: `TranscriptColumn.messageStrip` for top-level rows on macOS,
-    /// 0 where actions are a context menu (iOS) or off (a subagent's rows).
+    /// Room under a reply for its message action strip: `TranscriptColumn.messageStrip` for top-level rows,
+    /// 0 where actions are off (a subagent's rows).
     var actionStrip: Double = 0
     /// The turn footer shows the turn's cost (`ProviderInfo.showsCost`).
     var showsCost = true

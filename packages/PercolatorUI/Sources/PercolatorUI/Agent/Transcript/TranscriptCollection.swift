@@ -179,7 +179,6 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         switchWatch = SessionSwitchWatch(probe: switchProbe)
         super.init()
         core.viewport = self
-        core.actionStrip = 0  // actions are a context menu here
     }
 
     // MARK: Setup

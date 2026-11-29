@@ -65,6 +65,26 @@ import Testing
         #expect(AgentSurfaceInputs.workspaceRoot(of: worktree, projects: []) == "/tmp/wt")
     }
 
+    /// #1072: the settings chip compares against what a new session in the project would start with.
+    @Test func theNewSessionDefaultsAreTheProjectsOwn() {
+        var project = Self.project
+        project.settings = NewSessionDraftTests.settings([.permissionMode: "plan", .effort: "max"])
+        let defaults = AgentDefaultsPresentation.newSession(
+            project: project.settings, provider: .claude, providerInfo: nil, hostSettings: nil, catalog: [])
+        #expect(defaults.permissionMode == "plan" && defaults.effort == "max")
+    }
+
+    @Test func theNewSessionDefaultsFallBackToTheHostsDefault() {
+        let host = HostSettings(
+            autoName: .init(enabled: true, model: []), xcslotShims: true,
+            agentDefaults: [.claude: AgentSettings(effort: "max", permissionMode: "plan")])
+        let project = NewSessionDraftTests.settings([.effort: "low"])
+        let defaults = AgentDefaultsPresentation.newSession(
+            project: project, provider: .claude, providerInfo: nil, hostSettings: host, catalog: [])
+        #expect(defaults.effort == "low", "the project's own wins")
+        #expect(defaults.permissionMode == "plan")
+    }
+
     @Test func theStartErrorChangesTheInputs() {
         let store = DaemonStore(connector: HostFixtures.NeverConnects())
         #expect(Self.inputs(Self.session(), store: store, startError: "No") != Self.inputs(Self.session(), store: store))

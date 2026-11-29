@@ -35,20 +35,46 @@ final class StatusBarUITests: PercolatorUITestCase {
         entry.click()
     }
 
-    func testPicksAModelAndAnEffortOnTheRunningClaude() async throws {
+    /// #1072: each setting is picked through the chip's submenus; the chip names the model plus what differs.
+    func testPicksEachSettingThroughTheSubmenusOnTheRunningClaude() async throws {
         try installControlFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         openMainAndSendPrompt()
 
         XCTAssertTrue(element("composer-toolbar").waitForExistence(timeout: 10))
-        expectText("status-model", contains: "Sonnet")
-        pick(menu: "status-model", item: "status-model-opus")
-        expectText("status-model", contains: "Opus")
-        pick(menu: "status-effort", item: "status-effort-high")
-        expectText("status-effort", contains: "High")
+        expectSettings("Model Sonnet")
+        pickSetting("status-model", "status-model-opus")
+        expectSettings("Model Opus")
+        pickSetting("status-effort", "status-effort-low")
+        expectSettings("Effort Low")
+        pickSetting("status-mode", "status-mode-plan")
+        expectSettings("Permissions Plan")
+        let chip = element("composer-settings")
+        XCTAssertTrue(chip.label.contains("Opus") && chip.label.contains("Plan"), "the chip reads \(chip.label)")
     }
 
-    /// #1071: one bubble. Under the field, one toolbar row inside the composer's glass: `+`, settings (model, effort, mode),
+    /// #1072: ⇧⇥ in the field cycles the permission mode; ⌘⇧M opens the settings menu.
+    func testShiftTabCyclesTheModeAndCommandShiftMOpensTheMenu() async throws {
+        try installControlFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openMainAndSendPrompt()
+
+        pickSetting("status-mode", "status-mode-manual")
+        expectSettings("Permissions Manual")
+        let field = element("composer-field")
+        field.click()
+        field.typeKey(.tab, modifierFlags: .shift)
+        expectSettings("Permissions Accept edits")
+        field.typeKey(.tab, modifierFlags: .shift)
+        expectSettings("Permissions Plan")
+
+        field.typeKey("m", modifierFlags: [.command, .shift])
+        XCTAssertTrue(menuEntry("status-mode").waitForExistence(timeout: 5), "⌘⇧M opened no menu")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(menuEntry("status-mode").waitForNonExistence(timeout: 5))
+    }
+
+    /// #1071: one bubble. Under the field, one toolbar row inside the composer's glass: `+`, the settings chip,
     /// live status (tasks, gauge), then Stop/Send. No queue text and no separate status row.
     func testTheToolbarRowSitsInsideTheBubbleUnderTheField() async throws {
         try installControlFakeClaude()
@@ -65,12 +91,12 @@ final class StatusBarUITests: PercolatorUITestCase {
         XCTAssertTrue(composer.contains(toolbar.frame), "the toolbar row is inside the bubble")
         XCTAssertGreaterThanOrEqual(toolbar.frame.minY, field.maxY - 1, "the row sits under the field")
         // The tasks badge and Stop only show while there is something to say: check those present.
-        let order = ["composer-add", "status-model", "status-effort", "status-mode", "tasks-chip", "status-usage", "composer-interrupt", "composer-send"]
+        let order = ["composer-add", "composer-settings", "tasks-chip", "status-usage", "composer-interrupt", "composer-send"]
         let frames = order.compactMap { id -> (String, CGRect)? in
             let item = element(id)
             return item.exists ? (id, item.frame) : nil
         }
-        for id in ["composer-add", "status-model", "status-usage", "composer-send"] {
+        for id in ["composer-add", "composer-settings", "status-usage", "composer-send"] {
             XCTAssertTrue(frames.contains { $0.0 == id }, "\(id) is missing")
         }
         for (id, frame) in frames {

@@ -229,6 +229,8 @@ extension SlashPopoverRules {
         case .tab: .complete(current)
         case .returnKey: .pick(current)
         case .escape: .dismiss
+        // ⇧⇥ is the composer's (the mode cycle), popover or not.
+        case .backTab: .ignore
         }
     }
 

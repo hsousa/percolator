@@ -41,12 +41,10 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
     }
 
-    /// Opens New Session for `demo` in the palette (#866) and returns its account menu.
-    private func openNewSessionPicker() -> XCUIElement {
+    /// Opens New Session for `demo` in the palette (#866); its settings chip's value names the account.
+    private func openNewSessionOnAccount(_ title: String) {
         openNewSession { self.newSessionButton().click() }
-        let picker = element("palette-new-session-account")
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        return picker
+        expectSettings("Claude · \(title)", timeout: 10)
     }
 
     func testTheGlobalDefaultSeedsNewSessionsAndTheirRowsNameOnlyADeviation() async throws {
@@ -66,8 +64,7 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         closeSettings(pane: "accounts-pane")
 
         // A project without its own default starts new sessions on Work.
-        let picker = openNewSessionPicker()
-        XCTAssertTrue(waitForValue(of: picker, toContain: "Work", timeout: 5))
+        openNewSessionOnAccount("Work")
         createSession(prompt: "billing")
         let billing = element("session-row-billing")
         XCTAssertTrue(billing.waitForExistence(timeout: 20))
@@ -77,10 +74,11 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [namesWork], timeout: 1), .completed)
 
         // Picking System deviates from the global default, so that row names it.
-        let other = openNewSessionPicker()
-        other.click()
+        openNewSessionOnAccount("Work")
+        openChipMenu(submenu: "palette-new-session-account")
         // Claude's System: the harness's unavailable Codex lists its own System row, disabled (#457).
-        app.menuItems.matching(NSPredicate(format: "title == 'System' AND isEnabled == true")).firstMatch.click()
+        menuEntry("palette-new-session-account").menuItems
+            .matching(NSPredicate(format: "title == 'System' AND isEnabled == true")).firstMatch.click()
         createSession(prompt: "personal")
         let personal = element("session-row-personal")
         XCTAssertTrue(personal.waitForExistence(timeout: 20))
@@ -117,7 +115,6 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         // New Session reads the project's default from the app's mirror, which already holds it: `setProjectDefaultAccount`
         // upserts its own answer, which the daemon sends as it stores the value the poll above just read.
 
-        let picker = openNewSessionPicker()
-        XCTAssertTrue(waitForValue(of: picker, toContain: "System", timeout: 5))
+        openNewSessionOnAccount("System")
     }
 }

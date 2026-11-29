@@ -10,6 +10,9 @@ public struct StatusBarModel: Equatable, Sendable {
         public var agent: Agent
         /// The agent's project's layered defaults its provider accepts (`SettingsModel.agentDefaults`).
         public var projectDefaults: AgentSettings?
+        /// What a new session in this project would start with (project `agent.*`, else the host's or CLI's default,
+        /// `AgentDefaultsPresentation.newSession`): the settings chip names only what differs (#1072). Nil while unknown.
+        public var newSessionDefaults: AgentSettings?
         /// The session's provider catalog (`DaemonStore.modelCatalog(for:)`); empty falls back to the built-in aliases.
         public var catalog: [ModelInfo]
         /// The session's account's usage windows.
@@ -124,6 +127,13 @@ public struct StatusBarModel: Equatable, Sendable {
     public let effortLevels: [String]
     /// The mode values the mode menu offers: the provider's own (Claude's built-in list without a provider).
     public let modes: [String]
+    /// A new session's effort and mode (`Input.newSessionDefaults`, the mode normalized); nil while unknown.
+    let defaultEffort: String?
+    let defaultMode: String?
+    /// The provider's display name.
+    let providerName: String
+    /// The offered modes that let the agent act unattended (`AgentSettings.isDangerous`).
+    private let unattendedModes: [String]
     /// The effort menu is shown (the provider has effort levels).
     public let showsEffort: Bool
     /// The usage gauge and its popover are shown (the provider reports usage windows).
@@ -145,8 +155,6 @@ public struct StatusBarModel: Equatable, Sendable {
     public let contextFraction: Double?
     /// The gauge's level: context only (the plan limits have their own chip).
     public let level: Level
-    /// The merged model and effort menu's label (the compact toolbar, #1071): "Opus · High"; just the model while the effort is unknown or absent.
-    public let mergedSettingsLabel: String
     /// The gauge's accessibility value: "68k of 200k used, 34%", plus ", warning" / ", critical" at those levels.
     public let gaugeSpoken: String
     /// The gauge menu's header (#935): `68k of 200k used · 34%`.
@@ -190,6 +198,10 @@ public struct StatusBarModel: Equatable, Sendable {
         self.isClaude = isClaude
         self.choices = choices
         modes = choices.modes
+        unattendedModes = choices.modes.filter { AgentSettings.isDangerous(mode: $0, for: input.provider) }
+        providerName = ProviderDisplay.name(for: input.provider)
+        defaultEffort = input.newSessionDefaults?.effort
+        defaultMode = input.newSessionDefaults?.permissionMode.map { choices.normalized(mode: $0) }
         let providerEfforts = choices.efforts
         showsEffort = !providerEfforts.isEmpty
         showsUsage = choices.usageWindows
@@ -254,7 +266,6 @@ public struct StatusBarModel: Equatable, Sendable {
             : nil
 
         level = contextLevel
-        mergedSettingsLabel = showsEffort && checkedEffort != nil ? "\(modelLabel) · \(effortLabel)" : modelLabel
         let levelWord: String? = switch level {
         case .normal: nil
         case .warning: String(localized: "warning", bundle: #bundle)
@@ -275,6 +286,9 @@ public struct StatusBarModel: Equatable, Sendable {
         // An entry with only a plan has no figures to date.
         footer = hasWindows ? usage.map { Self.updatedText($0.updatedAt, now: now, locale: locale) } : nil
     }
+
+    /// `mode` lets this provider's agent act unattended.
+    func isUnattended(mode: String) -> Bool { unattendedModes.contains(mode) }
 
     // MARK: Picks
 

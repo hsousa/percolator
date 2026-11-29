@@ -60,17 +60,17 @@ final class ProviderCapabilitiesUITests: PercolatorUITestCase {
         XCTAssertTrue(element("composer-toolbar").waitForExistence(timeout: 10))
         XCTAssertFalse(element("status-usage").exists, "a provider without usage windows shows the usage button")
 
-        element("status-mode").click()
+        openChipMenu(submenu: "status-mode")
         for mode in ["read-only", "auto", "full-access"] {
-            XCTAssertTrue(element("status-mode-\(mode)").waitForExistence(timeout: 5), "no mode \(mode)")
+            XCTAssertTrue(menuEntry("status-mode-\(mode)").waitForExistence(timeout: 5), "no mode \(mode)")
         }
-        app.typeKey(.escape, modifierFlags: [])
-        element("status-effort").click()
+        closeChipMenu(showing: "status-mode")
+        openChipMenu(submenu: "status-effort")
         for level in ["low", "high"] {
-            XCTAssertTrue(element("status-effort-\(level)").waitForExistence(timeout: 5), "no effort \(level)")
+            XCTAssertTrue(menuEntry("status-effort-\(level)").waitForExistence(timeout: 5), "no effort \(level)")
         }
-        XCTAssertFalse(element("status-effort-xhigh").exists, "Claude's xhigh effort is offered")
-        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertFalse(menuEntry("status-effort-xhigh").exists, "Claude's xhigh effort is offered")
+        closeChipMenu(showing: "status-effort")
 
         openAddMenu()
         XCTAssertFalse(element("add-tasks").exists, "Background Tasks is offered without background tasks")

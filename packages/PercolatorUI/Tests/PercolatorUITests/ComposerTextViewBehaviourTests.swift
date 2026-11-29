@@ -131,6 +131,29 @@ import Testing
         #expect((stand.window.firstResponder as? NSText)?.delegate === previous)
     }
 
+    /// #1072: ⇧⇥ goes to `onKey` (the permission mode cycle); what it takes keeps the focus.
+    @Test func backtabGoesToOnKeyBeforeLeavingTheField() {
+        let stand = ComposerBehaviourStand("abc")
+        defer { stand.close() }
+        stand.window.makeFirstResponder(stand.field)
+        stand.handles = [.backTab]
+        stand.field.doCommand(by: #selector(NSResponder.insertBacktab(_:)))
+        #expect(stand.keys == [.backTab])
+        #expect(stand.window.firstResponder === stand.field)
+    }
+
+    /// A list item's outdent still comes first: the mode doesn't change under someone editing a list.
+    @Test func backtabInAListOutdentsInsteadOfReachingOnKey() {
+        let stand = ComposerBehaviourStand("- a\n  - b")
+        defer { stand.close() }
+        stand.window.makeFirstResponder(stand.field)
+        stand.handles = [.backTab]
+        stand.field.setSelectedRange(NSRange(location: 9, length: 0))
+        stand.step { stand.field.doCommand(by: #selector(NSResponder.insertBacktab(_:))) }
+        #expect(stand.field.modelText == "- a\n- b")
+        #expect(stand.keys.isEmpty)
+    }
+
     @Test func completeWithoutEscapeFallsThrough() {
         let stand = ComposerBehaviourStand("abc")
         defer { stand.close() }

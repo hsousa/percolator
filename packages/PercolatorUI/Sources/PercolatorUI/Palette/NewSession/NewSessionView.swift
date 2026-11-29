@@ -3,7 +3,7 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The palette's New Session page (#866): a header line (project ▾ · workspace ▾, each a list step), the real composer
-/// (↵ creates; its toolbar row holds provider + account, model, effort, mode, where each comes from on hover) and the
+/// (↵ creates; its settings chip holds provider + account, model, effort, mode, where each comes from on hover) and the
 /// last refusal. Draws `NewSessionDraft` only.
 public struct NewSessionView: View {
     let model: PaletteModel
@@ -98,14 +98,13 @@ public struct NewSessionView: View {
     private var toolbar: ComposerToolbar {
         ComposerToolbar(
             input: draft.statusBarInput, onPick: { [draft] in draft.pick($0) }, state: draft.statusBarState,
-            source: { [draft] field in draft.sourceText(field.defaultsField) }, account: accountMenu)
+            source: { [draft] field in draft.sourceText(field.defaultsField) }, account: accountRow)
     }
 
-    private var accountMenu: ProviderAccountPicker? {
-        guard draft.offersAccountMenu else { return nil }
-        return ProviderAccountPicker(
-            title: "", id: "palette-new-session-account", groups: draft.accountGroups,
-            selection: Binding(get: { draft.target }, set: { draft.setTarget($0) }), onSetUp: draft.onSetUp)
+    private var accountRow: ComposerAccountRow {
+        ComposerAccountRow(
+            id: "palette-new-session-account", groups: draft.accountGroups, selection: draft.target,
+            onSelect: { [draft] in draft.setTarget($0) }, onSetUp: draft.onSetUp)
     }
 }
 

@@ -24,30 +24,8 @@ public struct ProviderAccountPicker: View {
         self.onSetUp = onSetUp
     }
 
-    private var inStatusBar = false
-
-    /// What the menu shows (the toolbar's equality, #1071): its id, groups and current pick.
-    struct Shown: Equatable {
-        var id: String
-        var groups: [ProviderAccountGroup]
-        var selection: ProviderAccountChoice
-    }
-
-    var shown: Shown { Shown(id: identifier, groups: groups, selection: selection) }
-
-    /// As a toolbar row item (#1071): no form label or system indicator, the row's font, primary text like its other menus.
-    func statusBarStyle() -> Self {
-        var copy = self
-        copy.inStatusBar = true
-        return copy
-    }
-
     public var body: some View {
-        if inStatusBar {
-            menu.menuIndicator(.hidden).tint(.primary).foregroundStyle(.primary)
-        } else {
-            LabeledContent(title) { menu }
-        }
+        LabeledContent(title) { menu }
     }
 
     /// One section per provider. Rows are checkmark toggles, not an inline `Picker`: a menu ignores `.disabled` on a

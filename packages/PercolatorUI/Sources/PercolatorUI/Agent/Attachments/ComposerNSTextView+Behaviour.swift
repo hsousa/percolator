@@ -15,7 +15,7 @@ extension ComposerNSTextView {
         super.keyDown(with: event)
     }
 
-    /// ↑ ↓ Tab Esc Return go to `onKey` first (bare keys only: Control-P is also `moveUp:`); what it leaves does what the
+    /// ↑ ↓ Tab ⇧⇥ Esc Return go to `onKey` first (bare keys only: Control-P is also `moveUp:`); what it leaves does what the
     /// plain `TextField` did: arrows move, Tab moves focus on, Esc goes up the responder chain, Return submits. Shift-Return
     /// (and Option-Return) add a line. An input method composing owns every key.
     override func doCommand(by selector: Selector) {
@@ -39,6 +39,8 @@ extension ComposerNSTextView {
             window?.selectNextKeyView(self)
         case #selector(insertBacktab(_:)):
             if reindentMarkdownList(outdent: true) { return }
+            // ⇧⇥ alone (the selector's own Shift) is the composer's; with another modifier it stays focus movement.
+            if modifiers.subtracting(.shift).isEmpty, onKey?(.backTab) == true { return }
             window?.selectPreviousKeyView(self)
         case #selector(cancelOperation(_:)):
             escape(bare: bare)

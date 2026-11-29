@@ -32,7 +32,7 @@ import PercolatorProtocol
     /// A create was refused (the text is also `error`): the host shows it when the page no longer does.
     @ObservationIgnored public var onRefused: ((String) -> Void)?
     /// "Set up <provider>…" from the account menu (the app's Settings); nil offers none.
-    @ObservationIgnored public var onSetUp: ((ProviderID) -> Void)?
+    @ObservationIgnored public var onSetUp: (@MainActor (ProviderID) -> Void)?
     @ObservationIgnored let source: any NewSessionSource
     /// The composer's own state (text, caret, popover), kept with the draft so a reopened palette shows it again.
     @ObservationIgnored let composer: ComposerModel
@@ -93,7 +93,7 @@ import PercolatorProtocol
             selection: target)
     }
 
-    /// The menu is offered with two or more providers, or accounts beyond System.
+    /// The options list offers the account step with two or more providers, or accounts beyond System.
     public var offersAccountMenu: Bool {
         let groups = accountGroups
         return groups.count > 1 || (groups.first?.rows.count ?? 0) > 1
@@ -132,10 +132,14 @@ import PercolatorProtocol
         var agent = Agent(id: NewSessionComposerAgent.agentID, conversationID: nil, previousConversationIDs: [], provider: target.provider)
         agent.settings = NewSessionRules.settingsToSend(picks)
         let usageKey = Account.usageKey(pin: accountToSend, provider: target.provider)
-        return StatusBarModel.Input(
+        var input = StatusBarModel.Input(
             agent: agent, projectDefaults: shownDefaults, catalog: source.modelCatalog(for: target.provider), usage: source.usage[usageKey],
             accountName: AccountDisplay.label(for: accountToSend, in: source.accounts), limitActive: false,
             provider: source.providerInfo(for: target.provider), usageAccount: usageKey)
+        input.newSessionDefaults = AgentDefaultsPresentation.newSession(
+            project: project?.settings, provider: target.provider, providerInfo: source.settingsProvider(for: target.provider),
+            hostSettings: source.hostSettings, catalog: source.modelCatalog(for: target.provider))
+        return input
     }
 
     var composerAgent: any ComposerAgent { agent }

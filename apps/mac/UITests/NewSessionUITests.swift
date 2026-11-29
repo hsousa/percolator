@@ -19,6 +19,10 @@ final class NewSessionUITests: PercolatorUITestCase {
             .firstMatch.descendants(matching: .any).matching(identifier: "composer-toolbar").firstMatch
     }
 
+    private func newSessionChip() -> XCUIElement {
+        newSessionToolbar().descendants(matching: .any).matching(identifier: "composer-settings").firstMatch
+    }
+
     /// Seeds `demo` (+ branches), launches and opens New Session from the header's `+`. `beforeLaunch` runs once the
     /// project is seeded (its root session needs a provider that runs, #893).
     private func openPalette(seedBranches: [String] = [], beforeLaunch: () throws -> Void = {}) async throws {
@@ -106,7 +110,7 @@ final class NewSessionUITests: PercolatorUITestCase {
         waitUntilGone("palette-field")
     }
 
-    /// ⌘K in New Session lists its options; each is a step driven by the keys, and a pick shows in the status bar.
+    /// ⌘K in New Session lists its options; each is a step driven by the keys, and a pick shows on the settings chip.
     func testCommandKListsNewSessionsOptionsByKeyboard() async throws {
         try await openPalette()
         app.typeKey("k", modifierFlags: .command)
@@ -121,11 +125,7 @@ final class NewSessionUITests: PercolatorUITestCase {
         app.typeText("high")
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(newSessionField().waitForExistence(timeout: 5), "the pick didn't go back to New Session")
-        let effort = newSessionToolbar().descendants(matching: .any).matching(identifier: "status-effort").firstMatch
-        // A menu shows its text as its title.
-        let says = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS 'High' OR value CONTAINS 'High' OR title CONTAINS 'High'"), object: effort)
-        XCTAssertEqual(XCTWaiter().wait(for: [says], timeout: 5), .completed, "the toolbar reads \(effort.title)")
+        expectSettings("Effort High", chip: newSessionChip(), timeout: 5)
     }
 
     /// The draft is the window's (#866): closing the palette keeps the text, ⌘N reopens it.
@@ -192,12 +192,7 @@ final class NewSessionUITests: PercolatorUITestCase {
         try installRecordedFakeClaude()
         try await openPalette()
         XCTAssertFalse(newSessionPage().descendants(matching: .any).matching(identifier: "status-bar").firstMatch.exists)
-        let model = newSessionToolbar().descendants(matching: .any).matching(identifier: "status-model").firstMatch
-        XCTAssertTrue(model.waitForExistence(timeout: 5), "no model menu in New Session")
-        model.click()
-        let opus = app.menuItems["Opus"]
-        XCTAssertTrue(opus.waitForExistence(timeout: 5), "the model menu has no Opus")
-        opus.click()
+        pickSetting("status-model", "status-model-opus", chip: newSessionChip())
         createSession(prompt: "with opus")
 
         let created = try await daemon.poll("the created session", timeout: .seconds(20)) {
@@ -255,15 +250,14 @@ final class NewSessionUITests: PercolatorUITestCase {
     /// The harness's Codex can't run: the menu still lists it (#457), disabled.
     func testAnUnavailableProviderStaysInTheMenuDisabled() async throws {
         try await openPalette()
-        let picker = element("palette-new-session-account")
-        XCTAssertTrue(picker.waitForExistence(timeout: 5), "the menu dropped the unavailable Codex")
-        picker.click()
+        openChipMenu(submenu: "palette-new-session-account")
+        let rows = menuEntry("palette-new-session-account").menuItems
         // By-index elements go stale while the menu is still opening.
-        XCTAssertTrue(app.menuItems["System"].firstMatch.waitForExistence(timeout: 5), "the picker opened no menu")
-        let codexRows = app.menuItems.matching(NSPredicate(format: "title == 'System'")).allElementsBoundByIndex
-        XCTAssertEqual(codexRows.count, 2, "one System row per provider")
-        XCTAssertEqual(codexRows.filter(\.isEnabled).count, 1, "the unavailable Codex's System row is pickable")
-        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(rows["composer-add-account"].waitForExistence(timeout: 5), "the provider row opened no submenu")
+        let systems = rows.matching(NSPredicate(format: "title == 'System'")).allElementsBoundByIndex
+        XCTAssertEqual(systems.count, 2, "one System row per provider")
+        XCTAssertEqual(systems.filter(\.isEnabled).count, 1, "the unavailable Codex's System row is pickable")
+        closeChipMenu(showing: "palette-new-session-account")
     }
 
     /// Attachments in New Session (#908): a pasted image is staged under the draft's pending agent before any session exists,
@@ -302,18 +296,13 @@ final class NewSessionUITests: PercolatorUITestCase {
 final class NewSessionTwoProvidersUITests: PercolatorUITestCase {
     override func makeDaemon() throws -> TestDaemon { try TestDaemon(extraProviders: ["codex"]) }
 
-    private func waitForValue(of element: XCUIElement, toContain text: String, timeout: TimeInterval = 10) -> Bool {
-        let predicate = NSPredicate(format: "value CONTAINS %@ OR title CONTAINS %@", text, text)
-        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
-    }
-
-    /// The items the account picker offers right now (it is opened, read and closed again).
+    /// The items the provider row's submenu offers right now (it is opened, read and closed again).
     private func choices() -> [String] {
-        let picker = element("palette-new-session-account")
-        XCTAssertTrue(picker.waitForExistence(timeout: 5), "no account picker")
-        picker.click()
-        let names = app.menuItems.allElementsBoundByIndex.map(\.title)
-        app.typeKey(.escape, modifierFlags: [])
+        openChipMenu(submenu: "palette-new-session-account")
+        let rows = menuEntry("palette-new-session-account").menuItems
+        XCTAssertTrue(rows["composer-add-account"].waitForExistence(timeout: 5), "the provider row opened no submenu")
+        let names = rows.allElementsBoundByIndex.map(\.title)
+        closeChipMenu(showing: "palette-new-session-account")
         return names
     }
 
@@ -324,20 +313,15 @@ final class NewSessionTwoProvidersUITests: PercolatorUITestCase {
         launchApp()
         openNewSession { self.newSessionButton().click() }
 
-        let picker = element("palette-new-session-account")
-        XCTAssertTrue(picker.waitForExistence(timeout: 10), "no account picker with two providers")
-        XCTAssertTrue(waitForValue(of: picker, toContain: "Claude"), "the picker isn't on the project default (Claude)")
+        expectSettings("Claude", timeout: 10)
         let items = choices()
         for expected in ["System", "ClaudeAcct", "CodexAcct"] {
             XCTAssertTrue(items.contains(expected), "the menu lacks \(expected): \(items)")
         }
         XCTAssertEqual(items.filter { $0 == "System" }.count, 2, "one System row per provider: \(items)")
 
-        picker.click()
-        let codex = app.menuItems["CodexAcct"]
-        XCTAssertTrue(codex.waitForExistence(timeout: 5), "the picker doesn't offer CodexAcct")
-        codex.click()
-        XCTAssertTrue(waitForValue(of: picker, toContain: "Codex (CodexAcct)"), "the closed picker reads \(picker.value ?? "")")
+        pickAccount("CodexAcct")
+        expectSettings("Codex · CodexAcct", timeout: 10)
 
         createSession(prompt: "viacodex")
         XCTAssertTrue(element("session-row-viacodex").waitForExistence(timeout: 20))

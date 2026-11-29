@@ -124,10 +124,7 @@ final class AccountsUITests: PercolatorUITestCase {
         launchApp()
 
         openNewSession { self.newSessionButton().click() }
-        let picker = element("palette-new-session-account")
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        picker.click()
-        app.menuItems["Work"].click()
+        pickAccount("Work")
         createSession(prompt: "billing")
 
         XCTAssertTrue(element("session-row-billing").waitForExistence(timeout: 20))

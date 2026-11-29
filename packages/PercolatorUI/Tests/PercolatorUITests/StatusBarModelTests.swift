@@ -167,20 +167,6 @@ import Testing
         #expect(Self.model(limitActive: true).level == .normal)
     }
 
-    @Test func theMergedMenuNamesModelAndEffortAndKeepsTheChecks() {
-        let settings = AgentSettings(model: "opus", effort: "high")
-        let merged = Self.model(Self.agent(settings: settings, effective: settings))
-        #expect(merged.mergedSettingsLabel == "\(merged.modelLabel) · High")
-        #expect(merged.checkedModel == "opus")
-        #expect(merged.checkedEffort == "high")
-        #expect(merged.effortLevels.contains("high"))
-    }
-
-    @Test func theMergedLabelIsJustTheModelWithoutAnEffort() {
-        let none = Self.model()
-        #expect(none.mergedSettingsLabel == none.modelLabel)
-    }
-
     @Test func theGaugeSpokenValueNamesTheLevelAtWarningAndCritical() {
         func spoken(_ used: Int) -> String {
             Self.model(Self.agent(context: ContextUsage(usedTokens: used, windowTokens: 200_000))).gaugeSpoken
@@ -393,8 +379,8 @@ import Testing
 
     /// A disabled menu (a pick in flight) passes `isEnabled` to its label, which steps down a level.
     @Test func menuLabelsDimWhileDisabled() {
-        #expect(StatusMenuLabel.emphasis(enabled: true) == (.primary, .secondary))
-        #expect(StatusMenuLabel.emphasis(enabled: false) == (.tertiary, .quaternary))
+        #expect(SettingsChipLabel.emphasis(enabled: true) == (.primary, .secondary))
+        #expect(SettingsChipLabel.emphasis(enabled: false) == (.tertiary, .quaternary))
     }
 
     // MARK: Limits header

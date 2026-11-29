@@ -1,0 +1,1 @@
+INTERNAL: Replaced the composer's model, effort and mode menus with one settings chip. (#1072)

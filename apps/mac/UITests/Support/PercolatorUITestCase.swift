@@ -84,6 +84,65 @@ class PercolatorUITestCase: XCTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
+    /// A menu item of an open native menu by its identifier (the settings menu, #1072).
+    func menuEntry(_ identifier: String) -> XCUIElement {
+        app.menuItems.matching(identifier: identifier).firstMatch
+    }
+
+    /// Opens the settings chip's menu (`chip`, default the window's) and then its `submenu`.
+    @discardableResult
+    func openChipMenu(
+        submenu: String, chip: XCUIElement? = nil, file: StaticString = #filePath, line: UInt = #line
+    ) -> XCUIElement {
+        let chip = chip ?? element("composer-settings")
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "no settings chip", file: file, line: line)
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: chip)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "the settings chip stayed disabled", file: file, line: line)
+        chip.click()
+        let entry = menuEntry(submenu)
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "the settings menu has no \(submenu)", file: file, line: line)
+        entry.click()
+        return entry
+    }
+
+    /// Closes the settings menu showing `submenu`: Escape closes one level or the whole menu, so it is sent only while
+    /// the menu is still there (a spare one would close what is behind it, e.g. the palette).
+    func closeChipMenu(showing submenu: String, file: StaticString = #filePath, line: UInt = #line) {
+        let entry = menuEntry(submenu)
+        for _ in 0..<2 where entry.exists {
+            app.typeKey(.escape, modifierFlags: [])
+            _ = entry.waitForNonExistence(timeout: 2)
+        }
+        XCTAssertFalse(entry.exists, "the settings menu stayed open", file: file, line: line)
+    }
+
+    /// Picks `item` (an identifier) in the settings menu's `submenu`.
+    func pickSetting(_ submenu: String, _ item: String, chip: XCUIElement? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        openChipMenu(submenu: submenu, chip: chip, file: file, line: line)
+        let entry = menuEntry(item)
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "\(item) is missing", file: file, line: line)
+        entry.click()
+    }
+
+    /// Picks the account titled `title` in New Session's provider row.
+    func pickAccount(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        openChipMenu(submenu: "palette-new-session-account", file: file, line: line)
+        let entry = menuEntry("palette-new-session-account").menuItems.matching(NSPredicate(format: "title == %@", title)).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "the provider row has no \(title)", file: file, line: line)
+        entry.click()
+    }
+
+    /// Waits until the settings chip's value (every setting: "Model Opus, Effort High, …") contains `text`.
+    func expectSettings(
+        _ text: String, chip: XCUIElement? = nil, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let chip = chip ?? element("composer-settings")
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", text), object: chip)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [shown], timeout: timeout), .completed,
+            "the settings never showed \(text): \(chip.exists ? String(describing: chip.value) : "no chip")", file: file, line: line)
+    }
+
     /// Waits until no element has this accessibility identifier.
     func waitUntilGone(_ identifier: String, timeout: TimeInterval = 10) {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element(identifier))

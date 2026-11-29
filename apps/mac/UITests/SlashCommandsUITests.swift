@@ -129,10 +129,10 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         openMain()
         submit("hello")
         XCTAssertTrue(reply().waitForExistence(timeout: 20))
-        expectText("status-model", contains: "Sonnet")
+        expectSettings("Model Sonnet")
 
         submit("/model opus")
-        expectText("status-model", contains: "Opus")
+        expectSettings("Model Opus")
         waitUntilDraftNoLonger(containing: "/model")
         XCTAssertFalse(transcript().staticTexts["/model opus"].exists, "a native command is never sent as a prompt")
 
@@ -140,7 +140,7 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         submit("/model nope")
         XCTAssertTrue(element("composer-slash-error").waitForExistence(timeout: 10))
         XCTAssertTrue(draft().contains("/model nope"), "a bad argument keeps the draft")
-        expectText("status-model", contains: "Opus")
+        expectSettings("Model Opus")
         typeInComposer("x")
         waitUntilGone("composer-slash-error")
     }
@@ -153,11 +153,11 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         XCTAssertTrue(reply().waitForExistence(timeout: 20))
 
         submit("/effort low")
-        expectText("status-effort", contains: "Low")
+        expectSettings("Effort Low")
         waitUntilDraftNoLonger(containing: "/effort")
 
         submit("/permissions plan")
-        expectText("status-mode", contains: "Plan")
+        expectSettings("Permissions Plan")
         waitUntilDraftNoLonger(containing: "/permissions")
         XCTAssertFalse(transcript().staticTexts["/effort low"].exists, "a native command is never sent as a prompt")
         XCTAssertFalse(transcript().staticTexts["/permissions plan"].exists, "a native command is never sent as a prompt")
@@ -165,7 +165,7 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         submit("/effort nope")
         XCTAssertTrue(element("composer-slash-error").waitForExistence(timeout: 10))
         XCTAssertTrue(draft().contains("/effort nope"), "a bad argument keeps the draft")
-        expectText("status-effort", contains: "Low")
+        expectSettings("Effort Low")
     }
 
     func testABareModelOffersChoicesThatApply() async throws {
@@ -178,7 +178,7 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         submit("/model")
         XCTAssertTrue(element("composer-choices").waitForExistence(timeout: 10))
         element("composer-choice-opus").click()
-        expectText("status-model", contains: "Opus")
+        expectSettings("Model Opus")
         waitUntilGone("composer-choices")
     }
 

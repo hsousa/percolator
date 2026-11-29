@@ -47,6 +47,11 @@ enum ComposerState {
         isTurnActive && !fieldFocused && surfaceHasFocus
     }
 
+    /// ⌘⇧M is bound where there is a settings chip, on the field or the window's focused surface (one composer a window).
+    static func bindsSettingsShortcut(hasChip: Bool, fieldFocused: Bool, surfaceHasFocus: Bool) -> Bool {
+        hasChip && (fieldFocused || surfaceHasFocus)
+    }
+
     /// What the field becomes once a command run with `ranWith` finishes: emptied only while it still holds that text; nil
     /// keeps whatever the person typed (or deleted) meanwhile.
     static func draftAfterCommand(current: String, ranWith: String) -> String? { current == ranWith ? "" : nil }
@@ -111,7 +116,7 @@ struct ComposerInsertion: Equatable {
 }
 
 /// The glass bubble pinned under the transcript (#1071): notice, failure and attachment strip, the multiline field, then
-/// one toolbar row: `+` · settings menus · live status (`ComposerToolbar`) · Stop · Send. Send (return; shift-return for a
+/// one toolbar row: `+` · settings chip · live status (`ComposerToolbar`) · Stop · Send. Send (return; shift-return for a
 /// newline) is dimmed, never hidden, while there is nothing to send; while a turn runs Stop shows, with Send beside it once
 /// there is text (the daemon queues what is sent meanwhile).
 ///
@@ -384,6 +389,7 @@ struct Composer: View {
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: dropTargeted)
         .background { escapeShortcut }
+        .background { settingsShortcut }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer")
     }
@@ -448,6 +454,25 @@ struct Composer: View {
             .opacity(0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+
+    /// ⌘⇧M opens the settings menu (#1072), from the field or the focused surface.
+    private var settingsShortcut: some View {
+        let binds = ComposerState.bindsSettingsShortcut(
+            hasChip: toolbar?.showsSettings == true, fieldFocused: focus.wrappedValue, surfaceHasFocus: surfaceHasFocus)
+        return Button { toolbar?.state.requestMenu() } label: { EmptyView() }
+            .buttonStyle(.plain)
+            .keyboardShortcut(binds ? KeyboardShortcut("m", modifiers: [.command, .shift]) : nil)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    /// ⇧⇥ in the field (#1072) cycles the permission mode; false leaves the key to the field (focus moves back).
+    func handleModeKey(_ key: ComposerKey) -> Bool {
+        guard key == .backTab, !isDisabled, let toolbar else { return false }
+        return toolbar.cycleMode()
     }
 
     private var showsSendWhileBusy: Bool { ComposerState.showsSendWhileBusy(text: text, isTurnActive: isTurnActive) }

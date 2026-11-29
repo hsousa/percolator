@@ -279,6 +279,17 @@ import Testing
         #expect(input.projectDefaults?.effort == "max")
     }
 
+    /// #1072: the chip's baseline is a new session in the project, never what was picked here.
+    @Test func aPickDoesNotMoveTheNewSessionDefaults() {
+        source.hostSettings = HostSettings(
+            autoName: .init(enabled: true, model: []), xcslotShims: true, agentDefaults: [.claude: AgentSettings(effort: "max")])
+        let draft = draft()
+        draft.pick(AgentSettings(effort: "low"))
+        let input = draft.statusBarInput
+        #expect(input.newSessionDefaults?.effort == "max")
+        #expect(StatusBarModel(input, now: .now).chipText(compact: false).hasSuffix("Low"))
+    }
+
     // MARK: Project and workspace
 
     @Test func anotherProjectStartsTheWorkspaceOver() async {

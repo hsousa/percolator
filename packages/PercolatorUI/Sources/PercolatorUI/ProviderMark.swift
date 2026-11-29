@@ -52,20 +52,26 @@ extension ProviderMark {
     /// the letter symbol at the same size; nil off macOS.
     public static func menuImage(for icon: ProviderIcon) -> Image? {
         #if canImport(AppKit)
+        return menuNSImage(for: icon).map { Image(nsImage: $0) }
+        #else
+        return nil
+        #endif
+    }
+
+    #if canImport(AppKit)
+    /// `menuImage` as the `NSImage` an `NSMenuItem` takes.
+    static func menuNSImage(for icon: ProviderIcon) -> NSImage? {
         let size = NSSize(width: Self.size, height: Self.size)
         let image: NSImage?
         switch drawing(for: icon) {
         case .asset(let name): image = Bundle.module.image(forResource: NSImage.Name(name))?.copy() as? NSImage
         case .symbol(let symbol): image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.copy() as? NSImage
         }
-        guard let image else { return nil }
-        image.size = size
-        image.isTemplate = true
-        return Image(nsImage: image)
-        #else
-        return nil
-        #endif
+        image?.size = size
+        image?.isTemplate = true
+        return image
     }
+    #endif
 }
 
 /// `<mark> Name`, for pickers and headers.

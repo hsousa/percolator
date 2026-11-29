@@ -102,6 +102,17 @@ public enum AgentDefaultsPresentation {
         return nil
     }
 
+    /// What a new session in a project with `project`'s settings starts with, per field (#1072).
+    public static func newSession(
+        project: ProjectSettings?, provider: ProviderID, providerInfo: ProviderInfo?, hostSettings: HostSettings?, catalog: [ModelInfo]
+    ) -> AgentSettings {
+        let own = SettingsModel.agentDefaults(project, provider: providerInfo)
+        func value(_ field: Field) -> String? {
+            own[field] ?? inherited(field, provider: provider, providerInfo: providerInfo, hostSettings: hostSettings, catalog: catalog)?.value
+        }
+        return AgentSettings(model: value(.model), effort: value(.effort), permissionMode: value(.permissionMode))
+    }
+
     /// A project picker's Default entry: "Default (Opus, host default)", or "Default" when nothing is known.
     public static func projectDefaultLabel(
         _ field: Field, provider: ProviderID, providerInfo: ProviderInfo?, hostSettings: HostSettings?, catalog: [ModelInfo],

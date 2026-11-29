@@ -2,11 +2,11 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// The composer bubble's toolbar row between `+` and Stop/Send (#1071): the model, effort and permission mode menus on the
-/// left, live status on the right (`LiveStatus`: running-tasks badge, a critical plan-limit chip, the context gauge with its
-/// menu). A pick shows a spinner by its menu while `onPick` runs; `onPick` surfaces a refusal itself (the Mac app puts it
-/// in the window's alert). It re-reads the clock every 30 s, so reset times and "updated … ago" stay current. Kept across
-/// agents (its menus are AppKit pop-ups): per-agent state in `state` (#794).
+/// The composer bubble's toolbar row between `+` and Stop/Send (#1071): the settings chip (#1072: one menu with the model,
+/// effort and permission submenus) on the left, live status on the right (`LiveStatus`: running-tasks badge, a critical
+/// plan-limit chip, the context gauge with its menu). A pick shows a spinner by the chip while `onPick` runs; `onPick`
+/// surfaces a refusal itself (the Mac app puts it in the window's alert). It re-reads the clock every 30 s, so reset times
+/// and "updated … ago" stay current. Kept across agents: per-agent state in `state` (#794).
 struct ComposerToolbar: View {
     enum Field: Hashable { case model, effort, mode }
 
@@ -19,7 +19,7 @@ struct ComposerToolbar: View {
     let onPick: (AgentSettings) async -> Void
     /// The shown agent's pick in flight and popover (kept across agents: no per-agent `.id`, #794).
     let state: StatusBarState
-    /// Where each menu's value comes from, as its hover text (New Session, #866); nil: no hover text.
+    /// Where each setting's value comes from, as the chip's hover text (New Session, #866); nil: no hover text.
     var source: ((Field) -> String?)?
     /// Running background tasks, read here so a task change re-runs only this view (already gated by `TasksGating`).
     var runningTasks: (@MainActor () -> Int)?
@@ -27,11 +27,9 @@ struct ComposerToolbar: View {
     var onOpenTasks: (() -> Void)?
     /// What the gauge's menu offers and runs (#935); nil: the gauge opens Usage & limits directly.
     var contextActions: ContextActions?
-    /// The provider + account menu leading the row (New Session); nil: none.
-    var account: ProviderAccountPicker?
+    /// The provider + account row leading the settings menu (New Session; #900 on a running session); nil: none.
+    var account: ComposerAccountRow?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var pending: Field? { state.pending }
 
     var body: some View {
         Perf.client.emitEvent(Perf.Name.viewBody, "statusbar")
@@ -47,24 +45,26 @@ struct ComposerToolbar: View {
                 }
             }
         }
+        #if os(macOS)
+        // Behind the row's leading edge, where the chip is: one anchor for every ladder step.
+        .background(alignment: .leading) {
+            SettingsMenuPresenter(state: state, request: state.menuRequests) { [input] in
+                SettingsMenu.nodes(StatusBarModel(input, now: .now), account: account)
+            } perform: { perform($0) }
+            .frame(width: 1)
+            .accessibilityHidden(true)
+        }
+        #endif
         .onChange(of: StatusBarStateIdentity(state: state)) { old, _ in old.state.endPresentations() }
         .onDisappear { state.endPresentations() }
     }
 
     private func content(_ model: StatusBarModel, _ status: LiveStatus, _ step: ComposerToolbarLadder) -> some View {
-        HStack(spacing: Self.itemSpacing) {
-            if let account { account.statusBarStyle() }
-            if model.showsModels {
-                modelMenu(model, merged: step.compactsSettings && model.showsEffort)
-                    .overlay(alignment: .leading) { spinner(.model, alsoFor: step.compactsSettings ? .effort : nil) }
-                    .transition(.opacity)
-            }
-            if model.showsEffort && !step.compactsSettings {
-                effortMenu(model).overlay(alignment: .leading) { spinner(.effort) }
-                    .transition(.opacity)
-            }
-            if model.showsModes {
-                modeMenu(model, glyph: step.compactsSettings).overlay(alignment: .leading) { spinner(.mode) }
+        let showsChip = showsChip(model)
+        return HStack(spacing: Self.itemSpacing) {
+            if showsChip {
+                chip(model, compact: step.compactsSettings)
+                    .overlay(alignment: .leading) { spinner }
                     .transition(.opacity)
             }
             Spacer(minLength: 0)
@@ -74,9 +74,8 @@ struct ComposerToolbar: View {
             if let chip = status.limitChip { limitChipButton(chip, model).transition(.opacity) }
             if status.showsGauge { usageButton(model, status).transition(.opacity) }
         }
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModes)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModels)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsEffort)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsChip)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.chipText(compact: step.compactsSettings))
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: status)
         .font(ComposerMetrics.statusBarFont)
         .foregroundStyle(.secondary)
@@ -85,106 +84,100 @@ struct ComposerToolbar: View {
         .accessibilityIdentifier("composer-toolbar")
     }
 
-    /// Overlaid in the gap before its menu, so it takes no layout space.
-    @ViewBuilder
-    private func spinner(_ field: Field, alsoFor other: Field? = nil) -> some View {
-        if pending == field || (other != nil && pending == other) {
+    /// Overlaid in the gap before the chip, so it takes no layout space.
+    @ViewBuilder private var spinner: some View {
+        if state.pending != nil {
             ProgressView().controlSize(.mini)
                 .frame(width: Self.itemSpacing)
                 .offset(x: -Self.itemSpacing)
         }
     }
 
-    // MARK: Menus
+    // MARK: Settings
 
-    /// `glyph` (ladder step ①): the label is the mode's symbol, its name spoken and in the tooltip.
-    private func modeMenu(_ model: StatusBarModel, glyph: Bool) -> some View {
-        Menu {
-            ForEach(model.modes, id: \.self) { mode in
-                item(isOn: model.checkedMode == mode, id: "status-mode-\(mode)", field: .mode, pick: model.pickMode(mode)) {
-                    Text(verbatim: model.label(forMode: mode))
-                }
-            }
+    /// There is a settings chip (⌘⇧M binds only then).
+    var showsSettings: Bool { showsChip(StatusBarModel(input, now: .now)) }
+
+    /// Something to pick: a model, an effort, a mode or an account.
+    private func showsChip(_ model: StatusBarModel) -> Bool {
+        model.showsModels || model.showsEffort || model.showsModes || account != nil
+    }
+
+    /// The chip's hover text: why the model or provider can't run, else where each value comes from (#866), else the
+    /// full label while the chip is compact.
+    func chipHelp(_ model: StatusBarModel, compact: Bool) -> String {
+        if let note = model.modelProblemNote { return note }
+        if let reason = accountProblem { return reason }
+        let sources = source.map { source in [Field.model, .effort, .mode].compactMap(source) } ?? []
+        if !sources.isEmpty { return sources.joined(separator: "\n") }
+        return compact ? model.chipText(compact: false) : ""
+    }
+
+    /// Why the picked provider can't run here; nil while it can (or without the account row).
+    var accountProblem: String? {
+        account.flatMap { account in
+            account.groups.first { $0.id == account.selection.provider }.flatMap { account.unavailableReason($0) }
+        }
+    }
+
+    /// The chip's accessibility value: the account (New Session), then every setting.
+    func chipValue(_ model: StatusBarModel) -> String {
+        let account = self.account.map { SettingsMenu.nodes(model, account: $0).first?.title ?? "" }
+        return [account, model.settingsSummary, model.modelProblemNote ?? accountProblem]
+            .compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    /// Runs what a menu entry does.
+    func perform(_ action: SettingsMenuNode.Action) {
+        switch action {
+        case let .pick(field, settings): state.run(field, settings, onPick)
+        case let .account(choice): account?.onSelect(choice)
+        case let .setUp(provider): account?.onSetUp?(provider)
+        }
+    }
+
+    /// ⇧⇥ (#1072): moves to the next safe mode. False with no mode to go to (the key keeps its usual meaning); while a
+    /// pick is in flight the key is taken and does nothing.
+    func cycleMode() -> Bool {
+        let model = StatusBarModel(input, now: .now)
+        guard var next = model.nextCycledMode else { return false }
+        guard state.pending == nil else { return true }
+        // The last step was stored but never took hold (the agent refused it): go on from there.
+        if let last = state.lastCycle, last.from == model.checkedMode, last.to == next,
+           input.agent.settings?.permissionMode == next {
+            next = model.nextCycledMode(after: next) ?? next
+        }
+        state.lastCycle = (model.checkedMode, next)
+        state.run(.mode, model.pickMode(next), onPick)
+        return true
+    }
+
+    private func chip(_ model: StatusBarModel, compact: Bool) -> some View {
+        let label = SettingsChipLabel(
+            text: model.chipText(compact: compact), icon: ProviderIcon.icon(for: input.provider),
+            warning: model.modelProblemNote != nil || accountProblem != nil, symbol: compact ? model.chipGlyph : nil)
+        #if os(macOS)
+        // The menu is AppKit's (`SettingsMenuPresenter`, behind the row): SwiftUI can't open a `Menu` for ⌘⇧M.
+        let control = Button { state.requestMenu() } label: { label }
+            .buttonStyle(.plain)
+        #else
+        let control = Menu {
+            SettingsMenuContent(nodes: SettingsMenu.nodes(model, account: account), perform: perform)
         } label: {
-            StatusMenuLabel(text: model.modeLabel, symbol: glyph ? StatusBarModel.modeSymbol(model.checkedMode) : nil)
+            label
         }
-        .statusMenu(disabled: pending != nil)
-        .help(source?(.mode) ?? (glyph ? model.modeLabel : ""))
-        .accessibilityIdentifier("status-mode")
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        #endif
+        return control
+            .fixedSize()
+            .disabled(state.pending != nil)
+            .help(chipHelp(model, compact: compact))
+            .accessibilityLabel(Text(verbatim: model.chipText(compact: false)))
+            .accessibilityValue(Text(verbatim: chipValue(model)))
+            .accessibilityIdentifier("composer-settings")
     }
-
-    /// `merged` (ladder step ①): effort joins the menu as a submenu and the label names both; the ids stay.
-    private func modelMenu(_ model: StatusBarModel, merged: Bool = false) -> some View {
-        Menu {
-            if let note = model.modelProblemNote {
-                Text(verbatim: note).accessibilityIdentifier("status-model-problem")
-                Divider()
-            }
-            ForEach(model.primaryModels, id: \.value) { modelItem($0, model) }
-            if !model.otherModels.isEmpty {
-                Divider()
-                Menu {
-                    ForEach(model.otherModels, id: \.value) { modelItem($0, model) }
-                } label: {
-                    Text("Other models", bundle: .module)
-                }
-                .accessibilityIdentifier("status-model-other")
-            }
-            if merged {
-                Divider()
-                Menu {
-                    effortItems(model)
-                } label: {
-                    Text("Effort", bundle: .module)
-                }
-                .accessibilityIdentifier("status-effort")
-            }
-        } label: {
-            StatusMenuLabel(text: merged ? model.mergedSettingsLabel : model.modelLabel, warning: model.modelProblemNote != nil)
-        }
-        .statusMenu(disabled: pending != nil)
-        .help(model.modelProblemNote ?? source?(.model) ?? "")
-        .accessibilityIdentifier("status-model")
-    }
-
-    private func modelItem(_ entry: ModelInfo, _ model: StatusBarModel) -> some View {
-        item(
-            isOn: model.checkedModel == entry.value, id: StatusBarModel.modelItemID(entry.value), field: .model,
-            pick: model.pickModel(entry.value)
-        ) {
-            Text(verbatim: entry.displayName)
-            if let description = entry.description { Text(verbatim: description) }
-        }
-    }
-
-    private func effortMenu(_ model: StatusBarModel) -> some View {
-        Menu {
-            effortItems(model)
-        } label: {
-            StatusMenuLabel(text: model.effortLabel)
-        }
-        .statusMenu(disabled: pending != nil)
-        .help(source?(.effort) ?? "")
-        .accessibilityIdentifier("status-effort")
-    }
-
-    private func effortItems(_ model: StatusBarModel) -> some View {
-        ForEach(model.effortLevels, id: \.self) { level in
-            item(isOn: model.checkedEffort == level, id: "status-effort-\(level)", field: .effort, pick: model.pickEffort(level)) {
-                Text(verbatim: StatusBarModel.effortLabel(level))
-            }
-        }
-    }
-
-    /// A checkable menu item; choosing the checked one picks it again (the daemon treats it as a no-op).
-    private func item(
-        isOn: Bool, id: String, field: Field, pick: AgentSettings, @ViewBuilder label: () -> some View
-    ) -> some View {
-        Toggle(isOn: Binding(get: { isOn }, set: { _ in run(field, pick) }), label: label)
-            .accessibilityIdentifier(id)
-    }
-
-    private func run(_ field: Field, _ pick: AgentSettings) { state.run(field, pick, onPick) }
 
     // MARK: Usage
 
@@ -372,14 +365,24 @@ struct ContextActions {
     }
 }
 
-/// The toolbar row's per-agent state (ADR 0016, #794), held by `AgentSurfaceState`: one toolbar, and its menus' AppKit
-/// pop-up buttons, is kept across agents. A pick in flight is its agent's wherever it lands.
+/// The toolbar row's per-agent state (ADR 0016, #794), held by `AgentSurfaceState`: one toolbar is kept across agents.
+/// A pick in flight is its agent's wherever it lands.
 @MainActor @Observable final class StatusBarState {
-    /// The field whose pick is in flight: its spinner shows and every menu is disabled.
+    /// The field whose pick is in flight: the chip shows a spinner and is disabled.
     private(set) var pending: ComposerToolbar.Field?
+    /// The mode ⇧⇥ last moved from and to.
+    @ObservationIgnored var lastCycle: (from: String?, to: String)?
+    /// How many times the settings menu was asked to open (a click on the chip, ⌘⇧M): the Mac presenter pops it.
+    private(set) var menuRequests = 0
     var showsUsage = false
     /// Clear's confirmation is showing (#935).
     var confirmsClear = false
+
+    /// Opens the settings menu; nothing while a pick is in flight (the chip is disabled).
+    func requestMenu() {
+        guard pending == nil else { return }
+        menuRequests += 1
+    }
 
     func run(_ field: ComposerToolbar.Field, _ pick: AgentSettings, _ onPick: @escaping (AgentSettings) async -> Void) {
         pending = field
@@ -425,17 +428,19 @@ struct UsageRing: View {
     }
 }
 
-/// A status menu's label: the value in primary text and a secondary chevron. The project tint never colours it. Its
-/// explicit styles would override the control's disabled dimming, so it reads `isEnabled` (a disabled `Menu` passes it
-/// down to its label) and steps both down a level while disabled (a pick in flight).
-struct StatusMenuLabel: View {
+/// The settings chip's label (#1072): the provider's mark, the text in primary and a secondary chevron, in a capsule. The
+/// project tint never colours it. Its explicit styles would override the control's disabled dimming, so it reads
+/// `isEnabled` and steps both down a level while disabled (a pick in flight).
+struct SettingsChipLabel: View {
     /// A hierarchical level, so the styles are checkable in tests.
     enum Emphasis: Equatable { case primary, secondary, tertiary, quaternary }
 
     let text: String
-    /// The error tone (#814: the provider refused the model it names).
+    /// The provider's mark; nil draws none.
+    var icon: ProviderIcon?
+    /// The error tone (#814: the provider refused the model it names, or can't run here).
     var warning = false
-    /// Shown instead of the text (the compact toolbar's mode glyph, #1071); the text is then spoken.
+    /// The non-default mode's glyph, after the text (the compact toolbar, #1071).
     var symbol: String?
     @Environment(\.isEnabled) private var isEnabled
 
@@ -446,15 +451,16 @@ struct StatusMenuLabel: View {
 
     var body: some View {
         let emphasis = Self.emphasis(enabled: isEnabled)
+        let tone = warning && isEnabled ? AnyShapeStyle(.statusError) : AnyShapeStyle(emphasis.text.style)
         HStack(spacing: Spacing.xs) {
             if warning, isEnabled {
-                Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).foregroundStyle(.statusError).accessibilityHidden(true)
-                Text(verbatim: text).foregroundStyle(.statusError)
-            } else if let symbol {
-                Image(systemName: symbol).foregroundStyle(emphasis.text.style)
-                    .accessibilityLabel(Text(verbatim: text))
-            } else {
-                Text(verbatim: text).foregroundStyle(emphasis.text.style)
+                Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).foregroundStyle(tone).accessibilityHidden(true)
+            } else if let icon {
+                ProviderMark(icon: icon).foregroundStyle(tone)
+            }
+            Text(verbatim: text).foregroundStyle(tone).lineLimit(1).contentTransition(.opacity)
+            if let symbol {
+                Image(systemName: symbol).imageScale(.small).foregroundStyle(tone).accessibilityHidden(true)
             }
             Image(systemName: "chevron.down")
                 .imageScale(.small)
@@ -462,10 +468,12 @@ struct StatusMenuLabel: View {
                 .foregroundStyle(emphasis.chevron.style)
                 .accessibilityHidden(true)
         }
+        .statusCapsule(AnyShapeStyle(.quaternary.opacity(0.5)))
+        .contentShape(.capsule)
     }
 }
 
-extension StatusMenuLabel.Emphasis {
+extension SettingsChipLabel.Emphasis {
     var style: HierarchicalShapeStyle {
         switch self {
         case .primary: .primary
@@ -483,19 +491,6 @@ extension View {
             .padding(.horizontal, padding)
             .frame(height: ComposerMetrics.statusBarCapsuleHeight)
             .background(fill, in: .capsule)
-    }
-}
-
-private extension View {
-    /// A compact, borderless menu that sizes to its label, with its own chevron (`StatusMenuLabel`) rather than the
-    /// system indicator, which takes the tint.
-    func statusMenu(disabled: Bool) -> some View {
-        menuStyle(.button)
-            .buttonStyle(.borderless)
-            .menuIndicator(.hidden)
-            .tint(.primary)
-            .fixedSize()
-            .disabled(disabled)
     }
 }
 

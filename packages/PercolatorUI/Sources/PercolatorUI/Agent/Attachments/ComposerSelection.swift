@@ -35,7 +35,7 @@ extension ComposerSelection {
 }
 
 /// Keys the field hands to `onKey` before acting on them (slash popover); `true` = handled.
-enum ComposerKey: Equatable { case up, down, tab, escape, returnKey }
+enum ComposerKey: Equatable { case up, down, tab, backTab, escape, returnKey }
 
 extension ComposerAttachmentFlow.Attached {
     /// The caret after the inserted tokens; nil when nothing was inserted (the selection stays).

@@ -37,10 +37,10 @@ import Testing
     }
 
     @Test func theChipsWarningAddsItsTriangle() {
-        let plain = fittingSize(StatusMenuLabel(text: "Opus"))
-        let warning = fittingSize(StatusMenuLabel(text: "Opus", warning: true))
+        let plain = fittingSize(SettingsChipLabel(text: "Opus"))
+        let warning = fittingSize(SettingsChipLabel(text: "Opus", warning: true))
         #expect(warning.width > plain.width)
-        let disabled = fittingSize(StatusMenuLabel(text: "Opus", warning: true).disabled(true))
+        let disabled = fittingSize(SettingsChipLabel(text: "Opus", warning: true).disabled(true))
         #expect(disabled.width == plain.width)
     }
 }

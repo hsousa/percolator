@@ -53,7 +53,7 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
             current: session.accountID)
         statusBar = agent.map { agent in
             let usageKey = Account.usageKey(pin: session.accountID, provider: agent.resolvedProvider)
-            return StatusBarModel.Input(
+            var input = StatusBarModel.Input(
                 agent: agent,
                 projectDefaults: SettingsModel.agentDefaults(
                     project?.settings, provider: store.settingsProvider(for: agent.resolvedProvider)),
@@ -64,6 +64,11 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
                 provider: store.providerInfo(for: agent.resolvedProvider),
                 usageAccount: usageKey,
                 limitResetsAt: agent.limit?.resetsAt)
+            input.newSessionDefaults = AgentDefaultsPresentation.newSession(
+                project: project?.settings, provider: agent.resolvedProvider,
+                providerInfo: store.settingsProvider(for: agent.resolvedProvider), hostSettings: store.hostSettings,
+                catalog: store.modelCatalog(for: agent.resolvedProvider))
+            return input
         }
         projectCommands = providerInfo.slashCommands ? project?.slashCommands?[provider] : nil
         hostCommands = providerInfo.slashCommands ? store.slashCommands(for: provider) : []

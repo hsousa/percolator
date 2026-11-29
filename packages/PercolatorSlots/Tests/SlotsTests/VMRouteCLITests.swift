@@ -27,8 +27,9 @@ import Testing
 
         var derived: String { base.project.appending(path: ".build/xcslot-vm/DerivedData").path }
 
+        /// The test split (`TestSplitCLITests`) is off: an unrouted run here is one plain invocation.
         func environment(_ extra: [String: String]) -> [String: String] {
-            base.environment(["XCSLOT_XCRUN": "\(FakeVM.directory.path)/fake-xcrun"].merging(extra) { $1 })
+            base.environment(["XCSLOT_XCRUN": "\(FakeVM.directory.path)/fake-xcrun", "XCSLOT_TEST_SPLIT": "0"].merging(extra) { $1 })
         }
 
         func launch(_ arguments: [String] = command, tool: String = "xcodebuild", env: [String: String] = [:]) throws -> CLIJob {
@@ -75,7 +76,7 @@ import Testing
         fixture.expectUntouched(result.job, command: command)
     }
 
-    @Test(arguments: [["XCSLOT_VM": "0"], ["XCSLOT_DISABLE": "1"], ["XCSLOT_TICKET": "tests:1"]])
+    @Test(arguments: [["XCSLOT_DISABLE": "1"], ["XCSLOT_TICKET": "tests:1"]])
     func optedOutByTheEnvironment(environment: [String: String]) async throws {
         let fixture = try Fixture()
         let result = try await fixture.run(env: environment)
@@ -83,12 +84,31 @@ import Testing
         fixture.expectUntouched(result.job)
     }
 
-    @Test func optedOutByTheProject() async throws {
+    /// Off the VM (`XCSLOT_VM=0`, `uiTests.vm: false`) is "no VM", not "unrouted" (#1011): the UI side runs on this screen
+    /// in pool `screen`, and the screen guard still applies.
+    @Test(arguments: [false, true])
+    func theVMOptOutsRunOnThisScreen(byTheProject: Bool) async throws {
         let fixture = try Fixture()
-        try fixture.base.write(#"{"uiTests": {"vm": false}}"#, to: ".percolator.json")
-        let result = try await fixture.run()
-        #expect(result.status == 0)
-        fixture.expectUntouched(result.job)
+        if byTheProject { try fixture.base.write(#"{"uiTests": {"vm": false}}"#, to: ".percolator.json") }
+        let result = try await fixture.run(Fixture.command + ["-derivedDataPath", "DD"], env: byTheProject ? [:] : ["XCSLOT_VM": "0"])
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(fixture.base.lines("calls").allSatisfy { !$0.hasPrefix("clone") })
+        #expect(!fixture.base.lines("host-tests").isEmpty)
+        #expect(fixture.history().contains(#""pool":"screen""#), "\(fixture.history())")
+        #expect(!fixture.markedScreenRun)
+    }
+
+    @Test(arguments: [false, true])
+    func theVMOptOutsAreRefusedWhenTheScreenIsNot(byTheProject: Bool) async throws {
+        let fixture = try Fixture()
+        if byTheProject { try fixture.base.write(#"{"uiTests": {"vm": false}}"#, to: ".percolator.json") }
+        let result = try await fixture.run(
+            Fixture.command + ["-derivedDataPath", "DD"],
+            env: (byTheProject ? [:] : ["XCSLOT_VM": "0"]).merging(["XCSLOT_UI_SCREEN": "0"]) { $1 }
+        )
+        #expect(result.status == 1, "\(result.job.stderr)")
+        #expect(result.job.stderr.contains(VMRoute.screenRefused), "\(result.job.stderr)")
+        #expect(fixture.base.lines("host-tests").isEmpty)
     }
 
     @Test func anUnreadableProjectRunsAsBeforeWithANote() async throws {
@@ -199,6 +219,48 @@ import Testing
         #expect(fixture.markedScreenRun)
     }
 
+    /// #1011: without a VM and with the screen off limits nothing builds or runs; the setup notice still learns of it.
+    @Test(arguments: [(["XCSLOT_UI_SCREEN": "0"], nil), ([:], #"{"uiTests": {"screen": false}}"#)] as [([String: String], String?)])
+    func theScreenOffLimitsRefusesBeforeTheBuild(env: [String: String], project: String?) async throws {
+        let fixture = try Fixture()
+        try fixture.base.set("no-image")
+        if let project { try fixture.base.write(project, to: ".percolator.json") }
+        let result = try await fixture.run(Fixture.command + ["-derivedDataPath", "DD"], env: env)
+        #expect(result.status == 1, "\(result.job.stderr)")
+        #expect(result.job.stderr.contains(VMRoute.screenRefused), "\(result.job.stderr)")
+        #expect(fixture.base.lines("builds").isEmpty && fixture.base.lines("host-tests").isEmpty)
+        #expect(fixture.markedScreenRun)
+    }
+
+    @Test func thePrebuiltRunIsRefusedToo() async throws {
+        let fixture = try Fixture()
+        try fixture.base.set("no-image")
+        try fixture.base.write(String(decoding: try Fixture.testRun(["Unit", "UI"]), as: UTF8.self), to: "Products/P.xctestrun")
+        let result = try await fixture.run(
+            ["test-without-building", "-xctestrun", "Products/P.xctestrun"], env: ["XCSLOT_UI_SCREEN": "0"]
+        )
+        #expect(result.status == 1, "\(result.job.stderr)")
+        #expect(fixture.base.lines("host-tests").isEmpty)
+    }
+
+    /// The environment (the daemon's per-launch choice) wins over the file.
+    @Test func theEnvironmentAllowsTheScreenOverTheFile() async throws {
+        let fixture = try Fixture()
+        try fixture.base.set("no-image")
+        try fixture.base.write(#"{"uiTests": {"screen": false}}"#, to: ".percolator.json")
+        let result = try await fixture.run(Fixture.command + ["-derivedDataPath", "DD"], env: ["XCSLOT_UI_SCREEN": "1"])
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(fixture.history().contains(#""pool":"screen""#), "\(fixture.history())")
+    }
+
+    /// With a VM the screen setting changes nothing.
+    @Test func withAVMTheScreenSettingIsMoot() async throws {
+        let fixture = try Fixture()
+        let result = try await fixture.run(env: ["XCSLOT_UI_SCREEN": "0"])
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(fixture.base.text("test-args").contains("-only-testing:UI"))
+    }
+
     @Test func aMissingTartMarksTheScreenRun() async throws {
         let fixture = try Fixture()
         let result = try await fixture.run(
@@ -265,6 +327,17 @@ import Testing
         #expect(result.job.stderr.contains("xcslot: Mac UI test routing skipped: cannot read"), "\(result.job.stderr)")
         #expect(result.job.stderr.contains("running on this screen"), "\(result.job.stderr)")
         #expect(fixture.history().contains(#""pool":"screen""#), "\(fixture.history())")
+    }
+
+    @Test func anUnreadableBuiltTestRunIsRefusedWhenTheScreenIsNot() async throws {
+        let fixture = try Fixture()
+        try fixture.base.set("testrun", "garbage")
+        let result = try await fixture.run(env: ["XCSLOT_UI_SCREEN": "0"])
+        #expect(result.status == 1, "\(result.job.stderr)")
+        #expect(fixture.base.lines("host-tests").isEmpty)
+        #expect(result.job.stderr.contains("routing skipped: cannot read"), "\(result.job.stderr)")
+        #expect(result.job.stderr.contains(VMRoute.screenRefused), "\(result.job.stderr)")
+        #expect(!result.job.stderr.contains("running on this screen"), "\(result.job.stderr)")
     }
 
     @Test func anUnreadableTestRunWithoutAVMStillMarksTheScreenRun() async throws {

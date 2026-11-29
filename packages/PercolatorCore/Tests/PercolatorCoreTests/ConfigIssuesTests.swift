@@ -98,6 +98,15 @@ import Testing
         ].map { #"Unknown key "\#($0)""# })
     }
 
+    /// #1011: xcslot's `uiTests` keys are known (the shims read them); a typo under it still is not.
+    @Test func xcslotsUITestsKeysAreKnown() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"uiTests": {"vm": false, "screen": false, "scren": true}}"#, to: f.repoFile)
+        let (_, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues == [ConfigIssue(file: f.repoFile.path, message: #"Unknown key "uiTests.scren""#)])
+    }
+
     @Test func nestedUnknownKeysInARepoFileNameThatFile() throws {
         let f = try Fixture()
         defer { f.temp.remove() }
@@ -171,7 +180,8 @@ import Testing
         attachments: AttachmentsConfig(imageSize: "medium"),
         disk: DiskConfig(disposable: [DisposableRule(glob: "results/*", keep: 2, olderThanDays: 7)], lowSpace: 80),
         browser: BrowserConfig(publicSites: .allow),
-        host: HostConfig(name: "Studio")
+        host: HostConfig(name: "Studio"),
+        uiTests: UITestsConfig(vm: false, screen: false)
     )
 
     /// Nil optionals or empty collections anywhere in `value`, as paths.

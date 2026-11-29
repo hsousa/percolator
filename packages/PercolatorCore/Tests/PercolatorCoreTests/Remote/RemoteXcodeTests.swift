@@ -23,4 +23,19 @@ import Testing
         #expect(await f.handler.methods.contains("session.setXcode"))
         await f.finish()
     }
+
+    /// The UI-tests screen choice and the user shims are host methods too (#1011).
+    @Test func aPairedRemoteDeviceMayChooseTheScreenAndInstallTheUserShims() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (peer, _, _) = try await f.remoteClient(key: key)
+        try await peer.hello()
+        let host = HostID(rawValue: "t")
+        #expect(try await peer.request(.projectSetUITestsScreen(ProjectUITestsScreenParams(projectID: ProjectID(host: host, local: "p"), allowed: true))) == .accepted)
+        #expect(try await peer.request(.hostSetUserShims(HostUserShimsParams(installed: true))) == .accepted)
+        #expect(await f.handler.methods.contains("project.setUITestsScreen"))
+        #expect(await f.handler.methods.contains("host.setUserShims"))
+        await f.finish()
+    }
 }

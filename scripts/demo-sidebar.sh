@@ -5,7 +5,7 @@
 # ~/.percolator-dev is untouched. Debug only: the seed is compiled out of Release.
 #
 # Usage:
-#   scripts/demo-sidebar.sh              build Debug (through xcslot), start a seeded daemon, open the app on it
+#   scripts/demo-sidebar.sh              build Debug (queued by the shims), start a seeded daemon, open the app on it
 #   scripts/demo-sidebar.sh --no-build   reuse the last Debug build
 #   scripts/demo-sidebar.sh --stop       quit the demo app and daemon, remove the demo home
 #

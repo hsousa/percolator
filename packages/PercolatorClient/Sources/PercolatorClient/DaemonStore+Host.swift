@@ -18,4 +18,13 @@ extension DaemonStore {
             throw ClientError.unexpectedResponse
         }
     }
+
+    /// `host.setUserShims` (#1011): installs or removes the user-level `xcslot` shims. Plain request: the new
+    /// `userShimsInstalled` arrives with the `host.settings` event. Throws the daemon's `ProtocolError` (`invalidRequest`
+    /// when a file there isn't xcslot's, `internalError` when `xcslot` can't be run).
+    public func setUserShims(installed: Bool) async throws {
+        guard case .accepted = try await send(.hostSetUserShims(HostUserShimsParams(installed: installed))) else {
+            throw ClientError.unexpectedResponse
+        }
+    }
 }

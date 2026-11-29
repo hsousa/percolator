@@ -18,6 +18,8 @@ public struct OutputLog: Sendable {
         public var unfinishedSuites: [String]
         /// Lines reporting a Swift Testing time limit (`Time limit was exceeded`) seen so far.
         public var timeLimitHits = 0
+        /// Seen on every line so far, not only the kept ones.
+        public var testFacts = TestOutputFacts()
     }
 
     /// Swift Testing's issue text when a test's `.timeLimit` cancels it.
@@ -33,6 +35,7 @@ public struct OutputLog: Sendable {
     private var progress = TestProgress()
     /// Complete lines reporting a time limit so far (`Summary.timeLimitHits` also counts a pending partial line).
     public private(set) var timeLimitHits = 0
+    public private(set) var testFacts = TestOutputFacts()
 
     public init(maxLines: Int = defaultMaxLines, maxBytes: Int = defaultMaxBytes) {
         self.maxLines = max(1, maxLines)
@@ -50,6 +53,7 @@ public struct OutputLog: Sendable {
     private mutating func complete(_ line: [UInt8]) {
         progress.consume(line)
         if TestProgress.contains(line, Self.timeLimitMarker) { timeLimitHits += 1 }
+        testFacts.consume(line)
         ring.append(line)
         keptBytes += line.count
         while ring.count - first > maxLines || (keptBytes > maxBytes && ring.count - first > 1) {
@@ -73,7 +77,7 @@ public struct OutputLog: Sendable {
             dropped: copy.dropped,
             unfinishedTests: copy.progress.unfinished(.test, limit: limit),
             unfinishedSuites: copy.progress.unfinished(.suite, limit: limit),
-            timeLimitHits: copy.timeLimitHits
+            timeLimitHits: copy.timeLimitHits, testFacts: copy.testFacts
         )
     }
 }

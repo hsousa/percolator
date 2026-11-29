@@ -17,6 +17,18 @@ public struct ProjectXcodeParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `project.setUITestsScreen`'s params: true = the project's UI tests may take this Mac's screen without a VM, false = never,
+/// nil clears (the default). Added in 154 (#1011).
+public struct ProjectUITestsScreenParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var allowed: Bool?
+
+    public init(projectID: ProjectID, allowed: Bool?) {
+        self.projectID = projectID
+        self.allowed = allowed
+    }
+}
+
 /// `session.setXcode`'s params: a version or build over the project's; nil clears (the project's applies). Added in 151 (#1066).
 public struct SessionXcodeParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID

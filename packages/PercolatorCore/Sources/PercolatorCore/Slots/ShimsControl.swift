@@ -8,6 +8,10 @@ enum ShimsRequest: Sendable, Equatable {
     case uninstall(directory: URL)
     /// The user's own shim directory (`xcslot shims install` with no directory), by the daemon process's environment.
     case userStatus
+    /// Install or remove the user's shims (`xcslot shims install|uninstall` with no directory, #1011): written with the
+    /// environment the control runs in, so the scripts bake in that store.
+    case installUser
+    case uninstallUser
 
     var arguments: [String] {
         let api = ["--json", "--api", "\(SlotsAPI.current)"]
@@ -15,6 +19,8 @@ enum ShimsRequest: Sendable, Equatable {
         case .install(let directory): return ["shims", "install", directory.path] + api
         case .uninstall(let directory): return ["shims", "uninstall", directory.path] + api
         case .userStatus: return ["shims", "status"] + api
+        case .installUser: return ["shims", "install"] + api
+        case .uninstallUser: return ["shims", "uninstall"] + api
         }
     }
 }
@@ -63,6 +69,7 @@ actor UserShimsProbe {
     private let control: (any ShimsControl)?
     private var last: Bool?
     private var reading = false
+    private var generation = 0
     private var changed: (@Sendable () async -> Void)?
 
     init(control: (any ShimsControl)?) { self.control = control }
@@ -78,8 +85,19 @@ actor UserShimsProbe {
         return last
     }
 
+    /// Reads now, after the shims were changed, and reports a change like a background read. A read already running is
+    /// superseded: its answer may predate the change and is dropped.
+    func reload() async {
+        guard let control else { return }
+        generation += 1
+        reading = true
+        await refresh(control)
+    }
+
     private func refresh(_ control: any ShimsControl) async {
+        let started = generation
         let installed = await XcslotShimsControl.userShimsInstalled(control)
+        guard started == generation else { return }
         reading = false
         // A failed read keeps the last answer.
         guard let installed, installed != last else { return }

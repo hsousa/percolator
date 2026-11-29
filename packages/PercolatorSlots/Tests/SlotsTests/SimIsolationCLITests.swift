@@ -407,6 +407,24 @@ struct SimIsolationCLITests {
         #expect(fixture.sim.calls.isEmpty)
     }
 
+    /// #1011: outside Percolator the run's git checkout is the checkout.
+    @Test func withoutTheVariableTheGitCheckoutIsIsolated() async throws {
+        let fixture = try Fixture()
+        let worktree = fixture.sim.worktree
+        try FileManager.default.createDirectory(at: worktree.appending(path: ".git"), withIntermediateDirectories: true)
+        let nested = worktree.appending(path: "App")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        var env = fixture.environment
+        env["XCSLOT_CHECKOUT"] = nil
+        env["XCSLOT_CHECKOUT_LABEL"] = nil
+        let job = try fixture.box.launch(["run", "--"] + fixture.command(), cwd: nested, env: env)
+        #expect(await job.wait() == 0, "\(job.stderr)")
+        #expect(job.stdout.contains("id=NEW-UDID\n"), "\(job.stdout)")
+        let name = "xcslot-\(worktree.lastPathComponent)-iPhone 17"
+        #expect(fixture.sim.calls == ["simctl list -j", "simctl create \(name) type-17 rt-27"])
+        #expect(try fixture.sim.registry().first?.worktree == worktree.path)
+    }
+
     @Test func theShimRewritesToo() async throws {
         let fixture = try Fixture()
         _ = try fixture.box.fakeXcodebuild()
@@ -415,7 +433,29 @@ struct SimIsolationCLITests {
             ["shim", "xcodebuild", "--"] + command.dropFirst(),
             env: fixture.environment.merging(["PATH": "\(fixture.box.dir.path)/bin:/usr/bin:/bin"]) { $1 })
         #expect(result.status == 0)
-        #expect(result.job.stdout.contains("id=NEW-UDID\nleased=NEW-UDID\n"))
-        #expect(result.job.stderr.contains("xcslot: name=iPhone 17 -> id=NEW-UDID"))
+        // Split (#1011): rewritten once, before both steps, so the build and the tests use the same simulator.
+        let rewritten = "-destination platform=iOS Simulator,id=NEW-UDID"
+        #expect(result.job.stdout.contains("args=\(rewritten) build-for-testing\n"), "\(result.job.stdout)")
+        #expect(result.job.stdout.contains("args=\(rewritten) test-without-building\nleased=NEW-UDID\n"), "\(result.job.stdout)")
+        #expect(result.job.stderr.components(separatedBy: "xcslot: name=iPhone 17 -> id=NEW-UDID").count == 2, "\(result.job.stderr)")
+        #expect(fixture.sim.calls == ["simctl list -j", "simctl create \(Self.privateName) type-17 rt-27"])
+    }
+
+    /// A failed split test step still checks the simulator it reused without `simctl` (#1030).
+    @Test func aFailedSplitTestStepChecksTheReusedSimulator() async throws {
+        let fixture = try Fixture()
+        try fixture.box.store.sims.register(
+            udid: "KNOWN", worktree: fixture.sim.worktree.path, name: Self.privateName, runtime: "rt-27", now: Date())
+        try fixture.addDevicePlist("KNOWN")
+        _ = try fixture.box.fakeXcodebuild()
+        // `$2` = the step's action (`$0 $1` = the destination).
+        let script = #"[ "$2" = test-without-building ] && exit 65; exit 0"#
+        let result = try await fixture.box.run(
+            ["shim", "xcodebuild", "--", "-c", script, "test", "-destination", Self.destination],
+            env: fixture.environment.merging([
+                "PATH": "\(fixture.box.dir.path)/bin:/usr/bin:/bin", "DEVELOPER_DIR": try xcode("27.2", fixture),
+            ]) { $1 })
+        #expect(result.status == 65, "\(result.job.stderr)")
+        #expect(fixture.sim.calls == ["simctl list -j"], "\(fixture.sim.calls)")
     }
 }

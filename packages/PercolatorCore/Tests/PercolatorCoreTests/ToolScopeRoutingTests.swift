@@ -401,8 +401,10 @@ import PercolatorProtocol
             .vmImageStatus, .vmImageSetup(VMImageSetupParams()), .vmImageCancel, .vmImageDelete(VMImageDeleteParams(build: "27A1")),
             .projectSetXcode(ProjectXcodeParams(projectID: project, xcode: "27.2")),
             .sessionSetXcode(SessionXcodeParams(sessionID: session, xcode: "27.2")), .xcodeList,
+            .projectSetUITestsScreen(ProjectUITestsScreenParams(projectID: project, allowed: true)),
             .providersCheck,
             .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(false))),
+            .hostSetUserShims(HostUserShimsParams(installed: true)),
             .slotsSubscribe,
             .slotsUnsubscribe,
             .slotsPrioritize(SlotPrioritizeParams(sessionID: session, minutes: 30)),
@@ -462,7 +464,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
-    static let kindCount = 172
+    static let kindCount = 174
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -665,6 +667,8 @@ import PercolatorProtocol
         case .sessionRevokePlan: 155
         case .sessionPlan: 170
         case .projectSetPlanApproval: 171
+        case .projectSetUITestsScreen: 172
+        case .hostSetUserShims: 173
         case .sessionDetach: 156
         case .sessionList: 157
         case .sessionSend: 158

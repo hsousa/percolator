@@ -32,7 +32,8 @@ public enum VMRoute {
     public static func isCandidate(_ command: [String], environment: [String: String]) -> Bool {
         guard let build = BuildCommand.parse(command), build.tool == .xcodebuild,
               !build.arguments.contains(where: ShimPlan.xcodebuildInfoFlags.contains), !build.arguments.contains(enumerationFlag),
-              environment["XCSLOT_DISABLE"] != "1", environment[optOutVariable] != "0",
+              // `XCSLOT_VM=0` still routes: no VM, so the screen guard and pool `screen` apply (`VMRouteCommand`).
+              environment["XCSLOT_DISABLE"] != "1",
               // Inside a slot, the caller has decided where the run goes (and a second ticket would nest).
               (environment["XCSLOT_TICKET"] ?? "").isEmpty, (environment["XCSLOT_HELD"] ?? "").isEmpty else { return false }
         let actions = actions(build.arguments)
@@ -49,12 +50,45 @@ public enum VMRoute {
     }
 
     /// `.percolator.json` says `"uiTests": {"vm": false}`; a missing or bad file doesn't.
+    /// A Mac UI test run's cap, VM or this screen (a full suite passes the 60 min default); `XCSLOT_MAX_RUN` overrides.
+    public static let uiTestRun = Duration.seconds(3 * 3600)
+
+    /// `--max-run` for a routed run here: pool `screen` (UI tests) gets `uiTestRun`, the rest the default.
+    public static func hostRunCap(pool: String, environment: [String: String]) -> [String] {
+        guard pool == "screen" else { return [] }
+        let cap = environment["XCSLOT_MAX_RUN"].flatMap(CLIParse.duration) ?? uiTestRun
+        return ["--max-run", "\(cap.components.seconds)"]
+    }
+
     public static func optedOut(_ data: Data?) -> Bool {
-        // JSON5, as the daemon reads the file.
+        uiTestsFlag("vm", in: data) == false
+    }
+
+    /// `0` refuses UI tests on this screen when there is no VM, `1` allows them (the daemon sets it per launch).
+    public static let screenVariable = "XCSLOT_UI_SCREEN"
+
+    /// Whether a UI side without a VM may run on this screen (#1011): `XCSLOT_UI_SCREEN` (`0` no, `1` yes), else
+    /// `.percolator.json` `"uiTests": {"screen": false}` says no; anything else yes.
+    public static func screenAllowed(environment: [String: String], project: Data?) -> Bool {
+        switch environment[screenVariable] {
+        case "0": false
+        case "1": true
+        default: uiTestsFlag("screen", in: project) != false
+        }
+    }
+
+    /// The refusal when the screen is off limits and no VM can run the UI side.
+    public static let screenRefused = "xcslot: no VM for Mac UI tests and this screen is off limits (\(screenVariable)=0 or "
+        + "\".percolator.json\" uiTests.screen false): nothing ran; set up the VM image (xcslot vm image create, or "
+        + "Percolator Settings), or skip the UI targets"
+
+    /// A boolean under `uiTests` (JSON5, as the daemon reads the file); nil when missing, not a boolean, or unreadable.
+    private static func uiTestsFlag(_ key: String, in data: Data?) -> Bool? {
         guard let data, let json = (try? JSONSerialization.jsonObject(with: data, options: .json5Allowed)) as? [String: Any],
-              let flag = (json["uiTests"] as? [String: Any])?["vm"] as? NSNumber else { return false }
-        // `0` is a number, not `false`.
-        return CFGetTypeID(flag) == CFBooleanGetTypeID() && !flag.boolValue
+              let flag = (json["uiTests"] as? [String: Any])?[key] as? NSNumber,
+              // `0` is a number, not `false`.
+              CFGetTypeID(flag) == CFBooleanGetTypeID() else { return nil }
+        return flag.boolValue
     }
 
     /// An `.xctestrun` in a products folder; `scheme` = the one its metadata names.

@@ -204,6 +204,13 @@ enum SimCommand {
 
     static func directoryExists(_ path: String) -> Bool { SimProcess.directoryExists(path) }
 
+    /// The git checkout (main or linked worktree) holding the current directory, if any: simulator isolation's
+    /// checkout when `XCSLOT_CHECKOUT` is unset (#1011).
+    static func gitCheckout() -> String? {
+        let root = WorkspaceIdentity.detect(from: Paths.currentDirectory).worktree
+        return WorkspaceIdentity.isCheckoutRoot(root) ? root : nil
+    }
+
     static func run(_ executable: String, _ arguments: [String], timeout: Int? = nil, environment: [String: String]? = nil) -> Output {
         SimProcess.run(executable, arguments, timeout: timeout, environment: environment)
     }

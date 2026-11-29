@@ -21,6 +21,10 @@ import PercolatorProtocol
             .agentSetSettings(SetAgentSettingsParams(agentID: Self.agent, settings: AgentSettings(permissionMode: "plan"))),
             .projectUpdateSetting(UpdateProjectSettingParams(projectID: Self.project, key: .permissionMode, user: .remove)),
             .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(true))),
+            .hostSetUserShims(HostUserShimsParams(installed: true)),
+            // May take the screen (true), or the repo file decides for terminals again (nil).
+            .projectSetUITestsScreen(ProjectUITestsScreenParams(projectID: Self.project, allowed: true)),
+            .projectSetUITestsScreen(ProjectUITestsScreenParams(projectID: Self.project, allowed: nil)),
         ]
         for request in approvable {
             guard case .approvable = PersonOnly.candidate(request) else {
@@ -34,6 +38,7 @@ import PercolatorProtocol
         #expect(PersonOnly.candidate(.accountList) == nil)
         #expect(PersonOnly.candidate(.pairingDeny(id: "d")) == nil)
         #expect(PersonOnly.candidate(.invitationCancel(id: "i")) == nil)
+        #expect(PersonOnly.candidate(.projectSetUITestsScreen(ProjectUITestsScreenParams(projectID: Self.project, allowed: false))) == nil)
         #expect(PersonOnly.candidate(.projectUpdateSetting(UpdateProjectSettingParams(projectID: Self.project, key: .model, user: .remove))) == nil)
     }
 

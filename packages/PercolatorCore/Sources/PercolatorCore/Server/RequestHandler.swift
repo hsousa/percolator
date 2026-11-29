@@ -311,6 +311,8 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.setSessionAccount(params))
             case .projectSetXcode(let params):
                 return .project(try await manager.setProjectXcode(params))
+            case .projectSetUITestsScreen(let params):
+                return .project(try await manager.setProjectUITestsScreen(params))
             case .sessionSetXcode(let params):
                 return .session(try await manager.setSessionXcode(params))
             case .xcodeList:
@@ -331,6 +333,10 @@ public struct RequestHandler: RequestHandling {
                 return .accepted
             case .hostSetSetting(let params):
                 return try await setHostSetting(params)
+            case .hostSetUserShims(let params):
+                guard let hostSettings else { return .failure(ProtocolError(code: .invalidRequest, message: "Host settings aren't available")) }
+                try await hostSettings.setUserShims(installed: params.installed)
+                return .accepted
             case .daemonShutdown, .daemonCancelDrain:
                 return await daemonLifecycle(request)
             case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel,

@@ -5,8 +5,9 @@ import Slots
 /// note. Lists with the real `xcrun`, never the shim (`XCSLOT_XCRUN`, `XCSLOT_SIMCTL_TIMEOUT`: test hooks).
 enum SimctlIsolation {
     static func command(_ command: [String], environment: [String: String]) -> [String] {
-        guard let checkout = SimDestination.checkout(environment: environment, isDirectory: SimCommand.directoryExists),
-              let index = SimctlBooted.deviceIndex(command: command) else { return command }
+        guard let index = SimctlBooted.deviceIndex(command: command), let checkout = SimDestination.checkout(
+            environment: environment, isDirectory: SimCommand.directoryExists, gitCheckout: SimCommand.gitCheckout()
+        ) else { return command }
         let sims = SlotStore(root: SlotStore.defaultRoot(environment: environment)).sims
         let entries = (try? sims.entries(inside: Paths.canonical(checkout.path))) ?? []
         var booted: [SimRegistry.Entry] = []

@@ -205,6 +205,8 @@
 ///     `HostSettingKey.spawnBudget`
 /// 153: `vmImage.setup` params (`VMImageSetupParams`, optional), `VMImageProgress.xcode`, `VMImageState.sourceNeeded`
 ///     (`VMImageSourceNeeded`), all optional (#1067)
+/// 154: `project.setUITestsScreen` (`ProjectUITestsScreenParams`) -> `.project`, `Project.uiTestsScreen` (optional),
+///     `host.setUserShims` (`HostUserShimsParams`) -> `.accepted` (#1011)
 public enum ProtocolVersion {
-    public static let current = 153
+    public static let current = 154
 }

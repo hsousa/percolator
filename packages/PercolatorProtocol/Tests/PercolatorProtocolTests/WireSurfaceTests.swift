@@ -137,6 +137,7 @@ import Testing
         case .projectSetDefaultAccount: "project.setDefaultAccount"
         case .projectSetDefault: "project.setDefault"
         case .projectSetPlanApproval: "project.setPlanApproval"
+        case .projectSetUITestsScreen: "project.setUITestsScreen"
         case .accountSetDefault: "account.setDefault"
         case .usageRefresh: "usage.refresh"
         case .slashCommandUsed: "slashCommands.used"
@@ -162,6 +163,7 @@ import Testing
         case .xcodeList: "xcode.list"
         case .providersCheck: "providers.check"
         case .hostSetSetting: "host.setSetting"
+        case .hostSetUserShims: "host.setUserShims"
         case .simulatorList: "simulator.list"
         case .simulatorBoot: "simulator.boot"
         case .simulatorShutdown: "simulator.shutdown"
@@ -520,6 +522,7 @@ import Testing
         151: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         152: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         153: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        154: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -631,6 +634,7 @@ import Testing
         151: ["mac", "ios", "cli", "test", "tool"],
         152: ["mac", "ios", "cli", "test", "tool"],
         153: ["mac", "ios", "cli", "test", "tool"],
+        154: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -739,6 +743,7 @@ import Testing
         151: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         152: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         153: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
+        154: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -853,6 +858,7 @@ import Testing
             .projectSetDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: nil)),
             .projectSetDefault(SetProjectDefaultParams(projectID: project.id)),
             .projectSetPlanApproval(ProjectPlanApprovalParams(projectID: project.id, value: .allow)),
+            .projectSetUITestsScreen(ProjectUITestsScreenParams(projectID: project.id, allowed: false)),
             .accountSetDefault(SetDefaultAccountParams(accountID: nil)),
             .usageRefresh(AccountTarget(accountID: "a")),
             .slashCommandUsed(SlashCommandUsedParams(provider: .claude, name: "a")),
@@ -871,6 +877,7 @@ import Testing
             .sessionSetXcode(SessionXcodeParams(sessionID: session.id, xcode: nil)), .xcodeList,
             .providersCheck,
             .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(false))),
+            .hostSetUserShims(HostUserShimsParams(installed: true)),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting], viewing: [session.id])),
             .slotsSubscribe, .slotsUnsubscribe,
             .slotsPrioritize(SlotPrioritizeParams(sessionID: SlotsWireTests.session, minutes: 30)),
@@ -1247,6 +1254,7 @@ import Testing
         151: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         152: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         153: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        154: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1426,5 +1434,6 @@ extension WireSurfaceTests {
         151: [64, 96, 96],
         152: [64, 96, 96],
         153: [64, 96, 96],
+        154: [64, 96, 96],
     ]
 }

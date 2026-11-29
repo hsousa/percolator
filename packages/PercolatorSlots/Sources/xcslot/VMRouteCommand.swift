@@ -24,6 +24,10 @@ struct VMRouteCommand {
         var tool: [String]
         var label: String
         var result: String?
+        /// A UI side without a VM may use this screen (`VMRoute.screenAllowed`).
+        var screen: Bool
+        /// `XCSLOT_VM=0` or `.percolator.json` `uiTests.vm: false`: run as if there were no VM.
+        var vmOff: Bool
     }
 
     /// Built products and where each side finds them.
@@ -43,14 +47,16 @@ struct VMRouteCommand {
         let directory = Paths.currentDirectory
         let arguments = TestArgs.split(build.arguments)
         let (root, git) = VMHost.checkout(directory: directory, arguments: arguments.build)
-        if VMRoute.optedOut(FileManager.default.contents(atPath: "\(root)/.percolator.json")) { return nil }
+        let project = FileManager.default.contents(atPath: "\(root)/.percolator.json")
         let result = VMPlan.value(of: "-resultBundlePath", in: arguments.test).map { VMHost.absolute($0, in: directory) }
         // `xcodebuild` refuses it better than we would.
         if let result, FileManager.default.fileExists(atPath: result) { return nil }
         let context = Context(
             build: build, arguments: arguments, directory: directory, root: root, git: git, xcslot: xcslot,
             tool: Array(command[0...build.index]),
-            label: ShimLabel.make(command: command, directory: directory.path, root: root) ?? "xcodebuild", result: result
+            label: ShimLabel.make(command: command, directory: directory.path, root: root) ?? "xcodebuild", result: result,
+            screen: VMRoute.screenAllowed(environment: environment, project: project),
+            vmOff: environment[VMRoute.optOutVariable] == "0" || VMRoute.optedOut(project)
         )
         let prebuilt = VMRoute.actions(build.arguments).contains("test-without-building")
         if prebuilt, let named = VMPlan.value(of: "-xctestrun", in: arguments.build) {
@@ -100,6 +106,8 @@ struct VMRouteCommand {
         let given = derivedData(context)
         let vmDerived = given ?? "\(context.root)/\(VMPlan.directory)/DerivedData"
         let (vm, needsSetup) = virtualMachine(context, products: "\(vmDerived)/Build/Products")
+        // Selected UI targets, no VM, no screen: refused before anything builds.
+        if vm == nil, !context.screen { return refuseScreen(needsSetup: needsSetup) }
         let derived = vm != nil ? vmDerived : given ?? defaultDerivedData(container)
         let products = "\(derived)/Build/Products"
         let snapshot = vm.map { _ in VMSnapshot.prepare(root: context.root) }
@@ -124,6 +132,10 @@ struct VMRouteCommand {
         // The snapshot's copy: nobody else rebuilds it while we read.
         guard let targets = readTargets("\(snapshot ?? products)/\(name)") else {
             // Built already: don't build it again.
+            guard context.screen else {
+                _ = skip("cannot read \(products)/\(name)")
+                return refuseScreen(needsSetup: false)
+            }
             _ = skip("cannot read \(products)/\(name); its tests run here, running on this screen")
             if needsSetup { markScreenRun() }
             return VMTestCommand.foreground(
@@ -154,6 +166,7 @@ struct VMRouteCommand {
     private func runSides(_ products: Products, _ context: Context) -> Int32? {
         let sides = VMRoute.split(context.arguments.test, targets: products.targets)
         guard sides.host != nil || sides.vm != nil else { return nil }
+        if sides.vm != nil, products.vm == nil, !context.screen { return refuseScreen(needsSetup: products.needsSetup) }
         let scratch = FileManager.default.temporaryDirectory.appending(path: "xcslot-route-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
         // Two sides can't write one bundle.
@@ -210,7 +223,8 @@ struct VMRouteCommand {
 
     /// A queued `test-without-building` on this Mac.
     private func hostRun(_ xctestrun: String, side: [String], pool: String, _ context: Context) -> [String] {
-        [context.xcslot, "run", "--pool", pool, "--label", "\(context.label) host", "--"] + context.tool
+        [context.xcslot, "run", "--pool", pool, "--label", "\(context.label) host"]
+            + VMRoute.hostRunCap(pool: pool, environment: environment) + ["--"] + context.tool
             + VMRoute.hostTestArguments(context.arguments.build, xctestrun: xctestrun, side: side)
     }
 
@@ -252,6 +266,7 @@ struct VMRouteCommand {
     /// The VM tools, nil when this run can't use one (no tart or image, or a folder we never copy); `needsSetup`: only for
     /// lack of tart or the image.
     private func virtualMachine(_ context: Context, products: String) -> (tools: VMHost.Tools?, needsSetup: Bool) {
+        if context.vmOff { return (nil, false) }
         let home = VMHost.canonical(environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory())
         guard VMPlan.refusedCopyRoot(context.root, home: home) == nil, VMPlan.refusedCopyRoot(products, home: home) == nil else {
             return (nil, false)
@@ -313,6 +328,13 @@ struct VMRouteCommand {
     private func unreadable(_ path: String) -> [XcodeProjectScan.UITarget]? {
         Console.error("xcslot: Mac UI test routing skipped: cannot read \(path)")
         return nil
+    }
+
+    /// Exit 1, nothing run (#1011). The daemon's one-time setup notice still learns a VM was missing.
+    private func refuseScreen(needsSetup: Bool) -> Int32 {
+        if needsSetup { markScreenRun() }
+        Console.error(VMRoute.screenRefused)
+        return 1
     }
 
     private func skip(_ why: String) -> Int32? {

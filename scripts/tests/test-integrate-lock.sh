@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests for scripts/integrate-lock.sh (/ptr:done's machine-wide integration lock, #838): two throwaway worktrees (git
-# repos) sharing the real xcslot queue in a throwaway XCSLOT_HOME (the first run builds xcslot; may take a while).
+# repos) sharing the real xcslot queue (this checkout's, scripts/checkout-xcslot.sh) in a throwaway XCSLOT_HOME (the first
+# run builds xcslot; may take a while).
 # Run: scripts/tests/test-integrate-lock.sh
 set -uo pipefail
 
@@ -9,6 +10,8 @@ script="$here/../integrate-lock.sh"
 work=$(mktemp -d)
 export XCSLOT_HOME="$work/slots" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 unset XCSLOT_MAX_WAIT PERCOLATOR_INTEGRATE_MAX_HOLD
+PERCOLATOR_XCSLOT=$("$here/../checkout-xcslot.sh") || { echo "FAIL building xcslot"; exit 1; }
+export PERCOLATOR_XCSLOT
 cleanup() {
   local tree
   for tree in a b; do (cd "$work/$tree" 2> /dev/null && "$script" release > /dev/null 2>&1); done
@@ -23,7 +26,7 @@ for tree in a b; do git init -q "$work/$tree"; done
 lock() { (cd "$work/$1" && "$script" "${@:2}") > "$work/out" 2>&1; }
 # The integrate pool's running / waiting counts, "R W".
 pool() {
-  "$here/../xcslot" status --json --pool integrate 2> /dev/null \
+  "$PERCOLATOR_XCSLOT" status --json --pool integrate 2> /dev/null \
     | jq -r '[(.pools[0].running // [] | length), (.pools[0].waiting // [] | length)] | "\(.[0]) \(.[1])"'
 }
 # until_true <seconds> <command...>: polls every 0.2 s.

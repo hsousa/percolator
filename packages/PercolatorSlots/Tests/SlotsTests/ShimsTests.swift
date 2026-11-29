@@ -86,6 +86,8 @@ import Testing
         #expect(sw("main.swift") == .passthrough)
         #expect(sw("--version") == .passthrough)
         #expect(sw("build", "--show-bin-path") == .passthrough)
+        #expect(sw("test", "--show-codecov-path") == .passthrough)
+        #expect(sw("test", "--show-coverage-path") == .passthrough)
         #expect(sw("test", "--help") == .passthrough)
         #expect(sw("build", "-h") == .passthrough)
         #expect(sw("build", "-help") == .passthrough)
@@ -124,6 +126,53 @@ import Testing
         #expect(text.contains("[ -x /usr/bin/xcrun ] && exec /usr/bin/xcrun \"$@\"\n"))
         #expect(text.contains("echo \"xcrun: not found (xcslot shim)\" >&2\nexit 127\n"))
         #expect(ShimScript.isShim(prefix: Data(text.utf8.prefix(256))))
+    }
+
+    /// #1011: `xcslot` itself on PATH beside the tools.
+    @Test func theLauncherRunsXcslot() {
+        let text = ShimScript.renderLauncher(xcslot: "/x/xcslot")
+        #expect(text.hasPrefix("#!/bin/sh\n# xcslot-shim v1:"))
+        #expect(text.contains("_xcslot='/x/xcslot'\nif [ -x \"$_xcslot\" ]; then exec \"$_xcslot\" \"$@\"; fi\n"))
+        #expect(text.hasSuffix("echo \"xcslot: not found (xcslot shim: $_xcslot is gone)\" >&2\nexit 127\n"))
+        #expect(ShimScript.isShim(prefix: Data(text.utf8.prefix(256))))
+    }
+
+    /// #1011: a shim names its installer's store unless the caller names one; only the store's variables.
+    @Test(arguments: ShimTool.allCases.map(Optional.some) + [nil])
+    func storeDefaultsComeBeforeAnyExec(tool: ShimTool?) throws {
+        let defaults = ["XCSLOT_HOME": "/Users/o'neil/.percolator/xcslot", "XCSLOT_SIM_PREFIX": "ptr-", "PATH": "/evil"]
+        let text = tool.map { ShimScript.render(tool: $0, xcslot: "/x/xcslot", defaults: defaults) }
+            ?? ShimScript.renderLauncher(xcslot: "/x/xcslot", defaults: defaults)
+        let home = #"if [ -z "${XCSLOT_HOME:-}" ]; then XCSLOT_HOME='/Users/o'\''neil/.percolator/xcslot'; export XCSLOT_HOME; fi"#
+        let prefix = #"if [ -z "${XCSLOT_SIM_PREFIX:-}" ]; then XCSLOT_SIM_PREFIX='ptr-'; export XCSLOT_SIM_PREFIX; fi"#
+        let at = try #require(text.range(of: home))
+        #expect(text.contains(prefix))
+        #expect(!text.contains("/evil"))
+        #expect(at.lowerBound < (text.range(of: "exec ")?.lowerBound ?? text.endIndex))
+    }
+
+    /// The defaults as `sh` runs them: set when unset or empty, never over the caller's.
+    @Test(arguments: [(nil, "/store"), ("", "/store"), ("/mine", "/mine")] as [(String?, String)])
+    func theStoreDefaultYieldsToTheCaller(inherited: String?, expected: String) async throws {
+        let script = ShimScript.renderLauncher(xcslot: "/usr/bin/printenv", defaults: ["XCSLOT_HOME": "/store"])
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", script, "sh", "XCSLOT_HOME"]
+        process.environment = inherited.map { ["XCSLOT_HOME": $0] } ?? [:]
+        let output = FileManager.default.temporaryDirectory.appending(path: "shim-defaults-\(UUID().uuidString)")
+        FileManager.default.createFile(atPath: output.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: output) }
+        process.standardOutput = try FileHandle(forWritingTo: output)
+        // Suspends (never `waitUntilExit`: it blocks a pool thread and ignores the time limit).
+        let (exited, continuation) = AsyncStream<Never>.makeStream()
+        process.terminationHandler = { _ in continuation.finish() }
+        try process.run()
+        for await _ in exited {}
+        if process.isRunning {
+            process.terminate()
+            throw CancellationError()
+        }
+        #expect(try String(contentsOf: output, encoding: .utf8) == expected + "\n")
     }
 
     @Test func pathIsQuotedForSh() {
@@ -213,16 +262,18 @@ import Testing
         let dir = try tempDir().appendingPathComponent("a/b")
         defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent().deletingLastPathComponent()) }
         let first = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
-        #expect(first.map(\.tool) == ShimTool.allCases)
+        let names = ShimTool.allCases.map(\.rawValue) + [ShimScript.launcher]
+        #expect(first.map(\.name) == names)
         #expect(first.allSatisfy { $0.change == .written })
-        #expect(first.map(\.path) == ShimTool.allCases.map { dir.appendingPathComponent($0.rawValue).path })
+        #expect(first.map(\.path) == names.map { dir.appendingPathComponent($0).path })
+        #expect(read(dir, "xcslot") == ShimScript.renderLauncher(xcslot: "/x/xcslot"))
         #expect(read(dir, "swift") == ShimScript.render(tool: .swift, xcslot: "/x/xcslot"))
         let attrs = try FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("swift").path)
         #expect((attrs[.posixPermissions] as? Int) == 0o755)
         let second = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
         #expect(second.allSatisfy { $0.change == .unchanged })
-        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
-        #expect(names == ["swift", "xcodebuild", "xcrun"])
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
+        #expect(files == ["swift", "xcodebuild", "xcrun", "xcslot"])
     }
 
     @Test func rewritesWhenPathChanges() throws {
@@ -247,6 +298,20 @@ import Testing
         #expect(read(dir, "swift") == nil)
     }
 
+    /// A foreign `xcslot` (someone's own binary there) never costs the tools: the launcher is skipped and kept out of
+    /// both lists.
+    @Test func aForeignXcslotIsLeftAndTheToolsInstalled() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "binary".write(to: dir.appendingPathComponent("xcslot"), atomically: true, encoding: .utf8)
+        let outcomes = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
+        #expect(outcomes.map(\.name) == ShimTool.allCases.map(\.rawValue))
+        #expect(read(dir, "xcslot") == "binary")
+        #expect(try ShimInstaller.uninstall(from: dir).count == ShimTool.allCases.count)
+        #expect(read(dir, "xcslot") == "binary")
+    }
+
     @Test func directoryAtToolPathRefuses() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -263,7 +328,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         _ = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
         let removed = try ShimInstaller.uninstall(from: dir)
-        #expect(Set(removed) == Set(ShimTool.allCases.map { dir.appendingPathComponent($0.rawValue).path }))
+        #expect(Set(removed) == Set((ShimTool.allCases.map(\.rawValue) + ["xcslot"]).map { dir.appendingPathComponent($0).path }))
         #expect(!FileManager.default.fileExists(atPath: dir.path))
     }
 
@@ -274,7 +339,7 @@ import Testing
         try FileManager.default.removeItem(at: dir.appendingPathComponent("swift"))
         try "mine\n".write(to: dir.appendingPathComponent("swift"), atomically: true, encoding: .utf8)
         let removed = try ShimInstaller.uninstall(from: dir)
-        #expect(removed == ["xcodebuild", "xcrun"].map { dir.appendingPathComponent($0).path })
+        #expect(removed == ["xcodebuild", "xcrun", "xcslot"].map { dir.appendingPathComponent($0).path })
         #expect(read(dir, "swift") == "mine\n")
         #expect(FileManager.default.fileExists(atPath: dir.path))
     }
@@ -286,8 +351,8 @@ import Testing
         let path = dir.appendingPathComponent("swift").path
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
         let outcomes = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
-        #expect(outcomes.first { $0.tool == .swift }?.change == .written)
-        #expect(outcomes.first { $0.tool == .xcodebuild }?.change == .unchanged)
+        #expect(outcomes.first { $0.name == "swift" }?.change == .written)
+        #expect(outcomes.first { $0.name == "xcodebuild" }?.change == .unchanged)
         let attrs = try FileManager.default.attributesOfItem(atPath: path)
         #expect((attrs[.posixPermissions] as? Int) == 0o755)
     }

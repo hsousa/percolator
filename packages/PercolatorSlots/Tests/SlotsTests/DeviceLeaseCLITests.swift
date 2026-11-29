@@ -125,8 +125,10 @@ struct DeviceLeaseCLITests {
         let path = URL(fileURLWithPath: link).deletingLastPathComponent().path + ":/usr/bin:/bin"
         let holder = try box.launch(["run", "--"] + box.deviceRun("A", box.blocker("h")))
         #expect(await eventually { box.orderLines() == ["h-start"] })
+        // Split (#1011): the build step needs no device and runs; the test step (`$2`) waits for it.
         let busy = try await box.run(
-            ["shim", "xcodebuild", "--", "-c", "echo s >> '\(box.order.path)'", "test", "-destination", "id=A"],
+            ["shim", "xcodebuild", "--", "-c", "[ \"$2\" = build-for-testing ] || echo s >> '\(box.order.path)'", "test",
+             "-destination", "id=A"],
             env: ["PATH": path, "XCSLOT_MAX_WAIT": "1"]
         )
         #expect(busy.status == 75)

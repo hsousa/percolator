@@ -176,6 +176,7 @@ private struct ProjectSettingsSection: View {
         AgentDefaultsSection(project: project, scene: scene, host: host)
         PlanApprovalSection(project: project, scene: scene, host: host)
         ProjectXcodeSection(project: project, scene: scene, host: host)
+        ProjectUITestsScreenSection(project: project, scene: scene, host: host)
         if project.isGitRepository {
             DefaultWorkspaceSection(project: project, scene: scene, host: host)
             CompactionSection(project: project, scene: scene, host: host)

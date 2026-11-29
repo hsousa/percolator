@@ -26,6 +26,12 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 self="$here/integrate-lock.sh"
 usage() { echo "usage: integrate-lock.sh acquire|wait|release|status" >&2; exit 2; }
 [[ $# -ge 1 ]] || usage
+# On PATH (#1011): Percolator's shims dir holds it; a lock can't fail open, so without one acquire stops (exit 1).
+xcslot=${PERCOLATOR_XCSLOT:-xcslot}
+if [[ "$1" == acquire ]] && ! command -v "$xcslot" > /dev/null 2>&1; then
+  echo "integrate-lock: no xcslot on PATH (Percolator sessions have it; elsewhere install the user shims from Percolator's Settings)" >&2
+  exit 1
+fi
 # A process's start time, single-spaced (ps pads it): pid + this = never a recycled pid.
 started() { ps -o lstart= -p "$1" 2> /dev/null | tr -s ' ' | sed 's/^ //; s/ $//'; }
 # The owner recorded at acquire still runs (same pid, same start time).
@@ -61,7 +67,7 @@ case "$1" in
     echo $$ > "$state/launcher"
     rc=0
     env XCSLOT_MAX_IDLE=0 XCSLOT_MAX_RUN="${PERCOLATOR_INTEGRATE_MAX_HOLD:-60m}" \
-      "$here/xcslot" run --pool integrate --label integrate -- "$self" hold "$state" || rc=$?
+      "$xcslot" run --pool integrate --label integrate -- "$self" hold "$state" || rc=$?
     rm -f "$state/held"
     echo "$rc" > "$state/exit.tmp" && mv "$state/exit.tmp" "$state/exit"
     exit 0 ;;

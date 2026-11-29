@@ -70,7 +70,7 @@ cat > "$work/test.sh" << 'STUB'
 #!/usr/bin/env bash
 {
   echo "args $*"
-  echo "env PERCOLATOR_UI=${PERCOLATOR_UI:-} ALLOW=${PERCOLATOR_ALLOW_LOCAL:-} PERF=${TEST_RUNNER_PERCOLATOR_PERF:-} LOAD=${TEST_RUNNER_PERCOLATOR_PERF_LOAD:-}"
+  echo "env VM=${XCSLOT_VM:-} SCREEN=${XCSLOT_UI_SCREEN:-} PERF=${TEST_RUNNER_PERCOLATOR_PERF:-} LOAD=${TEST_RUNNER_PERCOLATOR_PERF_LOAD:-}"
 } >> "$STUB_LOG"
 # The result bundle xcodebuild would leave.
 previous=
@@ -136,7 +136,7 @@ check "perf: the earlier-page scroll hitch measurement" $?
 [[ $(grep -o -- '-only-testing:' "$work/log" | wc -l) -eq 4 ]]; check "perf: four measurements" $?
 grep -q -- 'SWIFT_OPTIMIZATION_LEVEL=-O .*PERCOLATOR_PERF_BUILD=YES' "$work/log"; check "perf: an optimized build" $?
 grep -q -- "-derivedDataPath $work/runs/DerivedData" "$work/log"; check "perf: its own DerivedData" $?
-grep -qx 'env PERCOLATOR_UI=local ALLOW=1 PERF=1 LOAD=' "$work/log"; check "perf: idle = local lane, measuring, no load" $?
+grep -qx 'env VM=0 SCREEN=1 PERF=1 LOAD=' "$work/log"; check "perf: idle = local lane, measuring, no load" $?
 grep -q "^summary $work/runs/.*-idle.xcresult$" "$work/log"; check "perf: summarizes the idle run's bundle" $?
 ls "$work/runs"/*-idle.txt > /dev/null 2>&1 && grep -q 'the summary' "$work/runs"/*-idle.txt
 check "perf: keeps the summary beside the bundle" $?
@@ -169,7 +169,7 @@ run STUB_APP="$work/$app" STUB_STATUS=65 -- --yes --trace
 [[ $status -eq 65 ]]; check "trace: a failed run exits with the run's status" $?
 
 run -- --yes --load
-grep -qx 'env PERCOLATOR_UI=local ALLOW=1 PERF=1 LOAD=1' "$work/log"; check "perf: --load turns the load on" $?
+grep -qx 'env VM=0 SCREEN=1 PERF=1 LOAD=1' "$work/log"; check "perf: --load turns the load on" $?
 grep -q "^summary $work/runs/.*-load.xcresult$" "$work/log"; check "perf: names the run load" $?
 
 run STUB_STATUS=65 -- --yes

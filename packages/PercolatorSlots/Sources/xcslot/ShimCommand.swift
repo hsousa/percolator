@@ -38,6 +38,9 @@ struct ShimCommand {
                let status = VMRouteCommand(command: command, environment: environment, dispositions: dispositions).execute() {
                 return status
             }
+            if let status = await TestSplitCommand(command: command, environment: environment, dispositions: dispositions).execute() {
+                return status
+            }
             let directory = Paths.currentDirectory
             let options = CLIParse.shimRunOptions(
                 command: command, environment: environment, directory: directory.path,

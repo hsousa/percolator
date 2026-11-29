@@ -194,6 +194,9 @@ public enum Request: Sendable, Equatable {
     case xcodeList
     /// `project.setPlanApproval`: the person's per-project plan approval override -> `.project`. Person-only. Added in 152 (#1069).
     case projectSetPlanApproval(ProjectPlanApprovalParams)
+    /// `project.setUITestsScreen`: whether the project's UI tests may take this Mac's screen without a VM (nil clears) ->
+    /// `.project`. Added in 154 (#1011).
+    case projectSetUITestsScreen(ProjectUITestsScreenParams)
     /// `account.setDefault`: set the host-wide default account (nil is the Default account); answered with `.defaultAccount`. Added in 33.
     case accountSetDefault(SetDefaultAccountParams)
     /// `usage.refresh`: re-read one account's usage now (its key: an account id or a System id); answered `.accepted`
@@ -230,6 +233,9 @@ public enum Request: Sendable, Equatable {
     case providersCheck
     /// `host.setSetting`: change one allowlisted host setting (`HostSettingKey`); answered `.accepted`, then `host.settings`. Added in 65 (#212).
     case hostSetSetting(HostSettingParams)
+    /// `host.setUserShims`: install or remove the user-level `xcslot` shims (`xcslot shims install|uninstall`, user dir) ->
+    /// `.accepted`, then `host.settings` (`userShimsInstalled`). Added in 154 (#1011).
+    case hostSetUserShims(HostUserShimsParams)
     /// Simulator surface (#24), added in 60. `simulator.list` answers `.simulators`, `simulator.screenshot` answers
     /// `.simulatorScreenshot`, the rest `.accepted`.
     case simulatorList(SessionTarget)
@@ -402,6 +408,7 @@ public enum Request: Sendable, Equatable {
         case .sessionSetXcode: "session.setXcode"
         case .xcodeList: "xcode.list"
         case .projectSetPlanApproval: "project.setPlanApproval"
+        case .projectSetUITestsScreen: "project.setUITestsScreen"
         case .accountSetDefault: "account.setDefault"
         case .usageRefresh: "usage.refresh"
         case .slashCommandUsed: "slashCommands.used"
@@ -424,6 +431,7 @@ public enum Request: Sendable, Equatable {
         case .vmImageDelete: "vmImage.delete"
         case .providersCheck: "providers.check"
         case .hostSetSetting: "host.setSetting"
+        case .hostSetUserShims: "host.setUserShims"
         case .simulatorList: "simulator.list"
         case .simulatorBoot: "simulator.boot"
         case .simulatorShutdown: "simulator.shutdown"
@@ -573,6 +581,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetXcode(let params): try container.encode(params, forKey: key)
         case .sessionSetXcode(let params): try container.encode(params, forKey: key)
         case .projectSetPlanApproval(let params): try container.encode(params, forKey: key)
+        case .projectSetUITestsScreen(let params): try container.encode(params, forKey: key)
         case .accountSetDefault(let params): try container.encode(params, forKey: key)
         case .usageRefresh(let params): try container.encode(params, forKey: key)
         case .slashCommandUsed(let params): try container.encode(params, forKey: key)
@@ -583,6 +592,7 @@ public enum Request: Sendable, Equatable {
         case .slotsCancel(let params): try container.encode(params, forKey: key)
         case .slotsFollow(let params), .slotsUnfollow(let params): try container.encode(params, forKey: key)
         case .hostSetSetting(let params): try container.encode(params, forKey: key)
+        case .hostSetUserShims(let params): try container.encode(params, forKey: key)
         case .simulatorList(let params): try container.encode(params, forKey: key)
         case .simulatorBoot(let params), .simulatorShutdown(let params), .simulatorAttach(let params),
              .simulatorDetach(let params): try container.encode(params, forKey: key)
@@ -731,6 +741,7 @@ public enum Request: Sendable, Equatable {
         case "session.setXcode": .sessionSetXcode(try container.decode(SessionXcodeParams.self, forKey: key))
         case "xcode.list": .xcodeList
         case "project.setPlanApproval": .projectSetPlanApproval(try container.decode(ProjectPlanApprovalParams.self, forKey: key))
+        case "project.setUITestsScreen": .projectSetUITestsScreen(try container.decode(ProjectUITestsScreenParams.self, forKey: key))
         case "account.setDefault": .accountSetDefault(try container.decode(SetDefaultAccountParams.self, forKey: key))
         case "usage.refresh": .usageRefresh(try container.decode(AccountTarget.self, forKey: key))
         case "slashCommands.used": .slashCommandUsed(try container.decode(SlashCommandUsedParams.self, forKey: key))
@@ -753,6 +764,7 @@ public enum Request: Sendable, Equatable {
         case "providers.check": .providersCheck
         case "daemon.cancelDrain": .daemonCancelDrain
         case "host.setSetting": .hostSetSetting(try container.decode(HostSettingParams.self, forKey: key))
+        case "host.setUserShims": .hostSetUserShims(try container.decode(HostUserShimsParams.self, forKey: key))
         case "simulator.list": .simulatorList(try container.decode(SessionTarget.self, forKey: key))
         case "simulator.boot": .simulatorBoot(try container.decode(SimulatorDeviceParams.self, forKey: key))
         case "simulator.shutdown": .simulatorShutdown(try container.decode(SimulatorDeviceParams.self, forKey: key))

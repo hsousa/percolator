@@ -83,6 +83,23 @@ import Testing
         #expect(checkout(good.merging(["XCSLOT_SIM_ISOLATION": "1"]) { $1 }) != nil)
     }
 
+    /// #1011: outside Percolator (no `XCSLOT_CHECKOUT`) the run's git checkout is the checkout; a set but unusable
+    /// value never falls back, and the switches still turn it off.
+    @Test func withoutTheVariableTheGitCheckoutIsTheCheckout() {
+        let exists: (String) -> Bool = { $0 == "/code/app" || $0 == "/code/wt-1" }
+        func checkout(_ environment: [String: String]) -> SimDestination.Checkout? {
+            SimDestination.checkout(environment: environment, isDirectory: exists, gitCheckout: "/code/app")
+        }
+        #expect(checkout([:]) == .init(path: "/code/app", label: "app"))
+        #expect(checkout(["XCSLOT_CHECKOUT": ""]) == .init(path: "/code/app", label: "app"))
+        #expect(checkout(["XCSLOT_CHECKOUT_LABEL": "mine"])?.label == "mine")
+        #expect(checkout(["XCSLOT_CHECKOUT": "/code/wt-1"])?.path == "/code/wt-1")
+        #expect(checkout(["XCSLOT_CHECKOUT": "/code/gone"]) == nil)
+        #expect(checkout(["XCSLOT_SIM_ISOLATION": "0"]) == nil)
+        #expect(checkout(["XCSLOT_DISABLE": "1"]) == nil)
+        #expect(SimDestination.checkout(environment: [:], isDirectory: exists, gitCheckout: nil) == nil)
+    }
+
     @Test func labelIsSanitizedAndCut() {
         #expect(SimDestination.label("My App_é.wt-1") == "My-App---wt-1")
         #expect(SimDestination.label(String(repeating: "a", count: 50)) == String(repeating: "a", count: 40))

@@ -15,10 +15,13 @@ enum ShimsCommand {
         }
         if executable.contains("/.build/") {
             Console.error(
-                "xcslot: warning: shims will point at a build directory (\(executable)); run scripts/install-xcslot.sh for a stable copy"
+                "xcslot: warning: shims will point at a build directory (\(executable)); install from a stable copy (Percolator's Settings, or a release build)"
             )
         }
-        switch ShimsAPI.install(into: directory, xcslot: executable) {
+        // #1011: the store this install runs with (a Percolator daemon's home) becomes the shims' default, so runs
+        // through user shims queue with that home's runs.
+        let defaults = environment.filter { ShimScript.storeVariables.contains($0.key) && !$0.value.isEmpty }
+        switch ShimsAPI.install(into: directory, xcslot: executable, defaults: defaults) {
         case .failure(let error): return fail(error, json: json)
         case .success(let document):
             if json { return print(document) }

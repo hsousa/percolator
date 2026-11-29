@@ -10,7 +10,7 @@ struct VMTestCommand {
     let dispositions: SignalDispositions
 
     /// The test step's cap when `XCSLOT_MAX_RUN` says nothing, and its idle limit likewise (`XCSLOT_MAX_IDLE`).
-    static let defaultTestRun = Duration.seconds(3 * 3600)
+    static let defaultTestRun = VMRoute.uiTestRun
     static let defaultTestIdle = Duration.seconds(30 * 60)
 
     func execute() -> Int32 {

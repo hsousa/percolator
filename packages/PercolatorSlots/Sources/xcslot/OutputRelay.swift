@@ -13,12 +13,17 @@ final class OutputMonitor: Sendable {
     let relays: [OutputRelay]
     private let statted: [Int32]
     let files: [(fd: Int32, startSize: Int64)]
+    /// Fds 1 and 2 both relayed or regular files: nothing the child printed went uncaptured.
+    let capturesAll: Bool
     private let log: SharedOutputLog
 
-    private init(relays: [OutputRelay], statted: [Int32], files: [(fd: Int32, startSize: Int64)], log: SharedOutputLog) {
+    private init(
+        relays: [OutputRelay], statted: [Int32], files: [(fd: Int32, startSize: Int64)], capturesAll: Bool, log: SharedOutputLog
+    ) {
         self.relays = relays
         self.statted = statted
         self.files = files
+        self.capturesAll = capturesAll
         self.log = log
     }
 
@@ -31,12 +36,15 @@ final class OutputMonitor: Sendable {
         var files: [(fd: Int32, startSize: Int64)] = []
         var piped: [(fd: Int32, dev: dev_t, ino: ino_t)] = []
         var regular: [(dev: dev_t, ino: ino_t)] = []
+        // A closed fd prints nothing: captured.
+        var captured = Set([Int32(1), 2].filter { !open.contains($0) })
         for fd in [Int32(1), 2] where open.contains(fd) {
             var info = stat()
             guard fstat(fd, &info) == 0 else { continue }
             switch info.st_mode & S_IFMT {
             case S_IFREG:
                 statted.append(fd)
+                captured.insert(fd)
                 if !regular.contains(where: { $0.dev == info.st_dev && $0.ino == info.st_ino }) {
                     files.append((fd, Int64(info.st_size)))
                     regular.append((info.st_dev, info.st_ino))
@@ -47,14 +55,16 @@ final class OutputMonitor: Sendable {
                 if let shared = piped.first(where: { $0.dev == info.st_dev && $0.ino == info.st_ino }),
                    let relay = relays.first(where: { $0.destination == shared.fd }) {
                     relay.targets.withLock { $0.append(fd) }
+                    captured.insert(fd)
                 } else if let relay = OutputRelay(destination: fd, log: log) {
                     relays.append(relay)
                     piped.append((fd, info.st_dev, info.st_ino))
+                    captured.insert(fd)
                 }
             default: continue
             }
         }
-        return OutputMonitor(relays: relays, statted: statted, files: files, log: log)
+        return OutputMonitor(relays: relays, statted: statted, files: files, capturesAll: captured.count == 2, log: log)
     }
 
     /// Recent output for the hang report: what the relays recorded plus the last `OutputLog.defaultMaxBytes` of each

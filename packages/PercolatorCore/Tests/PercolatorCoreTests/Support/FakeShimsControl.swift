@@ -14,6 +14,7 @@ final class FakeShimsControl: ShimsControl {
         var reply: Data??
         var held = false
         var ownFiles = false
+        var userInstalled = false
         var gates: [AsyncStream<Void>.Continuation] = []
     }
 
@@ -47,7 +48,15 @@ final class FakeShimsControl: ShimsControl {
         switch request {
         case .install(let directory): return Self.install(directory, own: state.withLock { $0.ownFiles })
         case .uninstall(let directory): return Self.uninstall(directory)
-        case .userStatus: return Self.line(SlotsShimsStatus(directory: "/user", installed: false))
+        case .userStatus: return Self.line(SlotsShimsStatus(directory: "/user", installed: state.withLock { $0.userInstalled }))
+        case .installUser:
+            state.withLock { $0.userInstalled = true }
+            return Self.line(SlotsShims(directory: "/user", shims: (Self.tools + ["xcslot"]).map {
+                SlotsShims.Shim(tool: $0, path: "/user/\($0)", change: "written")
+            }))
+        case .uninstallUser:
+            state.withLock { $0.userInstalled = false }
+            return Self.line(SlotsShimsRemoved(directory: "/user", removed: Self.tools.map { "/user/\($0)" }))
         }
     }
 

@@ -437,8 +437,8 @@ struct ShimCLITests {
                 box, ["install", dir.path], kind: SlotsShims.kind, env: env)
             guard case .value(let shims) = reply else { Issue.record("expected shims: \(reply)"); return }
             #expect(status == 0 && shims.directory == dir.path)
-            #expect(shims.shims.map(\.tool) == ["xcodebuild", "swift", "xcrun"])
-            #expect(shims.shims.map(\.path) == ["xcodebuild", "swift", "xcrun"].map { dir.appending(path: $0).path })
+            #expect(shims.shims.map(\.tool) == ["xcodebuild", "swift", "xcrun", "xcslot"])
+            #expect(shims.shims.map(\.path) == ["xcodebuild", "swift", "xcrun", "xcslot"].map { dir.appending(path: $0).path })
             #expect(shims.shims.allSatisfy { $0.change == expected })
         }
         #expect(!FileManager.default.fileExists(atPath: user.path), "a named directory leaves the user's alone")
@@ -450,7 +450,36 @@ struct ShimCLITests {
         let real = try #require(realpath(box.binary, nil))
         defer { free(real) }
         #expect(try String(contentsOf: dir.appending(path: "swift"), encoding: .utf8)
-            == ShimScript.render(tool: .swift, xcslot: String(cString: real)))
+            == ShimScript.render(tool: .swift, xcslot: String(cString: real), defaults: ["XCSLOT_HOME": box.home.path]))
+    }
+
+    /// #1011: the installer's store (a daemon's home) is every script's default; the installed `xcslot` runs this
+    /// binary on that store when the caller names none.
+    @Test func theInstallersStoreIsTheShimsDefault() async throws {
+        let box = try CLISandbox()
+        let dir = box.dir.appending(path: "shims-store")
+        let (status, _) = try await box.run(["shims", "install", dir.path, "--json"], env: ["XCSLOT_SIM_PREFIX": "ptr-"])
+        #expect(status == 0)
+        for name in ["xcodebuild", "swift", "xcrun", "xcslot"] {
+            let text = try String(contentsOf: dir.appending(path: name), encoding: .utf8)
+            #expect(text.contains("XCSLOT_HOME='\(box.home.path)'") && text.contains("XCSLOT_SIM_PREFIX='ptr-'"), "\(name): \(text)")
+        }
+        let process = Process()
+        process.executableURL = dir.appending(path: "xcslot")
+        process.arguments = ["budget", "tests", "7", "--json"]
+        // No XCSLOT_HOME: the baked default must name the store. The coverage profile path passes through (#468).
+        var environment = ["PATH": "/usr/bin:/bin", "HOME": box.dir.path]
+        environment["LLVM_PROFILE_FILE"] = ProcessInfo.processInfo.environment["LLVM_PROFILE_FILE"]
+        process.environment = environment
+        process.currentDirectoryURL = box.dir
+        process.standardOutput = FileHandle.nullDevice
+        let (exited, continuation) = AsyncStream<Never>.makeStream()
+        process.terminationHandler = { _ in continuation.finish() }
+        try process.run()
+        for await _ in exited {}
+        #expect(process.terminationStatus == 0)
+        let config = try String(contentsOf: box.home.appending(path: "v1/config.json"), encoding: .utf8)
+        #expect(config.contains("\"tests\""), "\(config)")
     }
 
     @Test func shimsJSONRefusesAForeignFileWithoutTouchingIt() async throws {
@@ -490,7 +519,7 @@ struct ShimCLITests {
         #expect(try await installed() == true)
         let foreign = dir.appending(path: "keep-me")
         try "x".write(to: foreign, atomically: true, encoding: .utf8)
-        for count in [3, 0] {
+        for count in [4, 0] {
             let (status, reply): (Int32?, SlotsQueueReply<SlotsShimsRemoved>) = try await document(
                 box, ["uninstall", dir.path], kind: SlotsShimsRemoved.kind)
             guard case .value(let removed) = reply else { Issue.record("expected removed: \(reply)"); return }

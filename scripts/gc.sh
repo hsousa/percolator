@@ -14,22 +14,21 @@
 #     ModuleCache.noindex, are left alone)
 #   the com.apple.coresymbolicationd and PRBPosterExtensionDataStore caches of shut-down ptr-* simulators, and
 #     unavailable simulators (`simctl delete unavailable`)
-#   pulled Tart OCI images when the golden image exists. During a golden image rebuild (docs/ui-tests-vm.md) this
-#     deletes a pulled image not cloned yet: don't run it then.
+#   pulled Tart OCI images when a golden image (`xcslot-golden-*`) exists. During `xcslot vm image create|update`
+#     this deletes a pulled image not cloned yet: don't run it then.
 # The queue check is one look before the first removal: a ticket admitted after it is not seen.
 # Sizes are `du`'s (Tart: its list's Size) and the total an upper bound: blocks shared with an APFS clone (a cloned
 # VM image, `cp -c` scratch) are not freed. What could not be removed is named on stderr and not counted.
 # Exit: 0 (also when single removals failed); 2 usage; 75 tickets held, nothing removed; 1 the queue could not be
 # read or jq is missing, nothing removed.
-# Environment: PERCOLATOR_VM_IMAGE (default percolator-golden), TART; test hooks GC_ROOT (the worktree), GC_XCSLOT,
+# Environment: TART; test hooks GC_ROOT (the worktree), GC_XCSLOT,
 # GC_DERIVED_DATA.
 set -euo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 root=${GC_ROOT:-$(cd -- "$here/.." && pwd)}
-xcslot=${GC_XCSLOT:-$here/xcslot}
+xcslot=${GC_XCSLOT:-xcslot}  # on PATH: the shims dir holds it (#1011)
 tart=${TART:-tart}
-image=${PERCOLATOR_VM_IMAGE:-percolator-golden}
 derived_data=${GC_DERIVED_DATA:-$HOME/Library/Developer/Xcode/DerivedData}
 
 usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; }
@@ -103,7 +102,7 @@ if ! queue=$("$xcslot" status --json 2> /dev/null) \
   exit 1
 fi
 if ((held > 0)); then
-  echo "gc.sh: $held xcslot ticket(s) running or waiting${scope:+ in $scope} (scripts/xcslot status); nothing removed, retry later" >&2
+  echo "gc.sh: $held xcslot ticket(s) running or waiting${scope:+ in $scope} (xcslot status); nothing removed, retry later" >&2
   exit 75
 fi
 
@@ -153,7 +152,7 @@ fi
 # `tart list`: Source Name Disk <unit> Size <unit> …; a pulled image has a row per tag and one per digest (same data:
 # only the tag's size is counted).
 if command -v "$tart" > /dev/null && images=$("$tart" list 2> /dev/null) \
-  && awk -v image="$image" '$1 == "local" && $2 == image { found = 1 } END { exit !found }' <<< "$images"; then
+  && awk '$1 == "local" && $2 ~ /^xcslot-golden-/ { found = 1 } END { exit !found }' <<< "$images"; then
   while IFS=$'\t' read -r name size unit; do
     kb=0
     if [[ "$name" != *@* && "$size" =~ ^[0-9]+$ ]]; then

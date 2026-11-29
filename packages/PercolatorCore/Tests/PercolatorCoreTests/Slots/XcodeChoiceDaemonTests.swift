@@ -200,7 +200,7 @@ import Testing
 
 extension Response {
     /// The error code of a `.failure`, else nil.
-    fileprivate var failureCode: ProtocolError.Code? {
+    var failureCode: ProtocolError.Code? {
         if case .failure(let error) = self { error.code } else { nil }
     }
 }

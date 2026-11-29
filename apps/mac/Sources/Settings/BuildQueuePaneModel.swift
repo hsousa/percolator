@@ -27,11 +27,22 @@ struct BuildQueuePaneModel: Equatable {
     static let userShimsInstalledText = String(localized: "Installed: builds started outside Percolator queue too.")
     static let userShimsMissingText = String(localized: "Not installed: only builds started by Percolator queue.")
     static let userShimsUnknownText = String(localized: "Unknown")
+    static let installTitle = String(localized: "Install")
+    static let removeTitle = String(localized: "Remove")
+    /// Where `xcslot shims install` puts the user's shims (`$XCSLOT_SHIMS_DIR` on the host may move them).
+    static let userShimsDirectory = "~/.local/share/xcslot/shims"
     static let simIdleRefusal = String(localized: "Enter 0 to 1440 minutes.")
 
     let isLoading: Bool
     let shimsOn: Bool
     let userShimsText: String
+    /// "Install" or "Remove" (what the button does); nil while the host hasn't said (no button).
+    let userShimsActionTitle: String?
+    /// What `host.setUserShims` asks for when the button is pressed: the opposite of the status; nil with no button.
+    let userShimsWanted: Bool?
+    /// Shown while installed: Percolator's own agents and terminals get the shims already; anything else started outside
+    /// Percolator only finds them first on PATH (shell-agnostic: how is the person's setup).
+    let userShimsInstruction: String?
     /// Nil: the host doesn't report it, so its control is hidden.
     let simIsolation: Bool?
     /// Minutes (0 = never); nil: hidden.
@@ -67,9 +78,21 @@ struct BuildQueuePaneModel: Equatable {
         simIdleMinutes = settings?.xcslotSimIdleShutdownMinutes
         shimsOn = settings?.xcslotShims ?? false
         switch settings?.userShimsInstalled {
-        case true?: userShimsText = Self.userShimsInstalledText
-        case false?: userShimsText = Self.userShimsMissingText
-        case nil: userShimsText = Self.userShimsUnknownText
+        case true?:
+            userShimsText = Self.userShimsInstalledText
+            userShimsActionTitle = Self.removeTitle
+            userShimsWanted = false
+            userShimsInstruction = String(localized: "For shells and tools started outside Percolator: put \(Self.userShimsDirectory) first on your PATH.")
+        case false?:
+            userShimsText = Self.userShimsMissingText
+            userShimsActionTitle = Self.installTitle
+            userShimsWanted = true
+            userShimsInstruction = nil
+        case nil:
+            userShimsText = Self.userShimsUnknownText
+            userShimsActionTitle = nil
+            userShimsWanted = nil
+            userShimsInstruction = nil
         }
         rows = pools.map { pool in
             let options = Self.standardBudgets.contains(pool.budget)

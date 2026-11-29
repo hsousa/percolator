@@ -313,7 +313,11 @@ public final class Daemon: Sendable {
         let simRegistry: any SimulatorRegistry = simulatorRegistry
             ?? XcslotSimRegistry(binary: xcslotBinary, environment: registryEnvironment)
         let hostSettings = Self.makeHostSettings(
-            paths: paths, loader: loader, slots: slots, store: store, agents: agents, probes: hostSettingsProbes)
+            paths: paths, loader: loader, slots: slots, store: store, agents: agents, probes: hostSettingsProbes,
+            userShimsControl: {
+                guard let binary = xcslotBinary else { return nil }
+                return XcslotShimsControl(binary: binary, environment: await storeEnvironment())
+            })
         await agents.onProvidersChanged { [weak hostSettings] in await hostSettings?.refresh() }
         await hostSettingsProbes.userShims?.onChange { [weak hostSettings] in await hostSettings?.refresh() }
         // Before the manager: its cleanup never deletes a simulator the service holds (#1019).
@@ -770,7 +774,7 @@ public final class Daemon: Sendable {
     /// providers; the CLI defaults come from the providers in the agents' environment, their files watched (#668).
     private static func makeHostSettings(
         paths: PercolatorPaths, loader: ConfigLoader, slots: SlotMonitor, store: StateStore, agents: AgentSupervisor,
-        probes: HostSettingsService.Probes
+        probes: HostSettingsService.Probes, userShimsControl: @escaping @Sendable () async -> (any ShimsControl)?
     ) -> HostSettingsService {
         var probes = probes
         probes.cliDefaultsFiles = { await agents.cliDefaultsFiles() }
@@ -778,7 +782,8 @@ public final class Daemon: Sendable {
             configFile: paths.configFile, loader: loader, setPoolBudget: { try await slots.setBudget(pool: $0, budget: $1) },
             knownPools: { await slots.poolNames() }, probes: probes, providers: { await store.providers },
             // No young-stream rescans (#659): each would relaunch the CLI to re-probe, and the next resolve re-reads anyway.
-            watching: FSEventsWatching(youthRescans: nil), publish: { await store.setHostSettings($0) }
+            watching: FSEventsWatching(youthRescans: nil), userShimsControl: userShimsControl,
+            publish: { await store.setHostSettings($0) }
         )
     }
 

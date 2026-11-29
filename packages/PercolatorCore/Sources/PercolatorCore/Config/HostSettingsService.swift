@@ -63,6 +63,8 @@ actor HostSettingsService {
     /// The host's providers as last checked (`AgentSupervisor.providers`): what agent default efforts and modes are
     /// checked against.
     private let providers: @Sendable () async -> [ProviderInfo]
+    /// What `host.setUserShims` runs `xcslot` through, in the daemon's store environment (nil: no `xcslot`).
+    private let userShimsControl: @Sendable () async -> (any ShimsControl)?
     private let publish: @Sendable (HostSettings) async -> Void
     private var resolving: Task<Void, Never>?
     /// The last pool budget write: the next one waits for it.
@@ -81,7 +83,8 @@ actor HostSettingsService {
         configFile: URL, loader: ConfigLoader, setPoolBudget: @escaping @Sendable (String, Int) async throws -> Void,
         knownPools: @escaping @Sendable () async -> Set<String>, probes: Probes = .none,
         providers: @escaping @Sendable () async -> [ProviderInfo] = { [] }, watching: (any FileWatching)? = nil,
-        watchClock: any Clock<Duration> = ContinuousClock(), publish: @escaping @Sendable (HostSettings) async -> Void
+        watchClock: any Clock<Duration> = ContinuousClock(),
+        userShimsControl: @escaping @Sendable () async -> (any ShimsControl)? = { nil }, publish: @escaping @Sendable (HostSettings) async -> Void
     ) {
         self.watching = watching
         self.watchClock = watchClock
@@ -91,6 +94,7 @@ actor HostSettingsService {
         self.knownPools = knownPools
         self.probes = probes
         self.providers = providers
+        self.userShimsControl = userShimsControl
         self.publish = publish
     }
 
@@ -203,6 +207,36 @@ actor HostSettingsService {
         }
         resolving = task
         await task.value
+    }
+
+    /// `host.setUserShims` (#1011): `xcslot shims install|uninstall` for the user's shim directory, in the daemon's store
+    /// environment (the scripts bake it in, so the shims queue into this daemon's home), then the probe reads again and the
+    /// settings are published. A file there that isn't xcslot's (`foreignFile`) is `invalidRequest` with xcslot's message;
+    /// anything else, or no `xcslot`, `internalError`.
+    func setUserShims(installed: Bool) async throws(ProtocolError) {
+        guard let control = await userShimsControl() else {
+            throw ProtocolError(code: .internalError, message: "The shims can't be changed: xcslot isn't available")
+        }
+        let output = await control.run(installed ? .installUser : .uninstallUser)
+        let failure = installed
+            ? Self.userShimsFailure(output, kind: SlotsShims.kind, as: SlotsShims.self)
+            : Self.userShimsFailure(output, kind: SlotsShimsRemoved.kind, as: SlotsShimsRemoved.self)
+        if let failure { throw failure }
+        await probes.userShims?.reload()
+        await refresh()
+    }
+
+    private static func userShimsFailure<Document: Decodable & Sendable & Equatable>(
+        _ output: Data?, kind: String, as _: Document.Type
+    ) -> ProtocolError? {
+        guard let output else { return ProtocolError(code: .internalError, message: "xcslot couldn't be run") }
+        switch SlotsQueueReply<Document>.decode(output, kind: kind) {
+        case .value: return nil
+        case .error(let error):
+            return ProtocolError(code: error.code == .foreignFile ? .invalidRequest : .internalError, message: error.message)
+        case .unsupported(let api): return ProtocolError(code: .internalError, message: "xcslot answered api \(api)")
+        case .malformed: return ProtocolError(code: .internalError, message: "xcslot's answer was unreadable")
+        }
     }
 
     /// Validates, writes, then refreshes. `invalidRequest` for an unknown key or pool, or a bad value (nothing written);

@@ -218,6 +218,13 @@ public struct HostSettingParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `host.setUserShims` params: install (true) or remove (false) the user-level `xcslot` shims. Added in 154 (#1011).
+public struct HostUserShimsParams: Codable, Hashable, Sendable {
+    public var installed: Bool
+
+    public init(installed: Bool) { self.installed = installed }
+}
+
 /// The keys `host.setSetting` accepts; anything else is `invalidRequest`. Shared so clients name keys the daemon's way.
 public enum HostSettingKey {
     public static let autoNameEnabled = "sessions.autoName.enabled"

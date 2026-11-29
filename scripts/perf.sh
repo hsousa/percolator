@@ -101,7 +101,8 @@ tracer_exits_within() {
 }
 
 rc=0
-PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 "$test_sh" --ui \
+# This screen, never the VM (#1011: the shim would route there): measured here, by the person.
+XCSLOT_VM=0 XCSLOT_UI_SCREEN=1 "$test_sh" --ui \
   "${tests[@]}" \
   -derivedDataPath "$runs/DerivedData" \
   -resultBundlePath "$out.xcresult" \

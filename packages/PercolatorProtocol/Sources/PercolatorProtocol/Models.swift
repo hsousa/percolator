@@ -44,6 +44,10 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// The person's override of the host's `sessions.planApproval` for this project's sessions (ADR 0032); nil = the host's.
     /// Daemon-stored, set only by `project.setPlanApproval` (person-only; never a repo file). Malformed nil. Added in 152 (#1069).
     public var planApproval: PlanApproval?
+    /// Whether this project's UI tests may take this Mac's screen when there is no VM: true = may, false = never, nil = the
+    /// default (agents: VM only; the person's terminals: whatever the checkout's `.percolator.json` says). Host-local, set
+    /// by `project.setUITestsScreen`. Malformed decodes nil. Added in 154 (#1011).
+    public var uiTestsScreen: Bool?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
@@ -51,7 +55,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         slashCommands: [ProviderID: [String]]? = nil, defaultProvider: ProviderID? = nil,
         settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil, createdAt: Date? = nil,
         trustedLocalHash: String? = nil, worktreePool: WorktreePoolCounts? = nil, xcode: String? = nil,
-        planApproval: PlanApproval? = nil
+        planApproval: PlanApproval? = nil, uiTestsScreen: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -70,11 +74,12 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.worktreePool = worktreePool
         self.xcode = xcode
         self.planApproval = planApproval
+        self.uiTestsScreen = uiTestsScreen
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands
-        case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool, xcode, planApproval
+        case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool, xcode, planApproval, uiTestsScreen
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a `project.json` written before 39) is Claude's.
@@ -102,6 +107,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         worktreePool = (try? container.decodeIfPresent(WorktreePoolCounts.self, forKey: .worktreePool)) ?? nil
         xcode = (try? container.decodeIfPresent(String.self, forKey: .xcode)) ?? nil
         planApproval = (try? container.decodeIfPresent(PlanApproval.self, forKey: .planApproval)) ?? nil
+        uiTestsScreen = (try? container.decodeIfPresent(Bool.self, forKey: .uiTestsScreen)) ?? nil
     }
 
     /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248) and `trustedLocalHash` (#517) unless the
@@ -126,6 +132,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(createdAt, forKey: .createdAt)
         try container.encodeIfPresent(xcode, forKey: .xcode)
         try container.encodeIfPresent(planApproval, forKey: .planApproval)
+        try container.encodeIfPresent(uiTestsScreen, forKey: .uiTestsScreen)
         if encoder.userInfo[.persistsLegacyProjectSettings] as? Bool != true {
             try container.encodeIfPresent(worktreePool, forKey: .worktreePool)
         }

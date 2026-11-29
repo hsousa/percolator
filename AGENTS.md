@@ -16,7 +16,7 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
 - Index (read the one for the dir you touch):
   - `apps/mac/` Mac app, menu bar helper, hosts/remote/settings/sidebar UI; `apps/mac/UITests/` UI-test run policy + harness
   - `apps/ios/` iOS app (ADR 0002): flavors, App Group/keychain, adaptive layout, iOS UI-test lane
-  - `scripts/` test.sh lanes/caps, xcslot shim, verify scope, run.sh
+  - `scripts/` test.sh lanes, the few direct xcslot uses, verify scope, run.sh
   - `packages/PercolatorUI/` transcript, composer, status bar, capability-driven UI, motion
   - `packages/PercolatorClient/` DaemonStore, Hosts, per-session models + topics
   - `packages/PercolatorProtocol/` wire, Noise
@@ -40,8 +40,8 @@ scripts/test.sh --ui              # UI tests: apps/mac/UITests/AGENTS.md
 scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release
 ```
 
-- Queue: `test.sh`, `build.sh`, `test-vm.sh` run through `scripts/xcslot` = machine-wide slots shared by all worktrees (`scripts/xcslot status`). A queued command may wait: background it with a fallback `until` loop/Monitor; never end a turn on its notification alone. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. Exit 124 = xcslot killed a hung/over-long command: test.sh prints the newest hang report: report the hung test, never retry blindly. Caps/env: `scripts/AGENTS.md`.
-- UI tests: never `xcodebuild` directly, never set `PERCOLATOR_UI`/`PERCOLATOR_ALLOW_LOCAL`, never start the local (screen-taking) lane on your own where the VM lane exists. Read `apps/mac/UITests/AGENTS.md` before any `--ui` run.
+- Queue (#1011): scripts run plain `swift`/`xcodebuild`; the xcslot shims on PATH queue them in machine-wide slots (`xcslot status`), split builds from tests, isolate simulators, route Mac UI tests to the VM. Scripts never call `xcslot` (exceptions: `scripts/AGENTS.md`). A queued command may wait: background it with a fallback `until` loop/Monitor; never end a turn on its notification alone. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. Exit 124 = xcslot killed a hung/over-long command and printed its hang report: report the hung test, never retry blindly.
+- UI tests: `scripts/test.sh --ui` only, never set `XCSLOT_UI_SCREEN`/`XCSLOT_VM`. Read `apps/mac/UITests/AGENTS.md` before any `--ui` run.
 - Debug state `~/.percolator-dev`, Release `~/.percolator` (`PercolatorHome`); `PERCOLATOR_HOME` overrides; never shared.
 - Lint: SwiftLintBuildToolPlugin on every target incl. tests and app targets. Fix a finding or disable the rule (config/inline) with a reason. `swift build` shows only plugin errors; warnings: `scripts/build.sh`. More: `scripts/AGENTS.md` Lint.
 

@@ -17,7 +17,9 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-xcslot=${XCSLOT_BENCH_XCSLOT:-$root/scripts/xcslot}  # test hook
+# This checkout's xcslot (the benchmark measures its code); XCSLOT_BENCH_XCSLOT: test hook.
+xcslot=${XCSLOT_BENCH_XCSLOT:-}
+[[ -n "$xcslot" ]] || [[ "${1:-}" == --summary ]] || xcslot=$("$root/scripts/checkout-xcslot.sh")
 
 usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2; }
 
@@ -231,7 +233,7 @@ for job in "${job_list[@]}"; do
   declare -F "job_${job//-/_}" > /dev/null || { echo "xcslot-bench.sh: unknown job '$job'" >&2; exit 2; }
 done
 "$xcslot" history --pool xcode > /dev/null 2>&1 || {
-  echo "xcslot-bench.sh: $xcslot has no 'history' (#683); reinstall it: scripts/install-xcslot.sh" >&2
+  echo "xcslot-bench.sh: $xcslot has no 'history' (#683): rebuild it (scripts/checkout-xcslot.sh)" >&2
   exit 2
 }
 

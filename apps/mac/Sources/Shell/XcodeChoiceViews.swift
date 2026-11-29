@@ -49,6 +49,45 @@ struct ProjectXcodeSection: View {
     }
 }
 
+/// Project settings > UI tests without a VM (#1011): whether this host's screen may run the project's Mac UI tests when
+/// there is no VM, host-local. Default (agents: VM only), May use this screen, Never on this screen. Ids `settings-ui-tests-screen*`.
+struct ProjectUITestsScreenSection: View {
+    let project: Project
+    let scene: SceneModel
+    let host: HostScope
+
+    var body: some View {
+        let model = UITestsScreenPickerModel(choice: project.uiTestsScreen)
+        Section {
+            LabeledContent(UITestsScreenPickerModel.title) {
+                HStack(spacing: Spacing.m) {
+                    Picker(UITestsScreenPickerModel.title, selection: selection(model)) {
+                        ForEach(model.options) { option in Text(verbatim: option.title).tag(option.choice) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityIdentifier("settings-ui-tests-screen")
+                    HostScopeCell(id: "settings-scope-ui-tests-screen")
+                }
+            }
+        } header: {
+            Text(verbatim: UITestsScreenPickerModel.title)
+        } footer: {
+            Text(verbatim: UITestsScreenPickerModel.notice)
+        }
+    }
+
+    private func selection(_ model: UITestsScreenPickerModel) -> Binding<Bool?> {
+        Binding(
+            get: { model.selection },
+            set: { [scene, store = host.store, id = project.id] choice in
+                guard choice != model.selection else { return }
+                perform(scene) { try await store.setProjectUITestsScreen(id, allowed: choice) }
+            }
+        )
+    }
+}
+
 /// The "Xcode" submenu of a session's context menu in the sidebar (#1067): Inherit (the project's) or one installed Xcode.
 /// `installed` is the sidebar's read: a menu's content builds only when it opens.
 struct SessionXcodeMenu: View {

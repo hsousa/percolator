@@ -22,3 +22,12 @@ extension DaemonStore {
         else { throw ClientError.unexpectedResponse }
     }
 }
+
+/// The project's UI-tests-on-this-screen choice (#1011). Plain request: the choice arrives with `project.upserted`.
+extension DaemonStore {
+    /// true = may use this Mac's screen without a VM, false = never, nil = the default (agents: VM only).
+    public func setProjectUITestsScreen(_ projectID: ProjectID, allowed: Bool?) async throws {
+        guard case .project = try await send(.projectSetUITestsScreen(ProjectUITestsScreenParams(projectID: projectID, allowed: allowed)))
+        else { throw ClientError.unexpectedResponse }
+    }
+}

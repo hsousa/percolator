@@ -231,7 +231,9 @@ actor AgentSupervisor {
                 // A fresh token per launch, released by the runner once this launch's process is gone.
                 let grant = await self.mcp?.grant(session: sessionID, agent: agentID)
                 let launchBase = await self.withXcode(
-                    CheckoutEnvironment.adding(to: shell, session: session, project: project, config: config),
+                    CheckoutEnvironment.addingUIScreen(
+                        to: CheckoutEnvironment.adding(to: shell, session: session, project: project, config: config),
+                        project: project, launch: .agent),
                     session: session, project: project, agent: agentID)
                 let configuration = provider.launch(
                     binary: binary, conversation: conversation, config: config, settings: settings,

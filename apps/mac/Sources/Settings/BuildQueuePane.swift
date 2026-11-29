@@ -14,6 +14,8 @@ struct BuildQueuePane: View {
     @Environment(AppModel.self) private var app
     @State private var editor: HostSettingEditor
     @State private var idleEdit = BuildQueuePaneModel.SimIdleEdit()
+    /// `host.setUserShims` in flight.
+    @State private var userShimsBusy = false
     /// `slots.timelines` (#707): loaded on appear, again when the queue goes live, whenever its jobs change (one may
     /// have finished) and on Refresh.
     @State private var recent: SlotRecentRuns
@@ -109,13 +111,25 @@ struct BuildQueuePane: View {
                 .disabled(!editable)
                 .accessibilityIdentifier("build-queue-shims")
                 LabeledContent("User shims") {
-                    Text(verbatim: model.userShimsText).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("build-queue-user-shims")
+                    HStack(spacing: Spacing.m) {
+                        Text(verbatim: model.userShimsText).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("build-queue-user-shims")
+                        if let title = model.userShimsActionTitle, let wanted = model.userShimsWanted {
+                            Button(title) { setUserShims(wanted) }
+                                .disabled(!editable || userShimsBusy)
+                                .accessibilityIdentifier("build-queue-user-shims-action")
+                        }
+                    }
                 }
             } header: {
                 Text("Shims")
             } footer: {
-                Text("Agents and terminals run xcodebuild and swift through the host's build queue.")
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text("Agents and terminals run xcodebuild and swift through the host's build queue.")
+                    if let instruction = model.userShimsInstruction {
+                        Text(verbatim: instruction).accessibilityIdentifier("build-queue-user-shims-instruction")
+                    }
+                }
             }
             VMImageSection(host: host, editor: editor)
             if model.simIsolation != nil || model.simIdleMinutes != nil {
@@ -191,6 +205,19 @@ struct BuildQueuePane: View {
         }
         guard idleEdit.edit(minutes, host: host) != nil else { return }
         set(BuildQueuePaneModel.simIdleKey, value, readOnly: readOnly)
+    }
+
+    /// Installs or removes the user shims on the host; a refusal (a file there that isn't xcslot's, no `xcslot`) shows in the
+    /// pane's alert, success arrives by the `host.settings` event.
+    private func setUserShims(_ installed: Bool) {
+        let store = host.store, editor = editor
+        userShimsBusy = true
+        Task {
+            defer { userShimsBusy = false }
+            do { try await store.setUserShims(installed: installed) } catch {
+                editor.refuse(ErrorMessage.text(for: error), resetControls: false)
+            }
+        }
     }
 
     private func set(_ key: String, _ value: HostSettingValue, readOnly: Bool) {

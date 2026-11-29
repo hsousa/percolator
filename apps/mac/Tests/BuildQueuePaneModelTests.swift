@@ -135,4 +135,26 @@ import Testing
         let texts: Set = [BuildQueuePaneModel.userShimsInstalledText, BuildQueuePaneModel.userShimsMissingText, BuildQueuePaneModel.userShimsUnknownText]
         #expect(texts.count == 3)
     }
+
+    @Test func theUserShimsButtonAsksForTheOppositeOfTheStatus() {
+        let missing = BuildQueuePaneModel(settings: settings(user: false), pools: [])
+        #expect(missing.userShimsActionTitle == BuildQueuePaneModel.installTitle)
+        #expect(missing.userShimsWanted == true)
+        #expect(missing.userShimsInstruction == nil)
+        let installed = BuildQueuePaneModel(settings: settings(user: true), pools: [])
+        #expect(installed.userShimsActionTitle == BuildQueuePaneModel.removeTitle)
+        #expect(installed.userShimsWanted == false)
+        // Unknown (not read yet, no xcslot) or loading: no button.
+        for model in [BuildQueuePaneModel(settings: settings(user: nil), pools: []), BuildQueuePaneModel(settings: nil, pools: [])] {
+            #expect(model.userShimsActionTitle == nil)
+            #expect(model.userShimsWanted == nil)
+            #expect(model.userShimsInstruction == nil)
+        }
+    }
+
+    @Test func theInstalledShimsNameWhereToPutThemOnPATH() throws {
+        let instruction = try #require(BuildQueuePaneModel(settings: settings(user: true), pools: []).userShimsInstruction)
+        #expect(instruction == "For shells and tools started outside Percolator: put ~/.local/share/xcslot/shims first on your PATH.")
+        #expect(BuildQueuePaneModel.userShimsDirectory == "~/.local/share/xcslot/shims")
+    }
 }

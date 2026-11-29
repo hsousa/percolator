@@ -415,6 +415,15 @@ public struct HostConfig: Codable, Sendable, Equatable {
     }
 }
 
+/// `.percolator.json` `uiTests` (xcslot's, ADR 0029): `vm: false` keeps Mac UI tests off the VM, `screen: false` keeps
+/// them off this screen when no VM can run them.
+public struct UITestsConfig: Codable, Sendable, Equatable {
+    public var vm: Bool?
+    public var screen: Bool?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case vm, screen }
+}
+
 /// One config layer as written on disk; every field optional.
 public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var version: Int?
@@ -433,9 +442,12 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var disk: DiskConfig?
     public var browser: BrowserConfig?
     public var host: HostConfig?
+    /// Read by xcslot's shims, not the daemon (#1043, #1011): known here so it is no "Unknown key".
+    public var uiTests: UITestsConfig?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot, attachments, disk, browser, host
+        case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot, attachments, disk, browser, host,
+            uiTests
     }
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or

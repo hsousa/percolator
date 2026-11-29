@@ -150,7 +150,8 @@ actor TerminalSupervisor: TerminalAttaching {
     private func launchEnvironment(
         _ base: [String: String], session: Session, project: Project, config: ResolvedConfig
     ) async -> [String: String] {
-        var launch = CheckoutEnvironment.adding(to: base, session: session, project: project, config: config)
+        var launch = CheckoutEnvironment.addingUIScreen(
+            to: CheckoutEnvironment.adding(to: base, session: session, project: project, config: config), project: project, launch: .terminal)
         if let xcodeChoices { launch = await xcodeChoices.adding(to: launch, session: session, project: project, notify: nil) }
         return TerminalLaunch.environment(base: launch, config: config)
     }

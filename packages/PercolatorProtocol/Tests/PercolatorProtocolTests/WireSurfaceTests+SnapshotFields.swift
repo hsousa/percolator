@@ -1173,6 +1173,16 @@ extension WireSurfaceTests {
                 "providers", "sessions", "sidebar", "slashCommandDetails", "slashCommandUsage", "slashCommands", "usage", "vmImage",
             ],
         ],
+        154: [
+            "Project": [
+                "createdAt", "defaultAccountID", "defaultProvider", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "uiTestsScreen", "userSettings", "xcode",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "drain", "fullDiskAccess", "hostSettings", "lowSpaceVolumes", "modelCatalogs", "projects",
+                "providers", "sessions", "sidebar", "slashCommandDetails", "slashCommandUsage", "slashCommands", "usage", "vmImage",
+            ],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedProjectAndSnapshotFields() throws {
@@ -1183,7 +1193,7 @@ extension WireSurfaceTests {
             id: ProjectID(host: HostID(rawValue: "h"), local: "p"), name: "p", path: "/p", isGitRepository: true,
             trustedConfigHash: "hash", tint: "#112233", defaultAccountID: "work", agentDefaults: AgentSettings(model: "m"),
             slashCommands: [.claude: ["deploy"]], defaultProvider: .claude,
-            settings: ProjectSettings(), userSettings: ProjectUserSettings(), createdAt: Date(timeIntervalSince1970: 0), xcode: "27.2"
+            settings: ProjectSettings(), userSettings: ProjectUserSettings(), createdAt: Date(timeIntervalSince1970: 0), xcode: "27.2", uiTestsScreen: true
         )
         let snapshot = Snapshot(
             projects: [project], sessions: [], accounts: [], usage: [:], providers: [ProviderInfo.unknown("x")], modelCatalogs: [.claude: []],

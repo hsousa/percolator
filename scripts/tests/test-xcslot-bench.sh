@@ -6,7 +6,7 @@ set -uo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 bench="$here/../xcslot-bench.sh"
-xcslot="$here/../xcslot"
+xcslot=$("$here/../checkout-xcslot.sh") || { echo "FAIL building xcslot"; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0

@@ -40,10 +40,12 @@ public enum SimDestination {
     }
 
     /// nil when isolation is off (`XCSLOT_DISABLE=1`, `XCSLOT_SIM_ISOLATION=0`) or `XCSLOT_CHECKOUT` is not an absolute,
-    /// existing directory. The label falls back to that directory's name.
-    public static func checkout(environment: [String: String], isDirectory: (String) -> Bool) -> Checkout? {
-        guard environment["XCSLOT_DISABLE"] != "1", environment[isolationVariable] != "0",
-              let path = environment[checkoutVariable], path.hasPrefix("/"), isDirectory(path) else { return nil }
+    /// existing directory. Unset or empty (#1011: runs outside Percolator), `gitCheckout` (the run's git checkout root,
+    /// if any) stands in. The label falls back to that directory's name.
+    public static func checkout(environment: [String: String], isDirectory: (String) -> Bool, gitCheckout: String? = nil) -> Checkout? {
+        guard environment["XCSLOT_DISABLE"] != "1", environment[isolationVariable] != "0" else { return nil }
+        let named = environment[checkoutVariable].flatMap { $0.isEmpty ? nil : $0 }
+        guard let path = named ?? gitCheckout, path.hasPrefix("/"), isDirectory(path) else { return nil }
         let name = environment[labelVariable].flatMap { $0.isEmpty ? nil : $0 } ?? URL(fileURLWithPath: path).lastPathComponent
         return Checkout(path: path, label: label(name))
     }

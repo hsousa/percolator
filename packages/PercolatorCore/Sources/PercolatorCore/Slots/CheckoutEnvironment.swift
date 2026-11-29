@@ -7,7 +7,27 @@ enum CheckoutEnvironment {
     /// `base` without an inherited checkout (a daemon started from a session's terminal): what account, probe and namer
     /// launches get.
     static func clearing(_ base: [String: String]) -> [String: String] {
-        base.filter { $0.key != SlotsEnvironment.checkout && $0.key != SlotsEnvironment.checkoutLabel }
+        base.filter { $0.key != SlotsEnvironment.checkout && $0.key != SlotsEnvironment.checkoutLabel && $0.key != uiScreen }
+    }
+
+    /// Whether a Mac UI test without a VM may take this screen (`xcslot`'s shim: `0` refuses, `1` allows, unset = the
+    /// checkout's `.percolator.json`). `Slots` can't be imported here.
+    static let uiScreen = "XCSLOT_UI_SCREEN"
+
+    enum Launch {
+        case agent, terminal
+    }
+
+    /// `base` for a launch with the project's screen choice (#1011): `1`/`0` when set. Unset: an agent gets `0` (agents never
+    /// take the screen unless the project says so), a terminal nothing (the person's own terminals may).
+    static func addingUIScreen(to base: [String: String], project: Project, launch: Launch) -> [String: String] {
+        var environment = base
+        switch (project.uiTestsScreen, launch) {
+        case (true?, _): environment[uiScreen] = "1"
+        case (false?, _), (nil, .agent): environment[uiScreen] = "0"
+        case (nil, .terminal): environment[uiScreen] = nil
+        }
+        return environment
     }
 
     /// The session's checkout (canonical root) and label: `<project dir>-<worktree dir>`, a root session `<project dir>`.

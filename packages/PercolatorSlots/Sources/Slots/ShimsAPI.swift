@@ -3,12 +3,12 @@ import SlotsClient
 
 /// `xcslot shims install|uninstall|status --json` (ADR 0030): `ShimInstaller`'s outcomes as `api: 1` documents.
 public enum ShimsAPI {
-    public static func install(into directory: URL, xcslot: String) -> Result<SlotsShims, SlotsQueueError> {
+    public static func install(into directory: URL, xcslot: String, defaults: [String: String] = [:]) -> Result<SlotsShims, SlotsQueueError> {
         do {
-            let outcomes = try ShimInstaller.install(into: directory, xcslot: xcslot)
+            let outcomes = try ShimInstaller.install(into: directory, xcslot: xcslot, defaults: defaults)
             return .success(SlotsShims(directory: directory.path, shims: outcomes.map { outcome in
                 SlotsShims.Shim(
-                    tool: outcome.tool.rawValue, path: outcome.path,
+                    tool: outcome.name, path: outcome.path,
                     change: outcome.change == .written ? SlotsShims.Shim.written : SlotsShims.Shim.unchanged)
             }))
         } catch ShimInstallError.foreignFile(let path) {

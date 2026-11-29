@@ -38,7 +38,7 @@ import Testing
         #expect(!VMRoute.isCandidate(command, environment: [:]))
     }
 
-    @Test(arguments: [["XCSLOT_DISABLE": "1"], ["XCSLOT_VM": "0"], ["XCSLOT_TICKET": "tests:3"], ["XCSLOT_HELD": "screen"]])
+    @Test(arguments: [["XCSLOT_DISABLE": "1"], ["XCSLOT_TICKET": "tests:3"], ["XCSLOT_HELD": "screen"]])
     func theEnvironmentLeavesItAlone(environment: [String: String]) {
         #expect(!VMRoute.isCandidate(["xcodebuild", "test", "-scheme", "App"], environment: environment))
     }
@@ -51,6 +51,19 @@ import Testing
     ] as [(String?, Bool)])
     func optOut(json: String?, expected: Bool) {
         #expect(VMRoute.optedOut(json.map { Data($0.utf8) }) == expected)
+    }
+
+    /// #1011: the environment wins, then `.percolator.json` `uiTests.screen`; anything else allows the screen.
+    @Test(arguments: [
+        ([:], nil, true), ([:], #"{"uiTests": {"screen": false}}"#, false), ([:], #"{"uiTests": {"screen": true}}"#, true),
+        ([:], #"{"uiTests": {"screen": 0}}"#, true), ([:], "not json", true),
+        (["XCSLOT_UI_SCREEN": "0"], nil, false), (["XCSLOT_UI_SCREEN": "0"], #"{"uiTests": {"screen": true}}"#, false),
+        (["XCSLOT_UI_SCREEN": "1"], #"{"uiTests": {"screen": false}}"#, true),
+        (["XCSLOT_UI_SCREEN": ""], #"{"uiTests": {"screen": false}}"#, false),
+        (["XCSLOT_UI_SCREEN": "yes"], nil, true),
+    ] as [([String: String], String?, Bool)])
+    func screen(environment: [String: String], json: String?, allowed: Bool) {
+        #expect(VMRoute.screenAllowed(environment: environment, project: json.map { Data($0.utf8) }) == allowed)
     }
 }
 
@@ -263,5 +276,13 @@ import Testing
         #expect(XcodeProjectScan.workspaceProjects(data)
             == ["App/App.xcodeproj", "Libs/Lib/Lib.xcodeproj", "Other.xcodeproj", "/tmp/Abs.xcodeproj"])
         #expect(XcodeProjectScan.workspaceProjects(Data("nope".utf8)) == nil)
+    }
+
+    /// UI tests on this screen keep the VM's 3 h cap (a full suite passes 60 min), `XCSLOT_MAX_RUN` over it; other pools
+    /// take the default.
+    @Test func theScreenRunGetsTheUITestCap() {
+        #expect(VMRoute.hostRunCap(pool: "screen", environment: [:]) == ["--max-run", "10800"])
+        #expect(VMRoute.hostRunCap(pool: "screen", environment: ["XCSLOT_MAX_RUN": "90m"]) == ["--max-run", "5400"])
+        #expect(VMRoute.hostRunCap(pool: "tests", environment: [:]).isEmpty)
     }
 }

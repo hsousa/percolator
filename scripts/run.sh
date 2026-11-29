@@ -3,7 +3,7 @@
 # A running copy of the same flavor (any checkout) is quit first, so the new build is the one that opens.
 #
 # Usage:
-#   scripts/run.sh            build Debug (through xcslot) + launch
+#   scripts/run.sh            build Debug (queued by the xcslot shims) + launch
 #   scripts/run.sh --release  build Release + launch (own bundle id, daemon label, ~/.percolator; runs beside Dev)
 #   scripts/run.sh -quiet     extra args go to build.sh / xcodebuild
 set -euo pipefail

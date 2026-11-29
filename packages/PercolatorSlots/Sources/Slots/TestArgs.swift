@@ -1,5 +1,5 @@
-/// An `xcodebuild` argument list split into what only the test step takes and the rest: the Swift twin of
-/// `scripts/test-args.sh` (`split_test_args`). Keep the two lists in sync.
+/// An `xcodebuild` argument list split into what only the test step takes and the rest (`TestSplit`, `vm test`, VM
+/// routing): a new test-only `xcodebuild` option goes in these lists.
 public struct TestArgs: Equatable, Sendable {
     /// Build settings, `-configuration`, `-derivedDataPath`, `-quiet`, `-testPlan`, actions, ….
     public var build: [String]

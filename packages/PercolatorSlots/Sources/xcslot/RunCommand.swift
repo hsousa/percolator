@@ -195,7 +195,13 @@ struct RunCommand {
         held.release()  // before the (bounded) output flush: a stalled consumer must not keep the slot
         lease?.release()
         output.finish()
-        let exit = watchdog?.verdict == nil ? outcome.status : ExitCode.hung
+        var exit = watchdog?.verdict == nil ? outcome.status : ExitCode.hung
+        // A test run that exited 0 without finishing (#1011): only judged when all its output was captured (the summary
+        // may be on either fd).
+        let unfinished = exit == 0 && output.capturesAll
+            ? output.summary().flatMap { TestExitGuard.failure(command: options.command, environment: environment, facts: $0.testFacts) }
+            : nil
+        if unfinished != nil { exit = 1 }
         let ran = max(0, Date().timeIntervalSince(ticket.admittedAt ?? Date()))
         timeline?.finish([TimelineEvent(at: Date(), kind: .exit, exit: exit, seconds: ran)])
         // Failed tests only when the output was parsed: nil = unknown, never "none failed".
@@ -210,8 +216,9 @@ struct RunCommand {
             return ExitCode.hung
         }
         if let sig = outcome.cooperativeSignal { ChildProcess.propagateTerminalSignal(sig) }
-        checkSimulators(after: outcome.status, relay: relay)
-        return outcome.status
+        if let unfinished { BoundedStderr(wall: 3).write(unfinished) }
+        checkSimulators(after: exit, relay: relay)
+        return exit
     }
 
     /// A failed run, not one ended by a signal (128+n), may mean a reused simulator lost its runtime (#1030). The

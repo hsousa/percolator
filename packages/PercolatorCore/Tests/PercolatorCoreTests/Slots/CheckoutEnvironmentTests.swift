@@ -49,9 +49,30 @@ import Testing
         #expect(environment["XCSLOT_SIM_ISOLATION"] == "0")
     }
 
-    @Test func clearingDropsOnlyAnInheritedCheckout() {
-        let base = ["XCSLOT_CHECKOUT": "/stale", "XCSLOT_CHECKOUT_LABEL": "stale", "XCSLOT_SIM_ISOLATION": "0", "PATH": "/bin"]
+    @Test func clearingDropsOnlyAnInheritedCheckoutAndScreenChoice() {
+        let base = ["XCSLOT_CHECKOUT": "/stale", "XCSLOT_CHECKOUT_LABEL": "stale", "XCSLOT_SIM_ISOLATION": "0", "XCSLOT_UI_SCREEN": "1", "PATH": "/bin"]
         #expect(CheckoutEnvironment.clearing(base) == ["XCSLOT_SIM_ISOLATION": "0", "PATH": "/bin"])
+    }
+
+    private static func project(uiTestsScreen: Bool?) -> Project {
+        Project(id: ProjectID(host: HostID(rawValue: "local")), name: "p", path: "/nowhere/app", isGitRepository: false, uiTestsScreen: uiTestsScreen)
+    }
+
+    /// Agents never take the screen unless the project says so (#1011): unset is `0`.
+    @Test(arguments: [(true as Bool?, "1"), (false, "0"), (nil, "0")] as [(Bool?, String)])
+    func anAgentLaunchGetsTheProjectsScreenChoiceOrZero(choice: Bool?, expected: String) {
+        let environment = CheckoutEnvironment.addingUIScreen(
+            to: ["XCSLOT_UI_SCREEN": "stale", "PATH": "/bin"], project: Self.project(uiTestsScreen: choice), launch: .agent)
+        #expect(environment == ["XCSLOT_UI_SCREEN": expected, "PATH": "/bin"])
+    }
+
+    /// A terminal is the person's: unset leaves the checkout's `.percolator.json` to decide (no variable).
+    @Test(arguments: [(true as Bool?, "1" as String?), (false, "0"), (nil, nil)] as [(Bool?, String?)])
+    func aTerminalLaunchGetsTheChoiceOnlyWhenSet(choice: Bool?, expected: String?) {
+        let environment = CheckoutEnvironment.addingUIScreen(
+            to: ["PATH": "/bin"], project: Self.project(uiTestsScreen: choice), launch: .terminal)
+        #expect(environment["XCSLOT_UI_SCREEN"] == expected)
+        #expect(environment["PATH"] == "/bin")
     }
 }
 

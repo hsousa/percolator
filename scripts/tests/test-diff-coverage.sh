@@ -71,7 +71,7 @@ check "a tools/ package: exit 1 for its uncovered line" $([[ $rc -eq 1 ]]; echo 
 check "a tools/ package: reports its line" $(grep -qx 'tools/Tool/Sources/Tool/T.swift:2: check()' "$work/out"; echo $?)
 rm -rf "$repo/tools"
 
-# The coverage run itself (#411), with stubs: the repo's scripts/test.sh and scripts/xcslot, `swift` and `xcrun` on PATH.
+# The coverage run itself (#411), with stubs: the repo's scripts/test.sh, `swift` and `xcrun` on PATH.
 # Every stub logs to $work/log. test.sh writes one profraw next to LLVM_PROFILE_FILE (none with STUB_NO_PROFRAW) and
 # with STUB_STRAY also default.profraw in the package dir (a child spawned without LLVM_PROFILE_FILE), and
 # exits STUB_TEST_RC; xcrun llvm-cov prints $work/cov.lcov.
@@ -85,14 +85,6 @@ echo "test.sh $* PROFILE=${LLVM_PROFILE_FILE-unset}" >> "$STUB_LOG"
 [[ -z "${STUB_STRAY_AT:-}" ]] || { mkdir -p "$(dirname "$(dirname "$0")/../$STUB_STRAY_AT")"; touch "$(dirname "$0")/../$STUB_STRAY_AT"; }
 exit "${STUB_TEST_RC:-0}"
 STUB
-cat > "$repo/scripts/xcslot" << 'STUB'
-#!/usr/bin/env bash
-ticket=()
-while [[ $# -gt 0 && "$1" != -- ]]; do ticket+=("$1"); shift; done
-shift
-echo "xcslot ${ticket[*]} -- $1 MAX_RUN=${XCSLOT_MAX_RUN-unset}" >> "$STUB_LOG"
-exec "$@"
-STUB
 cat > "$work/bin/swift" << 'STUB'
 #!/usr/bin/env bash
 echo "swift $*" >> "$STUB_LOG"
@@ -103,16 +95,16 @@ cat > "$work/bin/xcrun" << 'STUB'
 echo "xcrun $*" >> "$STUB_LOG"
 case "$1" in
   llvm-profdata) while [[ $# -gt 0 && "$1" != -o ]]; do shift; done; touch "$2" ;;
-  llvm-cov) cat "$STUB_LCOV"; exit "${STUB_EXPORT_RC:-0}" ;;
+  llvm-cov) [[ -z "${STUB_EXPORT_HANGS:-}" ]] || exec sleep 31.7; cat "$STUB_LCOV"; exit "${STUB_EXPORT_RC:-0}" ;;
 esac
 STUB
-chmod +x "$repo/scripts/test.sh" "$repo/scripts/xcslot" "$work/bin/"*
+chmod +x "$repo/scripts/test.sh" "$work/bin/"*
 covrun() { # covrun <env assignments...> -- <diff-coverage args>; sets $rc, log in $work/log
   : > "$work/log"
   local assignments=()
   while [[ "$1" != -- ]]; do assignments+=("$1"); shift; done
   shift
-  (cd "$repo" && env -u XCSLOT_MAX_RUN PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" STUB_BIN="$work/products" \
+  (cd "$repo" && env -u PERCOLATOR_COVERAGE_EXPORT_CAP PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" STUB_BIN="$work/products" \
     STUB_LCOV="$work/cov.lcov" ${assignments[@]+"${assignments[@]}"} "$script" --base "$base" "$@" Pkg) > "$work/out" 2>&1
   rc=$?
 }
@@ -128,9 +120,7 @@ check "run: tests instrument through compiler flags in .build/coverage, profiles
 logged "^swift build --package-path $repo/packages/Pkg --scratch-path $scratch --show-bin-path\$"
 check "run: test bundles come from the coverage scratch path" $?
 ! logged 'enable-code-coverage'; check "run: never --enable-code-coverage (SwiftPM's unbounded JSON export)" $?
-logged "^xcslot run --pool tests --weight 1 --label coverage Pkg -- bash MAX_RUN=10m\$"
-check "run: merge + export queue in pool tests, not xcode (#759: seconds of work waited minutes behind builds; weight 1, label 'coverage Pkg', 10m cap)" $?
-[[ $(grep -c '^xcslot' "$work/log") == 1 ]]; check "run: one ticket for merge + export" $?
+! logged '^xcslot'; check "run: merge + export run unqueued (#1011: seconds of CPU; capped in the script)" $?
 logged "^xcrun llvm-profdata merge -sparse -o $covdir/coverage.profdata $covdir/raw\$"; check "run: merges the raw profiles" $?
 logged "^xcrun llvm-cov export -format=lcov --skip-functions -instr-profile $covdir/coverage.profdata .*$work/products/PkgTests.xctest/Contents/MacOS/PkgTests\$"
 check "run: lcov export of the merged profile over the test bundles" $?
@@ -141,19 +131,18 @@ check "--no-run: exit 0 from the last run's profile" $([[ $rc -eq 0 ]]; echo $?)
 ! logged 'llvm-profdata'; check "--no-run: merges nothing" $?
 logged "^swift build --package-path $repo/packages/Pkg --scratch-path $scratch --show-bin-path\$"
 check "--no-run: test bundles from the coverage scratch path" $?
-logged "^xcslot run --pool tests --weight 1 --label coverage Pkg -- bash MAX_RUN=10m\$" \
-  && logged "^xcrun llvm-cov export -format=lcov --skip-functions -instr-profile $covdir/coverage.profdata "
-check "--no-run: the export of the kept profile still queues" $?
+logged "^xcrun llvm-cov export -format=lcov --skip-functions -instr-profile $covdir/coverage.profdata "
+check "--no-run: the kept profile is still exported" $?
 
 touch "$covdir/raw/stale.profraw"
 covrun STUB_TEST_RC=1 --
 check "run: failing tests exit 2" $([[ $rc -eq 2 ]]; echo $?)
-! logged '^xcslot'; check "run: failing tests export nothing" $?
+! logged "llvm-cov export"; check "run: failing tests export nothing" $?
 [[ ! -e "$covdir/raw/stale.profraw" ]]; check "run: starts from an empty profile folder" $?
 
 covrun STUB_NO_PROFRAW=1 --
 check "run: no profile written exits 2" $([[ $rc -eq 2 ]]; echo $?)
-! logged '^xcslot'; check "run: no profile written exports nothing" $?
+! logged "llvm-cov export"; check "run: no profile written exports nothing" $?
 
 # A child spawned without LLVM_PROFILE_FILE writes default.profraw into its cwd, the package dir (#468).
 stray="$repo/packages/Pkg/default.profraw"
@@ -161,7 +150,7 @@ covrun STUB_STRAY=1 --
 check "run: a profile left in the package dir exits 2" $([[ $rc -eq 2 ]]; echo $?)
 grep -q "packages/Pkg/default.profraw" "$work/out" && grep -q 'llvm-profdata show --all-functions' "$work/out"
 check "run: names the stray profile and how to find its binary" $?
-! logged '^xcslot'; check "run: a stray profile exports nothing" $?
+! logged "llvm-cov export"; check "run: a stray profile exports nothing" $?
 touch -t 202001010000 "$stray"
 covrun --
 check "run: a stray profile older than the run is not this run's" $([[ $rc -eq 0 ]]; echo $?)
@@ -181,10 +170,28 @@ covrun STUB_EXPORT_RC=1 --
 check "run: a failed export exits 2" $([[ $rc -eq 2 ]]; echo $?)
 grep -q 'merging or exporting the coverage failed (exit 1;' "$work/out"; check "run: a failed export names its exit status" $?
 
+covrun STUB_EXPORT_HANGS=1 PERCOLATOR_COVERAGE_EXPORT_CAP=1 --
+check "run: an export past the cap is killed and exits 2" $([[ $rc -eq 2 ]]; echo $?)
+grep -q 'merging or exporting the coverage failed (exit 143; 143 = past the 1 s cap)' "$work/out"; check "run: the cap names itself" $?
+! pgrep -f "sleep 31.7" > /dev/null; check "run: nothing of the export is left" $?
+
+# Stopped during the export (a terminal's Ctrl-C, a TERM): the export's own process groups go too. TERM here: a background
+# job starts with SIGINT ignored, which bash can't trap.
+rm -rf "$covdir"
+(cd "$repo" && exec env PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" STUB_BIN="$work/products" STUB_LCOV="$work/cov.lcov" \
+  STUB_EXPORT_HANGS=1 "$script" --base "$base" Pkg) > "$work/out" 2>&1 &
+stopped=$!
+for _ in $(seq 100); do pgrep -f "sleep 31.7" > /dev/null && break; sleep 0.1; done
+kill -TERM "$stopped"
+wait "$stopped"; rc=$?
+check "run: a stopped run exits 130" $([[ $rc -eq 130 ]]; echo $?)
+for _ in $(seq 50); do pgrep -f "sleep 31.7" > /dev/null || break; sleep 0.1; done
+! pgrep -f "sleep 31.7" > /dev/null; check "run: a stopped run leaves nothing of the export" $?
+
 rm -rf "$covdir"
 covrun -- --no-run
 check "--no-run without a profile exits 2" $([[ $rc -eq 2 ]]; echo $?)
-! logged '^xcslot'; check "--no-run without a profile queues nothing" $?
+! logged "llvm-cov export"; check "--no-run without a profile exports nothing" $?
 
 echo "diff-coverage: $failures failures"
 [[ $failures -eq 0 ]]

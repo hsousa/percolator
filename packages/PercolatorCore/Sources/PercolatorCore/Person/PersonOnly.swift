@@ -24,6 +24,12 @@ public enum PersonOnly: Hashable, Sendable {
             .approvable(summary: "Create a session with its own permission mode")
         case .projectUpdateSetting(let params) where params.key == .permissionMode:
             .approvable(summary: "Change a project's default permission mode")
+        case .hostSetUserShims(let params):
+            .approvable(summary: params.installed ? "Install the xcslot shims for every build you start" : "Remove the xcslot shims")
+        // `true` lets agents take the screen for UI tests; nil hands terminals back to the repo's file. `false` only tightens.
+        case .projectSetUITestsScreen(let params) where params.allowed != false:
+            .approvable(summary: params.allowed == true
+                ? "Let this project's UI tests take this Mac's screen" : "Reset where this project's UI tests may run")
         case .hostSetSetting(let params): .approvable(summary: hostSettingSummary(params.key, params.value))
         default: nil
         }

@@ -16,6 +16,16 @@ extension SessionManager {
         return try await store.updateProject(params.projectID) { $0.xcode = value }
     }
 
+    /// `project.setUITestsScreen` (#1011): whether the project's UI tests may take this Mac's screen without a VM (nil
+    /// clears); the same value is a no-op (no upsert).
+    public func setProjectUITestsScreen(_ params: ProjectUITestsScreenParams) async throws -> Project {
+        guard let current = await store.project(params.projectID), !removingProjects.contains(params.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        guard current.uiTestsScreen != params.allowed else { return current }
+        return try await store.updateProject(params.projectID) { $0.uiTestsScreen = params.allowed }
+    }
+
     /// `session.setXcode`: stores a version or build over the project's (nil clears); archived `invalidRequest`.
     public func setSessionXcode(_ params: SessionXcodeParams) async throws -> Session {
         let value = try XcodeChoices.validated(params.xcode)

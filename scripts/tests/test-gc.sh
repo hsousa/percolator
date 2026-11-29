@@ -6,7 +6,8 @@ set -uo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 gc="$here/../gc.sh"
-xcslot="$here/../xcslot"
+xcslot=$("$here/../checkout-xcslot.sh") || { echo "FAIL building xcslot"; exit 1; }
+export GC_XCSLOT=$xcslot
 # A physical path: git prints worktrees that way.
 work=$(cd -- "$(mktemp -d)" && pwd -P)
 holders=()
@@ -144,7 +145,7 @@ cat > "$work/bin/tart" << 'STUB'
 #!/usr/bin/env bash
 if [[ "$1" == list ]]; then
   echo "Source Name              Disk   Size  Accessed   State"
-  [[ -n "${STUB_NO_GOLDEN:-}" ]] || echo "local  percolator-golden 140 GB 90 GB 1 hour ago stopped"
+  [[ -n "${STUB_NO_GOLDEN:-}" ]] || echo "local  xcslot-golden-27C5001 140 GB 90 GB 1 hour ago stopped"
   echo "local  percolator-keep-vm3 140 GB 90 GB 1 hour ago stopped"
   echo "OCI    ghcr.io/cirruslabs/macos-golden-gate-xcode:27.2 140 GB 60 GB 2 days ago stopped"
   echo "OCI    ghcr.io/cirruslabs/macos-golden-gate-xcode@sha256:abc 140 GB 60 GB 2 days ago stopped"

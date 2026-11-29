@@ -263,6 +263,17 @@ import Testing
         #expect(runner.calls.allSatisfy { $0.environment == ["HOME": "/h"] })
     }
 
+    @Test func theUserRequestsTakeNoDirectoryAndRunInTheGivenEnvironment() async {
+        let runner = Runner(stdout: "{}")
+        let environment = ["HOME": "/h", "XCSLOT_HOME": "/home/xcslot", "XCSLOT_SIM_PREFIX": "ptr-"]
+        let control = XcslotShimsControl(binary: URL(filePath: "/x/xcslot"), runner: runner, environment: environment)
+        for request in [ShimsRequest.installUser, .uninstallUser] { _ = await control.run(request) }
+        #expect(runner.calls.map(\.arguments) == [
+            ["shims", "install", "--json", "--api", "1"], ["shims", "uninstall", "--json", "--api", "1"],
+        ])
+        #expect(runner.calls.allSatisfy { $0.environment == environment })
+    }
+
     @Test func aCommandThatCantRunHasNoAnswerAndAFailedOneKeepsItsDocument() async {
         #expect(await control(Runner(stdout: nil)).run(.userStatus) == nil)
         let error = #"{"api":1,"kind":"error"}"#

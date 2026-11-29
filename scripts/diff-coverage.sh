@@ -90,18 +90,31 @@ if [[ -z "$lcov" ]]; then
   done
   [[ ${#objects[@]} -gt 0 ]] || { echo "diff-coverage: no test bundle in $bin" >&2; exit 2; }
   lcov="$work/coverage.lcov"
-  # One ticket for merge + export, pool tests (#759): seconds of CPU, < 100 MB; in the xcode pool it waited minutes
-  # behind builds. Cap via env, not --max-run: an older xcslot on PATH rejects the flag.
+  # Merge + export, unqueued (#1011): seconds of CPU, < 100 MB (#411, #759). Capped at
+  # PERCOLATOR_COVERAGE_EXPORT_CAP seconds (600): a hung export must not hold the verify run. Each in its own process
+  # group, so the kill reaches the tool and the cap's sleep goes with its subshell.
+  rc=0 export_pid="" cap_pid=""
+  # Their own groups miss a terminal's Ctrl-C: pass it on (set before either starts).
+  trap 'kill -TERM -- ${export_pid:+"-$export_pid"} ${cap_pid:+"-$cap_pid"} 2> /dev/null; exit 130' INT TERM
+  set -m
   # shellcheck disable=SC2016
-  rc=0
-  XCSLOT_MAX_RUN=10m "$root/scripts/xcslot" run --pool tests --weight 1 --label "coverage $package" -- bash -c '
+  bash -c '
       set -e
       [[ -z "$1" ]] || xcrun llvm-profdata merge -sparse -o "$2" "$1"
       shift
       exec xcrun llvm-cov export -format=lcov --skip-functions -instr-profile "$@"' _ "$raw" "$profdata" \
-    -ignore-filename-regex '(/Tests/|/\.build/)' "${objects[@]}" > "$lcov" || rc=$?
+    -ignore-filename-regex '(/Tests/|/\.build/)' "${objects[@]}" > "$lcov" &
+  export_pid=$!
+  (sleep "${PERCOLATOR_COVERAGE_EXPORT_CAP:-600}"; kill -TERM -- "-$export_pid" 2> /dev/null) &
+  cap_pid=$!
+  set +m
+  # The braces take bash's own "Terminated" job notice.
+  { wait "$export_pid"; } 2> /dev/null || rc=$?
+  kill -TERM -- "-$cap_pid" 2> /dev/null || true
+  wait "$cap_pid" 2> /dev/null || true
+  trap - INT TERM
   if [[ $rc -ne 0 ]]; then
-    echo "diff-coverage: merging or exporting the coverage failed (exit $rc; 124 = xcslot killed it, 75 = queue full)" >&2
+    echo "diff-coverage: merging or exporting the coverage failed (exit $rc; 143 = past the ${PERCOLATOR_COVERAGE_EXPORT_CAP:-600} s cap)" >&2
     exit 2
   fi
 fi

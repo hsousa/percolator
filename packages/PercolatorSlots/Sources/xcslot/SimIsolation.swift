@@ -17,11 +17,10 @@ enum SimIsolation {
     }
 
     static func rewrite(_ command: [String], environment: [String: String]) -> Rewrite {
-        guard let checkout = SimDestination.checkout(environment: environment, isDirectory: SimCommand.directoryExists) else {
-            return Rewrite(command: command)
-        }
         let requests = SimDestination.requests(command: command)
-        guard !requests.isEmpty else { return Rewrite(command: command) }
+        guard !requests.isEmpty, let checkout = SimDestination.checkout(
+            environment: environment, isDirectory: SimCommand.directoryExists, gitCheckout: SimCommand.gitCheckout()
+        ) else { return Rewrite(command: command) }
         let sims = SlotStore(root: SlotStore.defaultRoot(environment: environment)).sims
         let worktree = Paths.canonical(checkout.path)
         let prefix = SimDestination.prefix(environment: environment)

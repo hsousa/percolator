@@ -316,6 +316,75 @@ import Testing
         #expect(await service.deviceStates().isEmpty)
     }
 
+    /// #1103: attached in the second the Duo booted, the hello saw one screen. The worker's frame source finds both
+    /// later and announces it with a `pose` event: the capabilities are re-read, the device becomes foldable.
+    @Test func aPoseFromAWorkerWithoutFoldRereadsItsCapabilities() async throws {
+        let worker = StubWorker(capabilities: ["hid", "rotation", "framebuffer"])
+        await worker.setReply("foldStatus", result: ["angle": "180.000", "screen": "inner", "degrees": "0"])
+        let service = make(worker)
+        let pushes = PushCounter()
+        await service.setOnChange { await pushes.bump() }
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        await worker.setCapabilities(["hid", "rotation", "framebuffer", "fold"])
+        let before = await pushes.count
+        await worker.emit(pose(0, "inner", 180))
+        await service.settlePoseEvents()
+        await service.awaitCapabilityRefresh(udid: Self.udid)
+        #expect(await worker.invalidations == 1)
+        let state = try #require(await service.deviceStates().first)
+        #expect(state.foldable == true && state.hinge == 180)
+        #expect(await pushes.count >= before + 1)
+        try await service.fold(fold(90), connection: nil)
+    }
+
+    /// A pose from a worker that already has `fold` is a plain pose: no capability re-read.
+    @Test func aPoseFromAFoldableWorkerDoesNotRereadCapabilities() async throws {
+        let worker = await foldable()
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        await worker.emit(pose(0, "cover", 0))
+        await service.settlePoseEvents()
+        await service.awaitCapabilityRefresh(udid: Self.udid)
+        #expect(await worker.invalidations == 0)
+    }
+
+    /// A tool-only attach runs no frame pump (no pose events): a fold refused for a missing `fold` re-reads the hello
+    /// once first, so a Duo whose hello came during boot folds.
+    @Test func aFoldWithoutTheCapabilityRereadsTheHelloOnceBeforeRefusing() async throws {
+        let worker = StubWorker(capabilities: ["hid", "rotation"])
+        await worker.setReply("foldStatus", result: ["angle": "180.000", "screen": "inner", "degrees": "0"])
+        await worker.setReply("fold", result: ["angle": "90.000", "screen": "inner", "degrees": "0"])
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        await worker.setCapabilities(["hid", "rotation", "fold"])
+        try await service.fold(fold(90), connection: nil)
+        #expect(await worker.invalidations == 1)
+        #expect(await service.hinge(udid: Self.udid) == 90)
+    }
+
+    @Test func aStillNonFoldableDeviceIsRefusedAfterOneReread() async throws {
+        let worker = StubWorker(capabilities: ["hid", "rotation"])
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        #expect(await code { try await service.fold(fold(90), connection: nil) } == .simulatorUnavailable)
+        #expect(await worker.invalidations == 1)
+        #expect(await worker.requests.contains { $0.op == "fold" } == false)
+    }
+
+    @Test func aWorkerDetachedDuringTheFoldsRereadRecordsNothing() async throws {
+        let worker = StubWorker(capabilities: ["hid", "rotation"])
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        await worker.setCapabilities(["hid", "rotation", "fold"])
+        await worker.holdNextCapabilities()
+        let folding = Task { try await service.fold(fold(90), connection: nil) }
+        await worker.waitUntilHelloHeld()
+        try await service.detach(device)
+        await worker.releaseCapabilities()
+        #expect(await failure(folding)?.code == .simulatorUnavailable)
+        #expect(await worker.requests.contains { $0.op == "fold" } == false)
+    }
+
     @Test func aWorkerReplacedAcrossTheFoldRecordsNothing() async throws {
         let worker = await foldable(hangOps: ["fold"])
         let service = make(worker)

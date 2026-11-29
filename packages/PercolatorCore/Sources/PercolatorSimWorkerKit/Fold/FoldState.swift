@@ -27,6 +27,8 @@ public final class FoldState: @unchecked Sendable, FrameDisplayChoosing {
     private var orientationHook: (@Sendable (String, DeviceOrientation) async throws -> Void)?
     private var lastFollow: ContinuousClock.Instant?
     private var following = false
+    /// Set while a follow runs that started with fewer than two screens known: its first pose is sent, not only seeded.
+    private var announcing = false
     private var poseHoldUntil: ContinuousClock.Instant?
     private var sink: (@Sendable (WorkerPoseEvent) -> Void)?
     private var trackedHook: (@Sendable () -> DeviceOrientation)?
@@ -57,6 +59,10 @@ public final class FoldState: @unchecked Sendable, FrameDisplayChoosing {
 
     /// Minimum time between two `followLitScreen` looks (each samples the screens' pixels).
     public static let followInterval: Duration = .milliseconds(500)
+
+    /// Minimum time between two looks while no look has found two screens (also every single-screen device's pace: a
+    /// look there only lists the displays, no pixels).
+    public static let discoverInterval: Duration = .seconds(2)
 
     public init() {}
 
@@ -149,19 +155,28 @@ public final class FoldState: @unchecked Sendable, FrameDisplayChoosing {
         set { lock.withLock { followHook = newValue } }
     }
 
-    /// One look at most every `followInterval`, one at a time; only on a foldable (a look found two screens).
-    public func followLitScreen() async {
-        let now = ContinuousClock.now
+    /// One look at a time: on a foldable (a look found two screens) at most every `followInterval`; before that at most
+    /// every `discoverInterval` (#1103: a hello answered as the device booted saw fewer screens with a framebuffer, and
+    /// without another look the picture stayed on the main-class display, the Duo's unlit one). The look that first
+    /// finds two screens is announced (`publishPoseChange` sends even the first pose): the daemon re-reads `fold`.
+    public func followLitScreen() async { await followLitScreen(now: .now) }
+
+    func followLitScreen(now: ContinuousClock.Instant) async {
         let hook: (@Sendable () async -> Void)? = lock.withLock {
-            guard current.screens.count >= 2, !following, let followHook else { return nil }
-            if let lastFollow, now - lastFollow < Self.followInterval { return nil }
+            guard !following, let followHook else { return nil }
+            let discovering = current.screens.count < 2
+            if let lastFollow, now - lastFollow < (discovering ? Self.discoverInterval : Self.followInterval) { return nil }
             following = true
+            announcing = discovering
             lastFollow = now
             return followHook
         }
         guard let hook else { return }
         await hook()
-        lock.withLock { following = false }
+        lock.withLock {
+            following = false
+            announcing = false
+        }
     }
 
     public func litScreenID() -> UInt32? { Self.litScreenID(snapshot) }
@@ -207,8 +222,8 @@ extension FoldState {
                                angle: (hinge * 1000).rounded() / 1000)
     }
 
-    /// Sends the pose when it differs from the last one seen. The first pose seen only seeds. Called after every look and
-    /// every pose read; never during an own op.
+    /// Sends the pose when it differs from the last one seen. The first pose seen only seeds, except inside a discovering
+    /// follow (`announcing`). Called after every look and every pose read; never during an own op.
     func publishPoseChange() {
         publishLock.withLock {
             let tracked = trackedOrientation()
@@ -216,7 +231,7 @@ extension FoldState {
                 guard ownOps == 0, let pose = Self.pose(current, tracked: tracked) else { return nil }
                 let previous = lastPose
                 lastPose = pose
-                guard let previous, previous != pose, let sink else { return nil }
+                guard previous.map({ $0 != pose }) ?? announcing, let sink else { return nil }
                 return (sink, pose)
             }
             if let send { send.sink(send.pose) }

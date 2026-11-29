@@ -1,0 +1,1 @@
+FIXED mac: An iPhone Duo simulator opened as it boots now shows its live screen in the simulator tab instead of staying black, and folds instead of answering that it can't be folded. (#1103)

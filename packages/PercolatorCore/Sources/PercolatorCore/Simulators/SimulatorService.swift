@@ -169,9 +169,14 @@ actor SimulatorService {
     /// A worker `pose` event (a rotation or fold made outside Percolator): updates `folds[udid]` only while the worker that
     /// sent it is still the registered one (`token`: a detached, replaced or torn-down worker records nothing, nothing is
     /// resurrected) and has `fold`. Never touches `orientations` (the device rotation replayed to new workers). Pushes
-    /// only when the record changed.
+    /// only when the record changed. From a worker whose hello lacked `fold` (answered as the device booted, #1103: its
+    /// frame source found both screens later and announces them) the capabilities are re-read instead.
     private func applyPose(udid: String, token: Int, event: SimWorkerEvent) async {
-        guard event.event == "pose", workerTokens[udid] == token, workerCapabilities[udid]?.contains("fold") == true else { return }
+        guard event.event == "pose", workerTokens[udid] == token else { return }
+        guard workerCapabilities[udid]?.contains("fold") == true else {
+            rederiveCapabilities(udid: udid)
+            return
+        }
         var record = folds[udid] ?? SimulatorFoldRecord()
         let before = record
         record.apply(event)
@@ -699,16 +704,25 @@ actor SimulatorService {
     /// checked before anything else); the device must be attached (and held by the caller) and have the `fold` capability.
     /// Records the reply's `angle` (the worker's settled value), `screen` and `degrees` (the lit screen's picture turn);
     /// a worker detached or replaced across the await records nothing. A refusal (the helper may have stopped mid-ease)
-    /// re-reads `foldStatus` before it is thrown, so the recorded hinge is the worker's.
+    /// re-reads `foldStatus` before it is thrown, so the recorded hinge is the worker's. Without `fold` the hello is
+    /// re-read once before refusing (#1103: one answered as the device booted saw one screen; a tool-only attach has no
+    /// frame pump to announce the second).
     func fold(_ params: SimulatorFoldParams, connection: UUID?) async throws {
         guard SimulatorFoldRecord.validHinge(params.angle) else {
             throw ProtocolError(code: .invalidRequest, message: "Invalid hinge angle")
         }
         let worker = try heldWorker(params.udid, connection: connection, refusal: "Attach the simulator first")
+        let token = workerTokens[params.udid]
+        if workerCapabilities[params.udid]?.contains("fold") != true {
+            rederiveCapabilities(udid: params.udid)
+            await awaitCapabilityRefresh(udid: params.udid)
+            guard token != nil, workerTokens[params.udid] == token else {
+                throw ProtocolError(code: .simulatorUnavailable, message: "The simulator was detached while folding")
+            }
+        }
         guard workerCapabilities[params.udid]?.contains("fold") == true else {
             throw ProtocolError(code: .simulatorUnavailable, message: "This simulator can't be folded")
         }
-        let token = workerTokens[params.udid]
         let reply = try await worker.send(SimWorkerRequest(
             op: "fold", args: ["angle": SimulatorFoldRecord.argument(params.angle), "ms": Self.foldMilliseconds]))
         guard token != nil, workerTokens[params.udid] == token else {

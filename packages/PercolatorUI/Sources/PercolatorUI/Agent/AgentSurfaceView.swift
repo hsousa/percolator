@@ -23,6 +23,8 @@ public struct AgentSurfaceView: View {
     let slot: (@MainActor () -> SlotStatus?)?
     let context: (@MainActor () -> ContextUsage?)?
     let onPick: ((AgentSettings) async -> Void)?
+    /// A refused pick the toolbar shows itself (#1077, iOS); nil: none, or the host shows it.
+    let pickRefusal: PickRefusal?
     let onClear: (() async throws -> Void)?
     let sessionHooks: SessionSlashHooks
     let projectCommands: [String]?
@@ -115,6 +117,7 @@ public struct AgentSurfaceView: View {
         statusBar: StatusBarModel.Input? = nil, slot: (@MainActor () -> SlotStatus?)? = nil,
         context: (@MainActor () -> ContextUsage?)? = nil,
         onPick: ((AgentSettings) async -> Void)? = nil,
+        pickRefusal: PickRefusal? = nil,
         onClear: (() async throws -> Void)? = nil,
         sessionHooks: SessionSlashHooks = SessionSlashHooks(),
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
@@ -162,6 +165,7 @@ public struct AgentSurfaceView: View {
         self.slot = slot
         self.context = context
         self.onPick = onPick
+        self.pickRefusal = pickRefusal
         self.onClear = onClear
         self.sessionHooks = sessionHooks
         self.limitAccountName = limitAccountName
@@ -182,10 +186,12 @@ public struct AgentSurfaceView: View {
     private var toolbar: ComposerToolbar? {
         guard let statusBar, let onPick else { return nil }
         let open = TasksGating.gated(onOpenTasks, provider: provider)
-        return ComposerToolbar(
+        var toolbar = ComposerToolbar(
             input: statusBar, context: context, onPick: onPick, state: surface.statusBar,
             runningTasks: { [session] in session.tasks.filter(\.isRunning).count },
             onOpenTasks: open.map { open in { open(nil) } }, contextActions: contextActions)
+        toolbar.refusal = pickRefusal
+        return toolbar
     }
 
     /// The gauge menu's facts and commands (#935). Failures go to the toast: a command sent from here is not the composer's.

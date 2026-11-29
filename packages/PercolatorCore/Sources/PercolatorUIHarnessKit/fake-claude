@@ -1,7 +1,7 @@
 #!/bin/zsh -f
 # The recorded fake `claude` of the iOS UI lane (#982, `FixtureSpec.fakeClaudeTurn`): signed in, reads past the
 # daemon's unanswered control requests to the prompt, replays the turn the prompt names (`FixtureSpec.FakeTurn.prompt`)
-# and idles. Checked in and never rewritten (Gatekeeper scans each new executable once).
+# and idles, answering later control requests. Checked in and never rewritten (Gatekeeper scans each new executable once).
 [[ $1 == auth ]] && { print -r -- '{"loggedIn":true,"email":"ui@example.com"}'; exit 0 }
 fixtures=${0:A:h}/../../Tests/PercolatorCoreTests/Fixtures/claude
 while IFS= read -r input || exit 0; [[ $input == *'"type":"control_request"'* ]]; do :; done
@@ -24,4 +24,11 @@ case $input in
     sed '1,/"subtype":"can_use_tool"/d' $fixtures/ask-question-preview.jsonl ;;
   (*) cat -- $fixtures/text-turn.jsonl ;;
 esac
-while IFS= read -r input; do :; done
+# Idle: accepts every later control request (#1077: a live settings change), echoing a set permission mode.
+while IFS= read -r input; do
+  [[ $input == *'"type":"control_request"'* ]] || continue
+  rid=${input#*'"request_id":"'}; rid=${rid%%\"*}
+  payload='{}'
+  if [[ $input == *'"mode":"'* ]]; then mode=${input#*'"mode":"'}; payload='{"mode":"'${mode%%\"*}'"}'; fi
+  print -r -- '{"type":"control_response","response":{"subtype":"success","request_id":"'$rid'","response":'$payload'}}'
+done

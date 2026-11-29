@@ -153,6 +153,37 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "composer-interrupt").waitForExistence(timeout: 10), app.debugDescription)
     }
 
+    /// The settings sheet (#1077): Permissions pushes its list, a pick pops back and applies, and the chip names the
+    /// non-default mode once the fake `claude` has accepted it.
+    func testTheSettingsSheetChangesThePermissionMode() async throws {
+        let app = try await openAgent(.text)
+        XCTAssertTrue(transcriptText(app, containing: "Hello from Claude").waitForExistence(timeout: 30), app.debugDescription)
+        let chip = element(app, "composer-settings")
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(chip.label.contains("Plan"), chip.label)
+        chip.tap()
+        let permissions = element(app, "status-mode")
+        XCTAssertTrue(permissions.waitForExistence(timeout: 10), app.debugDescription)
+        permissions.tap()
+        let plan = element(app, "status-mode-plan")
+        XCTAssertTrue(plan.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(plan.isSelected)
+        plan.tap()
+        XCTAssertTrue(plan.waitForNonExistence(timeout: 10), "popped back")
+        let applied = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@ AND enabled == true", "Plan"), object: permissions)
+        XCTAssertEqual(XCTWaiter.wait(for: [applied], timeout: 30), .completed, app.debugDescription)
+        permissions.tap()
+        XCTAssertTrue(plan.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(plan.isSelected)
+        app.navigationBars.buttons.firstMatch.tap()
+        let close = element(app, "composer-settings-close")
+        XCTAssertTrue(close.waitForExistence(timeout: 10), app.debugDescription)
+        close.tap()
+        XCTAssertTrue(permissions.waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(chip.label.contains("Plan"), chip.label)
+    }
+
     func testTheTranscriptShowsTheTurnAndIsBackAfterAnotherTab() async throws {
         let fixture = try await startFixture(FixtureSpec(project: "demo", fakeClaudeTurn: .text))
         let app = launchApp(pairedWith: fixture)

@@ -115,45 +115,4 @@ struct SettingsMenuPresenter: NSViewRepresentable {
         }
     }
 }
-#else
-import SwiftUI
-
-/// The settings menu as nested SwiftUI menus (iOS, until its sheet).
-struct SettingsMenuContent: View {
-    let nodes: [SettingsMenuNode]
-    let perform: @MainActor (SettingsMenuNode.Action) -> Void
-
-    var body: some View {
-        ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in row(node) }
-    }
-
-    @ViewBuilder private func row(_ node: SettingsMenuNode) -> some View {
-        switch node.kind {
-        case .separator: Divider()
-        case .header, .note: Text(verbatim: node.title).accessibilityIdentifier(node.id ?? "")
-        case .submenu:
-            Menu {
-                // Erased: a view can't hold itself by type.
-                AnyView(SettingsMenuContent(nodes: node.children, perform: perform))
-            } label: {
-                text(node)
-            }
-            .accessibilityIdentifier(node.id ?? "")
-        case .item:
-            if case .setUp = node.action {
-                Button { node.action.map(perform) } label: { text(node) }.accessibilityIdentifier(node.id ?? "")
-            } else {
-                Toggle(isOn: Binding(get: { node.isChecked }, set: { _ in node.action.map(perform) })) { text(node) }
-                    .disabled(!node.isEnabled)
-                    .accessibilityIdentifier(node.id ?? "")
-            }
-        }
-    }
-
-    @ViewBuilder private func text(_ node: SettingsMenuNode) -> some View {
-        Text(verbatim: node.title)
-        if let detail = (node.isEnabled ? nil : node.help) ?? node.subtitle ?? node.badge { Text(verbatim: detail) }
-        if let symbol = node.symbol { Image(systemName: symbol) }
-    }
-}
 #endif

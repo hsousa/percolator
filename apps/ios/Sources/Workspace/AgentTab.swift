@@ -18,6 +18,9 @@ struct AgentTab: View {
     /// Unobserved: retargeting from the body invalidates nothing.
     @State private var lease = RetargetingLease<AgentID, AgentSession>()
     @State private var errorMessage: String?
+    /// Refused settings picks, per agent (this view is kept across agents): shown by the surface, once its settings sheet
+    /// is closed (#1077).
+    @State private var pickErrors: [AgentID: String] = [:]
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -61,8 +64,9 @@ struct AgentTab: View {
             slot: { [slots = scope.slots] in slots.status(for: sessionID) },
             context: { [weak store] in store?.context(ofAgent: agentID) },
             onPick: { settings in
-                do { try await store.setAgentSettings(agentID, settings) } catch { errorMessage = ErrorMessage.text(for: error) }
+                do { try await store.setAgentSettings(agentID, settings) } catch { pickErrors[agentID] = ErrorMessage.text(for: error) }
             },
+            pickRefusal: pickErrors[agentID].map { message in PickRefusal(message: message) { pickErrors[agentID] = nil } },
             // A refusal throws into the composer, which shows it inline.
             onClear: { try await store.clearAgent(agentID) },
             projectCommands: inputs.projectCommands,

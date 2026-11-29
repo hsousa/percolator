@@ -3,7 +3,7 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The composer bubble's toolbar row between `+` and Stop/Send (#1071): the settings chip (#1072: one menu with the model,
-/// effort and permission submenus) on the left, live status on the right (`LiveStatus`: running-tasks badge, a critical
+/// effort and permission submenus; iOS: a sheet pushing the same lists, #1077) on the left, live status on the right (`LiveStatus`: running-tasks badge, a critical
 /// plan-limit chip, the context gauge with its menu). A pick shows a spinner by the chip while `onPick` runs; `onPick`
 /// surfaces a refusal itself (the Mac app puts it in the window's alert). It re-reads the clock every 30 s, so reset times
 /// and "updated … ago" stay current. Kept across agents: per-agent state in `state` (#794).
@@ -29,6 +29,8 @@ struct ComposerToolbar: View {
     var contextActions: ContextActions?
     /// The provider + account row leading the settings menu (New Session; #900 on a running session); nil: none.
     var account: ComposerAccountRow?
+    /// A refused pick, for the host that leaves showing it to the toolbar (iOS, whose sheet an alert can't cover).
+    var refusal: PickRefusal?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -54,6 +56,10 @@ struct ComposerToolbar: View {
             .frame(width: 1)
             .accessibilityHidden(true)
         }
+        #else
+        .modifier(SettingsSheetPresentation(state: state, refusal: refusal) { [input] in
+            SettingsSheetModel(StatusBarModel(input, now: .now), account: account)
+        } perform: { perform($0) })
         #endif
         .onChange(of: StatusBarStateIdentity(state: state)) { old, _ in old.state.endPresentations() }
         .onDisappear { state.endPresentations() }
@@ -161,14 +167,8 @@ struct ComposerToolbar: View {
         let control = Button { state.requestMenu() } label: { label }
             .buttonStyle(.plain)
         #else
-        let control = Menu {
-            SettingsMenuContent(nodes: SettingsMenu.nodes(model, account: account), perform: perform)
-        } label: {
-            label
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
+        let control = Button { state.openSettingsSheet() } label: { label }
+            .buttonStyle(.plain)
         #endif
         return control
             .fixedSize()
@@ -375,14 +375,46 @@ struct ContextActions {
     /// How many times the settings menu was asked to open (a click on the chip, ⌘⇧M): the Mac presenter pops it.
     private(set) var menuRequests = 0
     var showsUsage = false
+    /// The iOS settings sheet is asked for (#1077).
+    var showsSettingsSheet = false
+    /// The sheet is on screen, its dismissal included.
+    private(set) var settingsSheetOnScreen = false
+    @ObservationIgnored private var afterSettingsSheet: (@MainActor () -> Void)?
     /// Clear's confirmation is showing (#935).
     var confirmsClear = false
 
-    /// Opens the settings menu; nothing while a pick is in flight (the chip is disabled).
+    /// Opens the settings menu (iOS: the sheet; a click, ⌘⇧M); nothing while a pick is in flight (the chip is disabled).
     func requestMenu() {
         guard pending == nil else { return }
+        #if os(macOS)
         menuRequests += 1
+        #else
+        openSettingsSheet()
+        #endif
     }
+
+    /// Opens the settings sheet; nothing while a pick is in flight (the chip is disabled).
+    func openSettingsSheet() {
+        guard pending == nil else { return }
+        showsSettingsSheet = true
+    }
+
+    func settingsSheetAppeared() { settingsSheetOnScreen = true }
+    func settingsSheetDismissed() {
+        settingsSheetOnScreen = false
+        let then = afterSettingsSheet
+        afterSettingsSheet = nil
+        then?()
+    }
+    /// Closes the sheet, then runs `then` once it is gone: nothing presents while it dismisses.
+    func closeSettingsSheet(then: @escaping @MainActor () -> Void) {
+        afterSettingsSheet = then
+        showsSettingsSheet = false
+    }
+    /// A refused pick closes the sheet so its alert can show.
+    func refusalArrived() { showsSettingsSheet = false }
+    /// An alert can't present over the sheet: only once it is off screen.
+    func showsRefusal(_ hasRefusal: Bool) -> Bool { hasRefusal && !settingsSheetOnScreen }
 
     func run(_ field: ComposerToolbar.Field, _ pick: AgentSettings, _ onPick: @escaping (AgentSettings) async -> Void) {
         pending = field
@@ -392,11 +424,14 @@ struct ContextActions {
         }
     }
 
-    /// The usage popover belongs to the toolbar showing this agent: it ends when the toolbar stops showing it, so it never
-    /// reopens on its own when the agent shows again.
+    /// The usage popover and the settings sheet belong to the toolbar showing this agent: they end when the toolbar stops
+    /// showing it, so they never reopen on their own when the agent shows again.
     func endPresentations() {
         showsUsage = false
         confirmsClear = false
+        showsSettingsSheet = false
+        settingsSheetOnScreen = false
+        afterSettingsSheet = nil
     }
 }
 
@@ -503,5 +538,6 @@ extension ComposerToolbar: @MainActor Equatable {
             && (lhs.context == nil) == (rhs.context == nil) && (lhs.source == nil) == (rhs.source == nil)
             && (lhs.runningTasks == nil) == (rhs.runningTasks == nil) && (lhs.onOpenTasks == nil) == (rhs.onOpenTasks == nil)
             && lhs.contextActions?.facts == rhs.contextActions?.facts && lhs.account?.shown == rhs.account?.shown
+            && lhs.refusal?.message == rhs.refusal?.message
     }
 }

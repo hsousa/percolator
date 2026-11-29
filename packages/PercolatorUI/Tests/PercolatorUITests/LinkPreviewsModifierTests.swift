@@ -14,10 +14,14 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct LinkPreviewsModifierTests {
     /// #974: a surface keeps its previewer for life, so the "via" name is read when a card shows.
     @Test @MainActor func thePreviewersHostNameFollowsARename() {
-        var name = "Studio"
-        let previewer = LinkPreviewer(hostName: name, lookup: { _ in .unavailable }, cached: { _ in nil }, open: { _, _ in })
-        name = "Renamed"
+        let host = Host()
+        let previewer = LinkPreviewer(hostName: host.name, lookup: { _ in .unavailable }, cached: { _ in nil }, open: { _, _ in })
+        host.name = "Renamed"
         #expect(previewer.hostName == "Renamed")
+    }
+
+    @MainActor private final class Host {
+        var name = "Studio"
     }
 
     static let a = URL(string: "https://example.com/a")!

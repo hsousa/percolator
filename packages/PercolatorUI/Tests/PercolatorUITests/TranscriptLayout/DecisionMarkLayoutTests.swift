@@ -23,11 +23,11 @@ import Testing
         #expect(ToolRowLayoutTests.texts(denied).contains("Denied"))
     }
 
-    @Test func aGroupMembersLineSaysItWhenExpanded() throws {
+    @Test func aGroupMembersLineSaysItWhenExpanded() {
         let group = ToolGroup(tools: [ToolRowLayoutTests.tool(id: "a").marked(.allowed), ToolRowLayoutTests.tool(id: "b")])
-        let layout = try #require(TranscriptLayoutBuilder.layout(
+        let layout = TranscriptLayoutBuilder.layout(
             .toolGroup(group), version: 1, context: ToolRowLayoutTests.context, pieces: TranscriptPieceCache(),
-            markdown: MarkdownBlockCache(countLimit: 50)))
+            markdown: MarkdownBlockCache(countLimit: 50))
         #expect(ToolRowLayoutTests.texts(layout).contains("Allowed"))
     }
 }

@@ -122,7 +122,7 @@ import Testing
         for expected in 1...2 {
             await clock.waitForSleepers()
             clock.advance(by: SlotNoteTicker.interval)
-            await waitFor { ticks == expected }
+            #expect(await waitFor { ticks == expected })
         }
         task.cancel()
         await task.value

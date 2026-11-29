@@ -62,7 +62,7 @@ import Testing
         let connection = try hosts.addHost(name: "one", url: HostFixtures.url("one"))
         let scopes = scopes(hosts)
         scopes.start()
-        weak var removed = scopes.scope(for: connection.ref)
+        weak let removed = scopes.scope(for: connection.ref)
         #expect(removed != nil)
         try await hosts.removeHost(try remoteID(connection))
         #expect(await HostFixtures.eventually { scopes.scope(for: connection.ref) == nil && removed == nil })

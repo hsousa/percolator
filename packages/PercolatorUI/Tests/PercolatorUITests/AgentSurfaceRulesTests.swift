@@ -24,7 +24,7 @@ import Testing
 
     /// #718: the transcript, banners and request cards line up 16 pt in at compact width, 24 pt otherwise (the Mac
     /// reports no size class).
-    @Test func theEmptyStateOnlyInvitesTypingWhereThereIsAField() {
+    @MainActor @Test func theEmptyStateOnlyInvitesTypingWhereThereIsAField() {
         #expect(AgentEmptyState.message(hasField: true) == "Message the agent below to give it its first task.")
         #expect(AgentEmptyState.message(hasField: false) == "Give it its first task from Percolator on your Mac.")
     }

@@ -92,6 +92,10 @@ import SwiftUI
     var revealedRowID: String?
     /// The call within that row (a group) the view is kept at.
     var revealedCallID: String?
+    /// The row the jump flash covers now (#871, #1085: timed here, drawn by the viewport), its timer and clock (tests).
+    var highlightedRowID: String?
+    var highlightRemoval: Task<Void, Never>?
+    var highlightClock: any Clock<Duration> = ContinuousClock()
     /// The update under way may slide a pinned view to rows it adds (#233): not a first update.
     var commitSlides = false
     /// The reply a follow may stop at (#856): the newest one added or changed live since the last width change.
@@ -152,6 +156,7 @@ import SwiftUI
         keepInMemory()
         endScrollAnimation()
         stopFollow()
+        clearHighlight()
         rowState.onChange = nil
     }
 
@@ -259,6 +264,7 @@ import SwiftUI
         loadEarlierAnchor = nil
         loadEarlierFinished = false
         revealedRowID = nil
+        clearHighlight()
         rowState.reset()
     }
 

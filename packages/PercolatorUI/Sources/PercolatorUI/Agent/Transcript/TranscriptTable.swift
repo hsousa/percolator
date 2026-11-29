@@ -157,9 +157,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// The window whose occlusion the table follows.
     weak var observedWindow: NSWindow?
     var geometryCheck = GeometryCheckState()  // #944, `TranscriptTable+Geometry`
-    var highlightState = HighlightState()  // #871, `TranscriptTable+Highlight`
-    /// Times the highlight (tests).
-    var highlightClock: any Clock<Duration> = ContinuousClock()
+    var highlightView: TranscriptHighlightView?  // #871, `TranscriptTable+Highlight`
 
     init(switchProbe: SessionSwitchProbe = .shared, layoutStore: TranscriptLayoutStore? = nil) {
         core = TranscriptHostCore(layoutStore: layoutStore)
@@ -307,7 +305,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         pendingQuestions.cells.removeAll()
         textSelection.select(nil)
         resetChrome()
-        clearHighlight()
         geometryRetargeted()
     }
 

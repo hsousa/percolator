@@ -158,6 +158,22 @@ public struct WorkspacePresentation: Equatable, Sendable {
         return TabClose.ops(closing: surface, in: layout)
     }
 
+    /// Showing `agent`'s tab for a transcript jump (#1085, the Mac's `WorkspaceActions.openAgentTab`): a closed tab opens
+    /// where tabs open (`SessionLayout.openingRegion`, its region shown at regular width), an open one shows (`showOps`).
+    /// An archived session's layout can't change: nil unless the tab shows without a change.
+    public static func agentJumpOps(_ agent: AgentID, in layout: SessionLayout, isCompact: Bool, isArchived: Bool) -> [LayoutOp]? {
+        let surface = Surface.agent(agent)
+        let ops: [LayoutOp]
+        if layout.region(of: surface) == nil {
+            let region = layout.openingRegion(for: surface)
+            let reveal: [LayoutOp] = !isCompact && layout.isCollapsed(region) ? [.setCollapsed(region, false)] : []
+            ops = [.openTab(surface, in: region, at: nil)] + reveal
+        } else {
+            ops = showOps(surface, in: layout, isCompact: isCompact)
+        }
+        return isArchived && !ops.isEmpty ? nil : ops
+    }
+
     /// Showing `surface`: at regular width its region must be on screen, so a collapsed side/bottom is revealed first.
     public static func showOps(_ surface: Surface, in layout: SessionLayout, isCompact: Bool) -> [LayoutOp] {
         guard !isCompact, let region = layout.region(of: surface), layout.isCollapsed(region) else { return [] }

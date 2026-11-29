@@ -206,6 +206,42 @@ import Testing
         #expect(WorkspacePresentation.showOps(.settings, in: layout, isCompact: false).isEmpty)
     }
 
+    // MARK: Transcript jump (#1085)
+
+    @Test func aJumpShowsAnOpenAgentTabRevealingItsRegionAtRegularWidth() {
+        var layout = SessionLayout(main: [.files], side: [.agent(Self.second)], sideCollapsed: true)
+        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: layout, isCompact: false, isArchived: false)
+            == [.setCollapsed(.side, false)])
+        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: layout, isCompact: true, isArchived: false) == [])
+        layout.sideCollapsed = false
+        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: layout, isCompact: false, isArchived: false) == [])
+    }
+
+    @Test func aJumpOpensAClosedAgentTabWhereTabsOpen() {
+        let layout = SessionLayout(main: [.agent(Self.core)])
+        let region = layout.openingRegion(for: .agent(Self.second))
+        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: layout, isCompact: true, isArchived: false)
+            == [.openTab(.agent(Self.second), in: region, at: nil)])
+    }
+
+    @Test func aJumpOpensAClosedAgentTabInACollapsedRegionShown() {
+        let layout = SessionLayout(main: [.files], side: [.diff], sideCollapsed: true)
+        let ops = WorkspacePresentation.agentJumpOps(Self.second, in: layout, isCompact: false, isArchived: false)
+        let region = layout.openingRegion(for: .agent(Self.second))
+        let reveal: [LayoutOp] = layout.isCollapsed(region) ? [.setCollapsed(region, false)] : []
+        #expect(ops == [.openTab(.agent(Self.second), in: region, at: nil)] + reveal)
+    }
+
+    /// An archived session's layout can't change: only a tab already showing (or shown by a selection) is jumped to.
+    @Test func anArchivedSessionJumpsOnlyToATabThatShows() {
+        let open = SessionLayout(main: [.agent(Self.core)], side: [.agent(Self.second)], sideCollapsed: true)
+        #expect(WorkspacePresentation.agentJumpOps(Self.core, in: open, isCompact: false, isArchived: true) == [])
+        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: open, isCompact: true, isArchived: true) == [])
+        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: open, isCompact: false, isArchived: true) == nil)
+        let closed = SessionLayout(main: [.agent(Self.core)])
+        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: closed, isCompact: true, isArchived: true) == nil)
+    }
+
     // MARK: Reveal dots
 
     @Test func aRevealOfAHiddenTabMarksItUnseenUntilShown() {

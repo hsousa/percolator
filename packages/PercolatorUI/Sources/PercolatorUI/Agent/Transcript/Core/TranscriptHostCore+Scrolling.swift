@@ -340,7 +340,36 @@ extension TranscriptHostCore {
         revealedCallID = groupID == nil ? nil : reveal.rowID
         if let groupID { rowState.setExpanded(groupID, true) }
         scrollToRevealed(index)
-        viewport.highlight(rowID: id)
+        highlight(rowID: id)
+    }
+
+    static let highlightDuration = Duration.milliseconds(1600)
+    static let highlightFade = 0.4
+
+    /// Flashes row `id`: shown at once, faded after `highlightDuration` (Reduce Motion: no fade), then gone; replaces
+    /// a flash under way.
+    func highlight(rowID id: String) {
+        clearHighlight()
+        highlightedRowID = id
+        viewport?.showHighlight(rowID: id)
+        highlightRemoval = Task { [weak self, clock = highlightClock] in
+            do { try await clock.sleep(for: Self.highlightDuration) } catch { return }
+            guard let self else { return }
+            if !self.reduceMotion {
+                self.viewport?.fadeHighlight(over: Self.highlightFade)
+                do { try await clock.sleep(for: .seconds(Self.highlightFade)) } catch { return }
+            }
+            self.clearHighlight()
+        }
+    }
+
+    /// Ends the flash under way, if any (a new one, a retarget, the host going away).
+    func clearHighlight() {
+        highlightRemoval?.cancel()
+        highlightRemoval = nil
+        guard highlightedRowID != nil else { return }
+        highlightedRowID = nil
+        viewport?.removeHighlight()
     }
 
     private func scrollToRevealed(_ index: Int) {

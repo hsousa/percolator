@@ -1,50 +1,33 @@
 #if os(macOS)
 import AppKit
 
-/// The flash on the row a jump landed on (#871): a tint over it that fades away; under Reduce Motion it stays still and
-/// then goes. A view of the table's own over the row, so it survives the row's cell being replaced as its layout lands.
+/// The flash on the row a jump landed on (#871): a tint over it, timed by the core (`TranscriptHostCore.highlight`,
+/// #1085). A view of the table's own over the row, so it survives the row's cell being replaced as its layout lands.
 extension TranscriptTableCoordinator {
-    struct HighlightState {
-        var rowID: String?
-        var view: TranscriptHighlightView?
-        var removal: Task<Void, Never>?
-    }
-
-    static let highlightDuration = Duration.milliseconds(1600)
-    static let highlightFade = 0.4
-
-    func highlight(rowID: String) {
-        clearHighlight()
+    func showHighlight(rowID: String) {
+        removeHighlight()
         guard let tableView else { return }
         let view = TranscriptHighlightView()
         tableView.addSubview(view)
-        highlightState = HighlightState(rowID: rowID, view: view)
+        highlightView = view
         placeHighlight()
-        highlightState.removal = Task { [weak self, weak view, clock = highlightClock] in
-            do { try await clock.sleep(for: Self.highlightDuration) } catch { return }
-            guard let self, let view else { return }
-            if !self.reduceMotion {
-                view.fade(over: Self.highlightFade)
-                do { try await clock.sleep(for: .seconds(Self.highlightFade)) } catch { return }
-            }
-            self.clearHighlight()
-        }
+    }
+
+    func fadeHighlight(over duration: Double) { highlightView?.fade(over: duration) }
+
+    func removeHighlight() {
+        highlightView?.removeFromSuperview()
+        highlightView = nil
     }
 
     /// Keeps the tint over its row as rows above change height or the table rebuilds.
     func placeHighlight() {
-        guard let tableView, let rowID = highlightState.rowID, let view = highlightState.view,
+        guard let tableView, let rowID = core.highlightedRowID, let view = highlightView,
               let index = core.indexByID[rowID], index + 1 < tableView.numberOfRows else { return }
         let rect = tableView.rect(ofRow: index + 1)
         let width = min(rect.width, Double(ContentWidth.conversation))
         view.frame = NSRect(x: rect.midX - width / 2, y: rect.minY, width: width, height: rect.height)
         if tableView.subviews.last !== view { tableView.addSubview(view, positioned: .above, relativeTo: nil) }
-    }
-
-    func clearHighlight() {
-        highlightState.removal?.cancel()
-        highlightState.view?.removeFromSuperview()
-        highlightState = HighlightState()
     }
 }
 

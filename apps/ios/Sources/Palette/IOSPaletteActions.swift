@@ -188,11 +188,15 @@ import UIKit
         shell.openTab(.files, in: session, on: host)
     }
 
-    /// Shows the agent's tab; the jump to the message comes with #1085.
+    /// Shows the session and the agent's tab (archived: only one that shows), then jumps to the message (#1085). The
+    /// jump is asked only of a tab that shows, so a refused open leaves nothing to jump to later.
     func openTranscript(_ target: TranscriptTarget, agent: AgentID, in session: SessionID, on host: HostRef) {
-        guard let (connection, found) = shell.show(session, on: host), found.effectiveLayout.region(of: .agent(agent)) != nil else { return }
+        guard let (connection, found) = shell.show(session, on: host) else { return }
         let actions = shell.workspace(found, on: connection)
-        Task { await actions.show(.agent(agent)) }
+        let memory = shell.memory
+        Task {
+            if await actions.openAgentTab(agent) { memory.surfaces.state(for: agent).show(target) }
+        }
     }
 }
 

@@ -63,12 +63,11 @@ import Foundation
     func positionChanged()
     /// Rows other than `ids` are gone: what the view keeps of them goes (the text selection).
     func pruned(keeping ids: Set<String>)
-    /// Flashes the row `id` (a jump landed on it).
-    func highlight(rowID: String)
-}
-
-extension TranscriptViewport {
-    func highlight(rowID: String) {}
+    /// The jump flash (#871, timed by the core's `highlight(rowID:)`): a tint over row `id`, kept over it as rows move
+    /// until removed; fading out over `duration` seconds (never under Reduce Motion); gone.
+    func showHighlight(rowID: String)
+    func fadeHighlight(over duration: Double)
+    func removeHighlight()
 }
 
 /// What lies at an offset of the viewport.

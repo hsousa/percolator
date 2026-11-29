@@ -64,7 +64,11 @@ import Testing
         func positionChanged() {}
         func pruned(keeping ids: Set<String>) {}
         var highlighted: [String] = []
-        func highlight(rowID: String) { highlighted.append(rowID) }
+        /// What the flash did after showing, in order: `fade <seconds>` and `remove`.
+        var highlightSteps: [String] = []
+        func showHighlight(rowID: String) { highlighted.append(rowID) }
+        func fadeHighlight(over duration: Double) { highlightSteps.append("fade \(duration)") }
+        func removeHighlight() { highlightSteps.append("remove") }
 
         func noteAll() {
             guard let core else { return }

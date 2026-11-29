@@ -29,6 +29,25 @@ struct WorkspaceActions {
         select(surface, in: target)
     }
 
+    /// Shows and focuses `agent`'s tab for a transcript jump (#1085, `WorkspacePresentation.agentJumpOps`): a closed one
+    /// opens, a collapsed region shows. An archived session's layout can't change: only a tab that shows is selected,
+    /// else the workspace says why. False: the tab couldn't be shown.
+    @discardableResult
+    func openAgentTab(_ agent: AgentID) async -> Bool {
+        var target = store.session(session.id) ?? session
+        guard let ops = WorkspacePresentation.agentJumpOps(
+            agent, in: target.effectiveLayout, isCompact: isCompact, isArchived: target.status == .archived) else {
+            errorMessage = String(localized: "Restore \(target.name) to open that agent's tab.")
+            return false
+        }
+        if !ops.isEmpty {
+            guard let updated = await apply(ops) else { return false }
+            target = updated
+        }
+        select(.agent(agent), in: target)
+        return true
+    }
+
     func apply(_ ops: [LayoutOp]) async -> Session? {
         guard !ops.isEmpty else { return nil }
         do {

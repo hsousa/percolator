@@ -15,7 +15,7 @@ import Testing
     private func opened(reduceMotion: Bool) async throws -> (TranscriptRetargetTests.Opened, NSTableView, ManualClock) {
         let opened = try await TranscriptRetargetTests.Opened(Rows.proseRows(30))
         let clock = ManualClock()
-        opened.coordinator.highlightClock = clock
+        opened.coordinator.core.highlightClock = clock
         opened.coordinator.reduceMotionOverride = reduceMotion
         return (opened, try #require(opened.probe.table), clock)
     }
@@ -23,7 +23,7 @@ import Testing
     @Test func theTintCoversItsRowFadesAndGoes() async throws {
         let (opened, table, clock) = try await opened(reduceMotion: false)
         let coordinator = opened.coordinator
-        coordinator.highlight(rowID: "row-29")
+        coordinator.core.highlight(rowID: "row-29")
         let tint = try #require(tints(table).first)
         let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: "row-29")))
         #expect(tint.frame.minY == row.minY)
@@ -32,25 +32,25 @@ import Testing
         #expect(!tint.isAccessibilityElement())
         tint.display()
         await clock.waitForSleepers(1)
-        clock.advance(by: TranscriptTableCoordinator.highlightDuration)
+        clock.advance(by: TranscriptHostCore.highlightDuration)
         await clock.waitForSleepers(1)
         #expect(tints(table).count == 1)
-        clock.advance(by: .seconds(TranscriptTableCoordinator.highlightFade))
+        clock.advance(by: .seconds(TranscriptHostCore.highlightFade))
         #expect(await waitUntil { tints(table).isEmpty })
     }
 
     @Test func underReduceMotionItGoesWithoutFading() async throws {
         let (opened, table, clock) = try await opened(reduceMotion: true)
-        opened.coordinator.highlight(rowID: "row-29")
+        opened.coordinator.core.highlight(rowID: "row-29")
         await clock.waitForSleepers(1)
-        clock.advance(by: TranscriptTableCoordinator.highlightDuration)
+        clock.advance(by: TranscriptHostCore.highlightDuration)
         #expect(await waitUntil { tints(table).isEmpty })
     }
 
     @Test func aNewHighlightReplacesTheLastAndARetargetClearsIt() async throws {
         let (opened, table, _) = try await opened(reduceMotion: false)
-        opened.coordinator.highlight(rowID: "row-28")
-        opened.coordinator.highlight(rowID: "row-29")
+        opened.coordinator.core.highlight(rowID: "row-28")
+        opened.coordinator.core.highlight(rowID: "row-29")
         #expect(tints(table).count == 1)
         opened.retarget(to: TranscriptRetargetTests.rowsB(0 ..< 5))
         #expect(await waitUntil { tints(table).isEmpty })

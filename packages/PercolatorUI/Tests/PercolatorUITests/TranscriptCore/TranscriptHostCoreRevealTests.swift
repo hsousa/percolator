@@ -161,3 +161,69 @@ import Testing
         #expect(viewport.highlighted == [card.id])
     }
 }
+
+/// #1085: the flash's timing lives in the core (both hosts only draw it): shown, faded after `highlightDuration`, gone
+/// after the fade; Reduce Motion skips the fade; a new flash, a retarget or closing ends the last.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TranscriptHostCoreHighlightTests {
+    typealias Core = TranscriptHostCoreTests
+
+    private func revealed(reduceMotion: Bool) -> (TranscriptHostCore, Core.FakeViewport, ManualClock) {
+        let (core, viewport) = Core.make()
+        let clock = ManualClock()
+        core.highlightClock = clock
+        core.reduceMotionOverride = reduceMotion
+        TranscriptHostCoreRevealTests.update(core, TranscriptHostCoreRevealTests.rows, reveal: TranscriptReveal(rowID: "r10"))
+        viewport.drain()
+        return (core, viewport, clock)
+    }
+
+    @Test func theFlashFadesThenGoes() async {
+        let (core, viewport, clock) = revealed(reduceMotion: false)
+        #expect(viewport.highlighted == ["r10"])
+        #expect(core.highlightedRowID == "r10")
+        #expect(viewport.highlightSteps.isEmpty)
+        await clock.waitForSleepers(1)
+        clock.advance(by: TranscriptHostCore.highlightDuration)
+        #expect(await waitFor { viewport.highlightSteps == ["fade \(TranscriptHostCore.highlightFade)"] })
+        #expect(core.highlightedRowID == "r10")
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(TranscriptHostCore.highlightFade))
+        #expect(await waitFor { viewport.highlightSteps.last == "remove" })
+        #expect(core.highlightedRowID == nil)
+    }
+
+    @Test func underReduceMotionItGoesWithoutFading() async {
+        let (core, viewport, clock) = revealed(reduceMotion: true)
+        await clock.waitForSleepers(1)
+        clock.advance(by: TranscriptHostCore.highlightDuration)
+        #expect(await waitFor { viewport.highlightSteps == ["remove"] })
+        #expect(core.highlightedRowID == nil)
+    }
+
+    @Test func aNewFlashReplacesTheLast() async {
+        let (core, viewport, clock) = revealed(reduceMotion: false)
+        await clock.waitForSleepers(1)
+        core.highlight(rowID: "r12")
+        #expect(viewport.highlighted == ["r10", "r12"])
+        #expect(viewport.highlightSteps == ["remove"])
+        #expect(core.highlightedRowID == "r12")
+        // The first flash's timer is gone: one sleeper, the new one's.
+        await clock.waitForSleepers(1)
+        clock.advance(by: TranscriptHostCore.highlightDuration)
+        #expect(await waitFor { viewport.highlightSteps.count == 2 })
+        #expect(viewport.highlightSteps == ["remove", "fade \(TranscriptHostCore.highlightFade)"])
+    }
+
+    @Test func aRetargetOrClosingEndsIt() {
+        let (core, viewport, _) = revealed(reduceMotion: false)
+        core.retarget()
+        #expect(viewport.highlightSteps == ["remove"])
+        #expect(core.highlightedRowID == nil)
+        core.retarget()
+        #expect(viewport.highlightSteps == ["remove"], "nothing to remove twice")
+
+        let (closing, closingViewport, _) = revealed(reduceMotion: false)
+        closing.close()
+        #expect(closingViewport.highlightSteps == ["remove"])
+    }
+}

@@ -166,6 +166,8 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
     private var pendingHost: PendingQuestionHost?
     private(set) var pendingCards: [String: TranscriptPendingQuestionView] = [:]
     private var followLink: CADisplayLink?
+    /// The jump flash's tint (#1085, `TranscriptTable+Highlight`'s twin): the collection view's own, over the row.
+    private(set) var highlightView: UIView?
     private var widthPassScheduled = false
     /// The drawn cells the collection view has handed out (counted once each: `Counters.drawnCellsMade`).
     private var madeCells = Set<ObjectIdentifier>()
@@ -429,6 +431,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         fitDocument()
         core.restore(anchor, eligible: nil)
         core.isAdjusting = false
+        placeHighlight()
         core.requestLayoutsIfStale()
         core.observeGeometry()
     }
@@ -520,6 +523,7 @@ extension TranscriptCollectionCoordinator: TranscriptViewport {
             }
             collectionView.layoutIfNeeded()
         }
+        placeHighlight()
     }
 
     func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
@@ -601,11 +605,46 @@ extension TranscriptCollectionCoordinator: TranscriptViewport {
         followLink = nil
     }
 
-    func noteGeometryChange(_ event: String) {}
-    func heightsChanged(animating: Bool) {}
-    func heightAnimationEnded(sameAgent: Bool) {}
+    func noteGeometryChange(_ event: String) { placeHighlight() }
+    func heightsChanged(animating: Bool) { placeHighlight() }
+    func heightAnimationEnded(sameAgent: Bool) { placeHighlight() }
     func positionChanged() {}
     func pruned(keeping ids: Set<String>) {}
+
+    // MARK: Jump flash (#1085)
+
+    func showHighlight(rowID: String) {
+        removeHighlight()
+        guard let collectionView else { return }
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.backgroundColor = UIColor.tintColor.withAlphaComponent(0.18)
+        view.layer.cornerRadius = 8
+        view.layer.zPosition = 1  // above the cells, which the collection view adds later
+        collectionView.addSubview(view)
+        highlightView = view
+        placeHighlight()
+    }
+
+    func fadeHighlight(over duration: Double) {
+        guard let view = highlightView else { return }
+        UIView.animate(withDuration: duration) { view.alpha = 0 }
+    }
+
+    func removeHighlight() {
+        highlightView?.removeFromSuperview()
+        highlightView = nil
+    }
+
+    /// Keeps the tint over its row (at the conversation column's width) as rows above change height.
+    func placeHighlight() {
+        guard let collectionView, let view = highlightView, let rowID = core.highlightedRowID,
+              let index = core.indexByID[rowID], index < geometry.count else { return }
+        let width = min(Double(collectionView.bounds.width), Double(ContentWidth.conversation))
+        let rect = geometry.rect(ofItem: index, width: Double(collectionView.bounds.width))
+        view.frame = CGRect(x: (collectionView.bounds.width - width) / 2, y: rect.minY, width: width, height: rect.height)
+    }
 }
 
 /// A main-actor block handed through an API that takes a plain one (the run loop).

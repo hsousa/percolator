@@ -13,7 +13,11 @@ import Testing
             bootTime: @escaping @Sendable () -> Int = ProcessGroupLedger.currentBootTime,
             startTime: @escaping @Sendable (pid_t) -> (sec: Int, usec: Int)? = ProcessGroupLedger.processStartTime
         ) -> ProcessGroupLedger {
-            ProcessGroupLedger(url: file, bootTime: bootTime, startTime: startTime)
+            // No members: the tests' made-up pgids may name real groups on this Mac (#1086).
+            ProcessGroupLedger(
+                url: file, bootTime: bootTime, startTime: startTime,
+                groupMembers: { _ in [] }, sessionMembers: { _ in [] }
+            )
         }
         /// The entries on disk, or nil when the file is missing or unreadable.
         func entries() -> [[String: Any]]? {

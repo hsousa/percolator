@@ -13,7 +13,8 @@ import Testing
             bootTime: @escaping @Sendable () -> Int = ProcessGroupLedger.currentBootTime,
             startTime: @escaping @Sendable (pid_t) -> (sec: Int, usec: Int)? = ProcessGroupLedger.processStartTime
         ) -> ProcessGroupLedger {
-            // No members: the tests' made-up pgids may name real groups on this Mac (#1086).
+            // No members: the tests' made-up pgids may name real groups on this Mac (#1086). The leaderless sweep
+            // itself is `ProcessGroupSweepTests`.
             ProcessGroupLedger(
                 url: file, bootTime: bootTime, startTime: startTime,
                 groupMembers: { _ in [] }, sessionMembers: { _ in [] }
@@ -289,21 +290,34 @@ import Testing
         #expect(signals.calls.withLock { $0 }.isEmpty)
     }
 
-    @Test func aLeaderlessGroupIsNeverKilled() throws {
+    /// The id of a live group this host really runs, so a ledger that reads the host's process table finds members (#1089).
+    private func liveHostGroup(_ registry: ProcessGroupRegistry, in directory: URL) async throws -> pid_t {
+        try await launchGroup(registry: registry, in: directory).pid
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLeaderlessGroupIsNeverKilled() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        rig.ledger(startTime: Self.started).record([777])
+        let host = ProcessGroupRegistry()
+        defer { host.killAll() }
+        let group = try await liveHostGroup(host, in: rig.temp.url)
+        rig.ledger(startTime: Self.started).record([group])
         let signals = Signals(processExists: false)
-        // The leader is gone but the group answers: it may be a stranger's look-alike group, so it is left alone.
+        // The leader is gone and the injected lookup lists no members: nothing is signalled, whatever the host runs.
         #expect(rig.ledger(startTime: { _ in nil }).reapOrphans(signal: signals.send).isEmpty)
         #expect(signals.calls.withLock { $0 }.isEmpty)
         #expect(rig.recorded() == [])
     }
 
-    @Test func aLeaderThatExistsButCannotBeReadIsLeftAlone() throws {
+    @Test(.timeLimit(.minutes(1)))
+    func aLeaderThatExistsButCannotBeReadIsLeftAlone() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        rig.ledger(startTime: Self.started).record([777])
+        let host = ProcessGroupRegistry()
+        defer { host.killAll() }
+        let group = try await liveHostGroup(host, in: rig.temp.url)
+        rig.ledger(startTime: Self.started).record([group])
         let signals = Signals(processExists: true)
         #expect(rig.ledger(startTime: { _ in nil }).reapOrphans(signal: signals.send).isEmpty)
         #expect(signals.calls.withLock { $0 }.isEmpty)

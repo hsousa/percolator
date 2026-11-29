@@ -11,8 +11,9 @@
 # Output: `path:line: source` per uncovered changed executable line, then a summary line. Non-executable lines
 # (declarations, braces, comments) carry no coverage data and are skipped. Files with changes but no coverage data at
 # all (code outside the test binaries, e.g. executable targets' main) are listed once each.
-# Exit: 0 all changed executable lines covered, 1 uncovered lines found, 2 usage error, tests failed, or the tests left a
-# profile in the worktree (a child without LLVM_PROFILE_FILE).
+# Exit: 0 all changed executable lines covered, 1 uncovered lines found, 2 usage error, tests failed, the tests left a
+# profile in the worktree (a child without LLVM_PROFILE_FILE), or no valid raw profile (truncated/empty ones are named
+# and dropped).
 set -euo pipefail
 export NO_COLOR=1
 
@@ -22,7 +23,7 @@ while [[ $# -gt 0 ]]; do
     --base) base="$2"; shift 2 ;;
     --no-run) run=0; shift ;;
     --lcov) lcov="$2"; run=0; shift 2 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     -*) echo "diff-coverage: unknown option $1" >&2; exit 2 ;;
     *) break ;;
   esac
@@ -42,7 +43,62 @@ trap 'rm -rf "$work"' EXIT
 
 # Instrumented through compiler flags, never `swift test --enable-code-coverage`: SwiftPM then runs its own JSON export
 # of the whole binary (dependencies included), which passed 5 GB in 3 s for PercolatorUI (#411). The lcov export here
-# streams, queued with a run cap. Measured peak RSS 2026-11-10: merge 49 MB (Core) / 22 MB (UI), export ≤ 68 MB both.
+# streams, capped below. Measured peak RSS 2026-11-10: merge 49 MB (Core) / 22 MB (UI), export ≤ 68 MB both.
+
+# Merge + export, unqueued (#1011): seconds of CPU, < 100 MB (#411, #759). Each capped at PERCOLATOR_COVERAGE_EXPORT_CAP
+# seconds (600): a hung merge or export must not hold the verify run.
+capped() { # capped <stdout> <stderr> <command...>; sets $rc. In its own process group, so the kill reaches the tool and
+  # the cap's sleep goes with its subshell.
+  local out=$1 err=$2
+  shift 2
+  rc=0 job_pid="" cap_pid=""
+  # Their own groups miss a terminal's Ctrl-C: pass it on (set before either starts).
+  trap 'kill -TERM -- ${job_pid:+"-$job_pid"} ${cap_pid:+"-$cap_pid"} 2> /dev/null; exit 130' INT TERM
+  set -m
+  "$@" > "$out" 2> "$err" &
+  job_pid=$!
+  (sleep "${PERCOLATOR_COVERAGE_EXPORT_CAP:-600}"; kill -TERM -- "-$job_pid" 2> /dev/null) &
+  cap_pid=$!
+  set +m
+  # The braces take bash's own "Terminated" job notice.
+  { wait "$job_pid"; } 2> /dev/null || rc=$?
+  kill -TERM -- "-$cap_pid" 2> /dev/null || true
+  wait "$cap_pid" 2> /dev/null || true
+  trap - INT TERM
+}
+capped_failed() { # capped_failed <merging|exporting>
+  echo "diff-coverage: $1 the coverage failed (exit $rc; 143 = past the ${PERCOLATOR_COVERAGE_EXPORT_CAP:-600} s cap)" >&2
+  exit 2
+}
+
+# #1094: an instrumented child SIGKILLed mid-write (by a test, or reap-test-root.sh) leaves an empty or truncated
+# profile, and LLVM's default --failure-mode=any voids the whole merge for it. Empty ones are deleted first (LLVM skips
+# them unnamed); the merge skips truncated ones, warning `warning: <file>: <reason>`. Every dropped one is named; none
+# valid -> exit 2 (LLVM 21 exits 0 for truncated + empty only, writing an empty profile).
+merge_profiles() { # merge_profiles <raw dir> -> $profdata
+  local file dropped=() total=0
+  while IFS= read -r file; do
+    total=$((total + 1))
+    [[ -s "$file" ]] || { dropped+=("${file#"$root"/}: empty"); rm -f "$file"; }
+  done < <(find "$1" -name '*.profraw')
+  rc=0
+  if [[ ${#dropped[@]} -lt $total ]]; then
+    capped /dev/null "$work/merge.err" xcrun llvm-profdata merge -sparse --failure-mode=all -o "$profdata" "$1"
+    while IFS= read -r file; do dropped+=("${file#"$root"/}"); done \
+      < <(sed -n 's/^warning: \(.*\.profraw: .*\)$/\1/p' "$work/merge.err")
+  fi
+  if [[ ${#dropped[@]} -gt 0 ]]; then
+    echo "diff-coverage: dropped ${#dropped[@]} of $total raw profiles (an instrumented child killed mid-write):" >&2
+    printf '  %s\n' "${dropped[@]}" >&2
+  fi
+  if [[ ${#dropped[@]} -ge $total ]]; then
+    rm -f "$profdata"
+    echo "diff-coverage: no valid raw profile in ${1#"$root"/}" >&2
+    exit 2
+  fi
+  [[ $rc -eq 0 ]] || { cat "$work/merge.err" >&2; capped_failed merging; }
+}
+
 covdir="$dir/.build/diff-coverage"
 scratch="$dir/.build/coverage"
 profdata="$covdir/coverage.profdata"
@@ -90,33 +146,10 @@ if [[ -z "$lcov" ]]; then
   done
   [[ ${#objects[@]} -gt 0 ]] || { echo "diff-coverage: no test bundle in $bin" >&2; exit 2; }
   lcov="$work/coverage.lcov"
-  # Merge + export, unqueued (#1011): seconds of CPU, < 100 MB (#411, #759). Capped at
-  # PERCOLATOR_COVERAGE_EXPORT_CAP seconds (600): a hung export must not hold the verify run. Each in its own process
-  # group, so the kill reaches the tool and the cap's sleep goes with its subshell.
-  rc=0 export_pid="" cap_pid=""
-  # Their own groups miss a terminal's Ctrl-C: pass it on (set before either starts).
-  trap 'kill -TERM -- ${export_pid:+"-$export_pid"} ${cap_pid:+"-$cap_pid"} 2> /dev/null; exit 130' INT TERM
-  set -m
-  # shellcheck disable=SC2016
-  bash -c '
-      set -e
-      [[ -z "$1" ]] || xcrun llvm-profdata merge -sparse -o "$2" "$1"
-      shift
-      exec xcrun llvm-cov export -format=lcov --skip-functions -instr-profile "$@"' _ "$raw" "$profdata" \
-    -ignore-filename-regex '(/Tests/|/\.build/)' "${objects[@]}" > "$lcov" &
-  export_pid=$!
-  (sleep "${PERCOLATOR_COVERAGE_EXPORT_CAP:-600}"; kill -TERM -- "-$export_pid" 2> /dev/null) &
-  cap_pid=$!
-  set +m
-  # The braces take bash's own "Terminated" job notice.
-  { wait "$export_pid"; } 2> /dev/null || rc=$?
-  kill -TERM -- "-$cap_pid" 2> /dev/null || true
-  wait "$cap_pid" 2> /dev/null || true
-  trap - INT TERM
-  if [[ $rc -ne 0 ]]; then
-    echo "diff-coverage: merging or exporting the coverage failed (exit $rc; 143 = past the ${PERCOLATOR_COVERAGE_EXPORT_CAP:-600} s cap)" >&2
-    exit 2
-  fi
+  [[ -z "$raw" ]] || merge_profiles "$raw"
+  capped "$lcov" /dev/stderr xcrun llvm-cov export -format=lcov --skip-functions -instr-profile "$profdata" \
+    -ignore-filename-regex '(/Tests/|/\.build/)' "${objects[@]}"
+  [[ $rc -eq 0 ]] || capped_failed exporting
 fi
 
 # Added lines per file, as `<absolute path>:<line>`.

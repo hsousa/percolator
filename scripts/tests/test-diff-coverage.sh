@@ -80,7 +80,14 @@ touch "$work/products/PkgTests.xctest/Contents/MacOS/PkgTests"
 cat > "$repo/scripts/test.sh" << 'STUB'
 #!/usr/bin/env bash
 echo "test.sh $* PROFILE=${LLVM_PROFILE_FILE-unset}" >> "$STUB_LOG"
-[[ -n "${STUB_NO_PROFRAW:-}" ]] || touch "$(dirname "$LLVM_PROFILE_FILE")/1-2_0.profraw"
+if [[ -z "${STUB_NO_PROFRAW:-}" ]]; then
+  for kind in ${STUB_PROFRAWS:-good}; do
+    case "$kind" in
+      good|bad) echo "$kind" > "$(dirname "$LLVM_PROFILE_FILE")/$kind-1_0.profraw" ;;
+      empty) : > "$(dirname "$LLVM_PROFILE_FILE")/empty-1_0.profraw" ;;
+    esac
+  done
+fi
 [[ -z "${STUB_STRAY:-}" ]] || touch "$(dirname "$0")/../packages/Pkg/default.profraw"
 [[ -z "${STUB_STRAY_AT:-}" ]] || { mkdir -p "$(dirname "$(dirname "$0")/../$STUB_STRAY_AT")"; touch "$(dirname "$0")/../$STUB_STRAY_AT"; }
 exit "${STUB_TEST_RC:-0}"
@@ -94,7 +101,29 @@ cat > "$work/bin/xcrun" << 'STUB'
 #!/usr/bin/env bash
 echo "xcrun $*" >> "$STUB_LOG"
 case "$1" in
-  llvm-profdata) while [[ $# -gt 0 && "$1" != -o ]]; do shift; done; touch "$2" ;;
+  llvm-profdata) # As LLVM 21 does: a corrupt input warns (fails the merge unless --failure-mode=all), an empty one is
+    # skipped silently, "no profile can be merged" only when every input is corrupt (corrupt + empty exits 0).
+    [[ -z "${STUB_MERGE_RC:-}" ]] || { echo "error: merge broke" >&2; exit "$STUB_MERGE_RC"; }
+    mode=any out="" inputs=()
+    shift 2
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --failure-mode=*) mode=${1#*=} ;;
+        -sparse) ;;
+        -o) out=$2; shift ;;
+        *) inputs+=("$1") ;;
+      esac
+      shift
+    done
+    good=0 bad=0 empty=0
+    for file in $(find "${inputs[@]}" -name '*.profraw'); do
+      if [[ ! -s "$file" ]]; then empty=$((empty + 1))
+      elif [[ $(cat "$file") == bad ]]; then bad=$((bad + 1)); echo "warning: $file: invalid instrumentation profile data (file header is corrupt)" >&2
+      else good=$((good + 1)); fi
+    done
+    [[ $mode == all || $bad -eq 0 ]] || exit 1
+    [[ $bad -eq 0 || $good -gt 0 || $empty -gt 0 ]] || { echo "error: no profile can be merged" >&2; exit 1; }
+    touch "$out" ;;
   llvm-cov) [[ -z "${STUB_EXPORT_HANGS:-}" ]] || exec sleep 31.7; cat "$STUB_LCOV"; exit "${STUB_EXPORT_RC:-0}" ;;
 esac
 STUB
@@ -121,7 +150,10 @@ logged "^swift build --package-path $repo/packages/Pkg --scratch-path $scratch -
 check "run: test bundles come from the coverage scratch path" $?
 ! logged 'enable-code-coverage'; check "run: never --enable-code-coverage (SwiftPM's unbounded JSON export)" $?
 ! logged '^xcslot'; check "run: merge + export run unqueued (#1011: seconds of CPU; capped in the script)" $?
-logged "^xcrun llvm-profdata merge -sparse -o $covdir/coverage.profdata $covdir/raw\$"; check "run: merges the raw profiles" $?
+logged "^xcrun llvm-profdata merge -sparse --failure-mode=all -o $covdir/coverage.profdata $covdir/raw\$"
+check "run: merges the raw profiles, a corrupt one not failing the merge" $?
+! grep -q 'dropped' "$work/out"; check "run: all profiles valid drops none" $?
+
 logged "^xcrun llvm-cov export -format=lcov --skip-functions -instr-profile $covdir/coverage.profdata .*$work/products/PkgTests.xctest/Contents/MacOS/PkgTests\$"
 check "run: lcov export of the merged profile over the test bundles" $?
 
@@ -166,13 +198,40 @@ rm -rf "$repo/sub"
 covrun STUB_STRAY_AT=packages/Pkg/.build/x.profraw --
 check "run: build products are not searched" $([[ $rc -eq 0 ]]; echo $?)
 
+# #1094: an instrumented child SIGKILLed mid-write leaves a truncated or empty profile; the rest still merge.
+covrun STUB_PROFRAWS="good bad empty" --
+check "run: a truncated and an empty profile beside a valid one exit 0" $([[ $rc -eq 0 ]]; echo $?)
+grep -q 'dropped 2 of 3 raw profiles' "$work/out"; check "run: counts the dropped profiles" $?
+grep -q "^  packages/Pkg/.build/diff-coverage/raw/bad-1_0.profraw: invalid instrumentation profile data (file header is corrupt)\$" "$work/out"
+check "run: names the truncated profile and why" $?
+grep -q "^  packages/Pkg/.build/diff-coverage/raw/empty-1_0.profraw: empty\$" "$work/out"; check "run: names the empty profile" $?
+logged "llvm-cov export"; check "run: dropped profiles still export the rest" $?
+covrun STUB_PROFRAWS="bad empty" --
+check "run: only truncated and empty profiles exit 2" $([[ $rc -eq 2 ]]; echo $?)
+grep -q 'no valid raw profile' "$work/out" && grep -q 'bad-1_0.profraw' "$work/out"; check "run: all invalid says so and names them" $?
+! logged "llvm-cov export"; check "run: all invalid exports nothing" $?
+[[ ! -e "$covdir/coverage.profdata" ]]; check "run: all invalid keeps no profile for --no-run" $?
+covrun STUB_PROFRAWS="bad" --
+check "run: only a truncated profile exits 2" $([[ $rc -eq 2 ]]; echo $?)
+grep -q 'no valid raw profile' "$work/out" && grep -q 'bad-1_0.profraw' "$work/out"; check "run: a lone truncated profile is named" $?
+covrun STUB_PROFRAWS="empty" --
+check "run: only an empty profile exits 2" $([[ $rc -eq 2 ]]; echo $?)
+! logged "llvm-profdata"; check "run: only empty profiles merge nothing" $?
+grep -q "^  packages/Pkg/.build/diff-coverage/raw/empty-1_0.profraw: empty\$" "$work/out" && grep -q 'no valid raw profile' "$work/out"
+check "run: only empty profiles are named" $?
+covrun STUB_MERGE_RC=3 --
+check "run: a failed merge exits 2" $([[ $rc -eq 2 ]]; echo $?)
+grep -q 'error: merge broke' "$work/out" && grep -q 'merging the coverage failed (exit 3;' "$work/out"
+check "run: a failed merge shows its error and exit status" $?
+! logged "llvm-cov export"; check "run: a failed merge exports nothing" $?
+
 covrun STUB_EXPORT_RC=1 --
 check "run: a failed export exits 2" $([[ $rc -eq 2 ]]; echo $?)
-grep -q 'merging or exporting the coverage failed (exit 1;' "$work/out"; check "run: a failed export names its exit status" $?
+grep -q 'exporting the coverage failed (exit 1;' "$work/out"; check "run: a failed export names its exit status" $?
 
 covrun STUB_EXPORT_HANGS=1 PERCOLATOR_COVERAGE_EXPORT_CAP=1 --
 check "run: an export past the cap is killed and exits 2" $([[ $rc -eq 2 ]]; echo $?)
-grep -q 'merging or exporting the coverage failed (exit 143; 143 = past the 1 s cap)' "$work/out"; check "run: the cap names itself" $?
+grep -q 'exporting the coverage failed (exit 143; 143 = past the 1 s cap)' "$work/out"; check "run: the cap names itself" $?
 ! pgrep -f "sleep 31.7" > /dev/null; check "run: nothing of the export is left" $?
 
 # Stopped during the export (a terminal's Ctrl-C, a TERM): the export's own process groups go too. TERM here: a background

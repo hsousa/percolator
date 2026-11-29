@@ -183,7 +183,9 @@ public struct SidebarProjectHeaderView: View {
         self.onToggleCollapse = onToggleCollapse
     }
 
-    private var showsNewSession: Bool { onNewSession != nil && SidebarRowStyle.showsNewSession(hovering: hovering, selected: selected) }
+    private var showsNewSession: Bool {
+        onNewSession != nil && SidebarRowStyle.showsNewSession(hovering: hovering, selected: selected, always: geometry.alwaysShowsNewSession)
+    }
     private var collapsedRollup: SidebarRollupStyle? { collapsed ? rollup.flatMap(SidebarRollupStyle.init) : nil }
     private var content: SidebarRowContent { SidebarRowContent(name: projectName, glyph: .idle, hasAgent: false) }
 

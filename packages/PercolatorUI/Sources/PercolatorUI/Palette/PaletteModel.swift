@@ -138,8 +138,9 @@ public struct PaletteFooter: Sendable {
     /// The root row whose action pushed the shown pages: the pick `onUsed` reports once a page row runs or a form
     /// submits (page rows aren't root rows; a push backed out of is no pick).
     @ObservationIgnored private var pushedFrom: String?
-    /// Opened on a page (⌘N's New Session, #866): that page is the bottom, backing out of it closes the palette.
-    @ObservationIgnored private let opensOnPage: Bool
+    /// Opened on a page (⌘N's New Session, #866): that page is the bottom, backing out of it closes the palette (a touch
+    /// host's navigation stack roots there, #1083).
+    public let opensOnPage: Bool
 
     public init(
         plugins: [any PalettePlugin], context: PaletteContext, usage: [String: Double] = [:], recents: [String] = [],

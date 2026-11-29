@@ -5,11 +5,11 @@ import SwiftUI
 import UIKit
 
 /// The registry's commands on iOS (#1082): what a scene can run. The rest are `CommandContext.unsupported` (no rows, no
-/// key commands). New Session and Rename come with #1083/#1084.
+/// key commands). Rename comes with #1084.
 @MainActor final class IOSCommandTarget: AppCommandTarget {
     /// Every command iOS runs; New Window only with more than one scene (iPad).
     nonisolated static func supported(multipleScenes: Bool) -> Set<String> {
-        let always: Set<String> = ["add-host", "command-palette", "new-terminal", "show-diff", "show-files"]
+        let always: Set<String> = ["add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files"]
         return multipleScenes ? always.union(["new-window"]) : always
     }
 
@@ -23,11 +23,16 @@ import UIKit
     private let shell: PaletteShell
     private let shown: HostSession?
     private let palette: @MainActor () -> Void
+    private let openNewSession: @MainActor () -> Void
 
-    init(shell: PaletteShell, shown: HostSession?, togglePalette: @escaping @MainActor () -> Void) {
+    init(
+        shell: PaletteShell, shown: HostSession?, togglePalette: @escaping @MainActor () -> Void,
+        newSession: @escaping @MainActor () -> Void
+    ) {
         self.shell = shell
         self.shown = shown
         palette = togglePalette
+        openNewSession = newSession
     }
 
     var context: CommandContext {
@@ -37,6 +42,15 @@ import UIKit
     func newWindow() { NewSceneRequest.open(nil) }
     func addHost() { shell.pair() }
     func toggleCommandPalette() { palette() }
+
+    /// ⌘N (#1083): the palette on New Session.
+    func newSession() { openNewSession() }
+
+    /// New Session picked in the palette opens in it (#1083), never a second one.
+    func palettePage(forCommand id: String) -> PalettePage? {
+        guard id == "new-session", let host = shell.shownHost?.ref else { return nil }
+        return IOSNewSession.page(shell: shell, requested: nil, on: host)
+    }
 
     func newTerminal() { open(.terminal) }
     func openDiff() { open(.diff) }
@@ -48,7 +62,6 @@ import UIKit
     }
 
     // Unsupported on iOS (`supported`): never called.
-    func newSession() {}
     func renameSession() {}
     func searchTranscript() {}
     func newBrowserTab() {}

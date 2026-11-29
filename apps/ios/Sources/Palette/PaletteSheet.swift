@@ -17,12 +17,16 @@ import SwiftUI
 struct PaletteSheet: View {
     @Bindable var model: PaletteModel
 
+    /// The stack's root level: 0 = the list, 1 = the page the palette opened on (New Session, #1083: backing out of
+    /// it closes the palette, so it is the root, never a level over an empty list).
+    private var base: Int { model.opensOnPage ? 1 : 0 }
+
     /// One level per pushed page; the stack's back button (or swipe) pops through the model.
     private var path: Binding<[Int]> {
-        Binding(get: { Array(model.pages.indices.map { $0 + 1 }) }, set: { path in
+        Binding(get: { model.pages.count > base ? Array((base + 1)...model.pages.count) : [] }, set: { path in
             // Back one level at a time (an open ⌘K list closes first); bounded, never a loop on a page that stays.
             var tries = 0
-            while model.pages.count > path.count, tries < 8 {
+            while model.pages.count - base > path.count, tries < 8 {
                 model.handle(.escape)
                 tries += 1
             }
@@ -31,7 +35,7 @@ struct PaletteSheet: View {
 
     var body: some View {
         NavigationStack(path: path) {
-            PaletteScreen(model: model, level: 0)
+            PaletteScreen(model: model, level: base)
                 .navigationDestination(for: Int.self) { level in
                     PaletteScreen(model: model, level: level)
                 }
@@ -62,10 +66,18 @@ struct PaletteFloatingPanel: View {
             VStack(spacing: 0) {
                 if model.page != nil {
                     HStack {
-                        Button("Back", systemImage: "chevron.backward") { model.handle(.escape) }
-                            .labelStyle(.iconOnly)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityIdentifier("palette-back")
+                        // The page it opened on (New Session, #1083) is the root: backing out of it closes.
+                        if model.opensOnPage, model.pages.count == 1 {
+                            Button("Close", systemImage: "xmark") { model.close() }
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .accessibilityIdentifier("palette-close")
+                        } else {
+                            Button("Back", systemImage: "chevron.backward") { model.handle(.escape) }
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .accessibilityIdentifier("palette-back")
+                        }
                         Text(model.page?.title ?? "").font(.headline).lineLimit(1)
                         Spacer()
                     }
@@ -90,6 +102,9 @@ private struct PaletteScreen: View {
     @Bindable var model: PaletteModel
     let level: Int
 
+    /// The stack's root (the list, or the page the palette opened on): it carries Close.
+    private var isRoot: Bool { level == (model.opensOnPage ? 1 : 0) }
+
     var body: some View {
         // Only the top level draws (a level under it would hold a second field with the same id).
         Group {
@@ -98,7 +113,7 @@ private struct PaletteScreen: View {
             .navigationTitle(level == 0 ? String(localized: "Search") : (model.pages.indices.contains(level - 1) ? model.pages[level - 1].title : ""))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if level == 0 {
+                if isRoot {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(role: .close) { model.close() }
                             .accessibilityIdentifier("palette-close")

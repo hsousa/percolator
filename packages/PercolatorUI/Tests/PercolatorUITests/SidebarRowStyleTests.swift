@@ -54,6 +54,14 @@ import Testing
         #expect(SidebarRowStyle.showsNewSession(hovering: true, selected: true))
     }
 
+    /// Touch has no hover (#1083): the header `+` is always there.
+    @Test func newSessionAlwaysShowsWhereTheGeometrySaysSo() {
+        #expect(SidebarRowStyle.showsNewSession(hovering: false, selected: false, always: true))
+        #expect(!SidebarRowStyle.showsNewSession(hovering: false, selected: false, always: false))
+        #expect(SidebarGeometry.touch(scale: 1).alwaysShowsNewSession)
+        #expect(!SidebarGeometry.mac.alwaysShowsNewSession)
+    }
+
     // MARK: Elapsed schedule
 
     private let start = Date(timeIntervalSinceReferenceDate: 5000)

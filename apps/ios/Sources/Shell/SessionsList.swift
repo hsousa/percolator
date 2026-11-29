@@ -15,6 +15,8 @@ struct SessionsList: View {
     let device: String
     /// The list shows beside its detail. The shell says so: a split view's sidebar column reports a compact size class.
     let besideDetail: Bool
+    /// A project header's `+` (#1083): New Session on that project.
+    let newSession: (ProjectID) -> Void
 
     @State private var query = ""
     /// A detach awaiting the person's answer (#704), from a child row's long-press menu.
@@ -157,6 +159,7 @@ struct SessionsList: View {
                 withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { scene.setParent(id, collapsed: collapsed) }
             },
             requestDetach: { detaching = $0 },
+            newSession: newSession,
             revokePlan: { id in
                 Task {
                     do { try await host.store.revokeSpawnPlan(sessionID: id) } catch { errorText = ErrorMessage.text(for: error) }
@@ -249,7 +252,8 @@ private struct ProjectRows: View {
         // The header opens the project page (#892); the project's sessions follow it.
         ProjectHeaderRow(
             section: section, store: store, icons: icons, collapsed: collapsed,
-            toggle: canCollapse ? { actions.toggleProject(section.id, !collapsed) } : nil
+            toggle: canCollapse ? { actions.toggleProject(section.id, !collapsed) } : nil,
+            newSession: { actions.newSession(section.id) }
         )
             .modifier(
                 FlatRow(
@@ -297,6 +301,7 @@ private struct ProjectHeaderRow: View {
     let icons: ProjectIconCache?
     let collapsed: Bool
     let toggle: (() -> Void)?
+    let newSession: () -> Void
     @Environment(\.sidebarGeometry) private var geometry
     @Environment(\.displayScale) private var displayScale
 
@@ -307,7 +312,7 @@ private struct ProjectHeaderRow: View {
             projectName: section.name, icon: icon, iconImage: iconImage(for: icon),
             tint: ProjectTint.shown(project?.settings), rollup: section.rollup, collapsed: collapsed,
             showsTrunk: !collapsed && !section.rows.isEmpty, selected: false, hovering: false,
-            leadingPadding: geometry.projectLeading, onNewSession: nil, onToggleCollapse: toggle
+            leadingPadding: geometry.projectLeading, onNewSession: newSession, onToggleCollapse: toggle
         )
         .tag(SceneSelection.project(section.id))
     }
@@ -327,6 +332,7 @@ private struct SessionRowActions {
     let toggleProject: (ProjectID, Bool) -> Void
     let toggleChildren: (SessionID, Bool) -> Void
     let requestDetach: (DetachConfirmation) -> Void
+    let newSession: (ProjectID) -> Void
     let revokePlan: (SessionID) -> Void
 }
 

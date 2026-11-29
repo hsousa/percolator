@@ -36,6 +36,8 @@ public struct SidebarGeometry: Equatable, Sendable {
     public var selectionInset: CGFloat
     /// Where a project header's collapse chevron sits.
     public var collapsePlacement: SidebarCollapsePlacement = .tile
+    /// A project header's `+` shows at rest, not only on hover or selection (touch has no hover, #1083).
+    public var alwaysShowsNewSession = false
 
     public static let mac = SidebarGeometry(
         tile: SidebarMetrics.tile, tileCornerRadius: SidebarMetrics.tileCornerRadius, tileSymbolSize: nil,
@@ -65,6 +67,7 @@ public struct SidebarGeometry: Equatable, Sendable {
             selectionCornerRadius: SidebarMetrics.selectionCornerRadius, selectionInset: SidebarMetrics.selectionInset
         )
         geometry.collapsePlacement = .trailing
+        geometry.alwaysShowsNewSession = true
         return geometry
     }
 

@@ -668,6 +668,9 @@ import Testing
         model.onUsed = { log.entries.append("used \($0)") }
         #expect(model.newSession === draft)
         #expect(model.breadcrumb == ["New Session"])
+        // A touch host roots its navigation stack at that page (#1083); a palette opened on its list doesn't.
+        #expect(model.opensOnPage)
+        #expect(!PaletteModel(plugins: [plugin()], context: Self.context, clock: clock).opensOnPage)
         #expect(model.handle(.enter) == false, "the composer's own Return creates")
         // The project step: picking a row applies it and comes back to New Session.
         model.pushPage(draft.projectPage)

@@ -36,8 +36,8 @@ public struct SidebarRowStyle: Equatable {
         return items
     }
 
-    /// The header's `+` (new session) shows while the header is hovered or selected.
-    static func showsNewSession(hovering: Bool, selected: Bool) -> Bool { hovering || selected }
+    /// The header's `+` (new session) shows while the header is hovered or selected; `always` (touch, no hover: #1083).
+    static func showsNewSession(hovering: Bool, selected: Bool, always: Bool = false) -> Bool { always || hovering || selected }
 }
 
 /// When a row's elapsed time (tooltip, accessibility label) is re-read: once a second while a turn works (once a

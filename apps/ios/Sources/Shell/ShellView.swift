@@ -37,12 +37,14 @@ struct ShellView: View {
     @State private var actionError: String?
     /// What a palette row presents once the palette's sheet is gone (two sheets can't show at once).
     @State private var afterPalette: (@MainActor () -> Void)?
-    /// A palette opened over Settings: shown once that sheet is gone.
-    @State private var paletteAfterSheet = false
+    /// A palette opened over Settings (⌕/⌘K, or ✎/⌘N's New Session): shown once that sheet is gone.
+    @State private var paletteAfterSheet: (@MainActor () -> Void)?
     /// The width class palette actions read when they run (the palette outlives a switch).
     @State private var width = SceneWidth()
     /// An iPad New Window's session, until its host is in this scene's list.
     @State private var newWindowTarget: HostSession?
+    /// New Session's drafts, one per host (#1083): kept while the scene lives (✎ / ⌘N reopens one), dropped with it.
+    @State private var newSessionDrafts = NewSessionDrafts()
 
     enum Sheet: Identifiable, Hashable {
         /// On a section (a palette Settings row), else the top.
@@ -125,7 +127,11 @@ struct ShellView: View {
         .onChange(of: ShownReport(session: shownSession, stores: hosts.hosts.map { ObjectIdentifier($0.store) }), initial: true) { _, report in
             app.setShown(sceneID, report.session, hosts: hosts)
         }
-        .onDisappear { app.setShown(sceneID, nil, hosts: hosts) }
+        .onChange(of: draftHostsKey) { newSessionDrafts.prune(draftHosts) }
+        .onDisappear {
+            app.setShown(sceneID, nil, hosts: hosts)
+            newSessionDrafts.removeAll()
+        }
     }
 
     private struct ShownReport: Equatable {
@@ -154,7 +160,8 @@ struct ShellView: View {
         if let host = shown {
             SessionsList(
                 host: host, hosts: hosts, icons: app.scopes?.scope(for: host.ref)?.projectIcons, scene: pickingScene,
-                device: UIDevice.current.model, besideDetail: sizeClass != .compact
+                device: UIDevice.current.model, besideDetail: sizeClass != .compact,
+                newSession: { openNewSession(in: $0) }
             )
                 // A host switch starts a fresh list (no search carried over).
                 .id(host.ref)
@@ -297,7 +304,11 @@ struct ShellView: View {
         }
         ToolbarItem(placement: .bottomBar) { settingsButton }
         ToolbarSpacer(.flexible, placement: .bottomBar)
-        // The palette at the trailing edge (#1082), beside New Session's slot (#1083). ⌘K anywhere: `SceneCommands`.
+        // New Session (#1083) and the palette (#1082) at the trailing edge. ⌘N / ⌘K anywhere: `SceneCommands`.
+        ToolbarItem(placement: .bottomBar) {
+            Button("New Session", systemImage: "square.and.pencil") { openNewSession(in: nil) }
+                .accessibilityIdentifier("shell.newSession")
+        }
         ToolbarItem(placement: .bottomBar) {
             Button("Search", systemImage: "magnifyingglass") { togglePalette() }
                 .accessibilityIdentifier("shell.palette")
@@ -329,9 +340,9 @@ struct ShellView: View {
     }
 
     private func openPaletteAfterSheet() {
-        guard paletteAfterSheet else { return }
-        paletteAfterSheet = false
-        togglePalette()
+        let open = paletteAfterSheet
+        paletteAfterSheet = nil
+        open?()
     }
 
     /// What the palette's rows and commands act on in this scene.
@@ -342,12 +353,49 @@ struct ShellView: View {
                 let target = Sheet.settings(section.flatMap(IOSSettingsSection.init(rawValue:)))
                 if !presentAfterPalette({ sheet = target }) { sheet = target }
             },
-            pair: showPairing, showError: { actionError = $0 }, isUITesting: app.isUITesting)
+            pair: showPairing, showError: { actionError = $0 }, isUITesting: app.isUITesting,
+            newSessionDrafts: newSessionDrafts, currentPalette: { palette?.model })
     }
 
     private var commandTarget: IOSCommandTarget {
         let shown = shown.flatMap { host in scene.selectedSession.map { HostSession(host: host.ref, session: $0) } }
-        return IOSCommandTarget(shell: paletteShell, shown: shown, togglePalette: togglePalette)
+        return IOSCommandTarget(shell: paletteShell, shown: shown, togglePalette: togglePalette, newSession: { openNewSession(in: nil) })
+    }
+
+    /// ✎, ⌘N or a project header's `+` (#1083): the palette on New Session (on `project` when named) for the shown host.
+    /// A palette up already pushes the page (never a second palette); nothing opens without a connected host with a project.
+    private func openNewSession(in project: ProjectID?) {
+        guard pairing == nil, let host = shown?.ref,
+              let page = IOSNewSession.page(shell: paletteShell, requested: project, on: host) else { return }
+        if let model = palette?.model {
+            model.pushPage(page)
+            return
+        }
+        // Over Settings: that sheet goes first (two can't show at once).
+        if sheet != nil {
+            paletteAfterSheet = { openNewSession(in: project) }
+            sheet = nil
+            return
+        }
+        let model = PaletteModel(
+            plugins: [], context: PaletteContext(windowHost: host, hosts: [PaletteHost(ref: host, name: shown?.name ?? "")]), page: page)
+        present(model)
+    }
+
+    /// The hosts' stores and (while connected) projects: what New Session's drafts are kept for.
+    private var draftHosts: [HostRef: NewSessionDrafts.Live] {
+        Dictionary(uniqueKeysWithValues: hosts.hosts.map { host in
+            let store = host.store
+            let connected = if case .connected = store.connection { true } else { false }
+            return (host.ref, NewSessionDrafts.Live(source: store, projects: connected ? Set(store.projects.map(\.id)) : nil))
+        })
+    }
+
+    private var draftHostsKey: [String] {
+        hosts.hosts.map { host in
+            let projects = if case .connected = host.store.connection { host.store.projects.map(\.id.description).joined(separator: ",") } else { "?" }
+            return "\(host.ref.rawValue)|\(ObjectIdentifier(host.store))|\(projects)"
+        }
     }
 
     /// ⌘K or the button: opens the palette; up already, ⌘K lists the selected row's actions (none: it closes).
@@ -359,11 +407,14 @@ struct ShellView: View {
         // Pairing is under way: it keeps the screen. Over Settings: that sheet goes first (two can't show at once).
         guard !hosts.hosts.isEmpty, pairing == nil else { return }
         if sheet != nil {
-            paletteAfterSheet = true
+            paletteAfterSheet = { togglePalette() }
             sheet = nil
             return
         }
-        let model = PaletteLauncher.model(shell: paletteShell, target: commandTarget)
+        present(PaletteLauncher.model(shell: paletteShell, target: commandTarget))
+    }
+
+    private func present(_ model: PaletteModel) {
         let presentation = PalettePresentation(model: model)
         model.onClose = { [weak presentation] in
             if palette === presentation { palette = nil }

@@ -18,6 +18,10 @@ import UIKit
     /// A refusal outside the workspace (archive, host defaults): the shell's alert.
     let showError: @MainActor (String) -> Void
     let isUITesting: Bool
+    /// The scene's New Session drafts, one per host (#1083).
+    let newSessionDrafts: NewSessionDrafts
+    /// The palette up now, if any (New Session closes it after a create only while it still shows that draft).
+    let currentPalette: @MainActor () -> PaletteModel?
 
     func connection(_ host: HostRef) -> HostConnection? { hosts.hosts.first { $0.ref == host } }
 
@@ -97,7 +101,8 @@ import UIKit
 }
 
 /// What the built-in plugins' rows do on iOS (#1082). New Window only where the device has more than one scene
-/// (iPad); no Finder. New Session, Rename, Fork and Add Project pages come with #1083/#1084 (nil: nothing to push).
+/// (iPad); no Finder. New Session pushes its page (#1083); Rename, Fork and Add Project pages come with #1084 (nil:
+/// nothing to push).
 @MainActor final class IOSPaletteActions: PaletteActions {
     private let shell: PaletteShell
 
@@ -107,10 +112,10 @@ import UIKit
 
     var capabilities: PaletteCapabilities { IOSPaletteActions.capabilities(multipleScenes: UIApplication.shared.supportsMultipleScenes) }
 
-    /// iPad windows are scenes; an iPhone has one. No Finder; New Session, Rename and Add Project pages come with
-    /// #1083/#1084 (until then their rows aren't offered).
+    /// iPad windows are scenes; an iPhone has one. No Finder; Rename and Add Project pages come with #1084 (until then
+    /// their rows aren't offered).
     nonisolated static func capabilities(multipleScenes: Bool) -> PaletteCapabilities {
-        multipleScenes ? [.newWindow] : []
+        multipleScenes ? [.newWindow, .newSession] : [.newSession]
     }
 
     func open(session: SessionID, on host: HostRef, newWindow: Bool) {
@@ -123,7 +128,10 @@ import UIKit
 
     func newTerminal(in session: SessionID, on host: HostRef) { shell.openTab(.terminal, in: session, on: host) }
 
-    func newSession(in project: ProjectID, on host: HostRef) -> PalettePage? { nil }
+    /// Pushed in this palette (#1083), never a second palette.
+    func newSession(in project: ProjectID, on host: HostRef) -> PalettePage? {
+        IOSNewSession.page(shell: shell, requested: project, on: host)
+    }
     func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage? { nil }
     func canFork(_ session: Session, on host: HostRef) -> Bool { false }
     func forkSession(_ session: SessionID, on host: HostRef) -> PalettePage? { nil }

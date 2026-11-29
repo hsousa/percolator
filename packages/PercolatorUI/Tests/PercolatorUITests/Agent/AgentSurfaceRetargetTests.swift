@@ -144,8 +144,8 @@ import Testing
         await sessionEmpty.stop()
     }
 
-    private func popUp(in window: NSWindow) -> NSPopUpButton? {
-        window.contentView.flatMap { TranscriptRenderTests.Probe.find(NSPopUpButton.self, in: $0) }
+    private func menuAnchor(in window: NSWindow) -> SettingsMenuPresenter.Anchor? {
+        window.contentView.flatMap { TranscriptRenderTests.Probe.find(SettingsMenuPresenter.Anchor.self, in: $0) }
     }
 
     private func statusInput(_ agent: AgentID) -> StatusBarModel.Input {
@@ -154,8 +154,8 @@ import Testing
             projectDefaults: nil, catalog: StatusBarModelTests.catalog, usage: nil, accountName: "Personal", limitActive: false)
     }
 
-    /// The status bar's menus are AppKit pop-up buttons: kept across agents (ADR 0016), not made again per switch (the
-    /// insert, key-view loop and sizing a per-agent `.id` cost, #794's perf run).
+    /// The toolbar's settings menu hangs off an AppKit anchor view: kept across agents (ADR 0016), not made again per
+    /// switch (the insert, key-view loop and sizing a per-agent `.id` cost, #794's perf run).
     @Test func theStatusBarsMenusAreKeptAcrossAgents() async throws {
         let (one, other) = (AgentSurfaceState(), AgentSurfaceState())
         let (sessionOne, sessionOther) = (await session("a"), await session("b"))
@@ -165,11 +165,11 @@ import Testing
         }
         let hosting = NSHostingView(rootView: view(sessionOne, one))
         let window = window(hosting)
-        #expect(await waitUntil { popUp(in: window) != nil })
-        let menu = try #require(popUp(in: window))
+        #expect(await waitUntil { menuAnchor(in: window) != nil })
+        let menu = try #require(menuAnchor(in: window))
         hosting.rootView = view(sessionOther, other)
         hosting.layoutSubtreeIfNeeded()
-        #expect(popUp(in: window) === menu, "kept, not rebuilt")
+        #expect(menuAnchor(in: window) === menu, "kept, not rebuilt")
         window.close()
         await sessionOne.stop()
         await sessionOther.stop()

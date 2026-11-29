@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The composer bubble's toolbar row between `+` and Stop/Send (#1071): the settings chip (#1072: one menu with the model,
 /// effort and permission submenus; iOS: a sheet pushing the same lists, #1077) on the left, live status on the right (`LiveStatus`: running-tasks badge, a critical
-/// plan-limit chip, the context gauge with its menu). A pick shows a spinner by the chip while `onPick` runs; `onPick`
+/// plan-limit chip, the context gauge opening the usage popover). A pick shows a spinner by the chip while `onPick` runs; `onPick`
 /// surfaces a refusal itself (the Mac app puts it in the window's alert). It re-reads the clock every 30 s, so reset times
 /// and "updated … ago" stay current. Kept across agents: per-agent state in `state` (#794).
 struct ComposerToolbar: View {
@@ -25,7 +25,7 @@ struct ComposerToolbar: View {
     var runningTasks: (@MainActor () -> Int)?
     /// Opens the tasks tab (the badge's click); nil: no badge.
     var onOpenTasks: (() -> Void)?
-    /// What the gauge's menu offers and runs (#935); nil: the gauge opens Usage & limits directly.
+    /// What the usage popover's context section offers and runs (#935: Compact, Clear); nil: none.
     var contextActions: ContextActions?
     /// The provider + account row leading the settings menu (New Session; #900 on a running session); nil: none.
     var account: ComposerAccountRow?
@@ -160,7 +160,7 @@ struct ComposerToolbar: View {
 
     private func chip(_ model: StatusBarModel, compact: Bool) -> some View {
         let label = SettingsChipLabel(
-            text: model.chipText(compact: compact), icon: ProviderIcon.icon(for: input.provider),
+            text: model.chipText(compact: compact), icon: ProviderIcon.icon(for: input.provider), iconSize: ComposerMetrics.statusBarGlyph,
             warning: model.modelProblemNote != nil || accountProblem != nil, symbol: compact ? model.chipGlyph : nil)
         #if os(macOS)
         // The menu is AppKit's (`SettingsMenuPresenter`, behind the row): SwiftUI can't open a `Menu` for ⌘⇧M.
@@ -181,8 +181,8 @@ struct ComposerToolbar: View {
 
     // MARK: Usage
 
-    /// A critical plan limit's chip (#936; a warning one merges into the gauge): glyph + capsule carry the level without
-    /// colour; a click opens Usage & limits.
+    /// A critical plan limit's chip (#936): glyph + capsule carry the level without colour; a click opens the usage
+    /// popover.
     private func limitChipButton(_ chip: StatusBarModel.LimitChip, _ model: StatusBarModel) -> some View {
         @Bindable var state = state
         return Button { state.showsUsage = true } label: {
@@ -199,33 +199,17 @@ struct ComposerToolbar: View {
         .help(chip.text)
         .accessibilityLabel(Text(verbatim: chip.spoken))
         .accessibilityIdentifier("status-limit")
-        .popover(isPresented: $state.showsUsage, arrowEdge: .top) { UsagePopover(model: model) }
+        .popover(isPresented: $state.showsUsage, arrowEdge: .top) { usagePopover(model) }
     }
 
+    /// The context gauge (#1071): the ring and "68k / 200k"; a click opens the one usage popover (context with its
+    /// Compact and Clear, then the plan's limits).
     private func usageButton(_ model: StatusBarModel, _ status: LiveStatus) -> some View {
         @Bindable var state = state
-        let menu = contextActions.map { $0.menu(header: model.gaugeHeader) }
-        return Menu {
-            if let menu {
-                Text(verbatim: menu.header)
-                if let compact = menu.compact {
-                    Button { contextActions?.compact() } label: { Text(verbatim: compact.title) }
-                        .disabled(!compact.enabled).accessibilityIdentifier("status-context-compact")
-                }
-                if let clear = menu.clear {
-                    Button { state.confirmsClear = true } label: { Text(verbatim: clear.title) }
-                        .disabled(!clear.enabled).accessibilityIdentifier("status-context-clear")
-                }
-                Divider()
-            }
-            Button { state.showsUsage = true } label: { Text("Usage & limits…", bundle: .module) }
-                .accessibilityIdentifier("status-context-usage")
-        } label: {
-            GaugeMenuLabel(status: status, fraction: model.contextFraction ?? 0)
+        return Button { state.showsUsage = true } label: {
+            GaugeLabel(figure: status.figure, fraction: model.contextFraction ?? 0)
         }
-        .menuStyle(.button)
-        .buttonStyle(.borderless)
-        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
         .fixedSize()
         .help(model.gaugeHeader)
         .accessibilityLabel(Text("Context", bundle: .module))
@@ -233,17 +217,27 @@ struct ComposerToolbar: View {
         .accessibilityIdentifier("status-usage")
         // With the limit chip showing, the popover anchors on the chip (the click that opens it).
         .popover(isPresented: status.limitChip == nil ? $state.showsUsage : .constant(false), arrowEdge: .top) {
-            UsagePopover(model: model)
+            usagePopover(model)
         }
-        .confirmationDialog(
-            Text("Clear this conversation?", bundle: .module), isPresented: $state.confirmsClear, titleVisibility: .visible
-        ) {
-            Button(role: .destructive) { contextActions?.clear() } label: {
-                Text(verbatim: menu?.clear?.title ?? "")
-            }
-        } message: {
-            Text("The agent forgets the whole conversation so far.", bundle: .module)
-        }
+    }
+
+    private func usagePopover(_ model: StatusBarModel) -> some View {
+        let actions = contextActions
+        let state = state
+        return UsagePopover(
+            model: model,
+            context: actions.map { actions in
+                UsagePopover.ContextCommands(
+                    menu: actions.menu(header: model.gaugeHeader),
+                    compact: {
+                        state.showsUsage = false
+                        actions.compact()
+                    },
+                    clear: {
+                        state.showsUsage = false
+                        actions.clear()
+                    })
+            })
     }
 }
 
@@ -272,70 +266,28 @@ struct TasksBadge: View {
     }
 }
 
-/// The gauge's label (`LiveStatus`): ring, the figure and "Compact" past normal, a merged warning limit. A macOS `Menu`
-/// label keeps only text and SF Symbol images, so a drawn ring and a capsule background vanish (#947): `GaugeMenuLabel`
-/// hands the menu this view rendered as an image.
+/// The gauge's label: the ring, then the context figure ("68k / 200k") unless the row is at its ring-only step. Neutral
+/// whatever the level: the popover carries the detail.
 struct GaugeLabel: View {
-    let status: LiveStatus
+    let figure: String?
     /// Context used (0...1), the ring's fill.
     let fraction: Double
 
     var body: some View {
-        HStack(spacing: Spacing.xs) {
-            if status.showsRing { UsageRing(fraction: fraction, level: status.level) }
-            if let figure = status.figure {
-                Text(verbatim: figure).monospacedDigit().fontWeight(.medium).foregroundStyle(status.level.style)
-            }
-            if status.showsCompact {
-                Text("Compact", bundle: .module).fontWeight(.medium).foregroundStyle(status.level.style)
-            }
-            if let limit = status.mergedLimit {
-                Image(systemName: "exclamationmark.triangle.fill").imageScale(.small)
-                    .foregroundStyle(StatusBarModel.Level.warning.style)
-                Text(verbatim: limit).monospacedDigit().fontWeight(.medium).foregroundStyle(StatusBarModel.Level.warning.style)
+        HStack(spacing: Spacing.s) {
+            UsageRing(fraction: fraction)
+            if let figure {
+                Text(verbatim: figure).monospacedDigit().lineLimit(1).contentTransition(.numericText())
             }
         }
         .font(ComposerMetrics.statusBarFont)
-        .statusCapsule(fill, padding: status.level == .normal && status.mergedLimit == nil ? 0 : Spacing.m)
-    }
-
-    private var fill: AnyShapeStyle {
-        if status.level != .normal { return AnyShapeStyle(status.level.style.opacity(0.15)) }
-        if status.mergedLimit != nil { return AnyShapeStyle(StatusBarModel.Level.warning.style.opacity(0.1)) }
-        return AnyShapeStyle(.clear)
+        .foregroundStyle(.secondary)
+        .contentShape(.rect)
     }
 }
 
-/// What the `Menu` shows for the gauge: the label itself on iOS, an image of it on macOS (see `GaugeLabel`).
-struct GaugeMenuLabel: View {
-    let status: LiveStatus
-    let fraction: Double
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.displayScale) private var displayScale
-
-    var body: some View {
-        #if os(macOS)
-        if let image = Self.image(status: status, fraction: fraction, scheme: colorScheme, scale: displayScale) {
-            Image(nsImage: image)
-        } else {
-            GaugeLabel(status: status, fraction: fraction)
-        }
-        #else
-        GaugeLabel(status: status, fraction: fraction)
-        #endif
-    }
-
-    #if os(macOS)
-    /// The label drawn with `scheme`'s colours (nil: nothing to draw).
-    @MainActor static func image(status: LiveStatus, fraction: Double, scheme: ColorScheme, scale: CGFloat) -> NSImage? {
-        let renderer = ImageRenderer(content: GaugeLabel(status: status, fraction: fraction).environment(\.colorScheme, scheme))
-        renderer.scale = scale
-        return renderer.nsImage
-    }
-    #endif
-}
-
-/// What the gauge's menu needs from the surface (#935): the facts its rules read and the two commands. A failure of
+/// What the usage popover's context commands need from the surface (#935): the facts their rules read and the two
+/// commands. A failure of
 /// either goes to the surface's toast, never the composer's notice.
 struct ContextActions {
     var providerListsCommands: Bool
@@ -380,8 +332,6 @@ struct ContextActions {
     /// The sheet is on screen, its dismissal included.
     private(set) var settingsSheetOnScreen = false
     @ObservationIgnored private var afterSettingsSheet: (@MainActor () -> Void)?
-    /// Clear's confirmation is showing (#935).
-    var confirmsClear = false
 
     /// Opens the settings menu (iOS: the sheet; a click, ⌘⇧M); nothing while a pick is in flight (the chip is disabled).
     func requestMenu() {
@@ -428,7 +378,6 @@ struct ContextActions {
     /// showing it, so they never reopen on their own when the agent shows again.
     func endPresentations() {
         showsUsage = false
-        confirmsClear = false
         showsSettingsSheet = false
         settingsSheetOnScreen = false
         afterSettingsSheet = nil
@@ -441,21 +390,19 @@ struct StatusBarStateIdentity: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.state === rhs.state }
 }
 
-/// The gauge's ring: context used, in the level's colour (the track takes it too once usage warns).
+/// The gauge's ring: context used, neutral (primary over a quaternary track) whatever the level.
 struct UsageRing: View {
-    static let size: CGFloat = 14
+    static let size: CGFloat = ComposerMetrics.statusBarGlyph
     static let lineWidth: CGFloat = 2.5
 
     let fraction: Double
-    let level: StatusBarModel.Level
 
     var body: some View {
         ZStack {
-            // Inset by half the line so the stroke stays inside the frame (the menu's rendered image clips at it).
-            Circle().inset(by: Self.lineWidth / 2).stroke(level == .normal ? AnyShapeStyle(.quaternary) : AnyShapeStyle(level.style.opacity(0.35)), lineWidth: Self.lineWidth)
+            Circle().inset(by: Self.lineWidth / 2).stroke(.quaternary, lineWidth: Self.lineWidth)
             Circle().inset(by: Self.lineWidth / 2)
                 .trim(from: 0, to: min(1, max(0, fraction)))
-                .stroke(level == .normal ? AnyShapeStyle(.primary) : AnyShapeStyle(level.style), style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round))
+                .stroke(.primary, style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: Self.size, height: Self.size)
@@ -463,9 +410,9 @@ struct UsageRing: View {
     }
 }
 
-/// The settings chip's label (#1072): the provider's mark, the text in primary and a secondary chevron, in a capsule. The
-/// project tint never colours it. Its explicit styles would override the control's disabled dimming, so it reads
-/// `isEnabled` and steps both down a level while disabled (a pick in flight).
+/// The settings chip's label (#1072): the provider's mark in its brand colour, the text in primary and a secondary
+/// chevron, as plain text (no capsule). The project tint never colours it. Its explicit styles would override the
+/// control's disabled dimming, so it reads `isEnabled` and steps both down a level while disabled (a pick in flight).
 struct SettingsChipLabel: View {
     /// A hierarchical level, so the styles are checkable in tests.
     enum Emphasis: Equatable { case primary, secondary, tertiary, quaternary }
@@ -473,6 +420,7 @@ struct SettingsChipLabel: View {
     let text: String
     /// The provider's mark; nil draws none.
     var icon: ProviderIcon?
+    var iconSize: CGFloat = ProviderMark.size
     /// The error tone (#814: the provider refused the model it names, or can't run here).
     var warning = false
     /// The non-default mode's glyph, after the text (the compact toolbar, #1071).
@@ -491,7 +439,7 @@ struct SettingsChipLabel: View {
             if warning, isEnabled {
                 Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).foregroundStyle(tone).accessibilityHidden(true)
             } else if let icon {
-                ProviderMark(icon: icon).foregroundStyle(tone)
+                ProviderMark(icon: icon, size: iconSize, tinted: true).foregroundStyle(tone).opacity(isEnabled ? 1 : 0.5)
             }
             Text(verbatim: text).foregroundStyle(tone).lineLimit(1).contentTransition(.opacity)
             if let symbol {
@@ -503,8 +451,7 @@ struct SettingsChipLabel: View {
                 .foregroundStyle(emphasis.chevron.style)
                 .accessibilityHidden(true)
         }
-        .statusCapsule(AnyShapeStyle(.quaternary.opacity(0.5)))
-        .contentShape(.capsule)
+        .contentShape(.rect)
     }
 }
 
@@ -520,7 +467,7 @@ extension SettingsChipLabel.Emphasis {
 }
 
 extension View {
-    /// The toolbar's one capsule: same height, side padding and weight for everything drawn in one.
+    /// The toolbar's one capsule (tasks badge, limit chip): same height, side padding and weight for each.
     func statusCapsule(_ fill: AnyShapeStyle, padding: CGFloat = Spacing.m) -> some View {
         fontWeight(.medium)
             .padding(.horizontal, padding)
@@ -530,7 +477,7 @@ extension View {
 }
 
 /// Inside the composer the toolbar is rebuilt on every keystroke: equal by what it shows (input, the agent's state, which
-/// readers and actions exist, the gauge menu's facts, the account menu), never by its closures, which never compare equal.
+/// readers and actions exist, the context commands' facts, the account menu), never by its closures, which never compare equal.
 /// The composer draws it `.equatable()`, so its body re-runs only when one of those changes.
 extension ComposerToolbar: @MainActor Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {

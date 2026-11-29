@@ -194,7 +194,7 @@ public struct AgentSurfaceView: View {
         return toolbar
     }
 
-    /// The gauge menu's facts and commands (#935). Failures go to the toast: a command sent from here is not the composer's.
+    /// The usage popover's context commands and their facts (#935). Failures go to the toast: a command sent from here is not the composer's.
     private var contextActions: ContextActions {
         let info = ProviderInfo.effective(provider)
         let toast = surface.toast

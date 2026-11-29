@@ -155,9 +155,11 @@ public struct StatusBarModel: Equatable, Sendable {
     public let contextFraction: Double?
     /// The gauge's level: context only (the plan limits have their own chip).
     public let level: Level
+    /// The gauge's text beside its ring: "68k / 200k", "68k" while the window is unknown, a dash before the first reply.
+    public let gaugeFigure: String
     /// The gauge's accessibility value: "68k of 200k used, 34%", plus ", warning" / ", critical" at those levels.
     public let gaugeSpoken: String
-    /// The gauge menu's header (#935): `68k of 200k used · 34%`.
+    /// The gauge's hover text: `68k of 200k used · 34%`.
     public let gaugeHeader: String
     /// The popover's context detail: "86k of 1M", "86k" when the window is unknown, "No reply yet" before any.
     public let contextDetail: String
@@ -266,6 +268,10 @@ public struct StatusBarModel: Equatable, Sendable {
             : nil
 
         level = contextLevel
+        gaugeFigure = context.map { usage in
+            let used = Self.tokens(usage.usedTokens)
+            return usage.windowTokens.map { "\(used) / \(Self.tokens($0))" } ?? used
+        } ?? Self.dash
         let levelWord: String? = switch level {
         case .normal: nil
         case .warning: String(localized: "warning", bundle: #bundle)

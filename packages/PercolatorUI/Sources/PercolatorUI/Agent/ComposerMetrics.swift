@@ -28,16 +28,24 @@ enum ComposerMetrics {
     /// The bubble's padding at the sides and the bottom, to the window's edge.
     static let capsulePadding = Spacing.l
     /// The toolbar row's status items' height, whatever they show: capsules draw past their text without taking space.
-    static let statusBarRowHeight: CGFloat = 20
+    #if os(macOS)
+    static let statusBarRowHeight: CGFloat = 22
+    #else
+    static let statusBarRowHeight: CGFloat = 26
+    #endif
     /// Every capsule in the row (tasks badge, plan-limit chip, critical gauge), inside it.
     static let statusBarCapsuleHeight = statusBarRowHeight - 2
 
     #if os(macOS)
     static let fieldSize: CGFloat = TranscriptType.defaultBodySize
-    static let statusBarSize: CGFloat = 12
-    static let statusBarFont = TranscriptType.metadata
+    /// The toolbar row's text: a step above the transcript's metadata, to sit with the 26 pt buttons.
+    static let statusBarSize: CGFloat = 13
+    static let statusBarFont = Font.system(size: statusBarSize)
+    /// The provider's mark in the settings chip and the context ring, sized with the row's text.
+    static let statusBarGlyph: CGFloat = 16
     #else
-    static let statusBarFont = Font.caption
+    static let statusBarFont = Font.subheadline
+    static let statusBarGlyph: CGFloat = 18
     /// The iOS field's text style (17 pt at the default size, scaled with Dynamic Type, #1075).
     static let fieldTextStyle = UIFont.TextStyle.body
     /// Above and below the iOS field's text, inside the bubble.

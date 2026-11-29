@@ -16,17 +16,51 @@ import SwiftUI
     @objc func run() { perform?() }
 }
 
-/// The settings menu as a native `NSMenu` (#1072): submenus show their value as a trailing badge, rows their check,
-/// description, symbol or provider mark, and the node's id as the item's accessibility identifier.
+/// The settings menu as a native `NSMenu` (#1072): submenus show their value as plain secondary text, right-aligned in
+/// one column clear of the submenu chevron (never a badge capsule); rows their check, description, symbol or provider
+/// mark (in its brand colour), and the node's id as the item's accessibility identifier.
 @MainActor enum SettingsNSMenu {
+    /// Between the longest title and the value column.
+    static let valueGap: CGFloat = 24
+    /// After a value, so it never meets the submenu chevron.
+    static let valueTrailing: CGFloat = 8
+
     static func make(_ nodes: [SettingsMenuNode], perform: @escaping @MainActor (SettingsMenuNode.Action) -> Void) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for node in nodes { menu.addItem(menuItem(node, perform: perform)) }
+        let column = valueColumn(nodes)
+        for node in nodes { menu.addItem(menuItem(node, valueColumn: column, perform: perform)) }
         return menu
     }
 
-    private static func menuItem(_ node: SettingsMenuNode, perform: @escaping @MainActor (SettingsMenuNode.Action) -> Void) -> NSMenuItem {
+    /// Where this menu's values end (a right tab stop): past its longest titled row's title, the gap and its longest value.
+    /// Nil without values.
+    static func valueColumn(_ nodes: [SettingsMenuNode]) -> CGFloat? {
+        let font = NSFont.menuFont(ofSize: 0)
+        func width(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
+        let rows = nodes.filter { $0.kind == .item || $0.kind == .submenu || $0.kind == .note }
+        let values = rows.compactMap(\.badge)
+        guard !values.isEmpty else { return nil }
+        return (rows.map { width($0.title) }.max() ?? 0) + valueGap + (values.map(width).max() ?? 0)
+    }
+
+    /// The title, a tab and the value in secondary colour, ending at `column` with `valueTrailing` after it.
+    static func title(_ title: String, value: String, column: CGFloat) -> NSAttributedString {
+        let font = NSFont.menuFont(ofSize: 0)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.tabStops = [NSTextTab(textAlignment: .right, location: column)]
+        let text = NSMutableAttributedString(string: "\(title)\t", attributes: [.font: font, .paragraphStyle: paragraph])
+        text.append(NSAttributedString(string: value, attributes: [
+            .font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor.secondaryLabelColor,
+        ]))
+        // Space after the value without moving the tab: kerning on its last character.
+        if !value.isEmpty { text.addAttribute(.kern, value: valueTrailing, range: NSRange(location: text.length - 1, length: 1)) }
+        return text
+    }
+
+    private static func menuItem(
+        _ node: SettingsMenuNode, valueColumn: CGFloat?, perform: @escaping @MainActor (SettingsMenuNode.Action) -> Void
+    ) -> NSMenuItem {
         switch node.kind {
         case .separator: return .separator()
         case .header:
@@ -42,12 +76,14 @@ import SwiftUI
             item.identifier = NSUserInterfaceItemIdentifier(id)
             item.setAccessibilityIdentifier(id)
         }
-        item.badge = node.badge.map { NSMenuItemBadge(string: $0) }
+        if let value = node.badge, let valueColumn {
+            item.attributedTitle = title(node.title, value: value, column: valueColumn)
+        }
         item.subtitle = node.subtitle
         if let symbol = node.symbol {
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         } else if let icon = node.icon {
-            item.image = ProviderMark.menuNSImage(for: icon)
+            item.image = ProviderMark.menuNSImage(for: icon, tinted: true)
         }
         item.state = node.isChecked ? .on : .off
         item.isEnabled = node.isEnabled

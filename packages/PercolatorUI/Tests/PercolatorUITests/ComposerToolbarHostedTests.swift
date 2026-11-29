@@ -200,6 +200,20 @@ import Testing
 
     @Test func aProvidersMenuImageIsDrawn() {
         #expect(ProviderMark.menuImage(for: ProviderIcon.icon(for: nil)) != nil)
+        let tinted = ProviderMark.menuNSImage(for: ProviderIcon.icon(for: nil), tinted: true)
+        #expect(tinted?.isTemplate == false, "Claude's mark draws in its colour")
+        let codex = ProviderIcon(assetName: "codex", symbol: "c.square.fill")
+        #expect(ProviderMark.menuNSImage(for: codex, tinted: true)?.isTemplate == true, "a monochrome mark stays a template")
+    }
+
+    /// The value column clears every title in its menu by the gap, so values line up and never touch a title.
+    @Test func theMenuValuesLineUpPastTheLongestTitle() throws {
+        let nodes = SettingsMenu.nodes(StatusBarModel(Self.input, now: .now), account: nil)
+        let column = try #require(SettingsNSMenu.valueColumn(nodes))
+        let font = NSFont.menuFont(ofSize: 0)
+        let longest = nodes.map { ($0.title as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        #expect(column >= longest + SettingsNSMenu.valueGap)
+        #expect(SettingsNSMenu.valueColumn([SettingsMenuNode(kind: .item, title: "Low")]) == nil)
     }
 
     /// The Settings default-account picker keeps its form label.
@@ -253,13 +267,14 @@ import Testing
         #expect(await waitFor { busy.pending == nil })
     }
 
-    @Test func theNativeMenuCarriesChecksBadgesIdsAndRunsPicks() async throws {
+    @Test func theNativeMenuCarriesChecksValuesIdsAndRunsPicks() async throws {
         let picks = Picks()
         let toolbar = Self.chipToolbar(picks)
         let model = StatusBarModel(Self.input, now: .now)
         let menu = SettingsNSMenu.make(SettingsMenu.nodes(model, account: nil)) { toolbar.perform($0) }
-        #expect(menu.items.map(\.title) == ["Model", "Effort", "Permissions"])
-        #expect(menu.items.map { $0.badge?.stringValue } == ["Opus", "High", "Plan"])
+        // Values are plain secondary text after a right tab, never a badge capsule.
+        #expect(menu.items.allSatisfy { $0.badge == nil })
+        #expect(menu.items.map { $0.attributedTitle?.string } == ["Model\tOpus", "Effort\tHigh", "Permissions\tPlan"])
         #expect(menu.items.map { $0.identifier?.rawValue } == ["status-model", "status-effort", "status-mode"])
         let modes = try #require(menu.items.last?.submenu)
         #expect(modes.items.filter { $0.state == .on }.map { $0.identifier?.rawValue } == ["status-mode-plan"])
@@ -284,6 +299,7 @@ import Testing
         #expect(menu.items.first?.image != nil, "the provider's mark")
         #expect(rows.items.first?.isSectionHeader == true)
         let system = try #require(rows.items[1] as? SettingsMenuItem)
+        #expect(system.attributedTitle == nil, "an account row keeps its plain title (UI tests find it by title)")
         system.run()
         let add = try #require(rows.items.last as? SettingsMenuItem)
         add.run()

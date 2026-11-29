@@ -25,16 +25,6 @@ final class StatusBarUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [wait], timeout: timeout), .completed, "\(id) never showed \(text)", file: file, line: line)
     }
 
-    /// Opens a status menu and clicks an item by id.
-    private func pick(menu: String, item: String) {
-        let button = element(menu)
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "\(menu) is missing")
-        button.click()
-        let entry = element(item)
-        XCTAssertTrue(entry.waitForExistence(timeout: 5), "\(item) is missing")
-        entry.click()
-    }
-
     /// #1072: each setting is picked through the chip's submenus; the chip names the model plus what differs.
     func testPicksEachSettingThroughTheSubmenusOnTheRunningClaude() async throws {
         try installControlFakeClaude()
@@ -118,7 +108,7 @@ final class StatusBarUITests: PercolatorUITestCase {
         let gauge = element("status-usage")
         XCTAssertTrue(gauge.waitForExistence(timeout: 10))
         // The turn's usage and rate-limit windows arrive after the reply; the gauge has a value once they do.
-        pick(menu: "status-usage", item: "status-context-usage")
+        gauge.click()
         XCTAssertTrue(element("usage-popover").waitForExistence(timeout: 10))
         expectText("usage-context", contains: "1M")
         expectText("usage-5h", contains: "21%")
@@ -128,19 +118,24 @@ final class StatusBarUITests: PercolatorUITestCase {
         expectText("usage-7d", contains: "at risk")
     }
 
-    /// #935: the gauge opens a menu (header, Compact, Clear, Usage & limits…); Compact sends `/compact`, Usage & limits… the popover.
-    func testTheGaugeMenuCompactsAndOpensUsage() async throws {
+    /// #935: the gauge opens the usage popover, whose context section has Compact (sends `/compact`, closes the popover).
+    func testThePopoverCompacts() async throws {
         try installControlFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         openMainAndSendPrompt()
 
-        pick(menu: "status-usage", item: "status-context-compact")
+        let gauge = element("status-usage")
+        XCTAssertTrue(gauge.waitForExistence(timeout: 10))
+        gauge.click()
+        XCTAssertTrue(element("usage-popover").waitForExistence(timeout: 10))
+        let compact = element("status-context-compact")
+        XCTAssertTrue(compact.waitForExistence(timeout: 5))
+        compact.click()
         XCTAssertTrue(
             app.staticTexts.matching(NSPredicate(format: "value CONTAINS '/compact'")).firstMatch.waitForExistence(timeout: 20),
             "Compact sends /compact as a prompt"
         )
-        pick(menu: "status-usage", item: "status-context-usage")
-        XCTAssertTrue(element("usage-popover").waitForExistence(timeout: 10))
+        waitUntilGone("usage-popover")
     }
 
     /// #826: the sidebar footer's account popover says the same of the account the reply's windows went to.

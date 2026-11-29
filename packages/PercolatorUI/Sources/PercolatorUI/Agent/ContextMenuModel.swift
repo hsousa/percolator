@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// The context gauge's menu (#935): header, Compact, Clear, then Usage & limits (always, drawn by the view). Pure rules:
+/// The usage popover's context commands (#935): Compact and Clear, under the context item. Pure rules:
 /// which commands the provider offers, and when they are disabled.
 struct ContextMenuModel: Equatable {
     struct Item: Equatable {

@@ -42,7 +42,8 @@ struct SettingsMenuNode: Equatable {
     var kind: Kind
     var id: String?
     var title = ""
-    /// Trailing grey text: a submenu's current value, a row's description.
+    /// Trailing grey text: a submenu's current value, a mode's description. The Mac menu puts it in the item's attributed
+    /// title (after a tab), so a row found by its title (an account) keeps it nil.
     var badge: String?
     /// A second line (a model's description).
     var subtitle: String?
@@ -169,7 +170,7 @@ enum SettingsMenu {
             nil
         }
         return SettingsMenuNode(
-            kind: .item, id: "composer-account-\(row.id)", title: row.title, badge: row.caption,
+            kind: .item, id: "composer-account-\(row.id)", title: row.title, subtitle: row.caption,
             symbol: warning == nil ? nil : "exclamationmark.triangle.fill",
             icon: warning == nil ? ProviderIcon.icon(for: group.provider) : nil,
             isChecked: row.choice == selection, isEnabled: unavailable == nil || group.isSelectable(row, selection: selection),

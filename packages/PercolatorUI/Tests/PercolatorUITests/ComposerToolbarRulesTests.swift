@@ -4,8 +4,8 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-/// #1071: the toolbar row's ladder and live status. Context windows of 200k: 68k normal, 168k (84%) warning, 192k
-/// (96%) critical. The 5-hour window is half way through: 70% warns, 90% is critical (`StatusBarLimitChipTests`).
+/// #1071: the toolbar row's ladder and live status. Context windows of 200k. The 5-hour window is half way through: 70%
+/// warns, 90% is critical (`StatusBarLimitChipTests`).
 @Suite(.timeLimit(.minutes(1))) struct ComposerToolbarRulesTests {
     static let now = StatusBarModelTests.now
 
@@ -32,8 +32,8 @@ import Testing
     // MARK: Ladder
 
     @Test func theLadderStepsAccumulateInOrder() {
-        #expect(ComposerToolbarLadder.allCases == [.full, .glyphSettings, .hidesTasks, .hidesRing])
-        let flags: [(ComposerToolbarLadder) -> Bool] = [\.compactsSettings, \.hidesTasksCount, \.hidesNormalRing]
+        #expect(ComposerToolbarLadder.allCases == [.full, .glyphSettings, .hidesTasks, .ringOnly])
+        let flags: [(ComposerToolbarLadder) -> Bool] = [\.compactsSettings, \.hidesTasksCount, \.hidesContextFigure]
         for step in ComposerToolbarLadder.allCases {
             // Step n turns on exactly the first n flags.
             #expect(flags.map { $0(step) } == flags.indices.map { $0 < step.rawValue })
@@ -42,70 +42,47 @@ import Testing
 
     // MARK: Gauge
 
-    @Test func atRestOnlyTheRingShows() {
+    @Test func theGaugeIsTheRingAndUsedOverWindow() {
         let status = Self.status()
-        #expect(status.showsGauge && status.showsRing)
-        #expect(status.figure == nil)
-        #expect(!status.showsCompact)
-        #expect(status.level == .normal)
+        #expect(status.showsGauge)
+        #expect(status.figure == "68k / 200k")
         #expect(status.spoken == "68k of 200k used, 34%")
     }
 
-    @Test func beforeTheFirstReplyTheRingShowsEmpty() {
+    @Test func beforeTheFirstReplyTheFigureIsADash() {
         let status = Self.status(Self.model(used: nil))
-        #expect(status.showsGauge && status.showsRing && status.figure == nil)
+        #expect(status.showsGauge && status.figure == "—")
     }
 
-    @Test func warningAddsTheFigureAndCriticalAlsoCompact() {
-        let warning = Self.status(Self.model(used: 168_000))
-        #expect(warning.figure == "84%")
-        #expect(warning.level == .warning)
-        #expect(!warning.showsCompact)
-        let critical = Self.status(Self.model(used: 192_000))
-        #expect(critical.figure == "96%")
-        #expect(critical.level == .critical)
-        #expect(critical.showsCompact)
+    /// No warning of any kind on the gauge: high context reads the same way, just a fuller ring.
+    @Test func highContextAddsNoWarning() {
+        #expect(Self.status(Self.model(used: 168_000)).figure == "168k / 200k")
+        #expect(Self.status(Self.model(used: 192_000)).figure == "192k / 200k")
     }
 
-    @Test func aWarningPlanLimitMergesIntoTheGauge() {
+    @Test func aWarningPlanLimitShowsNothingInTheRow() {
         let status = Self.status(Self.model(fiveHour: 0.7))
-        #expect(status.mergedLimit == "5-hour 70%")
-        #expect(status.limitChip == nil, "no chip of its own")
-        #expect(status.figure == nil, "context is still normal")
-        #expect(status.spoken == "68k of 200k used, 34%, 5-hour limit, 70%, 1 hr short, warning")
-    }
-
-    @Test func aWarningLimitAndWarningContextShareTheItem() {
-        let status = Self.status(Self.model(used: 168_000, fiveHour: 0.7))
-        #expect(status.figure == "84%" && status.mergedLimit == "5-hour 70%" && status.limitChip == nil)
+        #expect(status.limitChip == nil)
+        #expect(status.spoken == "68k of 200k used, 34%")
     }
 
     @Test func aCriticalPlanLimitKeepsItsOwnChip() {
-        let behind = Self.status(Self.model(fiveHour: 0.9))
-        #expect(behind.limitChip?.level == .critical)
-        #expect(behind.mergedLimit == nil)
-        let inForce = Self.status(Self.model(limitActive: true))
-        #expect(inForce.limitChip?.text.hasPrefix("Limit until") == true)
-        #expect(inForce.mergedLimit == nil)
+        #expect(Self.status(Self.model(fiveHour: 0.9)).limitChip?.level == .critical)
+        #expect(Self.status(Self.model(limitActive: true)).limitChip?.text.hasPrefix("Limit until") == true)
     }
 
     @Test func aProviderWithoutUsageShowsNoGauge() {
         let codex = ProviderInfo(id: ProviderID(rawValue: "codex"), displayName: "Codex", available: true, usageWindows: false)
         let status = Self.status(Self.model(used: 192_000, fiveHour: 0.9, provider: codex))
-        #expect(!status.showsGauge && status.limitChip == nil && status.mergedLimit == nil)
+        #expect(!status.showsGauge && status.limitChip == nil)
     }
 
     // MARK: Narrow steps
 
-    @Test func theNarrowestStepHidesANormalRingOnly() {
-        #expect(!Self.status(step: .hidesRing).showsGauge, "nothing left to show")
-        let warning = Self.status(Self.model(used: 168_000), step: .hidesRing)
-        #expect(warning.showsGauge && warning.showsRing && warning.figure == "84%", "warnings always show")
-        let limit = Self.status(Self.model(fiveHour: 0.7), step: .hidesRing)
-        #expect(limit.showsGauge && limit.mergedLimit == "5-hour 70%")
-        #expect(!limit.showsRing, "context is normal")
-        let inForce = Self.status(Self.model(limitActive: true), step: .hidesRing)
-        #expect(inForce.limitChip != nil, "a limit in force never drops")
+    @Test func theNarrowestStepKeepsTheRingAlone() {
+        let ring = Self.status(step: .ringOnly)
+        #expect(ring.showsGauge && ring.figure == nil)
+        #expect(Self.status(Self.model(limitActive: true), step: .ringOnly).limitChip != nil, "a limit in force never drops")
     }
 
     // MARK: Tasks

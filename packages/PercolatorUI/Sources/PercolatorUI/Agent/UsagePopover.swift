@@ -1,7 +1,8 @@
 import PercolatorProtocol
 import SwiftUI
 
-/// The usage gauge's popover, after Anthropic's: the session's context, a divider, then the plan's limits under a
+/// The usage gauge's popover, after Anthropic's: the session's context (with Compact and Clear, #935, when the surface
+/// runs them), a divider, then the plan's limits under a
 /// "Plan usage limits · Pro" header with the account at its right, the pace headline (`UsagePace`, #826) and the 5-hour,
 /// weekly and per-model items. Each item is a line (the label; the detail and the
 /// percent at the right) over a full-width bar; a limit's bar carries a tick where now sits in its window. A window past
@@ -12,12 +13,24 @@ struct UsagePopover: View {
     static let horizontalPadding: CGFloat = 18
     /// Between items in one section, and around the divider.
     static let itemSpacing: CGFloat = 14
+    /// The context section's commands: their rules (`ContextMenuModel`) and what they run (each closes the popover).
+    struct ContextCommands {
+        var menu: ContextMenuModel
+        var compact: () -> Void
+        var clear: () -> Void
+    }
+
     let model: StatusBarModel
+    var context: ContextCommands?
+    @State private var confirmsClear = false
     @Environment(\.usageRefresh) private var refreshUsage
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            context
+            contextItem
+            if let context, context.menu.compact != nil || context.menu.clear != nil {
+                commands(context).padding(.top, Spacing.l)
+            }
             Divider().padding(.vertical, Self.itemSpacing)
             HStack(spacing: Spacing.m) {
                 Text(verbatim: model.limitsHeader)
@@ -53,7 +66,31 @@ struct UsagePopover: View {
         .onAppear { if let key = model.usageAccount { refreshUsage(key) } }
     }
 
-    private var context: some View {
+    private func commands(_ context: ContextCommands) -> some View {
+        HStack(spacing: Spacing.m) {
+            if let compact = context.menu.compact {
+                Button { context.compact() } label: { Text(verbatim: compact.title) }
+                    .disabled(!compact.enabled)
+                    .accessibilityIdentifier("status-context-compact")
+            }
+            if let clear = context.menu.clear {
+                Button { confirmsClear = true } label: { Text(verbatim: clear.title) }
+                    .disabled(!clear.enabled)
+                    .accessibilityIdentifier("status-context-clear")
+            }
+        }
+        .controlSize(.small)
+        .buttonStyle(.bordered)
+        .confirmationDialog(
+            Text("Clear this conversation?", bundle: .module), isPresented: $confirmsClear, titleVisibility: .visible
+        ) {
+            Button(role: .destructive) { context.clear() } label: { Text(verbatim: context.menu.clear?.title ?? "") }
+        } message: {
+            Text("The agent forgets the whole conversation so far.", bundle: .module)
+        }
+    }
+
+    private var contextItem: some View {
         UsageItem(
             title: StatusBarModel.contextTitle, detail: model.contextDetail, percent: model.gaugeText,
             percentStyle: model.contextLevel.percentStyle,

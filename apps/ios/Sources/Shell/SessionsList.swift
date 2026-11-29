@@ -361,13 +361,19 @@ private struct SessionRow: View {
     let store: DaemonStore
     let actions: SessionRowActions
     @Environment(\.sidebarGeometry) private var geometry
+    /// The row's width, so the long-press preview matches it.
+    @State private var width: CGFloat?
 
     var body: some View {
         let session = store.session(row.id)
         let leading = geometry.projectLeading
+        let content = SidebarRowInputs.content(
+            for: row, session: session, account: session.flatMap { rowAccount($0, store: store) }
+        )
+        let badge = rowProviderBadge(session, store: store)
         SidebarSessionRowView(
-            content: SidebarRowInputs.content(for: row, session: session, account: session.flatMap { rowAccount($0, store: store) }),
-            providerBadge: rowProviderBadge(session, store: store),
+            content: content,
+            providerBadge: badge,
             leadingInset: row.isNested
                 ? geometry.childTextInset(projectLeading: leading) : geometry.sessionTextInset(projectLeading: leading),
             tree: SidebarTreePosition(
@@ -376,38 +382,53 @@ private struct SessionRow: View {
             rowID: "session-row-\(row.name)",
             toggleChildren: { actions.toggleChildren(row.id, !row.childrenCollapsed) }
         )
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .contextMenu {
-            if let session, session.status != .archived {
-                Button("Rename…", systemImage: "pencil") { actions.menu.rename(row.id) }
-                    .disabled(!RenameSessionModel.canRename(session))
-                    .accessibilityIdentifier("session-menu-rename")
-                if actions.menu.mayFork(session) {
-                    Button("Fork…", systemImage: "arrow.triangle.branch") { actions.menu.fork(row.id) }
-                        .accessibilityIdentifier("session-menu-fork")
-                }
+            menuItems(session)
+        } preview: {
+            // The lifted cell would carry the tree lines cut at the row's edges and the list's selection wash: the
+            // preview is the row alone, its glyph at the project's leading edge.
+            SidebarSessionRowView(
+                content: content, providerBadge: badge,
+                leadingInset: leading + geometry.glyph + geometry.titleGap
+            )
+            .frame(width: width)
+            .background(Color(uiColor: .systemBackground))
+        }
+    }
+
+    @ViewBuilder
+    private func menuItems(_ session: Session?) -> some View {
+        if let session, session.status != .archived {
+            Button("Rename…", systemImage: "pencil") { actions.menu.rename(row.id) }
+                .disabled(!RenameSessionModel.canRename(session))
+                .accessibilityIdentifier("session-menu-rename")
+            if actions.menu.mayFork(session) {
+                Button("Fork…", systemImage: "arrow.triangle.branch") { actions.menu.fork(row.id) }
+                    .accessibilityIdentifier("session-menu-fork")
             }
-            if row.children != nil {
-                Button(row.childrenCollapsed ? "Expand Children" : "Collapse Children") {
-                    actions.toggleChildren(row.id, !row.childrenCollapsed)
-                }
+        }
+        if row.children != nil {
+            Button(row.childrenCollapsed ? "Expand Children" : "Collapse Children") {
+                actions.toggleChildren(row.id, !row.childrenCollapsed)
             }
-            if let plan = row.plan {
-                Text(plan.menuLabel)
-                Button("End Session Plan") { actions.revokePlan(row.id) }
+        }
+        if let plan = row.plan {
+            Text(plan.menuLabel)
+            Button("End Session Plan") { actions.revokePlan(row.id) }
+        }
+        if let parent = row.parentName {
+            Button(DetachConfirmation.menuTitle(parent: parent)) {
+                let confirmation = DetachConfirmation.forMenu(row: row, in: section, layout: store.sidebar)
+                    ?? DetachConfirmation(child: row.id, childName: row.name, parentName: parent)
+                actions.requestDetach(confirmation)
             }
-            if let parent = row.parentName {
-                Button(DetachConfirmation.menuTitle(parent: parent)) {
-                    let confirmation = DetachConfirmation.forMenu(row: row, in: section, layout: store.sidebar)
-                        ?? DetachConfirmation(child: row.id, childName: row.name, parentName: parent)
-                    actions.requestDetach(confirmation)
-                }
-                .accessibilityIdentifier("session-menu-detach")
-            }
-            if let session, session.status != .archived {
-                Divider()
-                Button("Archive", systemImage: "archivebox", role: .destructive) { actions.menu.archive(row.id) }
-                    .accessibilityIdentifier("session-menu-archive")
-            }
+            .accessibilityIdentifier("session-menu-detach")
+        }
+        if let session, session.status != .archived {
+            Divider()
+            Button("Archive", systemImage: "archivebox", role: .destructive) { actions.menu.archive(row.id) }
+                .accessibilityIdentifier("session-menu-archive")
         }
     }
 }

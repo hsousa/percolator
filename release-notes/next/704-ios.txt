@@ -1,1 +1,1 @@
-NEW ios: The sessions list nests agent-started sessions under their parent, with collapse and a confirmed Detach in the long-press menu. (#704)
+NEW ios: The sessions list nests agent-started sessions under their parent, with collapse and a confirmed Detach in the long-press menu. (#704, #1109)

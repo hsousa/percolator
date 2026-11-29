@@ -68,6 +68,19 @@ import UniformTypeIdentifiers
         #expect(await AttachmentUploads.probe(.data(Data("x".utf8), name: "a.txt", mimeType: "text/plain")) == nil)
     }
 
+    /// #1074: what the tile says is sent is what is sent.
+    @Test func aFailedEncodeSendsTheOriginalAndForgetsThePresetsMeasure() async throws {
+        let transport = FakeAttachmentTransport()
+        let uploads = AttachmentUploads(agent: Self.agent, transport: { transport })
+        uploads.resizer = { _, _ in nil }
+        let original = Self.png(3000, 2000)
+        let token = uploads.start(.data(original, name: "shot.png", mimeType: "image/png"), imageSize: .small)
+        _ = try #require(await ready(uploads, token))
+        #expect(Self.sent(transport, upload: 1) == original)
+        let image = try #require(uploads.images[token])
+        #expect(image.size(for: .small) == image.original)
+    }
+
     @Test func resizingSendsItAgainFromTheSource() async throws {
         let transport = FakeAttachmentTransport()
         let uploads = AttachmentUploads(agent: Self.agent, transport: { transport })

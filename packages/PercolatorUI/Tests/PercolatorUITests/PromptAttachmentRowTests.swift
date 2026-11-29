@@ -69,12 +69,11 @@ import Testing
     // MARK: File chip layout
 
     /// Lays a file chip out in a window and reads the frames of its name, size and badge.
-    @MainActor private func chipFrames(side: CGFloat, style: AttachmentChip.Style, name: String) async throws -> [AttachmentTile.Part: CGRect] {
+    @MainActor private func chipFrames(side: CGFloat, name: String) async throws -> [AttachmentTile.Part: CGRect] {
         final class Box { var frames: [AttachmentTile.Part: CGRect] = [:] }
         let box = Box()
         let tile = AttachmentTile(
-            agent: nil, kind: .file, name: name, size: 1_234_567, info: nil, side: side,
-            badge: style == .plain ? "#12" : "! #12", badgeStyle: style)
+            agent: nil, kind: .file, name: name, size: 1_234_567, info: nil, side: side, badge: "#12")
         let root = tile.environment(\.attachmentTileReportsFrames, true)
             .onPreferenceChange(AttachmentTileFramesKey.self) { box.frames = $0 }.frame(width: 300, height: 100)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
@@ -90,17 +89,13 @@ import Testing
         #expect(AttachmentTile.extensionLabel(for: "archive.tar.gzip") == "GZIP")
         #expect(AttachmentTile.extensionLabel(for: "Makefile") == "FILE")
         #expect(AttachmentTile.extensionLabel(for: "") == "FILE")
+        #expect(AttachmentTile.extensionLabel(for: "Queue.swift", limit: AttachmentCard.extensionLimit) == "SWIFT")
     }
 
-    @MainActor @Test(arguments: [56.0, 64.0], [AttachmentChip.Style.plain, .error, .detached])
-    func aFileChipsNameSizeAndBadgeDoNotOverlapAndFitTheTile(side: Double, style: AttachmentChip.Style) async throws {
-        for name in ["a-very-long-document-name-for-the-chip.pdf", "Makefile"] {
-            try await expectChipFits(side: side, style: style, name: name)
-        }
-    }
-
-    @MainActor private func expectChipFits(side: Double, style: AttachmentChip.Style, name: String) async throws {
-        let frames = try await chipFrames(side: side, style: style, name: name)
+    @MainActor @Test(arguments: ["a-very-long-document-name-for-the-chip.pdf", "Makefile"])
+    func aFileChipsNameSizeAndBadgeDoNotOverlapAndFitTheTile(name: String) async throws {
+        let side = Double(PromptBubbleMetrics.attachmentRowHeight)
+        let frames = try await chipFrames(side: side, name: name)
         let name = try #require(frames[.name]), size = try #require(frames[.size]), badge = try #require(frames[.badge])
         #expect(!name.intersects(size) && !name.intersects(badge) && !size.intersects(badge), "\(frames)")
         let tile = CGRect(x: 0, y: 0, width: AttachmentTile.fileChipWidth, height: side)
@@ -109,22 +104,14 @@ import Testing
         #expect(badge.minX >= max(name.maxX, size.maxX) - 0.5)
     }
 
-    // MARK: Upload spinner (#584)
-
-    /// The tile's size when offered more room than it needs, as the composer's attachment row offers it.
-    @MainActor private func tileSize(kind: AttachmentKind, side: CGFloat, uploadFraction: Double?) -> CGSize {
+    /// With an agent to read through, an image tile is its square thumbnail.
+    @MainActor @Test func aSentImageTileIsASquareThumbnail() {
+        let side = PromptBubbleMetrics.attachmentRowHeight
         let tile = AttachmentTile(
-            agent: nil, kind: kind, name: "report.pdf", size: 1_234, info: nil, side: side, badge: "#1",
-            uploadFraction: uploadFraction)
-        return NSHostingController(rootView: tile).sizeThatFits(in: CGSize(width: 300, height: 300))
-    }
-
-    @MainActor @Test(arguments: [AttachmentKind.file, .image], [56.0, 64.0])
-    func anUploadingTileKeepsItsSize(kind: AttachmentKind, side: Double) {
-        let idle = tileSize(kind: kind, side: side, uploadFraction: nil)
-        let uploading = tileSize(kind: kind, side: side, uploadFraction: 0.5)
-        #expect(uploading == idle, "uploading \(uploading), idle \(idle)")
-        #expect(abs(Double(idle.height) - side) < 0.5, "idle \(idle), uploading \(uploading)")
+            agent: AgentID(host: HostID(rawValue: "h"), local: "a"), kind: .image, name: "a.png", size: 1, info: nil, side: side,
+            badge: "#1")
+        let size = NSHostingController(rootView: tile).sizeThatFits(in: CGSize(width: 300, height: 300))
+        #expect(abs(size.width - side) < 0.5 && abs(size.height - side) < 0.5, "\(size)")
     }
 
     // MARK: Rendered height (the SwiftUI row, `SwiftUIRowHeight`)

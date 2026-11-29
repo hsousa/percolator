@@ -349,6 +349,7 @@ struct Composer: View {
                 AttachmentStrip(
                     agent: session.agentID, attachments: attachments, text: text, previews: input.previews,
                     source: { item in item.token.flatMap { input.draft.uploads.source(of: $0) } },
+                    image: { item in item.token.flatMap { input.draft.uploads.images[$0] } },
                     sizeMenu: { item in
                         AttachmentSizeMenu.make(
                             item: item, image: item.token.flatMap { input.draft.uploads.images[$0] },

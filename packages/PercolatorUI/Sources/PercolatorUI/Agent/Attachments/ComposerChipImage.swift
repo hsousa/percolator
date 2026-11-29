@@ -4,7 +4,7 @@ import AppKit
 #endif
 
 /// The picture of one composer chip (#270): an 18 pt rounded capsule holding a 14 pt thumbnail or kind symbol (`photo`/`doc`)
-/// and `#n`. Detached: the whole chip at 0.45 alpha with a ⚠ before `#n` (as `AttachmentTile`'s detached style); missing or
+/// and `#n`. Detached: the whole chip at 0.45 alpha with a ⚠ before `#n` (as `AttachmentCard`'s detached style); missing or
 /// failed: the warning symbol in place of the icon, red label. Colours are dynamic, resolved when drawn (light/dark).
 /// Drawing per platform: below (AppKit), `ComposerChipImage+iOS.swift` (UIKit twin, #1075).
 enum ComposerChipImage {

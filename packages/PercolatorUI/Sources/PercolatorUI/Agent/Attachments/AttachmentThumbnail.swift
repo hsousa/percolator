@@ -3,7 +3,7 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// An image's size in pixels (the stored original's, not the thumbnail's), for tooltips.
+/// An image's upright size in pixels (the stored original's, not the thumbnail's), for tiles and tooltips.
 struct PixelSize: Equatable, Sendable {
     var width: Int
     var height: Int
@@ -23,7 +23,9 @@ struct PixelSize: Equatable, Sendable {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int
         else { return nil }
-        return PixelSize(width: width, height: height)
+        // EXIF 5...8 are a quarter turn: the size is the upright picture's, as the thumbnail and the upload show it.
+        let turned = (properties[kCGImagePropertyOrientation] as? Int).map { (5 ... 8).contains($0) } ?? false
+        return turned ? PixelSize(width: height, height: width) : PixelSize(width: width, height: height)
     }
 }
 
@@ -41,6 +43,7 @@ struct AttachmentThumbnail: View {
     /// Which item this shows (the strip's item number, a transcript row's attachment): with what the origin is, the load's
     /// identity (never the bytes themselves).
     var item: Int?
+    var cornerRadius: CGFloat = 8
     /// The host no longer has it (`attachment.read` → `attachmentNotFound`).
     var onMissing: (() -> Void)?
     /// The original's pixel size, once known.
@@ -70,7 +73,7 @@ struct AttachmentThumbnail: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.fill.tertiary)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(.fill.tertiary)
             if let image {
                 Image(decorative: image, scale: 1).resizable().scaledToFill()
             } else {
@@ -78,7 +81,7 @@ struct AttachmentThumbnail: View {
             }
         }
         .frame(width: side, height: side)
-        .clipShape(.rect(cornerRadius: 8, style: .continuous))
+        .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
         .task(id: LoadKey(item: item, kind: resolvedKind, hasSource: source != nil, info: info?.id)) {
             image = nil
             let pixels = Int(side * 3)

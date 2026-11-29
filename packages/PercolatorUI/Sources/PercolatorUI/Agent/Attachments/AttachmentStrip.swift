@@ -16,8 +16,8 @@ struct AttachmentChip: Equatable {
     let clickAction: ClickAction
 
     /// `pixels`: an image's size, once its thumbnail knows it (a tooltip line after the name).
-    init(item: ComposerAttachments.Item, placement: ComposerAttachments.Placement, pixels: PixelSize? = nil) {
-        let size = item.info?.size ?? item.size
+    init(item: ComposerAttachments.Item, placement: ComposerAttachments.Placement, pixels: PixelSize? = nil, image: UploadImage? = nil) {
+        let size = AttachmentCardText.sentBytes(item: item, image: image)
         let details = [item.info?.name ?? item.name, item.imageSize.map(AttachmentSizeMenu.name), pixels?.label, size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }]
             .compactMap { $0 }
         func lines(_ extra: String?) -> String { (details + [extra].compactMap { $0 }).joined(separator: "\n") }
@@ -75,7 +75,7 @@ struct AttachmentChip: Equatable {
     }
 }
 
-/// The composer's attachments above its field (`attachment-strip`): thumbnails or file chips with `#n` badges, then the
+/// The composer's attachments above its field (`attachment-strip`): one `AttachmentCard` each, then the
 /// total of what will be sent (`attachment-total`).
 struct AttachmentStrip: View {
     let agent: AgentID
@@ -84,6 +84,8 @@ struct AttachmentStrip: View {
     let previews: AttachmentPreviews?
     /// An item's local original while the upload still has it (thumbnails come from it, not the host).
     let source: (ComposerAttachments.Item) -> UploadSource?
+    /// An image upload's measured sizes (#271); nil: none (files, stored images).
+    let image: (ComposerAttachments.Item) -> UploadImage?
     /// An image's Size menu (#271); nil: none.
     var sizeMenu: (ComposerAttachments.Item) -> AttachmentSizeMenu? = { _ in nil }
     let onClick: (ComposerAttachments.Item, AttachmentChip.ClickAction) -> Void
@@ -95,15 +97,14 @@ struct AttachmentStrip: View {
         let placement = attachments.placement(in: text)
         HStack(alignment: .bottom, spacing: Spacing.s) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Spacing.s) {
+                HStack(spacing: Spacing.xs) {
                     ForEach(attachments.items) { item in
                         AttachmentStripItem(
                             agent: agent, item: item, placement: placement[item.number] ?? .detached, previews: previews,
-                            source: source(item), sizeMenu: sizeMenu(item), onClick: onClick, onRemove: onRemove, onMissing: onMissing,
-                            onResize: onResize)
+                            source: source(item), image: image(item), sizeMenu: sizeMenu(item), onClick: onClick, onRemove: onRemove,
+                            onMissing: onMissing, onResize: onResize)
                     }
                 }
-                .padding(.top, Spacing.xs)
             }
             Text(verbatim: AttachmentChip.totalLabel(attachments.total(text)))
                 .font(.caption).foregroundStyle(.secondary).fixedSize()
@@ -115,28 +116,47 @@ struct AttachmentStrip: View {
 }
 
 private struct AttachmentStripItem: View {
-    static let side: CGFloat = 64
+    /// How far the remove badge reaches past the card's top trailing corner.
+    static let overhang: CGFloat = 7
+    /// `hitSlop`: how far around the badge a touch still removes.
+    #if os(macOS)
+    static let hasPointer = true
+    static let hitSlop: CGFloat = 0
+    #else
+    static let hasPointer = false
+    static let hitSlop: CGFloat = 8
+    #endif
 
     let agent: AgentID
     let item: ComposerAttachments.Item
     let placement: ComposerAttachments.Placement
     let previews: AttachmentPreviews?
     let source: UploadSource?
+    let image: UploadImage?
     let sizeMenu: AttachmentSizeMenu?
     let onClick: (ComposerAttachments.Item, AttachmentChip.ClickAction) -> Void
     let onRemove: (Int) -> Void
     let onMissing: (AttachmentID) -> Void
     let onResize: (Int, ImageSizePreset) -> Void
     @State private var hovering = false
-    @State private var pixels: PixelSize?
+    @State private var measured: MeasuredPixels?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var chip: AttachmentChip { AttachmentChip(item: item, placement: placement, pixels: pixels) }
+    private var pixels: PixelSize? { measured?.size(for: item) }
+
+    private var chip: AttachmentChip {
+        AttachmentChip(
+            item: item, placement: placement,
+            pixels: AttachmentCardText.sentPixels(item: item, image: image, thumbnail: pixels), image: image)
+    }
 
     var body: some View {
         let chip = chip
         Button { onClick(item, chip.clickAction) } label: {
-            tile(chip)
+            AttachmentCard(
+                agent: agent, item: item, style: chip.badgeStyle, image: image, previews: previews, source: source,
+                thumbnail: pixels, onMissing: { item.info.map { onMissing($0.id) } },
+                onPixelSize: { measured = MeasuredPixels(info: item.info?.id, size: $0) })
         }
         .buttonStyle(.plain)
         .help(chip.tooltip)
@@ -145,17 +165,23 @@ private struct AttachmentStripItem: View {
         .accessibilityLabel(Text(verbatim: "\(item.info?.name ?? item.name), \(chip.badge)"))
         .accessibilityIdentifier("attachment-\(item.number)")
         .accessibilityValue(Text(verbatim: chip.accessibilityValue))
+        .padding([.top, .trailing], Self.overhang)
         .overlay(alignment: .topTrailing) {
-            // Always in the accessibility tree (UI tests find it by id); shown on hover.
+            // Always in the accessibility tree (UI tests find it by id); on a Mac shown on hover.
             Button { onRemove(item.number) } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6))
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 18, height: 18)
+                    .background(.black.opacity(0.55), in: .circle)
+                    // The whole square, larger where a finger taps.
+                    .contentShape(Rectangle().inset(by: -Self.hitSlop))
             }
-            .buttonStyle(.plain).padding(2)
-            .opacity(hovering ? 1 : 0)
+            .buttonStyle(.plain)
+            .opacity(AttachmentCardText.showsRemove(hovering: hovering, hasPointer: Self.hasPointer) ? 1 : 0)
+            .help(Text("Remove attachment", bundle: .module))
             .accessibilityLabel(Text("Remove attachment", bundle: .module))
             .accessibilityIdentifier("attachment-remove-\(item.number)")
         }
+        // No `.contentShape` here: it widens the tile button's accessibility frame over the badge (not clickable).
         .onHover { hovering = $0 }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: hovering)
     }
@@ -182,17 +208,5 @@ private struct AttachmentStripItem: View {
             Divider()
         }
         Button { onRemove(item.number) } label: { Text("Remove", bundle: .module) }
-    }
-
-    private func tile(_ chip: AttachmentChip) -> AttachmentTile {
-        var fraction: Double?
-        if case .uploading(let progress) = item.state { fraction = progress }
-        var isMissing = false
-        if case .missing = item.state { isMissing = true }
-        return AttachmentTile(
-            agent: agent, kind: item.kind, name: item.info?.name ?? item.name, size: item.info?.size ?? item.size, info: item.info,
-            side: Self.side, badge: chip.badge, badgeStyle: chip.badgeStyle, previews: previews, source: source, item: item.number,
-            isMissing: isMissing, uploadFraction: fraction,
-            onMissing: { item.info.map { onMissing($0.id) } }, onPixelSize: { pixels = $0 })
     }
 }

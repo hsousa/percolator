@@ -110,6 +110,20 @@ final class AttachmentsUITests: PercolatorUITestCase {
         XCTAssertTrue(fieldText().contains("[File #1]"), "field: \(fieldText())")
     }
 
+    /// #1074: a click on a placed tile previews it (the panel is the system's: a new window of the app).
+    func testClickingATileOpensQuickLook() async throws {
+        let notes = daemon.home.appending(path: "notes.txt")
+        try "some notes\n".write(to: notes, atomically: true, encoding: .utf8)
+        try await start(attaching: notes)
+        attachViaMenu()
+        waitForState(1, "placed")
+        let panels = { self.app.windows.count + self.app.dialogs.count }
+        let before = panels()
+        element("attachment-1").click()
+        let opened = expectation(for: NSPredicate { _, _ in panels() > before }, evaluatedWith: nil)
+        await fulfillment(of: [opened], timeout: 10)
+    }
+
     func testTheShortcutAddsFilesWhileTheComposerIsFocused() async throws {
         try await start()
         element("composer-field").click()

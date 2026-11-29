@@ -64,6 +64,10 @@ public final class AttachmentUploads {
     public private(set) var presets: [UploadToken: ImageSizePreset] = [:]
     /// Called when an upload becomes `.ready`; the registry wires it to `AttachmentPreviews.noteStored`.
     @ObservationIgnored var onReady: (@MainActor (AttachmentInfo) -> Void)?
+    /// The encoder of the chosen preset (tests make it fail).
+    @ObservationIgnored var resizer: @Sendable (ImageInput, ImageSizePreset) async -> ImageResizer.Resized? = {
+        await ImageResizer.resized($0, to: $1)
+    }
     public let agentID: AgentID
     /// Set: `agentID` is a New Session draft's pending core agent of this project (#908, ADR 0021), not an existing agent.
     public private(set) var projectID: ProjectID?
@@ -244,7 +248,10 @@ public final class AttachmentUploads {
             guard let image = await Self.probe(original) else { return original }
             if runs[token] == run { images[token] = image }
         }
-        guard images[token]?.resized[preset] != nil, let resized = await ImageResizer.resized(Self.input(original), to: preset) else {
+        guard images[token]?.resized[preset] != nil else { return original }
+        guard let resized = await resizer(Self.input(original), preset) else {
+            // The original goes: the preset's measure would claim otherwise.
+            if runs[token] == run, !Task.isCancelled { images[token]?.resized[preset] = nil }
             return original
         }
         if runs[token] == run {

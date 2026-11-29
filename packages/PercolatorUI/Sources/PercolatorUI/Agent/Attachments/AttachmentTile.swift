@@ -2,9 +2,9 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// One attachment as a tile (#130): an image's thumbnail or a file chip, its `#n` badge, and the missing treatment. The
-/// composer's strip (64 pt, with its states) and the transcript's prompt row (56 pt) both draw it; each adds its own
-/// button, tooltip and accessibility.
+/// A sent attachment as a tile (#130): an image's thumbnail or a file chip, its `#n` badge, and the missing treatment.
+/// The transcript's prompt row (56 pt) draws it and adds its button, tooltip and accessibility; the composer's strip
+/// draws `AttachmentCard` (same face rules).
 struct AttachmentTile: View {
     /// What the tile's body shows.
     enum Face: Equatable {
@@ -36,16 +36,10 @@ struct AttachmentTile: View {
     let info: AttachmentInfo?
     let side: CGFloat
     let badge: String
-    var badgeStyle: AttachmentChip.Style = .plain
     var previews: AttachmentPreviews?
-    /// The picked file or pasted bytes, while the composer still has them.
-    var source: UploadSource?
     var item: Int?
     var isMissing = false
-    /// A running upload's progress (the composer only).
-    var uploadFraction: Double?
     var onMissing: (() -> Void)?
-    var onPixelSize: ((PixelSize) -> Void)?
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -53,18 +47,7 @@ struct AttachmentTile: View {
             // An image's badge sits over its corner; a file chip carries its badge in its own row.
             if case .file = face { EmptyView() } else { badgeView.padding(4) }
         }
-        // An overlay takes the tile's size; a flexible ZStack sibling would grow the tile to the row's offer (#584).
-        .overlay {
-            if let uploadFraction {
-                ProgressView(value: uploadFraction).progressViewStyle(.circular).controlSize(.small)
-            }
-        }
-        .opacity(opacity)
-        .overlay {
-            if badgeStyle == .error {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Color.statusError, lineWidth: 2)
-            }
-        }
+        .opacity(isMissing ? 0.55 : 1)
         .overlay {
             // A light picture would melt into the background without an edge (#948); the drawn tile strokes the same.
             if case .file = face { EmptyView() } else {
@@ -78,18 +61,12 @@ struct AttachmentTile: View {
     /// The image tiles' separator edge, shared with the drawn tile (`TranscriptAttachmentTileView`).
     static let imageEdgeWidth: CGFloat = 1
 
-    private var opacity: Double {
-        if badgeStyle == .detached { return 0.45 }
-        return isMissing && badgeStyle == .plain ? 0.55 : 1
-    }
-
     @ViewBuilder private var content: some View {
         switch face {
         case .thumbnail:
             if let agent {
                 AttachmentThumbnail(
-                    agent: agent, info: info, side: side, previews: previews, source: source, kind: kind, item: item,
-                    onMissing: onMissing, onPixelSize: onPixelSize)
+                    agent: agent, info: info, side: side, previews: previews, kind: kind, item: item, onMissing: onMissing)
             }
         case .placeholder(let symbol):
             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.fill.tertiary)
@@ -144,8 +121,7 @@ struct AttachmentTile: View {
         Text(verbatim: badge)
             .font(.caption2.weight(.semibold)).monospacedDigit()
             .padding(.horizontal, 4).padding(.vertical, 1)
-            .foregroundStyle(badgeStyle == .plain ? Color.primary : Color.white)
-            .background(badgeBackground, in: .capsule)
+            .background(Color.platformWindowBackground.opacity(0.85), in: .capsule)
             .fixedSize()
     }
 
@@ -156,10 +132,10 @@ struct AttachmentTile: View {
         if case .file = face { Self.chipCornerRadius } else { 8 }
     }
 
-    /// The glyph's label: the name's extension (up to 4 letters), "FILE" without one.
-    nonisolated static func extensionLabel(for name: String) -> String {
+    /// The glyph's label: the name's extension (up to `limit` letters), "FILE" without one.
+    nonisolated static func extensionLabel(for name: String, limit: Int = 4) -> String {
         let ext = (name as NSString).pathExtension
-        return ext.isEmpty ? "FILE" : String(ext.prefix(4)).uppercased()
+        return ext.isEmpty ? "FILE" : String(ext.prefix(limit)).uppercased()
     }
 
     /// The file chip's width, as in the mockup (composer and transcript alike).
@@ -168,14 +144,6 @@ struct AttachmentTile: View {
 
     /// The parts of a file chip whose frames layout tests read.
     enum Part: Hashable { case name, size, badge }
-
-    private var badgeBackground: Color {
-        switch badgeStyle {
-        case .plain: Color.platformWindowBackground.opacity(0.85)
-        case .detached: .statusWaiting
-        case .error: .statusError
-        }
-    }
 }
 
 /// Quick Look for an attachment, the one way the composer and the transcript open it: resolve a file, then show it.

@@ -1,0 +1,1 @@
+FIXED: The build queue in the sidebar no longer disappears until the first build runs. (#1091)

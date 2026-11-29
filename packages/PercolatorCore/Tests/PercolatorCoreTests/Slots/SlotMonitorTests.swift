@@ -251,7 +251,8 @@ func slotExited(_ process: Process) async -> Bool {
         let gone = rig.temp.url.appending(path: "gone-\(UUID().uuidString)")
         try FileManager.default.moveItem(at: rig.store.root, to: gone)
         try FileManager.default.removeItem(at: gone)
-        #expect(await waitFor { await pushes.last.map { $0.pools.isEmpty && $0.jobs.isEmpty } == true })
+        // xcslot still lists `xcode` without a store (like `status`): the card stays, with nothing in it.
+        #expect(await waitFor { await pushes.last.map { $0.pools.map(\.name) == ["xcode"] && $0.pools.allSatisfy { $0.used == 0 } && $0.jobs.isEmpty } == true })
         // A store made again afterwards is watched again.
         let again = try rig.enqueue(in: rig.projectPath)
         defer { again.release() }

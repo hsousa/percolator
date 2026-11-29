@@ -83,11 +83,9 @@ public final class StatusWatch: @unchecked Sendable {
     private func read() {
         let line: String
         do {
-            var snapshot = try store.snapshot(environment: environment)
-            if let pool {
-                snapshot = store.listing(pool, in: snapshot, environment: environment)
-                snapshot.pools.removeAll { $0.name != pool }
-            }
+            // `xcode` (or the `--pool` pool) is listed even without a directory, like `status`: a fresh store still has a queue.
+            var snapshot = store.listing(pool ?? PoolConfig.xcodePool, in: try store.snapshot(environment: environment), environment: environment)
+            if let pool { snapshot.pools.removeAll { $0.name != pool } }
             if devices { snapshot.devices = (try? store.devices.snapshot()) ?? [] }
             line = try SlotsAPI.line(StatusDocument.make(snapshot, includeDevices: devices))
         } catch {

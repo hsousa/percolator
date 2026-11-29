@@ -152,6 +152,18 @@ final class WatchLines: Sendable {
         #expect(await staysFalse(for: .milliseconds(200)) { lines.all.count > stoppedAt })
     }
 
+    @Test func aFreshStoreStillListsTheXcodePool() async throws {
+        // No `pools/` yet (a new home's store before its first run): clients still see a queue, as `status` shows one.
+        try FileManager.default.createDirectory(at: root.url, withIntermediateDirectories: true)
+        let lines = WatchLines()
+        let watch = watch(lines)
+        defer { watch.stop() }
+        #expect(await eventually { lines.statuses.count == 1 })
+        #expect(lines.statuses.first?.pools.map(\.name) == ["xcode"])
+        #expect(lines.statuses.first?.pools.first?.budget == 1)
+        #expect(lines.statuses.first?.pools.first?.running.isEmpty == true)
+    }
+
     @Test func emitReturningFalseStopsIt() async throws {
         let held = try enqueue()
         defer { held.release() }

@@ -340,6 +340,7 @@ public struct SlotsUnavailable: Codable, Sendable, Equatable {
 public enum SlotsWatchLine: Sendable, Equatable {
     case status(SlotsStatus)
     case unavailable(SlotsUnavailable)
+    case screenRun(SlotsScreenRun)
     /// A kind this client doesn't know (a newer xcslot): skip it.
     case other(kind: String)
     /// A version this client didn't ask for.
@@ -362,6 +363,9 @@ public enum SlotsWatchLine: Sendable, Equatable {
         case SlotsStatus.kind: return (try? decoder.decode(SlotsStatus.self, from: data)).map(SlotsWatchLine.status) ?? .malformed
         case SlotsUnavailable.kind:
             return (try? decoder.decode(SlotsUnavailable.self, from: data)).map(SlotsWatchLine.unavailable) ?? .malformed
+        case SlotsScreenRun.kind:
+            // Unreadable = skipped like an unknown kind: it says nothing about the queue.
+            return (try? decoder.decode(SlotsScreenRun.self, from: data)).map(SlotsWatchLine.screenRun) ?? .other(kind: SlotsScreenRun.kind)
         case let kind: return .other(kind: kind)
         }
     }

@@ -19,6 +19,15 @@ import Testing
         var wrapperInstalled: Bool
     }
 
+    /// `xcslot shims install <dir>`: empty stand-in shims and the document.
+    private static let script = """
+        #!/bin/sh
+        [ "$1 $2 $4 $5 $6" = "shims install --json --api 1" ] || exit 0
+        mkdir -p "$3"
+        : > "$3/xcodebuild"
+        printf '{"api":1,"kind":"shims","directory":"%s","shims":[{"tool":"xcodebuild","path":"%s/xcodebuild","change":"written"}]}' "$3" "$3"
+        """
+
     private func launch(shimsSetting: Bool?) async throws -> Launched {
         let setup = try AgentDaemon()
         defer { setup.temp.remove() }
@@ -35,7 +44,7 @@ import Testing
         let shell = try FakeShell(directory: shellDirectory)
         let xcslot = setup.temp.url.appending(path: "bin/xcslot")
         try FileManager.default.createDirectory(at: xcslot.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FakeExecutable.install(Data("#!/bin/sh\n".utf8), at: xcslot)
+        try FakeExecutable.install(Self.script, at: xcslot)
         let home = setup.temp.url.path
         let daemon = try await Daemon(
             paths: setup.paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] },

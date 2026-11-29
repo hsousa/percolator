@@ -4,9 +4,8 @@ import Slots
 import SlotsClient
 
 /// The host's UI-test VM images for Settings (#1045): reads them, runs `xcslot vm image create` as the host's one setup
-/// job, deletes images, and reads the marker `xcslot` leaves when a UI run takes the screen for lack of one.
+/// job, deletes images, and keeps the last UI run `xcslot watch` saw take the screen for lack of one.
 actor VMImageSetup {
-    static let markerInterval = Duration.seconds(10)
     /// Past `xcslot`'s own cleanup on SIGTERM (stop the clone, delete it): a SIGKILL would leave it behind.
     static let cancelGrace = Duration.seconds(120)
     /// At shutdown the job is lost anyway; the next `create` deletes what stays.
@@ -45,7 +44,6 @@ actor VMImageSetup {
     private var reads = 0
     private var applied = 0
     private var publishing: Task<Void, Never>?
-    private var poll: Task<Void, Never>?
     private var stopped = false
 
     init(
@@ -62,20 +60,17 @@ actor VMImageSetup {
         self.clock = clock
     }
 
-    /// Starts watching the screen-run marker. Returns at once.
-    func start() {
-        guard poll == nil, !stopped else { return }
-        poll = Task { [clock, weak self] in
-            while !Task.isCancelled {
-                guard await self?.readMarker() != nil, (try? await clock.sleep(for: Self.markerInterval)) != nil else { return }
-            }
-        }
+    /// `xcslot watch` saw a UI run take this screen for lack of Tart or the image.
+    func screenRan(at date: Date) async {
+        // The watch repeats the run on record each time it starts.
+        guard !stopped, date != known.screenRunAt else { return }
+        known.screenRunAt = date
+        await publish()
     }
 
     /// Reads the images now.
     func status() async -> VMImageState {
         await read()
-        await readMarker()
         return state
     }
 
@@ -121,8 +116,6 @@ actor VMImageSetup {
 
     func stop() async {
         stopped = true
-        poll?.cancel()
-        poll = nil
         let task = job?.task
         job?.cancelled = true
         if let process = job?.process { await process.terminate(grace: Self.stopGrace) }
@@ -163,21 +156,6 @@ actor VMImageSetup {
         }
         readFailure = status == nil ? Self.statusFailure : nil
         await publish()
-    }
-
-    /// Always true: the poll stops only with `self` or its task.
-    @discardableResult
-    private func readMarker() async -> Bool {
-        let marker = SlotStore.defaultRoot(environment: await environment()).appending(path: VMImagePlan.screenRunMarker)
-        let date = await BlockingIO.runToCompletion {
-            (try? FileManager.default.attributesOfItem(atPath: marker.path))?[.modificationDate] as? Date
-        }
-        // A deleted marker keeps what it said.
-        if let date, date != known.screenRunAt {
-            known.screenRunAt = date
-            await publish()
-        }
-        return true
     }
 
     private func run() async {

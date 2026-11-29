@@ -108,7 +108,7 @@ public struct SlotsBudgetSet: Codable, Sendable, Equatable {
     }
 }
 
-/// A `prioritize`, `cancel`, `budget` or `follow` that failed (`kind` `error`), printed instead of its document; exit 1.
+/// A `prioritize`, `cancel`, `budget`, `follow` or `shims` that failed (`kind` `error`), printed instead of its document; exit 1.
 public struct SlotsQueueError: Codable, Sendable, Equatable, Error {
     public static let kind = "error"
 
@@ -120,6 +120,8 @@ public struct SlotsQueueError: Codable, Sendable, Equatable, Error {
         public static let notFound = Code(rawValue: "notFound")
         /// `budget`: `config.json` can't be edited (unparseable, wrong shape, too large); it is untouched.
         public static let invalidConfig = Code(rawValue: "invalidConfig")
+        /// `shims install`: a tool path holds a file that isn't an xcslot shim; nothing was written.
+        public static let foreignFile = Code(rawValue: "foreignFile")
         /// Anything else (the store can't be read or written, the signal was refused).
         public static let failed = Code(rawValue: "failed")
 

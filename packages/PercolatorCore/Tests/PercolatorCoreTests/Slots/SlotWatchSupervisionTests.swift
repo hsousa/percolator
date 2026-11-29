@@ -209,6 +209,40 @@ final class FakeSlotWatch: SlotStatusWatching {
         #expect(f.watch.stopped(0))
     }
 
+    /// A screen run goes to `onScreenRun`; it says nothing about the queue, and a stopped watch's are ignored.
+    @Test func screenRunLinesGoToTheirSinkAndLeaveTheQueue() async throws {
+        let f = try await Fixture()
+        defer { f.rig.temp.remove() }
+        let runs = Mutex<[Date]>([])
+        await f.monitor.onScreenRun { date in runs.withLock { $0.append(date) } }
+        let line = #"{"api":1,"kind":"screenRun","at":"2027-01-15T08:00:00Z"}"#
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let subscribing = Task { await f.monitor.subscribe() }
+        #expect(await waitFor { f.watch.count == 1 })
+        f.watch.write(0, line)
+        #expect(await waitFor { runs.withLock { $0 } == [date] })
+        #expect(await staysFalse(for: .milliseconds(50)) { await f.monitor.joiningCount == 0 }, "not the first queue line")
+        f.watch.write(0, FakeSlotWatch.line([(1, "/w")]))
+        let (snapshot, events) = await subscribing.value
+        #expect(snapshot.jobs.count == 1)
+        let (pushes, task) = SlotRig.collect(events)
+        f.watch.write(0, line)
+        #expect(await waitFor { runs.withLock { $0.count } == 2 }, "the sink dedupes")
+        #expect(await pushes.items.isEmpty)
+        #expect(await f.monitor.unusableReports == 0)
+        task.cancel()
+        #expect(await waitFor { f.watch.stopped(0) })
+        f.watch.write(0, line)
+        // A new watch reports the run on record again.
+        let again = Task { await f.monitor.subscribe() }
+        #expect(await waitFor { f.watch.count == 2 })
+        f.watch.write(1, FakeSlotWatch.line([]))
+        f.watch.write(1, line)
+        _ = await again.value
+        #expect(await waitFor { runs.withLock { $0.count } == 3 })
+        await f.monitor.shutdown()
+    }
+
     @Test(arguments: [
         #"{"api":1,"kind":"unavailable","reason":"pools: Permission denied"}"#, "garbage", #"{"api":2,"kind":"status","pools":[]}"#,
     ])

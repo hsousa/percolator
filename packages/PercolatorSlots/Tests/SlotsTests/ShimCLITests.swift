@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Slots
+import SlotsClient
 import Testing
 
 /// A sandbox with fake `swift`/`xcodebuild` (record ticket env, ticket-file count and argv), shims installed from a copy of
@@ -416,6 +417,111 @@ struct ShimCLITests {
         let (status, job) = try await box.run(["shims", "uninstall"], env: ["XCSLOT_SHIMS_DIR": dir.path])
         #expect(status == 0)
         #expect(job.stdout == "no shims in \(dir.path)\n")
+    }
+
+    private func document<D: Decodable & Sendable & Equatable>(
+        _ box: CLISandbox, _ arguments: [String], kind: String, as: D.Type = D.self, env: [String: String] = [:]
+    ) async throws -> (Int32?, SlotsQueueReply<D>) {
+        let (status, job) = try await box.run(["shims"] + arguments + ["--json", "--api", "1"], env: env)
+        #expect(!job.stdout.contains("export PATH"), "one document, nothing else")
+        return (status, SlotsQueueReply<D>.decode(Data(job.stdout.utf8), kind: kind))
+    }
+
+    @Test func shimsJSONInstallsIntoTheNamedDirectoryAndSaysWhatChanged() async throws {
+        let box = try CLISandbox()
+        let dir = box.dir.appending(path: "named shims")
+        let user = box.dir.appending(path: "user-shims")
+        let env = ["XCSLOT_SHIMS_DIR": user.path]
+        for expected in ["written", "unchanged"] {
+            let (status, reply): (Int32?, SlotsQueueReply<SlotsShims>) = try await document(
+                box, ["install", dir.path], kind: SlotsShims.kind, env: env)
+            guard case .value(let shims) = reply else { Issue.record("expected shims: \(reply)"); return }
+            #expect(status == 0 && shims.directory == dir.path)
+            #expect(shims.shims.map(\.tool) == ["xcodebuild", "swift", "xcrun"])
+            #expect(shims.shims.map(\.path) == ["xcodebuild", "swift", "xcrun"].map { dir.appending(path: $0).path })
+            #expect(shims.shims.allSatisfy { $0.change == expected })
+        }
+        #expect(!FileManager.default.fileExists(atPath: user.path), "a named directory leaves the user's alone")
+        // The shims exec this binary, symlinks resolved.
+        let link = box.dir.appending(path: "link-xcslot")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: box.binary)
+        let (status, _) = try await box.run(["shims", "install", dir.path, "--json"], launcher: [link.path], useBinary: false)
+        #expect(status == 0)
+        let real = try #require(realpath(box.binary, nil))
+        defer { free(real) }
+        #expect(try String(contentsOf: dir.appending(path: "swift"), encoding: .utf8)
+            == ShimScript.render(tool: .swift, xcslot: String(cString: real)))
+    }
+
+    @Test func shimsJSONRefusesAForeignFileWithoutTouchingIt() async throws {
+        let box = try CLISandbox()
+        let dir = try box.makeDir("shims-foreign")
+        let foreign = dir.appending(path: "swift")
+        try "mine".write(to: foreign, atomically: true, encoding: .utf8)
+        let (status, reply): (Int32?, SlotsQueueReply<SlotsShims>) = try await document(box, ["install", dir.path], kind: SlotsShims.kind)
+        guard case .error(let error) = reply else { Issue.record("expected an error: \(reply)"); return }
+        #expect(status == 1 && error.code == .foreignFile && error.message.contains(foreign.path))
+        #expect(try String(contentsOf: foreign, encoding: .utf8) == "mine")
+        #expect(!FileManager.default.fileExists(atPath: dir.appending(path: "xcodebuild").path))
+    }
+
+    @Test func shimsJSONInstallFailureIsAnErrorDocument() async throws {
+        let box = try CLISandbox()
+        let file = box.dir.appending(path: "a-file")
+        try "x".write(to: file, atomically: true, encoding: .utf8)
+        let (status, reply): (Int32?, SlotsQueueReply<SlotsShims>) = try await document(
+            box, ["install", file.appending(path: "shims").path], kind: SlotsShims.kind)
+        guard case .error(let error) = reply else { Issue.record("expected an error: \(reply)"); return }
+        #expect(status == 1 && error.code == .failed)
+    }
+
+    @Test func shimsJSONStatusAndUninstall() async throws {
+        let box = try CLISandbox()
+        let dir = box.dir.appending(path: "shims-s")
+        let env = ["XCSLOT_SHIMS_DIR": dir.path]
+        func installed() async throws -> Bool? {
+            let (_, reply): (Int32?, SlotsQueueReply<SlotsShimsStatus>) = try await document(box, ["status"], kind: SlotsShimsStatus.kind, env: env)
+            guard case .value(let status) = reply else { return nil }
+            #expect(status.directory == dir.path)
+            return status.installed
+        }
+        #expect(try await installed() == false)
+        #expect(try await box.run(["shims", "install"], env: env).status == 0)
+        #expect(try await installed() == true)
+        let foreign = dir.appending(path: "keep-me")
+        try "x".write(to: foreign, atomically: true, encoding: .utf8)
+        for count in [3, 0] {
+            let (status, reply): (Int32?, SlotsQueueReply<SlotsShimsRemoved>) = try await document(
+                box, ["uninstall", dir.path], kind: SlotsShimsRemoved.kind)
+            guard case .value(let removed) = reply else { Issue.record("expected removed: \(reply)"); return }
+            #expect(status == 0 && removed.directory == dir.path && removed.removed.count == count)
+        }
+        #expect(FileManager.default.fileExists(atPath: foreign.path))
+        #expect(try await installed() == false)
+    }
+
+    @Test func shimsJSONUninstallFailureIsAnErrorDocument() async throws {
+        let box = try CLISandbox()
+        let dir = box.dir.appending(path: "shims-locked")
+        #expect(try await box.run(["shims", "install", dir.path]).status == 0)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path) }
+        let (status, reply): (Int32?, SlotsQueueReply<SlotsShimsRemoved>) = try await document(
+            box, ["uninstall", dir.path], kind: SlotsShimsRemoved.kind)
+        guard case .error(let error) = reply else { Issue.record("expected an error: \(reply)"); return }
+        #expect(status == 1 && error.code == .failed && error.message.contains(dir.path))
+    }
+
+    @Test func shimsTextStatusAndUnsupportedVersion() async throws {
+        let box = try CLISandbox()
+        let dir = box.dir.appending(path: "shims-t")
+        let env = ["XCSLOT_SHIMS_DIR": dir.path]
+        #expect(try await box.run(["shims", "status"], env: env).job.stdout == "not installed in \(dir.path)\n")
+        #expect(try await box.run(["shims", "install"], env: env).status == 0)
+        #expect(try await box.run(["shims", "status"], env: env).job.stdout == "installed in \(dir.path)\n")
+        let refused = try await box.run(["shims", "uninstall", "--json", "--api", "2"], env: env)
+        #expect(refused.status == 64 && refused.job.stdout.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: dir.appending(path: "swift").path))
     }
 
     @Test func shimsPathHonoursTheOverrideAndHome() async throws {

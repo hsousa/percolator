@@ -72,6 +72,52 @@ final class WatchLines: Sendable {
         #expect(await staysFalse(for: .milliseconds(300)) { lines.all.count > 1 })
     }
 
+    private func mark(_ date: Date) throws {
+        try FileManager.default.createDirectory(at: root.url, withIntermediateDirectories: true)
+        let marker = root.url.appending(path: VMImagePlan.screenRunMarker)
+        try Data().write(to: marker, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: marker.path)
+    }
+
+    private func screenRuns(_ lines: WatchLines) -> [Date] {
+        lines.all.compactMap { line in
+            guard case .screenRun(let event) = SlotsWatchLine.decode(line) else { return nil }
+            return event.at
+        }
+    }
+
+    @Test func aScreenRunOnRecordFollowsTheFirstStatusLine() async throws {
+        try enqueue().release()
+        try mark(Date(timeIntervalSince1970: 1_000))
+        let lines = WatchLines()
+        let watch = watch(lines, interval: .milliseconds(20))
+        defer { watch.stop() }
+        #expect(await eventually { lines.all.count == 2 })
+        #expect(lines.all.first.map { SlotsWatchLine.decode($0) }.map { if case .status = $0 { true } else { false } } == true)
+        #expect(screenRuns(lines) == [Date(timeIntervalSince1970: 1_000)])
+        #expect(await staysFalse(for: .milliseconds(200)) { lines.all.count > 2 }, "once per run, however often it polls")
+    }
+
+    @Test func aNewScreenRunIsSeenFromTheRootAloneAndADeletedMarkerSaysNothing() async throws {
+        try enqueue().release()
+        let lines = WatchLines()
+        let watch = watch(lines)  // no poll: only the sources
+        defer { watch.stop() }
+        #expect(await eventually { lines.all.count == 1 })
+        #expect(screenRuns(lines).isEmpty)
+        // The marker appears by rename, already dated (as an atomic write does).
+        let staged = root.url.appending(path: ".staged")
+        try Data().write(to: staged)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2_000)], ofItemAtPath: staged.path)
+        try FileManager.default.moveItem(at: staged, to: root.url.appending(path: VMImagePlan.screenRunMarker))
+        #expect(await eventually { screenRuns(lines) == [Date(timeIntervalSince1970: 2_000)] })
+        try FileManager.default.removeItem(at: root.url.appending(path: VMImagePlan.screenRunMarker))
+        let held = try enqueue(label: "after")
+        defer { held.release() }
+        #expect(await eventually { lines.statuses.last?.pools.first?.waiting.map(\.label) == ["after"] })
+        #expect(screenRuns(lines).count == 1)
+    }
+
     @Test func anUnreadableStoreSaysSoOnceAndRecovers() async throws {
         // `pools` a file: listing it fails.
         try FileManager.default.createDirectory(at: root.url, withIntermediateDirectories: true)

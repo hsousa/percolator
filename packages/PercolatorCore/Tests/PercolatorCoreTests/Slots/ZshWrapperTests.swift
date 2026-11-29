@@ -7,17 +7,16 @@ import Testing
         let temp: TempDir
         let shims: URL
         let wrapper: URL
-        let binary: URL
+        let control = FakeShimsControl()
+        let daemonShims: DaemonShims
 
         init() throws {
             temp = try TempDir()
             shims = temp.url.appending(path: "home/xcslot/shims")
             wrapper = temp.url.appending(path: "home/xcslot/zsh")
-            binary = temp.url.appending(path: "bin/xcslot")
-            try FakeExecutable.install("#!/bin/sh\n", at: binary)
+            daemonShims = DaemonShims(directory: shims, control: control)
         }
 
-        var daemonShims: DaemonShims { DaemonShims(directory: shims, binary: binary) }
         func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
     }
 
@@ -68,10 +67,10 @@ import Testing
         }
     }
 
-    @Test func enabledWritesTheWrapperAndSetsTheVariables() throws {
+    @Test func enabledWritesTheWrapperAndSetsTheVariables() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        let env = rig.daemonShims.apply(to: ["PATH": "/usr/bin", "HOME": "/h"], enabled: true)
+        let env = await rig.daemonShims.apply(to: ["PATH": "/usr/bin", "HOME": "/h"], enabled: true)
         #expect(env["ZDOTDIR"] == rig.wrapper.path)
         #expect(env["PERCOLATOR_SHIMS_DIR"] == rig.shims.path)
         #expect(env["PERCOLATOR_USER_ZDOTDIR"] == nil)
@@ -80,84 +79,84 @@ import Testing
             #expect(try String(contentsOf: rig.wrapper.appending(path: file), encoding: .utf8) == ZshWrapper.render(file))
         }
         // Idempotent, no temp leftovers.
-        #expect(rig.daemonShims.apply(to: ["PATH": "/usr/bin", "HOME": "/h"], enabled: true) == env)
+        #expect(await rig.daemonShims.apply(to: ["PATH": "/usr/bin", "HOME": "/h"], enabled: true) == env)
         #expect(try FileManager.default.contentsOfDirectory(atPath: rig.wrapper.path).sorted() == ZshWrapper.files.sorted())
     }
 
-    @Test func staleWrapperFileIsRewritten() throws {
+    @Test func staleWrapperFileIsRewritten() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        _ = rig.daemonShims.apply(to: [:], enabled: true)
+        _ = await rig.daemonShims.apply(to: [:], enabled: true)
         let zshrc = rig.wrapper.appending(path: ".zshrc")
         try "# percolator-zdotdir v0\n".write(to: zshrc, atomically: true, encoding: .utf8)
-        _ = rig.daemonShims.apply(to: [:], enabled: true)
+        _ = await rig.daemonShims.apply(to: [:], enabled: true)
         #expect(try String(contentsOf: zshrc, encoding: .utf8) == ZshWrapper.render(".zshrc"))
     }
 
-    @Test func inheritedUserZdotdirIsPassedOn() throws {
+    @Test func inheritedUserZdotdirIsPassedOn() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        let env = rig.daemonShims.apply(to: ["ZDOTDIR": "/u/zsh"], enabled: true)
+        let env = await rig.daemonShims.apply(to: ["ZDOTDIR": "/u/zsh"], enabled: true)
         #expect(env["PERCOLATOR_USER_ZDOTDIR"] == "/u/zsh")
         #expect(env["ZDOTDIR"] == rig.wrapper.path)
         // An empty one means $HOME.
-        #expect(rig.daemonShims.apply(to: ["ZDOTDIR": ""], enabled: true)["PERCOLATOR_USER_ZDOTDIR"] == nil)
+        #expect(await rig.daemonShims.apply(to: ["ZDOTDIR": ""], enabled: true)["PERCOLATOR_USER_ZDOTDIR"] == nil)
     }
 
     /// Started from a Percolator terminal: `ZDOTDIR` is the wrapper, the user's value is in `PERCOLATOR_USER_ZDOTDIR`.
-    @Test func inheritedWrapperZdotdirFallsBackToTheUserVariable() throws {
+    @Test func inheritedWrapperZdotdirFallsBackToTheUserVariable() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
         let inherited = ["ZDOTDIR": rig.wrapper.path, "PERCOLATOR_USER_ZDOTDIR": "/u/zsh", "PERCOLATOR_SHIMS_DIR": "/old"]
-        let on = rig.daemonShims.apply(to: inherited, enabled: true)
+        let on = await rig.daemonShims.apply(to: inherited, enabled: true)
         #expect(on["PERCOLATOR_USER_ZDOTDIR"] == "/u/zsh")
         #expect(on["ZDOTDIR"] == rig.wrapper.path)
         #expect(on["PERCOLATOR_SHIMS_DIR"] == rig.shims.path)
-        let off = rig.daemonShims.apply(to: inherited, enabled: false)
+        let off = await rig.daemonShims.apply(to: inherited, enabled: false)
         #expect(off["ZDOTDIR"] == "/u/zsh")
         #expect(off["PERCOLATOR_USER_ZDOTDIR"] == nil)
         #expect(off["PERCOLATOR_SHIMS_DIR"] == nil)
         // No user value → no ZDOTDIR at all (= $HOME).
-        let bare = rig.daemonShims.apply(to: ["ZDOTDIR": rig.wrapper.path, "PATH": "/usr/bin"], enabled: false)
+        let bare = await rig.daemonShims.apply(to: ["ZDOTDIR": rig.wrapper.path, "PATH": "/usr/bin"], enabled: false)
         #expect(bare == ["PATH": "/usr/bin"])
     }
 
     /// Another Percolator home's wrapper (Debug daemon started from a Release terminal) is never the user's value: a wrapper
     /// sourcing a wrapper would recurse.
-    @Test func otherHomesWrapperIsNotTakenForTheUsers() throws {
+    @Test func otherHomesWrapperIsNotTakenForTheUsers() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
         // Recognised by its marked `.zshenv` (the path alone doesn't look like one).
         let other = rig.temp.url.appending(path: "other/zdot")
         try ZshWrapper.install(into: other)
-        let on = rig.daemonShims.apply(to: ["ZDOTDIR": other.path, "PERCOLATOR_USER_ZDOTDIR": other.path], enabled: true)
+        let on = await rig.daemonShims.apply(to: ["ZDOTDIR": other.path, "PERCOLATOR_USER_ZDOTDIR": other.path], enabled: true)
         #expect(on["PERCOLATOR_USER_ZDOTDIR"] == nil)
-        let recovered = rig.daemonShims.apply(to: ["ZDOTDIR": other.path, "PERCOLATOR_USER_ZDOTDIR": "/u"], enabled: true)
+        let recovered = await rig.daemonShims.apply(to: ["ZDOTDIR": other.path, "PERCOLATOR_USER_ZDOTDIR": "/u"], enabled: true)
         #expect(recovered["PERCOLATOR_USER_ZDOTDIR"] == "/u")
-        let off = rig.daemonShims.apply(to: ["ZDOTDIR": other.path, "PERCOLATOR_USER_ZDOTDIR": "/u"], enabled: false)
+        let off = await rig.daemonShims.apply(to: ["ZDOTDIR": other.path, "PERCOLATOR_USER_ZDOTDIR": "/u"], enabled: false)
         #expect(off["ZDOTDIR"] == "/u")
     }
 
     /// A dead home's wrapper (Debug inheriting a removed Release wrapper): recognised by its `/xcslot/zsh` path alone.
-    @Test func goneWrapperPathIsNotTakenForTheUsers() throws {
+    @Test func goneWrapperPathIsNotTakenForTheUsers() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
         let gone = rig.temp.url.appending(path: "gone/xcslot/zsh").path
         #expect(!rig.exists(URL(filePath: gone)))
-        let on = rig.daemonShims.apply(to: ["ZDOTDIR": gone, "PERCOLATOR_USER_ZDOTDIR": gone + "/"], enabled: true)
+        let on = await rig.daemonShims.apply(to: ["ZDOTDIR": gone, "PERCOLATOR_USER_ZDOTDIR": gone + "/"], enabled: true)
         #expect(on["PERCOLATOR_USER_ZDOTDIR"] == nil)
         #expect(on["ZDOTDIR"] == rig.wrapper.path)
-        let off = rig.daemonShims.apply(to: ["ZDOTDIR": gone, "PERCOLATOR_USER_ZDOTDIR": "/u"], enabled: false)
+        let off = await rig.daemonShims.apply(to: ["ZDOTDIR": gone, "PERCOLATOR_USER_ZDOTDIR": "/u"], enabled: false)
         #expect(off == ["ZDOTDIR": "/u"])
-        #expect(rig.daemonShims.apply(to: ["ZDOTDIR": gone], enabled: false).isEmpty)
+        #expect(await rig.daemonShims.apply(to: ["ZDOTDIR": gone], enabled: false).isEmpty)
     }
 
     /// Running shells keep `ZDOTDIR` pointing at the wrapper, so turning the shims off never removes it.
-    @Test func disabledKeepsTheWrapperFilesAndSetsNoVariables() throws {
+    @Test func disabledKeepsTheWrapperFilesAndSetsNoVariables() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        _ = rig.daemonShims.apply(to: [:], enabled: true)
-        let env = rig.daemonShims.apply(to: ["PATH": "/usr/bin", "ZDOTDIR": "/u/zsh", "PERCOLATOR_SHIMS_DIR": "/x"], enabled: false)
+        _ = await rig.daemonShims.apply(to: [:], enabled: true)
+        let env = await rig.daemonShims.apply(to: ["PATH": "/usr/bin", "ZDOTDIR": "/u/zsh", "PERCOLATOR_SHIMS_DIR": "/x"], enabled: false)
         #expect(env == ["PATH": "/usr/bin", "ZDOTDIR": "/u/zsh"])
         for file in ZshWrapper.files {
             #expect(try String(contentsOf: rig.wrapper.appending(path: file), encoding: .utf8) == ZshWrapper.render(file))
@@ -165,40 +164,40 @@ import Testing
         #expect(!rig.exists(rig.shims))
     }
 
-    @Test func noBinaryKeepsTheWrapperFilesAndSetsNoVariables() throws {
+    @Test func noBinaryKeepsTheWrapperFilesAndSetsNoVariables() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        _ = rig.daemonShims.apply(to: [:], enabled: true)
-        let env = DaemonShims(directory: rig.shims, binary: nil).apply(to: ["PATH": "/usr/bin"], enabled: true)
+        _ = await rig.daemonShims.apply(to: [:], enabled: true)
+        let env = await DaemonShims(directory: rig.shims, control: nil).apply(to: ["PATH": "/usr/bin"], enabled: true)
         #expect(env == ["PATH": "/usr/bin"])
         #expect(try FileManager.default.contentsOfDirectory(atPath: rig.wrapper.path).sorted() == ZshWrapper.files.sorted())
     }
 
-    @Test func disabledWritesNoWrapper() throws {
+    @Test func disabledWritesNoWrapper() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        _ = rig.daemonShims.apply(to: ["PATH": "/usr/bin"], enabled: false)
+        _ = await rig.daemonShims.apply(to: ["PATH": "/usr/bin"], enabled: false)
         #expect(!rig.exists(rig.wrapper))
     }
 
-    @Test func wrapperWriteFailureKeepsShimmedPathWithoutZdotdir() throws {
+    @Test func wrapperWriteFailureKeepsShimmedPathWithoutZdotdir() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
         try FileManager.default.createDirectory(at: rig.wrapper.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("not a dir".utf8).write(to: rig.wrapper)
-        let env = rig.daemonShims.apply(to: ["PATH": "/usr/bin", "PERCOLATOR_SHIMS_DIR": "/x"], enabled: true)
+        let env = await rig.daemonShims.apply(to: ["PATH": "/usr/bin", "PERCOLATOR_SHIMS_DIR": "/x"], enabled: true)
         #expect(env == ["PATH": rig.shims.path + ":/usr/bin"])
         // Disabling leaves the foreign file alone.
-        _ = rig.daemonShims.apply(to: [:], enabled: false)
+        _ = await rig.daemonShims.apply(to: [:], enabled: false)
         #expect(try Data(contentsOf: rig.wrapper) == Data("not a dir".utf8))
     }
 
-    @Test func shimsInstallFailureClearsTheVariables() throws {
+    @Test func shimsInstallFailureClearsTheVariables() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
         try FileManager.default.createDirectory(at: rig.shims, withIntermediateDirectories: true)
         try Data("#!/bin/sh\necho mine\n".utf8).write(to: rig.shims.appending(path: "swift"))
-        let env = rig.daemonShims.apply(to: ["PATH": "/usr/bin", "ZDOTDIR": rig.wrapper.path], enabled: true)
+        let env = await rig.daemonShims.apply(to: ["PATH": "/usr/bin", "ZDOTDIR": rig.wrapper.path], enabled: true)
         #expect(env == ["PATH": "/usr/bin"])
     }
 
@@ -207,7 +206,7 @@ import Testing
         defer { rig.temp.remove() }
         let shims = rig.daemonShims
         let dirs = await withTaskGroup(of: String?.self) { group in
-            for _ in 0..<16 { group.addTask { shims.apply(to: ["PATH": "/usr/bin"], enabled: true)["ZDOTDIR"] } }
+            for _ in 0..<16 { group.addTask { await shims.apply(to: ["PATH": "/usr/bin"], enabled: true)["ZDOTDIR"] } }
             return await group.reduce(into: [String?]()) { $0.append($1) }
         }
         #expect(dirs.allSatisfy { $0 == rig.wrapper.path })

@@ -5,8 +5,8 @@ import SlotsClient
 
 /// `xcslot watch --json`'s loop: one `api: 1` line now, then one per change. Vnode sources on the root, `<root>/pools`, each pool
 /// directory and its `tickets/` (re-armed as they appear or are replaced) plus a poll (`interval`: a crashed holder
-/// changes no directory entry; aging, memory level and priority expiry change holds) trigger a re-read; a line goes out
-/// only when it differs from the last one. Sources open BEFORE the first read, so no change after the first line is
+/// changes no directory entry; aging, memory level and priority expiry change holds) trigger a re-read; a status line goes out
+/// only when it differs from the last one, and a `screenRun` line after it once per new marker. Sources open BEFORE the first read, so no change after the first line is
 /// missed (#615). An unreadable store prints `kind: unavailable` (once per distinct reason) and keeps watching. Every
 /// store call and all state below run on `queue`, never the cooperative pool.
 public final class StatusWatch: @unchecked Sendable {
@@ -22,6 +22,8 @@ public final class StatusWatch: @unchecked Sendable {
     private var stopped = false
     private var pending = false
     private var last: String?
+    /// The screen run last printed (the marker's mtime).
+    private var screenRun: Date?
 
     /// - Parameter devices: probe device leases too (`DeviceStore.snapshot` takes free locks for an instant).
     /// - Parameter pool: only that pool's entry (listed empty while it has no directory, like `status`).
@@ -91,8 +93,20 @@ public final class StatusWatch: @unchecked Sendable {
         } catch {
             line = (try? SlotsAPI.line(SlotsUnavailable(reason: String(describing: error)))) ?? #"{"api":1,"kind":"unavailable"}"#
         }
-        guard line != last else { return }
-        last = line
+        if line != last {
+            last = line
+            if !emit(line) { return halt() }
+        }
+        readScreenRun()
+    }
+
+    /// After the status line (a client's first line is the queue). The marker is replaced by rename in the root, so the
+    /// root's source sees it; a deleted one says nothing.
+    private func readScreenRun() {
+        let marker = store.root.appending(path: VMImagePlan.screenRunMarker).path
+        guard let date = (try? FileManager.default.attributesOfItem(atPath: marker))?[.modificationDate] as? Date,
+              date != screenRun, let line = try? SlotsAPI.line(SlotsScreenRun(at: date)) else { return }
+        screenRun = date
         if !emit(line) { halt() }
     }
 

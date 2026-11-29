@@ -92,6 +92,7 @@ import Testing
         #expect(SlotsWatchLine.decode(#"{"api":1,"kind":"unavailable","reason":"pools: Permission denied"}"#)
             == .unavailable(SlotsUnavailable(reason: "pools: Permission denied")))
         #expect(try SlotsAPI.line(SlotsUnavailable(reason: "r")) == #"{"api":1,"kind":"unavailable","reason":"r"}"#)
+        // A screen run without a readable date is skipped, never a bad line (the queue stays).
         #expect(SlotsWatchLine.decode(#"{"api":1,"kind":"screenRun","at":"x"}"#) == .other(kind: "screenRun"))
         #expect(SlotsWatchLine.decode(#"{"api":2,"kind":"status","pools":[]}"#) == .unsupported(api: 2))
         #expect(SlotsWatchLine.decode(#"{"api":1,"pools":[]}"#) == .status(SlotsStatus(pools: [])), "no kind = status")
@@ -99,6 +100,34 @@ import Testing
         for bad in ["", "not json", "[1]", #"{"kind":"status"}"#, #"{"api":"1"}"#] {
             #expect(SlotsWatchLine.decode(bad) == .malformed, Comment(rawValue: bad))
         }
+    }
+
+    @Test func theScreenRunLineIsPinned() throws {
+        let event = SlotsScreenRun(at: Self.at)
+        let golden = #"{"api":1,"at":"2027-01-15T08:00:00.000Z","kind":"screenRun"}"#
+        #expect(try SlotsAPI.line(event) == golden)
+        #expect(SlotsWatchLine.decode(golden) == .screenRun(event))
+        #expect(SlotsWatchLine.decode(#"{"api":2,"kind":"screenRun","at":"2027-01-15T08:00:00Z"}"#) == .unsupported(api: 2))
+    }
+
+    @Test func theShimsDocumentsArePinned() throws {
+        let shims = SlotsShims(directory: "/s", shims: [.init(tool: "swift", path: "/s/swift", change: "written")])
+        let installed = #"{"api":1,"directory":"/s","kind":"shims","shims":[{"change":"written","path":"/s/swift","tool":"swift"}]}"#
+        #expect(try SlotsAPI.line(shims) == installed)
+        #expect(SlotsQueueReply<SlotsShims>.decode(Data(installed.utf8), kind: SlotsShims.kind) == .value(shims))
+        let removed = SlotsShimsRemoved(directory: "/s", removed: ["/s/swift"])
+        let removedLine = #"{"api":1,"directory":"/s","kind":"shimsRemoved","removed":["/s/swift"]}"#
+        #expect(try SlotsAPI.line(removed) == removedLine)
+        #expect(SlotsQueueReply<SlotsShimsRemoved>.decode(Data(removedLine.utf8), kind: SlotsShimsRemoved.kind) == .value(removed))
+        let status = SlotsShimsStatus(directory: "/s", installed: true)
+        let statusLine = #"{"api":1,"directory":"/s","installed":true,"kind":"shimsStatus"}"#
+        #expect(try SlotsAPI.line(status) == statusLine)
+        #expect(SlotsQueueReply<SlotsShimsStatus>.decode(Data(statusLine.utf8), kind: SlotsShimsStatus.kind) == .value(status))
+        // Newer writers: unknown fields and a bad entry are dropped; `installed` is required.
+        let newer = #"{"api":1,"kind":"shims","new":1,"shims":[7,{"tool":"x","path":"/x"}]}"#
+        #expect(SlotsQueueReply<SlotsShims>.decode(Data(newer.utf8), kind: SlotsShims.kind)
+            == .value(SlotsShims(directory: "", shims: [.init(tool: "x", path: "/x", change: "")])))
+        #expect(SlotsQueueReply<SlotsShimsStatus>.decode(Data(#"{"api":1,"kind":"shimsStatus"}"#.utf8), kind: SlotsShimsStatus.kind) == .malformed)
     }
 
     @Test func theAPIParses() throws {

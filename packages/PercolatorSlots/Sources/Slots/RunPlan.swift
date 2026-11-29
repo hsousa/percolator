@@ -94,8 +94,10 @@ public enum CLICommand: Sendable, Equatable {
     case shim(tool: ShimTool, arguments: [String])
     /// `shim-supports <tool>` (hidden): exit 0 when this binary's `shim` knows the tool; an older one exits 64.
     case shimSupports(ShimTool)
-    case shimsInstall
-    case shimsUninstall
+    /// `shims install|uninstall|status [<dir>] [--json [--api N]]`; no directory = the user's (`ShimDirectory.user`).
+    case shimsInstall(directory: String?, json: Bool, api: Int?)
+    case shimsUninstall(directory: String?, json: Bool, api: Int?)
+    case shimsStatus(directory: String?, json: Bool, api: Int?)
     case shimsPath
     /// `cold-state [--] cmd args…` (hidden, #751): the build state `run` would detect for the command.
     case coldState(command: [String])
@@ -138,7 +140,7 @@ public enum CLIParse {
                xcslot sim delete --json [--api N] (--udid U… | --inside P | --gone)
                xcslot sim expire --json [--api N] [--prefix P] [--retention-days N] [--delete U… | --delete-expired] [--shutdown U…]
                xcslot sim import --json [--api N] --from STORE --inside P…
-               xcslot shims install|uninstall|path
+               xcslot shims install|uninstall|status [<dir>] [--json [--api N]] | shims path
                xcslot xcode list [--json [--api N]]                   installed Xcodes
                xcslot vm test <xcodebuild args…>     run Mac tests in a throwaway Tart VM
                xcslot vm image create|update [--source REF] [--cpu N] [--memory MB]
@@ -360,16 +362,30 @@ public enum CLIParse {
     }
 
     static func parseShims(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
-        guard let sub = rest.next() else { throw UsageError("shims: missing install|uninstall|path") }
-        let command: CLICommand
-        switch sub {
-        case "install": command = .shimsInstall
-        case "uninstall": command = .shimsUninstall
-        case "path": command = .shimsPath
-        default: throw UsageError("shims: unknown subcommand '\(sub)'")
+        guard let sub = rest.next() else { throw UsageError("shims: missing install|uninstall|status|path") }
+        if sub == "path" {
+            try rest.expectEnd("shims path")
+            return .shimsPath
         }
-        try rest.expectEnd("shims \(sub)")
-        return command
+        guard ["install", "uninstall", "status"].contains(sub) else { throw UsageError("shims: unknown subcommand '\(sub)'") }
+        var directory: String?, json = false, api: Int?
+        while let arg = rest.next() {
+            switch arg {
+            case "--json": json = true
+            case "--api": api = try apiVersion("shims \(sub)", &rest)
+            default:
+                guard directory == nil, !arg.isEmpty, !arg.hasPrefix("-") else {
+                    throw UsageError("shims \(sub): unexpected argument '\(arg)'")
+                }
+                directory = arg
+            }
+        }
+        if api != nil, !json { throw UsageError("shims \(sub): --api needs --json") }
+        switch sub {
+        case "install": return .shimsInstall(directory: directory, json: json, api: api)
+        case "uninstall": return .shimsUninstall(directory: directory, json: json, api: api)
+        default: return .shimsStatus(directory: directory, json: json, api: api)
+        }
     }
 
     static func parseXcode(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {

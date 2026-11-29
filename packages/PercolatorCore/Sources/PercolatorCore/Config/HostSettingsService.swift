@@ -27,16 +27,20 @@ actor HostSettingsService {
         var cliDefaultsFiles: @Sendable () async -> [URL] = { [] }
         /// The Mac's computer name, the host's default name (#974); nil = unknown.
         var computerName: @Sendable () -> String? = { nil }
+        /// Behind `userShimsInstalled` when it answers without waiting: the daemon re-resolves on its changes.
+        var userShims: UserShimsProbe?
 
         static let none = Probes(appleModelAvailable: { nil }, userShimsInstalled: { nil })
-        /// The real ones: FoundationModels availability; `xcslot shims install`'s shims in the daemon process's user
-        /// shims dir (`ShimDirectory.user`, this process's env: never the injected one, which may never answer). The CLI
-        /// defaults come from the daemon (`Daemon.makeHostSettings`), which knows the agents' environment.
-        static let system = Probes(
-            appleModelAvailable: { SystemOnDeviceNameModel.availableNow },
-            userShimsInstalled: { ShimInstaller.isInstalled(in: ShimDirectory.user(environment: ProcessInfo.processInfo.environment)) },
-            computerName: { HostName.systemComputerName() }
-        )
+        /// The real ones: FoundationModels availability; `xcslot shims status` of the user's shims dir (the bundled
+        /// `xcslot` in the daemon process's env: never the injected one, which may never answer; nil without one), read
+        /// behind (`UserShimsProbe`, one per access). The CLI defaults come from the daemon (`Daemon.makeHostSettings`),
+        /// which knows the agents' environment.
+        static var system: Probes {
+            let shims = UserShimsProbe(control: XcslotHelper.url.map { XcslotShimsControl(binary: $0) })
+            return Probes(
+                appleModelAvailable: { SystemOnDeviceNameModel.availableNow },
+                userShimsInstalled: { await shims.read() }, computerName: { HostName.systemComputerName() }, userShims: shims)
+        }
     }
 
     /// What a valid `host.setSetting` changes.
@@ -182,11 +186,20 @@ actor HostSettingsService {
     /// Resolves and publishes (the store publishes `host.settings` only on change). Chained: a call returns once its own
     /// resolve, started after every earlier one finished, was published.
     func refresh() async {
+        await resolve(into: publish)
+    }
+
+    /// The first resolve (`Daemon.start`, into a silent restore), chained like `refresh` so it can't overwrite a newer one.
+    func seed(_ restore: @escaping @Sendable (HostSettings) async -> Void) async {
+        await resolve(into: restore)
+    }
+
+    private func resolve(into sink: @escaping @Sendable (HostSettings) async -> Void) async {
         guard !stopped else { return }
         let previous = resolving
         let task = Task {
             await previous?.value
-            await publish(await current())
+            await sink(await current())
         }
         resolving = task
         await task.value

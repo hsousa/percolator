@@ -41,8 +41,12 @@ case .simImport(let from, let inside, let api): exit(SimCommand.importing(from: 
 case .shim(let tool, let arguments):
     exit(await ShimCommand(tool: tool, arguments: arguments, environment: environment, dispositions: dispositions).execute())
 case .shimSupports: exit(ExitCode.ok)
-case .shimsInstall: exit(ShimsCommand.install(environment: environment))
-case .shimsUninstall: exit(ShimsCommand.uninstall(environment: environment))
+case .shimsInstall(let directory, let json, let api):
+    exit(ShimsCommand.install(directory: directory, json: json, api: api, environment: environment))
+case .shimsUninstall(let directory, let json, let api):
+    exit(ShimsCommand.uninstall(directory: directory, json: json, api: api, environment: environment))
+case .shimsStatus(let directory, let json, let api):
+    exit(ShimsCommand.status(directory: directory, json: json, api: api, environment: environment))
 case .shimsPath: exit(ShimsCommand.path(environment: environment))
 case .coldState(let command): exit(ColdStateCommand.run(command: command, environment: environment))
 case .vmTest(let arguments): exit(VMTestCommand(arguments: arguments, environment: environment, dispositions: dispositions).execute())

@@ -11,7 +11,6 @@ import Testing
         let home: URL
         let shims: URL
         let wrapper: URL
-        let binary: URL
         /// Matches the shims dir as a glob pattern (`[home]` = `h`, `*` = ""), never as a literal.
         let lookalike: String
 
@@ -22,15 +21,13 @@ import Testing
             shims = temp.url.appending(path: "pc [home]*/xcslot/shims", directoryHint: .isDirectory)
             wrapper = temp.url.appending(path: "pc [home]*/xcslot/zsh", directoryHint: .isDirectory)
             lookalike = temp.url.appending(path: "pc h/xcslot/shims").path
-            binary = temp.url.appending(path: "bin/xcslot")
-            try FakeExecutable.install("#!/bin/sh\n", at: binary)
         }
 
         /// Clean env: PATH, HOME (+ `extra`) through `apply`, then `TERM=dumb`.
-        func environment(_ extra: [String: String] = [:]) -> [String: String] {
+        func environment(_ extra: [String: String] = [:]) async -> [String: String] {
             var inherited = ["PATH": "/usr/bin:/bin", "HOME": home.path]
             inherited.merge(extra) { _, new in new }
-            var env = DaemonShims(directory: shims, zshDirectory: wrapper, binary: binary).apply(to: inherited, enabled: true)
+            var env = await DaemonShims(directory: shims, zshDirectory: wrapper, control: FakeShimsControl()).apply(to: inherited, enabled: true)
             env["TERM"] = "dumb"
             return env
         }
@@ -50,9 +47,10 @@ import Testing
         }
 
         func zsh(_ flags: String, _ command: String = report, env: [String: String]? = nil) async throws -> Output {
+            let environment = if let env { env } else { await self.environment() }
             let result = try await ProcessRunner().run(
                 URL(filePath: "/bin/zsh"), arguments: [flags, command], currentDirectory: home,
-                environment: env ?? environment(), timeout: .seconds(20)
+                environment: environment, timeout: .seconds(20)
             )
             return Output(result: result)
         }
@@ -153,7 +151,7 @@ import Testing
         try rig.write(".zshenv", "ZERO_ENV=$0\n")
         try rig.write(".zshrc", "ZERO_RC=$0\n")
         let command = #"print -r -- "ZERO=$ZERO_ENV $ZERO_RC $0"; print -r -- "FA=${options[functionargzero]}""#
-        var unwrapped = rig.environment()
+        var unwrapped = await rig.environment()
         unwrapped["ZDOTDIR"] = nil
         unwrapped["PERCOLATOR_SHIMS_DIR"] = nil
         let plain = try await rig.zsh("-lic", command, env: unwrapped)
@@ -171,7 +169,7 @@ import Testing
         defer { rig.temp.remove() }
         try rig.writeMarkers()
         try rig.write(".zprofile", "ORDER+=\" zprofile\"\nPATH=/opt/mine:/usr/bin:/bin\n")
-        var env = rig.environment()
+        var env = await rig.environment()
         env["PERCOLATOR_SHIMS_DIR"] = nil
         let output = try await rig.zsh("-lic", env: env)
         #expect(output.result.status == 0)
@@ -276,7 +274,7 @@ import Testing
         try rig.writeMarkers(in: ".config/zsh/", prefix: "cfg-")
         try rig.write(".zshenv", "ORDER+=\" home-zshenv\"\n")
         let config = rig.home.appending(path: ".config/zsh").path
-        let env = rig.environment(["ZDOTDIR": rig.wrapper.path, "PERCOLATOR_USER_ZDOTDIR": config])
+        let env = await rig.environment(["ZDOTDIR": rig.wrapper.path, "PERCOLATOR_USER_ZDOTDIR": config])
         #expect(env["PERCOLATOR_USER_ZDOTDIR"] == config)
         let output = try await rig.zsh("-lic", env: env)
         #expect(output.values["ORDER"] == " cfg-zshenv cfg-zprofile cfg-zshrc cfg-zlogin")

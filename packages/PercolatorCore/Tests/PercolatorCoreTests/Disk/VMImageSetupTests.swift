@@ -350,19 +350,21 @@ import Testing
         await fixture.end()
     }
 
-    @Test func theScreenRunMarkerIsReadAndPolled() async throws {
+    @Test func aScreenRunIsPublishedOnceWithoutRunningXcslot() async throws {
         let fixture = try Fixture()
-        await fixture.setup.start()
-        await fixture.clock.waitForSleepers(1)
-        #expect(fixture.published.all.isEmpty, "no marker, nothing to say")
-        try FileManager.default.createDirectory(at: fixture.marker.deletingLastPathComponent(), withIntermediateDirectories: true)
         let date = Date(timeIntervalSince1970: 1_000)
-        try Data().write(to: fixture.marker)
-        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: fixture.marker.path)
-        fixture.clock.advance(by: VMImageSetup.markerInterval)
-        #expect(await waitFor { fixture.published.last?.screenRunAt == date })
-        #expect(fixture.published.last?.tart == nil, "the marker never runs xcslot")
+        await fixture.setup.screenRan(at: date)
+        await fixture.setup.screenRan(at: date)
+        #expect(fixture.published.all.map(\.screenRunAt) == [date])
+        #expect(fixture.published.last?.tart == nil, "a screen run never runs xcslot")
+        #expect(await fixture.setup.status().screenRunAt == date, "a read keeps it")
+        let later = Date(timeIntervalSince1970: 2_000)
+        await fixture.setup.screenRan(at: later)
+        #expect(fixture.published.last?.screenRunAt == later)
         await fixture.setup.stop()
+        let published = fixture.published.all.count
+        await fixture.setup.screenRan(at: Date(timeIntervalSince1970: 3_000))
+        #expect(fixture.published.all.count == published, "nothing after stop")
         await fixture.end()
     }
 

@@ -8,6 +8,10 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct VMImageRoutingTests {
     private static let script = #"""
         #!/bin/sh
+        if [ "$1" = watch ]; then
+            printf '%s\n' '{"api":1,"kind":"status","pools":[]}' '{"api":1,"kind":"screenRun","at":"2027-01-15T08:00:00Z"}'
+            exec sleep 30
+        fi
         printf '{"tart":true,"images":[],"current":false,"currentBuild":"27A1"}'
         """#
 
@@ -54,6 +58,33 @@ import Testing
             #expect(error.code == .invalidRequest)
         }
         await f.terminals.shutdown()
+    }
+
+    /// The bundled `watch`'s screen run reaches clients as `vmImage.screenRunAt` (the Mac's one-time notice).
+    @Test func aWatchedScreenRunReachesTheClients() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let xcslot = temp.url.appending(path: "xcslot")
+        try FakeExecutable.install(Self.script, at: xcslot)
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let home = temp.url.path
+        let shellDirectory = temp.url.appending(path: "shell", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: shellDirectory, withIntermediateDirectories: true)
+        let shell = try FakeShell(directory: shellDirectory)
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] },
+            terminalShell: shell.executable, registry: ProcessGroupRegistry(), xcslotBinary: xcslot
+        )
+        try await daemon.start()
+        let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        _ = try await client.followSlots()
+        let expected = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(await waitFor {
+            guard case .vmImage(let state)? = try? await client.request(.vmImageStatus) else { return false }
+            return state.screenRunAt == expected
+        })
+        await client.close()
+        await daemon.stop()
     }
 
     @Test func aToolMayNotTouchThem() async throws {

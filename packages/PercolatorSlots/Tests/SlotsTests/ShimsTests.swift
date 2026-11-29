@@ -345,9 +345,13 @@ import Testing
     }
 
     @Test func shimsVerbs() throws {
-        #expect(try parse(["shims", "install"]) == .shimsInstall)
-        #expect(try parse(["shims", "uninstall"]) == .shimsUninstall)
+        #expect(try parse(["shims", "install"]) == .shimsInstall(directory: nil, json: false, api: nil))
+        #expect(try parse(["shims", "uninstall"]) == .shimsUninstall(directory: nil, json: false, api: nil))
+        #expect(try parse(["shims", "status"]) == .shimsStatus(directory: nil, json: false, api: nil))
         #expect(try parse(["shims", "path"]) == .shimsPath)
+        #expect(try parse(["shims", "install", "/d", "--json"]) == .shimsInstall(directory: "/d", json: true, api: nil))
+        #expect(try parse(["shims", "uninstall", "--json", "--api", "1", "/d"]) == .shimsUninstall(directory: "/d", json: true, api: 1))
+        #expect(try parse(["shims", "status", "--json"]) == .shimsStatus(directory: nil, json: true, api: nil))
     }
 
     @Test func shimsErrors() {
@@ -355,10 +359,13 @@ import Testing
         #expect(throws: UsageError.self) { try parse(["shims", "bogus"]) }
         #expect(throws: UsageError.self) { try parse(["shims", "install", "--dir", "x"]) }
         #expect(throws: UsageError.self) { try parse(["shims", "path", "extra"]) }
+        for bad in [["install", "/a", "/b"], ["install", ""], ["install", "--api", "1"], ["status", "--json", "--api", "x"]] {
+            #expect(throws: UsageError.self, Comment(rawValue: bad.joined(separator: " "))) { try parse(["shims"] + bad) }
+        }
     }
 
     @Test func usageMentionsShims() {
-        #expect(CLIParse.usage.contains("xcslot shims install|uninstall|path"))
+        #expect(CLIParse.usage.contains("xcslot shims install|uninstall|status [<dir>]"))
     }
 
     @Test func shimRunOptionsMaxWait() {

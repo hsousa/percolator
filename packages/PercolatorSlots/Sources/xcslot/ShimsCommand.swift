@@ -2,30 +2,29 @@ import Darwin
 import Foundation
 import MachO
 import Slots
+import SlotsClient
 
-/// `xcslot shims install|uninstall|path`: manage the user's shim directory.
+/// `xcslot shims install|uninstall|status|path`: manage a shim directory (the user's unless one is named). `--json`
+/// prints one `api: 1` document (or `kind: error`, exit 1) on stdout and nothing else there.
 enum ShimsCommand {
-    static func install(environment: [String: String]) -> Int32 {
-        let directory = ShimDirectory.user(environment: environment)
+    static func install(directory: String?, json: Bool, api: Int?, environment: [String: String]) -> Int32 {
+        if let refusal = APIVersion.refusal(api) { return refusal }
+        let directory = resolve(directory, environment: environment)
         guard let executable = runningExecutable() else {
-            Console.error("xcslot: cannot determine the path of the running executable")
-            return ExitCode.failure
+            return fail(SlotsQueueError(code: .failed, message: "cannot determine the path of the running executable"), json: json)
         }
         if executable.contains("/.build/") {
             Console.error(
                 "xcslot: warning: shims will point at a build directory (\(executable)); run scripts/install-xcslot.sh for a stable copy"
             )
         }
-        do {
-            for outcome in try ShimInstaller.install(into: directory, xcslot: executable) {
-                Console.out("\(outcome.change == .written ? "wrote" : "unchanged") \(outcome.path)")
+        switch ShimsAPI.install(into: directory, xcslot: executable) {
+        case .failure(let error): return fail(error, json: json)
+        case .success(let document):
+            if json { return print(document) }
+            for shim in document.shims {
+                Console.out("\(shim.change == SlotsShims.Shim.written ? "wrote" : "unchanged") \(shim.path)")
             }
-        } catch ShimInstallError.foreignFile(let path) {
-            Console.error("xcslot: \(path) exists and is not an xcslot shim; not touching it")
-            return ExitCode.failure
-        } catch {
-            Console.error("xcslot: cannot install shims into \(directory.path): \(error.localizedDescription)")
-            return ExitCode.failure
         }
         Console.out(
             """
@@ -38,17 +37,40 @@ enum ShimsCommand {
         return ExitCode.ok
     }
 
-    static func uninstall(environment: [String: String]) -> Int32 {
-        let directory = ShimDirectory.user(environment: environment)
-        do {
-            let removed = try ShimInstaller.uninstall(from: directory)
-            if removed.isEmpty { Console.out("no shims in \(directory.path)") }
-            for path in removed { Console.out("removed \(path)") }
+    static func uninstall(directory: String?, json: Bool, api: Int?, environment: [String: String]) -> Int32 {
+        if let refusal = APIVersion.refusal(api) { return refusal }
+        let directory = resolve(directory, environment: environment)
+        switch ShimsAPI.uninstall(from: directory) {
+        case .failure(let error): return fail(error, json: json)
+        case .success(let document):
+            if json { return print(document) }
+            if document.removed.isEmpty { Console.out("no shims in \(directory.path)") }
+            for path in document.removed { Console.out("removed \(path)") }
             return ExitCode.ok
-        } catch {
-            Console.error("xcslot: cannot remove shims from \(directory.path): \(error.localizedDescription)")
-            return ExitCode.failure
         }
+    }
+
+    static func status(directory: String?, json: Bool, api: Int?, environment: [String: String]) -> Int32 {
+        if let refusal = APIVersion.refusal(api) { return refusal }
+        let document = ShimsAPI.status(of: resolve(directory, environment: environment))
+        if json { return print(document) }
+        Console.out("\(document.installed ? "installed" : "not installed") in \(document.directory)")
+        return ExitCode.ok
+    }
+
+    private static func resolve(_ named: String?, environment: [String: String]) -> URL {
+        named.map { URL(fileURLWithPath: $0) } ?? ShimDirectory.user(environment: environment)
+    }
+
+    private static func print(_ document: some Encodable) -> Int32 {
+        guard let line = try? SlotsAPI.line(document) else { return ExitCode.failure }
+        Console.out(line)
+        return ExitCode.ok
+    }
+
+    private static func fail(_ error: SlotsQueueError, json: Bool) -> Int32 {
+        if json { _ = print(error) } else { Console.error("xcslot: \(error.message)") }
+        return ExitCode.failure
     }
 
     static func path(environment: [String: String]) -> Int32 {

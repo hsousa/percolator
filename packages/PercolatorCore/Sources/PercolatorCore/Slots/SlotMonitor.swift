@@ -57,6 +57,7 @@ actor SlotMonitor: SlotSubscribing {
     let timelineFollows = TimelineFollows()
     private var subscribers: [UUID: AsyncStream<SlotSnapshot>.Continuation] = [:]
     private var latest = SlotSnapshot.empty
+    private var screenRunSink: (@Sendable (Date) async -> Void)?
     private let watch: any SlotStatusWatching
     /// Respawn delays after a watch ends; the last repeats. Reset once a watch lives through a re-map tick with a line.
     static let respawnBackoff: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30)]
@@ -207,6 +208,9 @@ actor SlotMonitor: SlotSubscribing {
         return .flock
     }
 
+    /// Where the watch's `screenRun` lines go (`VMImageSetup`).
+    func onScreenRun(_ action: @escaping @Sendable (Date) async -> Void) { screenRunSink = action }
+
     // MARK: Subscribe
 
     func subscribe() async -> (snapshot: SlotSnapshot, events: AsyncStream<SlotSnapshot>) {
@@ -329,6 +333,9 @@ actor SlotMonitor: SlotSubscribing {
         case .unavailable(let unavailable):
             status = nil
             reportUnusable(store, unavailable.reason)
+        case .screenRun(let event):
+            await screenRunSink?(event.at)
+            return
         case .other:
             return
         case .unsupported(let api):

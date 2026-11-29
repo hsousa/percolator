@@ -223,7 +223,7 @@ public final class Daemon: Sendable {
     ///     persist them. Tests pass a private one so parallel daemons never see each other's groups.
     ///   - catalogProbeTimeout: How long a probe waits for Claude's `initialize` answer.
     ///   - linkPreviews: Replaces the GitHub/generic providers (tests, no network).
-    ///   - xcslotBinary: The `xcslot` the daemon's shims exec (`DaemonShims`); nil installs none (removes old ones).
+    ///   - xcslotBinary: The `xcslot` the daemon's shims exec (`DaemonShims`); nil installs none.
     ///   - knownEnvironment: What the providers' availability reads without waiting (`ShellEnvironment.known()`); nil:
     ///     the shell's, or an injected `environment` taken as current.
     init(
@@ -316,6 +316,7 @@ public final class Daemon: Sendable {
         let hostSettings = Self.makeHostSettings(
             paths: paths, loader: loader, slots: slots, store: store, agents: agents, probes: hostSettingsProbes)
         await agents.onProvidersChanged { [weak hostSettings] in await hostSettings?.refresh() }
+        await hostSettingsProbes.userShims?.onChange { [weak hostSettings] in await hostSettings?.refresh() }
         // Before the manager: its cleanup never deletes a simulator the service holds (#1019).
         let (simulators, lanes, simulatorStates) = await Self.makeSimulators(
             simctl: simctl, workerFactory: simWorkerFactory, attachments: attachmentService, validator: simulatorIDValidator, encoders: frameEncoderFactory,
@@ -388,6 +389,7 @@ public final class Daemon: Sendable {
                 binary: binary, environment: base, publish: { await store.setVMImage($0) },
                 changed: { await manager.dropAllDiskUsage() })
         }
+        if let vmImages { await slots.onScreenRun { await vmImages.screenRan(at: $0) } }
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
@@ -634,21 +636,22 @@ public final class Daemon: Sendable {
         let shell = ShellEnvironment()
         let inherited = environment ?? { await shell.environment() }
         let accountsRoot = paths.accountsRoot
-        let shims = DaemonShims(directory: paths.xcslotShims, zshDirectory: paths.xcslotZsh, binary: xcslotBinary)
+        let shims = DaemonShims(
+            directory: paths.xcslotShims, zshDirectory: paths.xcslotZsh, control: xcslotBinary.map { XcslotShimsControl(binary: $0) })
         let xcslotHome = paths.xcslotHome
-        let prepare: @Sendable ([String: String]) -> [String: String] = { environment in
-            XcslotHome.applying(
-                to: shims.apply(
-                    to: CheckoutEnvironment.clearing(providers.clearingInheritedAccounts(environment, accountsRoot: accountsRoot)),
-                    enabled: loader.load(repositoryRoot: nil).config.xcslot.shims
-                ),
-                home: xcslotHome)
+        let cleared: @Sendable ([String: String]) -> [String: String] = {
+            CheckoutEnvironment.clearing(providers.clearingInheritedAccounts($0, accountsRoot: accountsRoot))
         }
+        let enabled: @Sendable () -> Bool = { loader.load(repositoryRoot: nil).config.xcslot.shims }
         let knownInherited = Self.knownInherited(knownEnvironment: knownEnvironment, environment: environment, shell: shell)
-        let base: @Sendable () async -> [String: String] = { prepare(await inherited()) }
+        let base: @Sendable () async -> [String: String] = {
+            let environment = await shims.apply(to: cleared(await inherited()), enabled: enabled())
+            return XcslotHome.applying(to: environment, home: xcslotHome)
+        }
         let knownBase: @Sendable () async -> KnownEnvironment = {
             var known = await knownInherited()
-            known.environment = prepare(known.environment)
+            let environment = await shims.applyKnown(to: cleared(known.environment), enabled: enabled())
+            known.environment = XcslotHome.applying(to: environment, home: xcslotHome)
             return known
         }
         // An injected environment has no capture to take again.
@@ -947,7 +950,7 @@ public final class Daemon: Sendable {
             await agents.startProviderRechecks()
             if let fullDiskAccess { await manager.store.restoreFullDiskAccess(fullDiskAccess.check()) }
             // Before the first Welcome, without an event: `Snapshot.hostSettings` is never nil once serving.
-            await manager.store.restoreHostSettings(await hostSettings.current())
+            await hostSettings.seed { [store = manager.store] in await store.restoreHostSettings($0) }
             // The System accounts are listed from the first Welcome (no sign-in state yet); their state is read in the
             // background, since `claude auth status` can take a while.
             await accountService.refreshSystemAccounts(readStatus: false, silently: true)
@@ -984,7 +987,6 @@ public final class Daemon: Sendable {
             await remoteListener.start()
             await remoteNetworkWatcher.start()
             await remote.startRouteNames()
-            await vmImages?.start()
             // In the background: Welcome never waits for Claude. State, accounts and the host cache loaded in `init`.
             await probers.startAtLaunch()
             // In the background, serving already: turns the previous daemon cut short go on, then the queues a drain held.

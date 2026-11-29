@@ -94,8 +94,6 @@ struct PieceLayout: Sendable {
         case quaternary
         /// `.quaternary.opacity(0.5)`: a raw JSON tile.
         case quaternaryHalf
-        /// `.statusWaiting` at `TurnActivityMetrics.waitingWashOpacity`: the activity line's queue chip while waiting (#1073).
-        case waitingWash
         /// `.diffAdded`/`.diffRemoved` at `InlineDiffView`'s 0.18.
         case diffAdded, diffRemoved
         /// A code block's fill (`SyntaxPalette.fill`).

@@ -92,6 +92,52 @@ public struct SlotStatus: Equatable, Sendable {
         }
     }
 
+    /// Not admitted yet.
+    public var isWaiting: Bool { if case .waiting = phase { true } else { false } }
+
+    /// What a running call's own status reads while its job waits (#1100): `Queued · 1st`, `Waiting for memory`,
+    /// `Waiting for folder`; nil while the job runs (the call keeps its own `Running… 6m`).
+    public var callStatusText: String? {
+        switch phase {
+        case .running: nil
+        case .waiting where job.folderWait != nil: "Waiting for folder"
+        case .waiting(let position, _): job.memoryWait == nil ? "Queued · \(Self.ordinal(position))" : "Waiting for memory"
+        }
+    }
+
+    /// The job line under the running call (#1100), never shortened (it wraps): running `swift test X · 4m` (the job's
+    /// age); waiting, the whole reason then how long it has waited: `<lane>, behind wt/x (test --ui, running 2m) in
+    /// <pool> · 1m`, `<lane>, 2nd in <pool> · 1m`, `<lane>, held at memory pressure warn while wt/x runs (build, 6m) · 1m`,
+    /// `<lane>, its build folder is held by wt/x (build, running 6m) · 1m` (`goes to wt/x (build) first` when the holder
+    /// waits ahead, `held by a build outside the queue` for an `outside:` holder).
+    public func jobLineText(now: Date) -> String {
+        switch phase {
+        case .running(let since):
+            return "\(job.lane) · \(Self.age(now.timeIntervalSince(since)))"
+        case .waiting(let position, let behind):
+            let waited = " · \(Self.age(now.timeIntervalSince(job.enqueuedAt)))"
+            func held(_ holder: SlotJob) -> String { Self.age(now.timeIntervalSince(holder.admittedAt ?? holder.enqueuedAt)) }
+            if let folder = job.folderWait {
+                guard let behind else {
+                    let outside = folder.holderID.hasPrefix("outside:")
+                    return "\(job.lane), its build folder is held\(outside ? " by a build outside the queue" : "")" + waited
+                }
+                guard behind.state == .running else {
+                    return "\(job.lane), its build folder goes to \(behind.displayName) (\(behind.shortLabel)) first" + waited
+                }
+                return "\(job.lane), its build folder is held by \(behind.displayName) (\(behind.shortLabel), running \(held(behind)))"
+                    + waited
+            }
+            if let pressure = job.memoryWait {
+                let reason = "\(job.lane), held at memory pressure \(pressure.rawValue)"
+                guard let behind else { return reason + waited }
+                return "\(reason) while \(behind.displayName) runs (\(behind.shortLabel), \(held(behind)))" + waited
+            }
+            guard let behind else { return "\(job.lane), \(Self.ordinal(position)) in \(job.pool)" + waited }
+            return "\(job.lane), behind \(behind.displayName) (\(behind.shortLabel), running \(held(behind))) in \(job.pool)" + waited
+        }
+    }
+
     public static func ordinal(_ n: Int) -> String {
         let suffix = switch (n % 100, n % 10) {
         case (11 ... 13, _): "th"

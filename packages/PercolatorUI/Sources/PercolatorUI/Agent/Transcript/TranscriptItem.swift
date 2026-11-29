@@ -112,6 +112,7 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
         hasher.combine(tool.activity)
         hasher.combine(tool.denial)
         hasher.combine(tool.decision)
+        hasher.combine(tool.job)
         hasher.combine(tool.children.count)
         for child in tool.children { combine(child, into: &hasher) }
     }

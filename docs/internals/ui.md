@@ -61,7 +61,7 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 - One glass bubble: notice / failure / attachment strip, field (full width), then the toolbar row `+` · `ComposerToolbar` (settings chip, live status) · Stop · Send. Nothing of the composer sits outside the bubble (New Session's palette page too). `+`, Stop and Send are glass circles that never drop; Send is accent-tinted glass, dimmed (never hidden) while `ComposerState.canSend` is false; Stop shows while a turn runs, Send beside it only with text (`showsSendWhileBusy`).
 - Narrowing: `ComposerToolbarLadder`, the first step whose row fits the width the buttons leave (`ViewThatFits`): ① the chip is compact (title + the non-default mode as `StatusBarModel.modeSymbol`; effort drops, full label in the tooltip and spoken) ② tasks badge hides ③ the context figure hides (ring alone). Ids never change across steps.
 - `LiveStatus` (gauge `status-usage`): neutral ring + `StatusBarModel.gaugeFigure` ("68k / 200k", "68k" without a window, dash before a reply). No level tint, "Compact" or merged warning limit on it: the popover has the detail. Only a critical plan limit (behind pace or in force) shows, as its own chip `status-limit`, which the popover then anchors on. Tasks badge `tasks-chip` = running count only (none when nothing runs). Sizes: `ComposerMetrics.statusBarFont` (Mac 13 pt), `statusBarGlyph` (ring, provider mark).
-- No queue text in the composer: the transcript's activity line shows the xcslot wait (#1073).
+- No queue text in the composer: the running command call's job line shows the xcslot job and its wait (#1100).
 
 ## Settings chip (#1072)
 

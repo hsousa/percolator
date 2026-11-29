@@ -32,7 +32,8 @@ struct AgentTranscriptSection: View {
     /// This session's pending spawn plan and held messages (#941, #1069), rows on the Mac.
     var spawnApprovals: [PendingSpawnPlan] = []
     var heldMessages: [HeldSessionMessage] = []
-    /// The session's place in the build/test queue (#1073), read here: a queue push re-runs only this section.
+    /// The session's place in the build/test queue (#1073), read here: a queue push re-runs only this section. Shown on
+    /// its newest running command call (#1100, `ToolJobInsertion`).
     var slot: (@MainActor () -> SlotStatus?)?
     /// Bumped while `slot` has a status, so its ages tick.
     @State private var slotTick = 0
@@ -46,18 +47,23 @@ struct AgentTranscriptSection: View {
     @State private var pendingQuestions = PendingQuestionInsertion()
     /// The person's answers on the calls they answered (#941).
     @State private var decisionMarks = DecisionMarkInsertion()
+    /// The slot job on its call (#1100).
+    @State private var toolJobs = ToolJobInsertion()
 
     var body: some View {
         let status = slot?()
         _ = slotTick
         return TranscriptView(
             rows: pendingQuestions.rows(
-                decisionMarks.rows(
-                    todoCard.rows(
-                        transcript.rows(for: session, activity: activity, slot: status), placement: todos.placement(for: session),
-                        isTurnActive: activity.isTurnActive
+                toolJobs.rows(
+                    decisionMarks.rows(
+                        todoCard.rows(
+                            transcript.rows(for: session, activity: activity), placement: todos.placement(for: session),
+                            isTurnActive: activity.isTurnActive
+                        ),
+                        marks: session.decisions.tools
                     ),
-                    marks: session.decisions.tools
+                    job: status.map { ToolJob($0, now: .now) }, isTurnActive: activity.isTurnActive
                 ),
                 pending: session.pendingRequests,
                 spawns: spawnApprovals, held: heldMessages,

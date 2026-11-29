@@ -177,7 +177,8 @@ import Testing
         #expect(rows.map(\.id) == ["group-a"])
         #expect(TranscriptBuilder.children(of: "b", in: rows)?.map(\.id) == ["n#0"])
         #expect(TranscriptRowState.ids(in: rows) == ["group-a", "a", "b", "n#0"])
-        #expect(TurnActivityRules.status(for: rows) == .tools(2))
+        // The group's running members: no activity line (#1100).
+        #expect(TurnActivityRules.status(for: rows) == nil)
         // Prewarm takes finished replies only: the idle build's.
         #expect(MarkdownPrewarm.texts(in: Self.grouped(conversation)[0]) == ["nested"])
     }

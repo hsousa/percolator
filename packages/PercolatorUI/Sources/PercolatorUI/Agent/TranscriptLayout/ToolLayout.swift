@@ -66,13 +66,18 @@ enum ToolLayout {
         build.add(header.piece, at: CGPoint(x: 0, y: inset))
         let headerBottom = inset + header.height
         var bandStart = headerBottom
-        if let running = group.runningTool {
+        if let running = ToolJobRules.liveMember(of: group) {
             let live = Header.entry(running, context: context, indent: ToolLine.tileSize + Double(Spacing.m))
             let top = headerBottom + Double(Spacing.s)
             build.add(live.piece, at: CGPoint(x: 0, y: top))
             let rect = CGRect(x: 0, y: top, width: context.width, height: live.height)
             build.regions.append(AccessibleRegion(id: "tool-group-live-\(running.id)", rect: rect, text: live.label))
             bandStart = rect.maxY
+            // The member's job line (#1100) rides in the band under it.
+            if let job = running.job {
+                bandStart = addJobLine(job, into: &build, top: bandStart, indent: ToolLine.tileSize + Double(Spacing.m),
+                                       context: context, id: "tool-group-live-job-\(running.id)")
+            }
             build.folds.append(Fold(key: key, expandsByDefault: false, start: headerBottom, end: bandStart, toggle: rect, inverted: true))
         }
         let stackTop = bandStart + Double(Spacing.s)
@@ -103,7 +108,12 @@ enum ToolLayout {
         let header = entry ? Header.entry(tool, context: context) : Header.tool(ToolSummary(tool), tool: tool, context: context)
         var build = Build(top: inset)
         build.add(header.piece, at: CGPoint(x: 0, y: inset))
-        let headerBottom = inset + header.height
+        var headerBottom = inset + header.height
+        // The session's slot job (#1100), under the title, outside the fold: shown open or closed.
+        if let job = tool.job, tool.isRunning {
+            headerBottom = addJobLine(job, into: &build, top: headerBottom, indent: entry ? 0 : ToolLine.tileSize + Double(Spacing.m),
+                                      context: context, id: "tool-job-\(tool.id)")
+        }
         build.y = headerBottom
         // Nothing to expand (#857): the bare header, no chevron, no toggle.
         guard ToolSummary.isExpandable(tool) else {
@@ -122,6 +132,25 @@ enum ToolLayout {
         build.regions.insert(AccessibleRegion(id: "tool-line-\(tool.id)", rect: fold.toggle, text: header.label, kind: .toggle,
                                               key: tool.id), at: 0)
         return build.row(id: tool.id, version: version, context: context, height: bodyEnd + inset)
+    }
+
+    // MARK: Job line
+
+    /// `↳ <job line>` (#1100) `ToolJobMetrics.gap` under `top`, `indent` in: metadata, wrapping (never truncated),
+    /// secondary while the job runs, the waiting tint while it waits. Returns its bottom.
+    private static func addJobLine(_ job: ToolJob, into build: inout Build, top: Double, indent: Double,
+                                   context: TranscriptLayoutContext, id: String) -> Double {
+        let size = TranscriptType.size(.metadata, bodySize: context.bodySize)
+        let font = TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: size))
+        let text = ToolJobRules.text(job)
+        let layout = TextLayout(TranscriptText.plain(text, font: font, role: job.isWaiting ? .waiting : .secondary), x: 0,
+                                width: max(context.width - indent, 1), lineSpacing: 0)
+        let y = top + ToolJobMetrics.gap
+        build.add(PieceLayout(texts: [.init(layout: layout, origin: .zero, role: .body)], quoteBar: nil, height: layout.height),
+                  at: CGPoint(x: indent, y: y))
+        build.regions.append(AccessibleRegion(id: id, rect: CGRect(x: indent, y: y, width: max(context.width - indent, 1),
+                                                                   height: layout.height), text: text))
+        return y + layout.height
     }
 
     // MARK: Subagent
@@ -270,7 +299,11 @@ enum ToolLayout {
             switch summary.status {
             case .running:
                 trailing.spinner()
-                if let label = ToolActivityText.label(tool.activity) {
+                // A waiting slot job (#1100) tints the call's status in its time's place.
+                if let status = ToolJobRules.status(of: tool) {
+                    trailing.text(status, size: meta, role: .waiting, spacing: Double(Spacing.s))
+                    spoken += ", " + status
+                } else if let label = ToolActivityText.label(tool.activity) {
                     trailing.text(label, size: meta, role: .secondary, spacing: Double(Spacing.s))
                     spoken += ", " + label
                 }

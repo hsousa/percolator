@@ -14,13 +14,12 @@ public enum TranscriptBuilder {
     /// passes true.
     /// `showingActivity` ends a working turn's rows with the live `.activity` row (#579), before the queued prompts;
     /// the agent surface passes true.
-    /// `slot` (the session's place in the build/test queue) puts its chip, as of `now`, on that row while a tool runs.
     /// `groupingToolCalls` turns each run of 2+ tool calls into one `.toolGroup` row (#580, `grouping(_:)`), at every
     /// level; off where the host draws no groups (iOS until #847).
     public static func rows(
         from conversation: Conversation, activity: AgentActivity = AgentActivity(), now: Date = .now,
         markingForkPoints: Bool = false, showingActivity: Bool = false, groupingToolCalls: Bool = false,
-        sending: UserMessage? = nil, slot: SlotStatus? = nil
+        sending: UserMessage? = nil
     ) -> [TranscriptRow] {
         let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptRows, id: Perf.transcript.makeSignpostID())
         defer { Perf.transcript.endInterval(Perf.Name.transcriptRows, signpost) }
@@ -50,27 +49,26 @@ public enum TranscriptBuilder {
         if groupingToolCalls { rows = grouping(rows) }
         if markingForkPoints { rows = Self.markingForkPoints(rows, isTurnActive: activity.isTurnActive) }
         rows.append(contentsOf: tail(
-            of: conversation, activity: activity, after: rows, showingActivity: showingActivity, sending: sending, slot: slot, now: now))
+            of: conversation, activity: activity, after: rows, showingActivity: showingActivity, sending: sending))
         return rows
     }
 
-    /// The rows after the conversation's own (`body`): the live activity row when `showingActivity` (#579), queued
+    /// The rows after the conversation's own (`body`): the live activity row when `showingActivity` (#579) and no call
+    /// runs (#1100), queued
     /// prompts, the prompt being sent, then the daemon's exit row (not while one is being sent). Reads only `body`'s last turn, so a streamed chunk costs a turn, not the
     /// transcript.
     static func tail(
         of conversation: Conversation, activity: AgentActivity, after body: some RandomAccessCollection<TranscriptRow>,
-        showingActivity: Bool, sending: UserMessage? = nil,
-        slot: SlotStatus? = nil, now: Date = .now
+        showingActivity: Bool, sending: UserMessage? = nil
     ) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
         if showingActivity, TurnActivityRules.shows(activity: activity, conversation: conversation), !TurnActivityRules.endsFinished(body) {
             if let compaction = conversation.compaction, compaction.active {
                 // The agent compacts (#910): the card, from the compaction's own start (the turn's when it has none).
                 rows.append(.activity(TurnActivity(status: .compacting, startedAt: compaction.startedAt ?? activity.turnStartedAt)))
-            } else {
-                let status = TurnActivityRules.status(for: body, streamingEmptyThought: streamsEmptyThought(conversation, activity: activity))
-                let queue = TurnActivityRules.queue(for: status, slot: slot, now: now)
-                rows.append(.activity(TurnActivity(status: status, startedAt: activity.turnStartedAt, queue: queue)))
+            } else if let status = TurnActivityRules.status(
+                for: body, streamingEmptyThought: streamsEmptyThought(conversation, activity: activity)) {
+                rows.append(.activity(TurnActivity(status: status, startedAt: activity.turnStartedAt)))
             }
         }
         if let queue = conversation.queue {

@@ -101,7 +101,8 @@ import Testing
                              activity: ToolActivity(toolUseID: "t1", checkingPermission: true), denial: Self.denial)
         let running = ToolRow(id: "t2", name: "Grep", input: .object([:]), result: nil, children: [])
         #expect(TurnActivityRules.status(for: [TranscriptRow.tool(denied)]) == .working)
-        #expect(TurnActivityRules.status(for: [TranscriptRow.tool(denied), .tool(running)]) == .tool("Grep"))
+        // A running call has its own row's status (#1100): no activity line.
+        #expect(TurnActivityRules.status(for: [TranscriptRow.tool(denied), .tool(running)]) == nil)
     }
 
     @Test func aDeniedCallOpensExpandedAndReadsNotRunEvenBeforeItsResult() {

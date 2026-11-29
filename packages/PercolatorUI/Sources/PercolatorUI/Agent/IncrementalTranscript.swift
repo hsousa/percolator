@@ -111,19 +111,17 @@ public final class IncrementalTranscript {
     /// The session's transcript rows, updated from what changed since the last call. Another session than last time
     /// (a host reusing its view for another agent) rebuilds: revisions are per session.
     public func rows(
-        for session: AgentSession, activity: AgentActivity, now: Date = .now, slot: SlotStatus? = nil
+        for session: AgentSession, activity: AgentActivity, now: Date = .now
     ) -> TranscriptRows {
         let changes = sessionID == ObjectIdentifier(session) ? session.conversationChanges(since: revision) : nil
         sessionID = ObjectIdentifier(session)
         return rows(
             from: session.conversation, revision: session.conversationRevision, changes: changes, activity: activity, now: now,
-            sending: session.sending, slot: slot)
+            sending: session.sending)
     }
 
     /// The prompt being sent, for the tail.
     private var sending: UserMessage?
-    /// The session's queue status, for the tail's activity row.
-    private var slot: SlotStatus?
 
     /// The rows of the subagent run by tool call `toolUseID` (its own transcript), from the last `rows` output; empty
     /// when the call isn't in the conversation.
@@ -135,10 +133,9 @@ public final class IncrementalTranscript {
 
     func rows(
         from conversation: Conversation, revision: Int, changes: ConversationChanges?, activity: AgentActivity, now: Date,
-        sending: UserMessage? = nil, slot: SlotStatus? = nil
+        sending: UserMessage? = nil
     ) -> TranscriptRows {
         self.sending = sending
-        self.slot = slot
         let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptRows, id: Perf.transcript.makeSignpostID())
         defer { Perf.transcript.endInterval(Perf.Name.transcriptRows, signpost) }
         defer { self.revision = revision }
@@ -154,8 +151,7 @@ public final class IncrementalTranscript {
         of conversation: Conversation, activity: AgentActivity, after body: some RandomAccessCollection<TranscriptRow>, now: Date
     ) -> [TranscriptRow] {
         TranscriptBuilder.tail(
-            of: conversation, activity: activity, after: body, showingActivity: showingActivity, sending: sending, slot: slot,
-            now: now)
+            of: conversation, activity: activity, after: body, showingActivity: showingActivity, sending: sending)
     }
 
     // MARK: Full build
@@ -206,7 +202,7 @@ public final class IncrementalTranscript {
             isFallback = true
             let all = TranscriptBuilder.rows(
                 from: conversation, activity: activity, now: now, markingForkPoints: markingForkPoints, showingActivity: showingActivity,
-                groupingToolCalls: groupingToolCalls, sending: sending, slot: slot
+                groupingToolCalls: groupingToolCalls, sending: sending
             )
             counters.rowsBuilt += all.count
             rows.append(contentsOf: all)

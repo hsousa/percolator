@@ -494,7 +494,7 @@ import Testing
         step(Self.user("u1"), activity: AgentActivity(isTurnActive: true))
         step(Self.start("m1"), Self.block("m1", 0, .text("look")), Self.block("m1", 1, Self.tool("a")))
         step(Self.start("m2"), Self.block("m2", 0, Self.tool("b", "Read")))
-        #expect(previous?.map(\.id) == ["u1", "m1#0", "group-a", TurnActivity.rowID])
+        #expect(previous?.map(\.id) == ["u1", "m1#0", "group-a"])
         step(Self.result("a"), Self.result("b", error: true))
         step(Self.start("m3"), Self.block("m3", 0, .thinking("")))
         step(Self.block("m3", 1, Self.tool("c")))
@@ -504,7 +504,7 @@ import Testing
         step(Self.start("m4"), Self.block("m4", 0, Self.tool("d")))
         // The text's message gains a call after its text: it and m4's call are one run now.
         step(Self.block("m3", 3, Self.tool("e")))
-        #expect(previous?.map(\.id) == ["u1", "m1#0", "group-a", "m3#2", "group-e", TurnActivity.rowID])
+        #expect(previous?.map(\.id) == ["u1", "m1#0", "group-a", "m3#2", "group-e"])
         // A subagent splits the run; its own calls group inside it.
         step(Self.start("m5"), Self.block("m5", 0, Self.tool("task", "Task")))
         step(Self.start("s", parent: "task"), Self.block("s", 0, Self.tool("s1")), Self.block("s", 1, Self.tool("s2")))

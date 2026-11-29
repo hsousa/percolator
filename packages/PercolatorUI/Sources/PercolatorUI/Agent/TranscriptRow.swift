@@ -79,7 +79,8 @@ public struct ToolGroup: Equatable, Identifiable, Sendable {
     }
     /// Members that ended badly (an error result or a denial).
     public var failedCount: Int { tools.count(where: \.isFailed) }
-    /// The newest member still running, the one a live group shows; nil once all have ended.
+    /// The newest member still running (a live group shows it unless another carries the job, `ToolJobRules.liveMember`);
+    /// nil once all have ended.
     public var runningTool: ToolRow? { tools.last(where: \.isRunning) }
 }
 
@@ -96,12 +97,15 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     public let denial: AgentNotice?
     /// What the person answered to the call's approval (#941, `DecisionMarkInsertion`); nil = nothing to show.
     public let decision: DecisionMark?
+    /// The session's build/test job while this is its newest running command call (#1100, `ToolJobInsertion`).
+    public let job: ToolJob?
 
     public init(
         id: String, name: String, input: JSONValue, result: ToolResult?, children: [TranscriptRow], activity: ToolActivity? = nil,
-        denial: AgentNotice? = nil, decision: DecisionMark? = nil
+        denial: AgentNotice? = nil, decision: DecisionMark? = nil, job: ToolJob? = nil
     ) {
         self.decision = decision
+        self.job = job
         self.id = id
         self.name = name
         self.input = input
@@ -114,7 +118,13 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     /// The same call carrying `decision`.
     func marked(_ decision: DecisionMark?) -> ToolRow {
         ToolRow(id: id, name: name, input: input, result: result, children: children, activity: activity, denial: denial,
-                decision: decision)
+                decision: decision, job: job)
+    }
+
+    /// The same call carrying `job`.
+    func withJob(_ job: ToolJob?) -> ToolRow {
+        ToolRow(id: id, name: name, input: input, result: result, children: children, activity: activity, denial: denial,
+                decision: decision, job: job)
     }
 
     /// Still running: no result and not denied (a denied call never runs, whether or not its result came).

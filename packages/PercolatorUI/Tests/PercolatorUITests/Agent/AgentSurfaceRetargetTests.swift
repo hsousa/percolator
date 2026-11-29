@@ -90,8 +90,8 @@ import Testing
         await sessionOther.stop()
     }
 
-    /// #1073: the surface hands the session's queue status to the transcript's activity line.
-    @Test func theActivityLineShowsTheSurfacesSlot() async {
+    /// #1100: the surface hands the session's queue status to its running Bash call's row.
+    @Test func theRunningCallShowsTheSurfacesSlot() async {
         let source = IncrementalTranscriptTests.Source([
             .user(UserMessage(id: "u", text: "go", parentToolUseID: nil)),
             TranscriptBuilderTests.assistant("m", [TurnActivityTests.use("t", "Bash")]),
@@ -100,13 +100,14 @@ import Testing
         session.start()
         #expect(await waitUntil { session.phase == .live && session.conversation.items.count == 2 })
         let hosting = NSHostingView(rootView: AgentSurfaceView(
-            session: session, activity: TurnActivityTests.running, slot: { TurnActivityTests.waitingSlot },
+            session: session, activity: TurnActivityTests.running, slot: { ToolJobInsertionTests.waitingSlot },
             state: AgentSurfaceState()))
         let window = window(hosting)
         func note() -> String? {
-            coordinator(in: window)?.core.rows.lazy.compactMap { if case .activity(let turn) = $0 { turn.queue?.text } else { nil } }.first
+            coordinator(in: window)?.core.rows.lazy.compactMap { if case .tool(let tool) = $0 { tool.job?.status } else { nil } }.first
         }
         #expect(await waitUntil { note() == "Queued \u{B7} 1st" })
+        #expect(coordinator(in: window)?.core.rows.contains { $0.id == TurnActivity.rowID } == false)
         window.close()
         await session.stop()
     }

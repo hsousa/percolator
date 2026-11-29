@@ -54,64 +54,27 @@ import Testing
         #expect(TranscriptBuilder.rows(from: conversation, activity: Self.running).map(\.id) == ["u"])
     }
 
-    // MARK: Build queue (#1073)
-
-    static let waitingSlot = SlotStatus(
-        job: SlotPresentationTests.job("xcode:1", state: .waiting, position: 1),
-        phase: .waiting(position: 1, behind: nil))
-    static let runningSlot = SlotStatus(
-        job: SlotPresentationTests.job("xcode:1", state: .running, admittedAgo: 180),
-        phase: .running(since: SlotPresentationTests.now.addingTimeInterval(-180)))
-
-    static func queueRows(_ conversation: Conversation, slot: SlotStatus?, now: Date = SlotPresentationTests.now) -> TurnActivity? {
-        let rows = TranscriptBuilder.rows(from: conversation, activity: running, now: now, showingActivity: true, slot: slot)
-        for case let .activity(turn) in rows { return turn }
-        return nil
-    }
+    // MARK: Running calls (#1100)
 
     static let bash = Conversation(items: [Builder.user("u", "go"), Builder.assistant("m", [use("t", "Bash")])])
 
-    @Test(arguments: [TurnActivity.Status.tool("Bash"), .tools(2), .subagents(1)])
-    func aRunningToolCarriesTheSessionsQueueNote(status: TurnActivity.Status) {
-        #expect(TurnActivityRules.queue(for: status, slot: Self.waitingSlot, now: SlotPresentationTests.now)
-            == TurnActivity.Queue(text: "Queued \u{B7} 1st", isWaiting: true))
+    /// A running call speaks for itself on its row: no activity line under it, whatever kind it is.
+    @Test(arguments: ["Bash", "Read", "Task", "mcp__percolator__browser_open"])
+    func noActivityLineWhileACallRuns(name: String) {
+        let conversation = Conversation(items: [Builder.user("u", "go"), Builder.assistant("m", [Self.use("t", name)])])
+        #expect(!Self.rows(conversation).contains { $0.id == TurnActivity.rowID })
     }
 
-    @Test(arguments: [TurnActivity.Status.working, .thinking, .writing, .checkingPermission, .compacting])
-    func noNoteWithoutARunningTool(status: TurnActivity.Status) {
-        #expect(TurnActivityRules.queue(for: status, slot: Self.waitingSlot, now: SlotPresentationTests.now) == nil)
+    @Test func aPermissionCheckIsTheCallsOwnStatusToo() {
+        var conversation = Self.bash
+        conversation.toolActivity = ["t": ToolActivity(toolUseID: "t", checkingPermission: true)]
+        #expect(!Self.rows(conversation).contains { $0.id == TurnActivity.rowID })
     }
 
-    @Test func noNoteWithoutASlotJob() {
-        #expect(TurnActivityRules.queue(for: .tool("Bash"), slot: nil, now: SlotPresentationTests.now) == nil)
-    }
-
-    @Test func theNoteTicksWithNowAndLeavesWithTheJob() {
-        #expect(Self.queueRows(Self.bash, slot: Self.runningSlot)?.queue
-            == TurnActivity.Queue(text: Self.runningSlot.chipText(now: SlotPresentationTests.now), isWaiting: false))
-        let later = SlotPresentationTests.now.addingTimeInterval(600)
-        #expect(Self.queueRows(Self.bash, slot: Self.runningSlot, now: later)?.queue?.text == Self.runningSlot.chipText(now: later))
-        #expect(Self.queueRows(Self.bash, slot: nil)?.queue == nil)
-    }
-
-    @Test func aFinishedToolDropsTheNoteThoughTheJobIsStillListed() {
+    @Test func theLineComesBackOnceTheCallEnds() {
         var conversation = Self.bash
         conversation.toolResults = ["t": Self.result("t")]
-        #expect(Self.queueRows(conversation, slot: Self.runningSlot)?.queue == nil)
-    }
-
-    /// Only the slot changed: the incremental transcript follows, and equals a full build.
-    @MainActor @Test func theIncrementalTranscriptFollowsASlotOnlyChange() {
-        let transcript = IncrementalTranscript(showingActivity: true)
-        let now = SlotPresentationTests.now
-        func rows(_ slot: SlotStatus?) -> [TranscriptRow] {
-            Array(transcript.rows(
-                from: Self.bash, revision: 1, changes: ConversationChanges(), activity: Self.running, now: now, slot: slot))
-        }
-        for slot in [nil, Self.waitingSlot, Self.runningSlot, nil] {
-            #expect(rows(slot) == TranscriptBuilder.rows(
-                from: Self.bash, activity: Self.running, now: now, markingForkPoints: true, showingActivity: true, slot: slot))
-        }
+        #expect(Self.rows(conversation).last == .activity(TurnActivity(status: .working, startedAt: Self.started)))
     }
 
     /// The note's ages tick every 30 s until cancelled.
@@ -146,7 +109,7 @@ import Testing
         conversation.compaction = CompactionActivity(active: true, startedAt: Self.started)
         #expect(Self.rows(conversation).last == .activity(TurnActivity(status: .compacting, startedAt: Self.started)))
         conversation.compaction = nil
-        #expect(Self.rows(conversation).last == .activity(TurnActivity(status: .tool("Bash"), startedAt: Self.started)))
+        #expect(!Self.rows(conversation).contains { $0.id == TurnActivity.rowID })
     }
 
     /// A stale state never draws a card: only a running turn shows the row, and the fold clears it at the turn's end.
@@ -181,7 +144,8 @@ import Testing
             return
         }
         #expect(tool.children.map(\.id) == ["c#0"])
-        #expect(rows.map(\.id) == ["u", "task", TurnActivity.rowID])
+        // The subagent runs: its block speaks, no line (#1100).
+        #expect(rows.map(\.id) == ["u", "task"])
     }
 
     // MARK: Status
@@ -198,36 +162,20 @@ import Testing
         #expect(Self.status([Builder.user("u", "go"), Builder.assistant("m", [.thinking(""), .text("par")])]) == .writing)
         let notice = ConversationItem.notice(AgentNotice(level: .info, text: "note"))
         #expect(Self.status([Builder.user("u", "go"), Builder.assistant("m", [.thinking("")]), notice]) == .thinking)
-        // A running tool still wins; an empty thought a later item ended no longer streams.
+        // A running tool still wins (no line: its row speaks); an empty thought a later item ended no longer streams.
         let tool = [Builder.user("u", "go"), Builder.assistant("m", [Self.use("t", "Bash")]), Builder.assistant("n", [.thinking("")])]
-        #expect(Self.status(tool) == .tool("Bash"))
+        #expect(Self.status(tool) == nil)
         let ended = [Builder.user("u", "go"), Builder.assistant("m", [.thinking("")]), Builder.assistant("n", [Self.use("t", "Bash")])]
         #expect(Self.status(ended, results: ["t": Self.result("t")]) == .working)
     }
 
-    @Test func aRunningToolIsNamedAndAFinishedOneIsJustWork() {
+    @Test func aFinishedToolIsJustWork() {
         let items = [Builder.user("u", "go"), Builder.assistant("m", [.text("first"), Self.use("t", "Bash")])]
-        #expect(Self.status(items) == .tool("Bash"))
+        #expect(Self.status(items) == nil)
         #expect(Self.status(items, results: ["t": Self.result("t")]) == .working)
-    }
-
-    @Test func severalRunningToolsAreCounted() {
-        let items = [Builder.user("u", "go"), Builder.assistant("m", [Self.use("a", "Read"), Self.use("b", "Grep"), Self.use("c", "Task")])]
-        #expect(Self.status(items) == .tools(3))
-        #expect(Self.status(items, results: ["c": Self.result("c"), "b": Self.result("b")]) == .tool("Read"))
-    }
-
-    @Test func runningSubagentsAreWaitedOn() {
-        let one = [Builder.user("u", "go"), Builder.assistant("m", [Self.use("a", "Task")])]
-        #expect(Self.status(one) == .subagents(1))
-        let two = [Builder.user("u", "go"), Builder.assistant("m", [Self.use("a", "Task"), Self.use("b", "Agent")])]
-        #expect(Self.status(two) == .subagents(2))
-    }
-
-    @Test func aPermissionCheckWinsOverTheToolsName() {
-        let items = [Builder.user("u", "go"), Builder.assistant("m", [Self.use("a", "Read"), Self.use("b", "Bash")])]
-        let checking = ToolActivity(toolUseID: "b", checkingPermission: true)
-        #expect(Self.status(items, activity: ["b": checking]) == .checkingPermission)
+        let several = [Builder.user("u", "go"), Builder.assistant("m", [Self.use("a", "Read"), Self.use("b", "Grep")])]
+        #expect(Self.status(several, results: ["a": Self.result("a")]) == nil)
+        #expect(Self.status(several, results: ["a": Self.result("a"), "b": Self.result("b")]) == .working)
     }
 
     @Test func aToolLeftWithoutAResultByAnEarlierTurnIsNotRunning() {
@@ -261,35 +209,14 @@ import Testing
         #expect(Self.status([Builder.user("u", "go"), Builder.assistant("m", [.thinking("hmm")]), .unrecognized(.string("?"))]) == .thinking)
     }
 
-    @Test func toolNamesDropWhatOnlyAProviderMeans() {
-        func name(_ tool: String, input: JSONValue = .object([:])) -> String {
-            TurnActivityRules.toolName(ToolRow(id: "t", name: tool, input: input, result: nil, children: []))
-        }
-        #expect(name("Bash") == "Bash")
-        #expect(name("MultiEdit") == "Edit")
-        #expect(name("mcp__percolator__browser_open") == "browser_open")
-        #expect(name("mcp__") == "mcp__")
-        #expect(name("mcpToolCall", input: .object(["server": .string("percolator"), "tool": .string("workspace_open")])) == "workspace_open")
-        #expect(name("mcpToolCall") == "mcpToolCall")
-        // Codex's item types read as their rows do.
-        #expect(name("commandExecution") == "Command")
-        #expect(name("fileChange") == "Edit")
-        #expect(name("webSearch") == "Web search")
-        #expect(name("imageView") == "View")
-    }
-
     // MARK: Text
 
     @Test func everyStatusHasItsOwnWords() {
-        let statuses: [TurnActivity.Status] = [
-            .working, .thinking, .writing, .tool("Bash"), .tools(2), .subagents(1), .subagents(2), .checkingPermission,
-        ]
+        let statuses: [TurnActivity.Status] = [.working, .thinking, .writing, .compacting]
         let texts = statuses.map(TurnActivityRules.text)
         #expect(Set(texts).count == statuses.count)
         #expect(texts.allSatisfy { $0.hasSuffix("…") })
-        #expect(TurnActivityRules.text(.tool("Bash")) == "Running Bash…")
-        #expect(TurnActivityRules.text(.tools(3)) == "Running 3 tools…")
-        #expect(TurnActivityRules.text(.subagents(1)) == "Waiting on subagent…")
+        #expect(TurnActivityRules.text(.writing) == "Writing…")
     }
 
     @Test func elapsedTimeShowsFromTenSeconds() {
@@ -317,7 +244,7 @@ import Testing
 
     @Test func theRowHasOneHeightWhateverItSays() {
         let short = TranscriptRow.activity(TurnActivity(status: .working, startedAt: nil))
-        let long = TranscriptRow.activity(TurnActivity(status: .tool(String(repeating: "x", count: 500)), startedAt: Self.started))
+        let long = TranscriptRow.activity(TurnActivity(status: .thinking, startedAt: Self.started))
         func height(_ row: TranscriptRow, width: Double) -> Double {
             TranscriptLayoutBuilder.layout(row, version: 1, context: TranscriptLayoutContext(width: width, bodySize: TranscriptType.designBodySize, linkingFiles: false),
                                            pieces: TranscriptPieceCache()).height
@@ -333,7 +260,6 @@ import Testing
         }
         #expect(version(.working, Self.started) == version(.working, Self.started))
         #expect(version(.working, Self.started) != version(.thinking, Self.started))
-        #expect(version(.tool("Bash"), Self.started) != version(.tool("Read"), Self.started))
         #expect(version(.working, Self.started) != version(.working, nil))
     }
 

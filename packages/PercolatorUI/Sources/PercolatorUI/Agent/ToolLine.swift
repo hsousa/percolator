@@ -43,8 +43,22 @@ public struct ToolLine: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("tool-line-\(tool.id)")
             }
+            if let job = tool.job, tool.isRunning { jobLine(job) }
             if expandable && expanded { ToolBody(tool: tool) }
         }
+    }
+
+    /// The session's slot job (#1100), the twin of `ToolLayout`'s: under the title, wrapping, never cut; waiting tint
+    /// while the job waits.
+    private func jobLine(_ job: ToolJob) -> some View {
+        Text(verbatim: ToolJobRules.text(job))
+            .font(TranscriptType.metadata).monospacedDigit()
+            .foregroundStyle(job.isWaiting ? AnyShapeStyle(Color.statusWaitingText) : AnyShapeStyle(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, Self.tileSize + Spacing.m)
+            .padding(.top, ToolJobMetrics.gap - Spacing.s)
+            .accessibilityIdentifier("tool-job-\(tool.id)")
     }
 
     private func header(_ summary: ToolSummary, chevron: Bool) -> some View {
@@ -77,7 +91,10 @@ public struct ToolLine: View {
         switch summary.status {
         case .running:
             HStack(spacing: Spacing.s) {
-                if let label = ToolActivityText.label(tool.activity) {
+                if let status = ToolJobRules.status(of: tool) {
+                    Text(verbatim: status).font(TranscriptType.metadata).monospacedDigit().foregroundStyle(Color.statusWaitingText)
+                        .lineLimit(1)
+                } else if let label = ToolActivityText.label(tool.activity) {
                     Text(verbatim: label).font(TranscriptType.metadata).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                 }
                 ProgressView().controlSize(.small)

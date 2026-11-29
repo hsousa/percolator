@@ -122,8 +122,7 @@ enum StatusRowLayout {
 
     /// The live line while the agent works: the spinner, what the agent is doing (callout secondary, one line,
     /// truncated in the middle) and, from `TurnActivityRules.elapsedThreshold` on, the turn's time (tertiary, drawn by the
-    /// cell each second in its slot, so a tick lays nothing out). A queue chip (#1073) takes the time's place; cut short,
-    /// the words keep up to half the line. At least `TurnActivityMetrics.contentHeight` tall.
+    /// cell each second in its slot, so a tick lays nothing out). At least `TurnActivityMetrics.contentHeight` tall.
     static func activity(_ activity: TurnActivity, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         if activity.status == .compacting { return compacting(activity, version: version, context: context) }
         let inset = TranscriptRowInsets.standard
@@ -134,44 +133,25 @@ enum StatusRowLayout {
         let textX = mark + spacing
         let available = max(context.width - textX, 1)
         let words = TurnActivityRules.text(activity.status)
-        func oneLine(_ string: String, _ role: TextRole, _ font: CTFont, width: Double) -> TextLayout {
-            TextLayout(TranscriptText.plain(string, font: font, role: role), x: 0, width: width, lineSpacing: 0, maxLines: 1,
-                       truncation: .middle)
-        }
-        func naturalWidth(_ string: String, _ font: CTFont) -> Double {
-            TextLayout(TranscriptText.plain(string, font: font), x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
-                .lines.first?.width ?? 0
-        }
-        let padding = TurnActivityMetrics.chipPadding
-        // The note's ages keep their width as they tick.
         let digits = TranscriptFonts.monospacedDigits(font)
         let wordsWidth: Double
-        if let queue = activity.queue {
-            // What the chip leaves, never under half: rounded up, so words that fit aren't cut by a fraction.
-            let chipWidth = naturalWidth(queue.text, digits).rounded(.up) + 2 * padding
-            wordsWidth = min(naturalWidth(words, font).rounded(.up), max(available / 2, available - spacing - chipWidth))
-        } else if activity.startedAt != nil {
-            wordsWidth = available - spacing - naturalWidth(elapsedSample, digits)
+        if activity.startedAt != nil {
+            let sample = TextLayout(TranscriptText.plain(elapsedSample, font: digits), x: 0, width: .greatestFiniteMagnitude,
+                                    lineSpacing: 0)
+            wordsWidth = available - spacing - (sample.lines.first?.width ?? 0)
         } else {
             wordsWidth = available
         }
-        let text = oneLine(words, .secondary, font, width: max(wordsWidth, 1))
+        let text = TextLayout(TranscriptText.plain(words, font: font, role: .secondary), x: 0, width: max(wordsWidth, 1),
+                              lineSpacing: 0, maxLines: 1, truncation: .middle)
         let height = max(TurnActivityMetrics.contentHeight, text.height)
         let textY = (height - text.height) / 2
-        var texts: [PieceLayout.PlacedText] = [.init(layout: text, origin: CGPoint(x: textX, y: textY), role: .body)]
+        let texts: [PieceLayout.PlacedText] = [.init(layout: text, origin: CGPoint(x: textX, y: textY), role: .body)]
         var decorations: [PieceLayout.Decoration] = [
             .spinner(CGRect(x: 0, y: (height - mark) / 2, width: mark, height: mark)),
         ]
         let afterWords = textX + PromptLayout.inkWidth(text) + spacing
-        if let queue = activity.queue {
-            let chip = oneLine(queue.text, queue.isWaiting ? .waiting : .secondary, digits,
-                               width: max(context.width - afterWords - 2 * padding, 1))
-            let rect = CGRect(x: afterWords, y: 0, width: PromptLayout.inkWidth(chip) + 2 * padding, height: height)
-            decorations.append(.fill(rect, radius: TurnActivityMetrics.chipRadius,
-                                     queue.isWaiting ? .waitingWash : .quaternaryHalf))
-            decorations.append(.toolTip(rect, queue.text))
-            texts.append(.init(layout: chip, origin: CGPoint(x: afterWords + padding, y: textY), role: .chrome))
-        } else if let start = activity.startedAt, let line = text.lines.first {
+        if let start = activity.startedAt, let line = text.lines.first {
             decorations.append(.elapsed(ElapsedSlot(x: afterWords, baseline: textY + line.origin.y, fontSize: size, start: start)))
         }
         let piece = PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: decorations)
@@ -180,7 +160,7 @@ enum StatusRowLayout {
                          height: inset + height + inset,
                          regions: [AccessibleRegion(id: TurnActivity.rowID,
                                                     rect: CGRect(x: 0, y: inset, width: context.width, height: height),
-                                                    text: TurnActivityRules.spoken(activity))])
+                                                    text: words)])
     }
 
     // MARK: Compacting

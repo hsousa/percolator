@@ -47,7 +47,6 @@ import Testing
         let row = Self.tool(name, ["file_path": .string("/a/b.swift")])
         #expect(ToolGroupText.kind(of: row) == .edit)
         #expect(ToolSummary(row).symbol == "pencil")
-        #expect(TurnActivityRules.toolName(row) == "Edit")
     }
 
     @Test func anEditNamedInSnakeCaseCountsItsLines() {
@@ -82,7 +81,6 @@ import Testing
         #expect(ToolGroupText.kind(of: row) == .search)
         #expect(ToolSummary(row).title == "Web search swift")
         #expect(ToolSummary(row).symbol == "globe")
-        #expect(TurnActivityRules.toolName(row) == "Web search")
     }
 
     @Test(arguments: ["Grep", "grep", "Glob", "glob"])

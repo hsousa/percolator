@@ -416,19 +416,6 @@ import Testing
         #expect(spinner.isHidden && cell.elapsedSlot == nil)
     }
 
-    /// The queue chip's full text is its tooltip (#1073), gone with the note.
-    @Test func theQueueChipHasATooltip() throws {
-        let queue = TurnActivity.Queue(text: "Queued \u{B7} 1st", isWaiting: true)
-        let layout = try Self.layout(.activity(TurnActivity(status: .tool("Bash"), startedAt: nil, queue: queue)))
-        let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: Self.width, height: layout.height))
-        cell.show(layout)
-        let tip = try #require(cell.toolTips.first)
-        #expect(tip.rect.width > 0)
-        #expect(cell.view(cell, stringForToolTip: tip.tag, point: .zero, userData: nil) == queue.text)
-        cell.show(try Self.layout(Prompts.prompt("hi")))
-        #expect(cell.toolTips.isEmpty)
-    }
-
     /// The compacting card (#910): a bordered card (fill + border backdrops) with the title, an indeterminate bar (the
     /// cell's own view, no percentage: Claude gives none), the subtitle and the elapsed time; one `turn-activity`
     /// element reading the title; taller than the working line.

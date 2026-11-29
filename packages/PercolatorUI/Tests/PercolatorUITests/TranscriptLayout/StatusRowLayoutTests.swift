@@ -172,63 +172,13 @@ import Testing
     /// No start time: no time slot. Long words stay on one line, cut in the middle.
     @Test func longActivityWordsStayOnOneLine() throws {
         var context = Self.context
-        context.width = 160
-        let row = try Self.layout(.activity(TurnActivity(status: .tool(String(repeating: "x", count: 200)), startedAt: nil)),
-                                  context: context)
+        context.width = 50
+        let row = try Self.layout(.activity(TurnActivity(status: .thinking, startedAt: nil)), context: context)
         let piece = try #require(row.pieces.first)
         #expect(!piece.layout.decorations.contains { if case .elapsed = $0 { true } else { false } })
         let text = try #require(piece.layout.texts.first)
         try #require(text.layout.lines.count == 1)
-        #expect(text.layout.lines[0].width <= 160 - Double(text.origin.x) + 0.5)
-    }
-
-    /// The queue chip (#1073) follows the words in the time's place, tinted while waiting; the row keeps its height.
-    @Test(arguments: [true, false])
-    func theQueueChipTakesTheTimesPlace(waiting: Bool) throws {
-        let queue = TurnActivity.Queue(text: "Queued \u{B7} 1st", isWaiting: waiting)
-        let start = Date(timeIntervalSince1970: 100)
-        let plain = try Self.layout(.activity(TurnActivity(status: .tool("Bash"), startedAt: start)))
-        let row = try Self.layout(.activity(TurnActivity(status: .tool("Bash"), startedAt: start, queue: queue)))
-        let piece = try #require(row.pieces.first)
-        try #require(piece.layout.texts.count == 2)
-        let words = piece.layout.texts[0], chip = piece.layout.texts[1]
-        #expect(chip.layout.string.string == queue.text)
-        #expect(!piece.layout.decorations.contains { if case .elapsed = $0 { true } else { false } })
-        let fills = piece.layout.decorations.compactMap {
-            if case .fill(let rect, _, let style) = $0 { (rect, style) } else { nil }
-        }
-        let fill = try #require(fills.first)
-        #expect(fill.1 == (waiting ? .waitingWash : .quaternaryHalf))
-        #expect(fill.0.minX >= Double(words.origin.x) + PromptLayout.inkWidth(words.layout))
-        #expect(near(Double(chip.origin.x), Double(fill.0.minX) + Double(Spacing.s)))
-        #expect(fill.0.maxX <= Self.context.width + 0.5)
-        #expect(near(row.height, plain.height))
-        #expect(row.regions.map(\.text) == ["\(TurnActivityRules.text(.tool("Bash"))), \(queue.text)"])
-    }
-
-    /// Narrow: the words keep up to half, the chip is cut in the middle, both stay inside the row on one line.
-    @Test func aLongQueueNoteIsCutInsideANarrowRow() throws {
-        var context = Self.context
-        context.width = 220
-        let queue = TurnActivity.Queue(text: String(repeating: "Queued behind ", count: 20), isWaiting: true)
-        let row = try Self.layout(
-            .activity(TurnActivity(status: .tool(String(repeating: "x", count: 200)), startedAt: nil, queue: queue)), context: context)
-        let piece = try #require(row.pieces.first)
-        try #require(piece.layout.texts.count == 2)
-        for placed in piece.layout.texts {
-            try #require(placed.layout.lines.count == 1)
-            #expect(Double(placed.origin.x) + placed.layout.lines[0].width <= context.width + 0.5)
-        }
-        #expect(piece.layout.texts[1].layout.lines[0].width > 60)
-    }
-
-    @Test func theActivityVersionFollowsTheQueueNote() {
-        func version(_ text: String?) -> Int {
-            let queue = text.map { TurnActivity.Queue(text: $0, isWaiting: true) }
-            return TranscriptItem.row(.activity(TurnActivity(status: .tool("Bash"), startedAt: nil, queue: queue))).contentVersion
-        }
-        #expect(version(nil) != version("a"))
-        #expect(version("a") != version("b"))
+        #expect(text.layout.lines[0].width <= 50 - Double(text.origin.x) + 0.5)
     }
 
     /// The time is not part of the row's version: a tick lays nothing out.

@@ -73,17 +73,29 @@ import Testing
         window.close()
     }
 
-    /// The SwiftUI twin with a queue note (#1073): the chip draws in the time's place, the line keeps its height.
-    @Test(arguments: [true, false])
-    func theHostedLineAddsTheQueueChip(waiting: Bool) {
-        func size(_ queue: TurnActivity.Queue?) -> CGSize {
-            let row = TurnActivityRow(activity: TurnActivity(status: .tool("Bash"), startedAt: nil, queue: queue))
-            return NSHostingView(rootView: row.fixedSize()).fittingSize
+    /// The SwiftUI twin of the job line (#1100): under the call, wrapping at a narrow width (the iPhone column), never
+    /// cut; the call's row grows only by the line.
+    @Test func theHostedCallAddsTheWrappingJobLine() {
+        func height(_ job: ToolJob?, width: Double) -> Double {
+            let tool = ToolJobLayoutTests.bash(job: job)
+            return NSHostingView(rootView: ToolLine(tool: tool).frame(width: width).fixedSize(horizontal: false, vertical: true))
+                .fittingSize.height
         }
-        let plain = size(nil)
-        let noted = size(TurnActivity.Queue(text: "Queued behind another worktree", isWaiting: waiting))
-        #expect(noted.width > plain.width + 100)
-        #expect(noted.height == plain.height)
+        let plain = height(nil, width: 320)
+        let running = height(ToolJobLayoutTests.running, width: 320)
+        #expect(running > plain)
+        let waiting = height(ToolJobLayoutTests.waiting, width: 320)
+        #expect(waiting > running)
+        #expect(height(ToolJobLayoutTests.waiting, width: 1400) < waiting)
+    }
+
+    /// The SwiftUI activity line (#1100: words, spinner and the turn's time, no chip): the time follows the words.
+    @Test func theHostedActivityLineShowsTheTurnsTime() {
+        func width(_ startedAt: Date?) -> Double {
+            let row = TurnActivityRow(activity: TurnActivity(status: .thinking, startedAt: startedAt))
+            return NSHostingView(rootView: row.fixedSize()).fittingSize.width
+        }
+        #expect(width(Date(timeIntervalSinceNow: -75)) > width(nil))
     }
 }
 #endif

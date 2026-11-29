@@ -23,7 +23,6 @@ import Testing
         (.fill(.diffRemoved), Spec(base: .diffRemoved, opacity: DiffLayout.washOpacity)),
         (.fill(.code), Spec(base: .syntax(SyntaxPalette.fill))),
         (.text(.waiting), Spec(base: .waitingText)),
-        (.fill(.waitingWash), Spec(base: .orange, opacity: TurnActivityMetrics.waitingWashOpacity)),
         (.rule, Spec(base: .separator)), (.bubble, Spec(base: .secondarySystemFill)),
         (.chip, Spec(base: .label, opacity: ChipRects.opacity)),
         (.token, Spec(base: .label, opacity: PromptTokenRuns.chipBackgroundOpacity)),

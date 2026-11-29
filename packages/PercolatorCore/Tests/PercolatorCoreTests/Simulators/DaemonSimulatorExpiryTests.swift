@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
-import Slots
+import SlotsClient
 import Testing
 @testable import PercolatorCore
 
@@ -23,30 +23,30 @@ import Testing
                            "XCSLOT_XCRUN": xcrun.path]
         let worker = StubWorker()
         let daemon = try await Daemon(
-            paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),
+            paths: paths, version: "test", environment: { CoverageEnvironment.adding(to: environment) }, terminalShell: nil, registry: ProcessGroupRegistry(), xcslotBinary: try FixtureSlotStore.binary(),
             simctl: FakeSimctl(script: []), simWorkerFactory: { _ in worker }, simulatorStatePollInterval: .seconds(3600))
         try await daemon.start()
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         let session = try await client.addProjectWithRootSession(path: repo.path)?.session
         let device = SimulatorDeviceParams(sessionID: try #require(session), udid: Self.udid)
         _ = try await client.request(.simulatorAttach(device))
-        let registry = SimRegistry(root: SlotStore.defaultRoot(environment: environment))
-        try registry.register(
-            udid: Self.udid, worktree: repo.canonicalized.path, name: "ptr-p-w-iPhone", now: Date(timeIntervalSinceNow: -15 * 86_400))
+        let store = FixtureSlotStore(home: paths.xcslotHome)
+        let old = Date(timeIntervalSinceNow: -15 * 86_400)
+        try store.writeSims([.init(udid: Self.udid, worktree: repo.canonicalized.path, registeredAt: old, name: "ptr-p-w-iPhone", lastUsed: old)])
 
         await daemon.manager.sweepOwnerless()
-        #expect(try registry.entries().map(\.udid) == [Self.udid])
+        #expect(try store.simUDIDs() == [Self.udid])
 
         // Released, but a session tab still shows it.
         let tab = try await client.request(.simulatorOpenTab(SimulatorOpenTabParams(sessionID: device.sessionID, udid: Self.udid)))
         guard case .simulatorTab(let opened) = tab else { throw ClientError.unexpectedResponse }
         #expect(try await client.request(.simulatorDetach(device)) == .accepted)
         await daemon.manager.sweepOwnerless()
-        #expect(try registry.entries().map(\.udid) == [Self.udid])
+        #expect(try store.simUDIDs() == [Self.udid])
 
         _ = try await client.request(.layoutApply(LayoutApplyParams(sessionID: device.sessionID, ops: [.closeTab(.simulator(opened))])))
         await daemon.manager.sweepOwnerless()
-        #expect(try registry.entries().isEmpty)
+        #expect(try store.simUDIDs().isEmpty)
         await client.close()
         await daemon.stop()
     }

@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
-import Slots
+import SlotsClient
 import Testing
 @testable import PercolatorCore
 
@@ -18,9 +18,10 @@ import Testing
         let xcslot = paths.xcslotHome
         let path = try StubClaude.path(in: temp.url)
         let home = temp.url.path
-        let daemon = try await Daemon(paths: paths, version: "test", environment: {
-            ["PATH": path, "HOME": home, "XCSLOT_HOME": xcslot.path, "PERCOLATOR_SLOTS_PID_LIVENESS": "1"]
-        })
+        let store = FixtureSlotStore(home: xcslot)
+        let variables = store.environment(["PATH": path, "HOME": home])
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: { variables }, terminalShell: nil, registry: ProcessGroupRegistry(), xcslotBinary: try FixtureSlotStore.binary())
         try await daemon.start()
         defer { Task { await daemon.stop() } }
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
@@ -32,10 +33,6 @@ import Testing
             Issue.record("setup failed"); return
         }
 
-        let store = SlotStore(root: SlotStore.defaultRoot(environment: ["XCSLOT_HOME": xcslot.path]), liveness: .pidAlive)
-        let tickets = store.root.appending(path: "pools/xcode/tickets", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: tickets, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: tickets.deletingLastPathComponent().appending(path: ".lock").path, contents: nil)  // like enqueue
         let (initial, events) = try await client.followSlots()
         #expect(initial.jobs.isEmpty)
 
@@ -44,8 +41,7 @@ import Testing
         sleeper.arguments = ["30"]
         try sleeper.run()
         defer { if sleeper.isRunning { sleeper.terminate() } }
-        let ticket = #"{"seq":7,"pid":\#(sleeper.processIdentifier),"pool":"xcode","worktree":"\#(projectURL.path)","label":"tests"}"#
-        try Data(ticket.utf8).write(to: tickets.appending(path: "7-\(sleeper.processIdentifier).json"))
+        try store.enqueue(worktree: projectURL.path, label: "tests", pid: sleeper.processIdentifier, seq: 7)
 
         var iterator = events.makeAsyncIterator()
         var pushed = try #require(await iterator.next())
@@ -54,7 +50,7 @@ import Testing
         #expect(pushed.revision > initial.revision)
 
         try await client.prioritizeSlot(session: created.session.id, minutes: 10)
-        #expect(try store.snapshot().pools.first?.priority?.worktree == projectURL.path)
+        #expect(try await store.status().pools.first?.priority?.worktree == projectURL.path)
 
         try await client.cancelSlot(job: "xcode:7")
         try #require(await slotExited(sleeper), "the cancelled job's process is still running")

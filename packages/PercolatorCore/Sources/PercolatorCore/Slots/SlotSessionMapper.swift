@@ -1,6 +1,5 @@
 import Foundation
 import PercolatorProtocol
-import Slots
 import SlotsClient
 
 /// Turns `xcslot`'s status (`watch --json`) into the wire `SlotSnapshot`, matching each job's worktree to a session.
@@ -71,9 +70,9 @@ enum SlotSessionMapper {
     /// (`xcslot vm test`, #1044). Each `vm` job takes at most one (running before waiting).
     private static func testStepsOfVMRuns(_ status: SlotsStatus) -> Set<String> {
         func pools(_ name: String) -> [SlotsStatus.Pool] { status.pools.filter { $0.name == name } }
-        var steps = pools(PoolConfig.testsPool).flatMap { $0.running + $0.waiting }
+        var steps = pools(SlotsPools.tests).flatMap { $0.running + $0.waiting }
         var folded: Set<String> = []
-        for run in pools(PoolConfig.vmPool).flatMap(\.running) {
+        for run in pools(SlotsPools.vm).flatMap(\.running) {
             let engineStep = run.label.hasPrefix("vm ") ? "test \(run.label.dropFirst(3)) vm" : nil
             guard let index = steps.firstIndex(where: { step in
                 step.worktree == run.worktree && (step.label == run.label || step.label == engineStep)

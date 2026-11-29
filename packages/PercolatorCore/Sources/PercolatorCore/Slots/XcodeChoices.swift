@@ -1,7 +1,6 @@
 import Foundation
 import os
 import PercolatorProtocol
-import Slots
 import SlotsClient
 
 /// The host's installed Xcodes, as xcslot reads them (ADR 0031: the daemon never scans for Xcodes itself).

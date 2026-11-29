@@ -1,13 +1,13 @@
 import Foundation
 import PercolatorProtocol
-import Slots
+import SlotsClient
 
 /// The checkout a session's agent and terminal launches belong to (#1016, ADR 0027), as `xcslot` reads it.
 enum CheckoutEnvironment {
     /// `base` without an inherited checkout (a daemon started from a session's terminal): what account, probe and namer
     /// launches get.
     static func clearing(_ base: [String: String]) -> [String: String] {
-        base.filter { $0.key != SimDestination.checkoutVariable && $0.key != SimDestination.labelVariable }
+        base.filter { $0.key != SlotsEnvironment.checkout && $0.key != SlotsEnvironment.checkoutLabel }
     }
 
     /// The session's checkout (canonical root) and label: `<project dir>-<worktree dir>`, a root session `<project dir>`.
@@ -22,10 +22,10 @@ enum CheckoutEnvironment {
     static func adding(to base: [String: String], session: Session, project: Project, config: ResolvedConfig) -> [String: String] {
         var environment = base
         let checkout = checkout(session: session, project: project)
-        environment[SimDestination.checkoutVariable] = checkout.worktree
-        environment[SimDestination.labelVariable] = checkout.label
+        environment[SlotsEnvironment.checkout] = checkout.worktree
+        environment[SlotsEnvironment.checkoutLabel] = checkout.label
         // Never set to on: an opt-out inherited or from the person's shell stays.
-        if !config.xcslot.simIsolation { environment[SimDestination.isolationVariable] = "0" }
+        if !config.xcslot.simIsolation { environment[SlotsEnvironment.simIsolation] = "0" }
         return environment
     }
 }

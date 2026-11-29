@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SlotsClient
 
 /// The history label of a shimmed run (#1006): what costs differently (tool, actions, scheme or package/product,
 /// platform, configuration, filters), never paths, device ids or flag order, so one build keeps one

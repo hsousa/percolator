@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import SlotsClient
 
-/// The logic behind `xcslot status|prioritize|cancel|budget --json` (ADR 0030) and Core's in-process fallback. Blocks (flocks).
+/// The logic behind `xcslot status|prioritize|cancel|budget --json` (ADR 0030). Blocks (flocks).
 public enum QueueAPI {
     /// The `status` document of `store`; `xcode` listed even without a directory. No device leases.
     public static func status(store: SlotStore, environment: [String: String]) throws -> SlotsStatus {

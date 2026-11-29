@@ -6,7 +6,7 @@ enum SimulatorExpiry {
     /// Both homes' `XcslotHome.simPrefix` (`ptr-`, `ptr-dev-`) and the names imported from before ADR 0030.
     static let privatePrefix = "ptr-"
 
-    /// Private = named by `SimDestination.privateName`: `sim ensure` also names a project script's simulators, whose
+    /// Private = named by xcslot from `XCSLOT_SIM_PREFIX`: `sim ensure` also names a project script's simulators, whose
     /// lifecycle is theirs (and `sim register` and older writers name nothing).
     static func isPrivate(_ name: String?) -> Bool {
         name?.hasPrefix(privatePrefix) == true

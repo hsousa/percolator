@@ -1,7 +1,6 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
-import Slots
 import Synchronization
 import Testing
 @testable import PercolatorMCPKit
@@ -114,10 +113,10 @@ import Testing
         var values = await StubClaude.environment()
         values["XCSLOT_HOME"] = paths.xcslotHome.path
         let environment = values
-        let sims = await SlotMonitor.resolveStore(environment: { environment }).sims
-        for device in [Self.udid, Self.other] { try sims.register(udid: device, worktree: repo.canonicalized.path) }
+        try FixtureSlotStore(home: paths.xcslotHome).writeSims(
+            [Self.udid, Self.other].map { .init(udid: $0, worktree: repo.canonicalized.path) })
         let daemon = try await Daemon(
-            paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),
+            paths: paths, version: "test", environment: { CoverageEnvironment.adding(to: environment) }, terminalShell: nil, registry: ProcessGroupRegistry(), xcslotBinary: try FixtureSlotStore.binary(),
             simctl: simctl, simWorkerFactory: { _ in worker }, simulatorStatePollInterval: .seconds(3600)
         )
         try await daemon.start()

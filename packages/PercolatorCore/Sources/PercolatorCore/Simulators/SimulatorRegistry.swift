@@ -58,8 +58,7 @@ enum SimRegistryRequest: Sendable, Equatable {
     }
 }
 
-/// Runs `sim` requests. Production: the bundled `xcslot` (`XcslotSimRegistry`); without one (`swift test`, `swift run`),
-/// in process (`InProcessSimRegistry`, goes with #1062). Tests: a fake.
+/// Runs `sim` requests. Production: the bundled `xcslot` (`XcslotSimRegistry`; none bundled = no answer). Tests: a fake.
 protocol SimulatorRegistry: Sendable {
     /// The command's whole stdout; nil when it couldn't be run at all (no answer).
     func run(_ request: SimRegistryRequest, environment extra: [String: String]) async -> Data?
@@ -107,13 +106,15 @@ extension SimulatorRegistry {
 
 /// The bundled `xcslot` as a child per call, in the store environment (`XCSLOT_HOME` = this home's, ADR 0030).
 struct XcslotSimRegistry: SimulatorRegistry {
-    let binary: URL
+    /// nil (no bundled `xcslot`) = no answer.
+    let binary: URL?
     let environment: @Sendable () async -> [String: String]
     var runner: any CommandRunning = ProcessRunner()
     /// Past xcslot's own waits: an ensure may wait 30 s for a name, then create; a delete runs `simctl` per device.
     static let timeout = Duration.seconds(900)
 
     func run(_ request: SimRegistryRequest, environment extra: [String: String]) async -> Data? {
+        guard let binary else { return nil }
         let environment = await environment().merging(extra) { $1 }
         do {
             let result = try await runner.run(

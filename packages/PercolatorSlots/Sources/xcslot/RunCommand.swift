@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Slots
+import SlotsClient
 
 /// `xcslot run` (spec §1 CLI): queue, wait (change-driven wait lines), spawn the child in its own process group with
 /// `XCSLOT_*` env, relay signals, release, exit with the child's status. Unqueued paths `exec` the command.

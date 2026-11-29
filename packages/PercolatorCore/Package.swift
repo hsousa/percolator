@@ -36,7 +36,7 @@ let package = Package(
             dependencies: [
                 "PercolatorStore",
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
-                .product(name: "Slots", package: "PercolatorSlots"),
+                // The xcslot JSON API only (ADR 0030): never the `Slots` store (LayeringGuardTests).
                 .product(name: "SlotsClient", package: "PercolatorSlots"),
             ],
             // Agent notes (AGENTS.md + its CLAUDE.md stub) next to the code they describe; not sources or resources.
@@ -70,8 +70,9 @@ let package = Package(
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
+        // `xcslot` is built beside the daemon (`XcslotHelper`), never linked.
         .executableTarget(
-            name: "percolatord", dependencies: ["PercolatorCore"], swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")],
+            name: "percolatord", dependencies: ["PercolatorCore", .product(name: "xcslot", package: "PercolatorSlots")], swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
         .executableTarget(name: "percolator-pty-helper", plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
         // percolator-mcp's logic. A client of the daemon like the app: Protocol and Client only, never PercolatorCore.
@@ -138,8 +139,8 @@ let package = Package(
                 "PercolatorUIHarnessKit",
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
                 .product(name: "PercolatorClient", package: "PercolatorClient"),
-                .product(name: "Slots", package: "PercolatorSlots"),
                 .product(name: "SlotsClient", package: "PercolatorSlots"),
+                .product(name: "xcslot", package: "PercolatorSlots"),
             ],
             // Read straight from the source tree via #filePath (see ClaudeFixtures), not bundled.
             exclude: ["Fixtures"],

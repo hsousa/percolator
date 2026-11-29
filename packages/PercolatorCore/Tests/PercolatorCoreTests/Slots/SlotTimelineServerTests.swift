@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
-import Slots
+import SlotsClient
 import Testing
 @testable import PercolatorCore
 
@@ -11,7 +11,7 @@ import Testing
         let temp: TempDir
         let paths: PercolatorPaths
         let daemon: Daemon
-        let root: URL
+        let store: FixtureSlotStore
 
         static func make() async throws -> Rig {
             let temp = try TempDir()
@@ -20,19 +20,16 @@ import Testing
             let path = try StubClaude.path(in: temp.url)
             let home = temp.url.path
             let daemon = try await Daemon(paths: paths, version: "test", environment: {
-                ["PATH": path, "HOME": home, "XCSLOT_HOME": xcslot.path]
-            })
+                CoverageEnvironment.adding(to: ["PATH": path, "HOME": home, "XCSLOT_HOME": xcslot.path])
+            }, terminalShell: nil, registry: ProcessGroupRegistry(), xcslotBinary: try FixtureSlotStore.binary())
             try await daemon.start()
-            return Rig(temp: temp, paths: paths, daemon: daemon, root: SlotStore.defaultRoot(environment: ["XCSLOT_HOME": xcslot.path]))
+            return Rig(temp: temp, paths: paths, daemon: daemon, store: FixtureSlotStore(home: xcslot))
         }
 
         func connect() async throws -> EnvelopeClient { try await EnvelopeClient.connect(to: paths.socket) }
 
-        func writer(seq: UInt64) throws -> TimelineWriter {
-            try TimelineStore(root: root).create(meta: TimelineMeta(
-                pool: "xcode", seq: seq, pid: 4242, label: "test \(seq)", command: "swift test", project: "snout", worktree: "/w", weight: 1,
-                maxRun: nil, maxIdle: nil, startedAt: nil, enqueuedAt: Date(timeIntervalSince1970: 5_000), parent: nil
-            ))
+        func writer(seq: UInt64) throws -> FixtureSlotStore.Timeline {
+            try store.timeline(seq: seq, label: "test \(seq)")
         }
 
         func teardown() async {

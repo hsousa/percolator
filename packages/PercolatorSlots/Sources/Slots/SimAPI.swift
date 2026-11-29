@@ -2,7 +2,7 @@ import Foundation
 import SlotsClient
 
 /// `xcslot sim list|ensure|delete|expire|import --json` (ADR 0030, #1060): the registry's operations as API documents.
-/// The CLI prints them; a client without a bundled `xcslot` (`swift test`) runs them in process. Blocking: off the
+/// The CLI prints them. Blocking: off the
 /// cooperative pool. `simctl` is `xcrun simctl` with `xcrun` = `XCSLOT_XCRUN` or `/usr/bin/xcrun`.
 public enum SimAPI {
     /// A private simulator untouched this long is expired (#1019).
@@ -15,7 +15,7 @@ public enum SimAPI {
     public static let defaultEnsureWait = 300
 
     /// The one path rule for `--inside`/`--worktree`: `realpath` of an absolute path, else its standardized form (the CLI
-    /// makes a relative one absolute first; the in-process registry passes the daemon's absolute ones).
+    /// makes a relative one absolute first).
     public static func canonical(_ path: String) -> String {
         let absolute = URL(fileURLWithPath: path).standardizedFileURL.path
         guard let resolved = realpath(absolute, nil) else { return absolute }

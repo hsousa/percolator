@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
-import Slots
+import SlotsClient
 import Testing
 @testable import PercolatorCore
 
@@ -22,8 +22,8 @@ import Testing
         try paths.createDirectories()
         try #"{"worktrees": {"reuse": false}}"#.write(to: paths.configFile, atomically: true, encoding: .utf8)
         let daemon = try await Daemon(paths: paths, version: "test", environment: {
-            ["PATH": path, "HOME": home, "XCSLOT_HOME": xcslotPath, "XCSLOT_XCRUN": xcrunPath]
-        })
+            CoverageEnvironment.adding(to: ["PATH": path, "HOME": home, "XCSLOT_HOME": xcslotPath, "XCSLOT_XCRUN": xcrunPath])
+        }, terminalShell: nil, registry: ProcessGroupRegistry(), xcslotBinary: try FixtureSlotStore.binary())
         try await daemon.start()
         defer { Task { await daemon.stop() } }
 
@@ -37,15 +37,14 @@ import Testing
         // The store resolves lazily: nothing exists until the first archive (the home's xcslot folder holds the shims and
         // the import marker, not a store).
         #expect(!FileManager.default.fileExists(atPath: xcslot.appending(path: "v1").path))
-        let registry = SimRegistry(root: SlotStore.defaultRoot(environment: ["XCSLOT_HOME": xcslot.path]))
+        let store = FixtureSlotStore(home: xcslot)
         let canonical = URL(fileURLWithPath: worktree).canonicalized.path
-        try registry.register(udid: "SIM-IN", worktree: canonical)
         // Another checkout that still exists: a missing one would be ownerless, and the sweep queued after the archive
         // (#802) would delete its simulator too.
-        try registry.register(udid: "SIM-OUT", worktree: repo.canonicalized.path)
+        try store.writeSims([.init(udid: "SIM-IN", worktree: canonical), .init(udid: "SIM-OUT", worktree: repo.canonicalized.path)])
 
         _ = try await client.request(3, .sessionArchive(SessionArchiveParams(sessionID: created.session.id, removeWorktree: true, force: false)))
-        #expect(try await waitFor { try registry.entries().map(\.udid) == ["SIM-OUT"] })
+        #expect(try await waitFor { try store.simUDIDs() == ["SIM-OUT"] })
         #expect(try String(contentsOf: log, encoding: .utf8).contains("simctl delete SIM-IN"))
     }
 }

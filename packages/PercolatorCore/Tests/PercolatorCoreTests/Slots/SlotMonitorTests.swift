@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 import PercolatorProtocol
-import Slots
+import SlotsClient
 import Synchronization
 import Testing
 @testable import PercolatorCore
@@ -16,7 +16,7 @@ actor SlotPushes {
 /// A temp `xcslot` store and a state store with a project (root session `home`) and a worktree session `wt` outside it.
 struct SlotRig {
     let temp: TempDir
-    let store: SlotStore
+    let store: FixtureSlotStore
     let state: StateStore
     let project: Project
     let home: Session
@@ -50,21 +50,21 @@ struct SlotRig {
         )
         try await state.insert(home)
         try await state.insert(worktree)
-        let store = SlotStore(root: temp.url.appending(path: "xcslot/v1", directoryHint: .isDirectory))
+        let store = FixtureSlotStore(home: temp.url.appending(path: "xcslot", directoryHint: .isDirectory))
         return SlotRig(
             temp: temp, store: store, state: state, project: project, home: home, worktree: worktree,
             projectPath: projectURL.path, worktreePath: worktreeURL.path
         )
     }
 
-    func monitor(
-        poll: Duration = .milliseconds(100), beforeArming: (@Sendable () -> Void)? = nil
-    ) -> SlotMonitor {
-        SlotMonitor(store: store, sessions: state, pollInterval: poll, beforeArming: beforeArming)
+    /// `poll`: the session re-map tick (`xcslot watch` has its own).
+    func monitor(poll: Duration = .milliseconds(100)) -> SlotMonitor {
+        SlotMonitor(store: store, sessions: state, pollInterval: poll)
     }
 
-    func enqueue(in path: String, label: String = "build") throws -> HeldTicket {
-        try store.enqueue(pool: "xcode", weight: 1, identity: WorkspaceIdentity(project: "snout", worktree: path), label: label, command: ["xcodebuild"])
+    @discardableResult
+    func enqueue(in path: String, label: String = "build", admitted: Bool = false) throws -> FixtureSlotStore.Ticket {
+        try store.enqueue(worktree: path, label: label, admitted: admitted)
     }
 
     /// Starts collecting a stream's pushes; cancel the task to end the subscription.
@@ -111,79 +111,10 @@ func slotExited(_ process: Process) async -> Bool {
         defer { held.release() }
         let monitor = rig.monitor()
         let (snapshot, _) = await monitor.subscribe()
-        #expect(snapshot.jobs.map(\.id) == ["xcode:\(held.ticket.seq)"])
+        #expect(snapshot.jobs.map(\.id) == ["xcode:\(held.seq)"])
         #expect(snapshot.jobs.first?.sessionID == rig.worktree.id)
         #expect(snapshot.jobs.first?.state == .waiting && snapshot.jobs.first?.position == 1)
         #expect(snapshot.revision == 1)
-        await monitor.shutdown()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func enqueueAndReleaseArePushedFromTheDirectoryWatchAlone() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        // The pool exists before subscribing, so its directories are watched; the poll is too slow to matter.
-        try rig.enqueue(in: rig.projectPath).release()
-        let monitor = rig.monitor(poll: .seconds(60))
-        let (initial, events) = await monitor.subscribe()
-        #expect(initial.jobs.isEmpty)
-        let (pushes, task) = SlotRig.collect(events)
-        defer { task.cancel() }
-        let held = try rig.enqueue(in: rig.projectPath)
-        #expect(await waitFor { await pushes.last?.jobs.first?.sessionID == rig.home.id })
-        held.release()
-        #expect(await waitFor { await pushes.last?.jobs.isEmpty == true })
-        let revisions = await pushes.items.map(\.revision)
-        #expect(revisions == revisions.sorted() && Set(revisions).count == revisions.count)
-        await monitor.shutdown()
-    }
-
-    /// #615: the watch opens its sources on its own queue, which a loaded machine runs later than `subscribe` reads the
-    /// store. The change right after subscribing still comes from the watch (the poll never fires here).
-    @Test(.timeLimit(.minutes(1)))
-    func aChangeRightAfterSubscribingIsPushedHoweverSlowlyTheWatchStarts() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        try rig.enqueue(in: rig.projectPath).release()
-        // A fixed stall of the watch queue, not a wait: it stands for the load.
-        let monitor = rig.monitor(poll: TestTiming.beyondTheTimeLimit, beforeArming: { Thread.sleep(forTimeInterval: 0.2) })
-        let (initial, events) = await monitor.subscribe()
-        #expect(initial.jobs.isEmpty)
-        let (pushes, task) = SlotRig.collect(events)
-        defer { task.cancel() }
-        let held = try rig.enqueue(in: rig.projectPath)
-        defer { held.release() }
-        #expect(await waitFor { await pushes.last?.jobs.count == 1 })
-        await monitor.shutdown()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aPoolCreatedWhileSubscribedIsPickedUpByThePoll() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let monitor = rig.monitor(poll: .milliseconds(50))
-        let (initial, events) = await monitor.subscribe()
-        #expect(initial.pools.isEmpty)
-        let (pushes, task) = SlotRig.collect(events)
-        defer { task.cancel() }
-        let held = try rig.enqueue(in: rig.projectPath)
-        defer { held.release() }
-        #expect(await waitFor { await pushes.last?.jobs.count == 1 })
-        await monitor.shutdown()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func anUnchangedQueuePushesNothing() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let held = try rig.enqueue(in: rig.projectPath)
-        defer { held.release() }
-        let monitor = rig.monitor(poll: .milliseconds(30))
-        let (_, events) = await monitor.subscribe()
-        let (pushes, task) = SlotRig.collect(events)
-        defer { task.cancel() }
-        try await Task.sleep(for: .milliseconds(400))
-        #expect(await pushes.items.isEmpty)
         await monitor.shutdown()
     }
 
@@ -229,12 +160,14 @@ func slotExited(_ process: Process) async -> Bool {
         // Pushed by prioritize itself, without waiting for the poll.
         #expect(await waitFor { await pushes.last?.jobs.map(\.label) == ["wt", "home"] })
         #expect(await pushes.last?.jobs.map(\.position) == [1, 2])
-        let priority = try #require(try rig.store.snapshot().pools.first?.priority)
+        let first30 = try await rig.store.status().pools.first?.priority
+        let priority = try #require(first30)
         #expect(priority.worktree == rig.worktreePath)
         #expect(abs(priority.until.timeIntervalSince(before) - 30 * 60) < 60)
 
         try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id, minutes: 5))
-        let homePriority = try #require(try rig.store.snapshot().pools.first?.priority)
+        let second5 = try await rig.store.status().pools.first?.priority
+        let homePriority = try #require(second5)
         #expect(homePriority.worktree == rig.projectPath)
         #expect(abs(homePriority.until.timeIntervalSince(before) - 5 * 60) < 60)
         await monitor.shutdown()
@@ -262,7 +195,8 @@ func slotExited(_ process: Process) async -> Bool {
         let monitor = rig.monitor(poll: .seconds(60))
 
         try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id))
-        let pool = try #require(try rig.store.snapshot().pools.first)
+        let listed = try await rig.store.status().pools.first
+        let pool = try #require(listed)
         #expect(pool.priority?.worktree == rig.projectPath)
         #expect(pool.priority?.exclude == [nestedPath])
         // Waiting (the first is admitted by no one: all wait): root first, then by seq.
@@ -271,10 +205,10 @@ func slotExited(_ process: Process) async -> Bool {
         // An archived nested session no longer owns its jobs: the root's priority covers them again.
         try await rig.state.updateSession(nested.id) { $0.status = .archived }
         try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id))
-        #expect(try rig.store.snapshot().pools.first?.priority?.exclude == nil)
+        #expect(try await rig.store.status().pools.first?.priority?.exclude == nil)
         // A worktree session's priority has nothing nested.
         try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.worktree.id))
-        #expect(try rig.store.snapshot().pools.first?.priority?.exclude == nil)
+        #expect(try await rig.store.status().pools.first?.priority?.exclude == nil)
         await monitor.shutdown()
     }
 
@@ -285,8 +219,8 @@ func slotExited(_ process: Process) async -> Bool {
         try FileManager.default.removeItem(atPath: rig.worktreePath)
         let monitor = rig.monitor()
         try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.worktree.id))
-        let priority = try #require(try rig.store.snapshot().pools.first?.priority)
-        #expect(priority.worktree == rig.worktreePath)
+        let written = try await rig.store.status().pools.first?.priority
+        #expect(written?.worktree == rig.worktreePath)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -295,7 +229,7 @@ func slotExited(_ process: Process) async -> Bool {
         defer { rig.temp.remove() }
         let file = rig.temp.url.appending(path: "not-a-dir")
         try Data("x".utf8).write(to: file)
-        let monitor = SlotMonitor(store: SlotStore(root: file.appending(path: "v1")), sessions: rig.state, pollInterval: .milliseconds(50))
+        let monitor = SlotMonitor(store: FixtureSlotStore(home: file), sessions: rig.state, pollInterval: .milliseconds(50))
         let (snapshot, _) = await monitor.subscribe()
         #expect(snapshot.pools.isEmpty && snapshot.jobs.isEmpty)
         await #expect(throws: ProtocolError.self) { try await monitor.cancel(SlotCancelParams(jobID: "xcode:1")) }
@@ -341,26 +275,6 @@ func slotExited(_ process: Process) async -> Bool {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func anUnusableStoreIsLoggedOnceUntilItReadsAgain() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let file = rig.temp.url.appending(path: "not-a-dir")
-        try Data("x".utf8).write(to: file)
-        let monitor = SlotMonitor(store: SlotStore(root: file.appending(path: "v1")), sessions: rig.state, pollInterval: .milliseconds(30))
-        let (_, events) = await monitor.subscribe()
-        let (_, task) = SlotRig.collect(events)
-        defer { task.cancel() }
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(await monitor.unusableReports == 1)
-        // Readable again (a missing store is just empty), then unusable again: logged a second time.
-        try FileManager.default.removeItem(at: file)
-        try await Task.sleep(for: .milliseconds(300))
-        try Data("x".utf8).write(to: file)
-        #expect(await waitFor { await monitor.unusableReports == 2 })
-        await monitor.shutdown()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
     func sessionsArchivedOrCreatedAfterSubscribingAreRemapped() async throws {
         let rig = try await SlotRig.make()
         defer { rig.temp.remove() }
@@ -384,22 +298,22 @@ func slotExited(_ process: Process) async -> Bool {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func concurrentFirstCallsResolveTheStoreOnce() async throws {
+    func concurrentFirstCallsResolveTheEnvironmentOnce() async throws {
         let rig = try await SlotRig.make()
         defer { rig.temp.remove() }
         let resolutions = SlotCounter()
-        let root = rig.store.root.path
+        let variables = rig.store.environment()
         let monitor = SlotMonitor(environment: {
             resolutions.increment()
             try? await Task.sleep(for: .milliseconds(100))
-            return ["XCSLOT_HOME": URL(fileURLWithPath: root).deletingLastPathComponent().path]
-        }, sessions: rig.state)
+            return variables
+        }, sessions: rig.state, xcslot: try FixtureSlotStore.binary())
         async let first = monitor.subscribe()
         async let second = monitor.subscribe()
         _ = await (first, second)
         try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id))
         #expect(resolutions.value == 1)
-        #expect(try rig.store.snapshot().pools.first?.priority?.worktree == rig.projectPath)
+        #expect(try await rig.store.status().pools.first?.priority?.worktree == rig.projectPath)
         await monitor.shutdown()
     }
 
@@ -409,40 +323,38 @@ func slotExited(_ process: Process) async -> Bool {
     func budgetAndMemoryLevelComeFromTheInjectedEnvironment() async throws {
         let rig = try await SlotRig.make()
         defer { rig.temp.remove() }
-        let holder = try rig.enqueue(in: rig.projectPath, label: "holder")
+        let holder = try rig.enqueue(in: rig.projectPath, label: "holder", admitted: true)
         defer { holder.release() }
-        #expect(try holder.tryAdmit(budget: 2, now: Date()) == .admitted)
         let waiter = try rig.enqueue(in: rig.worktreePath, label: "waiter")
         defer { waiter.release() }
-        let home = rig.store.root.deletingLastPathComponent().path
-        let monitor = SlotMonitor(environment: {
-            ["XCSLOT_HOME": home, "XCSLOT_BUDGET": "2", "XCSLOT_MEMORY_PRESSURE": "critical"]
-        }, sessions: rig.state)
+        let monitor = SlotMonitor(
+            store: rig.store, sessions: rig.state, environment: ["XCSLOT_BUDGET": "2", "XCSLOT_MEMORY_PRESSURE": "critical"])
         let (snapshot, _) = await monitor.subscribe()
         #expect(snapshot.pools == [SlotPool(name: "xcode", budget: 2, used: 1)])
         #expect(snapshot.jobs.map(\.memoryWait) == [nil, .critical])
         await monitor.shutdown()
     }
 
-    /// A monitor over a given store (tests) pins the level to normal: kernel pressure during a loaded run never adds pushes.
-    @Test(.timeLimit(.minutes(1)))
-    func aStoreMonitorPinsNormalPressure() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let holder = try rig.enqueue(in: rig.projectPath, label: "holder")
-        defer { holder.release() }
-        #expect(try holder.tryAdmit(budget: 3, now: Date()) == .admitted)
-        let waiter = try rig.enqueue(in: rig.worktreePath, label: "waiter")
-        defer { waiter.release() }
-        let monitor = SlotMonitor(store: rig.store, sessions: rig.state, environment: ["XCSLOT_BUDGET": "3", "XCSLOT_MEMORY_PRESSURE": "warn"])
-        #expect(await monitor.subscribe().snapshot.jobs.map(\.memoryWait) == [nil, .warn])
-        await monitor.shutdown()
-        #expect(SlotMonitor.storeEnvironment["XCSLOT_MEMORY_PRESSURE"] == "normal")
+    @Test func onlyADebugDaemonAskedToGetsPidLiveness() {
+        #expect(SlotMonitor.queueEnvironment(["XCSLOT_LIVENESS": "pid", "PATH": "/bin"]) == ["PATH": "/bin"])
+        #expect(SlotMonitor.queueEnvironment(["PERCOLATOR_SLOTS_PID_LIVENESS": "0"])["XCSLOT_LIVENESS"] == nil)
+        #expect(SlotMonitor.queueEnvironment(["PERCOLATOR_SLOTS_PID_LIVENESS": "1"])["XCSLOT_LIVENESS"] == "pid")
     }
 
-    @Test func livenessIsPidAliveOnlyWhenAsked() {
-        #expect(SlotMonitor.liveness(environment: [:]) == .flock)
-        #expect(SlotMonitor.liveness(environment: ["PERCOLATOR_SLOTS_PID_LIVENESS": "0"]) == .flock)
-        #expect(SlotMonitor.liveness(environment: ["PERCOLATOR_SLOTS_PID_LIVENESS": "1"]) == .pidAlive)
+    /// No bundled `xcslot`: an empty queue and refused requests, never a hang.
+    @Test(.timeLimit(.minutes(1)))
+    func withoutAnXcslotTheQueueIsEmptyAndRequestsFail() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        try rig.enqueue(in: rig.projectPath)
+        let monitor = SlotMonitor(environment: { [:] }, sessions: rig.state, xcslot: nil)
+        let (snapshot, _) = await monitor.subscribe()
+        #expect(snapshot.pools.isEmpty && snapshot.jobs.isEmpty)
+        await expectCode(.internalError) { try await monitor.prioritize(SlotPrioritizeParams(sessionID: rig.home.id)) }
+        await expectCode(.internalError) { try await monitor.cancel(SlotCancelParams(jobID: "xcode:1")) }
+        await expectCode(.internalError) { _ = try await monitor.followTimeline("xcode:1") }
+        await expectCode(.internalError) { _ = try await monitor.timelines() }
+        #expect(await monitor.ticketWorktrees() == nil)
+        await monitor.shutdown()
     }
 }

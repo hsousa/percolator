@@ -1,5 +1,6 @@
 import Foundation
 @testable import Slots
+import SlotsClient
 import Testing
 
 /// `StoreSnapshot.Pool.memory` and `memoryHold`: which waiting tickets the memory gate alone holds (#696).

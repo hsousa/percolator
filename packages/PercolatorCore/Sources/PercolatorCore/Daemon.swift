@@ -2,7 +2,6 @@ import CryptoKit
 import Foundation
 import OSLog
 import PercolatorProtocol
-import Slots
 import Synchronization
 
 public enum DaemonError: Error, Equatable, Sendable, LocalizedError {
@@ -223,7 +222,8 @@ public final class Daemon: Sendable {
     ///     persist them. Tests pass a private one so parallel daemons never see each other's groups.
     ///   - catalogProbeTimeout: How long a probe waits for Claude's `initialize` answer.
     ///   - linkPreviews: Replaces the GitHub/generic providers (tests, no network).
-    ///   - xcslotBinary: The `xcslot` the daemon's shims exec (`DaemonShims`); nil installs none.
+    ///   - xcslotBinary: The `xcslot` behind the queue, shims, sims, Xcode list and VM images; nil: none of them
+    ///     (sims still through an injected `simulatorRegistry`, Xcodes through `xcodeListing`).
     ///   - knownEnvironment: What the providers' availability reads without waiting (`ShellEnvironment.known()`); nil:
     ///     the shell's, or an injected `environment` taken as current.
     init(
@@ -246,7 +246,7 @@ public final class Daemon: Sendable {
         simulatorStatePollInterval: Duration = .seconds(2),
         /// Times the idle simulator checks (#1018).
         simulatorIdleClock: any Clock<Duration> = ContinuousClock(),
-        /// Test seam: `xcslot sim` (#1060); nil = the bundled `xcslot`, else in process.
+        /// Test seam: `xcslot sim` (#1060); nil = the bundled `xcslot` (`xcslotBinary`; none answers nothing).
         simulatorRegistry: (any SimulatorRegistry)? = nil,
         /// Test seam: the browser host app (`BrowserHostLocation.locate()`; nil = not installed).
         browserApp: () -> URL? = { BrowserHostLocation.locate() }
@@ -311,8 +311,7 @@ public final class Daemon: Sendable {
             XcslotHome.simRegistry(environment: await storeEnvironment(), scriptedSimctl: scriptedSimctl)
         }
         let simRegistry: any SimulatorRegistry = simulatorRegistry
-            ?? xcslotBinary.map { XcslotSimRegistry(binary: $0, environment: registryEnvironment) }
-            ?? InProcessSimRegistry(environment: registryEnvironment)
+            ?? XcslotSimRegistry(binary: xcslotBinary, environment: registryEnvironment)
         let hostSettings = Self.makeHostSettings(
             paths: paths, loader: loader, slots: slots, store: store, agents: agents, probes: hostSettingsProbes)
         await agents.onProvidersChanged { [weak hostSettings] in await hostSettings?.refresh() }
@@ -759,7 +758,7 @@ public final class Daemon: Sendable {
 
     /// The `xcslot` queue monitor: this home's store (`XcslotHome`) over the injected environment (tests), else this
     /// process's (launchd's for the LaunchAgent; never the login shell's), read on the first `slots.*` request. Queue
-    /// changes come from the bundled `xcslot watch` (in process without one).
+    /// changes come from the bundled `xcslot watch` (none without one).
     private static func makeSlots(
         environment: @escaping @Sendable () async -> [String: String], sessions: StateStore, xcslot: URL?
     ) -> SlotMonitor {

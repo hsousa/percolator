@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 @testable import Slots
+import SlotsClient
 import Testing
 
 /// A waiter killed while queued leaves its place for a retry of the same command (#1008).

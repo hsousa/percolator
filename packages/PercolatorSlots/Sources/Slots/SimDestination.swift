@@ -1,13 +1,14 @@
 import Foundation
+import SlotsClient
 
 /// Simulator isolation (#1016, ADR 0027): which `-destination name=…` values of an `xcodebuild` test run are rewritten
 /// to the checkout's private simulator. Pure; I/O in `Sources/xcslot`.
 public enum SimDestination {
-    public static let checkoutVariable = "XCSLOT_CHECKOUT"
-    public static let labelVariable = "XCSLOT_CHECKOUT_LABEL"
-    public static let isolationVariable = "XCSLOT_SIM_ISOLATION"
+    public static let checkoutVariable = SlotsEnvironment.checkout
+    public static let labelVariable = SlotsEnvironment.checkoutLabel
+    public static let isolationVariable = SlotsEnvironment.simIsolation
     /// What private simulator names start with (ADR 0030): Percolator's daemons set their own (`ptr-`, `ptr-dev-`).
-    public static let prefixVariable = "XCSLOT_SIM_PREFIX"
+    public static let prefixVariable = SlotsEnvironment.simPrefix
     public static let defaultPrefix = "xcslot-"
     static let maxLabelLength = 40
 

@@ -32,11 +32,11 @@ extension SlotMonitor {
         // The CLI reads a leading `-` as an option; no such pool has a timeline.
         guard !pool.hasPrefix("-") else { throw ProtocolError(code: .notFound, message: "No timeline for job \(jobID)") }
         guard !shuttingDown else { throw ProtocolError(code: .internalError, message: "The daemon is stopping") }
-        let resolved = await resolved()
+        let environment = await environment()
         let stream = timelineStream, id = UUID(), follows = timelineFollows, job = "\(pool):\(seq)"
         let follow = try await SlotTimelineFollow.open(
             jobID: jobID, clock: clock, backoff: Self.respawnBackoff,
-            start: { after in try stream.follow(jobID: job, after: after, store: resolved.store, environment: resolved.environment) },
+            start: { after in try stream.follow(jobID: job, after: after, environment: environment) },
             onStop: { follows.remove(id) }
         )
         if !follow.snapshot.ended { follows.add(id, follow) }
@@ -46,8 +46,7 @@ extension SlotMonitor {
     }
 
     func timelines() async throws -> [SlotTimelineSummary] {
-        let resolved = await resolved()
-        guard let output = await control.run(.timelines, store: resolved.store, environment: resolved.environment) else {
+        guard let output = await control.run(.timelines, environment: await environment()) else {
             throw ProtocolError(code: .internalError, message: "Couldn't list timelines: xcslot couldn't be run")
         }
         guard case .value(let document) = SlotsQueueReply<SlotsTimelines>.decode(output, kind: SlotsTimelines.kind) else {

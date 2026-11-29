@@ -1,6 +1,6 @@
 import Foundation
 import PercolatorProtocol
-import Slots
+import SlotsClient
 
 /// The host's golden VM images (ADR 0029) as `disk.usage`/`disk.reclaim` see them (#1044).
 protocol VMImageManaging: Sendable {
@@ -22,10 +22,10 @@ struct XcslotVMImages: VMImageManaging {
     static let deleteTimeout = Duration.seconds(330)
 
     /// `status --json`; nil when `xcslot` didn't answer it.
-    func status() async -> VMImagePlan.Status? {
+    func status() async -> SlotsVMImages.Status? {
         guard let result = try? await run(["vm", "image", "status", "--json"], timeout: Self.statusTimeout), result.status == 0
         else { return nil }
-        return try? JSONDecoder().decode(VMImagePlan.Status.self, from: Data(result.stdout.utf8))
+        return try? JSONDecoder().decode(SlotsVMImages.Status.self, from: Data(result.stdout.utf8))
     }
 
     func images() async -> [DiskVMImage]? {
@@ -40,7 +40,7 @@ struct XcslotVMImages: VMImageManaging {
 
     func delete(build: String) async -> String? {
         // It becomes an argument: never an option or a path.
-        guard VMImagePlan.isBuild(build) else { return "Not an Xcode build" }
+        guard SlotsVMImages.isBuild(build) else { return "Not an Xcode build" }
         do {
             let result = try await run(["vm", "image", "delete", build], timeout: Self.deleteTimeout)
             return result.status == 0 ? nil : Self.reason(result.stderr)

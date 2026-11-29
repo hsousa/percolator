@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SlotsClient
 
 public enum SlotError: Error, Equatable, Sendable {
     /// Pool names are `[a-z0-9-]+` (they become directory names).
@@ -16,19 +17,14 @@ public enum SlotError: Error, Equatable, Sendable {
 
 /// Pool names, budgets and `config.json` (`{"pools": {"xcode": {"budget": 4}}}`).
 public enum PoolConfig {
-    public static let xcodePool = "xcode"
-    public static let vmPool = "vm"
-    /// Test execution after a ticketed build (#684): mostly waiting (launches, simulators, VMs), so it holds no `xcode`
-    /// budget; the ticket exists for the watchdog, hang reports, device leases and `xcslot status`.
-    public static let testsPool = "tests"
+    public static let xcodePool = SlotsPools.xcode
+    public static let vmPool = SlotsPools.vm
+    public static let testsPool = SlotsPools.tests
     public static let defaultVMBudget = 2
     /// The largest budget `setBudget` writes.
-    public static let maxBudget = 64
+    public static let maxBudget = SlotsPools.maxBudget
 
-    public static func isValidPoolName(_ name: String) -> Bool {
-        !name.isEmpty && name.utf8.count <= 64
-            && name.utf8.allSatisfy { (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x2D }
-    }
+    public static func isValidPoolName(_ name: String) -> Bool { SlotsPools.isValidName(name) }
 
     static func validate(_ pool: String) throws {
         guard isValidPoolName(pool) else { throw SlotError.invalidPool(pool) }

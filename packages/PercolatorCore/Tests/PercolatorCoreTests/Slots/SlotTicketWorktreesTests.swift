@@ -1,5 +1,5 @@
 import Foundation
-import Slots
+import SlotsClient
 import Testing
 @testable import PercolatorCore
 
@@ -19,7 +19,7 @@ import Testing
             TicketPlace(worktree: rig.projectPath, running: false), TicketPlace(worktree: rig.worktreePath + "/App", running: false),
         ])
         // #810: an admitted ticket runs; a session-scoped prune is blocked only by those.
-        #expect(try first.tryAdmit(budget: 1, now: Date()) == .admitted)
+        try first.admit()
         #expect(Set(await monitor.ticketWorktrees() ?? []) == [
             TicketPlace(worktree: rig.projectPath, running: true), TicketPlace(worktree: rig.worktreePath + "/App", running: false),
         ])
@@ -29,10 +29,10 @@ import Testing
     @Test func anUnreadableStoreIsNil() async throws {
         let rig = try await SlotRig.make()
         defer { rig.temp.remove() }
-        // The store root is a file: listing its pools fails with ENOTDIR.
+        // The store's folder is a file: listing its pools fails with ENOTDIR.
         let root = rig.temp.url.appending(path: "blocked")
         try Data().write(to: root)
-        let monitor = SlotMonitor(store: SlotStore(root: root), sessions: rig.state, pollInterval: .seconds(2))
+        let monitor = SlotMonitor(store: FixtureSlotStore(home: root), sessions: rig.state)
         #expect(await monitor.ticketWorktrees() == nil)
         await monitor.shutdown()
     }

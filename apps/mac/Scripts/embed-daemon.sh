@@ -27,15 +27,10 @@ optimize=()
 package="$SRCROOT/../../packages/PercolatorCore"
 scratch="$DERIVED_FILE_DIR/percolatord-build"
 executables=(percolatord percolator-pty-helper percolator-mcp percolator-sim-worker)
-# One build: `--product` takes only one value (the last wins), and the package holds just these executables.
+# One build: `--product` takes only one value (the last wins). It builds these executables and `xcslot`, the leaf
+# package's executable percolatord depends on.
 swift build -c "$swift_configuration" ${optimize[@]+"${optimize[@]}"} --package-path "$package" --scratch-path "$scratch"
 bin="$(swift build -c "$swift_configuration" ${optimize[@]+"${optimize[@]}"} --package-path "$package" --scratch-path "$scratch" --show-bin-path)"
-
-# xcslot lives in its own leaf package (Core only depends on its library), so it is a separate build.
-slots_package="$SRCROOT/../../packages/PercolatorSlots"
-slots_scratch="$DERIVED_FILE_DIR/xcslot-build"
-swift build -c "$swift_configuration" --package-path "$slots_package" --scratch-path "$slots_scratch" --product xcslot
-slots_bin="$(swift build -c "$swift_configuration" --package-path "$slots_package" --scratch-path "$slots_scratch" --show-bin-path)"
 
 if [[ "${ENABLE_HARDENED_RUNTIME:-NO}" == "YES" && "${ACTION:-}" == "install" ]]; then
   sign_options=(--options runtime --timestamp)
@@ -48,9 +43,7 @@ fi
 contents="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH"
 mkdir -p "$contents/Helpers" "$contents/Library/LaunchAgents"
 for product in "${executables[@]}" xcslot; do
-  source_bin="$bin"
-  [[ "$product" == xcslot ]] && source_bin="$slots_bin"
-  cp -f "$source_bin/$product" "$contents/Helpers/$product"
+  cp -f "$bin/$product" "$contents/Helpers/$product"
   if [[ "${CODE_SIGNING_ALLOWED:-NO}" == "YES" && -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]]; then
     codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" "${sign_options[@]}" "$contents/Helpers/$product"
   fi

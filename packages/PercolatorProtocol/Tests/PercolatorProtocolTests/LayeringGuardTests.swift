@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// One-way layering (AGENTS.md): Protocol, Slots ← Core; Protocol ← Client ← UI ← app. Core and Client never depend on each other
+/// One-way layering (AGENTS.md): Protocol, SlotsClient ← Core; Protocol ← Client ← UI ← app. Core and Client never depend on each other
 /// (Core's tests may use Client). Reads manifests and sources from the source tree via `#filePath`.
 @Suite(.timeLimit(.minutes(1))) struct LayeringGuardTests {
     /// `<repo>/` (the file is `<repo>/packages/PercolatorProtocol/Tests/PercolatorProtocolTests/LayeringGuardTests.swift`).
@@ -14,7 +14,8 @@ import Testing
 
     /// What each package may depend on and import. Core's Package.swift lists Client for its test target only;
     /// its sources are held to the stricter import rule below.
-    /// `PercolatorSlots` (#192) is a leaf whose library modules are `Slots` and `SlotsClient` (ADR 0030); only Core may use them.
+    /// `PercolatorSlots` (#192) is a leaf; of its libraries only `SlotsClient` (ADR 0030, the xcslot JSON API) may be used
+    /// outside it, and only by Core. `Slots` (the store) never leaves the package.
     static let allowedDependencies: [String: Set<String>] = [
         "PercolatorProtocol": [],
         "PercolatorSlots": [],
@@ -26,7 +27,7 @@ import Testing
         "PercolatorProtocol": [],
         "PercolatorSlots": ["Slots", "SlotsClient"],
         "PercolatorClient": ["PercolatorProtocol"],
-        "PercolatorCore": ["PercolatorProtocol", "Slots", "SlotsClient"],
+        "PercolatorCore": ["PercolatorProtocol", "SlotsClient"],
         "PercolatorUI": ["PercolatorProtocol", "PercolatorClient"],
     ]
     /// Core's tool targets (#258, #431): `percolator-mcp`, `percolator-ui-harness` and their kits are daemon clients
@@ -296,23 +297,17 @@ import Testing
         try Self.expectImports(in: "packages/\(package)/Sources", within: allowed, skipping: skipped)
     }
 
-    /// ADR 0030 (#1060): the daemon reaches xcslot's simulator registry, its ensure locks and device leases only through
-    /// `xcslot sim`; the in-process fallback (`InProcessSimRegistry`, goes with #1062) is the one exception.
-    /// Whole identifiers (`SimRegistryRequest`, Core's own, is not `SimRegistry`).
-    static let simRegistrySymbols = ["SimRegistry", "tryEnsureLock", "withEnsureLock", "SimEnsure", "SimAPI"]
-    static let simRegistryExceptions: Set<String> = ["InProcessSimRegistry.swift"]
+    /// ADR 0030 (#1062): nothing outside `PercolatorSlots` imports `Slots`; Core's manifest takes `SlotsClient` and the
+    /// `xcslot` executable (built beside the daemon and its tests) only.
+    @Test func coreManifestNeverTakesTheSlotsLibrary() throws {
+        let manifest = try String(contentsOf: Self.repo.appending(path: "packages/PercolatorCore/Package.swift"), encoding: .utf8)
+        #expect(!manifest.contains(#".product(name: "Slots","#))
+    }
 
-    @Test func coreNeverOpensXcslotsSimulatorRegistry() throws {
-        let sources = Self.repo.appending(path: "packages/PercolatorCore/Sources/PercolatorCore")
-        var offenders: [String] = []
-        for file in Self.swiftFiles(under: sources) where !Self.simRegistryExceptions.contains(file.lastPathComponent) {
-            let code = Self.blankingCommentsAndStrings(in: try String(contentsOf: file, encoding: .utf8))
-            let identifiers = Set(code.split { !($0.isLetter || $0.isNumber || $0 == "_") })
-            for symbol in Self.simRegistrySymbols where identifiers.contains(Substring(symbol)) {
-                offenders.append("\(file.lastPathComponent): \(symbol)")
-            }
-        }
-        #expect(offenders.isEmpty, "\(offenders)")
+    @Test func coreMayNotImportSlots() {
+        let source = "import SlotsClient\n@testable import Slots\n"
+        let allowed = (Self.allowedSourceImports["PercolatorCore"] ?? []).union(["PercolatorCore"])
+        #expect(Self.importedModules(in: source).subtracting(allowed) == ["Slots"])
     }
 
     @Test func storeTargetImportsOnlyGRDB() throws {

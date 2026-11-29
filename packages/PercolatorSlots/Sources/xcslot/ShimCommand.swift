@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Slots
+import SlotsClient
 
 /// `xcslot shim <tool> -- args…` (what the PATH shims exec): runs the real tool, queued or directly per `ShimPlan`.
 struct ShimCommand {

@@ -1,6 +1,6 @@
 import Foundation
 import PercolatorProtocol
-import Slots
+import SlotsClient
 import SlotsClient
 
 /// The host's UI-test VM images for Settings (#1045): reads them, runs `xcslot vm image create` as the host's one setup
@@ -104,7 +104,7 @@ actor VMImageSetup {
 
     func delete(build: String) async throws -> VMImageState {
         // It becomes an argument: never an option or a path.
-        guard VMImagePlan.isBuild(build) else { throw ProtocolError(code: .invalidRequest, message: "Not an Xcode build") }
+        guard SlotsVMImages.isBuild(build) else { throw ProtocolError(code: .invalidRequest, message: "Not an Xcode build") }
         operationFailure = nil
         let reason = await images.delete(build: build)
         if reason == nil { await changed() }

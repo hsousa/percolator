@@ -193,6 +193,20 @@ import Testing
         #expect(empty.calls.isEmpty)
     }
 
+    /// A checkout asked for through a link still matches the path it was registered under.
+    @Test func listResolvesALinkedInsidePath() async throws {
+        let fixture = try Fixture(devices: [("A", "ptr-a", "Shutdown")])
+        try fixture.register("A", name: "ptr-a", worktree: try fixture.box.makeDir("wt/nested").path)
+        let link = fixture.box.dir.appending(path: "link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fixture.worktree)
+        let result = try await fixture.run(["list", "--json", "--registry", "--inside", link.appending(path: "nested").path])
+        guard case .value(let list) = fixture.decode(result.job, SlotsSimList.kind, as: SlotsSimList.self) else {
+            Issue.record("no sims document: \(result.job.stdout)")
+            return
+        }
+        #expect(list.sims.map(\.udid) == ["A"])
+    }
+
     @Test func unsupportedAPIIsAUsageError() async throws {
         let fixture = try Fixture()
         #expect(try await fixture.run(["list", "--json", "--api", "9"]).status == 64)

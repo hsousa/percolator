@@ -1,30 +1,39 @@
 import Foundation
 @testable import PercolatorCore
-import Slots
 import SlotsClient
 import Testing
 
 /// Core's side of `xcslot sim … --json` (#1060): the argv it sends is what xcslot parses, and a registry that can't
 /// answer is "nothing known".
 @Suite(.timeLimit(.minutes(1))) struct SimulatorRegistryTests {
-    /// Every request parses, through xcslot's own parser, into the command it means.
-    @Test func everyRequestIsWhatXcslotParses() throws {
-        func parsed(_ request: SimRegistryRequest) throws -> CLICommand {
-            try CLIParse.parse(["sim"] + request.arguments, environment: [:])
+    /// Every request is one this build's `xcslot` answers with a document (a usage error prints none).
+    @Test func theBundledXcslotAnswersEveryRequest() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let registry = try fakeRegistry(temp)
+        let path = temp.url.path
+        for request: SimRegistryRequest in [
+            .list(inside: path, prefix: "ptr-", registryOnly: true), .ensurePrivate(type: nil, label: "app-wt", worktree: path),
+            .ensurePrivate(type: "iPhone 17", label: "app-wt", worktree: path), .delete(.udids(["A", "B"])), .delete(.inside(path)),
+            .delete(.gone), .expire(prefix: "ptr-", delete: .udids(["A"]), shutdown: ["B"]), .expire(prefix: nil, delete: .none, shutdown: []),
+            .importing(from: path + "/s/v1", inside: [path]),
+        ] {
+            let output = try #require(await registry.run(request, environment: [:]))
+            let text = String(decoding: output, as: UTF8.self)
+            #expect(text.contains(#""api":1,"#), "\(request)")
+            #expect(text.contains("\"kind\":\"\(request.kind)\""), "\(request): \(text)")
         }
-        #expect(try parsed(.list(inside: "/w", prefix: "ptr-", registryOnly: true))
-            == .simList(json: true, query: SimAPI.Query(inside: "/w", prefix: "ptr-", registryOnly: true), api: 1))
-        #expect(try parsed(.ensurePrivate(type: "iPhone 17", label: "app-wt", worktree: "/w"))
-            == .simEnsureJSON(SimAPI.EnsureRequest(target: .privateFor(label: "app-wt"), type: "iPhone 17", worktree: "/w"), api: 1))
-        #expect(try parsed(.ensurePrivate(type: nil, label: "app-wt", worktree: "/w"))
-            == .simEnsureJSON(SimAPI.EnsureRequest(target: .privateFor(label: "app-wt"), type: nil, worktree: "/w"), api: 1))
-        #expect(try parsed(.delete(.udids(["A", "B"]))) == .simDelete(.udids(["A", "B"]), api: 1))
-        #expect(try parsed(.delete(.inside("/w"))) == .simDelete(.inside("/w"), api: 1))
-        #expect(try parsed(.delete(.gone)) == .simDelete(.gone, api: 1))
-        #expect(try parsed(.expire(prefix: "ptr-", delete: .udids(["A"]), shutdown: ["B"]))
-            == .simExpire(SimAPI.ExpireRequest(prefix: "ptr-", delete: .udids(["A"]), shutdown: ["B"]), api: 1))
-        #expect(try parsed(.expire(prefix: nil, delete: .none, shutdown: [])) == .simExpire(SimAPI.ExpireRequest(), api: 1))
-        #expect(try parsed(.importing(from: "/s/v1", inside: ["/a"])) == .simImport(from: "/s/v1", inside: ["/a"], api: 1))
+    }
+
+    /// The bundled `xcslot` on a temp store, its `simctl` a fake with one device type and runtime.
+    private func fakeRegistry(_ temp: TempDir) throws -> XcslotSimRegistry {
+        let xcrun = temp.url.appending(path: "fake-xcrun")
+        let catalog = #"{"devicetypes":[{"name":"iPhone 17","identifier":"type-17"}],"runtimes":[{"platform":"iOS","isAvailable":true,"version":"27.0","name":"iOS 27.0","identifier":"rt-27","supportedDeviceTypes":[{"identifier":"type-17"}]}],"devices":{"rt-27":[]},"pairs":{}}"#
+        try FakeExecutable.install(
+            "#!/bin/sh\ncase \"$2\" in list) echo '\(catalog)' ;; create) echo NEW-UDID ;; esac\nexit 0\n", at: xcrun)
+        let environment = FixtureSlotStore(home: temp.url.appending(path: "xcslot"))
+            .environment(["XCSLOT_XCRUN": xcrun.path, "XCSLOT_SIM_PREFIX": "ptr-"])
+        return XcslotSimRegistry(binary: try FixtureSlotStore.binary(), environment: { environment })
     }
 
     struct Unrunnable: CommandRunning {
@@ -47,23 +56,22 @@ import Testing
             == .failure(SlotsSimError(code: .failed, message: "xcslot couldn't be run")))
     }
 
-    /// In process: the ensure answer and its error document, as the CLI prints them; a verb it doesn't serve answers nothing.
-    @Test func theInProcessRegistryEnsuresAndRefusesWhatItDoesntServe() async throws {
+    @Test func theBundledXcslotEnsuresAndRefusesAMissingCheckout() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        let xcrun = temp.url.appending(path: "fake-xcrun")
-        let catalog = #"{"devicetypes":[{"name":"iPhone 17","identifier":"type-17"}],"runtimes":[{"platform":"iOS","isAvailable":true,"version":"27.0","name":"iOS 27.0","identifier":"rt-27","supportedDeviceTypes":[{"identifier":"type-17"}]}],"devices":{"rt-27":[]},"pairs":{}}"#
-        try FakeExecutable.install(
-            "#!/bin/sh\ncase \"$2\" in list) echo '\(catalog)' ;; create) echo NEW-UDID ;; esac\nexit 0\n", at: xcrun)
+        let registry = try fakeRegistry(temp)
         let worktree = temp.url.appending(path: "wt", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: worktree, withIntermediateDirectories: true)
-        let environment = ["XCSLOT_HOME": temp.url.appending(path: "xcslot").path, "XCSLOT_XCRUN": xcrun.path, "XCSLOT_SIM_PREFIX": "ptr-"]
-        let registry = InProcessSimRegistry(environment: { environment })
         let ensured = await registry.call(.ensurePrivate(type: "iPhone 17", label: "app", worktree: worktree.path), as: SlotsSimEnsured.self)
         #expect(ensured == .success(SlotsSimEnsured(udid: "NEW-UDID", name: "ptr-app-iPhone 17", created: true)))
         let missing = await registry.call(
             .ensurePrivate(type: "iPhone 17", label: "app", worktree: temp.url.appending(path: "typo").path), as: SlotsSimEnsured.self)
         #expect((try? missing.get()) == nil)
-        #expect(InProcessSimRegistry.answer(["sim", "prune"], environment: environment) == nil)
+    }
+
+    @Test func withoutAnXcslotNothingIsKnown() async {
+        let registry = XcslotSimRegistry(binary: nil, environment: { [:] })
+        #expect(await registry.run(.delete(.gone), environment: [:]) == nil)
+        #expect(await registry.list() == nil)
     }
 }

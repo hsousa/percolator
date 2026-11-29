@@ -3,7 +3,7 @@ import Foundation
 import SlotsClient
 import Synchronization
 
-/// One followed timeline (ADR 0013, #1059): `xcslot follow`'s engine, and the daemon's in-process fallback. The watch
+/// One followed timeline (ADR 0013, #1059): `xcslot follow`'s engine. The watch
 /// (`TimelineWatcher`) is armed BEFORE the first read (#615), so no write after it is missed. Pull-based: `next()` waits
 /// for a change, reads on its own queue, and paces itself: after a delta it sleeps `batch` on `clock` first (<= 4/s at
 /// 250 ms; changes meanwhile coalesce into the next read). A writer gone without an ending event is noticed by the

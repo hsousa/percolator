@@ -48,8 +48,8 @@ scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release
 ## Layout (one-way deps, `LayeringGuardTests` enforces)
 
 - `PercolatorProtocol`: wire models, envelopes, frame codec, transport, Noise. No deps.
-- `PercolatorSlots`: `Slots`, `SlotsClient`, `xcslot` CLI. No deps; only Core may depend on it.
-- `PercolatorCore`: daemon logic + `percolatord`. Deps: Protocol, Slots, `PercolatorStore` (ADR 0026: daemon DB, sole GRDB user, API GRDB-free). `percolator-mcp`, `percolator-ui-harness` (+ their kits) = daemon clients: Protocol + Client only, never Core. `PercolatorSimWorkerKit` (+`percolator-sim-worker`): Apple frameworks only, no Percolator module; only Core's tests import it.
+- `PercolatorSlots`: `SlotsClient`, `xcslot` CLI, private `Slots`. No deps; Core only.
+- `PercolatorCore`: daemon logic + `percolatord`. Deps: Protocol, SlotsClient, `PercolatorStore` (ADR 0026: daemon DB, sole GRDB user, API GRDB-free). `percolator-mcp`, `percolator-ui-harness` (+ their kits) = daemon clients: Protocol + Client only, never Core. `PercolatorSimWorkerKit` (+`percolator-sim-worker`): Apple frameworks only, no Percolator module; only Core's tests import it.
 - `PercolatorClient`: connection, `DaemonStore`, `TrustCenter`, `AgentSession` (+`TasksModel`, one per agent via `AgentSessionRegistry`). Deps: Protocol only. Core and Client never depend on each other (Core tests may use Client).
 - `PercolatorUI`: tokens + components both apps use; each AppKit host has a UIKit twin or is macOS-only. Deps: Client. Third-party (swift-markdown, SwiftTreeSitter, grammars, SwiftTerm) only here (Sparkle: Mac app).
 - `apps/mac` (app, menu bar helper, `Shared`), `apps/ios`: Deps Protocol, Client, UI; never Core/Slots. Platform-free logic lives in Client/UI.

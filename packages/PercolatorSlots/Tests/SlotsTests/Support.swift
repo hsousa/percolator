@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 @testable import Slots
+import SlotsClient
 import Synchronization
 
 /// A fresh store root under the temp dir, removed when the last reference goes (each test's suite instance).

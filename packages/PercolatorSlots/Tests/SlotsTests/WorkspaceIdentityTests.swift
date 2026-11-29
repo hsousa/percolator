@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 @testable import Slots
+import SlotsClient
 import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct WorkspaceIdentityTests {

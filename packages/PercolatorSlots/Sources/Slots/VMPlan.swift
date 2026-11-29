@@ -1,4 +1,5 @@
 import Foundation
+import SlotsClient
 
 /// Pure decisions of `xcslot vm test` (ADR 0029); the I/O is `Sources/xcslot/VM*.swift`.
 public enum VMPlan {
@@ -161,11 +162,10 @@ public enum VMPlan {
 
     /// `XCSLOT_VM_RESULTS_KEEP`; nil = invalid.
     public static func resultsKeep(_ value: String?) -> Int? {
-        guard let value, !value.isEmpty else { return defaultResultsKeep }
-        return Int(value).flatMap { $0 >= 1 ? $0 : nil }
+        SlotsVMImages.resultsKeep(value)
     }
 
-    public static let defaultResultsKeep = 5
+    public static let defaultResultsKeep = SlotsVMImages.defaultResultsKeep
 
     /// Result folders past retention: every stamped one but the newest `keep`, never a live run's.
     public static func staleResults(_ names: [String], keep: Int, isLive: (String) -> Bool) -> [String] {

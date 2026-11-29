@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SlotsClient
 
 /// The system memory pressure level (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4 critical), as the
 /// admission memory gate sees it (#685).
@@ -20,7 +21,7 @@ public enum MemoryPressure: String, Codable, Sendable, Equatable {
 public enum MemoryGate {
     /// Heavy pools: builds, simulator boots (`xcode`), VM clone + boot (`vm`). `tests`, `screen` and others are
     /// mostly waiting and stay ungated.
-    public static let gatedPools = ["xcode", "vm"]
+    public static let gatedPools = SlotsPools.memoryGated
 
     /// `.normal` when `XCSLOT_MEMORY_GATE` is off (`0`/`false`/`off`/`no`, any case, trimmed) or `pool` isn't gated;
     /// `XCSLOT_MEMORY_PRESSURE=normal|warn|critical` fakes the level (tests); else `read()` (nil = unreadable = `.normal`).

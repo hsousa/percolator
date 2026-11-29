@@ -2,17 +2,17 @@ import Darwin
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
-import Slots
+import SlotsClient
 import Testing
 @testable import PercolatorCore
 
-/// `slots.*` through a real daemon whose `XCSLOT_HOME` is a temp dir, with pid liveness (tickets written by the test).
+/// `slots.*` through a real daemon and `xcslot` whose `XCSLOT_HOME` is a temp dir, with pid liveness (`FixtureSlotStore`).
 @Suite(.serialized, .timeLimit(.minutes(1))) struct SlotServerTests {
     private struct Rig {
         let temp: TempDir
         let paths: PercolatorPaths
         let daemon: Daemon
-        let store: SlotStore
+        let store: FixtureSlotStore
         let projectPath: String
 
         static func make() async throws -> Rig {
@@ -23,11 +23,11 @@ import Testing
             let xcslot = paths.xcslotHome
             let path = try StubClaude.path(in: temp.url)
             let home = temp.url.path
-            let daemon = try await Daemon(paths: paths, version: "test", environment: {
-                ["PATH": path, "HOME": home, "XCSLOT_HOME": xcslot.path, "PERCOLATOR_SLOTS_PID_LIVENESS": "1"]
-            })
+            let store = FixtureSlotStore(home: xcslot)
+            let variables = store.environment(["PATH": path, "HOME": home])
+            let daemon = try await Daemon(
+            paths: paths, version: "test", environment: { variables }, terminalShell: nil, registry: ProcessGroupRegistry(), xcslotBinary: try FixtureSlotStore.binary())
             try await daemon.start()
-            let store = SlotStore(root: SlotStore.defaultRoot(environment: ["XCSLOT_HOME": xcslot.path]), liveness: .pidAlive)
             return Rig(temp: temp, paths: paths, daemon: daemon, store: store, projectPath: project.path)
         }
 
@@ -45,8 +45,8 @@ import Testing
             return created.session
         }
 
-        func enqueue(label: String = "build") throws -> HeldTicket {
-            try store.enqueue(pool: "xcode", weight: 1, identity: WorkspaceIdentity(project: "snout", worktree: projectPath), label: label, command: ["xcodebuild"])
+        func enqueue(label: String = "build") throws -> FixtureSlotStore.Ticket {
+            try store.enqueue(worktree: projectPath, label: label)
         }
 
         func teardown() async {
@@ -120,7 +120,7 @@ import Testing
         let session = try await rig.session(&client)
 
         #expect(try await client.request(1, .slotsPrioritize(SlotPrioritizeParams(sessionID: session.id, minutes: 10))) == .accepted)
-        #expect(try rig.store.snapshot().pools.first?.priority?.worktree == rig.projectPath)
+        #expect(try await rig.store.status().pools.first?.priority?.worktree == rig.projectPath)
         let unknown = SlotPrioritizeParams(sessionID: SessionID(host: session.id.host, local: "nope"))
         guard case let .failure(error) = try await client.request(2, .slotsPrioritize(unknown)) else { Issue.record("expected failure"); return }
         #expect(error.code == .notFound)
@@ -137,11 +137,7 @@ import Testing
         sleeper.arguments = ["30"]
         try sleeper.run()
         defer { if sleeper.isRunning { sleeper.terminate() } }
-        let tickets = rig.store.root.appending(path: "pools/xcode/tickets", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: tickets, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: tickets.deletingLastPathComponent().appending(path: ".lock").path, contents: nil)  // like enqueue
-        let ticket = #"{"seq":7,"pid":\#(sleeper.processIdentifier),"pool":"xcode","worktree":"\#(rig.projectPath)","label":"tests"}"#
-        try Data(ticket.utf8).write(to: tickets.appending(path: "7-\(sleeper.processIdentifier).json"))
+        try rig.store.enqueue(worktree: rig.projectPath, label: "tests", pid: sleeper.processIdentifier, seq: 7)
 
         try #require(try await client.request(1, .slotsCancel(SlotCancelParams(jobID: "xcode:7"))) == .accepted)
         // Bounded and async (never `waitUntilExit()`: it blocks a cooperative thread the in-process daemon needs, and a

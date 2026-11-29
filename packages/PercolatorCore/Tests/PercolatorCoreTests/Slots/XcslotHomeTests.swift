@@ -1,7 +1,6 @@
 import Foundation
 @testable import PercolatorCore
 import PercolatorProtocol
-import Slots
 import SlotsClient
 import Testing
 
@@ -31,7 +30,7 @@ import Testing
 
     @Test func theStoreRootIsUnderTheHome() {
         let home = URL(fileURLWithPath: "/h/.percolator-dev/xcslot", isDirectory: true)
-        #expect(SlotStore.defaultRoot(environment: XcslotHome.applying(to: [:], home: home)).path == "/h/.percolator-dev/xcslot/v1")
+        #expect(SlotsEnvironment.storeRoot(environment: XcslotHome.applying(to: [:], home: home)).path == "/h/.percolator-dev/xcslot/v1")
         #expect(PercolatorPaths(root: URL(fileURLWithPath: "/h/.percolator-dev", isDirectory: true)).xcslotHome.path
             == "/h/.percolator-dev/xcslot")
     }
@@ -47,8 +46,8 @@ import Testing
     }
 }
 
-/// The one-time cut-over import of the old shared store's `sims.json` (ADR 0030), through `xcslot sim import` (in
-/// process, #1060) into the home's store (`XCSLOT_HOME` = `home/xcslot`).
+/// The one-time cut-over import of the old shared store's `sims.json` (ADR 0030), through the bundled `xcslot sim
+/// import` (#1060) into the home's store (`XCSLOT_HOME` = `home/xcslot`).
 @Suite(.timeLimit(.minutes(1))) struct XcslotSimImportTests {
     let temp: TempDir
     let old: URL
@@ -63,17 +62,20 @@ import Testing
         marker = temp.url.appending(path: "home/xcslot/sims-imported")
     }
 
-    func entry(_ udid: String, _ worktree: String) -> SimRegistry.Entry {
-        SimRegistry.Entry(udid: udid, worktree: worktree, registeredAt: Self.start, name: "ptr-\(udid)", lastUsed: Self.start)
+    var oldStore: FixtureSlotStore { FixtureSlotStore(home: old.deletingLastPathComponent()) }
+    var newStore: FixtureSlotStore { FixtureSlotStore(home: new.deletingLastPathComponent()) }
+
+    func entry(_ udid: String, _ worktree: String) -> FixtureSlotStore.Sim {
+        .init(udid: udid, worktree: worktree, registeredAt: Self.start, name: "ptr-\(udid)", lastUsed: Self.start)
     }
 
-    func seedOld(_ entries: [SimRegistry.Entry]) throws {
-        try SimRegistry(root: old).importing(entries)
+    func seedOld(_ entries: [FixtureSlotStore.Sim]) throws {
+        try oldStore.writeSims(entries)
     }
 
-    var registry: InProcessSimRegistry {
-        let home = new.deletingLastPathComponent().path
-        return InProcessSimRegistry(environment: { ["XCSLOT_HOME": home] })
+    var registry: XcslotSimRegistry {
+        let environment = newStore.environment()
+        return XcslotSimRegistry(binary: BundledExecutable.locate(XcslotHelper.name), environment: { environment })
     }
 
     func run(_ roots: [String] = ["/p/app", "/h/worktrees"], from source: URL? = nil, marker: URL? = nil) async -> Int? {
@@ -87,36 +89,22 @@ import Testing
         ])
         let before = try Data(contentsOf: old.appending(path: "sims.json"))
         #expect(await run() == 3)
-        #expect(try SimRegistry(root: new).entries() == [
-            entry("ROOT", "/p/app"), entry("INSIDE", "/p/app/sub"), entry("POOL", "/h/worktrees/app/wt-01"),
-        ])
+        #expect(try newStore.simUDIDs() == ["ROOT", "INSIDE", "POOL"])
         #expect(try Data(contentsOf: old.appending(path: "sims.json")) == before)
         #expect(FileManager.default.fileExists(atPath: marker.path))
-    }
-
-    /// In process as through the CLI: `--inside`/`--worktree` paths are realpath'd (a session root under /var or a link
-    /// still matches what xcslot registered).
-    @Test func theInProcessRegistryResolvesPathsAsTheCLIDoes() async throws {
-        let real = temp.url.appending(path: "real/wt", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
-        let link = temp.url.appending(path: "link")
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real.deletingLastPathComponent())
-        try SimRegistry(root: new).importing([entry("A", SimAPI.canonical(real.path))])
-        let listed = await registry.list(inside: link.appending(path: "wt").path, registryOnly: true)
-        #expect(listed?.sims.map(\.udid) == ["A"])
     }
 
     /// Once: an entry the old store gains later (its running jobs finish there) never moves; nothing is duplicated.
     @Test func runsOnceAndIsIdempotent() async throws {
         try seedOld([entry("A", "/p/app")])
         #expect(await run() == 1)
-        try seedOld([entry("LATER", "/p/app")])
+        try seedOld([entry("A", "/p/app"), entry("LATER", "/p/app")])
         #expect(await run() == nil)
-        #expect(try SimRegistry(root: new).entries().map(\.udid) == ["A"])
+        #expect(try newStore.simUDIDs() == ["A"])
         // A marker lost after a successful import: the import again adds nothing twice.
         try FileManager.default.removeItem(at: marker)
         #expect(await run() == 1)
-        #expect(try SimRegistry(root: new).entries().map(\.udid) == ["A", "LATER"])
+        #expect(try newStore.simUDIDs() == ["A", "LATER"])
     }
 
     @Test func aMissingOrCorruptOldStoreImportsNothingOnce() async throws {
@@ -127,14 +115,14 @@ import Testing
         try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
         try Data("{not json".utf8).write(to: old.appending(path: "sims.json"))
         #expect(await run() == 0)
-        #expect(try SimRegistry(root: new).entries().isEmpty)
+        #expect(try newStore.simUDIDs().isEmpty)
     }
 
     /// A store that is the old one (`XCSLOT_HOME` already pointed at this home) imports nothing into itself.
     @Test func theSameStoreIsNotImported() async throws {
-        try SimRegistry(root: new).importing([entry("A", "/p/app")])
+        try newStore.writeSims([entry("A", "/p/app")])
         #expect(await run(["/"], from: new) == 0)
-        #expect(try SimRegistry(root: new).entries().map(\.udid) == ["A"])
+        #expect(try newStore.simUDIDs() == ["A"])
     }
 
     /// An unwritable marker: the import still lands, and the next start's adds nothing twice.
@@ -145,7 +133,7 @@ import Testing
         let marker = blocked.appending(path: XcslotSimImport.markerName)
         #expect(await run(["/p/app"], marker: marker) == 1)
         #expect(await run(["/p/app"], marker: marker) == 0)
-        #expect(try SimRegistry(root: new).entries().map(\.udid) == ["A"])
+        #expect(try newStore.simUDIDs() == ["A"])
     }
 
     /// The source is the store the daemon's own env names, unless that is a Percolator home's (a daemon started from
@@ -153,11 +141,11 @@ import Testing
     @Test func theSourceIsNeverAnotherHomesStore() throws {
         let plain = temp.url.appending(path: "plain", directoryHint: .isDirectory)
         #expect(XcslotSimImport.source(environment: ["XCSLOT_HOME": plain.path]) == plain.appending(path: "v1", directoryHint: .isDirectory))
-        #expect(XcslotSimImport.source(environment: [:]) == SlotStore.defaultRoot(environment: [:]))
+        #expect(XcslotSimImport.source(environment: [:]) == SlotsEnvironment.storeRoot(environment: [:]))
         for mark in ["shims", "sims-imported"] {
             let home = temp.url.appending(path: "\(mark)-home/xcslot", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: home.appending(path: mark), withIntermediateDirectories: true)
-            #expect(XcslotSimImport.source(environment: ["XCSLOT_HOME": home.path]) == SlotStore.defaultRoot(environment: [:]))
+            #expect(XcslotSimImport.source(environment: ["XCSLOT_HOME": home.path]) == SlotsEnvironment.storeRoot(environment: [:]))
         }
     }
 
@@ -206,24 +194,26 @@ import Testing
         let slotFolder = setup.paths.root.appending(path: "worktrees/app/wt-01", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: slotFolder, withIntermediateDirectories: true)
         let slot = slotFolder.canonicalized.path
-        try SimRegistry(root: shared.appending(path: "v1")).importing([
-            SimRegistry.Entry(udid: "SLOT", worktree: slot, registeredAt: Date(timeIntervalSince1970: 0), name: "ptr-app-wt-01-iPhone 17"),
-            SimRegistry.Entry(udid: "STRANGER", worktree: "/elsewhere/wt", registeredAt: Date(timeIntervalSince1970: 0)),
+        let sharedStore = FixtureSlotStore(home: shared)
+        try sharedStore.writeSims([
+            .init(udid: "SLOT", worktree: slot, registeredAt: Date(timeIntervalSince1970: 0), name: "ptr-app-wt-01-iPhone 17"),
+            .init(udid: "STRANGER", worktree: "/elsewhere/wt", registeredAt: Date(timeIntervalSince1970: 0)),
         ])
         let home = setup.temp.url.path
         let daemon = try await Daemon(
             paths: setup.paths, version: "test",
-            environment: { ["PATH": "/usr/bin:/bin", "HOME": home, "XCSLOT_HOME": shared.path, "XCSLOT_SIM_PREFIX": "ptr-"] },
-            terminalShell: nil, registry: ProcessGroupRegistry(), catalogProbe: true
+            environment: {
+                CoverageEnvironment.adding(to: ["PATH": "/usr/bin:/bin", "HOME": home, "XCSLOT_HOME": shared.path, "XCSLOT_SIM_PREFIX": "ptr-"])
+            },
+            terminalShell: nil, registry: ProcessGroupRegistry(), catalogProbe: true, xcslotBinary: try FixtureSlotStore.binary()
         )
         try await daemon.start()
         defer { await daemon.stop() }
         // In the background: `start` never waits on the environment (`DaemonProviderWireTests`).
         let marker = setup.paths.xcslotHome.appending(path: "sims-imported").path
         #expect(await waitFor { FileManager.default.fileExists(atPath: marker) })
-        let mine = SimRegistry(root: setup.paths.xcslotHome.appending(path: "v1"))
-        #expect(try mine.entries().map(\.udid) == ["SLOT"])
-        #expect(try SimRegistry(root: shared.appending(path: "v1")).entries().count == 2)
+        #expect(try FixtureSlotStore(home: setup.paths.xcslotHome).simUDIDs() == ["SLOT"])
+        #expect(try sharedStore.simUDIDs().count == 2)
         #expect(await waitFor { !setup.fake.launchStores().isEmpty })
         #expect(Set(setup.fake.launchStores()) == ["\(setup.paths.xcslotHome.path)|ptr-dev-"])
     }
@@ -242,7 +232,7 @@ extension XcslotHomeDaemonTests {
                 return [:]
             },
             knownEnvironment: { KnownEnvironment(environment: ["PATH": "/nonexistent-bin"], isCurrent: false) },
-            terminalShell: nil, registry: ProcessGroupRegistry()
+            terminalShell: nil, registry: ProcessGroupRegistry(), xcslotBinary: try FixtureSlotStore.binary()
         )
         try await daemon.start()
         await daemon.stop()

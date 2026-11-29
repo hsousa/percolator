@@ -1,6 +1,6 @@
 import Foundation
 import PercolatorProtocol
-import Slots
+import SlotsClient
 import Synchronization
 
 /// Serializes the daemon's writers of the global `config.json` (`RemoteConfigWriter`, `HostSettingsService`): each is a
@@ -341,9 +341,9 @@ actor HostSettingsService {
                 if knownKeys.contains(key) { throw invalid("\(key) doesn't take \(describe(params.value))") }
                 throw invalid("\(key) isn't a host setting")
             }
-            guard PoolConfig.isValidPoolName(pool) else { throw invalid("\(pool) isn't a valid pool name") }
+            guard SlotsPools.isValidName(pool) else { throw invalid("\(pool) isn't a valid pool name") }
             guard case .int(let budget) = params.value else { throw invalid("\(key) takes a number") }
-            guard (1...PoolConfig.maxBudget).contains(budget) else { throw invalid("\(key) must be 1...\(PoolConfig.maxBudget)") }
+            guard (1...SlotsPools.maxBudget).contains(budget) else { throw invalid("\(key) must be 1...\(SlotsPools.maxBudget)") }
             return .poolBudget(pool: pool, budget: budget)
         }
     }

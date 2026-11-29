@@ -2,7 +2,6 @@ import Dispatch
 import Foundation
 import os
 import PercolatorProtocol
-import Slots
 import SlotsClient
 
 /// Supplies the machine-wide build/test queue for `slots.*`; implemented by `SlotMonitor`.
@@ -31,20 +30,9 @@ actor SlotMonitor: SlotSubscribing {
 
     /// Resolved on first use: the daemon's injected environment may take a while (or never answer), and must not hold up
     /// startup or any other request.
-    private let source: @Sendable () async -> Resolved
-    private var resolving: Task<Resolved, Never>?
+    private let source: @Sendable () async -> [String: String]
+    private var resolving: Task<[String: String], Never>?
 
-    /// The store and the environment its budgets and memory gate are read with (#696).
-    struct Resolved: Sendable {
-        let store: SlotStore
-        let environment: [String: String]
-    }
-
-    /// A store monitor's default environment (tests): this process's, memory pressure pinned normal so kernel pressure
-    /// during a loaded run never changes a snapshot.
-    static var storeEnvironment: [String: String] {
-        ProcessInfo.processInfo.environment.merging(["XCSLOT_MEMORY_PRESSURE": "normal"]) { $1 }
-    }
     let sessions: StateStore
     let control: any SlotQueueControl
     /// `slots.follow`'s streams (`xcslot follow`).
@@ -65,8 +53,8 @@ actor SlotMonitor: SlotSubscribing {
     /// +1 per spawn and per stop: a line or an end from an older watch is ignored.
     private var generation = 0
     private var child: SlotWatchChild?
-    /// The store and environment the current watch runs on (set when it starts; respawns reuse it).
-    private var watchResolved: Resolved?
+    /// The environment the current watch runs in (set when it starts; respawns reuse it).
+    private var watchEnvironment: [String: String]?
     private var tickTask: Task<Void, Never>?
     private var readerTask: Task<Void, Never>?
     private var backoffTask: Task<Void, Never>?
@@ -89,73 +77,47 @@ actor SlotMonitor: SlotSubscribing {
     /// `subscribe` calls still reading the store: they keep the watch alive like a subscriber.
     private var joining = 0
 
-    /// - Parameter beforeArming: tests: runs on the watch queue before the in-process watch opens its first sources (a
-    ///   slow start); ignored with an injected `watch`.
-    /// - Parameter environment: budgets and memory gate (`SlotStore.snapshot(environment:)`).
-    /// - Parameter pollInterval: the in-process watch's poll and the session re-map tick.
-    /// - Parameter watch: the status stream (default: `StatusWatch` in process on `store`).
-    /// - Parameter control: on-demand status, actions and timelines (default: in process on `store`).
-    /// - Parameter timelineStream: `slots.follow`'s streams (default: in process on `store`, polling every `pollInterval`).
+    /// - Parameter environment: what every `xcslot` call gets (the store, budgets and the memory gate, #696; the
+    ///   environment agents' xcslot runs under, not percolatord's launchd one), read on the first `slots.*` request, never
+    ///   at startup.
+    /// - Parameter xcslot: the bundled binary; nil = no queue (empty snapshots, requests fail).
+    /// - Parameter pollInterval: the session re-map tick.
+    /// - Parameter watch: the status stream (default: `xcslot watch`).
+    /// - Parameter control: on-demand status, actions and timelines (default: `xcslot` per call).
+    /// - Parameter timelineStream: `slots.follow`'s streams (default: `xcslot follow`).
     init(
-        store: SlotStore, sessions: StateStore, environment: [String: String] = SlotMonitor.storeEnvironment,
-        pollInterval: Duration = .seconds(2), clock: any Clock<Duration> = ContinuousClock(), beforeArming: (@Sendable () -> Void)? = nil,
+        environment: @escaping @Sendable () async -> [String: String], sessions: StateStore, xcslot: URL? = XcslotHelper.url,
+        pollInterval: Duration = .seconds(2), clock: any Clock<Duration> = ContinuousClock(),
         watch: (any SlotStatusWatching)? = nil, control: (any SlotQueueControl)? = nil, timelineStream: (any SlotTimelineStreaming)? = nil
     ) {
-        self.init(
-            source: { Resolved(store: store, environment: environment) }, sessions: sessions, pollInterval: pollInterval,
-            clock: clock, watch: watch ?? InProcessStatusWatch(interval: pollInterval, beforeArming: beforeArming),
-            control: control ?? InProcessQueueControl(),
-            timelineStream: timelineStream ?? InProcessTimelineStream(pollInterval: pollInterval, clock: clock)
-        )
-    }
-
-    private init(
-        source: @escaping @Sendable () async -> Resolved, sessions: StateStore, pollInterval: Duration,
-        clock: any Clock<Duration> = ContinuousClock(), watch: any SlotStatusWatching, control: any SlotQueueControl,
-        timelineStream: any SlotTimelineStreaming
-    ) {
-        self.source = source
+        self.source = environment
         self.sessions = sessions
         self.pollInterval = pollInterval
         self.clock = clock
-        self.watch = watch
-        self.control = control
-        self.timelineStream = timelineStream
-    }
-
-    /// The store `XCSLOT_HOME` names in `environment` (like the `xcslot` CLI), else the default one; `environment` is read
-    /// on the first `slots.*` request, never at startup; budgets and the memory gate read it too (the environment agents'
-    /// xcslot runs under, not percolatord's launchd one). `xcslot`: the bundled binary whose `watch` is supervised and
-    /// that answers requests (nil: both in process).
-    init(environment: @escaping @Sendable () async -> [String: String], sessions: StateStore, xcslot: URL? = nil) {
-        self.init(
-            source: {
-                let environment = await environment()
-                return Resolved(store: await SlotMonitor.resolveStore { environment }, environment: environment)
-            },
-            sessions: sessions, pollInterval: .seconds(2),
-            watch: xcslot.map { XcslotStatusWatch(binary: $0) } ?? InProcessStatusWatch(),
-            control: xcslot.map { XcslotQueueControl(binary: $0) } ?? InProcessQueueControl(),
-            timelineStream: xcslot.map { XcslotTimelineStream(binary: $0) } ?? InProcessTimelineStream()
-        )
-    }
-
-    /// The store `XCSLOT_HOME` names in `environment`, else the default one (shared with the archive cleaner).
-    static func resolveStore(environment: @Sendable () async -> [String: String]) async -> SlotStore {
-        let environment = await environment()
-        return SlotStore(root: SlotStore.defaultRoot(environment: environment), liveness: liveness(environment: environment))
+        self.watch = watch ?? XcslotStatusWatch(binary: xcslot)
+        self.control = control ?? XcslotQueueControl(binary: xcslot)
+        self.timelineStream = timelineStream ?? XcslotTimelineStream(binary: xcslot)
     }
 
     /// Single-flight: concurrent first calls share one resolution.
-    func resolved() async -> Resolved {
+    func environment() async -> [String: String] {
         if let resolving { return await resolving.value }
         let source = source
-        let task = Task { await source() }
+        let task = Task { Self.queueEnvironment(await source()) }
         resolving = task
         return await task.value
     }
 
-    func resolvedStore() async -> SlotStore { await resolved().store }
+    /// `XCSLOT_LIVENESS=pid` only in DEBUG builds with `PERCOLATOR_SLOTS_PID_LIVENESS=1` (UI tests write tickets without
+    /// holding their locks); an inherited one never passes.
+    static func queueEnvironment(_ environment: [String: String]) -> [String: String] {
+        var queue = environment
+        queue[SlotsEnvironment.liveness] = nil
+        #if DEBUG
+        if environment["PERCOLATOR_SLOTS_PID_LIVENESS"] == "1" { queue[SlotsEnvironment.liveness] = "pid" }
+        #endif
+        return queue
+    }
 
     /// The `worktree` of every ticket running or waiting, as written, and whether it runs; nil when the queue can't be
     /// read (#801: a disposable sweep then skips rather than guess).
@@ -168,8 +130,7 @@ actor SlotMonitor: SlotSubscribing {
 
     /// A fresh `xcslot status`; nil when it can't be run or read.
     private func queueStatus() async -> SlotsStatus? {
-        let resolved = await resolved()
-        guard let output = await control.run(.status, store: resolved.store, environment: resolved.environment),
+        guard let output = await control.run(.status, environment: await environment()),
               case .status(let status) = SlotsWatchLine.decode(String(decoding: output, as: UTF8.self)) else { return nil }
         return status
     }
@@ -179,8 +140,7 @@ actor SlotMonitor: SlotSubscribing {
     private func act<Document: Decodable & Sendable & Equatable>(
         _ request: SlotQueueRequest, kind: String, as: Document.Type, failure: String
     ) async throws {
-        let resolved = await resolved()
-        guard let output = await control.run(request, store: resolved.store, environment: resolved.environment) else {
+        guard let output = await control.run(request, environment: await environment()) else {
             throw ProtocolError(code: .internalError, message: "\(failure): xcslot couldn't be run")
         }
         switch SlotsQueueReply<Document>.decode(output, kind: kind) {
@@ -197,15 +157,6 @@ actor SlotMonitor: SlotSubscribing {
         case .malformed:
             throw ProtocolError(code: .internalError, message: "\(failure): xcslot's answer was unreadable")
         }
-    }
-
-    /// `.pidAlive` only in DEBUG builds with `PERCOLATOR_SLOTS_PID_LIVENESS=1` (UI tests write tickets without holding
-    /// their locks); `.flock` otherwise.
-    static func liveness(environment: [String: String]) -> Liveness {
-        #if DEBUG
-        if environment["PERCOLATOR_SLOTS_PID_LIVENESS"] == "1" { return .pidAlive }
-        #endif
-        return .flock
     }
 
     /// Where the watch's `screenRun` lines go (`VMImageSetup`).
@@ -272,11 +223,11 @@ actor SlotMonitor: SlotSubscribing {
         // Waiting from here: a `subscribe` joining while the store resolves must not answer before the first line.
         awaitingFirst = true
         let before = generation
-        let resolved = await resolved()
+        let environment = await environment()
         // A stop (and maybe a newer start) while resolving owns the watch now.
         guard watching, !shuttingDown, generation == before else { return }
-        watchResolved = resolved
-        spawn(resolved)
+        watchEnvironment = environment
+        spawn(environment)
         let tick = pollInterval, clock = clock
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -298,7 +249,7 @@ actor SlotMonitor: SlotSubscribing {
     }
 
     /// Synchronous from the generation check to `child` being set: no suspension lets a stop or second spawn in between.
-    private func spawn(_ resolved: Resolved) {
+    private func spawn(_ environment: [String: String]) {
         generation += 1
         let generation = generation
         spawns += 1
@@ -306,9 +257,9 @@ actor SlotMonitor: SlotSubscribing {
         lineSinceTick = false
         let started: SlotWatchChild
         do {
-            started = try watch.start(store: resolved.store, environment: resolved.environment)
+            started = try watch.start(environment: environment)
         } catch {
-            reportUnusable(resolved.store, "xcslot watch didn't start: \(error)")
+            reportUnusable(environment, "xcslot watch didn't start: \(error)")
             ended(generation, gotLine: false)
             return
         }
@@ -324,7 +275,7 @@ actor SlotMonitor: SlotSubscribing {
     }
 
     private func received(_ line: String, generation: Int) async {
-        guard generation == self.generation, !shuttingDown, let store = watchResolved?.store else { return }
+        guard generation == self.generation, !shuttingDown, let environment = watchEnvironment else { return }
         lineSinceTick = true
         switch SlotsWatchLine.decode(line) {
         case .status(let decoded):
@@ -332,7 +283,7 @@ actor SlotMonitor: SlotSubscribing {
             reportedUnusable = false
         case .unavailable(let unavailable):
             status = nil
-            reportUnusable(store, unavailable.reason)
+            reportUnusable(environment, unavailable.reason)
         case .screenRun(let event):
             await screenRunSink?(event.at)
             return
@@ -340,10 +291,10 @@ actor SlotMonitor: SlotSubscribing {
             return
         case .unsupported(let api):
             status = nil
-            reportUnusable(store, "xcslot watch printed api \(api), not \(SlotsAPI.current)")
+            reportUnusable(environment, "xcslot watch printed api \(api), not \(SlotsAPI.current)")
         case .malformed:
             status = nil
-            reportUnusable(store, "xcslot watch printed a line that isn't api \(SlotsAPI.current) JSON")
+            reportUnusable(environment, "xcslot watch printed a line that isn't api \(SlotsAPI.current) JSON")
         }
         resumeFirstWaiters()
         await refresh()
@@ -372,8 +323,8 @@ actor SlotMonitor: SlotSubscribing {
     /// No suspension before `spawn`: the guard still holds when it runs.
     private func respawn(_ generation: Int) {
         backoffTask = nil
-        guard watching, !shuttingDown, generation == self.generation, child == nil, let watchResolved else { return }
-        spawn(watchResolved)
+        guard watching, !shuttingDown, generation == self.generation, child == nil, let watchEnvironment else { return }
+        spawn(watchEnvironment)
     }
 
     /// Every `pollInterval` while watching: re-map (sessions change without a line); a watch that printed since the last
@@ -392,9 +343,10 @@ actor SlotMonitor: SlotSubscribing {
         for waiter in waiting { waiter.resume() }
     }
 
-    private func reportUnusable(_ store: SlotStore, _ reason: String) {
+    private func reportUnusable(_ environment: [String: String], _ reason: String) {
         guard !reportedUnusable else { return }
-        Self.logger.error("xcslot store at \(store.root.path, privacy: .public) unusable: \(reason, privacy: .public)")
+        let home = environment[SlotsEnvironment.home] ?? "default"
+        Self.logger.error("xcslot store of \(home, privacy: .public) unusable: \(reason, privacy: .public)")
         reportedUnusable = true
         unusableReports += 1
     }
@@ -477,7 +429,7 @@ actor SlotMonitor: SlotSubscribing {
     /// `xcode`, `vm` and every pool the store holds (an unreadable store adds none).
     func poolNames() async -> Set<String> {
         let listed = await queueStatus()?.pools.map(\.name) ?? []
-        return Set(listed).union([PoolConfig.xcodePool, PoolConfig.vmPool])
+        return Set(listed).union([SlotsPools.xcode, SlotsPools.vm])
     }
 
     func cancel(_ params: SlotCancelParams) async throws {

@@ -1,5 +1,6 @@
 import Foundation
 @testable import Slots
+import SlotsClient
 import Testing
 
 /// A `build.db` locked by a build outside xcslot (#1009) holds the tickets on its folder like a running ticket would.

@@ -5,7 +5,6 @@ let package = Package(
     name: "PercolatorSlots",
     platforms: [.macOS("27.0")],
     products: [
-        .library(name: "Slots", targets: ["Slots"]),
         // The xcslot JSON API (ADR 0030): models + process runner, no deps. What percolatord links instead of `Slots`.
         .library(name: "SlotsClient", targets: ["SlotsClient"]),
         .executable(name: "xcslot", targets: ["xcslot"]),

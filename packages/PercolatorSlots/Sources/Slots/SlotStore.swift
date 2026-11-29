@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SlotsClient
 
 /// The machine-wide queue on disk (spec §1 Store):
 /// `<root>/config.json`, `<root>/sims.json`, `<root>/pools/<pool>/{.lock, seq, priority, tickets/<seq>-<pid>.json}`.
@@ -17,15 +18,12 @@ public struct SlotStore: Sendable {
 
     /// `$XCSLOT_HOME/v1`, else `<hostFolder>/v1`. Each Percolator home sets its own (ADR 0030).
     public static func defaultRoot(environment: [String: String]) -> URL {
-        if let home = environment["XCSLOT_HOME"], !home.isEmpty {
-            return URL(fileURLWithPath: home, isDirectory: true).appending(path: "v1", directoryHint: .isDirectory)
-        }
-        return hostFolder.appending(path: "v1", directoryHint: .isDirectory)
+        SlotsEnvironment.storeRoot(environment: environment)
     }
 
     /// `~/Library/Application Support/xcslot`: the default store's folder.
     public static var hostFolder: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/xcslot", directoryHint: .isDirectory)
+        SlotsEnvironment.defaultHostFolder
     }
 
     /// `root` is the default store (no `XCSLOT_HOME`), which every caller shared before ADR 0030.

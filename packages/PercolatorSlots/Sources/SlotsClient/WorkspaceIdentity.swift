@@ -49,13 +49,13 @@ public struct WorkspaceIdentity: Sendable, Equatable {
     }
 
     static func mainCheckoutName(gitFile: String, worktree: String) -> String? {
-        guard let data = StoreFiles.read(URL(fileURLWithPath: gitFile), limit: 4096) else { return nil }
+        guard let data = readSmall(gitFile) else { return nil }
         let line = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).first { $0.hasPrefix("gitdir:") }
         guard let line else { return nil }
         let target = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
         guard !target.isEmpty else { return nil }
         let gitdir = canonicalPath(target.hasPrefix("/") ? target : join(worktree, target))
-        guard let common = StoreFiles.read(URL(fileURLWithPath: join(gitdir, "commondir")), limit: 4096)
+        guard let common = readSmall(join(gitdir, "commondir"))
             .map({ String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }),
             !common.isEmpty else { return nil }
         let commonPath = canonicalPath(common.hasPrefix("/") ? common : join(gitdir, common))
@@ -64,8 +64,27 @@ public struct WorkspaceIdentity: Sendable, Equatable {
         return commonName.hasSuffix(".git") ? String(commonName.dropLast(4)) : commonName
     }
 
+    /// A git pointer file's bytes; nil when unreadable or over 4 KiB.
+    private static func readSmall(_ path: String) -> Data? {
+        let fd = open(path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var buffer = [UInt8](repeating: 0, count: 4097)
+        var count = 0
+        while count < buffer.count {
+            let read = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress! + count, $0.count - count) }
+            if read < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            if read == 0 { break }
+            count += read
+        }
+        return count > 4096 ? nil : Data(buffer[0..<count])
+    }
+
     /// `realpath` of `path`; a missing tail is resolved through its deepest existing ancestor and appended as is.
-    static func canonicalPath(_ path: String) -> String {
+    public static func canonicalPath(_ path: String) -> String {
         let standardized = (path as NSString).standardizingPath
         var head = standardized
         var tail: [String] = []
@@ -80,9 +99,9 @@ public struct WorkspaceIdentity: Sendable, Equatable {
         }
     }
 
-    static func join(_ dir: String, _ component: String) -> String {
+    public static func join(_ dir: String, _ component: String) -> String {
         dir.hasSuffix("/") ? dir + component : dir + "/" + component
     }
 
-    static func name(of path: String) -> String { (path as NSString).lastPathComponent }
+    public static func name(of path: String) -> String { (path as NSString).lastPathComponent }
 }

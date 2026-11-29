@@ -2,13 +2,14 @@ import Foundation
 import os
 import SlotsClient
 
-/// Finds the `xcslot` CLI next to `percolatord` (`BundledExecutable`). nil (e.g. `swift test`, which doesn't build the
-/// other package's product) → the daemon installs no shims.
+/// Finds the `xcslot` CLI next to `percolatord` (`BundledExecutable`), never beside a test bundle: a test's daemon runs
+/// one only when it passes it (`Daemon(xcslotBinary:)`; the manifest builds it there). nil → no queue, timelines,
+/// private simulators, Xcode list, VM images or shims.
 enum XcslotHelper {
     static let name = "xcslot"
 
     /// Resolved once per process.
-    static let url: URL? = BundledExecutable.locate(name)
+    static let url: URL? = BundledExecutable.locate(name, in: BundledExecutable.candidateDirectories(besideTestBundle: false))
 }
 
 /// Keeps the daemon's `xcodebuild`/`swift`/`xcrun` shims (`<home>/xcslot/shims`) in step with `xcslot.shims`, through

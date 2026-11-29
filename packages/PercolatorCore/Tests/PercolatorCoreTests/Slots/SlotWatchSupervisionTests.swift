@@ -1,6 +1,5 @@
 import Foundation
 import PercolatorProtocol
-import Slots
 import SlotsClient
 import Synchronization
 import Testing
@@ -18,7 +17,7 @@ final class FakeSlotWatch: SlotStatusWatching {
 
     private let state = Mutex<(started: [Started], refuse: Int)>(([], 0))
 
-    func start(store: SlotStore, environment: [String: String]) throws -> SlotWatchChild {
+    func start(environment: [String: String]) throws -> SlotWatchChild {
         let (lines, continuation) = AsyncStream.makeStream(of: String.self)
         let index = try state.withLock { state -> Int in
             if state.refuse > 0 {
@@ -268,12 +267,9 @@ final class FakeSlotWatch: SlotStatusWatching {
         await f.monitor.shutdown()
     }
 
-    @Test func theBundledWatchGetsTheStoresHomeAndLiveness() {
-        let store = SlotStore(root: URL(fileURLWithPath: "/h/xcslot/v1"), liveness: .pidAlive)
-        let environment = XcslotStatusWatch.environment(store: store, base: ["XCSLOT_HOME": "/other", "PATH": "/bin", "XCSLOT_LIVENESS": "pid"])
-        #expect(environment == ["XCSLOT_HOME": "/h/xcslot", "PATH": "/bin", "XCSLOT_LIVENESS": "pid"])
-        let flock = XcslotStatusWatch.environment(store: SlotStore(root: URL(fileURLWithPath: "/h/xcslot/v1")), base: ["XCSLOT_LIVENESS": "pid"])
-        #expect(flock == ["XCSLOT_HOME": "/h/xcslot"])
+    @Test func aMissingBinaryRefusesToStart() {
+        #expect(throws: XcslotMissing.self) { try XcslotStatusWatch(binary: nil).start(environment: [:]) }
+        #expect(throws: XcslotMissing.self) { try XcslotTimelineStream(binary: nil).follow(jobID: "xcode:1", after: nil, environment: [:]) }
     }
 
     /// The process path end to end: a script standing in for `xcslot watch` (one shared executable, `FakeExecutable`).
@@ -287,12 +283,13 @@ final class FakeSlotWatch: SlotStatusWatching {
             printf '%s\n' "{\"api\":1,\"kind\":\"status\",\"pools\":[{\"name\":\"$XCSLOT_HOME\",\"budget\":1,\"running\":[],\"waiting\":[]}]}"
             exec sleep 30
             """#, at: script)
-        let store = SlotStore(root: temp.url.appending(path: "home/v1"))
-        let child = try XcslotStatusWatch(binary: script).start(store: store, environment: CoverageEnvironment.adding(to: ["PATH": "/usr/bin:/bin"]))
+        let home = temp.url.appending(path: "home").path
+        let child = try XcslotStatusWatch(binary: script).start(
+            environment: CoverageEnvironment.adding(to: ["PATH": "/usr/bin:/bin", "XCSLOT_HOME": home]))
         var lines = child.lines.makeAsyncIterator()
         let first = try #require(await lines.next())
         guard case .status(let status) = SlotsWatchLine.decode(first) else { Issue.record("expected status: \(first)"); return }
-        #expect(status.pools.map(\.name) == [temp.url.appending(path: "home").path])
+        #expect(status.pools.map(\.name) == [home])
         child.stop()
         #expect(await lines.next() == nil)
         #expect(child.ended().contains("signal(15)"))

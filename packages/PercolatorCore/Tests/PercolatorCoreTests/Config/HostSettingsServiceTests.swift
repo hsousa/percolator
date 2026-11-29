@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
-import Slots
+import SlotsClient
 import Synchronization
 import Testing
 @testable import PercolatorCore
@@ -33,7 +33,7 @@ final class HostSettingsPublished: Sendable {
         let published = published
         service = HostSettingsService(
             configFile: paths.configFile, loader: ConfigLoader(paths: paths),
-            setPoolBudget: { try PoolConfig.setBudget(pool: $0, budget: $1, configFile: slotsConfig) },
+            setPoolBudget: { try TestSlotsConfig.set($0, budget: $1, in: slotsConfig) },
             knownPools: { ["xcode", "vm", "sim-a"] },
             probes: HostSettingsService.Probes(appleModelAvailable: { false }, userShimsInstalled: { true }),
             providers: { Self.providers },
@@ -375,10 +375,10 @@ final class HostSettingsPublished: Sendable {
         try FileManager.default.createDirectory(at: slotsConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"pools":{"vm":{"budget":2}}}"#.utf8).write(to: slotsConfig)
         try await set(HostSettingKey.poolBudget("xcode"), .int(6))
-        #expect(PoolConfig.configuredBudget(pool: "xcode", configFile: slotsConfig) == 6)
-        #expect(PoolConfig.configuredBudget(pool: "vm", configFile: slotsConfig) == 2)
+        #expect(TestSlotsConfig.budget("xcode", in: slotsConfig) == 6)
+        #expect(TestSlotsConfig.budget("vm", in: slotsConfig) == 2)
         try await set(HostSettingKey.poolBudget("sim-a"), .int(1))
-        #expect(PoolConfig.configuredBudget(pool: "sim-a", configFile: slotsConfig) == 1)
+        #expect(TestSlotsConfig.budget("sim-a", in: slotsConfig) == 1)
         #expect(published.all.count == 2)
         #expect(configText() == nil)
     }
@@ -543,9 +543,9 @@ final class HostSettingsPublished: Sendable {
         #expect(config.autoName.references.map(\.pattern) == ["(?<id>ABC-\\d+)"])
         #expect(config.xcslot.shims == false)
         #expect(config.remote.port == 7788)
-        #expect(PoolConfig.configuredBudget(pool: "xcode", configFile: slotsConfig) == 5)
-        #expect(PoolConfig.configuredBudget(pool: "vm", configFile: slotsConfig) == 3)
-        #expect(PoolConfig.configuredBudget(pool: "sim-a", configFile: slotsConfig) == 2)
+        #expect(TestSlotsConfig.budget("xcode", in: slotsConfig) == 5)
+        #expect(TestSlotsConfig.budget("vm", in: slotsConfig) == 3)
+        #expect(TestSlotsConfig.budget("sim-a", in: slotsConfig) == 2)
         // Resolves run in call order: the last one published saw every write before it.
         #expect(published.last == (await service.current()))
     }
@@ -694,9 +694,12 @@ final class HostSettingsPublished: Sendable {
         try paths.createRoot()
         let xcslotHome = paths.xcslotHome.path
         let daemon = try await Daemon(
-            paths: paths, version: "test", environment: { ["PATH": "/nonexistent", "HOME": temp.url.path, "XCSLOT_HOME": xcslotHome] },
+            paths: paths, version: "test", environment: {
+                CoverageEnvironment.adding(to: ["PATH": "/nonexistent", "HOME": temp.url.path, "XCSLOT_HOME": xcslotHome])
+            },
             terminalShell: nil, registry: ProcessGroupRegistry(),
-            hostSettingsProbes: HostSettingsService.Probes(appleModelAvailable: { true }, userShimsInstalled: { false })
+            hostSettingsProbes: HostSettingsService.Probes(appleModelAvailable: { true }, userShimsInstalled: { false }),
+            xcslotBinary: try FixtureSlotStore.binary()
         )
         try await daemon.start()
         let (client, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
@@ -713,7 +716,7 @@ final class HostSettingsPublished: Sendable {
         #expect(pushed?.xcslotShims == false)
         #expect(try await client.request(.hostSetSetting(HostSettingParams(key: HostSettingKey.poolBudget("xcode"), value: .int(3)))) == .accepted)
         let slotsConfig = URL(fileURLWithPath: xcslotHome).appending(path: "v1/config.json")
-        #expect(PoolConfig.configuredBudget(pool: "xcode", configFile: slotsConfig) == 3)
+        #expect(TestSlotsConfig.budget("xcode", in: slotsConfig) == 3)
         let refused = try await client.request(.hostSetSetting(HostSettingParams(key: "remote.enabled", value: .bool(true))))
         guard case .failure(let error) = refused else { Issue.record("expected a refusal, got \(refused)"); return }
         #expect(error.code == .invalidRequest)

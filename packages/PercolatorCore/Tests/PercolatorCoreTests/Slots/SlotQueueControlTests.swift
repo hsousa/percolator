@@ -1,6 +1,5 @@
 import Foundation
 import PercolatorProtocol
-import Slots
 import SlotsClient
 import Synchronization
 import Testing
@@ -20,7 +19,7 @@ final class FakeSlotQueueControl: SlotQueueControl {
 
     func answer(_ verb: String, with text: String?) { state.withLock { _ = $0.answers.updateValue(text, forKey: verb) } }
 
-    func run(_ request: SlotQueueRequest, store: SlotStore, environment: [String: String]) async -> Data? {
+    func run(_ request: SlotQueueRequest, environment: [String: String]) async -> Data? {
         let verb = request.arguments[0]
         let scripted: String?? = state.withLock {
             $0.requests.append(request)
@@ -177,7 +176,7 @@ final class FakeSlotQueueControl: SlotQueueControl {
         defer { rig.temp.remove() }
         let script = rig.temp.url.appending(path: "xcslot")
         try FakeExecutable.install("#!/bin/sh\necho document\necho why >&2\nexit 1\n", at: script)
-        let output = await XcslotQueueControl(binary: script).run(.status, store: rig.store, environment: ["PATH": "/usr/bin:/bin"])
+        let output = await XcslotQueueControl(binary: script).run(.status, environment: CoverageEnvironment.adding(to: ["PATH": "/usr/bin:/bin"]))
         #expect(output.map { String(decoding: $0, as: UTF8.self) } == "document\n")
     }
 
@@ -227,16 +226,17 @@ final class FakeSlotQueueControl: SlotQueueControl {
         await expectCode(code) { try await monitor.setBudget(pool: "xcode", budget: 2) }
     }
 
-    /// The in-process fallback (no bundled binary) writes through the same logic as the CLI.
-    @Test func theInProcessControlWritesTheBudgetAndReportsACorruptFile() async throws {
+    @Test func theBundledXcslotWritesTheBudgetAndReportsACorruptFile() async throws {
         let rig = try await SlotRig.make()
         defer { rig.temp.remove() }
-        let monitor = SlotMonitor(store: rig.store, sessions: rig.state)
+        let monitor = rig.monitor()
+        let config = rig.store.root.appending(path: "config.json")
         try await monitor.setBudget(pool: "xcode", budget: 6)
-        #expect(PoolConfig.configuredBudget(pool: "xcode", configFile: rig.store.configFile) == 6)
-        try Data("[]".utf8).write(to: rig.store.configFile)
+        #expect(TestSlotsConfig.budget("xcode", in: config) == 6)
+        try Data("[]".utf8).write(to: config)
         await expectCode(.configFileInvalid) { try await monitor.setBudget(pool: "xcode", budget: 2) }
-        #expect(try Data(contentsOf: rig.store.configFile) == Data("[]".utf8))
+        #expect(try Data(contentsOf: config) == Data("[]".utf8))
+        await monitor.shutdown()
     }
 
     @Test func requestsSpellTheCLIsArguments() {
@@ -245,25 +245,27 @@ final class FakeSlotQueueControl: SlotQueueControl {
             == ["prioritize", "/w", "--minutes", "5", "--exclude", "/w/a", "--exclude", "/w/b", "--json", "--api", "1"])
         #expect(SlotQueueRequest.cancel(jobID: "xcode:7").arguments == ["cancel", "xcode:7", "--json", "--api", "1"])
         #expect(SlotQueueRequest.budget(pool: "xcode", budget: 6).arguments == ["budget", "xcode", "6", "--json", "--api", "1"])
-        // Each parses in this build's CLI.
+    }
+
+    /// Each request is one this build's `xcslot` answers with a document (a usage error prints none).
+    @Test func theBundledXcslotAnswersEveryRequest() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let control = XcslotQueueControl(binary: try FixtureSlotStore.binary())
+        let environment = rig.store.environment()
         for request: SlotQueueRequest in [
-            .status, .prioritize(worktree: "/w", minutes: 5, exclude: ["/w/a"]), .cancel(jobID: "xcode:7"), .budget(pool: "-x", budget: 64),
+            .status, .prioritize(worktree: rig.projectPath, minutes: 5, exclude: [rig.worktreePath]), .cancel(jobID: "xcode:7"),
+            .budget(pool: "-x", budget: 64), .timelines,
         ] {
-            #expect(throws: Never.self) { try CLIParse.parse(request.arguments, environment: [:]) }
+            let output = try #require(await control.run(request, environment: environment))
+            #expect(String(decoding: output, as: UTF8.self).contains(#""api":1,"#), "\(request)")
         }
     }
 
-    /// The bundled binary runs on the monitor's store, whatever `XCSLOT_HOME` the environment inherited.
-    @Test func theBundledBinaryRunsOnTheStoresHome() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
-        let script = rig.temp.url.appending(path: "xcslot")
-        try FakeExecutable.install("#!/bin/sh\necho \"$XCSLOT_HOME|$XCSLOT_LIVENESS|$*\"\n", at: script)
-        let control = XcslotQueueControl(binary: script)
-        let output = await control.run(.cancel(jobID: "xcode:7"), store: rig.store, environment: CoverageEnvironment.adding(to: ["XCSLOT_HOME": "/other", "PATH": "/usr/bin:/bin"]))
-        let home = rig.store.root.deletingLastPathComponent().path
-        #expect(output.map { String(decoding: $0, as: UTF8.self) } == "\(home)||cancel xcode:7 --json --api 1\n")
-        let missing = XcslotQueueControl(binary: rig.temp.url.appending(path: "none"))
-        #expect(await missing.run(.status, store: rig.store, environment: [:]) == nil)
+    @Test func aBinaryThatCannotBeRunAnswersNothing() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        #expect(await XcslotQueueControl(binary: temp.url.appending(path: "none")).run(.status, environment: [:]) == nil)
+        #expect(await XcslotQueueControl(binary: nil).run(.status, environment: [:]) == nil)
     }
 }

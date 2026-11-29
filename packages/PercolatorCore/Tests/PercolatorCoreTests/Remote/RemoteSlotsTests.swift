@@ -3,7 +3,6 @@ import Foundation
 import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
-import Slots
 import SlotsClient
 
 /// A fixed queue that counts subscribes.

@@ -1,15 +1,12 @@
 import Foundation
 import os
 import PercolatorProtocol
-import Slots
 import SlotsClient
 
 /// The daemon's own xcslot store (ADR 0030): `XCSLOT_HOME=<home>/xcslot` and its private simulator prefix, set on every
 /// launch (`Daemon.baseEnvironments`) and in the environment every store reader here gets, so the daemon and its agents'
 /// `xcslot` runs always meet in one store, never another home's.
 enum XcslotHome {
-    static let homeVariable = "XCSLOT_HOME"
-
     /// Release `ptr-` (its names from before ADR 0030 keep matching), Debug `ptr-dev-`: a side-by-side pair never
     /// shares a private simulator.
     static func simPrefix(debug: Bool = PercolatorHome.isDebugBuild) -> String { debug ? "ptr-dev-" : "ptr-" }
@@ -18,8 +15,8 @@ enum XcslotHome {
     /// terminal inherits that home's).
     static func applying(to environment: [String: String], home: URL, debug: Bool = PercolatorHome.isDebugBuild) -> [String: String] {
         var environment = environment
-        environment[homeVariable] = home.path
-        environment[SimDestination.prefixVariable] = simPrefix(debug: debug)
+        environment[SlotsEnvironment.home] = home.path
+        environment[SlotsEnvironment.simPrefix] = simPrefix(debug: debug)
         return environment
     }
 
@@ -80,15 +77,15 @@ enum XcslotSimImport {
     /// Where the import reads: the store the daemon's own env names (launchd's: the shared default), unless that is a
     /// Percolator home's (`shims/` or the marker inside: a daemon started from another home's terminal), then the default.
     static func source(environment: [String: String]) -> URL {
-        if let home = environment[XcslotHome.homeVariable], !home.isEmpty {
+        if let home = environment[SlotsEnvironment.home], !home.isEmpty {
             let folder = URL(fileURLWithPath: home, isDirectory: true)
             // `PercolatorPaths.xcslotShims` and `xcslotHome/<markerName>`.
             let isHome = ["shims", markerName].contains {
                 FileManager.default.fileExists(atPath: folder.appending(path: $0).path)
             }
-            if isHome { return SlotStore.defaultRoot(environment: [:]) }
+            if isHome { return SlotsEnvironment.storeRoot(environment: [:]) }
         }
-        return SlotStore.defaultRoot(environment: environment)
+        return SlotsEnvironment.storeRoot(environment: environment)
     }
 
     /// What this home owns, canonical: `home` (its worktree pools) and its sessions' worktrees (archived too: the ownerless

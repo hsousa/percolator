@@ -1,7 +1,6 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
-import Slots
 import SlotsClient
 import Synchronization
 import Testing

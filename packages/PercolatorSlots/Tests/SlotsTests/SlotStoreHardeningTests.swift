@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 @testable import Slots
+import SlotsClient
 import Testing
 
 /// Failure paths: I/O errors never make a live ticket look stale, temp leftovers are swept, watchers clean up.

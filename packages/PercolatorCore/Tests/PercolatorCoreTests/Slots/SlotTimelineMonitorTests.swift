@@ -1,6 +1,5 @@
 import Foundation
 import PercolatorProtocol
-import Slots
 import SlotsClient
 import Synchronization
 import Testing
@@ -23,7 +22,7 @@ final class FakeTimelineStream: SlotTimelineStreaming {
     /// - Parameter script: lines each start prints at once, in order (a start past the script prints nothing yet).
     init(_ script: [[String]] = []) { state.withLock { $0.script = script } }
 
-    func follow(jobID: String, after: String?, store: SlotStore, environment: [String: String]) throws -> SlotWatchChild {
+    func follow(jobID: String, after: String?, environment: [String: String]) throws -> SlotWatchChild {
         let (lines, continuation) = AsyncStream.makeStream(of: String.self)
         let index = try state.withLock { state -> Int in
             if state.refuse > 0 {
@@ -334,10 +333,8 @@ final class FakeTimelineStream: SlotTimelineStreaming {
 
     /// The bundled binary's lines and end reach the follow (`/bin/echo` prints the arguments it was given).
     @Test func theBundledStreamRunsFollowWithItsArguments() async throws {
-        let rig = try await SlotRig.make()
-        defer { rig.temp.remove() }
         let child = try XcslotTimelineStream(binary: URL(fileURLWithPath: "/bin/echo"))
-            .follow(jobID: "vm:2", after: "1.0.0.0.4", store: rig.store, environment: [:])
+            .follow(jobID: "vm:2", after: "1.0.0.0.4", environment: [:])
         var lines: [String] = []
         for await line in child.lines { lines.append(line) }
         #expect(lines == ["follow vm:2 --json --api 1 --after 1.0.0.0.4"])
@@ -349,16 +346,14 @@ final class FakeTimelineStream: SlotTimelineStreaming {
         #expect(SlotQueueRequest.timelines.arguments == ["timelines", "--json", "--api", "1"])
     }
 
-    /// Without a bundled xcslot: the same lines in process, from the store's `live/`.
-    @Test func theInProcessStreamFollowsTheStoresTimeline() async throws {
+    /// The monitor's default stream and list are the bundled `xcslot`'s, on the store its environment names.
+    @Test func theBundledXcslotFollowsTheStoresTimeline() async throws {
         let rig = try await SlotRig.make()
         defer { rig.temp.remove() }
-        let monitor = SlotMonitor(store: rig.store, sessions: rig.state, pollInterval: .milliseconds(20))
+        let monitor = rig.monitor()
         await expectCode(.notFound) { _ = try await monitor.followTimeline("xcode:1") }
-        var writer = try TimelineStore(root: rig.store.root).create(meta: TimelineMeta(
-            pool: "xcode", seq: 1, pid: 4242, label: "l", command: "c", project: "p", worktree: rig.worktreePath, weight: 1, maxRun: nil,
-            maxIdle: nil, startedAt: nil, enqueuedAt: FakeTimelineStream.at, parent: nil
-        ))
+        var writer = try rig.store.timeline(seq: 1, label: "l", worktree: rig.worktreePath)
+        defer { writer.close() }
         try writer.append(lines: ["a"])
         let follow = try await monitor.followTimeline("xcode:1")
         #expect(follow.snapshot.lines == ["a"] && follow.snapshot.meta?.label == "l")
@@ -367,5 +362,6 @@ final class FakeTimelineStream: SlotTimelineStreaming {
         #expect(end.ended == true && end.exit == nil)
         let list = try await monitor.timelines()
         #expect(list.map(\.jobID) == ["xcode:1"] && list.first?.sessionID == rig.worktree.id)
+        await monitor.shutdown()
     }
 }

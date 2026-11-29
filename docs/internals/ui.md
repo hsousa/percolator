@@ -36,6 +36,11 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 - Mac drag previews: SwiftUI's preview renderer draws only shapes (no `Text`/symbols; AppKit-backed views show a yellow 🚫 placeholder), and the system snapshot carries the tree line, so session and project rows pass a bitmap (`SidebarDragImage.render` of `SidebarSessionDragPreview` / `SidebarProjectHeaderView(showsTrunk: false)`).
 - Collapse: per client (`ClientSceneState.collapsedProjectKeys`, dropped by `reconciled(withProjects:)`); a collapsed project lists no rows (`SidebarRow.rows`), quick switch skips it, showing one of its sessions expands it.
 
+## Palette renderer (#1081)
+
+- `Palette/View/` draws the result list, rows and forms for both apps; the Mac `PaletteView` adds field, breadcrumb, host chip, footer and the ⌘K menu (`PaletteActionMenu`), keys through `PalettePanel`.
+- `PaletteGeometry.mac` = the Mac panel's numbers (rows size to text, 6 pt selection, flat sections, choice = a button per option, each with its id). `.touch`: 44 pt rows, grouped section cards with dividers, choice = segmented `Picker` (one id `palette-form-choice-<field>`), trailing chevron on rows whose first action pushes a page or enters a scope (`showsChevron(for:)`).
+
 ## Files preview tab (`Files/Preview/`, #476)
 
 - All rules pure in `FilePreviewPresentation`: kind = magic bytes over extension, text by extension; placeholders `preview-placeholder-<reason>`; toolbar: Open in Default App only This Mac, not failed or gone (host `actions` decide the rest), Save… only remote, Reveal in Files only workspace-relative paths; `keptOffset`/`keptPage`.
@@ -48,6 +53,8 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 - Ids: toolbar ≥ `inlineZoomMinWidth` `simulator-zoom-out|fit|actual|in`, narrower one `simulator-zoom-menu` (items by title); hint `simulator-zoom-hint` (+`-close`) while `pans`.
 - Overlay priority (`SimulatorOverlay.make`): unavailable > fused > notBooted > attachFailed (explicit `attachError`, never keyed off `attachment == nil`) > decodeFailed > elsewhere > connecting > noPicture > none. Recover for fused+attachFailed; Retry/Show Here -> `actions.retryDecode`.
 - Screenshot toast: rules pure in `SimulatorToastFullResolution` (which PNG saves: `simulator-picture.md`). Layout `ViewThatFits` wide, else compact with stacked buttons (never truncated). Saved file: `simulator-toast-saved` (value = path) + Reveal (any host: files are on this Mac).
+- Device group (`SimulatorDeviceGroup`): device laid out UPRIGHT; rotation = `rotationEffect` + `scaleEffect` about centre, rect changes snap (AppKit frames can't ease). Always ONE `SimulatorFramedScreen` (never branch on `.zero`/attachment: a rebuild would reset ring/video view, touch layer, keyboard focus). Touch layer is laid OUTSIDE the device group (AppKit hit-tests ignore SwiftUI transforms) at `SimulatorHitMap.visibleScreenRect` and maps through `SimulatorHitMap` (pane -> zoom⁻¹ -> group⁻¹ -> fold unproject -> DISPLAYED normalised): one pure pipeline, the inverse of the drawing (`SimulatorSurfaceScene`).
+- Fold: drawn screen from `SimulatorFold.target` (never ahead of a swap SpringBoard may not do). Inner screen drawn TWICE while inner (stationary half = picture + the one `simulator-frame`; moving half = accessibility-hidden mirror).
 
 ## Composer toolbar (#1071)
 

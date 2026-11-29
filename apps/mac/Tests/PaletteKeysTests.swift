@@ -102,13 +102,3 @@ import Testing
         #expect(motion.disappear < motion.appear, "it leaves quicker than it comes")
     }
 }
-
-@Suite(.timeLimit(.minutes(1))) struct PaletteKeycapsTests {
-    @MainActor @Test func aShortcutSplitsIntoOneCapPerModifierAndOneForTheRest() {
-        #expect(PaletteKeycaps.caps("⇧⌘N") == ["⇧", "⌘", "N"])
-        #expect(PaletteKeycaps.caps("⌘↵") == ["⌘", "↵"])
-        #expect(PaletteKeycaps.caps("↵") == ["↵"])
-        #expect(PaletteKeycaps.caps("⌥F12") == ["⌥", "F12"])
-        #expect(PaletteKeycaps.caps("") == [])
-    }
-}

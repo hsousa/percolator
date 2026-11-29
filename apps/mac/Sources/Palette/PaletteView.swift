@@ -1,9 +1,9 @@
-import PercolatorClient
 import PercolatorUI
 import SwiftUI
 
-/// The Mac renderer of a `PaletteModel` (#863): field with breadcrumb and host chips, the sections or a pushed page or
-/// the ⌘K action list, and the footer. Keys are the panel's (`PalettePanel`); clicks select and run rows.
+/// The Mac renderer of a `PaletteModel` (#863): field with breadcrumb and host chips, the shared result list
+/// (`PaletteResultsView`, #1081) or a pushed page or the ⌘K action list, and the footer. Keys are the panel's
+/// (`PalettePanel`); clicks select and run rows.
 struct PaletteView: View {
     @Bindable var model: PaletteModel
     @FocusState private var fieldFocused: Bool
@@ -90,51 +90,9 @@ struct PaletteView: View {
             NewSessionView(model: model, draft: draft)
         } else if let draft = model.addProject {
             AddProjectView(draft: draft, openPrivacySettings: draft.isLocal ? Self.openPrivacySettings : nil)
-        } else if model.rows.isEmpty {
-            Text(model.query.isEmpty ? String(localized: "Type to search") : String(localized: "No results"))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityIdentifier("palette-empty")
         } else {
-            rowList
+            PaletteResultsView(model: model)
         }
-    }
-
-    private var rowList: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(model.sections) { section in
-                        if !section.section.title.isEmpty {
-                            Text(section.section.title)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, Spacing.l)
-                                .padding(.top, Spacing.m)
-                                .padding(.bottom, Spacing.xs)
-                                .accessibilityIdentifier("palette-section-\(section.id)")
-                        }
-                        ForEach(section.rows) { row in
-                            PaletteRowView(row: row, selected: row.id == model.selectedID, showsHost: model.hostScope == .all,
-                                           hostName: hostName(row.item.host))
-                                .id(row.id)
-                                .onTapGesture {
-                                    model.selectedID = row.id
-                                    model.handle(.enter)
-                                }
-                        }
-                    }
-                }
-                .padding(Spacing.xs)
-            }
-            .onChange(of: model.selectedID) { _, id in
-                if let id { proxy.scrollTo(id) }
-            }
-        }
-    }
-
-    private func hostName(_ ref: HostRef?) -> String? {
-        ref.flatMap { ref in model.context.hosts.first { $0.ref == ref }?.name }
     }
 
     // MARK: Footer
@@ -177,144 +135,5 @@ struct PaletteView: View {
             PaletteKeycaps(keys: keys)
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// One row: symbol, title with the matched characters emphasised, subtitle, its host when the palette spans hosts, and
-/// its command's shortcut.
-private struct PaletteRowView: View {
-    let row: PaletteRow
-    let selected: Bool
-    let showsHost: Bool
-    let hostName: String?
-
-    var body: some View {
-        HStack(spacing: Spacing.m) {
-            if let symbol = row.item.symbol {
-                Image(systemName: symbol).frame(width: 18)
-            }
-            if let snippet = row.item.snippet {
-                // A transcript hit: its matched line over who said it and where.
-                VStack(alignment: .leading, spacing: Spacing.xxs) {
-                    Text(Self.emphasised(snippet)).lineLimit(1)
-                    if let subtitle = row.item.subtitle {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-            } else {
-                Text(Self.emphasised(row.item.title, offsets: row.match.offsets))
-                    .lineLimit(1)
-                if let subtitle = row.item.subtitle {
-                    Text(subtitle).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            Spacer()
-            if showsHost, let hostName {
-                Text(hostName).font(.caption).foregroundStyle(.secondary)
-            }
-            if let shortcut = row.item.shortcut {
-                PaletteKeycaps(keys: shortcut).accessibilityHidden(true)  // the row's value carries it
-            }
-        }
-        .padding(.horizontal, Spacing.l)
-        .padding(.vertical, Spacing.s)
-        .background(selected ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel([row.item.title, row.item.subtitle, showsHost ? hostName : nil].compactMap(\.self).joined(separator: ", "))
-        .accessibilityValue(row.item.shortcut ?? "")
-        .accessibilityIdentifier("palette-row-\(row.id)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    static func emphasised(_ snippet: PaletteSnippet) -> AttributedString {
-        snippet.runs.reduce(into: AttributedString()) { result, run in
-            var piece = AttributedString(run.text)
-            if run.isMatch {
-                piece.font = .body.bold()
-                piece.backgroundColor = Color.accentColor.opacity(0.25)
-            }
-            result += piece
-        }
-    }
-
-    static func emphasised(_ title: String, offsets: [Int]) -> AttributedString {
-        let marked = Set(offsets)
-        var result = AttributedString()
-        for (offset, character) in title.enumerated() {
-            var piece = AttributedString(String(character))
-            if marked.contains(offset) { piece.font = .body.bold() }
-            result += piece
-        }
-        return result
-    }
-}
-
-/// A pushed form: its fields, the error the last submit returned, and the submit button (↵ submits too).
-private struct PaletteFormView: View {
-    @Bindable var model: PaletteModel
-    let form: PaletteForm
-    @FocusState private var focused: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let validation = model.formValidation
-        VStack(alignment: .leading, spacing: Spacing.l) {
-            ForEach(model.visibleFormFields) { field in
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text(field.label).font(.callout).foregroundStyle(.secondary)
-                    switch field.kind {
-                    case .text:
-                        // The prompt: what the form suggested for this value (a new worktree's branch), else its own.
-                        TextField(field.placeholder, text: binding(field.id), prompt: Text(model.formPlaceholders[field.id] ?? field.placeholder))
-                            .textFieldStyle(.roundedBorder)
-                            .focused($focused, equals: field.id)
-                            .accessibilityIdentifier("palette-form-field-\(field.id)")
-                    case .choice(let options):
-                        // A button per option (each keeps its own id, which a segmented `Picker` doesn't).
-                        ControlGroup {
-                            ForEach(options) { option in
-                                let selected = model.formValues[field.id] == option.id
-                                Button { model.formValues[field.id] = option.id } label: { Text(option.title) }
-                                    .tint(selected ? .accentColor : nil)
-                                    .accessibilityAddTraits(selected ? .isSelected : [])
-                                    .accessibilityIdentifier("palette-form-choice-\(field.id)-\(option.id)")
-                            }
-                        }
-                        .fixedSize()
-                    }
-                    if let problem = validation.problems[field.id] {
-                        Text(problem)
-                            .font(.caption)
-                            .foregroundStyle(.statusError)
-                            .transition(.opacity)
-                            .accessibilityIdentifier("palette-form-problem-\(field.id)")
-                    }
-                }
-                .transition(.opacity)
-            }
-            if let error = model.formError {
-                Text(error).foregroundStyle(.statusError).transition(.opacity).accessibilityIdentifier("palette-form-error")
-            }
-            HStack {
-                Spacer()
-                Button(form.submitTitle) { model.handle(.enter) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(model.isSubmitting || !validation.canSubmit)
-                    .accessibilityIdentifier("palette-form-submit")
-            }
-        }
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: validation.problems)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.visibleFormFields.map(\.id))
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.formError)
-        .padding(Spacing.xl)
-        // The model owns which field is focused (⇥ / ⇧⇥ come through the panel's keys); the view mirrors it.
-        .onAppear { Task { @MainActor in focused = model.formFocus } }
-        .onChange(of: model.formFocus) { _, id in focused = id }
-        .onChange(of: focused) { _, id in if let id { model.formFocus = id } }
-    }
-
-    private func binding(_ id: String) -> Binding<String> {
-        Binding(get: { model.formValues[id] ?? "" }, set: { model.formValues[id] = $0 })
     }
 }

@@ -1,21 +1,24 @@
-import PercolatorUI
 import SwiftUI
 
 /// A shortcut as keys, the same everywhere in the palette (rows, the ⌘K menu, the footer): one cap per modifier (⌘ ⇧ ⌥ ⌃)
 /// and one for the rest ("N", "↵", "F12"), in the regular face (the monospaced one draws ↵ tiny and runs keys together).
-struct PaletteKeycaps: View {
+public struct PaletteKeycaps: View {
     let keys: String
+
+    public init(keys: String) {
+        self.keys = keys
+    }
 
     private static let modifiers: Set<Character> = ["⌘", "⇧", "⌥", "⌃"]
 
     /// "⇧⌘N" -> ["⇧", "⌘", "N"]; "⌘↵" -> ["⌘", "↵"].
-    static func caps(_ keys: String) -> [String] {
+    public static func caps(_ keys: String) -> [String] {
         let leading = keys.prefix { modifiers.contains($0) }
         let rest = String(keys.dropFirst(leading.count))
         return leading.map(String.init) + (rest.isEmpty ? [] : [rest])
     }
 
-    var body: some View {
+    public var body: some View {
         HStack(spacing: 3) {
             ForEach(Array(Self.caps(keys).enumerated()), id: \.offset) { _, key in
                 Text(key)

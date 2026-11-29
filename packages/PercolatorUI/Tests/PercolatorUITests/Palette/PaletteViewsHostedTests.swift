@@ -1,0 +1,98 @@
+#if os(macOS)
+import AppKit
+import PercolatorProtocol
+import SwiftUI
+import Testing
+@testable import PercolatorUI
+
+/// The shared palette views (#1081) laid out at each geometry. Their ids and clicks: `CommandPaletteUITests`,
+/// `PalettePluginsUITests` (Mac app).
+@MainActor @Suite(.timeLimit(.minutes(1))) struct PaletteViewsHostedTests {
+    @Test func aTouchRowIsAFullTargetAndTallerThanTheMacOne() {
+        let row = PaletteRow(item: PaletteItem(id: "r", title: "Open", symbol: "doc", section: "s", actions: []),
+                             match: PaletteMatch(tier: .prefix, offsets: [0]))
+        func height(_ geometry: PaletteGeometry) -> CGFloat {
+            let view = PaletteRowView(row: row, selected: false, showsHost: false, hostName: nil)
+                .environment(\.paletteGeometry, geometry)
+                .frame(width: 400)
+            return NSHostingView(rootView: view).fittingSize.height
+        }
+        #expect(height(.touch) >= 44)
+        #expect(height(.mac) < height(.touch))
+        #expect(height(.mac) > 0)
+    }
+
+    @Test(arguments: [PaletteGeometry.mac, .touch])
+    func aFormWithAChoiceItsProblemAndItsRefusalLaysOutAtEitherGeometry(geometry: PaletteGeometry) async {
+        let form = PaletteForm(
+            fields: [
+                PaletteFormField(id: "where", label: "Workspace", initial: "a",
+                                 kind: .choice([.init(id: "a", title: "Same"), .init(id: "b", title: "New worktree")])),
+                PaletteFormField(id: "name", label: "Name", initial: "x"),
+            ],
+            submitTitle: "Fork",
+            validate: { _ in PaletteFormValidation(problems: ["name": "Taken"]) }
+        ) { _ in "Refused" }
+        let model = PaletteModel(plugins: [], context: PaletteContext(windowHost: .local, hosts: []),
+                                 page: PalettePage(id: "f", title: "Fork", content: .form(form)))
+        #expect(model.handle(.enter))
+        #expect(await waitFor { model.formError == "Refused" })
+        let hosting = NSHostingView(rootView: PaletteFormView(model: model, form: form).environment(\.paletteGeometry, geometry))
+        let window = TestWindow(width: 500, height: 300)
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        #expect(hosting.fittingSize.height > 0)
+        #expect(model.formValues["where"] == "a")
+        #expect(model.formValidation.problems == ["name": "Taken"])
+        window.contentView = nil
+    }
+
+    @Test func theResultListLaysOutGroupedOnTouch() {
+        let stub = StubPalettePlugin(sections: [PaletteModelTests.commands, PaletteModelTests.sessions])
+        stub.instant = [
+            PaletteItem(id: "a", title: "Open", section: PaletteModelTests.commands.id,
+                        actions: [PaletteAction(id: "go", title: "Go", effect: .enterScope("x"))]),
+            PaletteItem(id: "b", title: "Other", section: PaletteModelTests.sessions.id, actions: []),
+        ]
+        let model = PaletteModel(plugins: [stub], context: PaletteContext(windowHost: .local, hosts: []))
+        model.query = "o"
+        #expect(model.rows.count == 2)
+        #expect(model.sections.count == 2)
+        for geometry in [PaletteGeometry.mac, .touch] {
+            let hosting = NSHostingView(rootView: PaletteResultsView(model: model).environment(\.paletteGeometry, geometry))
+            let window = TestWindow(width: 500, height: 300)
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            #expect(hosting.bounds.height > 0)
+            window.contentView = nil
+        }
+    }
+
+    @Test func aTranscriptHitRowWithHostAndShortcutLaysOut() {
+        let item = PaletteItem(id: "hit", title: "Fix", subtitle: "You · Session", symbol: "text.bubble", section: "s",
+                               host: .local, shortcut: "⇧⌘N", actions: [],
+                               snippet: PaletteSnippet(text: "fix the bug", matches: [HistorySearchMatch(start: 8, length: 3)]))
+        let row = PaletteRow(item: item, match: PaletteMatch(tier: .all, offsets: []))
+        for geometry in [PaletteGeometry.mac, .touch] {
+            let view = PaletteRowView(row: row, selected: true, showsHost: true, hostName: "This Mac")
+                .environment(\.paletteGeometry, geometry)
+                .frame(width: 400)
+            #expect(NSHostingView(rootView: view).fittingSize.height > 0)
+        }
+    }
+
+    @Test func anEmptyListSaysWhetherToTypeOrThatNothingMatched() {
+        let model = PaletteModel(plugins: [], context: PaletteContext(windowHost: .local, hosts: []))
+        for query in ["", "zzz"] {
+            model.query = query
+            #expect(model.rows.isEmpty)
+            let hosting = NSHostingView(rootView: PaletteResultsView(model: model))
+            let window = TestWindow(width: 500, height: 300)
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            #expect(hosting.bounds.height > 0)
+            window.contentView = nil
+        }
+    }
+}
+#endif

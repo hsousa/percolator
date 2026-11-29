@@ -81,6 +81,9 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - A11y: text block = `SidebarRowLeaf`, always `.ignore` with combined label/id/value/help, never flips type; controls are siblings (approval buttons below, header `+` in an overlay over a hidden slot copy, chevron `project-collapse-<name>`). `ProjectTile(accessibilityID:)` value element must be `.isStaticText` or XCUITest reads "".
 - `ProjectTile` image keys include host+project+pixels+token (tokens collide across projects/hosts); preview decodes under a distinct `preview\n...` key. Decoded images live in `DecodedImageLRU` (count-bounded), never `NSCache` (evicts at will; a preview without bytes relies on a hit, #593).
 
+## Palette (`Palette/`)
+- Logic pure (`PaletteModel`, plugins, forms); renderer shared (#1081, `Palette/View/`: `PaletteResultsView`, `PaletteRowView`, `PaletteFormView`, `PaletteKeycaps`): hosts own field, footer, keys and presentation. Sizes only from `\.paletteGeometry` (`.mac` default, `.touch`), never a host-differing literal. Ids `palette-*` set in the views.
+
 ## Files tab (`Files/`)
 - Everything shown is pure `FilePresentation` (sidebar/body/header); tree selection via `FileTreeModel.choose`. Folder rows are `.selectionDisabled` (click toggles via tap; ↑/↓ skip folders); row ids `files-row-<path>` (truncation notes use `files-truncated-<dir>` so no entry name collides).
 - Preview tab (`Files/Preview/`, #476): all rules pure in `FilePreviewPresentation`; PDF id on the `PDFView`, never the wrapper. Read `docs/internals/ui.md` Files preview before changing kinds, toolbar actions or PDF/image views.
@@ -88,8 +91,8 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 ## Simulator (`Simulator/`)
 - `RingReader` is the app's copy of Core `FrameRing` (UI can't import Core): keep both in step, constants shared via Protocol `SimulatorRingLayout`. Size checks use `>=` never `==` (macOS page-rounds). Never create/unlink; `shm_open` via dlsym (2-arg).
 - Frames never rotated by renderer or ring header (worker writes 0): rotation = `pictureDegrees(deviceState)` only, shared by picture, device group, touch layer.
-- Device group (`SimulatorDeviceGroup`): device laid out UPRIGHT; rotation = `rotationEffect` + `scaleEffect` about centre, rect changes snap (AppKit frames can't ease). Always ONE `SimulatorFramedScreen` (never branch on `.zero`/attachment: a rebuild would reset ring/video view, touch layer, keyboard focus). Touch layer is laid OUTSIDE the device group (AppKit hit-tests ignore SwiftUI transforms) at `SimulatorHitMap.visibleScreenRect` and maps through `SimulatorHitMap` (pane -> zoom⁻¹ -> group⁻¹ -> fold unproject -> DISPLAYED normalised): one pure pipeline, the inverse of the drawing (`SimulatorSurfaceScene`).
-- Read `docs/internals/ui.md` Simulator before changing zoom, ids, overlay priority or the screenshot toast.
-- Fold (#292): drawn screen from `SimulatorFold.target` (never ahead of a swap SpringBoard may not do), sequenced by `SimulatorFoldDriver`; lit != drawn = `pending` (input gated). Inner screen drawn TWICE while inner (stationary half = picture + the one `simulator-frame`; moving half = accessibility-hidden mirror). Read `docs/internals/simulator-picture.md` before changing zoom, fold drawing, bends, the mirror or pending.
+- Device group (`SimulatorDeviceGroup`): always ONE `SimulatorFramedScreen` (a rebuild resets ring/video, touch layer, focus); touch layer outside the group, mapped only through pure `SimulatorHitMap` (inverse of the drawing).
+- Read `docs/internals/ui.md` Simulator before changing zoom, ids, overlay priority, the screenshot toast, the device group or touch mapping.
+- Fold (#292): drawn screen = `SimulatorFold.target`, sequenced by `SimulatorFoldDriver`, lit != drawn = `pending` (input gated). Read `docs/internals/simulator-picture.md` before changing zoom, fold drawing, bends, the mirror or pending.
 - Overlays only via `SimulatorOverlay.make`; attachFailed from an explicit `attachError`, never `attachment == nil`. Screenshot toast rules pure in `SimulatorToastFullResolution`, never truncated.
 - `RingRenderer`: callbacks re-checked against `generation`, never under the lock. Surfaces, timer, perf run: `docs/internals/simulator-picture.md`.

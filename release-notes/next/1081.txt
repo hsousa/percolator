@@ -1,0 +1,1 @@
+INTERNAL: The palette's result list, rows and forms moved to PercolatorUI with Mac and touch geometry, ready for iOS. (#1081)

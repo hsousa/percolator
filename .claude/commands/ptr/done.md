@@ -8,7 +8,7 @@ Integrate the current branch straight into `main` and push. **Never open a PR. D
 
 ## 1. Preconditions
 
-- `git branch --show-current`: refuse on `main`/`master`. Never integrate a branch you didn't create (`claude/<n>-…`, or the branch of the Percolator session (`wt-NN` slot) you work in, named by the daemon, #835).
+- `git branch --show-current`: refuse on `main`/`master`. Never integrate a branch you didn't create (`claude/<n>-…`, or the branch of the Percolator session (`ptr-NN` or older `wt-NN` slot) you work in, named by the daemon, #835).
 - Issue numbers: from the branch name (`claude/<n>-…`, a slot's `<n>-…`) and every `(#N)` in `git log --oneline main..HEAD`. If none, create the issue with `/ptr:create-issue`, then add `(#N)` to each subject via the squash in step 4.
 - `git status`: a dirty tree is not a stop. Run the `/ptr:commit` flow first (one commit, `type: description (#issue)`, no tests: step 3 verifies), then continue.
 - Release note: for every issue number found, check that `release-notes/next/` has a fragment covering it (`grep -l "#<n>" release-notes/next/*.txt`, also matches merged `(#1, #2)` lines, or compiled `release-notes/<platform>/*.md`). Missing → run the `/ptr:release-note <n>` flow (`INTERNAL` when the change is invisible to every shipped platform), commit the fragment with the change as its own commit tagged `(#<n>)` so step 4 folds it in. Never ask; the note is always created.
@@ -92,7 +92,7 @@ For every issue in the squashed history: `gh issue close <n> -R hsousa/percolato
 ```bash
 git fetch origin main
 git switch "worktree-$(basename "$TOPLEVEL")" && git reset --hard origin/main   # Claude Code worktree (.claude/worktrees/ptr-N)
-git switch --detach origin/main                                              # no such branch: Percolator wt-NN slot (#817)
+git switch --detach origin/main                                              # no such branch: Percolator ptr-NN / wt-NN slot (#817)
 git branch -D "$BRANCH"
 ```
 Run the second line only when the first's `switch` fails. Never create a base branch in a Percolator slot: the session follows HEAD, a detached one owns nothing to leak.

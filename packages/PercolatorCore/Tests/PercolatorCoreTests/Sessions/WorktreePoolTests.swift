@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-/// The worktree pool (#748, ADR 0015): stable `wt-NN` slots released at archive and recycled by the next create.
+/// The worktree pool (#748, ADR 0015): stable `ptr-NN` slots released at archive and recycled by the next create.
 @Suite(.timeLimit(.minutes(1))) struct WorktreePoolTests {
     struct Rig {
         let f: ManagerFixture
@@ -48,7 +48,7 @@ import Testing
         defer { r.f.temp.remove() }
         let session = try await create(r, "first")
         let slotPath = try path(session)
-        #expect(URL(fileURLWithPath: slotPath).lastPathComponent == "wt-01")
+        #expect(URL(fileURLWithPath: slotPath).lastPathComponent == "ptr-01")
         guard case let .worktree(_, branch, _, owned) = session.workspace else { return }
         #expect(branch == "first" && owned)
         #expect(await slots(r) == [WorktreePoolSlot(path: slotPath, releasedAt: nil)])
@@ -56,7 +56,7 @@ import Testing
         let file = WorktreePoolFile.url(in: r.f.paths.projectDirectory(r.project.id))
         #expect(WorktreePoolFile.load(file) == [WorktreePoolSlot(path: slotPath, releasedAt: nil)])
         let second = try await create(r, "second")
-        #expect(URL(fileURLWithPath: try path(second)).lastPathComponent == "wt-02")
+        #expect(URL(fileURLWithPath: try path(second)).lastPathComponent == "ptr-02")
     }
 
     @Test func archiveThenCreateRecyclesTheSlotAtTheMainCheckoutsBase() async throws {
@@ -145,7 +145,7 @@ import Testing
         let second = try await create(r, "second")
         let secondURL = try url(second)
         // The broken folder's name is skipped while its trashed copy waits for deletion: its cleanup deletes artifacts by path.
-        #expect(secondURL.lastPathComponent == "wt-02")
+        #expect(secondURL.lastPathComponent == "ptr-02")
         #expect(!FileManager.default.fileExists(atPath: broken.path))
         #expect(try await WorktreeService().currentBranch(worktree: secondURL) == "second")
         #expect(await slots(r).map(\.path) == [secondURL.canonicalized.path])
@@ -189,8 +189,43 @@ import Testing
         _ = try await archive(r, first)
         let before = await slots(r)
         let preview = try await r.manager.previewWorkspace(SessionPreviewParams(projectID: r.project.id, name: "next", workspace: nil))
-        #expect(preview.directoryName == "wt-01" && preview.branch == "next")
+        #expect(preview.directoryName == "ptr-01" && preview.branch == "next")
         #expect(await slots(r) == before)
+    }
+
+    // MARK: Legacy `wt-NN` slots
+
+    /// A free pooled slot under the name slots had before `ptr-NN`, as reconcile finds it.
+    func legacySlot(_ r: Rig) async throws -> URL {
+        let root = r.f.paths.worktreesRoot.appending(path: "snout", directoryHint: .isDirectory)
+        let slot = root.appending(path: "wt-01", directoryHint: .isDirectory)
+        try await GitFixture.git(["worktree", "add", "--detach", slot.path], in: r.repo)
+        await r.manager.reconcileWorktreePools()
+        return slot
+    }
+
+    @Test func aLegacySlotIsAdoptedAndRecycledWhereItIs() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let slot = try await legacySlot(r)
+        #expect(await slots(r) == [WorktreePoolSlot(path: slot.canonicalized.path, releasedAt: ManagerFixture.now)])
+        let first = try await create(r, "first")
+        #expect(try url(first).canonicalized.path == slot.canonicalized.path)
+        // Only a new folder gets the new name.
+        let second = try await create(r, "second")
+        #expect(try url(second).lastPathComponent == "ptr-01")
+    }
+
+    @Test func unarchiveAfterALegacySlotWasPrunedMakesANewSlot() async throws {
+        let r = try await rig(repoConfig: #"{"worktrees": {"reuse": {"maxFree": 0}}}"#)
+        defer { r.f.temp.remove() }
+        let slot = try await legacySlot(r)
+        let (session, used) = try await archivedWithWork(r)
+        #expect(used.canonicalized.path == slot.canonicalized.path)
+        #expect(!FileManager.default.fileExists(atPath: slot.path))
+        let restored = try await unarchive(r, session)
+        #expect(try url(restored).lastPathComponent == "ptr-01")
+        #expect(try await WorktreeService().currentBranch(worktree: try url(restored)) == "wip")
     }
 
     // MARK: Release
@@ -309,7 +344,7 @@ import Testing
         #expect(try url(taker).canonicalized.path == slot.canonicalized.path)
         let restored = try await unarchive(r, session)
         let other = try url(restored)
-        #expect(other.lastPathComponent == "wt-02")
+        #expect(other.lastPathComponent == "ptr-02")
         #expect(try await WorktreeService().currentBranch(worktree: other) == "wip")
         #expect(exists(other, "work.txt"))
         // The taker's slot is untouched.
@@ -345,7 +380,7 @@ import Testing
         #expect(await slots(r).isEmpty)
         let restored = try await unarchive(r, session)
         let fresh = try url(restored)
-        #expect(fresh.lastPathComponent == "wt-02", "the pruned slot's path is retired this run")
+        #expect(fresh.lastPathComponent == "ptr-02", "the pruned slot's path is retired this run")
         #expect(try await WorktreeService().currentBranch(worktree: fresh) == "wip")
         #expect(exists(fresh, "work.txt"))
     }
@@ -360,7 +395,7 @@ import Testing
         #expect(error?.code == .worktreeMissing)
         #expect(await r.f.store.session(session.id)?.status == .archived)
         #expect(await slots(r) == before)
-        #expect(!FileManager.default.fileExists(atPath: slot.deletingLastPathComponent().appending(path: "wt-02").path))
+        #expect(!FileManager.default.fileExists(atPath: slot.deletingLastPathComponent().appending(path: "ptr-02").path))
     }
 
     @Test func aFailedSaveGivesTheSlotBackAndDeletesTheBranchItMade() async throws {
@@ -567,9 +602,9 @@ import Testing
         _ = try await r.f.store.updateSession(gone.id) { $0.status = .archived }
         // Archived without the pool knowing (an older daemon): its slot is still marked held.
         _ = try await r.f.store.updateSession(stale.id) { $0.status = .archived }
-        // A registered `wt-NN` the pool never heard of (its file was lost).
+        // A registered `ptr-NN` the pool never heard of (its file was lost).
         let root = goneURL.deletingLastPathComponent()
-        let unknown = root.appending(path: "wt-07", directoryHint: .isDirectory)
+        let unknown = root.appending(path: "ptr-07", directoryHint: .isDirectory)
         try await GitFixture.git(["worktree", "add", "--detach", unknown.path], in: r.repo)
         // A registered worktree with another name is never adopted.
         let other = root.appending(path: "custom", directoryHint: .isDirectory)
@@ -577,14 +612,14 @@ import Testing
 
         await r.manager.reconcileWorktreePools()
         let byName = Dictionary(uniqueKeysWithValues: await slots(r).map { ($0.name, $0) })
-        #expect(Set(byName.keys) == ["wt-01", "wt-03", "wt-07"])
-        #expect(byName["wt-01"]?.isFree == false)
-        #expect(byName["wt-03"]?.releasedAt == ManagerFixture.now)
-        #expect(byName["wt-07"]?.releasedAt == ManagerFixture.now)
-        #expect(try path(held).hasSuffix("wt-01"))
+        #expect(Set(byName.keys) == ["ptr-01", "ptr-03", "ptr-07"])
+        #expect(byName["ptr-01"]?.isFree == false)
+        #expect(byName["ptr-03"]?.releasedAt == ManagerFixture.now)
+        #expect(byName["ptr-07"]?.releasedAt == ManagerFixture.now)
+        #expect(try path(held).hasSuffix("ptr-01"))
         // Git forgot the removed folder, so its name can be a slot again.
         let listed = try await WorktreeService().list(repository: r.repo).map { URL(fileURLWithPath: $0.path).lastPathComponent }
-        #expect(!listed.contains("wt-02"))
+        #expect(!listed.contains("ptr-02"))
     }
 
     @Test func reconcileDropsAPoolFolderGitNoLongerListsButLeavesItAlone() async throws {
@@ -600,7 +635,7 @@ import Testing
         #expect(exists(slot, "work.txt"))
         // Never a new slot's folder either.
         let next = try await create(r, "next")
-        #expect(try url(next).lastPathComponent == "wt-02")
+        #expect(try url(next).lastPathComponent == "ptr-02")
     }
 
     @Test func reconcileNeverFreesADirtySlotNobodyLiveHolds() async throws {
@@ -611,8 +646,8 @@ import Testing
         try GitFixture.write("wip\n", to: "wip.txt", in: slot)
         // Archived without a release (an older daemon, or an adopter that left it): still held, with uncommitted work.
         _ = try await r.f.store.updateSession(session.id) { $0.status = .archived }
-        // An unknown dirty `wt-NN` isn't adopted either.
-        let unknown = slot.deletingLastPathComponent().appending(path: "wt-05", directoryHint: .isDirectory)
+        // An unknown dirty `ptr-NN` isn't adopted either.
+        let unknown = slot.deletingLastPathComponent().appending(path: "ptr-05", directoryHint: .isDirectory)
         try await GitFixture.git(["worktree", "add", "--detach", unknown.path], in: r.repo)
         try GitFixture.write("wip\n", to: "wip.txt", in: unknown)
         await r.manager.reconcileWorktreePools()
@@ -688,7 +723,7 @@ import Testing
         #expect(error?.code == .branchCheckedOut)
         #expect(await slots(r).isEmpty)
         let root = r.f.paths.worktreesRoot.appending(path: "snout", directoryHint: .isDirectory)
-        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "wt-01").path))
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "ptr-01").path))
     }
 
     @Test func aBranchCheckedOutBeforeARecycleGivesTheSlotBack() async throws {
@@ -777,7 +812,7 @@ import Testing
         _ = try await archive(r, first)
         try await GitFixture.git(["worktree", "lock", try path(first)], in: r.repo)
         let second = try await create(r, "second")
-        #expect(try url(second).lastPathComponent == "wt-02")
+        #expect(try url(second).lastPathComponent == "ptr-02")
         #expect(await slots(r).first { $0.path == (try? url(first).canonicalized.path) }?.isFree == true)
     }
 
@@ -794,7 +829,7 @@ import Testing
             try? FileManager.default.removeItem(at: slot.appending(path: ".git"))
         }
         let second = try await create(r, "second")
-        #expect(try url(second).lastPathComponent == "wt-02")
+        #expect(try url(second).lastPathComponent == "ptr-02")
         #expect(await slots(r).first { $0.path == slot.canonicalized.path }?.isFree == true)
         #expect(FileManager.default.fileExists(atPath: slot.path))
     }
@@ -861,7 +896,7 @@ import Testing
         let root = try url(source).deletingLastPathComponent()
         try FileManager.default.createDirectory(at: root.appending(path: "try"), withIntermediateDirectories: true)
         let fork = try await r.f.fork(source, workspace: .newWorktree(branch: "fork/try"), name: "try").session
-        #expect(try url(fork).lastPathComponent == "wt-02")
+        #expect(try url(fork).lastPathComponent == "ptr-02")
     }
 
     // MARK: Project removal
@@ -892,24 +927,24 @@ import Testing
         let temp = try TempDir()
         defer { temp.remove() }
         let url = temp.url.appending(path: "p/\(WorktreePoolFile.name)")
-        let slots = [WorktreePoolSlot(path: "/w/wt-01", releasedAt: nil), WorktreePoolSlot(path: "/w/wt-02", releasedAt: Date(timeIntervalSince1970: 1_000))]
+        let slots = [WorktreePoolSlot(path: "/w/ptr-01", releasedAt: nil), WorktreePoolSlot(path: "/w/ptr-02", releasedAt: Date(timeIntervalSince1970: 1_000))]
         try WorktreePoolFile.save(slots, to: url)
         #expect(WorktreePoolFile.load(url) == slots)
     }
 
     @Test func aMalformedSlotIsDroppedAlone() throws {
         let slots = try load(#"""
-        {"version": 1, "slots": [{"path": "/w/wt-01"}, {"path": 3}, {"nope": true}, {"path": "relative"},
-         {"path": "/w/wt-02", "releasedAt": "not a date"}, {"path": "/w/wt-03", "releasedAt": "2026-01-01T00:00:00Z"},
-         {"path": "/w/wt-01", "releasedAt": "2026-01-01T00:00:00Z"}]}
+        {"version": 1, "slots": [{"path": "/w/ptr-01"}, {"path": 3}, {"nope": true}, {"path": "relative"},
+         {"path": "/w/ptr-02", "releasedAt": "not a date"}, {"path": "/w/ptr-03", "releasedAt": "2026-01-01T00:00:00Z"},
+         {"path": "/w/ptr-01", "releasedAt": "2026-01-01T00:00:00Z"}]}
         """#)
-        #expect(slots.map(\.path) == ["/w/wt-01", "/w/wt-03"])
+        #expect(slots.map(\.path) == ["/w/ptr-01", "/w/ptr-03"])
         #expect(slots[0].releasedAt == nil)
     }
 
     @Test func aNewerVersionYieldsTheSlotsItCanRead() throws {
-        let slots = try load(#"{"version": 9, "future": {}, "slots": [{"path": "/w/wt-01", "releasedAt": "2026-01-01T00:00:00Z", "extra": 1}]}"#)
-        #expect(slots.map(\.path) == ["/w/wt-01"])
+        let slots = try load(#"{"version": 9, "future": {}, "slots": [{"path": "/w/ptr-01", "releasedAt": "2026-01-01T00:00:00Z", "extra": 1}]}"#)
+        #expect(slots.map(\.path) == ["/w/ptr-01"])
     }
 
     @Test func garbageAndMissingFilesReadEmpty() throws {
@@ -925,9 +960,12 @@ import Testing
     }
 
     @Test func slotNames() {
-        #expect(WorktreePoolFile.slotName(1) == "wt-01" && WorktreePoolFile.slotName(123) == "wt-123")
+        #expect(WorktreePoolFile.slotName(1) == "ptr-01" && WorktreePoolFile.slotName(123) == "ptr-123")
+        #expect(WorktreePoolFile.isSlotName("ptr-01") && WorktreePoolFile.isSlotName("ptr-100"))
+        #expect(!WorktreePoolFile.isSlotName("ptr-1") && !WorktreePoolFile.isSlotName("ptr-ab") && !WorktreePoolFile.isSlotName("743-issue"))
+        #expect(!WorktreePoolFile.isSlotName("ptr-٠١"))
+        // Slots made before `ptr-NN` stay slots.
         #expect(WorktreePoolFile.isSlotName("wt-01") && WorktreePoolFile.isSlotName("wt-100"))
-        #expect(!WorktreePoolFile.isSlotName("wt-1") && !WorktreePoolFile.isSlotName("wt-ab") && !WorktreePoolFile.isSlotName("743-issue"))
-        #expect(!WorktreePoolFile.isSlotName("wt-٠١"))
+        #expect(!WorktreePoolFile.isSlotName("wt-1") && !WorktreePoolFile.isSlotName("wt-ab") && !WorktreePoolFile.isSlotName("ptrwt-01"))
     }
 }

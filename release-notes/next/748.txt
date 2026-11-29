@@ -1,1 +1,1 @@
-INTERNAL: New worktree sessions reuse pooled wt-NN folders, so their build caches start warm. (#748)
+INTERNAL: New worktree sessions reuse pooled ptr-NN folders, so their build caches start warm. (#748, #1022)

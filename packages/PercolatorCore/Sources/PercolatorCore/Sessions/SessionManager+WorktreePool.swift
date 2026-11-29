@@ -4,7 +4,7 @@ import os
 
 /// How a planned worktree uses the pool (#748): nil in a plan = a per-session folder (reuse off).
 struct SlotUse: Sendable {
-    /// True: an existing free slot is switched over (`recycleSlot`); false: a new `wt-NN` gets `git worktree add`.
+    /// True: an existing free slot is switched over (`recycleSlot`); false: a new `ptr-NN` gets `git worktree add`.
     var recycle: Bool
     /// The slot's `releasedAt` before this create reserved it, restored when the create gives it back untouched.
     var previousReleasedAt: Date?
@@ -12,7 +12,7 @@ struct SlotUse: Sendable {
     var wipe: [String]
 }
 
-/// The worktree pool (#748, ADR 0015): stable `wt-NN` folders reused across sessions so build caches stay warm.
+/// The worktree pool (#748, ADR 0015): stable `ptr-NN` folders reused across sessions so build caches stay warm.
 /// State per project in `worktree-pool.json`; held = `releasedAt == nil`. All pool mutations run on the actor without an
 /// await between reading and writing the slot list, and the file is written synchronously, so writes never reorder.
 extension SessionManager {
@@ -99,7 +99,7 @@ extension SessionManager {
     }
 
     /// The slot a new worktree goes to: the most recently released free slot still on disk, else the lowest unused
-    /// `wt-NN` under `root`. `reserve` marks it held (callers hold the project's create slot); false only peeks (preview).
+    /// `ptr-NN` under `root`. `reserve` marks it held (callers hold the project's create slot); false only peeks (preview).
     func pickSlot(
         project: ProjectID, root: URL, registered: [WorktreeInfo], reserve: Bool, wipe: [String], freshOnly: Bool = false
     ) async -> (directory: URL, use: SlotUse) {
@@ -165,7 +165,7 @@ extension SessionManager {
     }
 
     /// Makes the reserved slot `directory` the new worktree and returns where it ended up. A recycled slot that fails any
-    /// git step is trashed and a new `wt-NN` is made instead. A `baseRef` that doesn't resolve fails the create with the
+    /// git step is trashed and a new `ptr-NN` is made instead. A `baseRef` that doesn't resolve fails the create with the
     /// slot given back untouched; so does an existing branch checked out elsewhere meanwhile.
     func makeSlot(
         _ directory: URL, use: SlotUse, project: Project, newBranch: String?, baseRef: String?, existingBranch: String?
@@ -334,7 +334,7 @@ extension SessionManager {
 
     /// Startup, before serving: each git project's pool against `git worktree list` and the sessions. Held = a non-archived
     /// session works in it. A slot whose folder is gone or that git no longer lists is dropped from the pool (its folder,
-    /// if any, left alone: it may be someone's work); a registered `wt-NN` in the project's worktree folder the pool
+    /// if any, left alone: it may be someone's work); a registered slot name in the project's worktree folder the pool
     /// doesn't know is adopted. Nobody's slot with uncommitted changes (an archived session kept it, an adopter left it)
     /// is never made free: a recycle would discard them. It leaves the pool, its folder untouched.
     public func reconcileWorktreePools() async {
@@ -444,7 +444,7 @@ extension SessionManager {
         }
     }
 
-    /// A slot path the pool no longer lists whose folder is gone (pruned or trashed): a `wt-NN` in the project's
+    /// A slot path the pool no longer lists whose folder is gone (pruned or trashed): a slot name in the project's
     /// worktree folder. Legacy name-derived folders never match.
     private func isPrunedSlot(_ path: String, of project: Project) async -> Bool {
         let url = URL(fileURLWithPath: path, isDirectory: true)

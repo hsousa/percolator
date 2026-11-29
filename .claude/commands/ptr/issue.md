@@ -22,7 +22,7 @@ gh project item-edit --project-id PVT_kwHOAB-B8s4BnzZj --id "$ITEM_ID" \
   --field-id PVTSSF_lAHOAB-B8s4BnzZjzhmWVLU --single-select-option-id 47fc9ee4
 ```
 
-- Branch: `git fetch origin main`. On `main` (main checkout): `git pull --ff-only`. On a worktree base branch (`worktree-<dir>`, holds nothing): `git reset --hard origin/main`. Then `git switch -c claude/<n>-<slug>`. Already on a `claude/` branch → ask whether to continue on it. Any other branch in a worktree is a Percolator session's own (`wt-NN` slot, #817): keep its name (the daemon names it from the issue, #835; never `git branch -m`, never `switch -c`: a second branch strands the session's); if `git log origin/main..HEAD` is empty and the tree is clean, `git reset --hard origin/main`; otherwise ask. In a worktree never `cd`/`git -C` into the main checkout or `git switch main`. Debug state is shared across worktrees: never two Debug apps at once.
+- Branch: `git fetch origin main`. On `main` (main checkout): `git pull --ff-only`. On a worktree base branch (`worktree-<dir>`, holds nothing): `git reset --hard origin/main`. Then `git switch -c claude/<n>-<slug>`. Already on a `claude/` branch → ask whether to continue on it. Any other branch in a worktree is a Percolator session's own (`ptr-NN` or older `wt-NN` slot, #817): keep its name (the daemon names it from the issue, #835; never `git branch -m`, never `switch -c`: a second branch strands the session's); if `git log origin/main..HEAD` is empty and the tree is clean, `git reset --hard origin/main`; otherwise ask. In a worktree never `cd`/`git -C` into the main checkout or `git switch main`. Debug state is shared across worktrees: never two Debug apps at once.
 
 ## 2. Classify
 

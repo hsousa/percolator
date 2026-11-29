@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorProtocol
 
-/// One pooled worktree folder (`<worktrees dir>/<Project>/wt-NN`, #748, ADR 0015). Never moved or renamed.
+/// One pooled worktree folder (`<worktrees dir>/<Project>/ptr-NN`, #748, ADR 0015). Never moved or renamed.
 struct WorktreePoolSlot: Codable, Sendable, Equatable {
     /// Canonical absolute path.
     var path: String
@@ -73,13 +73,17 @@ enum WorktreePoolFile {
         try data.write(to: url, options: .atomic)
     }
 
-    /// `wt-01`, `wt-02`, … (at least two digits).
-    static func slotName(_ number: Int) -> String { String(format: "wt-%02d", number) }
+    private static let slotPrefix = "ptr-"
+    /// Slots made before `ptr-NN` keep their folder name: a move would cost their build caches and simulators.
+    private static let legacySlotPrefix = "wt-"
 
-    /// True for a folder name `slotName` makes.
+    /// `ptr-01`, `ptr-02`, … (at least two digits).
+    static func slotName(_ number: Int) -> String { slotPrefix + String(format: "%02d", number) }
+
+    /// True for a folder name `slotName` makes, or made before (`wt-NN`).
     static func isSlotName(_ name: String) -> Bool {
-        guard name.hasPrefix("wt-") else { return false }
-        let digits = name.dropFirst(3)
+        guard let prefix = [slotPrefix, legacySlotPrefix].first(where: name.hasPrefix) else { return false }
+        let digits = name.dropFirst(prefix.count)
         return digits.count >= 2 && digits.allSatisfy(\.isASCII) && digits.allSatisfy(\.isNumber)
     }
 }

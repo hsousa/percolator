@@ -25,6 +25,8 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     public var group: Group?
     public var archived: [String]
     public var fakeClaudeTurn: FakeTurn?
+    /// #796: `fakeClaudeTurn` runs in every live session, not only the root one (a switch between two transcripts).
+    public var turnInEverySession: Bool
 
     /// The turn the fake `claude` replays, picked by the prompt the fixture sends (`fake-claude` matches it).
     public enum FakeTurn: String, Codable, Sendable {
@@ -50,9 +52,10 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
 
     public init(
         project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = [],
-        fakeClaudeTurn: FakeTurn? = nil
+        fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false
     ) {
         self.fakeClaudeTurn = fakeClaudeTurn
+        self.turnInEverySession = turnInEverySession
         self.project = project
         self.sessions = sessions
         self.group = group
@@ -66,6 +69,14 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         group = try container.decodeIfPresent(Group.self, forKey: .group)
         archived = try container.decodeIfPresent([String].self, forKey: .archived) ?? []
         fakeClaudeTurn = try container.decodeIfPresent(FakeTurn.self, forKey: .fakeClaudeTurn)
+        turnInEverySession = try container.decodeIfPresent(Bool.self, forKey: .turnInEverySession) ?? false
+    }
+
+    /// The prompt the fixture sends `session`'s agent (nil without a turn). #796: with `turnInEverySession` it names the
+    /// session (the fake matches the turn's prompt as a substring).
+    public func prompt(inSession session: String) -> String? {
+        guard let turn = fakeClaudeTurn else { return nil }
+        return turnInEverySession ? "\(turn.prompt) in \(session)" : turn.prompt
     }
 
     /// Why the spec can't be built, nil when it can: names become directory and branch names, so only `[A-Za-z0-9._-]`,

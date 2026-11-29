@@ -20,6 +20,8 @@ struct ShellView: View {
     /// The scene's `ClientSceneState`, encoded: shown host, selected session, collapsed groups.
     @SceneStorage("scene") private var storedScene = ""
     @State private var scene = ClientSceneState()
+    /// View state kept outside the views (ADR 0016, #796): per agent and per session, for the shown host only.
+    @State private var memory = SceneViewMemory()
     @State private var restored = false
     /// Unobserved: agent tabs make drafts from their bodies.
     @State private var drafts = ComposerDrafts()
@@ -71,6 +73,10 @@ struct ShellView: View {
             scene.showFirstHostIfNeeded(among: refs)
         }
         .onChange(of: liveSessionIDs, initial: true) { reconcileLive() }
+        .onChange(of: shown?.ref, initial: true) { _, ref in memory.show(host: ref) }
+        .onChange(of: liveSessions, initial: true) { _, live in
+            if let live { memory.retain(sessions: live.sessions) }
+        }
         .onChange(of: liveGroupIDs, initial: true) { reconcileLive() }
         .onChange(of: liveProjectIDs, initial: true) { reconcileLive() }
         .onChange(of: shownAnchor, initial: true) { _, anchor in expand(anchor) }
@@ -99,10 +105,20 @@ struct ShellView: View {
         return HostSession(host: host.ref, session: id)
     }
 
+    /// The list's binding: a row tap that picks another session begins a session switch (#626, #796) in the setter, before
+    /// any body builds the new session's views (an `onChange` runs after them, too late for the transcript made then);
+    /// the transcript that first draws the new session's rows ends it.
+    private var pickingScene: Binding<ClientSceneState> {
+        Binding(get: { scene }, set: { new in
+            if let picked = new.selectedSession, picked != scene.selectedSession { SessionSwitchProbe.shared.begin() }
+            scene = new
+        })
+    }
+
     @ViewBuilder private var sidebar: some View {
         if let host = shown {
             SessionsList(
-                host: host, hosts: hosts, icons: app.scopes?.scope(for: host.ref)?.projectIcons, scene: $scene,
+                host: host, hosts: hosts, icons: app.scopes?.scope(for: host.ref)?.projectIcons, scene: pickingScene,
                 device: UIDevice.current.model, besideDetail: sizeClass != .compact
             )
                 // A host switch starts a fresh list (no search carried over).
@@ -130,10 +146,11 @@ struct ShellView: View {
                 ContentUnavailableView(state.title, systemImage: "bolt.horizontal.circle", description: Text(session.name))
                     .accessibilityIdentifier("session.unavailable")
             } else {
+                // No `.id`: one workspace and agent surface for every session shown (ADR 0016, #796); its view state is
+                // the session's in `memory`.
                 SessionWorkspace(
                     session: session, host: host, scope: app.scopes?.scope(for: host.ref), drafts: drafts,
-                    testAttachFile: app.testAttachFile, scene: $scene)
-                    .id(session.id)
+                    testAttachFile: app.testAttachFile, scene: $scene, memory: memory)
             }
         } else {
             ContentUnavailableView(
@@ -145,6 +162,18 @@ struct ShellView: View {
     private var liveSessionIDs: Set<SessionID>? {
         guard let store = shown?.store, case .connected = store.connection else { return nil }
         return Set(store.sidebarSessions.filter { $0.status != .archived }.map(\.id))
+    }
+
+    /// The shown host's live sessions and their agents while it is connected: kept view state of the rest drops.
+    private var liveSessions: LiveSessions? {
+        guard let store = shown?.store, case .connected = store.connection else { return nil }
+        return LiveSessions(sessions: store.sidebarSessions.filter { $0.status != .archived })
+    }
+
+    private struct LiveSessions: Equatable {
+        let sessions: [Session]
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.keys == rhs.keys }
+        private var keys: [[String]] { sessions.map { [$0.id.description] + $0.agents.map(\.id.description) } }
     }
 
     /// The shown host's projects while it is connected (a removed project's page drops, #892).

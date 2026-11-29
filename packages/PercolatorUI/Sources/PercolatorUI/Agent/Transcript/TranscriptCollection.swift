@@ -22,7 +22,9 @@ struct TranscriptCollection: UIViewRepresentable {
 
     func makeCoordinator() -> TranscriptCollectionCoordinator { TranscriptCollectionCoordinator() }
 
-    func makeUIView(context: Context) -> TranscriptCollectionView { context.coordinator.makeCollectionView() }
+    func makeUIView(context: Context) -> TranscriptCollectionView {
+        context.coordinator.makeCollectionView(switchProbe: context.environment.sessionSwitchProbe)
+    }
 
     func updateUIView(_ view: TranscriptCollectionView, context: Context) {
         let coordinator = context.coordinator
@@ -167,9 +169,12 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
     private var widthPassScheduled = false
     /// The drawn cells the collection view has handed out (counted once each: `Counters.drawnCellsMade`).
     private var madeCells = Set<ObjectIdentifier>()
+    /// Ends the session switch this transcript was made (or retargeted) for once it has drawn rows (#626, #796).
+    private var switchWatch: SessionSwitchWatch
 
-    init(layoutStore: TranscriptLayoutStore? = nil) {
+    init(switchProbe: SessionSwitchProbe = .shared, layoutStore: TranscriptLayoutStore? = nil) {
         core = TranscriptHostCore(layoutStore: layoutStore)
+        switchWatch = SessionSwitchWatch(probe: switchProbe)
         super.init()
         core.viewport = self
         core.actionStrip = 0  // actions are a context menu here
@@ -177,7 +182,10 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
 
     // MARK: Setup
 
-    func makeCollectionView() -> TranscriptCollectionView {
+    /// `switchProbe` (the environment's, set only by tests) replaces the one given at init, before anything was watched.
+    func makeCollectionView(switchProbe: SessionSwitchProbe? = nil) -> TranscriptCollectionView {
+        if let switchProbe, switchProbe !== switchWatch.probe { switchWatch = SessionSwitchWatch(probe: switchProbe) }
+        switchWatch.mark(.transcriptMake)
         layout.coordinator = self
         let view = TranscriptCollectionView(frame: .zero, collectionViewLayout: layout)
         view.coordinator = self
@@ -224,6 +232,8 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
             rows: input.rows, isTurnActive: input.isTurnActive, followRequest: input.followRequest,
             jumpRequest: input.jumpRequest, memory: input.memory, catchesUp: input.catchesUp, showsLoadEarlier: leading == 1,
             reveal: input.reveal))
+        if !input.rows.isEmpty { switchWatch.mark(.transcriptFill) }
+        let endsSwitch = switchWatch.firstRows(!input.rows.isEmpty)
         let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
             || (input.openTask == nil) != (openTask == nil) || input.taskKeys != taskKeys
             || input.diffOpener?.root != diffOpener?.root || input.providerInfo != providerInfo
@@ -249,11 +259,15 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         if contextChanged, !diff.isFullReplace { refreshCells(nil, turning: false) }
         core.requestLayoutsIfStale()
         core.finish(begun, diff: diff)
+        // The commit that draws this update ends the switch (#796; UIKit has no later display pass to wait for).
+        if endsSwitch { switchWatch.endAfterCommit() }
     }
 
-    /// Shown another agent (ADR 0016): the core starts over and so do the kept cards.
+    /// Shown another agent (ADR 0016): the core starts over and so do the kept cards and the switch watch.
     private func retarget() {
         core.retarget()
+        switchWatch = SessionSwitchWatch(probe: switchWatch.probe)
+        switchWatch.mark(.transcriptMake)
         for card in pendingCards.values { card.removeFromSuperview() }
         pendingCards.removeAll()
     }

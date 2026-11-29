@@ -235,6 +235,49 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(picture.waitForNonExistence(timeout: 10), app.debugDescription, file: file, line: line)
     }
 
+    /// One surface kept across sessions (ADR 0016, #796): text typed in A's composer stays with A, B's composer is B's own.
+    /// Typed at compact width (under the forced split the detail's toolbars take its taps), then read at regular width,
+    /// where one workspace and agent surface serve both sessions (the list beside the detail).
+    func testTextTypedInOneSessionsComposerStaysWithIt() async throws {
+        let fixture = try await startFixture(FixtureSpec(
+            project: "demo", sessions: ["demo", "other"], fakeClaudeTurn: .text, turnInEverySession: true))
+        let app = launchApp(pairedWith: fixture)
+        let rowA = element(app, "session-row-demo")
+        XCTAssertTrue(rowA.waitForExistence(timeout: 30), app.debugDescription)
+        let field = element(app, "composer-field")
+
+        rowA.tap()
+        XCTAssertTrue(shows(app, session: "demo"), app.debugDescription)
+        XCTAssertTrue(transcriptText(app, containing: "phone in demo").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+        field.tap()
+        field.typeText("Only for demo")
+        XCTAssertTrue(field.waitForValue("Only for demo", timeout: 5), "\(field.value ?? "nil")")
+
+        app.buttons["debug.sizeClass"].tap()
+        let rowB = element(app, "session-row-other")
+        XCTAssertTrue(rowB.waitForExistence(timeout: 10), "the list didn't show beside the detail")
+        XCTAssertTrue(field.waitForValue("Only for demo", timeout: 5), "regular width lost demo's text: \(field.value ?? "nil")")
+
+        rowB.tap()
+        XCTAssertTrue(shows(app, session: "other"), app.debugDescription)
+        // The kept transcript retargeted: other's own prompt, not demo's.
+        XCTAssertTrue(transcriptText(app, containing: "phone in other").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(transcriptText(app, containing: "phone in demo").exists, "demo's rows still show")
+        XCTAssertTrue(field.waitForValue("", timeout: 5), "other's composer shows \(field.value ?? "nil")")
+
+        rowA.tap()
+        XCTAssertTrue(shows(app, session: "demo"), app.debugDescription)
+        XCTAssertTrue(transcriptText(app, containing: "phone in demo").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(field.waitForValue("Only for demo", timeout: 5), "demo's composer shows \(field.value ?? "nil")")
+    }
+
+    /// The detail shows `session` (`session.detail`'s label is its name).
+    private func shows(_ app: XCUIApplication, session: String) -> Bool {
+        app.descendants(matching: .any).matching(identifier: "session.detail")
+            .matching(NSPredicate(format: "label == %@", session)).firstMatch.waitForExistence(timeout: 10)
+    }
+
     func testTheTranscriptShowsTheTurnAndIsBackAfterAnotherTab() async throws {
         let fixture = try await startFixture(FixtureSpec(project: "demo", fakeClaudeTurn: .text))
         let app = launchApp(pairedWith: fixture)

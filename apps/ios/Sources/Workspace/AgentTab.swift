@@ -4,8 +4,10 @@ import PercolatorUI
 import SwiftUI
 
 /// The agent tab (#982): leases the agent's shared `AgentSession` from the host's registry while on screen and shows the
-/// shared agent surface over it. Mac-only parts (links, files, the Tasks tab, account switching) are left out until
-/// their iOS twins land; the composer field is the UITextView twin (#1075), its draft the shell's (`ComposerDrafts`).
+/// shared agent surface over it. One tab for every agent its column shows (ADR 0016, #796): the lease is retargeted in
+/// the body pass that first shows another agent, its per-agent view state is the scene's (`state`), and the transcript
+/// retargets on the agent's layout source. Mac-only parts (links, files, the Tasks tab, account switching) are left out
+/// until their iOS twins land; the composer field is the UITextView twin (#1075), its draft the shell's (`ComposerDrafts`).
 struct AgentTab: View {
     let agentID: AgentID
     let session: Session
@@ -17,10 +19,13 @@ struct AgentTab: View {
     /// The UI-test seam for the composer's Files (`LaunchOptions.attachFile`).
     let testAttachFile: URL?
     @Binding var scene: ClientSceneState
+    /// The agent's view state, owned by the scene (`SceneViewMemory.surfaces`).
+    let state: AgentSurfaceState
 
     /// Unobserved: retargeting from the body invalidates nothing.
     @State private var lease = RetargetingLease<AgentID, AgentSession>()
-    @State private var errorMessage: String?
+    /// A refused model fix, per agent (this view is kept across agents, #796): the alert shows only over its own agent.
+    @State private var fixErrors: [AgentID: String] = [:]
     /// Refused settings picks, per agent (this view is kept across agents): shown by the surface, once its settings sheet
     /// is closed (#1077).
     @State private var pickErrors: [AgentID: String] = [:]
@@ -28,10 +33,8 @@ struct AgentTab: View {
 
     var body: some View {
         let agentSession = lease.session(for: agentID, from: scope.agentSessions)
+        // No `.id`: kept across agents (ADR 0016); a replaced store is a new scope, which `SessionWorkspace` keys.
         surface(agentSession)
-            // Rebuilt per agent (and per session object: a replaced host store): its view-owned state is that agent's
-            // (ADR 0016; #796 keeps it).
-            .id(ObjectIdentifier(agentSession))
             // Shown again without a body pass: the lease released on disappear is taken again.
             .onAppear { [lease, registry = scope.agentSessions] in lease.reacquire(from: registry) }
             .onDisappear { [lease, drafts] in
@@ -39,11 +42,11 @@ struct AgentTab: View {
                 drafts.flush()
             }
             .alert("Couldn’t update the agent", isPresented: Binding(
-                get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+                get: { fixErrors[agentID] != nil }, set: { if !$0 { fixErrors[agentID] = nil } }
             )) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(errorMessage ?? "")
+                Text(fixErrors[agentID] ?? "")
             }
     }
 
@@ -88,7 +91,7 @@ struct AgentTab: View {
                 draft: drafts.draft(for: agentID, scope: scope, scene: $scene), agent: agentID, host: scope,
                 testAttachFile: testAttachFile),
             providerBlock: inputs.providerBlock,
-            providerRecovery: providerRecovery(inputs),
+            providerRecovery: providerRecovery(inputs), state: state,
             spawnApprovals: store.pendingSpawnPlans.filter { $0.sessionID == sessionID },
             onAnswerSpawn: { [weak store] pending, answer in try await store?.answerSpawnPlan(pending, answer) },
             heldMessages: store.heldMessages.filter { $0.from == sessionID },
@@ -101,7 +104,7 @@ struct AgentTab: View {
                           action, for: problem, agent: agent, project: current.projectID,
                           projectProvider: store.project(current.projectID)?.defaultProvider) else { return }
                 Task {
-                    do { try await store.apply(fixes) } catch { errorMessage = ErrorMessage.text(for: error) }
+                    do { try await store.apply(fixes) } catch { fixErrors[agentID] = ErrorMessage.text(for: error) }
                 }
             }
         )

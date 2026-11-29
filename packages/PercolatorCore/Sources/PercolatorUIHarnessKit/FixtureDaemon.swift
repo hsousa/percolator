@@ -225,7 +225,7 @@ actor FixtureDaemon {
         // daemon's project home used to be, so a test's fixture looks the same.
         let root = try await addRootSession(client, to: project)
         var sessions: [FixtureInfo.SessionInfo] = [.init(id: root.id.description, name: root.name)]
-        if let turn = spec.fakeClaudeTurn { try await runTurn(turn, client, in: root) }
+        if let turn = spec.fakeClaudeTurn { try await runTurn(turn, prompt: spec.prompt(inSession: root.name), client, in: root) }
         for name in spec.sessions.dropFirst() {
             let params = SessionCreateParams(projectID: project.id, name: name, workspace: .newWorktree(branch: nil, baseRef: nil))
             guard case let .sessionCreated(created) = try await client.request(.sessionCreate(params)) else {
@@ -237,6 +237,8 @@ actor FixtureDaemon {
                 guard case .session = try await client.request(.sessionArchive(archive)) else {
                     throw FixtureError.unexpectedResponse("session.archive \(name)")
                 }
+            } else if spec.turnInEverySession, let turn = spec.fakeClaudeTurn {
+                try await runTurn(turn, prompt: spec.prompt(inSession: name), client, in: created.session)
             }
         }
         let invitation: Invitation
@@ -249,12 +251,15 @@ actor FixtureDaemon {
             id: id, link: invitation.link, hostID: hostID, project: spec.project, sessions: sessions, remotePort: remotePort)
     }
 
-    /// Sends the turn's prompt to the session's agent and waits for the turn to finish (a question: to ask).
-    private func runTurn(_ turn: FixtureSpec.FakeTurn, _ client: DaemonClient, in session: Session) async throws {
+    /// Sends `prompt` (naming `turn`: `FixtureSpec.prompt(inSession:)`) to the session's agent and waits for the turn to
+    /// finish (a question: to ask).
+    private func runTurn(
+        _ turn: FixtureSpec.FakeTurn, prompt: String?, _ client: DaemonClient, in session: Session
+    ) async throws {
         guard let agent = session.agents.first else { throw FixtureError.unexpectedResponse("session.create: no agent") }
         // Subscribed first: the turn can't finish unseen.
         let events = try await client.subscribe(agent: agent.id).events
-        try await client.prompt(turn.prompt, to: agent.id)
+        try await client.prompt(prompt ?? turn.prompt, to: agent.id)
         for await event in events {
             switch event.event {
             case .turnCompleted: return

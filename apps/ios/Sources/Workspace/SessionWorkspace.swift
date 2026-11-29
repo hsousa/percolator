@@ -7,6 +7,8 @@ import SwiftUI
 /// main's tab beside one secondary column (side or bottom). The tab button's popover lists every open tab by area and
 /// changes the layout only through the daemon (`WorkspaceActions`). Rules: PercolatorUI `WorkspacePresentation`.
 /// Showing the session clears its unread mark while the app is in front (`SessionsListRules.marksSeen`).
+/// Kept across sessions (ADR 0016, #796): its view state is the shown session's `WorkspaceViewState` in the scene's
+/// `SceneViewMemory`, never `@State`, so the agent surface below stays when another session is shown.
 struct SessionWorkspace: View {
     let session: Session
     let host: HostConnection
@@ -16,32 +18,32 @@ struct SessionWorkspace: View {
     let drafts: ComposerDrafts
     let testAttachFile: URL?
     @Binding var scene: ClientSceneState
+    let memory: SceneViewMemory
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
-    /// Revealed tabs not shown since (#67): the dots. Memory only.
-    @State private var unseen: Set<Surface> = []
-    /// The side or bottom region picked last: the secondary column's (regular width). Memory only.
-    @State private var lastSecondary: LayoutRegion?
-    @State private var showsTabs = false
-    /// The next popover opens on its New Tab page (the empty state's button).
-    @State private var startsOnNewTab = false
-    @State private var errorMessage: String?
-    @State private var confirmingClose: TabCloseConfirmation?
+
+    /// This session's dots (#67), last secondary region, popover and alerts.
+    private var state: WorkspaceViewState { memory.workspace(for: session.id) }
 
     private var isCompact: Bool { sizeClass != .regular }
 
-    private var presentation: WorkspacePresentation {
-        WorkspacePresentation(
+    private var presentation: WorkspacePresentation { presentation(of: session) }
+
+    /// `session` as this workspace presents it (the shown one, or the one a reveal names: `followReveals`).
+    private func presentation(of session: Session) -> WorkspacePresentation {
+        let state = memory.workspace(for: session.id)
+        return WorkspacePresentation(
             session: session, selection: scene.selections[session.id.description] ?? SurfaceSelection(),
-            focus: scene.focus(in: session), lastSecondary: lastSecondary, unseen: unseen, isCompact: isCompact
+            focus: scene.focus(in: session), lastSecondary: state.lastSecondary, unseen: state.unseen, isCompact: isCompact
         )
     }
 
     private var actions: WorkspaceActions {
-        WorkspaceActions(
-            store: host.store, session: session, isCompact: isCompact, scene: $scene, lastSecondary: $lastSecondary,
-            errorMessage: $errorMessage
+        let state = Bindable(state)
+        return WorkspaceActions(
+            store: host.store, session: session, isCompact: isCompact, scene: $scene, lastSecondary: state.lastSecondary,
+            errorMessage: state.errorMessage
         )
     }
 
@@ -49,6 +51,7 @@ struct SessionWorkspace: View {
 
     var body: some View {
         let presentation = presentation
+        let state = state
         content(presentation)
             // A marker behind the content, never a container around it: SwiftUI merges a container with the one the
             // shown surface makes, and one of the two ids (`agent-surface`) is lost.
@@ -62,23 +65,25 @@ struct SessionWorkspace: View {
             .navigationSubtitle(subtitle(presentation))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar(presentation) }
-            .onChange(of: presentation.prunedUnseen) { _, pruned in if pruned != unseen { unseen = pruned } }
+            .onChange(of: presentation.prunedUnseen) { _, pruned in if pruned != state.unseen { state.unseen = pruned } }
             .task(id: SeenKey(id: session.id, unread: session.unread, active: scenePhase == .active)) {
                 guard SessionsListRules.marksSeen(session, isActive: scenePhase == .active) else { return }
                 _ = try? await host.store.markSeen(session.id)
             }
+            // One subscription per store, never per session (the stream replays nothing: a resubscribe on each switch
+            // could miss a reveal); each reveal is matched against the session shown when it arrives.
             .task(id: ObjectIdentifier(host.store)) { await followReveals() }
             .alert("Couldn’t change the tabs", isPresented: Binding(
-                get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+                get: { state.errorMessage != nil }, set: { if !$0 { state.errorMessage = nil } }
             )) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(errorMessage ?? "")
+                Text(state.errorMessage ?? "")
             }
             .alert(
-                confirmingClose?.title ?? "", isPresented: Binding(
-                    get: { confirmingClose != nil }, set: { if !$0 { confirmingClose = nil } }
-                ), presenting: confirmingClose
+                state.confirmingClose?.title ?? "", isPresented: Binding(
+                    get: { state.confirmingClose != nil }, set: { if !$0 { state.confirmingClose = nil } }
+                ), presenting: state.confirmingClose
             ) { confirmation in
                 Button(confirmation.confirmLabel, role: .destructive) {
                     Task { await actions.close(confirmation.surface) }
@@ -91,9 +96,9 @@ struct SessionWorkspace: View {
 
     @ViewBuilder private func content(_ presentation: WorkspacePresentation) -> some View {
         if presentation.isEmpty {
-            NoTabsView {
-                startsOnNewTab = true
-                showsTabs = true
+            NoTabsView { [state] in
+                state.startsOnNewTab = true
+                state.showsTabs = true
             }
         } else if isCompact {
             surface(presentation.compactShown)
@@ -137,8 +142,10 @@ struct SessionWorkspace: View {
                 AgentTab(
                     agentID: id, session: session, scope: scope, hostName: host.name,
                     hasSurfaceFocus: presentation.holdsSurfaceFocus(.agent(id)), drafts: drafts,
-                    testAttachFile: testAttachFile, scene: $scene
+                    testAttachFile: testAttachFile, scene: $scene, state: memory.surfaces.state(for: id)
                 )
+                // A replaced store is a new scope: its registries and sessions are new, so is the surface.
+                .id(ObjectIdentifier(scope))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -156,8 +163,9 @@ struct SessionWorkspace: View {
 
     @ToolbarContentBuilder private func toolbar(_ presentation: WorkspacePresentation) -> some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
+            let state = Bindable(state)
             TabsButton(
-                presentation: presentation, isPresented: $showsTabs, startsOnNewTab: $startsOnNewTab,
+                presentation: presentation, isPresented: state.showsTabs, startsOnNewTab: state.startsOnNewTab,
                 actions: actions, confirmClose: confirmClose
             )
         }
@@ -175,7 +183,7 @@ struct SessionWorkspace: View {
     /// Asks first where the shared rule says so (an agent tab); closes at once otherwise.
     private func confirmClose(_ surface: Surface) {
         if let confirmation = TabCloseConfirmation(closing: surface, in: session) {
-            confirmingClose = confirmation
+            state.confirmingClose = confirmation
         } else {
             Task { await actions.close(surface) }
         }
@@ -185,17 +193,19 @@ struct SessionWorkspace: View {
     /// column switches to that region), compact keeps what it shows and dots the tab.
     private func followReveals() async {
         for await reveal in host.store.layoutReveals() {
-            guard let current = host.store.session(reveal.sessionID), current.id == session.id else { continue }
-            let before = presentation
+            // The session shown now: the workspace is kept across sessions (#796), its task outlives the one it began on.
+            guard let current = host.store.session(reveal.sessionID), current.id == scene.selectedSession else { continue }
+            let before = presentation(of: current)
             // Compact shows main's selection when nothing has focus: pin what is shown, so the reveal never switches it.
             if before.isCompact, scene.focus(in: current) == nil, let shown = before.compactShown {
                 scene.setFocus(shown, in: current)
             }
             guard scene.reveal(reveal, on: host.ref, session: current) else { continue }
             if !isCompact, let region = current.effectiveLayout.region(of: reveal.surface), region != .main {
-                lastSecondary = region
+                memory.workspace(for: current.id).lastSecondary = region
             }
-            unseen = before.isCompact ? before.unseen(afterRevealing: reveal.surface, current: unseen) : unseen
+            let state = memory.workspace(for: current.id)
+            state.unseen = before.isCompact ? before.unseen(afterRevealing: reveal.surface, current: state.unseen) : state.unseen
         }
     }
 

@@ -16,6 +16,9 @@ struct FixtureSpec: Encodable {
     var group: Group?
     /// The recorded fake `claude`, and this turn run in the home session (#982; `FixtureSpec.FakeTurn` on the Mac side).
     var fakeClaudeTurn: FakeTurn?
+    /// #796: the turn runs in every live session, not only the home one, its prompt naming the session ("Say hello to
+    /// the phone in <name>").
+    var turnInEverySession = false
 
     enum FakeTurn: String, Encodable {
         /// "Say hello to the phone" -> "Hello from Claude."

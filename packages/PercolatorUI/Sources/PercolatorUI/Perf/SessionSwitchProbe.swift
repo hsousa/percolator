@@ -170,22 +170,23 @@ struct SessionSwitchWatch {
         }
     }
 
-    /// Ends the switch once the update's Core Animation transaction is committed, if `endWithCommit`'s block hasn't.
-    /// Called at the end of the update, inside the transaction its changes opened: a completion block set with none
-    /// open waits for some later commit.
-    func endAfterCommit() {
-        let watch = self
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { MainActor.assumeIsolated { watch.end() } }
-        CATransaction.commit()
-    }
-
     /// Laid out and drawn. A layout forced ahead of the commit clears only the first; a view with no layer (in no
     /// window) is never drawn.
     private static func isCommitted(_ view: NSView) -> Bool {
         !view.needsLayout && view.layer?.needsDisplay() == false
     }
     #endif
+
+    /// Ends the switch once the update's Core Animation transaction is committed (macOS: if `endWithCommit`'s block
+    /// hasn't; iOS: the only end, #796, UIKit commits the update's changes with that transaction). Called at the end of
+    /// the update, inside the transaction its changes opened: a completion block set with none open waits for some
+    /// later commit.
+    func endAfterCommit() {
+        let watch = self
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { MainActor.assumeIsolated { watch.end() } }
+        CATransaction.commit()
+    }
 }
 
 /// A plain key rather than `@Entry`: the default is an optional main-actor class (see `TranscriptRowStateKey`).

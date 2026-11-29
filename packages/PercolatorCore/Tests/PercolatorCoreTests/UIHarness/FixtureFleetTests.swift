@@ -95,6 +95,47 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// `turnInEverySession` (#796): every live session's agent has run the turn, not only the root's (a session switch
+    /// between two transcripts), its prompt naming the session (which transcript shows tells them apart); without it the
+    /// later sessions start empty.
+    @Test func aTurnInEverySessionSeedsEachLiveSession() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let spec = FixtureSpec(
+            project: "app", sessions: ["app", "other", "gone"], archived: ["gone"], fakeClaudeTurn: .text,
+            turnInEverySession: true)
+        let info = try await fleet.start(spec)
+        let names = ["app", "other"]
+        for (index, name) in names.enumerated() {
+            let (snapshot, client, _) = try await Self.snapshot(info, session: index, in: fleet)
+            let text = String(describing: snapshot.conversation.items)
+            #expect(text.contains("Hello from Claude."), "session \(name)")
+            #expect(text.contains(spec.prompt(inSession: name) ?? "-"), "session \(name)")
+            #expect(!text.contains(spec.prompt(inSession: names[1 - index]) ?? "-"), "session \(name)")
+            await client.close()
+        }
+        #expect(spec.prompt(inSession: "other") == "Say hello to the phone in other")
+        #expect(FixtureSpec(fakeClaudeTurn: .text).prompt(inSession: "other") == "Say hello to the phone")
+        #expect(FixtureSpec().prompt(inSession: "other") == nil)
+        #expect(await fleet.stop(info.id))
+
+        let plain = try await fleet.start(FixtureSpec(project: "app", sessions: ["app", "other"], fakeClaudeTurn: .text))
+        let (snapshot, client, _) = try await Self.snapshot(plain, session: 1, in: fleet)
+        #expect(snapshot.conversation.items.isEmpty)
+        await client.close()
+        #expect(await fleet.stop(plain.id))
+    }
+
+    /// An older harness client's spec (no `turnInEverySession`) decodes with it off.
+    @Test func aSpecWithoutTurnInEverySessionDecodesWithItOff() throws {
+        let spec = try JSONDecoder().decode(FixtureSpec.self, from: Data(#"{"fakeClaudeTurn":"text"}"#.utf8))
+        #expect(spec.fakeClaudeTurn == .text && !spec.turnInEverySession)
+        let back = try JSONDecoder().decode(
+            FixtureSpec.self, from: JSONEncoder().encode(FixtureSpec(fakeClaudeTurn: .long, turnInEverySession: true)))
+        #expect(back.turnInEverySession)
+    }
+
     /// `.long` (#984): past the snapshot budget (earlier items to load), its newest items a run of paragraphs and a tool
     /// turn.
     @Test func aLongFakeTurnLeavesEarlierItemsToLoad() async throws {
@@ -136,9 +177,16 @@ import PercolatorMCPKit
     static func rootSnapshot(
         _ info: FixtureInfo, in fleet: FixtureFleet
     ) async throws -> (ConversationSnapshot, DaemonClient, AsyncStream<AgentStreamEvent>) {
+        try await snapshot(info, session: 0, in: fleet)
+    }
+
+    /// The fixture's `index`th session agent's snapshot and stream, on a fresh local connection the caller closes.
+    static func snapshot(
+        _ info: FixtureInfo, session index: Int, in fleet: FixtureFleet
+    ) async throws -> (ConversationSnapshot, DaemonClient, AsyncStream<AgentStreamEvent>) {
         let daemon = try #require(await fleet.daemon(info.id))
         let (client, welcome) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
-        let session = try #require(welcome.snapshot.sessions.first { $0.id.description == info.sessions.first?.id })
+        let session = try #require(welcome.snapshot.sessions.first { $0.id.description == info.sessions[index].id })
         let agent = try #require(session.agents.first)
         let (snapshot, events) = try await client.subscribe(agent: agent.id)
         return (snapshot, client, events)

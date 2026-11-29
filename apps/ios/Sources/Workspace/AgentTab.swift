@@ -4,8 +4,8 @@ import PercolatorUI
 import SwiftUI
 
 /// The agent tab (#982): leases the agent's shared `AgentSession` from the host's registry while on screen and shows the
-/// shared agent surface over it. Mac-only parts (links, files, attachments, the Tasks tab, account
-/// switching) are left out until their iOS twins land; the composer field is the UITextView twin (#1075).
+/// shared agent surface over it. Mac-only parts (links, files, the Tasks tab, account switching) are left out until
+/// their iOS twins land; the composer field is the UITextView twin (#1075), its draft the shell's (`ComposerDrafts`).
 struct AgentTab: View {
     let agentID: AgentID
     let session: Session
@@ -13,6 +13,9 @@ struct AgentTab: View {
     let hostName: String
     /// This tab answers the keyboard (`WorkspacePresentation.holdsSurfaceFocus`).
     let hasSurfaceFocus: Bool
+    let drafts: ComposerDrafts
+    /// The UI-test seam for the composer's Files (`LaunchOptions.attachFile`).
+    let testAttachFile: URL?
     @Binding var scene: ClientSceneState
 
     /// Unobserved: retargeting from the body invalidates nothing.
@@ -31,7 +34,10 @@ struct AgentTab: View {
             .id(ObjectIdentifier(agentSession))
             // Shown again without a body pass: the lease released on disappear is taken again.
             .onAppear { [lease, registry = scope.agentSessions] in lease.reacquire(from: registry) }
-            .onDisappear { [lease] in lease.release() }
+            .onDisappear { [lease, drafts] in
+                lease.release()
+                drafts.flush()
+            }
             .alert("Couldn’t update the agent", isPresented: Binding(
                 get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
             )) {
@@ -78,6 +84,9 @@ struct AgentTab: View {
                 Task { try? await store.recordSlashCommandUse(name, provider: provider) }
             },
             provider: inputs.providerInfo,
+            attachments: .hosted(
+                draft: drafts.draft(for: agentID, scope: scope, scene: $scene), agent: agentID, host: scope,
+                testAttachFile: testAttachFile),
             providerBlock: inputs.providerBlock,
             providerRecovery: providerRecovery(inputs),
             spawnApprovals: store.pendingSpawnPlans.filter { $0.sessionID == sessionID },

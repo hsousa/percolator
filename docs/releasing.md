@@ -195,7 +195,7 @@ no provider flag, the account has one).
   CryptoKit (ChaCha20-Poly1305, X25519, SHA-256), i.e. the encryption within Apple's operating system; no proprietary
   or bundled crypto. Revisit if a non-Apple crypto library is ever added.
 - **Usage strings** (Info.plist):
-  - `NSCameraUsageDescription`: "Percolator uses the camera to scan the pairing code shown on your Mac."
+  - `NSCameraUsageDescription`: "Percolator uses the camera to scan the pairing code shown on your Mac and to attach photos to agent messages."
   - `NSFaceIDUsageDescription`: "Percolator uses Face ID to unlock your paired hosts."
   - `NSPhotoLibraryUsageDescription`: "Percolator attaches the photos you pick to agent messages." (only if the
     picker needs full access; `PHPickerViewController` needs none)

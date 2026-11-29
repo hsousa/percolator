@@ -1,4 +1,5 @@
 import AppKit
+import PercolatorUI
 
 /// Receives the URLs the system opens with this app (invitation links: `percolator://pair`, `percolator-dev` in
 /// Debug). Handling them here rather than with `.onOpenURL` keeps SwiftUI from routing the event to a scene, which

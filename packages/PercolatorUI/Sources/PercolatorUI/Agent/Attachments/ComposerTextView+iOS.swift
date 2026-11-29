@@ -33,6 +33,8 @@ struct ComposerTextView: UIViewRepresentable {
     /// Mac only (a transcript click moves the keys to the field, #889): a touch never summons the keyboard.
     var typeAheadClaimsClicks = true
     var surfaceHasFocus = false
+    /// Images and files pasted into the field (#1076); nil: only text pastes.
+    var onPasteAttachments: (([NSItemProvider]) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -104,6 +106,7 @@ struct ComposerTextView: UIViewRepresentable {
             field.maxLines = view.maxLines
             field.onKey = view.onKey
             field.onSubmit = view.onSubmit
+            field.onPasteAttachments = view.onPasteAttachments
             field.chipStyles = view.chipStyles
             updateFocus(view.focus.wrappedValue, field: field)
             let ownerChanged = view.owner !== owner
@@ -159,8 +162,13 @@ struct ComposerTextView: UIViewRepresentable {
         private func updateFocus(_ wanted: Bool, field: ComposerUITextView) {
             guard wanted != syncedFocus else { return }
             syncedFocus = wanted
-            field.requestFocus(wanted)
-            if wanted, field.window != nil, !field.isFirstResponder { focusChanged(false) }
+            // A turn after the update pass: becoming first responder inside it brings the keyboard up mid-pass, which
+            // re-enters SwiftUI's graph and hangs the app (#1076).
+            Task { @MainActor [weak self, weak field] in
+                guard let self, let field, syncedFocus == wanted else { return }
+                field.requestFocus(wanted)
+                if wanted, field.window != nil, !field.isFirstResponder { focusChanged(false) }
+            }
         }
 
         func focusChanged(_ focused: Bool) {
@@ -303,6 +311,10 @@ final class ComposerTypeAheadCatcher: UIView {
     private var handled: Set<ObjectIdentifier> = []
 
     override var canBecomeFirstResponder: Bool { holds }
+    /// Empty: a menu opened while the catcher holds the keys would otherwise bring up the on-screen keyboard, over
+    /// the menu itself (#1076).
+    override var inputView: UIView? { noKeyboard }
+    private let noKeyboard = UIView()
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         guard presses.count == 1, let press = presses.first, let key = press.key, onType?(key) == true

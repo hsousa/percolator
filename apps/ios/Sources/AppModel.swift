@@ -21,6 +21,8 @@ final class AppModel {
     let scanLink: String?
     /// `-UITesting` (Debug): test-only controls show (the size-class switch).
     let isUITesting: Bool
+    /// `-PercolatorUITestAttachFile` (Debug): what the composer's Files attaches without the picker.
+    let testAttachFile: URL?
     /// The name this device pairs under, chosen on the pairing sheet (#433).
     @ObservationIgnored let deviceNames: DeviceNameDefaults
     @ObservationIgnored private let lifecycle: HostsLifecycle?
@@ -32,6 +34,10 @@ final class AppModel {
     init(options: LaunchOptions = LaunchOptions()) {
         scanLink = options.scanLink
         isUITesting = options.isUITesting
+        testAttachFile = options.attachFile
+        // Attachment copies of earlier launches (picked and pasted files, Quick Look's).
+        ImportedFiles.removeStale()
+        AttachmentPreviewFiles.removeStale()
         var names = DeviceNameDefaults(defaults: nil)
         do {
             let flavor = try AppFlavor.current()

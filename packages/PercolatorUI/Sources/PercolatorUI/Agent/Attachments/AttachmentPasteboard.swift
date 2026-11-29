@@ -31,12 +31,10 @@ struct AttachmentPasteboard {
             || (board.availableType(from: [.png, .tiff]) != nil && Self.imageIsTheContent(board))
     }
 
-    /// Text copied from a rich app often carries a picture of itself too: the image counts only when the first item's
-    /// preferred (first) type is an image, or the item has no text.
+    /// `AttachmentPasteRule.imageIsTheContent` over the first item.
     @MainActor private static func imageIsTheContent(_ board: NSPasteboard) -> Bool {
-        guard let types = board.pasteboardItems?.first?.types, let first = types.first else { return false }
-        if UTType(first.rawValue)?.conforms(to: .image) == true { return true }
-        return !types.contains(where: { [.string, .rtf, .rtfd, .html].contains($0) })
+        guard let types = board.pasteboardItems?.first?.types else { return false }
+        return AttachmentPasteRule.imageIsTheContent(types.map(\.rawValue))
     }
 }
 #endif

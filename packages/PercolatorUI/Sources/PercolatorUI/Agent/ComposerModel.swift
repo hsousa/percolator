@@ -42,6 +42,9 @@ final class ComposerModel {
     private(set) var slashDismissed: SlashDismissal?
     /// The file picker is up.
     var importing = false
+    /// The photo picker and the camera (iOS, #1076).
+    var pickingPhotos = false
+    var takingPhoto = false
     /// Quick Look's file.
     var previewURL: URL?
     /// The text is empty (`ComposerState.isEmpty`): a queued message's Edit is offered only then (#794). Kept by this
@@ -115,6 +118,8 @@ final class ComposerModel {
     /// neither reopens on its own later nor hands its result to another agent.
     func endPresentations() {
         importing = false
+        pickingPhotos = false
+        takingPhoto = false
         previewURL = nil
     }
 

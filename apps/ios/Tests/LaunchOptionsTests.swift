@@ -26,6 +26,13 @@ import Testing
         #expect(LaunchOptions(arguments: ["app", "-PercolatorScanLink"]).scanLink == nil)
     }
 
+    /// #1076: the file the `+` menu's Files attaches without the system picker.
+    @Test func theAttachFileIsTakenOnlyUnderUITesting() {
+        let arguments = ["app", "-UITesting", "-PercolatorUITestAttachFile", "/tmp/a.png"]
+        #expect(LaunchOptions(arguments: arguments).attachFile == URL(filePath: "/tmp/a.png"))
+        #expect(LaunchOptions(arguments: ["app", "-PercolatorUITestAttachFile", "/tmp/a.png"]).attachFile == nil)
+    }
+
     /// #433: the stand-in scanner's link, for recordings too (no `-UITesting` needed).
     @Test func theScanLinkIsTakenWithOrWithoutUITesting() {
         #expect(LaunchOptions(arguments: ["app", "-PercolatorScanLink", "percolator-dev://pair?x"]).scanLink == "percolator-dev://pair?x")

@@ -353,28 +353,11 @@ private struct AgentSurfaceHost: View, Equatable {
     }
 
     /// The composer's attachments (#130): the window's draft for the agent (kept in `SceneModel`, outliving this tab: a
-    /// kept press sends with the tab gone), this host's previews, and Quick Look files (the local original while known,
-    /// else the stored bytes in `AttachmentPreviewFiles`).
+    /// kept press sends with the tab gone) over this host (`ComposerAttachmentsInput.hosted`).
     private var attachmentsInput: ComposerAttachmentsInput {
         let (scene, host, agentID) = (actions.scene, actions.host, actions.agentID)
-        let previews = host.attachmentPreviews
         let draft = scene.composerDraft(for: agentID) { ComposerDraftHost.make(agent: agentID, scene: scene, host: host) }
-        // The stored bytes of an attachment as a Quick Look file; the composer and the transcript share it.
-        // Quarantined when the host is remote (#536); a copy that can't be is no preview.
-        let storedFile: @MainActor (AttachmentInfo) async -> URL? = { info in
-            guard case .data(let data) = await previews.outcome(agent: agentID, id: info.id) else { return nil }
-            return try? await AttachmentPreviewFiles.shared.file(for: data, from: host)
-        }
-        return ComposerAttachmentsInput(
-            draft: draft, previews: previews,
-            previewFile: { item, source in
-                if case .file(let url)? = source { return url }
-                guard let info = item.info else { return nil }
-                return await storedFile(info)
-            },
-            testAttachFile: app.options.uiTestAttachFile,
-            transcriptPreviewFile: storedFile
-        )
+        return .hosted(draft: draft, agent: agentID, host: host, testAttachFile: app.options.uiTestAttachFile)
     }
 
     /// The banner's Check Again, Open Settings (this host's Agents pane, at the agent's provider) and Switch (#457).

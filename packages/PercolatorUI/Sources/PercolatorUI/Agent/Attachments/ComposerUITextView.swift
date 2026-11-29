@@ -19,6 +19,8 @@ final class ComposerUITextView: UITextView {
     /// A hardware Return the `onKey` didn't take.
     var onSubmit: (() -> Void)?
     var onFocusChange: ((Bool) -> Void)?
+    /// Takes a pasted image or file (`AttachmentPasteRule`); nil: only text pastes.
+    var onPasteAttachments: (([NSItemProvider]) -> Void)?
     /// The text changed by the field itself, outside the delegate's callbacks (a Markdown edit, a chip conversion).
     var onProgrammaticChange: (() -> Void)?
     /// The field's own undo history (`ComposerTextView` swaps in a fresh one after a SwiftUI change).
@@ -228,15 +230,31 @@ final class ComposerUITextView: UITextView {
         replace(range, withText: "")
     }
 
-    /// Plain text only: tokens in it become chips (the canonicalizing after the edit).
+    /// Images and files go to `onPasteAttachments`; else plain text: tokens in it become chips (the canonicalizing after
+    /// the edit).
     override func paste(_ sender: Any?) {
-        guard isEditable, let text = UIPasteboard.general.string, let range = selectedTextRange else { return }
+        guard isEditable else { return }
+        if let onPasteAttachments {
+            let providers = UIPasteboard.general.itemProviders
+                .filter { AttachmentPasteRule.attachableType($0.registeredTypeIdentifiers) != nil }
+            if !providers.isEmpty {
+                onPasteAttachments(providers)
+                return
+            }
+        }
+        guard let text = UIPasteboard.general.string, let range = selectedTextRange else { return }
         replace(range, withText: ComposerStorage.strippingMarkers(text))
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(paste(_:)) { return isEditable && UIPasteboard.general.hasStrings }
+        if action == #selector(paste(_:)) { return isEditable && (UIPasteboard.general.hasStrings || hasPastedAttachment) }
         return super.canPerformAction(action, withSender: sender)
+    }
+
+    /// By types only: reading the content would ask the person to allow the paste just to build the menu.
+    private var hasPastedAttachment: Bool {
+        onPasteAttachments != nil
+            && (UIPasteboard.general.types(forItemSet: nil) ?? []).contains { AttachmentPasteRule.attachableType($0) != nil }
     }
 
     // MARK: Hardware keys

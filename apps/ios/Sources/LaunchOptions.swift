@@ -13,10 +13,15 @@ struct LaunchOptions: Equatable, Sendable {
     /// pairing can be exercised and recorded through the same path as a scan.
     var scanLink: String?
 
+    /// `-PercolatorUITestAttachFile <path>` (with `-UITesting` only): the composer's Files attaches this file without the
+    /// system picker.
+    var attachFile: URL?
+
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         #if DEBUG
         isUITesting = arguments.contains("-UITesting")
         if isUITesting { pairingLink = Self.value(of: "-PercolatorPairingLink", in: arguments) }
+        if isUITesting { attachFile = Self.value(of: "-PercolatorUITestAttachFile", in: arguments).map { URL(filePath: $0) } }
         scanLink = Self.value(of: "-PercolatorScanLink", in: arguments)
         #endif
     }

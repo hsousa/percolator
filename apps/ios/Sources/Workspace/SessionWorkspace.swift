@@ -12,6 +12,9 @@ struct SessionWorkspace: View {
     let host: HostConnection
     /// The host's registries; nil for a moment after the host is added or its store replaced (`HostScopes`).
     let scope: HostScope?
+    /// The window's composer drafts (the shell's).
+    let drafts: ComposerDrafts
+    let testAttachFile: URL?
     @Binding var scene: ClientSceneState
 
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -133,7 +136,8 @@ struct SessionWorkspace: View {
                 // No `.id`: one tab for every agent shown here (ADR 0016).
                 AgentTab(
                     agentID: id, session: session, scope: scope, hostName: host.name,
-                    hasSurfaceFocus: presentation.holdsSurfaceFocus(.agent(id)), scene: $scene
+                    hasSurfaceFocus: presentation.holdsSurfaceFocus(.agent(id)), drafts: drafts,
+                    testAttachFile: testAttachFile, scene: $scene
                 )
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

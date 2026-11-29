@@ -21,6 +21,8 @@ struct ShellView: View {
     @SceneStorage("scene") private var storedScene = ""
     @State private var scene = ClientSceneState()
     @State private var restored = false
+    /// Unobserved: agent tabs make drafts from their bodies.
+    @State private var drafts = ComposerDrafts()
     @State private var sheet: Sheet?
     /// The pairing sheet while it is up, presented by its own `sheet(item:)` (one model per presentation: a new pairing
     /// starts fresh; SwiftUI keeps the dismissed one for the animation).
@@ -76,6 +78,8 @@ struct ShellView: View {
             guard restored else { return }
             storedScene = state.encoded()
         }
+        .onChange(of: liveAgents) { _, live in drafts.prune(live) }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { drafts.flush() } }
         // Keyed on the hosts' stores too: a replaced store (new route, re-pairing) starts empty and needs the set again.
         .onChange(of: ShownReport(session: shownSession, stores: hosts.hosts.map { ObjectIdentifier($0.store) }), initial: true) { _, report in
             app.setShown(sceneID, report.session, hosts: hosts)
@@ -126,7 +130,9 @@ struct ShellView: View {
                 ContentUnavailableView(state.title, systemImage: "bolt.horizontal.circle", description: Text(session.name))
                     .accessibilityIdentifier("session.unavailable")
             } else {
-                SessionWorkspace(session: session, host: host, scope: app.scopes?.scope(for: host.ref), scene: $scene)
+                SessionWorkspace(
+                    session: session, host: host, scope: app.scopes?.scope(for: host.ref), drafts: drafts,
+                    testAttachFile: app.testAttachFile, scene: $scene)
                     .id(session.id)
             }
         } else {
@@ -151,6 +157,13 @@ struct ShellView: View {
     private var liveGroupIDs: [GroupID]? {
         guard let store = shown?.store, case .connected = store.connection else { return nil }
         return store.sidebar.entries.compactMap { if case .group(let group) = $0 { group.id } else { nil } }
+    }
+
+    /// Each registered host's agents while it is connected: what its drafts are pruned to.
+    private var liveAgents: [HostRef: Set<AgentID>?] {
+        Dictionary(uniqueKeysWithValues: hosts.hosts.map { host in
+            (host.ref, HostScope.agentsToKeep(agents: host.store.agentIDs, connection: host.store.connection))
+        })
     }
 
     private var shownAnchor: ShownSessionAnchor {

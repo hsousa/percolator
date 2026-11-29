@@ -43,25 +43,26 @@ extension Composer {
             .background { pasteMonitor }
             .task(id: chipThumbnailKey) { await loadChipThumbnails() }
         #else
-        // The UITextView twin (#1075). No attachments on iOS yet: a typed token's chip draws detached.
+        // The UITextView twin (#1075).
         ComposerTextView(
             text: textBinding, selection: selectionBinding, owner: model,
             placeholder: Self.placeholder(for: disabled),
             isDisabled: isDisabled,
-            chipStyles: ComposerChipStyles.styles(attachments: attachments, text: text, thumbnails: [:]),
+            chipStyles: ComposerChipStyles.styles(attachments: attachments, text: text, thumbnails: chipThumbnails.mapValues(\.image)),
             focus: focus,
             onSubmit: { if SlashPopoverRules.submitsOnReturn(popoverShowing: slashRows != nil) { send() } },
             onKey: { handleSlashKey($0) || handleEscape($0) },
             anchorOffset: slashAnchor,
             onAnchor: { slashAnchorReport = $0 },
             typeAhead: typeAhead, typeAheadKeptDigits: typeAheadKeptDigits,
-            typeAheadClaimsClicks: typeAheadClaimsClicks, surfaceHasFocus: surfaceHasFocus)
+            typeAheadClaimsClicks: typeAheadClaimsClicks, surfaceHasFocus: surfaceHasFocus,
+            onPasteAttachments: attachmentsInput != nil && !isDisabled ? { paste($0) } : nil)
             .opacity(Self.fieldOpacity(isDisabled: isDisabled))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashFieldFrame = $0 }
+            .task(id: chipThumbnailKey) { await loadChipThumbnails() }
         #endif
     }
 
-    #if os(macOS)
     private var chipThumbnailKey: [ComposerChipThumbnails.Key] {
         guard let input = attachmentsInput else { return [] }
         return ComposerChipThumbnails.key(items: attachments.items) { input.draft.uploads.source(of: $0) }
@@ -83,7 +84,6 @@ extension Composer {
         }
         chipThumbnails = loaded
     }
-    #endif
 }
 
 /// A decoded thumbnail handed from the decoding task to the main actor (`CGImage` is `Sendable`).

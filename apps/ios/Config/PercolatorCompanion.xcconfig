@@ -18,7 +18,7 @@ INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPo
 INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
 INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.developer-tools
 // Usage strings: docs/releasing.md iOS (no photo library: PHPicker needs none; no Bonjour: nothing browses).
-INFOPLIST_KEY_NSCameraUsageDescription = Percolator uses the camera to scan the pairing code shown on your Mac.
+INFOPLIST_KEY_NSCameraUsageDescription = Percolator uses the camera to scan the pairing code shown on your Mac and to attach photos to agent messages.
 INFOPLIST_KEY_NSFaceIDUsageDescription = Percolator uses Face ID to unlock your paired hosts.
 INFOPLIST_KEY_NSLocalNetworkUsageDescription = Percolator connects to Percolator on Macs on your local network.
 // No App Intents yet (#447): skipping extraction silences "Metadata extraction skipped". Remove with the first intent.

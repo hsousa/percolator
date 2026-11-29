@@ -109,10 +109,13 @@ public final class ComposerDraft {
 
     isolated deinit { watch?.cancel() }
 
-    /// Kept or sending: the composer takes no other press.
-    public var isBusy: Bool { pendingSend != nil || isSending }
-    /// What the composer still holds waits (a kept press, or a send that empties it on success): it shows the spinner.
-    public var showsProgress: Bool { pendingSend != nil || (isSending && !hooks.clearsOnSend) }
+    /// Attachments being read (`beginLoading`).
+    private var loading = 0
+    /// Kept, sending or reading attachments: the composer takes no other press.
+    public var isBusy: Bool { pendingSend != nil || isSending || loading > 0 }
+    /// What the composer still holds waits (a kept press, attachments being read, or a send that empties it on
+    /// success): it shows the spinner.
+    public var showsProgress: Bool { pendingSend != nil || loading > 0 || (isSending && !hooks.clearsOnSend) }
 
     /// The agent's upload states, applied as they change, for as long as both the draft and the uploads exist.
     private func follow() {
@@ -147,6 +150,15 @@ public final class ComposerDraft {
         text = new
         if let pending = pendingSend, pending != new { pendingSend = nil }
     }
+
+    /// Sources are being read (#1076: an iCloud photo, a large file): no Send until `endLoading`, so the prompt can't
+    /// leave without them. Cancels a kept press like any edit.
+    func beginLoading() {
+        pendingSend = nil
+        loading += 1
+    }
+
+    func endLoading() { loading -= 1 }
 
     func attach(_ sources: [ComposerAttachmentFlow.DescribedSource], text current: String, selection: Range<String.Index>?)
         -> ComposerAttachmentFlow.Attached {

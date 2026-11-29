@@ -3,7 +3,7 @@ import XCTest
 /// The agent tab (#982) against a fixture whose agent has run a recorded turn: the shared surface shows the
 /// transcript, and is back after another tab was shown. The collection-view transcript (#984): it opens at the newest
 /// row, loads earlier pages, jumps back to the latest, toggles a tool line, and hosts a pending question as its last row.
-/// The composer field (#1075) sends a typed prompt.
+/// The composer field (#1075) sends a typed prompt, with an attachment from the `+` menu (#1076).
 final class AgentTabUITests: PercolatorCompanionUITestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
@@ -41,9 +41,9 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
     private func transcript(_ app: XCUIApplication) -> XCUIElement { app.collectionViews["transcript"].firstMatch }
 
     /// The fixture's root agent on screen.
-    private func openAgent(_ turn: FakeTurn) async throws -> XCUIApplication {
+    private func openAgent(_ turn: FakeTurn, attachFile: URL? = nil) async throws -> XCUIApplication {
         let fixture = try await startFixture(FixtureSpec(project: "demo", fakeClaudeTurn: turn))
-        let app = launchApp(pairedWith: fixture)
+        let app = launchApp(pairedWith: fixture, attachFile: attachFile)
         let row = element(app, "session-row-demo")
         XCTAssertTrue(row.waitForExistence(timeout: 30))
         row.tap()
@@ -182,6 +182,57 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         close.tap()
         XCTAssertTrue(permissions.waitForNonExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(chip.label.contains("Plan"), chip.label)
+    }
+
+    /// The `+` menu's Files (#1076; the picker stood in by the launch seam) puts a tile in the strip and its token in the
+    /// field; a tap on the tile opens Quick Look; Send sends the prompt with it and the transcript shows its tile.
+    func testTheComposerSendsAPromptWithAnAttachment() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "ui-attachment-\(UUID().uuidString).png")
+        let size = CGSize(width: 64, height: 48)
+        try UIGraphicsImageRenderer(size: size).pngData { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }.write(to: file)
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        let app = try await openAgent(.text, attachFile: file)
+        XCTAssertTrue(transcriptText(app, containing: "Hello from Claude").waitForExistence(timeout: 30), app.debugDescription)
+        let add = element(app, "composer-add")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), app.debugDescription)
+        add.tap()
+        let files = element(app, "composer-add-files")
+        XCTAssertTrue(files.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(element(app, "composer-add-photos").exists, app.debugDescription)
+        press(files)
+        let tile = element(app, "attachment-1")
+        XCTAssertTrue(tile.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(element(app, "attachment-remove-1").exists, app.debugDescription)
+        let field = element(app, "composer-field")
+        XCTAssertTrue(field.waitForValue("[Image #1]", timeout: 5), "\(field.value ?? "nil")")
+        tile.tap()
+        closeQuickLook(app)
+        let send = element(app, "composer-send")
+        XCTAssertTrue(send.waitForExistence(timeout: 10), app.debugDescription)
+        send.tap()
+        let sent = transcript(app).descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "prompt-attachment-")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(tile.waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(field.waitForValue("", timeout: 5), "\(field.value ?? "nil")")
+        // The drawn transcript's tile opens it too.
+        press(sent)
+        closeQuickLook(app)
+    }
+
+    /// Waits for the preview's picture, then closes it. A tap before it has loaded is dropped, and once loaded its chrome
+    /// may be hidden: a tap on the picture shows it again.
+    private func closeQuickLook(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let picture = element(app, "QLMarkupImageItemViewControllerMarkupImageViewAccessibilityIdentifier")
+        XCTAssertTrue(picture.waitForExistence(timeout: 20), app.debugDescription, file: file, line: line)
+        let done = app.buttons["QLOverlayDoneButtonAccessibilityIdentifier"].firstMatch
+        if !done.waitForExistence(timeout: 3) { picture.tap() }
+        XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        done.tap()
+        XCTAssertTrue(picture.waitForNonExistence(timeout: 10), app.debugDescription, file: file, line: line)
     }
 
     func testTheTranscriptShowsTheTurnAndIsBackAfterAnotherTab() async throws {

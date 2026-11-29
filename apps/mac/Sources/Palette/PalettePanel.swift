@@ -293,10 +293,11 @@ final class PalettePanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    /// ⌘-chords (⌘K, ⌘↵) reach the window before the main menu here.
+    /// ⌘-chords (⌘K, ⌘↵) reach the window before the main menu here. An app command's chord neither the palette nor its
+    /// views take ends here: the menu never runs it behind the palette.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if route(event) { return true }
-        return super.performKeyEquivalent(with: event)
+        return super.performKeyEquivalent(with: event) || PaletteKeys.isAppShortcut(event)
     }
 
     override func sendEvent(_ event: NSEvent) {
@@ -323,6 +324,24 @@ final class PalettePanel: NSPanel {
 
 /// AppKit key events → `PaletteKey`.
 enum PaletteKeys {
+    /// Whether `event` is a chord some app command has, in any focus scope. ⇧⌘[ reports "{" ignoring modifiers, so the
+    /// key the ⌘ layer types counts too.
+    static func isAppShortcut(_ event: NSEvent, registry: AppCommandRegistry = .builtIn) -> Bool {
+        guard event.type == .keyDown else { return false }
+        let flags = event.modifierFlags
+        var modifiers: CommandShortcut.Modifiers = []
+        if flags.contains(.command) { modifiers.insert(.command) }
+        if flags.contains(.shift) { modifiers.insert(.shift) }
+        if flags.contains(.option) { modifiers.insert(.option) }
+        if flags.contains(.control) { modifiers.insert(.control) }
+        let keys = [event.charactersIgnoringModifiers, event.characters(byApplyingModifiers: .command)]
+            .compactMap { $0?.lowercased() }
+        return registry.commands.contains { command in
+            guard let shortcut = command.shortcut, shortcut.modifiers == modifiers else { return false }
+            return keys.contains(String(shortcut.key))
+        }
+    }
+
     /// `showsComposer` (New Session, #866): every key but ⌘K is the composer's (↵ creates, ↑/↓ and ⇥ edit, Esc closes its
     /// slash popover first); an Esc it leaves reaches the panel's `cancelOperation`.
     static func key(

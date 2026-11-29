@@ -1,1 +1,1 @@
-NEW mac: ⌘K opens a command palette over the window, with keyboard navigation, scopes and row actions. (#863)
+NEW mac: ⌘K opens a command palette over the window, with keyboard navigation, scopes and row actions; app shortcuts stay off behind it. (#863, #1080)

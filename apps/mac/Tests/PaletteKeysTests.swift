@@ -49,6 +49,34 @@ import Testing
             keyCode: 40, modifiers: .command, characters: "k", fieldEmpty: true, showsForm: false, showsComposer: true) == .commandK)
     }
 
+    @MainActor @Test func anAppShortcutNeverReachesTheMenu() throws {
+        let chords: [(UInt16, NSEvent.ModifierFlags, String)] = [
+            (17, .command, "t"), (2, .command, "d"), (18, .command, "1"), (45, [.command, .shift], "N"),
+            (30, [.command, .shift], "}"), (34, [.command, .option], "i"),
+        ]
+        for (code, flags, characters) in chords {
+            let event = try chord(code, flags, characters)
+            #expect(PaletteKeys.isAppShortcut(event), "\(characters)")
+            #expect(PalettePanel().performKeyEquivalent(with: event), "\(characters)")
+        }
+    }
+
+    @MainActor @Test func otherChordsStayTheSystemsAndTheFields() throws {
+        let chords: [(UInt16, NSEvent.ModifierFlags, String)] = [
+            (12, .command, "q"), (8, .command, "c"), (9, .command, "v"), (0, .command, "a"), (6, .command, "z"),
+            (4, .command, "h"), (17, [.command, .control], "t"), (17, [], "t"),
+        ]
+        for (code, flags, characters) in chords {
+            #expect(!PaletteKeys.isAppShortcut(try chord(code, flags, characters)), "\(characters)")
+        }
+    }
+
+    private func chord(_ code: UInt16, _ flags: NSEvent.ModifierFlags, _ characters: String) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+    }
+
     /// A click on the card that no control took reaches the margin view through the responder chain: only one outside the
     /// card closes the palette.
     @Test func onlyAClickOutsideTheCardCloses() {

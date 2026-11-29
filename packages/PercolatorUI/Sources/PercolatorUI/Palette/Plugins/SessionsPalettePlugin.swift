@@ -71,14 +71,16 @@ import PercolatorProtocol
 
     private func actions(for session: Session, project: Project?, branch: String?, host: HostRef) -> [PaletteAction] {
         let actions = actions, id = session.id
-        let open = [
+        var open = [
             PaletteAction(id: "open", title: paletteText("Open"), symbol: "arrow.right.circle") {
                 actions.open(session: id, on: host, newWindow: false)
             },
-            PaletteAction(id: "open-new-window", title: paletteText("Open in New Window"), symbol: "macwindow.badge.plus") {
-                actions.open(session: id, on: host, newWindow: true)
-            },
         ]
+        if actions.capabilities.contains(.newWindow) {
+            open.append(PaletteAction(id: "open-new-window", title: paletteText("Open in New Window"), symbol: "macwindow.badge.plus") {
+                actions.open(session: id, on: host, newWindow: true)
+            })
+        }
         return open + Self.sessionActions(for: session, project: project, host: host, actions: actions)
     }
 
@@ -88,15 +90,18 @@ import PercolatorProtocol
     static func sessionActions(for session: Session, project: Project?, host: HostRef, actions: any PaletteActions) -> [PaletteAction] {
         let id = session.id, projectID = session.projectID
         let branch = branch(of: session), path = path(of: session, project: project)
+        let capabilities = actions.capabilities
         var list = [
             PaletteAction(id: "new-terminal", title: paletteText("New Terminal"), symbol: "terminal") {
                 actions.newTerminal(in: id, on: host)
             },
-            PaletteAction(id: "new-session", title: paletteText("New Session in Project…"), symbol: "plus.bubble", effect: .pushPage {
-                actions.newSession(in: projectID, on: host)
-            }),
         ]
-        if RenameSessionModel.canRename(session) {
+        if capabilities.contains(.newSession) {
+            list.append(PaletteAction(id: "new-session", title: paletteText("New Session in Project…"), symbol: "plus.bubble", effect: .pushPage {
+                actions.newSession(in: projectID, on: host)
+            }))
+        }
+        if capabilities.contains(.renameSession), RenameSessionModel.canRename(session) {
             list.append(PaletteAction(id: "rename", title: paletteText("Rename Session…"), symbol: "pencil", effect: .pushPage {
                 actions.renameSession(id, on: host)
             }))
@@ -113,7 +118,7 @@ import PercolatorProtocol
         }
         if let path {
             list.append(PaletteAction(id: "copy-path", title: paletteText("Copy Path"), symbol: "doc.on.doc") { actions.copy(path) })
-            if host == .local {
+            if host == .local, capabilities.contains(.revealInFinder) {
                 list.append(PaletteAction(id: "reveal", title: paletteText("Reveal in Finder"), symbol: "folder") {
                     actions.revealInFinder(path)
                 })

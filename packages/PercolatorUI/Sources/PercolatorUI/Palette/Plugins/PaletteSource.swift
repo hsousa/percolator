@@ -51,8 +51,31 @@ public struct PaletteSettingsPane: Hashable, Sendable {
     func searchHistory(_ params: HistorySearchParams, on host: HostRef) async -> [HistorySearchHit]?
 }
 
+/// What a host's `PaletteActions` can do beyond the actions every host performs (#1082): plugins drop the rows' actions
+/// it lacks (never a no-op action, no `#if` in plugins).
+public struct PaletteCapabilities: OptionSet, Hashable, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// Shows a session in another window (Mac: a window; iPad: a scene; iPhone: none).
+    public static let newWindow = PaletteCapabilities(rawValue: 1 << 0)
+    /// Reveals a This Mac path in Finder.
+    public static let revealInFinder = PaletteCapabilities(rawValue: 1 << 1)
+
+    /// New Session's page (`PaletteActions.newSession`).
+    public static let newSession = PaletteCapabilities(rawValue: 1 << 2)
+    /// Rename Session's page.
+    public static let renameSession = PaletteCapabilities(rawValue: 1 << 3)
+    /// Add Project's page.
+    public static let addProject = PaletteCapabilities(rawValue: 1 << 4)
+
+    public static let all: PaletteCapabilities = [.newWindow, .revealInFinder, .newSession, .renameSession, .addProject]
+}
+
 /// What the built-in plugins' rows do (#865). The app performs them on its windows, stores and Settings.
 @MainActor public protocol PaletteActions: AnyObject {
+    /// What this host can do of the optional actions (default: everything, the Mac).
+    var capabilities: PaletteCapabilities { get }
     /// Shows `session` (its host first) in this window, or in a new one.
     func open(session: SessionID, on host: HostRef, newWindow: Bool)
     func newTerminal(in session: SessionID, on host: HostRef)
@@ -82,6 +105,10 @@ public struct PaletteSettingsPane: Hashable, Sendable {
     func openFile(_ path: String, in session: SessionID, on host: HostRef, reveal: Bool)
     /// Shows the agent's tab (its session and host first) and scrolls its transcript to `target`.
     func openTranscript(_ target: TranscriptTarget, agent: AgentID, in session: SessionID, on host: HostRef)
+}
+
+public extension PaletteActions {
+    var capabilities: PaletteCapabilities { .all }
 }
 
 /// Localized palette text.

@@ -17,6 +17,7 @@ import Testing
         #expect(!mac.groupsSections)
         #expect(mac.choiceStyle == .buttons, "each option keeps its own id")
         #expect(!mac.showsPushChevron)
+        #expect(!mac.rowActionsMenu, "the Mac lists actions with ⌘K")
     }
 
     @Test func theTouchGeometryHasFullSizeTargetsInGroupedSections() {
@@ -27,6 +28,8 @@ import Testing
         #expect(touch.choiceStyle == .segmented)
         #expect(touch.showsPushChevron)
         #expect(touch.symbolWidth > PaletteGeometry.mac.symbolWidth)
+        #expect(touch.rowActionsMenu, "long-press lists every action (#1082)")
+        #expect(touch.chipMinSize >= 44, "scope and host chips are full touch targets")
     }
 
     @Test func theEnvironmentDefaultsToTheMac() {

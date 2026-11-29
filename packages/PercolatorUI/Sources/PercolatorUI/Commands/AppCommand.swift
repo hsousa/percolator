@@ -81,6 +81,8 @@ public struct CommandContext: Hashable, Sendable {
     public var canCycleSessions: Bool
     /// ⌘1–9's sessions, as the sidebar shows them.
     public var quickSwitchNames: [String]
+    /// The ids of commands this app can't run at all (#1082, iOS: no Tasks tab, no panels): disabled whatever their rule.
+    public var unsupported: Set<String> = []
 
     public init(
         hasWindow: Bool = false, hasSession: Bool = false, browserFocused: Bool = false, canOpenPageExternally: Bool = false, canToggleWebInspector: Bool = false, webInspectorTitle: String? = nil,
@@ -170,6 +172,12 @@ public struct AppCommand: Identifiable, Sendable {
     public let accessibilityID: String?
     public let isEnabled: @Sendable (CommandContext) -> Bool
     public let run: @MainActor @Sendable (any AppCommandTarget) -> Void
+
+    /// Whether it runs in `context`: the app supports it and its own rule allows it now. Menus, key commands and the
+    /// palette read this, never `isEnabled` alone.
+    public func isAvailable(in context: CommandContext) -> Bool {
+        !context.unsupported.contains(id) && isEnabled(context)
+    }
 
     public init(
         id: String, title: @escaping @Sendable (CommandContext) -> String, keywords: [String] = [], symbol: String? = nil,

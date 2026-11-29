@@ -30,19 +30,23 @@ public struct PaletteGeometry: Equatable, Sendable {
     public var choiceStyle: ChoiceStyle
     /// A trailing chevron on rows whose first action opens a page or a scope.
     public var showsPushChevron: Bool
+    /// A long-press on a row lists every action in a context menu (touch: no ⌘K list without a keyboard, #1082).
+    public var rowActionsMenu: Bool
+    /// The least width and height of a field chip's hit area (scope and host chips; touch: 44 pt).
+    public var chipMinSize: CGFloat
 
     public static let mac = PaletteGeometry(
         rowMinHeight: 0, rowHorizontalPadding: Spacing.l, rowVerticalPadding: Spacing.s, symbolWidth: 18,
         selectionCornerRadius: 6, listPadding: Spacing.xs, sectionHeaderHorizontalPadding: Spacing.l,
         sectionHeaderTopPadding: Spacing.m, groupsSections: false, sectionCornerRadius: 0, sectionHorizontalInset: 0,
-        formPadding: Spacing.xl, choiceStyle: .buttons, showsPushChevron: false
+        formPadding: Spacing.xl, choiceStyle: .buttons, showsPushChevron: false, rowActionsMenu: false, chipMinSize: 0
     )
 
     public static let touch = PaletteGeometry(
         rowMinHeight: 44, rowHorizontalPadding: 16, rowVerticalPadding: Spacing.m, symbolWidth: 24,
         selectionCornerRadius: 10, listPadding: 0, sectionHeaderHorizontalPadding: 32,
         sectionHeaderTopPadding: Spacing.xl, groupsSections: true, sectionCornerRadius: 12, sectionHorizontalInset: 16,
-        formPadding: 16, choiceStyle: .segmented, showsPushChevron: true
+        formPadding: 16, choiceStyle: .segmented, showsPushChevron: true, rowActionsMenu: true, chipMinSize: 44
     )
 
     /// Whether `item`'s row draws a chevron: its first action (↵, the tap) pushes a page or enters a scope.

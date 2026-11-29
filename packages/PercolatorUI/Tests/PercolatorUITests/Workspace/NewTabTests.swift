@@ -6,6 +6,14 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct NewTabTests {
     typealias W = WorkspacePresentationTests
 
+    /// #1082: a tab opened without a picked area (the palette, key commands) goes where the one rule says.
+    @Test func withoutAPickedAreaATabOpensWhereTheRuleSays() {
+        let bare = SessionLayout(main: [.agent(W.core)])
+        #expect(NewTabKind.diff.openingRegion(in: bare) == bare.openingRegion(for: .diff))
+        #expect(NewTabKind.files.openingRegion(in: SessionLayout(main: [.agent(W.core), .files])) == .main, "an open tab stays")
+        #expect(NewTabKind.terminal.openingRegion(in: bare) == Surface.terminal(W.zsh).defaultRegion)
+    }
+
     @Test func theDefaultAreaIsSide() {
         #expect(NewTabKind.defaultRegion == .side)
     }

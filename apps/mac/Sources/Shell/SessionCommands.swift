@@ -57,7 +57,7 @@ private struct CommandMenuItems: View {
             ForEach(group) { command in
                 Button(command.title(context)) { command.run(target) }
                     .keyboardShortcut(registry.activeShortcut(for: command, in: context)?.keyboardShortcut)
-                    .disabled(!command.isEnabled(context))
+                    .disabled(!command.isAvailable(in: context))
                     .accessibilityIdentifier(command.accessibilityID ?? "menu-command-\(command.id)")
             }
         }

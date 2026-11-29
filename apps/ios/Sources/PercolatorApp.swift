@@ -10,6 +10,8 @@ struct PercolatorApp: App {
             RootView(model: model)
         }
         .onChange(of: scenePhase) { _, phase in model.scenePhaseChanged(to: phase) }
+        // The registry's key commands (#1082): ⌘K and the rest, per the focused scene.
+        .commands { SceneCommands() }
     }
 }
 

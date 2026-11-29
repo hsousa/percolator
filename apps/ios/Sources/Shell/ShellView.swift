@@ -31,10 +31,23 @@ struct ShellView: View {
     @State private var pairing: PairingSheetModel?
     /// Regular width shows the list beside the detail (the person may still hide it); compact ignores it.
     @State private var columns = NavigationSplitViewVisibility.all
+    /// The palette while it is up (#1082): a sheet at compact width, a floating panel at regular.
+    @State private var palette: PalettePresentation?
+    /// A palette action's refusal outside the workspace (archive, host defaults).
+    @State private var actionError: String?
+    /// What a palette row presents once the palette's sheet is gone (two sheets can't show at once).
+    @State private var afterPalette: (@MainActor () -> Void)?
+    /// A palette opened over Settings: shown once that sheet is gone.
+    @State private var paletteAfterSheet = false
+    /// The width class palette actions read when they run (the palette outlives a switch).
+    @State private var width = SceneWidth()
+    /// An iPad New Window's session, until its host is in this scene's list.
+    @State private var newWindowTarget: HostSession?
 
-    enum Sheet: String, Identifiable {
-        case settings
-        var id: String { rawValue }
+    enum Sheet: Identifiable, Hashable {
+        /// On a section (a palette Settings row), else the top.
+        case settings(IOSSettingsSection?)
+        var id: Self { self }
     }
 
     private var shown: HostConnection? {
@@ -48,14 +61,35 @@ struct ShellView: View {
         } detail: {
             detail
         }
-        .sheet(item: $sheet) { sheet in
+        .sheet(item: $sheet, onDismiss: openPaletteAfterSheet) { sheet in
             switch sheet {
-            case .settings: SettingsSheet(hosts: hosts, flavor: flavor)
+            case .settings(let section): SettingsSheet(hosts: hosts, flavor: flavor, section: section)
             }
         }
         .sheet(item: $pairing) { model in
             PairHostSheet(model: model, flavor: flavor, scanLink: app.scanLink)
         }
+        .sheet(item: compactPalette, onDismiss: runAfterPalette, content: { presentation in
+            PaletteSheet(model: presentation.model)
+        })
+        .overlay {
+            if sizeClass == .regular, let palette {
+                PaletteFloatingPanel(model: palette.model)
+            }
+        }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: palette?.id)
+        .alert("Couldn’t do that", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(actionError ?? "")
+        }
+        .focusedSceneValue(\.sceneCommands, SceneCommandFocus(context: commandTarget.context, target: commandTarget))
+        // iPad New Window from a palette row (#1082): this new scene shows that session.
+        .onContinueUserActivity(NewSceneRequest.activityType) { activity in
+            newWindowTarget = NewSceneRequest.target(of: activity)
+            showNewWindowTarget()
+        }
+        .onChange(of: sizeClass, initial: true) { _, size in width.isCompact = size != .regular }
         // A `percolator(-dev)://pair` link opened from elsewhere: the pairing sheet confirms it (never pairs by itself).
         .onOpenURL { url in
             showPairing()
@@ -71,6 +105,7 @@ struct ShellView: View {
         .onChange(of: hosts.hosts.map(\.ref), initial: true) { _, refs in
             scene = scene.reconciled(withHosts: Set(refs))
             scene.showFirstHostIfNeeded(among: refs)
+            showNewWindowTarget()
         }
         .onChange(of: liveSessionIDs, initial: true) { reconcileLive() }
         .onChange(of: shown?.ref, initial: true) { _, ref in memory.show(host: ref) }
@@ -228,8 +263,26 @@ struct ShellView: View {
 
     /// The pairing sheet, over anything else up (Settings closes).
     private func showPairing() {
+        if presentAfterPalette(showPairing) { return }
         sheet = nil
         if pairing == nil { pairing = app.makePairing(hosts: hosts, flavor: flavor) }
+    }
+
+    private func runAfterPalette() {
+        let next = afterPalette
+        afterPalette = nil
+        next?()
+    }
+
+    /// While the palette's sheet is up: closes it and runs `present` once it is gone (true). Otherwise false.
+    private func presentAfterPalette(_ present: @escaping @MainActor () -> Void) -> Bool {
+        guard let model = palette?.model, sizeClass != .regular else {
+            palette?.model.close()
+            return false
+        }
+        afterPalette = present
+        model.close()
+        return true
     }
 
     /// Host button top trailing. Settings: the bottom bar's leading edge at both widths (#977: the sidebar's header
@@ -238,17 +291,84 @@ struct ShellView: View {
         if let model = HostButtonModel(hosts: hosts, selected: scene.selectedHost ?? .local) {
             ToolbarItem(placement: .topBarTrailing) {
                 HostPickerButton(
-                    model: model, select: { scene.selectHost($0) }, pair: showPairing, manage: { sheet = .settings }
+                    model: model, select: { scene.selectHost($0) }, pair: showPairing, manage: { sheet = .settings(nil) }
                 )
             }
         }
         ToolbarItem(placement: .bottomBar) { settingsButton }
         ToolbarSpacer(.flexible, placement: .bottomBar)
+        // The palette at the trailing edge (#1082), beside New Session's slot (#1083). ⌘K anywhere: `SceneCommands`.
+        ToolbarItem(placement: .bottomBar) {
+            Button("Search", systemImage: "magnifyingglass") { togglePalette() }
+                .accessibilityIdentifier("shell.palette")
+        }
     }
 
     private var settingsButton: some View {
-        Button("Settings", systemImage: "gearshape") { sheet = .settings }
+        Button("Settings", systemImage: "gearshape") { sheet = .settings(nil) }
             .accessibilityIdentifier("shell.settings")
+    }
+
+    // MARK: Palette (#1082)
+
+    /// The sheet's binding: the palette at compact width only. A dismissal (swipe down) closes it; a switch to regular
+    /// width (the sheet goes) keeps it, as the panel.
+    private var compactPalette: Binding<PalettePresentation?> {
+        Binding(get: { sizeClass == .regular ? nil : palette }, set: { new in
+            // Through the model: its pending search and suggestion stop, `onClose` clears `palette`.
+            if new == nil, sizeClass != .regular { palette?.model.close() }
+        })
+    }
+
+    /// The New Window session once its host is listed (a new scene's hosts may load after the activity).
+    private func showNewWindowTarget() {
+        guard let target = newWindowTarget, hosts.hosts.contains(where: { $0.ref == target.host }) else { return }
+        newWindowTarget = nil
+        scene.selectHost(target.host)
+        scene.selectedSession = target.session
+    }
+
+    private func openPaletteAfterSheet() {
+        guard paletteAfterSheet else { return }
+        paletteAfterSheet = false
+        togglePalette()
+    }
+
+    /// What the palette's rows and commands act on in this scene.
+    private var paletteShell: PaletteShell {
+        PaletteShell(
+            hosts: hosts, scene: $scene, memory: memory, width: width,
+            openSettings: { section in
+                let target = Sheet.settings(section.flatMap(IOSSettingsSection.init(rawValue:)))
+                if !presentAfterPalette({ sheet = target }) { sheet = target }
+            },
+            pair: showPairing, showError: { actionError = $0 }, isUITesting: app.isUITesting)
+    }
+
+    private var commandTarget: IOSCommandTarget {
+        let shown = shown.flatMap { host in scene.selectedSession.map { HostSession(host: host.ref, session: $0) } }
+        return IOSCommandTarget(shell: paletteShell, shown: shown, togglePalette: togglePalette)
+    }
+
+    /// ⌘K or the button: opens the palette; up already, ⌘K lists the selected row's actions (none: it closes).
+    private func togglePalette() {
+        if let model = palette?.model {
+            if !model.handle(.commandK) { model.close() }
+            return
+        }
+        // Pairing is under way: it keeps the screen. Over Settings: that sheet goes first (two can't show at once).
+        guard !hosts.hosts.isEmpty, pairing == nil else { return }
+        if sheet != nil {
+            paletteAfterSheet = true
+            sheet = nil
+            return
+        }
+        let model = PaletteLauncher.model(shell: paletteShell, target: commandTarget)
+        let presentation = PalettePresentation(model: model)
+        model.onClose = { [weak presentation] in
+            if palette === presentation { palette = nil }
+        }
+        palette = presentation
     }
 }
 

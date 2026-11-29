@@ -58,6 +58,7 @@ enum PaletteFixtures {
 
 @MainActor final class FakePaletteActions: PaletteActions {
     var log: [String] = []
+    var capabilities: PaletteCapabilities = .all
 
     func open(session: SessionID, on host: HostRef, newWindow: Bool) { log.append("open \(session) \(host.rawValue)\(newWindow ? " new" : "")") }
     func newTerminal(in session: SessionID, on host: HostRef) { log.append("terminal \(session)") }

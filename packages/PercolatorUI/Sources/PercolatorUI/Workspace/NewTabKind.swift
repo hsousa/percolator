@@ -42,6 +42,13 @@ public enum NewTabKind: String, CaseIterable, Sendable, Identifiable {
         return layout.region(of: surface) == nil
     }
 
+    /// Where it opens when no area was picked (#1082: palette rows, key commands): Diff/Files per
+    /// `SessionLayout.openingRegion`; a terminal where `terminal.open` puts it.
+    public func openingRegion(in layout: SessionLayout) -> LayoutRegion {
+        // A terminal: the daemon adds it to bottom, the terminal kind's `Surface.defaultRegion` (pinned by NewTabTests).
+        surface.map { layout.openingRegion(for: $0) } ?? .bottom
+    }
+
     /// Diff/Files: open in `region`, revealing a collapsed side/bottom. [] for a terminal (`terminal.open`, then
     /// `placeTerminalOps`) or a tab already open.
     public func openOps(in region: LayoutRegion, layout: SessionLayout) -> [LayoutOp] {

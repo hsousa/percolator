@@ -82,7 +82,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - `ProjectTile` image keys include host+project+pixels+token (tokens collide across projects/hosts); preview decodes under a distinct `preview\n...` key. Decoded images live in `DecodedImageLRU` (count-bounded), never `NSCache` (evicts at will; a preview without bytes relies on a hit, #593).
 
 ## Palette (`Palette/`)
-- Logic pure (`PaletteModel`, plugins, forms); renderer shared (#1081, `Palette/View/`: `PaletteResultsView`, `PaletteRowView`, `PaletteFormView`, `PaletteKeycaps`): hosts own field, footer, keys and presentation. Sizes only from `\.paletteGeometry` (`.mac` default, `.touch`), never a host-differing literal. Ids `palette-*` set in the views.
+- Logic pure (`PaletteModel`, plugins, forms); renderer shared (#1081, `Palette/View/`: `PaletteResultsView`, `PaletteRowView`, `PaletteFormView`, `PaletteKeycaps`): hosts own field, footer, keys and presentation. Sizes only from `\.paletteGeometry` (`.mac` default, `.touch`), never a host-differing literal. Ids `palette-*` set in the views. Host gaps (#1082): `PaletteActions.capabilities` (no no-op rows); `CommandContext.unsupported` via `AppCommand.isAvailable(in:)`.
 
 ## Files tab (`Files/`)
 - Everything shown is pure `FilePresentation` (sidebar/body/header); tree selection via `FileTreeModel.choose`. Folder rows are `.selectionDisabled` (click toggles via tap; ↑/↓ skip folders); row ids `files-row-<path>` (truncation notes use `files-truncated-<dir>` so no entry name collides).

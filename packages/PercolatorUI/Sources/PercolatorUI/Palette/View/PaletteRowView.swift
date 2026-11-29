@@ -93,7 +93,7 @@ enum PaletteRowText {
 }
 
 /// The palette's result list: the empty state, or its sections (titled; grouped cards on touch) of `PaletteRowView`s. A
-/// tap selects the row and runs it (↵); the selection scrolls into view.
+/// tap selects the row and runs it (↵); on touch a long-press lists all its actions; the selection scrolls into view.
 public struct PaletteResultsView: View {
     @Bindable var model: PaletteModel
     @Environment(\.paletteGeometry) private var geometry
@@ -150,14 +150,29 @@ public struct PaletteResultsView: View {
         }
     }
 
-    private func rowView(_ row: PaletteRow) -> some View {
-        PaletteRowView(row: row, selected: row.id == model.selectedID, showsHost: model.hostScope == .all,
-                       hostName: hostName(row.item.host))
+    @ViewBuilder private func rowView(_ row: PaletteRow) -> some View {
+        let view = PaletteRowView(row: row, selected: row.id == model.selectedID, showsHost: model.hostScope == .all,
+                                  hostName: hostName(row.item.host))
             .id(row.id)
             .onTapGesture {
                 model.selectedID = row.id
                 model.handle(.enter)
             }
+        // Touch (#1082): tap = the first action, long-press = all of them. The Mac lists them with ⌘K.
+        if geometry.rowActionsMenu {
+            view.contextMenu {
+                ForEach(row.item.actions) { action in
+                    Button {
+                        model.perform(action, of: row.item)
+                    } label: {
+                        if let symbol = action.symbol { Label(action.title, systemImage: symbol) } else { Text(action.title) }
+                    }
+                    .accessibilityIdentifier("palette-row-action-\(action.id)")
+                }
+            }
+        } else {
+            view
+        }
     }
 
     private func hostName(_ ref: HostRef?) -> String? {

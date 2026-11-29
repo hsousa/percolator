@@ -70,4 +70,26 @@ import Testing
         #expect(item("plugin-x", in: plugin(.session, registry: registry))?.keywords == ["ex"])
         #expect(item("plugin-x", in: plugin(.window, registry: registry)) == nil)
     }
+
+    /// #1082: a host that can't run a command (iOS: no Tasks tab, no panels) lists it in the context; it is no row and
+    /// its menu item and key command are disabled, whatever its own rule says.
+    @Test func aCommandTheHostCantRunIsNeitherListedNorEnabled() throws {
+        var context = CommandContext.session
+        context.unsupported = ["show-diff", "new-window"]
+        let registry = AppCommandRegistry.builtIn
+        let diff = try #require(registry.command("show-diff"))
+        #expect(!diff.isAvailable(in: context))
+        #expect(diff.isAvailable(in: .session))
+        #expect(try #require(registry.command("new-window")).isAvailable(in: .session))
+        #expect(!(try #require(registry.command("new-window")).isAvailable(in: context)))
+        #expect(!(try #require(registry.command("reload-page")).isAvailable(in: .session)), "its own rule still applies")
+        let plugin = plugin(context)
+        #expect(item("show-diff", in: plugin) == nil)
+        #expect(item("new-window", in: plugin) == nil)
+        #expect(item("show-files", in: plugin) != nil)
+    }
+
+    @Test func aContextSupportsEveryCommandByDefault() {
+        #expect(CommandContext().unsupported.isEmpty)
+    }
 }

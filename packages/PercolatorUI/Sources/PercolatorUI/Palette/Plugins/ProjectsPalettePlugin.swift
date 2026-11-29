@@ -22,7 +22,7 @@ import PercolatorProtocol
     public static func itemID(_ project: ProjectID, on host: HostRef) -> String { "project:\(host.rawValue):\(project)" }
 
     public func items(in context: PaletteContext) -> [PaletteItem] {
-        [addProjectItem(in: context)] + context.targetHosts.flatMap { host in source.projects(on: host).map { item($0, host: host) } }
+        (actions.capabilities.contains(.addProject) ? [addProjectItem(in: context)] : []) + context.targetHosts.flatMap { host in source.projects(on: host).map { item($0, host: host) } }
     }
 
     /// One row, never per project: the scoped host (the window's for All hosts) browses its folders (#916).
@@ -53,8 +53,8 @@ import PercolatorProtocol
         let settings = PaletteAction(id: "settings", title: paletteText("Project Settings"), symbol: "gearshape") {
             actions.openProjectSettings(of: id, on: host)
         }
-        var list = [newSession, settings]
-        if host == .local {
+        var list = actions.capabilities.contains(.newSession) ? [newSession, settings] : [settings]
+        if host == .local, actions.capabilities.contains(.revealInFinder) {
             list.append(PaletteAction(id: "reveal", title: paletteText("Reveal in Finder"), symbol: "folder") { actions.revealInFinder(path) })
         }
         return list

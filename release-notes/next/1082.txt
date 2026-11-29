@@ -1,0 +1,1 @@
+NEW ios: Search for anything from the Search button or ⌘K: sessions, commands, projects, settings, hosts, files and transcripts, with Sessions, Files and Transcripts chips and a host picker; tap a row to run it, long-press it for all its actions. A sheet on iPhone, a floating panel on iPad. (#1082)

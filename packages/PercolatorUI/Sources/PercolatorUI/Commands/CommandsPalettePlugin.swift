@@ -20,7 +20,7 @@ import PercolatorClient
 
     public func items(in context: PaletteContext) -> [PaletteItem] {
         let target = target
-        return registry.commands.filter { $0.inPalette && $0.isEnabled(self.context) }.map { command in
+        return registry.commands.filter { $0.inPalette && $0.isAvailable(in: self.context) }.map { command in
             PaletteItem(
                 id: "command:\(command.id)", title: command.title(self.context), symbol: command.symbol, section: Self.section.id,
                 keywords: command.keywords, shortcut: registry.activeShortcut(for: command, in: self.context)?.displayText,

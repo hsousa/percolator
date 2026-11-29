@@ -390,6 +390,43 @@ public struct PaletteFooter: Sendable {
         }
     }
 
+    // MARK: Chips (touch)
+
+    /// The ⇥ scopes the touch field offers as chips (#1082), in this order, where a plugin has them.
+    public static let chipScopeIDs = ["sessions", "files", "transcripts"]
+
+    /// The scope chips to show: none on a pushed page.
+    public var chipScopes: [PaletteScope] {
+        guard page == nil else { return [] }
+        let scopes = allScopes
+        return Self.chipScopeIDs.compactMap { id in scopes.first { $0.id == id } }
+    }
+
+    /// A chip tapped: enters its scope (the query clears), or leaves it when it is the shown one.
+    public func toggleScope(_ id: String) {
+        guard let target = chipScopes.first(where: { $0.id == id }) else { return }
+        if scope?.id == id {
+            scope = nil
+            if query.isEmpty { refresh(resettingSelection: true) } else { query = "" }
+        } else {
+            enter(target, clearingQuery: true)
+        }
+    }
+
+    /// The host chip's choices: the window's host, the others, All hosts; none with one host or on a pushed page.
+    public var hostScopes: [PaletteHostScope] {
+        guard page == nil, context.hosts.count > 1 else { return [] }
+        let others = context.hosts.map(\.ref).filter { $0 != context.windowHost }
+        return [PaletteHostScope.host(context.windowHost)] + others.map(PaletteHostScope.host) + [.all]
+    }
+
+    /// A host chip pick: scopes the hosts asked (the query clears); a host not connected is ignored.
+    public func setHostScope(_ target: PaletteHostScope) {
+        guard hostScopes.contains(target) else { return }
+        context.hostScope = target
+        if query.isEmpty { refresh(resettingSelection: true) } else { query = "" }
+    }
+
     /// Pushes `page` over the shown one (a page's own control, e.g. New Session's project ▾).
     public func pushPage(_ page: PalettePage) { push(page) }
 
@@ -459,9 +496,8 @@ public struct PaletteFooter: Sendable {
     }
 
     private func cycleHostScope() -> Bool {
-        guard page == nil, context.hosts.count > 1 else { return false }
-        let others = context.hosts.map(\.ref).filter { $0 != context.windowHost }
-        let cycle = [PaletteHostScope.host(context.windowHost)] + others.map(PaletteHostScope.host) + [.all]
+        let cycle = hostScopes
+        guard !cycle.isEmpty else { return false }
         let index = cycle.firstIndex(of: context.hostScope) ?? 0
         context.hostScope = cycle[(index + 1) % cycle.count]
         refresh(resettingSelection: true)

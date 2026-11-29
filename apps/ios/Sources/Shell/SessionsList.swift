@@ -282,18 +282,22 @@ private struct FlatRow: ViewModifier {
     var topSpace: CGFloat = 0
     @Environment(\.sidebarGeometry) private var geometry
 
+    /// The wash is the row's own background: a `listRowBackground` is not redrawn when only its input changes, so the
+    /// first selected row kept the wash. The clear row background stays constant and hides the system highlight.
     func body(content: Content) -> some View {
         content
             .padding(.top, topSpace)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if besideDetail {
+                    SidebarSelectionBackground(selected: selected)
+                        .padding(.top, topSpace)
+                        .padding(.vertical, Spacing.xxs)
+                }
+            }
             .listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
-            .listRowBackground(
-                besideDetail
-                    ? SidebarSelectionBackground(selected: selected)
-                        .environment(\.sidebarGeometry, geometry)
-                        .padding(.top, topSpace)
-                        .padding(.vertical, Spacing.xxs) : nil
-            )
+            .listRowBackground(besideDetail ? Color.clear : nil)
     }
 }
 

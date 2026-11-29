@@ -103,40 +103,24 @@ struct BuildQueuePane: View {
 
     private func form(_ model: BuildQueuePaneModel, editable: Bool) -> some View {
         Form {
-            Section {
-                Toggle("Queue builds and tests", isOn: Binding(
+            Section("Queue") {
+                Toggle(isOn: Binding(
                     get: { model.shimsOn },
                     set: { set(BuildQueuePaneModel.shimsKey, .bool($0), readOnly: !editable) }
-                ))
+                )) {
+                    Text("Queue builds and tests")
+                    Text("Agents and terminals run xcodebuild and swift through this host's build queue.")
+                }
                 .disabled(!editable)
                 .accessibilityIdentifier("build-queue-shims")
-                LabeledContent("User shims") {
-                    HStack(spacing: Spacing.m) {
-                        Text(verbatim: model.userShimsText).foregroundStyle(.secondary)
-                            .accessibilityIdentifier("build-queue-user-shims")
-                        if let title = model.userShimsActionTitle, let wanted = model.userShimsWanted {
-                            Button(title) { setUserShims(wanted) }
-                                .disabled(!editable || userShimsBusy)
-                                .accessibilityIdentifier("build-queue-user-shims-action")
-                        }
-                    }
-                }
-            } header: {
-                Text("Shims")
-            } footer: {
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text("Agents and terminals run xcodebuild and swift through the host's build queue.")
-                    if let instruction = model.userShimsInstruction {
-                        Text(verbatim: instruction).accessibilityIdentifier("build-queue-user-shims-instruction")
-                    }
-                }
+                userShimsRow(model, editable: editable)
             }
             VMImageSection(host: host, editor: editor)
             if model.simIsolation != nil || model.simIdleMinutes != nil {
                 simulators(model, editable: editable)
             }
             if !model.rows.isEmpty {
-                Section("Budgets") {
+                Section {
                     ForEach(model.rows) { row in
                         Picker(selection: Binding(
                             get: { row.budget },
@@ -144,17 +128,44 @@ struct BuildQueuePane: View {
                         )) {
                             ForEach(row.options, id: \.self) { Text($0, format: .number).tag($0) }
                         } label: {
-                            Text(verbatim: row.name)
-                            Text("\(row.used) in use")
+                            Text(verbatim: row.title)
+                            Text(verbatim: row.detail)
                         }
                         .disabled(!editable)
                         .accessibilityIdentifier(row.accessibilityID)
                     }
+                } header: {
+                    Text("Running at once")
+                } footer: {
+                    Text(verbatim: BuildQueuePaneModel.budgetsFooter)
                 }
             }
             recentRuns
         }
         .formStyle(.grouped)
+    }
+
+    /// Title + status subtitle (+ the PATH folder while installed), the Install/Remove button trailing.
+    private func userShimsRow(_ model: BuildQueuePaneModel, editable: Bool) -> some View {
+        LabeledContent {
+            if userShimsBusy {
+                ProgressView().controlSize(.small)
+            } else if let title = model.userShimsActionTitle, let wanted = model.userShimsWanted {
+                Button(title) { setUserShims(wanted) }
+                    .disabled(!editable)
+                    .accessibilityIdentifier("build-queue-user-shims-action")
+            }
+        } label: {
+            Text("Builds started outside Percolator")
+            Text(verbatim: model.userShimsText)
+                .accessibilityIdentifier("build-queue-user-shims")
+            if let directory = model.userShimsPATHDirectory {
+                Text(verbatim: directory)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("build-queue-user-shims-instruction")
+            }
+        }
     }
 
     private func simulators(_ model: BuildQueuePaneModel, editable: Bool) -> some View {

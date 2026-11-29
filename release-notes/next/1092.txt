@@ -1,0 +1,1 @@
+IMPROVED mac: Settings > Build queue reads more clearly: the build shims row explains its status in full, and each budget names what it runs and what changing it does. (#1092)

@@ -86,6 +86,15 @@ import Testing
         #expect(model.rows.map(\.accessibilityID) == ["build-queue-budget-vm", "build-queue-budget-xcode", "build-queue-budget-gpu"])
     }
 
+    @Test func rowsNamePoolsForPeopleWithWhatTheyRunAndTheirLoad() {
+        let model = BuildQueuePaneModel(
+            settings: settings(),
+            pools: [SlotPool(name: "vm", budget: 2, used: 1), SlotPool(name: "xcode", budget: 4, used: 0), SlotPool(name: "gpu", budget: 3, used: 3)]
+        )
+        #expect(model.rows.map(\.title) == ["VMs", "Xcode", "Gpu"])
+        #expect(model.rows.map(\.detail) == ["UI tests in VMs (macOS allows 2) · 1 of 2 in use", "Builds and package tests · Idle", "3 of 3 in use"])
+    }
+
     @Test func noPoolsMeansNoRows() {
         let model = BuildQueuePaneModel(settings: settings(), pools: [])
         #expect(model.rows.isEmpty)
@@ -140,7 +149,7 @@ import Testing
         let missing = BuildQueuePaneModel(settings: settings(user: false), pools: [])
         #expect(missing.userShimsActionTitle == BuildQueuePaneModel.installTitle)
         #expect(missing.userShimsWanted == true)
-        #expect(missing.userShimsInstruction == nil)
+        #expect(missing.userShimsPATHDirectory == nil)
         let installed = BuildQueuePaneModel(settings: settings(user: true), pools: [])
         #expect(installed.userShimsActionTitle == BuildQueuePaneModel.removeTitle)
         #expect(installed.userShimsWanted == false)
@@ -148,13 +157,12 @@ import Testing
         for model in [BuildQueuePaneModel(settings: settings(user: nil), pools: []), BuildQueuePaneModel(settings: nil, pools: [])] {
             #expect(model.userShimsActionTitle == nil)
             #expect(model.userShimsWanted == nil)
-            #expect(model.userShimsInstruction == nil)
+            #expect(model.userShimsPATHDirectory == nil)
         }
     }
 
-    @Test func theInstalledShimsNameWhereToPutThemOnPATH() throws {
-        let instruction = try #require(BuildQueuePaneModel(settings: settings(user: true), pools: []).userShimsInstruction)
-        #expect(instruction == "For shells and tools started outside Percolator: put ~/.local/share/xcslot/shims first on your PATH.")
+    @Test func theInstalledShimsNameWhereToPutThemOnPATH() {
+        #expect(BuildQueuePaneModel(settings: settings(user: true), pools: []).userShimsPATHDirectory == "~/.local/share/xcslot/shims")
         #expect(BuildQueuePaneModel.userShimsDirectory == "~/.local/share/xcslot/shims")
     }
 }

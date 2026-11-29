@@ -7,22 +7,25 @@ import Testing
 
 /// The iOS palette's glue (#1082): what the host can do, which commands it runs, New Window's activity.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct PaletteGlueTests {
-    /// New Session's page on both (#1083); New Window only on an iPad; no Finder.
+    /// New Session (#1083), Rename and Add Project (#1084) pages on both; New Window only on an iPad; never Finder.
     @Test func onlyAnIPadOpensNewWindowsAndNothingRevealsInFinder() {
-        #expect(IOSPaletteActions.capabilities(multipleScenes: true) == [.newWindow, .newSession])
-        #expect(IOSPaletteActions.capabilities(multipleScenes: false) == [.newSession])
+        #expect(IOSPaletteActions.capabilities(multipleScenes: true) == [.newWindow, .newSession, .renameSession, .addProject])
+        #expect(IOSPaletteActions.capabilities(multipleScenes: false) == [.newSession, .renameSession, .addProject])
     }
 
     @Test func iOSRunsOnlyTheCommandsItHasAndTheRestAreUnsupported() throws {
-        let phone = IOSCommandTarget.context(hasSession: true, multipleScenes: false)
+        let phone = IOSCommandTarget.context(hasSession: true, canRenameSession: true, multipleScenes: false)
         let registry = AppCommandRegistry.builtIn
         let available = Set(registry.commands.filter { $0.isAvailable(in: phone) }.map(\.id))
-        #expect(available == ["add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files"])
+        #expect(available == ["add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files", "rename-session"])
         let pad = IOSCommandTarget.context(hasSession: true, multipleScenes: true)
         #expect(try #require(registry.command("new-window")).isAvailable(in: pad))
         #expect(!(try #require(registry.command("show-tasks")).isAvailable(in: pad)))
         let noSession = IOSCommandTarget.context(hasSession: false, multipleScenes: false)
         #expect(!(try #require(registry.command("new-terminal")).isAvailable(in: noSession)), "the command's own rule still applies")
+        #expect(!(try #require(registry.command("rename-session")).isAvailable(in: noSession)), "nothing to rename")
+        let archived = IOSCommandTarget.context(hasSession: true, canRenameSession: false, multipleScenes: false)
+        #expect(!(try #require(registry.command("rename-session")).isAvailable(in: archived)), "a session that can't be renamed")
     }
 
     @Test func aNewWindowActivityCarriesTheSession() throws {

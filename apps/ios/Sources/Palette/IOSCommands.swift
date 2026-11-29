@@ -5,17 +5,21 @@ import SwiftUI
 import UIKit
 
 /// The registry's commands on iOS (#1082): what a scene can run. The rest are `CommandContext.unsupported` (no rows, no
-/// key commands). Rename comes with #1084.
+/// key commands).
 @MainActor final class IOSCommandTarget: AppCommandTarget {
     /// Every command iOS runs; New Window only with more than one scene (iPad).
     nonisolated static func supported(multipleScenes: Bool) -> Set<String> {
-        let always: Set<String> = ["add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files"]
+        let always: Set<String> = [
+            "add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files", "rename-session",
+        ]
         return multipleScenes ? always.union(["new-window"]) : always
     }
 
-    /// The scene's context: a shown session, the commands iOS can't run marked unsupported.
-    nonisolated static func context(hasSession: Bool, multipleScenes: Bool, registry: AppCommandRegistry = .builtIn) -> CommandContext {
-        var context = CommandContext(hasWindow: true, hasSession: hasSession)
+    /// The scene's context: a shown session (renamable or not), the commands iOS can't run marked unsupported.
+    nonisolated static func context(
+        hasSession: Bool, canRenameSession: Bool = false, multipleScenes: Bool, registry: AppCommandRegistry = .builtIn
+    ) -> CommandContext {
+        var context = CommandContext(hasWindow: true, hasSession: hasSession, canRenameSession: canRenameSession)
         context.unsupported = Set(registry.commands.map(\.id)).subtracting(supported(multipleScenes: multipleScenes))
         return context
     }
@@ -36,7 +40,10 @@ import UIKit
     }
 
     var context: CommandContext {
-        Self.context(hasSession: shown != nil, multipleScenes: UIApplication.shared.supportsMultipleScenes)
+        let session = shown.flatMap { shown in shell.connection(shown.host)?.store.session(shown.session) }
+        return Self.context(
+            hasSession: shown != nil, canRenameSession: session.map(RenameSessionModel.canRename) ?? false,
+            multipleScenes: UIApplication.shared.supportsMultipleScenes)
     }
 
     func newWindow() { NewSceneRequest.open(nil) }
@@ -56,13 +63,18 @@ import UIKit
     func openDiff() { open(.diff) }
     func openFiles() { open(.files) }
 
+    /// The palette on the shown session's Rename page (#1084): the Session menu's key command (not a palette row).
+    func renameSession() {
+        guard let shown, let page = IOSPaletteActions(shell: shell).renameSession(shown.session, on: shown.host) else { return }
+        shell.openPalette(page)
+    }
+
     private func open(_ kind: NewTabKind) {
         guard let shown else { return }
         shell.openTab(kind, in: shown.session, on: shown.host)
     }
 
     // Unsupported on iOS (`supported`): never called.
-    func renameSession() {}
     func searchTranscript() {}
     func newBrowserTab() {}
     func newSimulatorTab() {}

@@ -282,6 +282,26 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         scheduleWidthPass()
     }
 
+    // MARK: Message actions
+
+    /// A long-press on a message row lists its actions (`MessageActions`, as the Mac's strip and right-click; #1084: Fork
+    /// from Here on a finished turn's reply); other rows show no menu.
+    func collectionView(
+        _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard indexPaths.count == 1, let index = indexPaths.first?.item else { return nil }
+        let actions = core.messageActions(ofItem: index, context: messageActionContext)
+        guard !actions.isEmpty else { return nil }
+        let rowID = core.items[index].id
+        let items = actions.map { action in
+            let item = UIAction(title: action.title, image: UIImage(systemName: action.symbol)) { _ in action.perform() }
+            item.attributes = action.isEnabled ? [] : .disabled
+            item.accessibilityIdentifier = "message-action-\(action.id)-\(rowID)"
+            return item
+        }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: items) }
+    }
+
     // MARK: Data source
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { core.items.count }

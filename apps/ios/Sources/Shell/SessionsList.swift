@@ -17,6 +17,8 @@ struct SessionsList: View {
     let besideDetail: Bool
     /// A project header's `+` (#1083): New Session on that project.
     let newSession: (ProjectID) -> Void
+    /// The row menu's Rename…, Fork… and Archive (#1084, the shell's palette).
+    let menu: SessionRowMenu
 
     @State private var query = ""
     /// A detach awaiting the person's answer (#704), from a child row's long-press menu.
@@ -164,7 +166,8 @@ struct SessionsList: View {
                 Task {
                     do { try await host.store.revokeSpawnPlan(sessionID: id) } catch { errorText = ErrorMessage.text(for: error) }
                 }
-            }
+            },
+            menu: menu
         )
     }
 
@@ -334,6 +337,16 @@ private struct SessionRowActions {
     let requestDetach: (DetachConfirmation) -> Void
     let newSession: (ProjectID) -> Void
     let revokePlan: (SessionID) -> Void
+    let menu: SessionRowMenu
+}
+
+/// A session row's long-press items that reach the palette (#1084, as the Mac sidebar's): Rename… and Fork… open it on
+/// their page (Fork… per the cheap `mayFork`: no transcript built in a row's body), Archive runs directly (refused with the daemon's reason when work runs).
+struct SessionRowMenu {
+    let rename: @MainActor (SessionID) -> Void
+    let mayFork: @MainActor (Session) -> Bool
+    let fork: @MainActor (SessionID) -> Void
+    let archive: @MainActor (SessionID) -> Void
 }
 
 /// A session row: its own view so only it follows its session's account and provider. The long-press menu holds the
@@ -360,6 +373,15 @@ private struct SessionRow: View {
             toggleChildren: { actions.toggleChildren(row.id, !row.childrenCollapsed) }
         )
         .contextMenu {
+            if let session, session.status != .archived {
+                Button("Rename…", systemImage: "pencil") { actions.menu.rename(row.id) }
+                    .disabled(!RenameSessionModel.canRename(session))
+                    .accessibilityIdentifier("session-menu-rename")
+                if actions.menu.mayFork(session) {
+                    Button("Fork…", systemImage: "arrow.triangle.branch") { actions.menu.fork(row.id) }
+                        .accessibilityIdentifier("session-menu-fork")
+                }
+            }
             if row.children != nil {
                 Button(row.childrenCollapsed ? "Expand Children" : "Collapse Children") {
                     actions.toggleChildren(row.id, !row.childrenCollapsed)
@@ -376,6 +398,11 @@ private struct SessionRow: View {
                     actions.requestDetach(confirmation)
                 }
                 .accessibilityIdentifier("session-menu-detach")
+            }
+            if let session, session.status != .archived {
+                Divider()
+                Button("Archive", systemImage: "archivebox", role: .destructive) { actions.menu.archive(row.id) }
+                    .accessibilityIdentifier("session-menu-archive")
             }
         }
     }

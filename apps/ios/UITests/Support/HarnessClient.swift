@@ -19,6 +19,8 @@ struct FixtureSpec: Encodable {
     /// #796: the turn runs in every live session, not only the home one, its prompt naming the session ("Say hello to
     /// the phone in <name>").
     var turnInEverySession = false
+    /// #1084: git repos made beside the project's, never added (Add Project has something to add).
+    var folders: [String] = []
 
     enum FakeTurn: String, Encodable {
         /// "Say hello to the phone" -> "Hello from Claude."

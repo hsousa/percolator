@@ -12,6 +12,18 @@ public enum ForkPoint {
         return ForkRequest(session: session, agentID: agent.id, target: target)
     }
 
+    /// The agent Fork Session… forks in `session`: the focused one (`focus`, the scene's), else the first (#917, #1084).
+    public static func agent(of session: Session, focus: Surface?) -> Agent? {
+        if case .agent(let id)? = focus, let focused = session.agents.first(where: { $0.id == id }) { return focused }
+        return session.agents.first
+    }
+
+    /// Whether Fork… may apply to `agent` without building its transcript (a row menu, #1084): its provider can fork and
+    /// it has a conversation. The fork point itself is found when picked (`request`).
+    public static func mayFork(_ agent: Agent, provider: ProviderInfo?) -> Bool {
+        AgentSurfaceRules.offersFork(provider: provider) && (agent.conversationID != nil || !agent.previousConversationIDs.isEmpty)
+    }
+
     /// The newest forkable reply of `conversation` (loaded items only); nil when it has none yet, or a turn is running
     /// and no earlier turn ended in a reply.
     public static func latest(in conversation: Conversation, activity: AgentActivity) -> MessageTarget? {

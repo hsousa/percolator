@@ -1,0 +1,1 @@
+NEW ios: Rename, fork or archive a session from its long-press menu in the sessions list, fork a conversation from any finished reply with Fork from Here, and add a project by browsing your host's folders. All from the Search palette. (#1084)

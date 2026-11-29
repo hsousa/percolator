@@ -5,10 +5,12 @@ import Foundation
 /// projects (each with one root session named after it) in one sidebar group, listed before `project`, which
 /// stays top-level. `archived` (#892): later session names archived once made (a project page's history). `fakeClaudeTurn`
 /// (#982): `claude` is the recorded fake (`fake-claude`) and the root session's agent has run that turn (`FakeTurn`).
-/// Missing keys take the defaults.
+/// `folders` (#1084): git repos made beside the project's, never added (Add Project has something to add). Missing keys
+/// take the defaults.
 public struct FixtureSpec: Codable, Equatable, Sendable {
     public static let maxSessions = 8
     public static let maxGroupProjects = 4
+    public static let maxFolders = 4
 
     public struct Group: Codable, Equatable, Sendable {
         public var name: String
@@ -27,6 +29,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     public var fakeClaudeTurn: FakeTurn?
     /// #796: `fakeClaudeTurn` runs in every live session, not only the root one (a switch between two transcripts).
     public var turnInEverySession: Bool
+    public var folders: [String]
 
     /// The turn the fake `claude` replays, picked by the prompt the fixture sends (`fake-claude` matches it).
     public enum FakeTurn: String, Codable, Sendable {
@@ -52,8 +55,9 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
 
     public init(
         project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = [],
-        fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false
+        fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false, folders: [String] = []
     ) {
+        self.folders = folders
         self.fakeClaudeTurn = fakeClaudeTurn
         self.turnInEverySession = turnInEverySession
         self.project = project
@@ -70,6 +74,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         archived = try container.decodeIfPresent([String].self, forKey: .archived) ?? []
         fakeClaudeTurn = try container.decodeIfPresent(FakeTurn.self, forKey: .fakeClaudeTurn)
         turnInEverySession = try container.decodeIfPresent(Bool.self, forKey: .turnInEverySession) ?? false
+        folders = try container.decodeIfPresent([String].self, forKey: .folders) ?? []
     }
 
     /// The prompt the fixture sends `session`'s agent (nil without a turn). #796: with `turnInEverySession` it names the
@@ -92,7 +97,20 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         guard Set(archived).count == archived.count, Set(archived).isSubset(of: sessions.dropFirst()) else {
             return "archived: later session names, each once"
         }
-        if let group { return groupProblem(group) }
+        if let group, let problem = groupProblem(group) { return problem }
+        return foldersProblem
+    }
+
+    /// Folders: 0...`maxFolders` new names, each once, none a project's.
+    private var foldersProblem: String? {
+        guard folders.count <= Self.maxFolders else { return "folders: 0...\(Self.maxFolders) names" }
+        for name in folders {
+            if let reason = Self.nameProblem(name) { return "folder \"\(name)\": \(reason)" }
+        }
+        let projects = [project] + (group?.projects ?? [])
+        guard Set(folders).count == folders.count, Set(folders).isDisjoint(with: projects) else {
+            return "folders: duplicate or project names"
+        }
         return nil
     }
 

@@ -8,6 +8,8 @@ import UIKit
 /// Built by `ShellView` each time a palette opens; its bindings write the shell's `@State`.
 @MainActor struct PaletteShell {
     let hosts: HostsStore
+    /// The host's scope (its warm agent sessions: what Fork Session… forks from); nil while it has none.
+    let scope: @MainActor (HostRef) -> HostScope?
     @Binding var scene: ClientSceneState
     let memory: SceneViewMemory
     /// Read when an action runs: the palette stays up across a size-class switch.
@@ -15,6 +17,10 @@ import UIKit
     /// Opens the Settings sheet on a section (`IOSSettingsSection` id; nil = the top).
     let openSettings: @MainActor (String?) -> Void
     let pair: @MainActor () -> Void
+    /// A palette that starts on `page` (one up closes first): a row menu's Rename…, Fork from Here (#1084).
+    let openPalette: @MainActor (PalettePage) -> Void
+    /// Closes the palette that is up (an added project shows, #1084).
+    let closePalette: @MainActor () -> Void
     /// A refusal outside the workspace (archive, host defaults): the shell's alert.
     let showError: @MainActor (String) -> Void
     let isUITesting: Bool
@@ -27,6 +33,13 @@ import UIKit
 
     /// The host the scene shows (`HostButtonModel.shownHost`, the one rule).
     var shownHost: HostConnection? { HostButtonModel.shownHost(in: hosts, selected: scene.selectedHost ?? .local) }
+
+    /// Shows `host` (switching to it) without changing the selection on it.
+    func showHost(_ host: HostRef) {
+        let before = scene.selectedHost
+        scene.selectHost(host)
+        if scene.selectedHost != before { memory.show(host: host) }
+    }
 
     /// Shows `host` (switching to it), then `session` there; nil when the host or session is gone.
     @discardableResult func show(_ session: SessionID, on host: HostRef) -> (HostConnection, Session)? {
@@ -101,8 +114,7 @@ import UIKit
 }
 
 /// What the built-in plugins' rows do on iOS (#1082). New Window only where the device has more than one scene
-/// (iPad); no Finder. New Session pushes its page (#1083); Rename, Fork and Add Project pages come with #1084 (nil:
-/// nothing to push).
+/// (iPad); no Finder. New Session (#1083), Rename, Fork and Add Project (#1084) push their pages, as on the Mac.
 @MainActor final class IOSPaletteActions: PaletteActions {
     private let shell: PaletteShell
 
@@ -112,10 +124,10 @@ import UIKit
 
     var capabilities: PaletteCapabilities { IOSPaletteActions.capabilities(multipleScenes: UIApplication.shared.supportsMultipleScenes) }
 
-    /// iPad windows are scenes; an iPhone has one. No Finder; Rename and Add Project pages come with #1084 (until then
-    /// their rows aren't offered).
+    /// iPad windows are scenes; an iPhone has one. No Finder.
     nonisolated static func capabilities(multipleScenes: Bool) -> PaletteCapabilities {
-        multipleScenes ? [.newWindow, .newSession] : [.newSession]
+        let pages: PaletteCapabilities = [.newSession, .renameSession, .addProject]
+        return multipleScenes ? pages.union(.newWindow) : pages
     }
 
     func open(session: SessionID, on host: HostRef, newWindow: Bool) {
@@ -132,10 +144,90 @@ import UIKit
     func newSession(in project: ProjectID, on host: HostRef) -> PalettePage? {
         IOSNewSession.page(shell: shell, requested: project, on: host)
     }
-    func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage? { nil }
-    func canFork(_ session: Session, on host: HostRef) -> Bool { false }
-    func forkSession(_ session: SessionID, on host: HostRef) -> PalettePage? { nil }
-    func addProject(on host: HostRef) -> PalettePage? { nil }
+
+    /// Rename Session's page (#1084); nil for a session that can't be renamed (archived, workspace missing).
+    func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage? {
+        guard let store = shell.connection(host)?.store, let target = store.session(session), RenameSessionModel.canRename(target)
+        else { return nil }
+        shell.showHost(host)
+        return RenameSessionPage.make(session: target) { params in
+            try await store.renameSession(params.sessionID, name: params.name, branch: params.branch)
+        }
+    }
+
+    /// The latest forkable reply of the session's focused (else first) agent, from its warm conversation (one the scene
+    /// showed); nil when the provider can't fork or no reply ended a turn yet.
+    private func forkRequest(for session: Session, on host: HostRef) -> ForkRequest? {
+        guard let scope = shell.scope(host), let agent = ForkPoint.agent(of: session, focus: shell.scene.focus(in: session)),
+              let loaded = scope.agentSessions.existing(agent.id) else { return nil }
+        return ForkPoint.request(
+            session: session, agent: agent, conversation: loaded.conversation, provider: scope.store.providerInfo(for: agent.resolvedProvider))
+    }
+
+    func canFork(_ session: Session, on host: HostRef) -> Bool { forkRequest(for: session, on: host) != nil }
+
+    /// The sessions-list row menu's Fork… (#1084): the cheap check (`ForkPoint.mayFork` on the warm agent), read in the
+    /// row's body; the fork point is found when picked (`forkFromMenu`).
+    func mayFork(_ session: Session, on host: HostRef) -> Bool {
+        guard let scope = shell.scope(host), let agent = ForkPoint.agent(of: session, focus: shell.scene.focus(in: session)),
+              scope.agentSessions.existing(agent.id) != nil else { return false }
+        return ForkPoint.mayFork(agent, provider: scope.store.providerInfo(for: agent.resolvedProvider))
+    }
+
+    /// Fork… from the row menu: the page, or the reason there is none yet (no turn has ended in a reply).
+    func forkFromMenu(_ session: SessionID, on host: HostRef) -> PalettePage? {
+        if let page = forkSession(session, on: host) { return page }
+        shell.showError(String(localized: "There’s no finished reply to fork from yet."))
+        return nil
+    }
+
+    func forkSession(_ session: SessionID, on host: HostRef) -> PalettePage? {
+        guard let target = shell.connection(host)?.store.session(session), let request = forkRequest(for: target, on: host) else { return nil }
+        return forkPage(for: request, on: host)
+    }
+
+    /// Fork Session's page at `request`'s reply (#1084): the fork is shown once made, while the scene still shows its host
+    /// (#267). Nil when the session or host is gone.
+    func forkPage(for request: ForkRequest, on host: HostRef) -> PalettePage? {
+        guard let store = shell.connection(host)?.store, store.session(request.sessionID) != nil else { return nil }
+        shell.showHost(host)
+        let isGit = store.projects.first { $0.id == request.projectID }?.isGitRepository ?? false
+        let shell = shell
+        return ForkSessionPage.make(
+            request: request, isGitRepository: isGit,
+            backend: ForkSessionPage.Backend(
+                previewBranch: { [weak store] project, name in
+                    try? await store?.previewWorkspace(projectID: project, name: name, workspace: .newWorktree(branch: nil, baseRef: nil)).branch
+                },
+                branches: { [weak store] project in
+                    guard let list = try? await store?.projectBranches(project) else { return nil }
+                    return Set(list.branches.map(\.name))
+                },
+                fork: { [weak store] params in
+                    guard let store else { return }
+                    let created = try await store.forkSession(params)
+                    guard shell.shownHost?.ref == host else { return }
+                    shell.show(created.session.id, on: host)
+                }))
+    }
+
+    /// Add Project's page (#1084, the add half of #508): what it adds (or shows) is selected and the palette closes. Nil
+    /// while the host isn't connected (nothing to browse).
+    func addProject(on host: HostRef) -> PalettePage? {
+        guard let connection = shell.connection(host), case .connected = connection.store.connection else { return nil }
+        shell.showHost(host)
+        let store = connection.store, shell = shell
+        let draft = AddProjectDraft(
+            hostName: connection.name, isLocal: false,
+            browse: { path in try await store.browseHost(path: path) },
+            add: { path in try await store.addProject(path: path) },
+            existing: { id in store.projects.first { $0.id == id } })
+        draft.onAdded = { project in
+            if shell.shownHost?.ref == host { shell.scene.selectedProject = project.id }
+            shell.closePalette()
+        }
+        return AddProjectPage.make(draft)
+    }
 
     /// The project's page (Overview until iOS project settings).
     func openProjectSettings(of project: ProjectID, on host: HostRef) {

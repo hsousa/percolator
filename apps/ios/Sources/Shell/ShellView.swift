@@ -161,7 +161,7 @@ struct ShellView: View {
             SessionsList(
                 host: host, hosts: hosts, icons: app.scopes?.scope(for: host.ref)?.projectIcons, scene: pickingScene,
                 device: UIDevice.current.model, besideDetail: sizeClass != .compact,
-                newSession: { openNewSession(in: $0) }
+                newSession: { openNewSession(in: $0) }, menu: sessionMenu(on: host.ref)
             )
                 // A host switch starts a fresh list (no search carried over).
                 .id(host.ref)
@@ -193,6 +193,8 @@ struct ShellView: View {
                 SessionWorkspace(
                     session: session, host: host, scope: app.scopes?.scope(for: host.ref), drafts: drafts,
                     testAttachFile: app.testAttachFile, scene: $scene, memory: memory)
+                    // Fork from Here on a reply (#1084): the palette's Fork page at it.
+                    .environment(\.forkFromHere, ForkFromHere { [ref = host.ref] request in openFork(request, on: ref) })
             }
         } else {
             ContentUnavailableView(
@@ -348,13 +350,40 @@ struct ShellView: View {
     /// What the palette's rows and commands act on in this scene.
     private var paletteShell: PaletteShell {
         PaletteShell(
-            hosts: hosts, scene: $scene, memory: memory, width: width,
+            hosts: hosts, scope: { [scopes = app.scopes] ref in scopes?.scope(for: ref) }, scene: $scene, memory: memory, width: width,
             openSettings: { section in
                 let target = Sheet.settings(section.flatMap(IOSSettingsSection.init(rawValue:)))
                 if !presentAfterPalette({ sheet = target }) { sheet = target }
             },
-            pair: showPairing, showError: { actionError = $0 }, isUITesting: app.isUITesting,
+            pair: showPairing, openPalette: openPalette(on:), closePalette: { palette?.model.close() },
+            showError: { actionError = $0 }, isUITesting: app.isUITesting,
             newSessionDrafts: newSessionDrafts, currentPalette: { palette?.model })
+    }
+
+    /// A sessions-list row's long-press items that open the palette (#1084): Rename…, Fork…; Archive runs directly.
+    private func sessionMenu(on host: HostRef) -> SessionRowMenu {
+        let actions = IOSPaletteActions(shell: paletteShell)
+        return SessionRowMenu(
+            rename: { id in if let page = actions.renameSession(id, on: host) { openPalette(on: page) } },
+            mayFork: { actions.mayFork($0, on: host) },
+            fork: { id in if let page = actions.forkFromMenu(id, on: host) { openPalette(on: page) } },
+            archive: { actions.archive(session: $0, on: host) })
+    }
+
+    private func openFork(_ request: ForkRequest, on host: HostRef) {
+        guard let page = IOSPaletteActions(shell: paletteShell).forkPage(for: request, on: host) else { return }
+        openPalette(on: page)
+    }
+
+    /// A palette that starts on `page` (backing out of it closes it); one up closes first.
+    private func openPalette(on page: PalettePage) {
+        guard pairing == nil else { return }
+        palette?.model.close()
+        sheet = nil
+        let host = shown
+        let ref = host?.ref ?? .local
+        present(PaletteModel(
+            plugins: [], context: PaletteContext(windowHost: ref, hosts: [PaletteHost(ref: ref, name: host?.name ?? "")]), page: page))
     }
 
     private var commandTarget: IOSCommandTarget {

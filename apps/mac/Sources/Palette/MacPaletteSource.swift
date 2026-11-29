@@ -104,9 +104,7 @@ import SwiftUI
     /// (a warm one: the window's own agent always is); nil when the provider can't fork or no reply ended a turn yet.
     private func forkRequest(for session: Session, on host: HostRef) -> ForkRequest? {
         guard let scope = app.scope(for: host), let scene else { return nil }
-        var agent = session.agents.first
-        if case .agent(let id)? = scene.focusedSurface(in: session) { agent = session.agents.first { $0.id == id } ?? agent }
-        guard let agent, let loaded = scope.agentSessions.existing(agent.id) else { return nil }
+        guard let agent = ForkPoint.agent(of: session, focus: scene.focusedSurface(in: session)), let loaded = scope.agentSessions.existing(agent.id) else { return nil }
         return ForkPoint.request(
             session: session, agent: agent, conversation: loaded.conversation, provider: scope.store.providerInfo(for: agent.resolvedProvider))
     }

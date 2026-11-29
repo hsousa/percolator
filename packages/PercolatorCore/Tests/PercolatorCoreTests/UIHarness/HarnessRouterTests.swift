@@ -68,6 +68,15 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(await fixtures.started == [FixtureSpec(project: "app", sessions: ["main", "feature", "fix"], archived: ["fix"])])
     }
 
+    /// #1084: folders made beside the project but not added (Add Project has something to add).
+    @Test func foldersAreDecoded() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"project":"app","folders":["other"]}"#.utf8)
+        let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: "POST", path: "/daemons", body: body))
+        #expect(response.status == 200)
+        #expect(await fixtures.started == [FixtureSpec(project: "app", folders: ["other"])])
+    }
+
     @Test func emptyBodyAndMissingKeysTakeTheDefaults() async {
         let fixtures = FakeFixtures()
         let router = HarnessRouter(fixtures: fixtures)
@@ -86,6 +95,9 @@ private struct Boom: Error, CustomStringConvertible {
         // Only a later (worktree) session can be archived: not the home, not an unknown name, never twice.
         #"{"sessions":["main","a"],"archived":["main"]}"#, #"{"sessions":["main","a"],"archived":["b"]}"#,
         #"{"sessions":["main","a"],"archived":["a","a"]}"#,
+        // A folder is a new directory beside the projects: a valid name, once, never a project's.
+        #"{"folders":["../x"]}"#, #"{"folders":["a","a"]}"#, #"{"folders":["demo"]}"#,
+        #"{"group":{"name":"W","projects":["a"]},"folders":["a"]}"#, #"{"folders":["a","b","c","d","e"]}"#,
     ])
     func badSpecsAreRefusedWithoutStarting(body: String) async {
         let fixtures = FakeFixtures()

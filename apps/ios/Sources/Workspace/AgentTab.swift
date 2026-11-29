@@ -30,6 +30,7 @@ struct AgentTab: View {
     /// is closed (#1077).
     @State private var pickErrors: [AgentID: String] = [:]
     @Environment(\.openURL) private var openURL
+    @Environment(\.forkFromHere) private var forkFromHere
 
     var body: some View {
         let agentSession = lease.session(for: agentID, from: scope.agentSessions)
@@ -87,6 +88,16 @@ struct AgentTab: View {
                 Task { try? await store.recordSlashCommandUse(name, provider: provider) }
             },
             provider: inputs.providerInfo,
+            // Fork from Here (#1084): the palette's Fork page at the reply; the surface offers it only for a provider that
+            // can fork.
+            onFork: forkFromHere.map { fork in
+                { @MainActor @Sendable [weak store] (target: MessageTarget) in
+                    // The session as it is when picked (its current name pre-fills the page).
+                    guard let current = store?.session(sessionID),
+                          let request = ForkRequest(session: current, agentID: agentID, target: target) else { return }
+                    fork.open(request)
+                }
+            },
             attachments: .hosted(
                 draft: drafts.draft(for: agentID, scope: scope, scene: $scene), agent: agentID, host: scope,
                 testAttachFile: testAttachFile),
@@ -129,4 +140,17 @@ struct AgentTab: View {
             }
         )
     }
+}
+
+/// What Fork from Here does in this scene (#1084): the shell opens the palette's Fork page at the reply.
+struct ForkFromHere: Sendable {
+    let open: @MainActor @Sendable (ForkRequest) -> Void
+
+    init(_ open: @escaping @MainActor @Sendable (ForkRequest) -> Void) {
+        self.open = open
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var forkFromHere: ForkFromHere?
 }

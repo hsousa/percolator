@@ -387,3 +387,36 @@ import Testing
         #expect(viewport.blocks.count == 1)
     }
 }
+
+/// #1084: what a long-press on an item lists on iOS (the drawn rows have no strip there): the message's actions as the
+/// Mac's strip and menu list them, Fork from Here included on a finished turn's reply; nothing for other items.
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct TranscriptHostCoreMessageActionsTests {
+    @MainActor final class Forks { var ids: [String?] = [] }
+
+    @Test func aForkableReplyListsForkFromHere() throws {
+        let (core, viewport) = TranscriptHostCoreTests.make()
+        TranscriptHostCoreTests.update(core, [
+            .text(id: "m1#0", text: "Hello.", isStreaming: false, forkable: true),
+            .text(id: "m2#0", text: "Later.", isStreaming: false),
+        ])
+        let forks = Forks()
+        let context = MessageActionContext(
+            pasteboard: MessagePasteboard { _ in }, fork: ForkAction(perform: { forks.ids.append($0.messageID) }, revision: 0))
+        let actions = core.messageActions(ofItem: 0, context: context)
+        #expect(actions.map(\.id) == ["copy", "fork"])
+        let fork = try #require(actions.first { $0.id == "fork" })
+        fork.perform()
+        #expect(forks.ids == ["m1"])
+        #expect(!core.messageActions(ofItem: 1, context: context).map(\.id).contains("fork"), "not a fork point")
+        withExtendedLifetime(viewport) {}
+    }
+
+    @Test func itemsThatAreNoMessageListNothing() {
+        let (core, viewport) = TranscriptHostCoreTests.make()
+        TranscriptHostCoreTests.update(core, [.activity(TurnActivity(status: .working, startedAt: nil))])
+        #expect(core.messageActions(ofItem: 0, context: MessageActionContext(pasteboard: MessagePasteboard { _ in })).isEmpty)
+        #expect(core.messageActions(ofItem: 5, context: MessageActionContext(pasteboard: MessagePasteboard { _ in })).isEmpty, "past the end")
+        withExtendedLifetime(viewport) {}
+    }
+}

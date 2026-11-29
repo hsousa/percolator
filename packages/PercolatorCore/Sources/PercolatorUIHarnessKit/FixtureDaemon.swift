@@ -161,6 +161,7 @@ actor FixtureDaemon {
         var groupRepos: [URL] = []
         for name in spec.group?.projects ?? [] { groupRepos.append(try await makeRepo(name)) }
         let repo = try await makeRepo(spec.project)
+        for name in spec.folders { _ = try await makeRepo(name) }
         return try await withClient { client in
             if let group = spec.group { try await self.addGroup(client, name: group.name, repos: groupRepos) }
             return try await self.populate(client, spec: spec, repo: repo, remotePort: remotePort)

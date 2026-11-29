@@ -464,3 +464,14 @@ import SwiftUI
         var geometryMismatches = 0
     }
 }
+
+// MARK: Message actions
+
+extension TranscriptHostCore {
+    /// The message actions of item `index` now (`MessageActions.actions`); none for an item that is no message row.
+    /// iOS lists them on a long-press (`TranscriptCollection`, #1084): its drawn rows have no strip.
+    func messageActions(ofItem index: Int, context: MessageActionContext) -> [MessageAction] {
+        guard items.indices.contains(index), case .row(let row) = items[index], let target = MessageTarget(row: row) else { return [] }
+        return MessageActions.actions(for: target, context: context)
+    }
+}

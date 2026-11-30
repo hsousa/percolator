@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The app's Settings window (⌘,): a sidebar with the App group (General, Hosts) and the Host group, led by the
+/// The app's Settings window (⌘,): a sidebar with the App group (General, Notifications, Hosts) and the Host group, led by the
 /// host picker (its first row: a Menu in a section header gets a doubled accessibility identifier), whose panes show
 /// the picked host (`AppModel.settingsHost`). The selection follows
 /// `AppModel.settingsTab`, so the host popover's "Manage Hosts…" and a state view's "Edit…" (`AppModel.hostToEdit`)
@@ -14,6 +14,7 @@ struct SettingsView: View {
             List(selection: $app.settingsTab) {
                 Section("App") {
                     row("General", "gearshape", .general, id: "general")
+                    row("Notifications", "bell", .notifications, id: "notifications")
                     row("Hosts", "desktopcomputer", .hosts, id: "hosts")
                 }
                 Section("Host") {
@@ -49,6 +50,7 @@ struct SettingsView: View {
     @ViewBuilder private var detail: some View {
         switch app.settingsTab {
         case .general: GeneralPane()
+        case .notifications: NotificationsPane()
         case .hosts: HostsPane()
         case .agents: HostPaneContainer { AgentsPane(host: $0).id($0.ref) }
         case .accounts: HostPaneContainer { AccountsPane(host: $0).id($0.ref) }

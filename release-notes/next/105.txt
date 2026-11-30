@@ -1,0 +1,1 @@
+INTERNAL: Settings showed whether notifications are allowed, with a link to System Settings. (#105)

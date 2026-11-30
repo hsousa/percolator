@@ -37,7 +37,8 @@ import Testing
     }
 
     @Test func settingsRowsOpenTheSheetsSections() {
-        #expect(IOSSettingsSection.allCases.map(\.pane.id) == ["hosts", "about"])
+        #expect(IOSSettingsSection.allCases.map(\.pane.id) == ["hosts", "notifications", "about"])
         #expect(IOSSettingsSection(rawValue: "hosts") == .hosts)
+        #expect(IOSSettingsSection(rawValue: "notifications") == .notifications)
     }
 }

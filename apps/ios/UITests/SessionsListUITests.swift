@@ -185,6 +185,9 @@ final class SessionsListUITests: PercolatorCompanionUITestCase {
         XCTAssertLessThan(settings.frame.midX, app.windows.firstMatch.frame.midX, "Settings isn't leading")
         settings.tap()
         XCTAssertTrue(app.buttons["settings.done"].waitForExistence(timeout: 5))
+        // #105: the notification permission's state and its action (wording: PercolatorUI's tests).
+        XCTAssertTrue(element(app, "settings.notifications.state").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings.notifications.action"].exists)
     }
 
     func testSearchNarrowsTheList() async throws {

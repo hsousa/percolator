@@ -615,10 +615,17 @@ final class AppModel {
     /// filter.
     private func followNotificationPermission(_ center: UserNotificationCenter) {
         let settings = notificationSettings
-        Task { settings.update(allowed: await center.requestAuthorization()) }
+        Task { settings.update(permission: await center.requestAuthorization()) }
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { _ in Task { @MainActor in settings.update(allowed: await center.allowsNotifications()) } }
+        ) { _ in Task { @MainActor in settings.update(permission: await center.permission()) } }
+    }
+
+    /// Settings ▸ Notifications' Allow button (#105): the system prompt (once), then the state it leaves.
+    func requestNotificationPermission() {
+        guard let center = systemNotifications else { return }
+        let settings = notificationSettings
+        Task { settings.update(permission: await center.requestAuthorization()) }
     }
 
     /// A pairing notification was clicked: bring a window forward; being the active window, it shows the prompt.
@@ -877,5 +884,5 @@ final class AppModel {
 
 /// The Settings window's tabs.
 enum SettingsTab: Hashable, Sendable, CaseIterable {
-    case general, hosts, agents, accounts, remoteAccess, buildQueue, sessionNaming, browserSites
+    case general, notifications, hosts, agents, accounts, remoteAccess, buildQueue, sessionNaming, browserSites
 }

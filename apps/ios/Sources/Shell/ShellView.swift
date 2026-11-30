@@ -65,7 +65,7 @@ struct ShellView: View {
         }
         .sheet(item: $sheet, onDismiss: openPaletteAfterSheet) { sheet in
             switch sheet {
-            case .settings(let section): SettingsSheet(hosts: hosts, flavor: flavor, section: section)
+            case .settings(let section): SettingsSheet(hosts: hosts, flavor: flavor, section: section, isUITesting: app.isUITesting)
             }
         }
         .sheet(item: $pairing) { model in

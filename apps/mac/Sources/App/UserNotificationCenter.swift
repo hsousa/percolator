@@ -43,8 +43,8 @@ final class UserNotificationCenter: NSObject, @unchecked Sendable {
 }
 
 extension UserNotificationCenter {
-    /// Asks for permission (the system prompts once), then answers `allowsNotifications()`.
-    func requestAuthorization() async -> Bool {
+    /// Asks for permission (the system prompts once), then answers `permission()`.
+    func requestAuthorization() async -> NotificationPermission {
         do {
             let granted = try await center.requestAuthorization(options: [.alert, .sound])
             let status = await center.notificationSettings().authorizationStatus.rawValue
@@ -52,13 +52,13 @@ extension UserNotificationCenter {
         } catch {
             log.error("authorization failed: \(error)")
         }
-        return await allowsNotifications()
+        return await permission()
     }
 
-    /// False once the person turned Percolator's notifications off in System Settings (or declined the prompt); true
-    /// while undecided too (the prompt may still be up).
-    func allowsNotifications() async -> Bool {
-        await center.notificationSettings().authorizationStatus != .denied
+    /// The system's current state for Percolator (System Settings ▸ Notifications).
+    func permission() async -> NotificationPermission {
+        let settings = await center.notificationSettings()
+        return NotificationPermission(status: settings.authorizationStatus, alertStyle: settings.alertStyle)
     }
 }
 

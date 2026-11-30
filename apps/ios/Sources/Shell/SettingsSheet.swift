@@ -1,5 +1,6 @@
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import SwiftUI
 
 struct SettingsSheet: View {
@@ -7,13 +8,22 @@ struct SettingsSheet: View {
     let flavor: AppFlavor
     /// The section to show first (`IOSSettingsSection`: a palette Settings row, #1082); nil = the top.
     var section: IOSSettingsSection?
+    /// `-UITesting`: no system notification state (the UI-test simulator's centre never answers, #105): shown as
+    /// not determined, as the Mac shows its Null center.
+    var isUITesting = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var notificationPermission: NotificationPermission?
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
                 form
                     .onAppear { if let section { proxy.scrollTo(section, anchor: .top) } }
+                    .task { await refreshNotificationPermission() }
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase == .active { Task { await refreshNotificationPermission() } }
+                    }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -26,6 +36,10 @@ struct SettingsSheet: View {
         }
     }
 
+    private func refreshNotificationPermission() async {
+        notificationPermission = isUITesting ? .notDetermined : await NotificationPermissionSection.read()
+    }
+
     private var form: some View {
         Form {
             Section("Hosts") {
@@ -33,6 +47,7 @@ struct SettingsSheet: View {
                     // On a row, not the `Section`: the scroll target of a palette Settings row.
                     .id(IOSSettingsSection.hosts)
             }
+            NotificationPermissionSection(permission: notificationPermission, refresh: refreshNotificationPermission)
             Section {
                 LabeledContent("Version", value: AppVersion.main().display)
                     .id(IOSSettingsSection.about)

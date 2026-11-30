@@ -294,11 +294,12 @@ import UIKit
 
 /// The Settings sheet's sections the palette's Settings rows open (`SettingsSheet`).
 enum IOSSettingsSection: String, CaseIterable {
-    case hosts, about
+    case hosts, notifications, about
 
     var pane: PaletteSettingsPane {
         switch self {
         case .hosts: PaletteSettingsPane(id: rawValue, title: String(localized: "Hosts"), symbol: "server.rack", keywords: ["remote", "pair"])
+        case .notifications: PaletteSettingsPane(id: rawValue, title: String(localized: "Notifications"), symbol: "bell", keywords: ["alerts", "banners", "permission"])
         case .about: PaletteSettingsPane(id: rawValue, title: String(localized: "About"), symbol: "info.circle", keywords: ["version", "build"])
         }
     }

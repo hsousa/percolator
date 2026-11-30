@@ -221,6 +221,9 @@ extension SettingsTab {
     /// The Settings window's panes as palette rows, in sidebar order (titles and symbols as `SettingsView` shows them).
     static let palettePanes: [(tab: SettingsTab, pane: PaletteSettingsPane)] = [
         (.general, PaletteSettingsPane(id: "general", title: String(localized: "General"), symbol: "gearshape", keywords: ["appearance"])),
+        (.notifications, PaletteSettingsPane(
+            id: "notifications", title: String(localized: "Notifications"), symbol: "bell",
+            keywords: ["alerts", "banners", "permission"])),
         (.hosts, PaletteSettingsPane(id: "hosts", title: String(localized: "Hosts"), symbol: "desktopcomputer", keywords: ["remote", "pair"])),
         (.agents, PaletteSettingsPane(id: "agents", title: String(localized: "Agents"), symbol: "cpu", keywords: ["cli", "model", "provider"])),
         (.accounts, PaletteSettingsPane(id: "accounts", title: String(localized: "Accounts"), symbol: "person.2", keywords: ["login", "usage"])),

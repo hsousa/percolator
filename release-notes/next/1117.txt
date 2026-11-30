@@ -1,0 +1,1 @@
+FIXED: Expanded diffs no longer paint over their rounded corners. (#1117)

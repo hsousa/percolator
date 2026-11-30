@@ -186,7 +186,7 @@ import UniformTypeIdentifiers
         let strip = try #require(row.pieces.first { $0.origin.y + $0.layout.height == diff.origin.y && $0.origin.x == 0 })
         #expect(row.backdrops.filter { $0.rect.minX == 0 } == [.init(rect: CGRect(x: 0, y: strip.origin.y, width: Self.width,
                                                                                    height: strip.layout.height + diff.layout.height),
-                                        radius: ToolLayout.cornerRadius, kind: .border(.quaternary))], "one border round header and lines")
+                                        radius: ToolLayout.cornerRadius, kind: .border(.quaternary), clipsPieces: true)], "one border round header and lines")
     }
 
     /// A finished edit's header ends in "+N" in `.added` (green) then "−M" in `.removed` (red), and still says "+N −M".

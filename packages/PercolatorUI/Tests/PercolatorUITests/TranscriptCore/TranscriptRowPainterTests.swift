@@ -97,6 +97,28 @@ import Testing
         #expect(shownOpen > shownClosed, "open \(shownOpen), closed \(shownClosed)")
     }
 
+    /// A diff's square header and line washes stay inside its rounded border: nothing paints past a corner.
+    @Test func aDiffsFillsStayInsideItsRoundedCorners() throws {
+        let write = TranscriptRow.tool(Layouts.tool(
+            "Write", id: "w", input: .object(["file_path": .string("/a.swift"), "content": .string("let a = 1\nlet b = 2")]),
+            result: Layouts.result("ok", id: "w")))
+        let layout = Self.layout(write)
+        let cell = Self.cell(layout, open: true)
+        let pixels = try Self.cellPixels(cell)
+        let box = try #require(layout.backdrops.first { $0.kind == .border(.quaternary) }).rect
+            .offsetBy(dx: TranscriptRowPainter.contentX(width: Self.width), dy: 0)
+        let pixelsWide = Int(cell.bounds.width * Self.scale)
+        func alpha(_ x: Double, _ y: Double) -> UInt8 {
+            pixels[(Int(y * Self.scale) * pixelsWide + Int(x * Self.scale)) * 4 + 3]
+        }
+        for x in [box.minX, box.maxX - 0.5] {
+            for y in [box.minY, box.maxY - 0.5] {
+                #expect(alpha(x, y) == 0, "painted outside the corner at \(x), \(y)")
+            }
+        }
+        #expect(alpha(box.midX, box.maxY - 2) != 0, "the last line's wash still draws")
+    }
+
     /// A row painted with nothing selected and no thumbnails: no highlight, every file image a loading card.
     @Test func aRowDefaultsToNoSelectionAndLoadingImages() {
         let row = TranscriptRowPainter.Row(layout: Self.layout(Self.prose), width: Self.width, expansion: [:])

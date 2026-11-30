@@ -176,9 +176,11 @@ struct RowLayout: Sendable {
             case border(PieceLayout.FillStyle)
         }
 
-        let rect: CGRect
+        var rect: CGRect
         let radius: Double
         let kind: Kind
+        /// The pieces starting inside it are cut to its rounded inside (a diff's square header and washes).
+        var clipsPieces = false
     }
 
     let id: String

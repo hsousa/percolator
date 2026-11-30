@@ -127,6 +127,9 @@ import Foundation
             if let clip = [placed.clipHeight, cut].compactMap({ $0 }).min() {
                 context.clip(to: CGRect(x: 0, y: pieceY, width: row.width, height: clip))
             }
+            for backdrop in layout.backdrops where backdrop.clipsPieces && backdrop.rect.contains(placed.origin) {
+                clipInside(geometry.rect(backdrop.rect).offsetBy(dx: x, dy: 0), radius: backdrop.radius, in: context)
+            }
             // A dimmed piece (a queued prompt) composites as one group, as SwiftUI's `.opacity` on the block does.
             let grouped = placed.opacity < 1
             if grouped {
@@ -165,6 +168,15 @@ import Foundation
             if grouped { context.endTransparencyLayer() }
             context.restoreGState()
         }
+    }
+
+    /// Clips to what a 1 pt border of `rect` encloses (`stroke`).
+    private static func clipInside(_ rect: CGRect, radius: Double, in context: CGContext) {
+        let inner = rect.insetBy(dx: 1, dy: 1)
+        guard inner.width > 0, inner.height > 0 else { return }
+        let corner = min(max(radius - 1, 0), inner.width / 2, inner.height / 2)
+        context.addPath(CGPath(roundedRect: inner, cornerWidth: corner, cornerHeight: corner, transform: nil))
+        context.clip()
     }
 
     // MARK: Decorations

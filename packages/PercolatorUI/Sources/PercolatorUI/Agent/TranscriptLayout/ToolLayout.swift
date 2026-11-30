@@ -231,8 +231,11 @@ enum ToolLayout {
         mutating func embed(_ layout: RowLayout, at origin: CGPoint) {
             pieces += layout.pieces.map { $0.offsetBy(origin) }
             folds += layout.folds.map { $0.offsetBy(origin) }
-            backdrops += layout.backdrops.map { .init(rect: $0.rect.offsetBy(dx: origin.x, dy: origin.y), radius: $0.radius,
-                                                      kind: $0.kind) }
+            backdrops += layout.backdrops.map { backdrop in
+                var moved = backdrop
+                moved.rect = backdrop.rect.offsetBy(dx: origin.x, dy: origin.y)
+                return moved
+            }
             pieceKeys += layout.pieceKeys
             streams += layout.streams
             let own = layout.regions.isEmpty ? layout.textRegions() : layout.regions
@@ -552,7 +555,7 @@ enum ToolLayout {
                     build.add(layout.header, at: CGPoint(x: 0, y: y))
                     build.add(layout.lines, at: CGPoint(x: 0, y: y + layout.header.height))
                     build.backdrops.append(.init(rect: CGRect(x: 0, y: y, width: context.width, height: layout.height),
-                                                 radius: ToolLayout.cornerRadius, kind: .border(.quaternary)))
+                                                 radius: ToolLayout.cornerRadius, kind: .border(.quaternary), clipsPieces: true))
                     if !layout.title.isEmpty {
                         build.regions.append(AccessibleRegion(id: nil, rect: layout.titleRect.offsetBy(dx: 0, dy: y),
                                                               text: layout.title))

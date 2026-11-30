@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
@@ -76,5 +77,47 @@ import Testing
         #expect(TaskOutputPresentation.showsRetry(error: "boom", isRunning: false))
         #expect(!TaskOutputPresentation.showsRetry(error: "boom", isRunning: true))
         #expect(!TaskOutputPresentation.showsRetry(error: nil, isRunning: false))
+    }
+
+    static func output(_ text: String = "", loaded: Bool = true, error: String? = nil) -> TasksModel.Output {
+        var output = TasksModel.Output()
+        output.text = text
+        output.isLoaded = loaded
+        output.error = error
+        return output
+    }
+
+    static func result(_ content: String) -> ToolResult { ToolResult(toolUseID: "toolu_1", content: content, isError: false, truncated: false) }
+
+    @Test func theOutputFileWinsOverTheTranscriptResult() {
+        let body = TaskOutputPresentation.body(isRunning: false, output: Self.output("built\n"), result: Self.result("other"))
+        #expect(body == .output("built\n"))
+        #expect(TaskOutputPresentation.body(isRunning: true, output: Self.output("tick"), result: nil) == .output("tick"))
+    }
+
+    @Test func aFinishedCommandWithoutFileOutputShowsItsToolResult() {
+        // A foreground Bash call: the daemon knows no output file and answers empty text (#1108).
+        let body = TaskOutputPresentation.body(isRunning: false, output: Self.output(), result: Self.result("total 8\nREADME.md\n"))
+        #expect(body == .result("total 8\nREADME.md\n"))
+        // A background task whose /tmp file is gone after a reboot falls back the same way; so does a failed read.
+        #expect(TaskOutputPresentation.body(isRunning: false, output: Self.output(error: "gone"), result: Self.result("x")) == .result("x"))
+    }
+
+    @Test func nothingToShowSaysSoInsteadOfABlankPane() {
+        #expect(TaskOutputPresentation.body(isRunning: false, output: Self.output(), result: nil) == .empty)
+        #expect(TaskOutputPresentation.body(isRunning: false, output: Self.output(), result: Self.result(" \n")) == .empty)
+        #expect(TaskOutputPresentation.body(isRunning: false, output: Self.output(error: "boom"), result: nil) == .empty)
+    }
+
+    @Test func aRunningCommandWithNothingWrittenYetWaits() {
+        // Running foreground call: no file, no result yet. A running background call's result only says it went to the background.
+        #expect(TaskOutputPresentation.body(isRunning: true, output: Self.output(), result: nil) == .waiting)
+        #expect(TaskOutputPresentation.body(isRunning: true, output: Self.output(), result: Self.result("Command running in background")) == .waiting)
+    }
+
+    @Test func theFirstAnswerIsAwaitedBeforeFallingBack() {
+        // The file wins, so the transcript's result isn't flashed before the daemon's first answer.
+        #expect(TaskOutputPresentation.body(isRunning: false, output: Self.output(loaded: false), result: Self.result("x")) == .loading)
+        #expect(TaskOutputPresentation.body(isRunning: true, output: Self.output(loaded: false), result: nil) == .loading)
     }
 }

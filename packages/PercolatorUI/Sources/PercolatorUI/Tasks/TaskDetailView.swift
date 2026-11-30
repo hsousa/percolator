@@ -73,6 +73,12 @@ struct TaskDetailView: View {
         return transcript.subagentRows(toolUseID: toolUseID)
     }
 
+    /// The command's Bash call result, shown when the daemon has no output file for it (a foreground call, or a background
+    /// one whose file is gone, #1108).
+    private var toolResult: ToolResult? {
+        task.toolUseID.flatMap { session.conversation.toolResults[$0] }
+    }
+
     @ViewBuilder private var commandBody: some View {
         let output = model.output
         VStack(alignment: .leading, spacing: Spacing.s) {
@@ -91,14 +97,25 @@ struct TaskDetailView: View {
                     }
                 }
             }
-            ScrollView {
-                Text(verbatim: output.isLoaded && output.text.isEmpty ? " " : output.text)
-                    .font(.system(.callout, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            switch TaskOutputPresentation.body(isRunning: task.isRunning, output: output, result: toolResult) {
+            case .loading:
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .output(let text), .result(let text):
+                ScrollView {
+                    Text(verbatim: text)
+                        .font(.system(.callout, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .defaultScrollAnchor(.bottom)
+                .accessibilityIdentifier("task-output")
+            case .waiting:
+                ContentUnavailableView { Text("No output yet", bundle: .module) }
+                    .accessibilityIdentifier("task-output-waiting")
+            case .empty:
+                ContentUnavailableView { Text("No output", bundle: .module) }
+                    .accessibilityIdentifier("task-output-empty")
             }
-            .defaultScrollAnchor(.bottom)
-            .accessibilityIdentifier("task-output")
         }
         .padding(Spacing.l)
         // Polls while the command runs and once more after it ended; restarts when the task or its running state changes.

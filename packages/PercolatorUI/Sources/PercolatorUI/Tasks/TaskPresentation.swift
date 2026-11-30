@@ -47,6 +47,31 @@ public struct TaskRowPresentation: Equatable, Sendable {
 
 /// Rules for the command detail output area. Pure, so they are tested.
 public enum TaskOutputPresentation {
+    /// What a command's detail shows below its error line.
+    public enum Body: Equatable, Sendable {
+        /// The daemon's first answer isn't in yet.
+        case loading
+        /// The command's output file (`task.output`).
+        case output(String)
+        /// The Bash call's tool result from the transcript: a foreground call has no output file, and a background one's
+        /// may be gone (macOS clears `/tmp` on reboot; the task log outlives it).
+        case result(String)
+        /// Running, nothing written yet.
+        case waiting
+        /// Ended with nothing to show.
+        case empty
+    }
+
+    /// File output wins; the transcript's result is the fallback only once the daemon answered (or failed to), and only for
+    /// an ended command: a running background call's result just says it went to the background.
+    public static func body(isRunning: Bool, output: TasksModel.Output, result: ToolResult?) -> Body {
+        if !output.text.isEmpty { return .output(output.text) }
+        guard output.isLoaded || output.error != nil else { return .loading }
+        if isRunning { return .waiting }
+        if let result, !result.content.allSatisfy(\.isWhitespace) { return .result(result.content) }
+        return .empty
+    }
+
     /// A running command polls again by itself; once it ended, a failed read waits for the person.
     public static func showsRetry(error: String?, isRunning: Bool) -> Bool {
         error != nil && !isRunning

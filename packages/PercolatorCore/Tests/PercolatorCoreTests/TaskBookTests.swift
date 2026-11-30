@@ -51,6 +51,29 @@ import PercolatorProtocol
         #expect(book.entry(taskID: "b0wtu1uem")?.isBackground == false)
     }
 
+    /// #1108: a foreground Bash task has no output file, so `task.output` is empty; its output is the Bash call's tool result,
+    /// which the client finds in the conversation by the task's `toolUseID`.
+    @Test func aForegroundCommandsOutputIsItsToolResultInTheConversation() throws {
+        let book = TaskBook(agent: Self.agent, log: nil, now: Self.t0)
+        var conversation = Conversation()
+        for output in try ClaudeFixtures.decode("background-tasks") {
+            switch output {
+            case .task(let signal): _ = book.apply(signal, at: Self.t0)
+            case .event(let event): conversation.apply(event)
+            default: break
+            }
+        }
+        let entry = try #require(book.entry(taskID: "b0wtu1uem"))
+        #expect(entry.task.kind == .command && !entry.isBackground && entry.outputFile == nil)
+        let read = TaskOutputReader.read(path: entry.outputFile, taskID: entry.task.id, offset: nil, running: false)
+        #expect(read.text.isEmpty)
+        let toolUseID = try #require(entry.task.toolUseID)
+        #expect(conversation.toolResults[toolUseID]?.content == "(Bash completed with no output)")
+        // A background task's result is in the conversation too, for when its output file is gone.
+        let background = try #require(book.entry(taskID: "by3trpjd1")?.task.toolUseID)
+        #expect(conversation.toolResults[background]?.content.isEmpty == false)
+    }
+
     @Test func anEmptyOutputFileNeverReplacesAKnownPath() {
         let book = TaskBook(agent: Self.agent, log: nil, now: Self.t0)
         _ = book.apply(started(), at: Self.t0)

@@ -40,8 +40,13 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     /// The host's `agentEpoch` when this cell last took a row: a cell from before a retarget forgets its row first.
     var agentEpoch = 0
 
-    /// Draws the row (a subview, so the native views sit above it).
+    /// Draws the row (a subview, so the native views sit above it), sized by `drawing`, never with an animating cell.
     private let canvas = Canvas()
+    private var drawing = TranscriptCellDrawing()
+    /// Handed out again: what it last showed is nothing to collapse from.
+    private var isReused = false
+    /// The state drawn now: the row's, or during a collapse the state before it.
+    var shownExpansion: Expansion { drawing.shown(expansion) }
     private(set) var retryButton: UIButton?
     private(set) var spinners: [GlyphSpinnerUIView] = []
     private(set) var progressBars: [CompactionBarUIView] = []
@@ -88,6 +93,8 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     /// Shows `layout` in `expansion` (a key absent: its default). Another row drops the last one's thumbnails and flashes.
     func show(_ layout: RowLayout, expansion: Expansion) {
         let expansion = layout.expansion { key, defaultValue in expansion[key] ?? defaultValue }
+        let replaced = isReused ? nil : rowLayout.map { (id: $0.id, expansion: self.expansion) }
+        isReused = false
         guard layout.id != rowLayout?.id || layout.version != rowLayout?.version || layout.context != rowLayout?.context
             || expansion != self.expansion else {
             // The same row: the surface's actions (Retry, Open in Tasks/Diff) may have changed since `configure`, and a
@@ -100,8 +107,10 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
             dropThumbnails()
             copyButtons.forEach { $0.resetFlash() }
         }
+        drawing.take(layout, expansion: expansion, replacing: replaced)
         rowLayout = layout
         self.expansion = expansion
+        placeCanvas()
         placeSubviews()
         updateElapsedTimer()
         loadThumbnails(layout)
@@ -119,19 +128,44 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         super.prepareForReuse()
         elapsedTimer?.invalidate()
         elapsedTimer = nil
+        drawing = TranscriptCellDrawing()
+        isReused = true
+        canvas.setNeedsDisplay()
+        setNeedsLayout()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        canvas.frame = contentView.bounds
+        let sliding = UIView.inheritedAnimationDuration > 0
+        // The cell and its clip slide; what is in it is placed at once (#1115).
+        UIView.performWithoutAnimation {
+            if !sliding { settleDrawing() }
+            placeCanvas()
+            placeSubviews()
+        }
+    }
+
+    /// The last height animation ended, or the cell was laid out outside one (`animating` nil: its layer says whether it
+    /// still slides): a finished collapse draws its own state.
+    func settleDrawing(animating: Bool? = nil) {
+        guard let rowLayout else { return }
+        let animating = animating ?? layer.animationKeys()?.contains { $0.hasPrefix("bounds") } ?? false
+        guard drawing.settle(rowLayout, expansion: expansion, cellHeight: Double(bounds.height), animating: animating) else { return }
+        placeCanvas()
         placeSubviews()
+        updateElapsedTimer()
+        canvas.setNeedsDisplay()
+    }
+
+    private func placeCanvas() {
+        canvas.frame = rowLayout.map { drawing.canvas($0, expansion: expansion, cell: bounds.size) } ?? contentView.bounds
     }
 
     // MARK: Native views
 
     var placement: TranscriptCellPlacement {
         guard let rowLayout else { return TranscriptCellPlacement() }
-        return TranscriptCellPlacement.make(rowLayout, expansion: expansion, width: Double(bounds.width), actions: .init(
+        return TranscriptCellPlacement.make(rowLayout, expansion: shownExpansion, width: Double(bounds.width), actions: .init(
             retry: retry != nil, openTask: openTask != nil, taskKeys: taskKeys, openDiff: openDiff != nil))
     }
 
@@ -309,8 +343,8 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         let width = Double(bounds.width)
         let x = TranscriptRowPainter.contentX(width: width)
         if let files {
-            let geometry = FoldGeometry(folds: rowLayout.folds, expansion: expansion)
-            for placed in rowLayout.pieces where TranscriptRowPainter.isShown(placed, in: rowLayout, expansion: expansion) {
+            let geometry = FoldGeometry(folds: rowLayout.folds, expansion: shownExpansion)
+            for placed in rowLayout.pieces where TranscriptRowPainter.isShown(placed, in: rowLayout, expansion: shownExpansion) {
                 for decoration in placed.layout.decorations {
                     let origin = CGPoint(x: x + placed.origin.x, y: geometry.y(placed.origin.y))
                     switch decoration {
@@ -326,7 +360,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
                 }
             }
         }
-        if let toggle = TranscriptCellPlacement.toggle(at: point, in: rowLayout, expansion: expansion, rowExpanded: isExpanded,
+        if let toggle = TranscriptCellPlacement.toggle(at: point, in: rowLayout, expansion: shownExpansion, rowExpanded: isExpanded,
                                                        width: width) {
             onToggle?(toggle.key, toggle.defaultValue)
             return true
@@ -343,7 +377,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         let clips = clipViews.filter { !$0.isHidden }.map {
             TranscriptRowLinks.Clip(frame: $0.frame, offset: $0.scrollOffset, links: $0.slot?.content.links ?? [])
         }
-        let links = TranscriptRowLinks.shown(rowLayout, expansion: expansion, width: Double(bounds.width))
+        let links = TranscriptRowLinks.shown(rowLayout, expansion: shownExpansion, width: Double(bounds.width))
         return TranscriptRowLinks.url(at: point, links: links, clips: clips, slop: TranscriptRowLinks.touchSlop)
     }
 
@@ -351,7 +385,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
 
     var elapsedSlot: (slot: ElapsedSlot, origin: CGPoint)? {
         guard let rowLayout else { return nil }
-        for (shown, origin) in TranscriptCellPlacement.shownDecorations(rowLayout, expansion: expansion) {
+        for (shown, origin) in TranscriptCellPlacement.shownDecorations(rowLayout, expansion: shownExpansion) {
             if case .elapsed(let slot) = shown.decoration { return (slot, origin) }
         }
         return nil
@@ -415,7 +449,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     var paintedRow: TranscriptRowPainter.Row? {
         guard let rowLayout else { return nil }
         let thumbnails = self.thumbnails
-        return TranscriptRowPainter.Row(layout: rowLayout, width: Double(bounds.width), expansion: expansion,
+        return TranscriptRowPainter.Row(layout: rowLayout, width: Double(bounds.width), expansion: shownExpansion,
                                         thumbnail: { thumbnails[$0 ?? ""] })
     }
 

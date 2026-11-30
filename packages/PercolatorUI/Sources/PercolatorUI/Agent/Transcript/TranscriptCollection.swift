@@ -662,7 +662,12 @@ extension TranscriptCollectionCoordinator: TranscriptViewport {
 
     func noteGeometryChange(_ event: String) { placeHighlight() }
     func heightsChanged(animating: Bool) { placeHighlight() }
-    func heightAnimationEnded(sameAgent: Bool) { placeHighlight() }
+    func heightAnimationEnded(sameAgent: Bool) {
+        if core.heightAnimationsRunning == 0 {
+            for case let cell as TranscriptDrawnUICell in collectionView?.visibleCells ?? [] { cell.settleDrawing(animating: false) }
+        }
+        placeHighlight()
+    }
     func positionChanged() {}
     func pruned(keeping ids: Set<String>) {}
 

@@ -1,0 +1,1 @@
+INTERNAL ios: Fixed iOS transcript rows stretching while they expanded or collapsed. (#1115)

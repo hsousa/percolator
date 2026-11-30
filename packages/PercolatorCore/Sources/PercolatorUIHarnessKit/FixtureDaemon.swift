@@ -42,7 +42,7 @@ actor FixtureDaemon {
         home = homeRoot.appending(path: "pci-\(id)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         do {
-            try Self.writeFiles(into: home, hostID: hostID)
+            try Self.writeFiles(into: home, hostID: hostID, simulatorBin: Self.simulatorBin(in: homeRoot))
         } catch {
             try? FileManager.default.removeItem(at: home)
             throw error
@@ -57,7 +57,10 @@ actor FixtureDaemon {
 
     // MARK: Files
 
-    static func writeFiles(into home: URL, hostID: String) throws {
+    /// The fake simulator's scripts, shared by every fixture under `homeRoot` (`FixtureSimulator.writeShared`).
+    static func simulatorBin(in homeRoot: URL) -> URL { homeRoot.appending(path: "fake-sim-bin", directoryHint: .isDirectory) }
+
+    static func writeFiles(into home: URL, hostID: String, simulatorBin: URL) throws {
         let stub = home.appending(path: "claude-stub")
         try executable(#"#!/bin/sh\#n[ "$1" = auth ] && echo '{"loggedIn":true,"email":"ui@example.com"}'\#nexit 0\#n"#, at: stub)
         try executable("#!/bin/zsh -f\nstty -echo\nprint -r -- READY\nexec cat\n", at: home.appending(path: "fake-shell"))
@@ -65,6 +68,7 @@ actor FixtureDaemon {
         try Data(#"{"id":"\#(hostID)"}"#.utf8).write(to: home.appending(path: "host.json"))
         // Readable = Full Disk Access granted, so the Mac's real TCC state never reaches a test.
         try Data().write(to: home.appending(path: "fda-probe"))
+        _ = try FixtureSimulator.link(into: home, shared: FixtureSimulator.writeShared(into: simulatorBin))
         FileManager.default.createFile(atPath: home.appending(path: "daemon.log").path, contents: nil)
     }
 
@@ -103,6 +107,11 @@ actor FixtureDaemon {
             "PERCOLATOR_SLOTS_PID_LIVENESS": "1",
             // The remote listener binds port 0 whatever port is configured (#780).
             "PERCOLATOR_REMOTE_ANY_PORT": "1",
+            // #294: the fake simulator and its device frames, never this Mac's simctl or Xcode.
+            "PERCOLATOR_SIMCTL": home.appending(path: "fake-simctl").path,
+            "PERCOLATOR_SIM_WORKER": home.appending(path: "fake-sim-worker").path,
+            "PERCOLATOR_DEVICE_CHROME_ROOT": FixtureSimulator.chromeRoot(in: home).path,
+            "PERCOLATOR_DEVICE_TYPES_ROOT": FixtureSimulator.typesRoot(in: home).path,
         ]
     }
 

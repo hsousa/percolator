@@ -36,10 +36,8 @@ struct SimulatorScreenshotToast: View {
     let actions: SimulatorSurfaceActions
     let onDismiss: @MainActor () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    #if os(macOS)
     /// Decoded once per toast id (`.task(id:)`), never per render.
-    @State private var image: NSImage?
-    #endif
+    @State private var image: PlatformImage?
 
     init(toast: SimulatorScreenshotToastModel.Toast, canReveal: Bool, actions: SimulatorSurfaceActions,
          onDismiss: @escaping @MainActor () -> Void) {
@@ -84,9 +82,7 @@ struct SimulatorScreenshotToast: View {
         .glassEffect(in: .rect(cornerRadius: 16))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("simulator-toast")
-        #if os(macOS)
-        .task(id: toast.id) { image = NSImage(data: toast.png) }
-        #endif
+        .task(id: toast.id) { image = PlatformImage.decoded(toast.png) }
     }
 
     static let wideThumbnailHeight: CGFloat = 72
@@ -186,14 +182,12 @@ struct SimulatorScreenshotToast: View {
     }
 
     @ViewBuilder private func thumbnail(height: CGFloat, maxAspect: CGFloat) -> some View {
-        #if os(macOS)
         if let image, let size = Self.thumbnailSize(image: image.size, height: height, maxAspect: maxAspect) {
-            Image(nsImage: image).resizable().interpolation(.high)
+            Image(platformImage: image).resizable().interpolation(.high)
                 .frame(width: size.width, height: size.height)
                 .clipShape(.rect(cornerRadius: height / 12))
                 .accessibilityHidden(true)
         }
-        #endif
     }
 }
 

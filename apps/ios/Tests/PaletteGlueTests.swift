@@ -17,7 +17,8 @@ import Testing
         let phone = IOSCommandTarget.context(hasSession: true, canRenameSession: true, multipleScenes: false)
         let registry = AppCommandRegistry.builtIn
         let available = Set(registry.commands.filter { $0.isAvailable(in: phone) }.map(\.id))
-        #expect(available == ["add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files", "rename-session"])
+        #expect(available == ["add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files", "rename-session",
+                              "new-simulator-tab"])
         let pad = IOSCommandTarget.context(hasSession: true, multipleScenes: true)
         #expect(try #require(registry.command("new-window")).isAvailable(in: pad))
         #expect(!(try #require(registry.command("show-tasks")).isAvailable(in: pad)))

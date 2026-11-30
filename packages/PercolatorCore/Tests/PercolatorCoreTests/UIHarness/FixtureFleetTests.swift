@@ -380,7 +380,8 @@ import PercolatorMCPKit
         defer { temp.remove() }
         let home = temp.url.appending(path: "h")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        try FixtureDaemon.writeFiles(into: home, hostID: "ui-x")
+        let bin = temp.url.appending(path: "bin")
+        try FixtureDaemon.writeFiles(into: home, hostID: "ui-x", simulatorBin: bin)
         let config = try JSONValue.decode(try Data(contentsOf: home.appending(path: "config.json")))
         #expect(config["remote"]?["enabled"] == .bool(true))
         #expect(config["remote"]?["bind"] == .array([.string("127.0.0.1")]))
@@ -400,6 +401,45 @@ import PercolatorMCPKit
             #expect(environment[key]?.hasPrefix(home.path + "/") == true, "\(key)")
         }
         #expect(FileManager.default.isExecutableFile(atPath: home.appending(path: "claude-stub").path))
+        // #294: the fake simulator, never this Mac's simctl or Xcode device frames.
+        for key in ["PERCOLATOR_SIMCTL", "PERCOLATOR_SIM_WORKER"] {
+            let path = try #require(environment[key], "\(key)")
+            #expect(path.hasPrefix(home.path + "/") && FileManager.default.isExecutableFile(atPath: path), "\(key)")
+        }
+        for key in ["PERCOLATOR_DEVICE_CHROME_ROOT", "PERCOLATOR_DEVICE_TYPES_ROOT"] {
+            #expect(environment[key]?.hasPrefix(home.path + "/") == true, "\(key)")
+        }
+        // Links to scripts written once per harness root (never a fresh executable per fixture), not rewritten by the
+        // next fixture.
+        let shared = bin.appending(path: "fake-simctl")
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: home.appending(path: "fake-simctl").path) == shared.path)
+        let written = try FileManager.default.attributesOfItem(atPath: shared.path)[.modificationDate] as? Date
+        let other = temp.url.appending(path: "h2")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try FixtureDaemon.writeFiles(into: other, hostID: "ui-y", simulatorBin: bin)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: other.appending(path: "fake-sim-worker").path)
+                == bin.appending(path: "fake-sim-worker").path)
+        #expect(try FileManager.default.attributesOfItem(atPath: shared.path)[.modificationDate] as? Date == written)
+    }
+
+    /// #294: every fixture daemon lists the fake simulator's devices, never this Mac's.
+    @Test func theDaemonListsTheFakeSimulator() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app"))
+        let daemon = try #require(await fleet.daemon(info.id))
+        let (client, _) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
+        let first = try #require(info.sessions.first)
+        let session = try #require(SessionID(string: first.id))
+        let response = try await client.request(.simulatorList(SessionTarget(sessionID: session)))
+        guard case .simulators(let devices) = response else {
+            Issue.record("expected simulators, got \(response)")
+            return
+        }
+        #expect(Set(devices.map(\.udid)) == [FixtureSimulator.booted, FixtureSimulator.off, FixtureSimulator.duo])
+        await client.close()
+        #expect(await fleet.stop(info.id))
     }
 
     /// Pairs from `link` through `HostsStore.addHost(link:)` with throwaway storage (as the iOS app under `-UITesting`)

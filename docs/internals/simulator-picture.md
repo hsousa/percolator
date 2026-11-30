@@ -18,10 +18,17 @@ How `PercolatorUI/Simulator/` draws a foldable. Read on demand; rules for every 
 
 ## RingRenderer (`Simulator/RingRenderer`)
 
+- Callbacks re-checked against `generation`, never under the lock.
 - Copies each frame into 4 reused IOSurfaces (the surface picks its own stride, copy row by row).
 - Adaptive timer, not a free-running 60 Hz one (it beats against the writer).
 - Paused while hidden (#651): `SimulatorRingView.pauseWhileHidden` stops the renderer when its `RotatedLayerHostView` leaves its window or the window's `occlusionState` loses `.visible` (minimised, other Space, fully covered), `start()` on shown again (reopens the ring, last frame kept). Only changes are reported (`reportedShown`).
 - Throughput run (alone): `PERCOLATOR_PERF=1 scripts/test.sh PercolatorUI --filter RingRendererThroughput 2>&1 | grep 'fps ring'`.
+
+## iOS (#294)
+- Remote lane only (iOS is never This Mac): `.ring` draws nothing; `LaneDecoder` and `SimulatorPictureMirror` are shared, `SimulatorVideoView`/`SimulatorVideoMirrorView`/`RotatedLayerHostView` have UIKit twins (`SimulatorVideoView+iOS.swift`; UIKit is y-down: a positive angle turns clockwise).
+- Touch (`SimulatorInputLayer+iOS.swift`, `SimulatorTouchView`): fingers through `TouchGestureTracker`. One finger = the device's touch (pointer 0; a down outside the screen, while disabled or settling, starts nothing; an open one always ends, clamped). A second finger lifts that touch where it was and pinches the picture (factor = distance ratio at the midpoint, pan = midpoint delta, into `onMagnify`/`onPan`) until every finger lifts; a third changes nothing. Cancelled touches (system gesture, view leaving) lift at the last point. No hardware keyboard yet.
+- The area's pinch/pan gestures sit UNDER the picture on iOS (a `Color.clear` behind the device group, which takes no hits): a SwiftUI recognizer over the touch view would cancel its fingers. macOS keeps them on the area.
+- Screenshots: `SimulatorScreenshotPlatform` = the app's copy/save/reveal. iOS Save… = share sheet (returns no file: no Reveal), no Option-click save.
 
 ## Screenshot toast (#312, #392, #393)
 - `savePNG` = `fullPNG` only when `useFull` and loaded, else the inline `png` (the thumbnail is always the inline one); `show(png:full:)` resets the full-res state. Rules pure in `SimulatorToastFullResolution`.

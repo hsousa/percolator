@@ -88,7 +88,8 @@ private final class RecordingSimulatorSource: SimulatorSource, Sendable {
     }
 
     private static func controller(_ source: RecordingSimulatorSource, registry: SimulatorSessionRegistry) -> SimulatorTabController {
-        SimulatorTabController(sessionID: TeardownFixture.session, isLocal: true, registry: registry, source: { source }, hooks: hooks)
+        SimulatorTabController(sessionID: TeardownFixture.session, isLocal: true, registry: registry, source: { source }, hooks: hooks,
+                               screenshots: SimulatorScreenshotActions())
     }
 
     /// Attached and booted with the ring shown: a ring callback would re-attach while the stream runs.
@@ -158,7 +159,7 @@ private final class RecordingSimulatorSource: SimulatorSource, Sendable {
         let offered: @MainActor () -> (any SimulatorSource)? = { source.isClosed ? nil : source }
         let registry = SimulatorSessionRegistry { SimulatorSession(key: $0, source: offered) }
         let tab = SimulatorTabController(sessionID: TeardownFixture.session, isLocal: true, registry: registry,
-                                         source: offered, hooks: Self.hooks)
+                                         source: offered, hooks: Self.hooks, screenshots: SimulatorScreenshotActions())
         #expect(await Self.attached(source, tab))
         // The stream ended with the connection: the daemon dropped its holds, the session is reconnecting.
         source.close()
@@ -176,7 +177,8 @@ private final class RecordingSimulatorSource: SimulatorSource, Sendable {
         let scope = HostScope(connection: remote, isUITesting: false, viewing: { [] })
         let tab = SimulatorTabController(
             sessionID: TeardownFixture.session, isLocal: false, registry: scope.simulatorSessions,
-            source: { [store = scope.store] in store.client }, hooks: Self.hooks)
+            source: { [store = scope.store] in store.client }, hooks: Self.hooks,
+            screenshots: SimulatorScreenshotActions())
         tab.show(udid: TeardownFixture.udid)
         #expect(scope.simulatorSessions.existing(TeardownFixture.key) != nil)
         try await hosts.removeHost(remote.remote!.id)

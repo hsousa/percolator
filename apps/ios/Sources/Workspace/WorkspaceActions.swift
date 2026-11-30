@@ -84,6 +84,10 @@ struct WorkspaceActions {
             select(surface, in: updated)
             return
         }
+        if kind == .simulator {
+            await openSimulator(in: region)
+            return
+        }
         do {
             let info = try await store.openTerminal(session: session.id)
             let surface = Surface.terminal(info.id)
@@ -93,6 +97,24 @@ struct WorkspaceActions {
             if region != .main { lastSecondary = region }
             let ops = NewTabKind.placeTerminalOps(surface, in: region, layout: before)
             if !ops.isEmpty { _ = try await store.applyLayout(ops, to: session.id) }
+        } catch {
+            errorMessage = ErrorMessage.text(for: error)
+        }
+    }
+
+    /// A simulator tab with no device chosen yet (#294, `simulator.openTab` in `region`, revealed when collapsed); its
+    /// picker chooses the device.
+    private func openSimulator(in region: LayoutRegion) async {
+        do {
+            let id = try await store.openSimulatorTab(session: session.id, udid: nil, region: region)
+            let surface = Surface.simulator(id)
+            // The tab may not be in the mirror yet: remembered, resolved on read.
+            scene.rememberSelection(surface, in: region, session: session.id)
+            scene.rememberFocus(surface, in: session.id)
+            if region != .main { lastSecondary = region }
+            if region != .main, layout.isCollapsed(region) {
+                _ = try await store.applyLayout(.setCollapsed(region, false), to: session.id)
+            }
         } catch {
             errorMessage = ErrorMessage.text(for: error)
         }

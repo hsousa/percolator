@@ -3,7 +3,7 @@ import Foundation
 
 /// Scripted stand-ins for `xcrun simctl` and `percolator-sim-worker` (`TestDaemon(simulators: true)` points the DEBUG
 /// daemon at them through `PERCOLATOR_SIMCTL` / `PERCOLATOR_SIM_WORKER`), so a UI test drives the simulator tab with no
-/// Xcode simulator at all. Both are `#!/bin/zsh -f` (no user startup files, builtins only but `base64`).
+/// Xcode simulator at all (the iOS lane's copy: PercolatorUIHarnessKit `FixtureSimulator`, keep in step). Both are `#!/bin/zsh -f` (no user startup files, builtins only but `base64`).
 ///
 /// simctl state lives in `<home>/fake-sim/<udid>.<key>` (`state` Booted/Shutdown, `appearance`, `content_size`,
 /// `increase_contrast`, `erased` marker, the worker's `fold`): `list devices -j` lists the three devices below on

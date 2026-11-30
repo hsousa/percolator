@@ -11,6 +11,7 @@ import UIKit
     nonisolated static func supported(multipleScenes: Bool) -> Set<String> {
         let always: Set<String> = [
             "add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files", "rename-session",
+            "new-simulator-tab",
         ]
         return multipleScenes ? always.union(["new-window"]) : always
     }
@@ -62,6 +63,7 @@ import UIKit
     func newTerminal() { open(.terminal) }
     func openDiff() { open(.diff) }
     func openFiles() { open(.files) }
+    func newSimulatorTab() { open(.simulator) }
 
     /// The palette on the shown session's Rename page (#1084): the Session menu's key command (not a palette row).
     func renameSession() {
@@ -77,7 +79,6 @@ import UIKit
     // Unsupported on iOS (`supported`): never called.
     func searchTranscript() {}
     func newBrowserTab() {}
-    func newSimulatorTab() {}
     func openTasks() {}
     func openLocation() {}
     func reloadPage() {}

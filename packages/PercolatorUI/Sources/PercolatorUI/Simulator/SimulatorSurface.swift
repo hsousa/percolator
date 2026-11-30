@@ -335,7 +335,6 @@ struct SimulatorOverlayView: View {
     }
 }
 
-#if os(macOS)
 /// The simulator tab (#290): the picture (This Mac's ring or a remote lane), what covers it, the floating top bar and
 /// bottom bar (#353, the picture padded by both), the controls (a popover from the top bar; pinned: docked when wide, a sheet when narrow) and the
 /// screenshot toast (above the bottom bar).
@@ -555,6 +554,14 @@ public struct SimulatorSurface: View {
             let visible = scene.hitMap.visibleScreenRect
             let frame = SimulatorZoomFrame(content: scene.content, area: area.size, actualSize: scene.actualSizeScale)
             ZStack(alignment: .topLeading) {
+                #if os(iOS)
+                // iOS: the area's gestures sit under the picture, never over the touch layer (a recognizer above it
+                // would cancel its fingers).
+                Color.clear
+                    .contentShape(.rect)
+                    .gesture(pinch(frame, screen: visible))
+                    .simultaneousGesture(pan(frame, screen: visible))
+                #endif
                 SimulatorFramedScreen(group: scene.group, showsFrame: showsFrame,
                                       frame: SimulatorSurfaceModel.activeFrame(scene.group.upright, in: scene.deviceState),
                                       allFrames: session.deviceState?.frames ?? [],
@@ -565,6 +572,9 @@ public struct SimulatorSurface: View {
                 }
                 .scaleEffect(zoom.scale)
                 .offset(zoom.offset)
+                #if os(iOS)
+                .allowsHitTesting(false)
+                #endif
                 inputLayer(overlay, scene: scene, isSettling: isSettling)
                     .frame(width: visible.width, height: visible.height)
                     .position(x: visible.midX, y: visible.midY)
@@ -572,9 +582,11 @@ public struct SimulatorSurface: View {
             }
             .frame(width: area.size.width, height: area.size.height, alignment: .topLeading)
             .clipped()
+            #if os(macOS)
             .contentShape(.rect)
             .gesture(pinch(frame, screen: visible))
             .simultaneousGesture(pan(frame, screen: visible))
+            #endif
             .onAppear { settledPose = pose }
             .onChange(of: pose) { old, new in
                 settling.poseChanged(from: old, to: new, reduceMotion: reduceMotion)
@@ -684,7 +696,12 @@ public struct SimulatorSurface: View {
     /// The picture again for a foldable's moving half (the ring shares its surface; the lane feeds a second layer).
     private var mirrorPicture: AnyView? {
         switch SimulatorSurfaceModel.picture(mode: stream.mode) {
-        case .ring: AnyView(SimulatorMirrorView(mirror: mirror))
+        case .ring:
+            #if os(macOS)
+            AnyView(SimulatorMirrorView(mirror: mirror))
+            #else
+            nil  // iOS is never This Mac: no ring
+            #endif
         case .lane: decoder.map { AnyView(SimulatorVideoMirrorView(decoder: $0)) }
         case .none: nil
         }
@@ -693,12 +710,17 @@ public struct SimulatorSurface: View {
     /// Upright (orientation 0): the device group turns it.
     @ViewBuilder private var picture: some View {
         switch SimulatorSurfaceModel.picture(mode: stream.mode) {
+        #if os(macOS)
         case .ring(let name, let generation):
             SimulatorRingView(ringName: name, generation: generation,
                               orientationDegrees: 0,
                               onRingReplaced: { [stream] in Task { @MainActor in stream.ringReplaced() } },
                               onRingLost: { [stream] in Task { @MainActor in stream.ringLost() } },
                               mirror: mirror)
+        #else
+        case .ring:
+            Color.clear  // iOS is never This Mac: no ring
+        #endif
         case .lane:
             if let decoder {
                 SimulatorVideoView(decoder: decoder, orientationDegrees: 0)
@@ -730,4 +752,3 @@ struct SimulatorKeyboardFocusBorder: View {
             .accessibilityIdentifier(Self.identifier)
     }
 }
-#endif

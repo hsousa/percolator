@@ -12,6 +12,11 @@ extension Image {
     init(platformImage: PlatformImage) { self.init(nsImage: platformImage) }
 }
 
+extension PlatformImage {
+    /// The image `data` decodes to; nil when it doesn't (or decodes to an unusable image).
+    static func decoded(_ data: Data) -> PlatformImage? { NSImage(data: data).flatMap { $0.isValid ? $0 : nil } }
+}
+
 extension Color {
     /// Behind editable text (`textBackgroundColor`; iOS `systemBackground`).
     static var platformTextBackground: Color { Color(nsColor: .textBackgroundColor) }
@@ -39,6 +44,11 @@ typealias PlatformFont = UIFont
 
 extension Image {
     init(platformImage: PlatformImage) { self.init(uiImage: platformImage) }
+}
+
+extension PlatformImage {
+    /// The image `data` decodes to; nil when it doesn't.
+    static func decoded(_ data: Data) -> PlatformImage? { UIImage(data: data) }
 }
 
 extension Color {

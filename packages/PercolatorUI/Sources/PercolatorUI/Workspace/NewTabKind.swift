@@ -3,7 +3,7 @@ import PercolatorProtocol
 
 /// What the iOS New Tab page (#435) creates, and the ops that place it. More kinds join as their iOS surfaces land.
 public enum NewTabKind: String, CaseIterable, Sendable, Identifiable {
-    case terminal, diff, files
+    case terminal, diff, files, simulator
 
     /// The area the page starts on.
     public static let defaultRegion = LayoutRegion.side
@@ -15,6 +15,7 @@ public enum NewTabKind: String, CaseIterable, Sendable, Identifiable {
         case .terminal: String(localized: "Terminal", bundle: #bundle)
         case .diff: String(localized: "Diff", bundle: #bundle)
         case .files: String(localized: "Files", bundle: #bundle)
+        case .simulator: String(localized: "Simulator", bundle: #bundle)
         }
     }
 
@@ -24,13 +25,14 @@ public enum NewTabKind: String, CaseIterable, Sendable, Identifiable {
         case .terminal: "apple.terminal"
         case .diff: "plusminus"
         case .files: "folder"
+        case .simulator: "iphone"
         }
     }
 
-    /// The tab it opens; nil for a terminal (the daemon makes its id).
+    /// The tab it opens; nil for a terminal or simulator (the daemon makes its id).
     public var surface: Surface? {
         switch self {
-        case .terminal: nil
+        case .terminal, .simulator: nil
         case .diff: .diff
         case .files: .files
         }
@@ -42,11 +44,13 @@ public enum NewTabKind: String, CaseIterable, Sendable, Identifiable {
         return layout.region(of: surface) == nil
     }
 
-    /// Where it opens when no area was picked (#1082: palette rows, key commands): Diff/Files per
+    /// Where it opens when no area was picked (#1082: palette rows, key commands): Diff/Files/Simulator per
     /// `SessionLayout.openingRegion`; a terminal where `terminal.open` puts it.
     public func openingRegion(in layout: SessionLayout) -> LayoutRegion {
+        // A new simulator tab: beside its siblings, else its kind's default (any id: it isn't in the layout yet).
+        if self == .simulator { return layout.openingRegion(for: .simulator(SimulatorTabID(host: HostID(rawValue: "local")))) }
         // A terminal: the daemon adds it to bottom, the terminal kind's `Surface.defaultRegion` (pinned by NewTabTests).
-        surface.map { layout.openingRegion(for: $0) } ?? .bottom
+        return surface.map { layout.openingRegion(for: $0) } ?? .bottom
     }
 
     /// Diff/Files: open in `region`, revealing a collapsed side/bottom. [] for a terminal (`terminal.open`, then

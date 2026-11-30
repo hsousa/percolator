@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// Where a simulator screenshot ends on this Mac (#290): the pasteboard, the Desktop, a save panel, Finder. The
 /// pasteboard and the Desktop are seams for tests.
 @MainActor
-struct SimulatorScreenshotActions {
+struct SimulatorScreenshotActions: SimulatorScreenshotPlatform {
     var pasteboard: NSPasteboard = .general
     var desktop: () -> URL = { FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0] }
     /// What a saved screenshot is marked with (#536), asked at each save: the host's `FileQuarantine.for`. A file that
@@ -60,6 +60,17 @@ struct SimulatorScreenshotActions {
         try png.write(to: url, options: .atomic)
         try quarantine().apply(to: url)
         return url
+    }
+
+    /// Save… prepared at the click: the panel goes on the window the click came from (the key window without a current
+    /// event).
+    func saver() -> SimulatorScreenshotSaver {
+        saver(window: NSApp.currentEvent?.window ?? NSApp.keyWindow)
+    }
+
+    /// Save… on `window` (tests pass it).
+    func saver(window: NSWindow?) -> SimulatorScreenshotSaver {
+        { png, now in try await saveWithPanel(png, now: now, window: window) }
     }
 
     func reveal(_ url: URL) {

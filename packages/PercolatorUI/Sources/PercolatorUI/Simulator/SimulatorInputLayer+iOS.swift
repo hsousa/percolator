@@ -1,0 +1,168 @@
+#if os(iOS)
+import PercolatorProtocol
+import SwiftUI
+import UIKit
+
+/// UIKit twin of the Mac `SimulatorInputLayer` (#294): fingers over the picture go through `TouchGestureTracker` (one
+/// finger = the device's touch, two = zoom/pan of the picture). Mapping is `SimulatorInputMapping`'s, or `hitMap`'s
+/// (zoom, turn, fold) when given. No hardware keyboard yet (`sendText`/`onFocusChange`/`onZoomKey` kept for the shared
+/// call site). Hidden from accessibility (the toolbar is the a11y surface).
+struct SimulatorInputLayer: UIViewRepresentable {
+    let pixelSize: CGSize
+    let orientationDegrees: Int
+    let isEnabled: Bool
+    /// The pose is animating (#349): new touches wait for it to settle.
+    let isSettling: Bool
+    let send: @MainActor (SimulatorTouch) -> Void
+    let sendText: @MainActor ([SimulatorKeyAction]) -> Void
+    let onFocusChange: @MainActor (Bool) -> Void
+    var hitMap: SimulatorHitMap?
+    var areaOrigin: CGPoint = .zero
+    var pansOnScroll = false
+    var onPan: @MainActor (CGSize) -> Void = { _ in }
+    var onMagnify: @MainActor (CGFloat, CGPoint) -> Void = { _, _ in }
+    var onZoomKey: @MainActor (SimulatorZoomKey) -> Void = { _ in }
+
+    init(pixelSize: CGSize, orientationDegrees: Int, isEnabled: Bool, isSettling: Bool = false,
+         send: @escaping @MainActor (SimulatorTouch) -> Void,
+         sendText: @escaping @MainActor ([SimulatorKeyAction]) -> Void = { _ in },
+         onFocusChange: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        self.pixelSize = pixelSize
+        self.orientationDegrees = orientationDegrees
+        self.isEnabled = isEnabled
+        self.isSettling = isSettling
+        self.send = send
+        self.sendText = sendText
+        self.onFocusChange = onFocusChange
+    }
+
+    /// Maps through `hitMap` (the layer sits at its `visibleScreenRect`) and reports pinches and two-finger pans.
+    func zooming(hitMap: SimulatorHitMap, pansOnScroll: Bool, onPan: @escaping @MainActor (CGSize) -> Void,
+                 onMagnify: @escaping @MainActor (CGFloat, CGPoint) -> Void,
+                 onZoomKey: @escaping @MainActor (SimulatorZoomKey) -> Void) -> Self {
+        var copy = self
+        copy.hitMap = hitMap
+        copy.areaOrigin = hitMap.visibleScreenRect.origin
+        copy.pansOnScroll = pansOnScroll
+        copy.onPan = onPan
+        copy.onMagnify = onMagnify
+        copy.onZoomKey = onZoomKey
+        return copy
+    }
+
+    func makeUIView(context: Context) -> SimulatorTouchView {
+        let view = SimulatorTouchView()
+        updateUIView(view, context: context)
+        return view
+    }
+
+    func updateUIView(_ view: SimulatorTouchView, context: Context) {
+        view.pixelSize = pixelSize
+        view.orientationDegrees = orientationDegrees
+        view.setGates(enabled: isEnabled, settling: isSettling)
+        view.send = send
+        view.hitMap = hitMap
+        view.areaOrigin = areaOrigin
+        view.onPan = onPan
+        view.onMagnify = onMagnify
+    }
+
+    static func dismantleUIView(_ view: SimulatorTouchView, coordinator: ()) {
+        view.liftAll()
+    }
+}
+
+/// Touches over the picture, in view points (origin top-left).
+final class SimulatorTouchView: UIView {
+    var pixelSize: CGSize = .zero
+    var orientationDegrees = 0
+    var send: @MainActor (SimulatorTouch) -> Void = { _ in }
+    var hitMap: SimulatorHitMap?
+    var areaOrigin: CGPoint = .zero
+    var onPan: @MainActor (CGSize) -> Void = { _ in }
+    var onMagnify: @MainActor (CGFloat, CGPoint) -> Void = { _, _ in }
+    private lazy var tracker = TouchGestureTracker { [weak self] point, clamping in
+        self?.mapped(point, clamping: clamping)
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isMultipleTouchEnabled = true
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func setGates(enabled: Bool, settling: Bool) {
+        tracker.isEnabled = enabled
+        tracker.isSettling = settling
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        route(tracker.began(points(touches)))
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        route(tracker.moved(points(touches)))
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches { route(tracker.ended(id: Self.id(touch), at: touch.location(in: self))) }
+    }
+
+    /// The system took the touches: an open device touch lifts where it was (never at the cancel's point).
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        route(tracker.cancelAll())
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { liftAll() }
+    }
+
+    /// Ends every open gesture (the view goes away): the device never keeps a finger down.
+    func liftAll() { route(tracker.cancelAll()) }
+
+    private static func id(_ touch: UITouch) -> Int { ObjectIdentifier(touch).hashValue }
+
+    private func points(_ touches: Set<UITouch>) -> [Int: CGPoint] {
+        Dictionary(touches.map { (Self.id($0), $0.location(in: self)) }, uniquingKeysWith: { _, last in last })
+    }
+
+    private func route(_ outputs: [TouchGestureTracker.Output]) {
+        for output in outputs {
+            switch output {
+            case let .pointer(phase, point):
+                send(SimulatorTouch(phase: Self.phase(phase), x: Double(point.x), y: Double(point.y), pointer: 0))
+            case let .pan(delta):
+                onPan(delta)
+            case let .magnify(factor, anchor):
+                onMagnify(factor, CGPoint(x: areaOrigin.x + anchor.x, y: areaOrigin.y + anchor.y))
+            }
+        }
+    }
+
+    private static func phase(_ phase: TouchGestureTracker.Phase) -> SimulatorTouch.Phase {
+        switch phase {
+        case .down: .down
+        case .move: .move
+        case .up: .up
+        }
+    }
+
+    /// A view point -> the touch point: through `hitMap` when set, else the plain picture mapping.
+    private func mapped(_ point: CGPoint, clamping: Bool) -> CGPoint? {
+        if let hitMap {
+            return hitMap.devicePoint(CGPoint(x: areaOrigin.x + point.x, y: areaOrigin.y + point.y), clamping: clamping)
+        }
+        var location = point
+        if clamping {
+            location = SimulatorInputMapping.clamped(location, viewSize: bounds.size, pixelSize: pixelSize,
+                                                     orientationDegrees: orientationDegrees)
+        }
+        return SimulatorInputMapping.normalized(location, viewSize: bounds.size, pixelSize: pixelSize,
+                                                orientationDegrees: orientationDegrees)
+    }
+}
+#endif

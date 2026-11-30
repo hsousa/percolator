@@ -134,9 +134,18 @@ struct SessionWorkspace: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The agent surface (#982); every other surface is a placeholder until its iOS twin lands (#437-#444).
+    /// The agent (#982) and simulator (#294) surfaces; every other surface is a placeholder until its iOS twin lands
+    /// (#437-#444).
     @ViewBuilder private func surface(_ surface: Surface?) -> some View {
-        if case .agent(let id)? = surface {
+        if case .simulator(let id)? = surface {
+            if let scope, scope.store === host.store {
+                SimulatorTab(tabID: id, session: session, scope: scope, drafts: drafts, scene: $scene,
+                             revealAgent: { agent in await actions.show(.agent(agent)) })
+                    .id(SimulatorTabKey(scope: ObjectIdentifier(scope), tab: id))
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if case .agent(let id)? = surface {
             if let scope, scope.store === host.store {
                 // No `.id`: one tab for every agent shown here (ADR 0016).
                 AgentTab(
@@ -207,6 +216,12 @@ struct SessionWorkspace: View {
             let state = memory.workspace(for: current.id)
             state.unseen = before.isCompact ? before.unseen(afterRevealing: reveal.surface, current: state.unseen) : state.unseen
         }
+    }
+
+    /// A simulator tab's identity: another tab, or a replaced store (new registries), is a new view and controller.
+    private struct SimulatorTabKey: Hashable {
+        let scope: ObjectIdentifier
+        let tab: SimulatorTabID
     }
 
     private struct SeenKey: Equatable {

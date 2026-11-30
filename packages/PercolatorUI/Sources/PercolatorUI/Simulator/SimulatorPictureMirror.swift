@@ -1,7 +1,8 @@
-#if os(macOS)
-import AppKit
 import QuartzCore
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// The ring picture shown on more layers (#292): a foldable's bent panel draws the same frame as the flat half. The
 /// `RingRenderer` calls `show` with each presented surface (main queue); attached layers (held weakly) get it at once
@@ -42,6 +43,7 @@ import SwiftUI
     }
 }
 
+#if os(macOS)
 /// A second view of the ring picture (`SimulatorPictureMirror`): an upright layer, aspect-fit like `SimulatorRingView`.
 struct SimulatorMirrorView: NSViewRepresentable {
     let mirror: SimulatorPictureMirror
@@ -76,7 +78,7 @@ struct SimulatorMirrorView: NSViewRepresentable {
 
 /// The lane's second layer (`LaneDecoder.mirrorLayer`). Mirroring is turned on with the first one and left on for the
 /// decoder's life: the lane has no keyframe request for it, so turning it off and on with each view would leave the
-/// moving half blank up to the encoder's keyframe interval (10 s). The decoder has ONE mirror layer: a view leaving
+/// moving half blank up to the encoder's keyframe interval (10 s). iOS twin: `SimulatorVideoView+iOS.swift`. The decoder has ONE mirror layer: a view leaving
 /// takes it out only while it still holds it (a newer view may have adopted it already).
 struct SimulatorVideoMirrorView: NSViewRepresentable {
     let decoder: LaneDecoder

@@ -2,7 +2,7 @@
 
 Wire: `packages/PercolatorProtocol/AGENTS.md` (`simulator`, video lane). Only the daemon runs `simctl` or `percolator-sim-worker` (`../PercolatorSimWorkerKit/AGENTS.md`). Agent tools: `percolator-mcp` `simulator_*` (`../../PercolatorMCPKit/AGENTS.md`).
 Worker ships at `Contents/Helpers` next to `percolatord`; none next to the daemon (`SimWorkerExecutable.url` nil) → `UnavailableWorker`, else `SimWorkerClient`.
-DEBUG-only UI-test overrides (`SimulatorOverride`; empty/non-executable path or Release → nil): `PERCOLATOR_SIMCTL`, `PERCOLATOR_SIM_WORKER`, `PERCOLATOR_DEVICE_CHROME_ROOT`, `PERCOLATOR_DEVICE_TYPES_ROOT`. `SimulatorOverride.current()` returns opaque `SimulatorOverrides` → public `Daemon(…, simulators:)`. Fakes: `apps/mac/UITests/Support/FakeSimulator.swift`.
+DEBUG-only UI-test overrides (`SimulatorOverride`; empty/non-executable path or Release → nil): `PERCOLATOR_SIMCTL`, `PERCOLATOR_SIM_WORKER`, `PERCOLATOR_DEVICE_CHROME_ROOT`, `PERCOLATOR_DEVICE_TYPES_ROOT`. `SimulatorOverride.current()` returns opaque `SimulatorOverrides` → public `Daemon(…, simulators:)`. Fakes: `apps/mac/UITests/Support/FakeSimulator.swift` (iOS lane copy: `PercolatorUIHarnessKit/FixtureSimulator`).
 
 ## Invariants
 

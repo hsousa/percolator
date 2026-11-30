@@ -46,8 +46,23 @@ import Testing
     }
 
     @Test func kindsHaveTitlesAndSymbols() {
-        #expect(NewTabKind.allCases.map(\.title) == ["Terminal", "Diff", "Files"])
+        #expect(NewTabKind.allCases.map(\.title) == ["Terminal", "Diff", "Files", "Simulator"])
         #expect(NewTabKind.diff.symbol == TabPresentation(surface: .diff, session: W.session(layout: nil)).symbol)
+        let simulator = Surface.simulator(SimulatorTabID(host: HostID(rawValue: "local")))
+        #expect(NewTabKind.simulator.symbol == TabPresentation(surface: simulator, session: W.session(layout: nil)).symbol)
+    }
+
+    /// #294: a simulator tab is the daemon's to make (`simulator.openTab`, like a terminal): any number, no layout ops,
+    /// and without a picked area it goes where the one rule puts a new simulator tab (beside its siblings).
+    @Test func aSimulatorTabIsAlwaysAvailableAndOpensBesideItsSiblings() {
+        let bare = SessionLayout(main: [.agent(W.core)])
+        let open = Surface.simulator(SimulatorTabID(host: HostID(rawValue: "local")))
+        let withOne = SessionLayout(main: [.agent(W.core)], bottom: [open])
+        #expect(NewTabKind.simulator.surface == nil)
+        #expect(NewTabKind.simulator.isAvailable(in: withOne))
+        #expect(NewTabKind.simulator.openOps(in: .side, layout: bare).isEmpty)
+        #expect(NewTabKind.simulator.openingRegion(in: bare) == .side)
+        #expect(NewTabKind.simulator.openingRegion(in: withOne) == .bottom)
     }
 
     // MARK: Placeholder

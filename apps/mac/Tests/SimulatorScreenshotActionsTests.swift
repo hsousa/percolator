@@ -68,6 +68,25 @@ import UniformTypeIdentifiers
         #expect(seen.first?.window === window)
     }
 
+    /// The shared flow's Save… (#294): the saver made at the click keeps that window for its panel.
+    @Test func theSaverRunsThePanelOnItsWindow() async throws {
+        let folder = try desktop()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appending(path: "picked.png")
+        let window = NSWindow()
+        window.isReleasedWhenClosed = false
+        var on: [NSWindow?] = []
+        var actions = SimulatorScreenshotActions()
+        actions.choose = { _, window in
+            on.append(window)
+            return target
+        }
+        let saver = actions.saver(window: window)
+        #expect(try await saver(Self.png, Self.now) == target)
+        #expect(on.count == 1 && on.first! === window)
+        #expect(try Data(contentsOf: target) == Self.png)
+    }
+
     @Test func aCancelledPanelWritesNothing() async throws {
         var actions = SimulatorScreenshotActions()
         actions.choose = { _, _ in nil }

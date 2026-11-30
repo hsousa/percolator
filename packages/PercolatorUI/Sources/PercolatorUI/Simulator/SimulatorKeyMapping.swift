@@ -1,5 +1,6 @@
-#if canImport(AppKit)
+#if os(macOS)
 import AppKit
+#endif
 
 /// One unit of host keyboard input for the device (#348): printable text, or a named key of the worker's `text` op
 /// allow-list (`return, delete, tab, escape, left, right, up, down`).
@@ -30,6 +31,7 @@ public enum SimulatorKeyMapping {
         case passThrough
     }
 
+    #if os(macOS)
     public static func disposition(characters: String?, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Disposition {
         guard modifiers.isDisjoint(with: [.command, .control]) else { return .passThrough }
         if keyCode == space { return .send([.text(" ")]) }
@@ -48,6 +50,7 @@ public enum SimulatorKeyMapping {
         if case .send(let actions) = disposition(characters: characters, keyCode: keyCode, modifiers: modifiers) { return actions }
         return []
     }
+    #endif
 
     /// Pasted text as one `.text`: printable ASCII, tab and newline (CR and CRLF become newline); the rest is dropped.
     /// Empty = nothing to paste. Chunking to the worker's limits is the session's.
@@ -99,4 +102,3 @@ public enum SimulatorKeyMapping {
         return result
     }
 }
-#endif

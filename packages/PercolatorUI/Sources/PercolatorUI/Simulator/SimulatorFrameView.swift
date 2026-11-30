@@ -115,13 +115,12 @@ enum SimulatorFrameImageLoader {
     }
 }
 
-#if os(macOS)
 /// The device group (#349): the picture inside its device frame, laid out UPRIGHT (`group.upright`, body at the
 /// origin) and turned/scaled as one unit (`rotationEffect` by the cumulative `SimulatorRotationTracker` angle, then
 /// `scaleEffect(group.scale)`, centred in `group.available`). `screen` is placed at the upright screen rect and clipped
 /// to its corner radius; the frame PNG (loaded through `loadImage`) is laid over it upright, or a drawn bezel behind it.
 /// Only a turn animates (the transform, in the pose transaction); a layout change (fold swap, frame toggle, resize)
-/// snaps every rect (the picture's NSView frame can't ease, so nothing around it does) and the frame layers cross-fade
+/// snaps every rect (the picture's platform view frame can't ease, so nothing around it does) and the frame layers cross-fade
 /// (transitions carry their own `Motion.toggle`). Nothing here takes hits: the touch layer sits outside the group.
 /// A foldable's inner screen (`fold`, #292) is drawn twice: the device masked to its stationary half (with `screen`, the
 /// one accessibility element) and masked to its moving half (with `mirror`, hidden from accessibility), each turned
@@ -148,7 +147,7 @@ struct SimulatorFramedScreen<Screen: View>: View {
     /// Paces `SimulatorFrameImageLoader`'s retries (tests: `ManualClock`).
     var clock: any Clock<Duration> = ContinuousClock()
     @ViewBuilder let screen: () -> Screen
-    @State private var images = SimulatorFrameImageCache<NSImage>()
+    @State private var images = SimulatorFrameImageCache<PlatformImage>()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Cumulative group angle (class-free value in `@State`, mutated while asked: idempotent per rotation).
     @State private var rotation = SimulatorRotationTracker()
@@ -194,7 +193,7 @@ struct SimulatorFramedScreen<Screen: View>: View {
     }
 
     /// One drawing of the device (bezel or PNG around `picture`) at the upright layout.
-    private func device<Picture: View>(layout: SimulatorFrameLayout, drawing: SimulatorFrameDrawing, image: NSImage?,
+    private func device<Picture: View>(layout: SimulatorFrameLayout, drawing: SimulatorFrameDrawing, image: PlatformImage?,
                                        value: String, @ViewBuilder picture: () -> Picture) -> some View {
         let fade = AnyTransition.opacity.animation(Motion.toggle(reduceMotion: reduceMotion))
         return ZStack(alignment: .topLeading) {
@@ -257,7 +256,7 @@ struct SimulatorFramedScreen<Screen: View>: View {
             guard let target = byID[id], !Task.isCancelled else { return }
             let image = await SimulatorFrameImageLoader.load(
                 clock: clock, ask: { await loadImage(target) },
-                decode: { data in NSImage(data: data).flatMap { $0.isValid ? $0 : nil } })
+                decode: { PlatformImage.decoded($0) })
             guard let image, !Task.isCancelled else { continue }
             images.insert(image, for: id)
         }
@@ -341,11 +340,11 @@ struct SimulatorBezel: View {
 
 /// The frame PNG, drawn upright to fill `size` (its screen opening is transparent over the picture; the group turns it).
 struct SimulatorFrameImage: View {
-    let image: NSImage
+    let image: PlatformImage
     let size: CGSize
 
     var body: some View {
-        Image(nsImage: image)
+        Image(platformImage: image)
             .resizable()
             .interpolation(.high)
             .frame(width: size.width, height: size.height)
@@ -363,4 +362,3 @@ private extension View {
             .accessibilityIdentifier(SimulatorFrameDrawing.identifier)
     }
 }
-#endif

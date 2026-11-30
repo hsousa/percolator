@@ -88,6 +88,7 @@ private struct SimulatorTabContent: View {
         )
         return SimulatorTabController(
             sessionID: sessionID, isLocal: host.ref == .local, registry: host.simulatorSessions,
-            source: { store.client }, hooks: hooks, screenshots: SimulatorScreenshotActions(host: host))
+            source: { store.client }, hooks: hooks, screenshots: SimulatorScreenshotActions(host: host),
+            readFile: { try await LocalFullScreenshotReader.read($0, expectedSize: $1) })
     }
 }

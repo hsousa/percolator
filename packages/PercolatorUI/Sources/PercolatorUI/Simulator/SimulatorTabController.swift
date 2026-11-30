@@ -1,13 +1,11 @@
-import AppKit
 import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
-import PercolatorUI
 
 /// What a simulator tab asks of its device (the shared `SimulatorSession`; a fake in tests).
 @MainActor
-protocol SimulatorDeviceControl: AnyObject {
+public protocol SimulatorDeviceControl: AnyObject {
     func boot(udid: String) async throws
     func shutdown() async throws
     func erase() async throws
@@ -22,56 +20,73 @@ protocol SimulatorDeviceControl: AnyObject {
 }
 
 extension SimulatorSession: SimulatorDeviceControl {
-    func fullScreenshot(_ full: SimulatorFullCapture) async throws -> Data {
+    public func fullScreenshot(_ full: SimulatorFullCapture) async throws -> Data {
         try await fullScreenshot(full, chunkBytes: SimulatorFullCapture.maxChunkBytes)
     }
 }
 
 /// The full-resolution capture is gone or isn't the PNG the daemon announced.
-private struct FullScreenshotUnavailable: LocalizedError {
-    var errorDescription: String? { String(localized: "The full-resolution screenshot is no longer available") }
+public struct FullScreenshotUnavailable: LocalizedError {
+    public init() {}
+    public var errorDescription: String? {
+        String(localized: "The full-resolution screenshot is no longer available", bundle: #bundle)
+    }
 }
 
 /// One simulator tab view's state (#290): the lease on the shared `SimulatorSession` for the shown device, this view's
 /// stream (and remote lane decoder), the screenshot toast and its auto-dismiss, and the surface's actions. The view
 /// calls `show(udid:)` on appear and when the tab's device changes, `hide()` on disappear: no hold outlives the view.
 @MainActor @Observable
-final class SimulatorTabController {
+public final class SimulatorTabController {
     /// What the tab needs from the window and the host, read when an action runs.
-    struct Hooks {
+    public struct Hooks {
         /// `simulator.setTabDevice` for this tab (its refusal is the hook's to show).
-        var setDevice: @MainActor (String) async -> Void
+        public var setDevice: @MainActor (String) async -> Void
         /// The session's core agent now (Attach to Message's target); nil without one.
-        var coreAgent: @MainActor () -> AgentID?
+        public var coreAgent: @MainActor () -> AgentID?
         /// Adds the committed screenshot to the agent's draft in this window; the draft's refusal comes back.
-        var attach: @MainActor (StoredAttachment, AgentID) -> String?
+        public var attach: @MainActor (StoredAttachment, AgentID) -> String?
         /// The size Attach to Message commits the screenshot at (#271; nil: the full capture only).
-        var imageSize: @MainActor (AgentID) -> ImageSizePreset? = { _ in nil }
+        public var imageSize: @MainActor (AgentID) -> ImageSizePreset? = { _ in nil }
         /// The window's alert.
-        var report: @MainActor (String) -> Void
+        public var report: @MainActor (String) -> Void
         /// The window's "Show device frame" toggle (#351, `SceneModel.setSimulatorShowsFrame`: kept in its scene state).
-        var setShowsFrame: @MainActor (Bool) -> Void = { _ in }
+        public var setShowsFrame: @MainActor (Bool) -> Void = { _ in }
         /// Shows the agent's tab in this window once a screenshot landed in its draft (#394, `WorkspaceActions.revealAgent`).
-        var reveal: @MainActor (AgentID) async -> Void = { _ in }
+        public var reveal: @MainActor (AgentID) async -> Void = { _ in }
+
+        public init(setDevice: @escaping @MainActor (String) async -> Void, coreAgent: @escaping @MainActor () -> AgentID?,
+                    attach: @escaping @MainActor (StoredAttachment, AgentID) -> String?,
+                    imageSize: @escaping @MainActor (AgentID) -> ImageSizePreset? = { _ in nil },
+                    report: @escaping @MainActor (String) -> Void, setShowsFrame: @escaping @MainActor (Bool) -> Void = { _ in },
+                    reveal: @escaping @MainActor (AgentID) async -> Void = { _ in }) {
+            self.setDevice = setDevice
+            self.coreAgent = coreAgent
+            self.attach = attach
+            self.imageSize = imageSize
+            self.report = report
+            self.setShowsFrame = setShowsFrame
+            self.reveal = reveal
+        }
     }
 
     /// Before the toast closes on its own, restarted when an action on it ends.
     static let toastLifetime: Duration = .seconds(8)
 
-    let sessionID: SessionID
-    let isLocal: Bool
-    let toast = SimulatorScreenshotToastModel()
-    private(set) var lease: SessionLease<SimulatorSession>?
-    private(set) var stream: SimulatorStream?
+    public let sessionID: SessionID
+    public let isLocal: Bool
+    public let toast = SimulatorScreenshotToastModel()
+    public private(set) var lease: SessionLease<SimulatorSession>?
+    public private(set) var stream: SimulatorStream?
     /// The remote lane's decoder, one per stream; nil on This Mac (the picture is the ring).
-    private(set) var decoder: LaneDecoder?
+    public private(set) var decoder: LaneDecoder?
     /// Bumps per screenshot: the view flashes the picture.
-    private(set) var flashes = 0
+    public private(set) var flashes = 0
 
     @ObservationIgnored private let registry: SimulatorSessionRegistry
     @ObservationIgnored private let source: @MainActor () -> (any SimulatorSource)?
     @ObservationIgnored private let hooks: Hooks
-    @ObservationIgnored private let screenshots: SimulatorScreenshotActions
+    @ObservationIgnored private let screenshots: any SimulatorScreenshotPlatform
     @ObservationIgnored private let control: @MainActor (SimulatorSession) -> any SimulatorDeviceControl
     @ObservationIgnored private let readFile: @Sendable (URL, _ expectedSize: Int) async throws -> Data
     @ObservationIgnored private let now: () -> Date
@@ -81,12 +96,13 @@ final class SimulatorTabController {
     /// Toast actions running (attach, save panel): the toast stays while any is.
     @ObservationIgnored private var toastBusy = 0
 
-    init(
+    /// `readFile`: This Mac's read of the daemon's full-resolution file (`isLocal` only; a remote host always fetches).
+    public init(
         sessionID: SessionID, isLocal: Bool, registry: SimulatorSessionRegistry,
         source: @escaping @MainActor () -> (any SimulatorSource)?, hooks: Hooks,
-        screenshots: SimulatorScreenshotActions = SimulatorScreenshotActions(),
+        screenshots: any SimulatorScreenshotPlatform,
         control: @escaping @MainActor (SimulatorSession) -> any SimulatorDeviceControl = { $0 },
-        readFile: @escaping @Sendable (URL, _ expectedSize: Int) async throws -> Data = { try await LocalFullScreenshotReader.read($0, expectedSize: $1) },
+        readFile: @escaping @Sendable (URL, _ expectedSize: Int) async throws -> Data = { _, _ in throw FullScreenshotUnavailable() },
         now: @escaping () -> Date = { Date() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
@@ -103,13 +119,13 @@ final class SimulatorTabController {
     }
 
     /// The key this view holds (nil while hidden).
-    var heldKey: SimulatorKey? { lease == nil ? nil : shownKey }
+    public var heldKey: SimulatorKey? { lease == nil ? nil : shownKey }
 
     // MARK: Lifecycle
 
     /// Holds `udid`'s session and runs a stream over it. Another device releases the old key first; the same one
     /// already held does nothing.
-    func show(udid: String?) {
+    public func show(udid: String?) {
         let key = SimulatorKey(session: sessionID, udid: udid)
         if lease != nil, shownKey == key { return }
         hide()
@@ -124,7 +140,7 @@ final class SimulatorTabController {
     }
 
     /// Stops the stream and releases the hold (the last one detaches the device); the toast and its timer go.
-    func hide() {
+    public func hide() {
         dismissTask?.cancel()
         dismissTask = nil
         toast.dismiss()
@@ -140,7 +156,7 @@ final class SimulatorTabController {
 
     // MARK: Actions
 
-    var actions: SimulatorSurfaceActions {
+    public var actions: SimulatorSurfaceActions {
         SimulatorSurfaceActions(
             pick: { [weak self] pick in self?.pick(pick) },
             shutDown: { [weak self] in self?.run { try await $0.shutdown() } },
@@ -162,7 +178,7 @@ final class SimulatorTabController {
     }
 
     /// A device frame's PNG from the shown device's session (#351; cached there); nil without a lease.
-    func frameImage(for frame: SimulatorFrame) async -> Data? {
+    public func frameImage(for frame: SimulatorFrame) async -> Data? {
         guard let session = lease?.session else { return nil }
         return await session.frameImage(for: frame)
     }
@@ -240,7 +256,7 @@ final class SimulatorTabController {
     func attach() async {
         guard let id = toast.toast?.id else { return }
         guard let agent = hooks.coreAgent() else {
-            update(id) { $0.attach = .failed(String(localized: "This session has no agent")) }
+            update(id) { $0.attach = .failed(String(localized: "This session has no agent", bundle: #bundle)) }
             return
         }
         guard let device else { return }
@@ -251,7 +267,7 @@ final class SimulatorTabController {
             let size = hooks.imageSize(agent)
             let shot = try await device.screenshot(attachTo: agent, imageSize: size)
             guard let info = shot.attachment else {
-                update(id) { $0.attach = .failed(String(localized: "The screenshot couldn't be attached")) }
+                update(id) { $0.attach = .failed(String(localized: "The screenshot couldn't be attached", bundle: #bundle)) }
                 return
             }
             let stored = StoredAttachment(info: info, source: shot.attachmentSource?.id, imageSize: shot.attachmentSource == nil ? nil : size)
@@ -273,28 +289,31 @@ final class SimulatorTabController {
         }
     }
 
-    /// Save…: the panel goes on the window the click came from (the key window without a current event). The clicked
-    /// toast is taken and held busy now, so a lifetime ending or a new screenshot before the task runs changes nothing.
+    /// Save…: the platform's chooser is prepared at the click (the Mac's panel takes the window the click came from).
+    /// The clicked toast is taken and held busy now, so a lifetime ending or a new screenshot before the task runs
+    /// changes nothing.
     func saveWithPanel() {
-        let window = NSApp.currentEvent?.window ?? NSApp.keyWindow
+        let saver = screenshots.saver()
         guard let shown = toast.toast else { return }
         let stamp = now()
         toastBusy += 1
-        Task { await save(shown, at: stamp, in: window) }
+        Task { await save(shown, at: stamp, with: saver) }
     }
 
     /// `saveWithPanel()` with the current toast, awaitable (tests).
-    func save(in window: NSWindow?) async {
+    func save() async {
+        let saver = screenshots.saver()
         guard let shown = toast.toast else { return }
         toastBusy += 1
-        await save(shown, at: now(), in: window)
+        await save(shown, at: now(), with: saver)
     }
 
-    /// Runs the panel for `shown` (already counted busy); the toast then names the file.
-    private func save(_ shown: SimulatorScreenshotToastModel.Toast, at stamp: Date, in window: NSWindow?) async {
+    /// Runs the chooser for `shown` (already counted busy); the toast then names the file (a chooser that keeps no file
+    /// of ours, the iOS share sheet, answers nil: the toast stays unsaved).
+    private func save(_ shown: SimulatorScreenshotToastModel.Toast, at stamp: Date, with saver: SimulatorScreenshotSaver) async {
         defer { endToastAction() }
         do {
-            guard let url = try await screenshots.saveWithPanel(shown.savePNG, now: stamp, window: window) else { return }
+            guard let url = try await saver(shown.savePNG, stamp) else { return }
             update(shown.id) { $0.savedURL = url }
         } catch {
             hooks.report(ErrorMessage.text(for: error))
@@ -367,7 +386,7 @@ final class SimulatorTabController {
 
     private static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
 
-    /// Reveal in Finder: the saved file (always on this Mac).
+    /// Reveal in Finder: the saved file (always on this device).
     func reveal() {
         guard let url = toast.toast?.savedURL, SimulatorScreenshotFlow.canReveal(saved: url) else { return }
         screenshots.reveal(url)
@@ -396,44 +415,5 @@ final class SimulatorTabController {
             guard let self, self.toastBusy == 0, self.toast.toast?.id == id else { return }
             self.toast.dismiss()
         }
-    }
-}
-
-/// Reads the daemon-announced full screenshot file without trusting its path: a regular file (no symlink, FIFO,
-/// device, directory) of exactly `expectedSize` bytes (1...`SimulatorFullCapture.maxSize`), never more bytes than that
-/// read. Opened non-blocking so a FIFO cannot hang the open.
-enum LocalFullScreenshotReader {
-    struct Rejected: Error {}
-
-    /// Runs on the global executor, off the main actor.
-    @concurrent static func read(_ url: URL, expectedSize: Int) async throws -> Data {
-        try readSync(path: url.path, expectedSize: expectedSize)
-    }
-
-    static func readSync(path: String, expectedSize: Int) throws -> Data {
-        guard (1...SimulatorFullCapture.maxSize).contains(expectedSize) else { throw Rejected() }
-        let fd = Darwin.open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { throw Rejected() }
-        defer { Darwin.close(fd) }
-        var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, Int(info.st_size) == expectedSize else { throw Rejected() }
-        // One byte of room past the expected size: a file that grew after fstat is caught, never read whole.
-        var data = Data(count: expectedSize + 1)
-        var total = 0
-        let capacity = data.count
-        try data.withUnsafeMutableBytes { buffer in
-            while total < capacity {
-                let count = Darwin.read(fd, buffer.baseAddress! + total, capacity - total)
-                if count < 0 {
-                    if errno == EINTR { continue }
-                    throw Rejected()
-                }
-                if count == 0 { break }
-                total += count
-            }
-        }
-        guard total == expectedSize else { throw Rejected() }
-        data.removeLast()
-        return data
     }
 }

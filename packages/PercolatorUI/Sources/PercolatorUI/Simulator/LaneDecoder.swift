@@ -1,4 +1,3 @@
-#if os(macOS)
 import AVFoundation
 import CoreMedia
 import Foundation
@@ -10,9 +9,9 @@ import PercolatorProtocol
 /// (H.264 SPS/PPS or HEVC VPS/SPS/PPS, 4-byte NAL lengths: the daemon encoder's output) and flushes the renderer
 /// (last image kept); unusable sets leave it unconfigured. `decode` checks the AVCC/HVCC framing (each 4-byte length
 /// in bounds, non-empty, forbidden bit clear, ending exactly at the payload's end), wraps it in a `CMSampleBuffer`
-/// (pts from `ptsUs`, `DisplayImmediately`, `NotSync` on non-keyframes) and enqueues it through the macOS 27 receiver
+/// (pts from `ptsUs`, `DisplayImmediately`, `NotSync` on non-keyframes) and enqueues it through the macOS/iOS 27 receiver
 /// API (layer's `sampleBufferRenderer` added to an `AVSampleBufferRenderSynchronizer`, `enqueueImmediately`; the
-/// renderer's `enqueue`/`status`/`flush` are deprecated in 27). False (the lane asks for a keyframe) before configure,
+/// renderer's `enqueue`/`status`/`flush` are deprecated in 27; shared by both apps, #294). False (the lane asks for a keyframe) before configure,
 /// for a payload that fails the framing check or can't be wrapped, and for any result but `.enqueued`
 /// (`enqueuedWithDecodeFailures`, cancelled): the receiver is flushed so the next keyframe starts clean. Decoding is
 /// asynchronous: a well-framed frame that doesn't decode is reported by a later `decode`'s result (a keyframe enqueues
@@ -26,7 +25,7 @@ import PercolatorProtocol
 /// lane serialises them).
 public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
     public let displayLayer: AVSampleBufferDisplayLayer
-    /// macOS 27 path: the layer's renderer attached to a synchronizer; its receiver enqueues (non-deprecated API).
+    /// 27 path: the layer's renderer attached to a synchronizer; its receiver enqueues (non-deprecated API).
     private let synchronizer = AVSampleBufferRenderSynchronizer()
     private let receiver: AVSampleBufferVideoRenderer.Receiver
     private let lock = NSLock()
@@ -271,4 +270,3 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
         return status == noErr ? made : nil
     }
 }
-#endif

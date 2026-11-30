@@ -188,13 +188,15 @@ public struct ConversationStore: Sendable {
     /// Writes `writes` to conversation `id` in one transaction, in order.
     public func write(_ writes: [ConversationWrite], to id: String) throws {
         guard !writes.isEmpty else { return }
-        try pool.write { db in
-            var seq = try Self.maxSeq(of: id, in: db)
-            for write in writes {
-                switch write {
-                case .item(let item): try Self.upsert(item, into: id, nextSeq: &seq, in: db)
-                case .toolResult(let result): try Self.upsert(result, into: id, nextSeq: &seq, in: db)
-                }
+        try database.write { try $0.writeConversation(writes, to: id) }
+    }
+
+    fileprivate static func apply(_ writes: [ConversationWrite], to id: String, in db: Database) throws {
+        var seq = try maxSeq(of: id, in: db)
+        for write in writes {
+            switch write {
+            case .item(let item): try upsert(item, into: id, nextSeq: &seq, in: db)
+            case .toolResult(let result): try upsert(result, into: id, nextSeq: &seq, in: db)
             }
         }
     }
@@ -510,5 +512,13 @@ public struct ConversationStore: Sendable {
                 arguments: [hash, hash]
             )
         }
+    }
+}
+
+extension DaemonTransaction {
+    /// `ConversationStore.write` inside a transaction that also writes other rows (a dispatched prompt's row and its
+    /// removal from the queue, #1002).
+    public func writeConversation(_ writes: [ConversationWrite], to id: String) throws {
+        try ConversationStore.apply(writes, to: id, in: db)
     }
 }

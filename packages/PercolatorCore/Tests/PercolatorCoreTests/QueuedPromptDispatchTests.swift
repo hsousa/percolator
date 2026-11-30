@@ -406,17 +406,16 @@ import PercolatorProtocol
         await settles.install(on: r.f)
         try await r.start()
         try await r.prompt("two")
-        let log = PromptQueueLog(directory: r.f.paths.projectDirectory(r.session.projectID).appending(path: "queue", directoryHint: .isDirectory))
-        let file = try #require(log.url(for: r.agent))
-        #expect(FileManager.default.fileExists(atPath: file.path))
+        let database = r.f.database
+        #expect(try database.queueRow(r.agent) != nil)
         _ = try await r.f.manager.archiveSession(SessionArchiveParams(sessionID: r.session.id, removeWorktree: false, force: true))
-        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try database.queueRow(r.agent) == nil)
         // The stopped turn's settle has been handled (the archive's stop reports the exit before it returns).
         #expect(await r.eventually { await settles.count == 1 })
         #expect(r.sentPrompts() == ["one"])
         #expect(r.f.fake.launches().count == 1)
         #expect(await !r.f.agents.isInTurn(r.agent))
-        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try database.queueRow(r.agent) == nil)
     }
 
     // 14
@@ -432,7 +431,7 @@ import PercolatorProtocol
         let home = f.temp.url.path
         let agents = AgentSupervisor(
             store: f.store, accounts: f.accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
-            environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, now: { ManagerFixture.now }, paths: f.paths
+            environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, now: { ManagerFixture.now }, database: f.database
         )
         let manager = SessionManager(
             store: f.store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: f.paths), agents: agents,

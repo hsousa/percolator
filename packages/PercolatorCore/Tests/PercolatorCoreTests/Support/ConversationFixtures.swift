@@ -23,8 +23,13 @@ extension ManagerFixture {
         FakeLine.text("Hi"), FakeLine.result("Hi"),
     ]
 
-    /// The session's project task log (needs `make(recordTurns: true)` for anything to be written).
+    /// The session's prompt queues.
+    func queueLog(_ session: Session) -> PromptQueueLog {
+        PromptQueueLog(database: database, session: session.id)
+    }
+
+    /// The session's task logs (needs `make(recordTurns: true)` for the agents to write anything).
     func taskLog(_ session: Session) -> TaskLog {
-        TaskLog(directory: paths.projectDirectory(session.projectID).appending(path: "tasks", directoryHint: .isDirectory))
+        TaskLog(database: database, session: session.id)
     }
 }

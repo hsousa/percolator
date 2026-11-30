@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PercolatorProtocol
+@_spi(Testing) import PercolatorStore
 @testable import PercolatorCore
 
 /// The persisted prompt queue (#148).
@@ -12,14 +13,10 @@ import PercolatorProtocol
         PromptQueue(items: [QueuedPrompt(id: "q1", text: "one", queuedAt: t0), QueuedPrompt(id: "q2", text: "two", queuedAt: t0)], paused: paused)
     }
 
-    private func make() throws -> (TempDir, PromptQueueLog) {
-        let temp = try TempDir()
-        return (temp, PromptQueueLog(directory: temp.url.appending(path: "queue", directoryHint: .isDirectory)))
-    }
-
     @Test func aWrittenQueueReadsBackPausedBecauseItsDaemonIsGone() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.queue
         try log.write(Self.queue(), for: Self.agent)
         let read = log.read(Self.agent)
         #expect(read.items == Self.queue().items)
@@ -27,8 +24,9 @@ import PercolatorProtocol
     }
 
     @Test func aQueueADrainHeldReadsBackAsStoredUntilTheNextWrite() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.queue
         try log.write(Self.queue(), for: Self.agent, resume: true)
         #expect(log.read(Self.agent) == Self.queue())
         // A queue held paused stays paused.
@@ -41,21 +39,22 @@ import PercolatorProtocol
 
     @Test(arguments: [#""yes""#, "1", "false", "null"])
     func aResumeFlagThatIsNotTrueLoadsPaused(flag: String) throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.queue
         try log.write(Self.queue(), for: Self.agent)
-        let url = try #require(log.url(for: Self.agent))
-        var text = try String(contentsOf: url, encoding: .utf8)
-        text.removeLast(text.hasSuffix("}\n") ? 2 : 1)
-        try (text + #","resume":\#(flag)}"#).write(to: url, atomically: true, encoding: .utf8)
+        var text = try #require(try rows.database.queueRow(Self.agent))
+        text.removeLast()
+        try rows.database.seedQueueRow(Self.agent, of: LogDatabase.session, text + #","resume":\#(flag)}"#)
         let read = log.read(Self.agent)
         #expect(read.items == Self.queue().items)
         #expect(read.paused)
     }
 
     @Test func attachmentsSurviveAWriteAndRead() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.queue
         let info = AttachmentInfo(id: AttachmentID(hashing: Data("a".utf8)), name: "a.txt", kind: .file, mimeType: "text/plain", size: 1)
         let attachments = [PromptAttachment(number: 2, id: info.id, info: info)]
         try log.write(PromptQueue(items: [QueuedPrompt(id: "q1", text: "one", queuedAt: Self.t0, attachments: attachments)]), for: Self.agent)
@@ -63,14 +62,15 @@ import PercolatorProtocol
     }
 
     @Test func aFileWithAHostileAttachmentKeepsTheItemWithoutIt() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.queue
         let id = AttachmentID(hashing: Data("a".utf8))
         try log.write(PromptQueue(items: [QueuedPrompt(id: "q1", text: "one", queuedAt: Self.t0, attachments: [PromptAttachment(number: 1, id: id)])]), for: Self.agent)
-        let url = try #require(log.url(for: Self.agent))
-        let hostile = try String(contentsOf: url, encoding: .utf8).replacingOccurrences(of: id.rawValue, with: "../../x")
+        // The encoder writes "/" escaped.
+        let hostile = try #require(try rows.database.queueRow(Self.agent)).replacingOccurrences(of: id.rawValue, with: "../../x")
         #expect(hostile.contains("../../x"))
-        try Data(hostile.utf8).write(to: url)
+        try rows.database.seedQueueRow(Self.agent, of: LogDatabase.session, hostile)
         let item = try #require(log.read(Self.agent).items.first)
         #expect(item.text == "one")
         #expect(item.attachments == [])
@@ -78,8 +78,9 @@ import PercolatorProtocol
 
     /// A full queue (20 items, 20 attachments each, names and MIME types at their limits, ids at their size) fits the read bound.
     @Test(arguments: ["a", "\""]) func aFullQueueWithMaximalAttachmentInfosPersistsAndReadsBack(character: String) throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.queue
         let name = String(repeating: character, count: AttachmentLimits.maxNameBytes)
         let mime = String(repeating: character == "a" ? "m" : "+", count: AttachmentLimits.maxMimeTypeBytes)
         let items = (0 ..< PromptQueue.maxItems).map { item in
@@ -91,8 +92,7 @@ import PercolatorProtocol
             return QueuedPrompt(id: String(repeating: "i", count: PromptQueue.maxIDBytes), text: String(repeating: "t", count: 1000), queuedAt: Self.t0, attachments: attachments)
         }
         try log.write(PromptQueue(items: items), for: Self.agent)
-        let url = try #require(log.url(for: Self.agent))
-        let size = try Data(contentsOf: url).count
+        let size = try #require(try rows.database.queueRow(Self.agent)).utf8.count
         #expect(size <= PromptQueueLog.maxReadBytes)
         let read = log.read(Self.agent)
         #expect(read.items.count == PromptQueue.maxItems)
@@ -100,59 +100,32 @@ import PercolatorProtocol
         #expect(read.items == items)
     }
 
-    @Test func aMissingFileIsAnEmptyQueue() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
-        #expect(log.read(Self.agent) == PromptQueue())
+    @Test func aMissingRowIsAnEmptyQueue() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        #expect(rows.queue.read(Self.agent) == PromptQueue())
     }
 
-    @Test func garbageIsAnEmptyQueue() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
-        try log.write(Self.queue(), for: Self.agent)
-        try Data("not json {".utf8).write(to: try #require(log.url(for: Self.agent)))
-        #expect(log.read(Self.agent) == PromptQueue())
+    @Test(arguments: ["not json {", #"{"queue":{"items":"nope"}}"#, "[]", "{}"])
+    func anUnreadableRowIsAnEmptyQueue(json: String) throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        try rows.database.seedQueueRow(Self.agent, of: LogDatabase.session, json)
+        #expect(rows.queue.read(Self.agent) == PromptQueue())
     }
 
-    @Test func aValidVersionWithAMalformedQueueIsAnEmptyQueue() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
-        try log.write(Self.queue(), for: Self.agent)
-        try Data(#"{"version":1,"queue":{"items":"nope"}}"#.utf8).write(to: try #require(log.url(for: Self.agent)))
-        #expect(log.read(Self.agent) == PromptQueue())
-    }
-
-    @Test func aNewerVersionIsAnEmptyQueue() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
-        try log.write(Self.queue(), for: Self.agent)
-        let url = try #require(log.url(for: Self.agent))
-        let text = try String(contentsOf: url, encoding: .utf8).replacingOccurrences(of: "\"version\":1", with: "\"version\":2")
-        #expect(text.contains("\"version\":2"))
-        try Data(text.utf8).write(to: url)
-        #expect(log.read(Self.agent) == PromptQueue())
-    }
-
-    @Test func aFileWithoutAVersionIsAnEmptyQueue() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
-        try log.write(Self.queue(), for: Self.agent)
-        try Data(#"{"queue":{"items":[{"id":"q","text":"x","queuedAt":0}]}}"#.utf8).write(to: try #require(log.url(for: Self.agent)))
-        #expect(log.read(Self.agent) == PromptQueue())
-    }
-
-    @Test func anOversizedFileIsAnEmptyQueue() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
-        try log.write(Self.queue(), for: Self.agent)
-        try Data(repeating: 0x20, count: PromptQueueLog.maxReadBytes + 1).write(to: try #require(log.url(for: Self.agent)))
-        #expect(log.read(Self.agent) == PromptQueue())
+    @Test func anOversizedRowIsAnEmptyQueue() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        try rows.database.seedQueueRow(Self.agent, of: LogDatabase.session, String(repeating: " ", count: PromptQueueLog.maxReadBytes + 1))
+        #expect(rows.queue.read(Self.agent) == PromptQueue())
     }
 
     /// The fullest queue the daemon accepts (the item count, the text budget, every byte escaped in the file) loads whole.
     @Test func aFullQueueOfMaxSizeItemsLoadsWhole() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.queue
         let perItem = PromptQueue.maxTotalTextBytes / PromptQueue.maxItems
         let items = (0..<PromptQueue.maxItems).map { index in
             QueuedPrompt(id: UUID().uuidString.lowercased(), text: String(repeating: "\u{01}", count: perItem - 1) + "\(index % 10)", queuedAt: Self.t0)
@@ -160,8 +133,7 @@ import PercolatorProtocol
         let full = PromptQueue(items: items)
         #expect(full.textBytes <= PromptQueue.maxTotalTextBytes)
         try log.write(full, for: Self.agent)
-        let url = try #require(log.url(for: Self.agent))
-        let size = try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int)
+        let size = try #require(try rows.database.queueRow(Self.agent)).utf8.count
         // Escaped, it is bigger than the old 2 MiB limit, which would have read it as an empty queue.
         #expect(size > 2 * 1024 * 1024)
         #expect(size <= PromptQueueLog.maxReadBytes)
@@ -170,60 +142,99 @@ import PercolatorProtocol
         #expect(read.paused)
     }
 
-    /// A hand-edited file with one item past the text budget loses that item only.
+    /// A hand-edited row with one item past the text budget loses that item only.
     @Test func anOverCapItemInAHandEditedFileIsDroppedAndTheOthersLoad() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
-        let url = try #require(log.url(for: Self.agent))
-        try log.write(Self.queue(), for: Self.agent)
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.queue
         let huge = String(repeating: "z", count: PromptQueue.maxTotalTextBytes + 1)
-        let json = #"{"version":1,"queue":{"items":["# + #"{"id":"q1","text":"one","queuedAt":"2026-10-30T10:00:00Z"},"#
+        let json = #"{"queue":{"items":["# + #"{"id":"q1","text":"one","queuedAt":"2026-10-30T10:00:00Z"},"#
             + #"{"id":"big","text":""# + huge + #"","queuedAt":"2026-10-30T10:00:00Z"},"#
             + #"{"id":"q2","text":"two","queuedAt":"2026-10-30T10:00:00Z"}],"paused":false}}"#
-        try Data(json.utf8).write(to: url)
+        try rows.database.seedQueueRow(Self.agent, of: LogDatabase.session, json)
         let read = log.read(Self.agent)
         #expect(read.items.map(\.id) == ["q1", "q2"])
         #expect(read.items.map(\.text) == ["one", "two"])
         #expect(read.paused)
     }
 
-    @Test func writingAnEmptyQueueRemovesTheFile() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
-        try log.write(Self.queue(), for: Self.agent)
-        let url = try #require(log.url(for: Self.agent))
-        #expect(FileManager.default.fileExists(atPath: url.path))
-        try log.write(PromptQueue(paused: true), for: Self.agent)
-        #expect(!FileManager.default.fileExists(atPath: url.path))
+    @Test func writingAnEmptyQueueRemovesTheRow() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        try rows.queue.write(Self.queue(), for: Self.agent)
+        #expect(try rows.database.queueRow(Self.agent) != nil)
+        try rows.queue.write(PromptQueue(paused: true), for: Self.agent)
+        #expect(try rows.database.queueRow(Self.agent) == nil)
     }
 
-    @Test func anUnsafeAgentIDWritesNothing() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
-        let unsafe = AgentID(host: HostID(rawValue: "t"), local: "../escape")
-        #expect(log.url(for: unsafe) == nil)
-        try log.write(Self.queue(), for: unsafe)
-        #expect(log.read(unsafe) == PromptQueue())
-        #expect(!FileManager.default.fileExists(atPath: temp.url.appending(path: "escape.json").path))
-        #expect(!FileManager.default.fileExists(atPath: log.directory.path))
+    @Test func aFailedWriteThrowsAndKeepsTheStoredQueue() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        try rows.queue.write(Self.queue(), for: Self.agent)
+        try rows.database.failLogWrites("promptQueue")
+        #expect(throws: (any Error).self) { try rows.queue.write(PromptQueue(items: [Self.queue().items[0]]), for: Self.agent) }
+        #expect(rows.queue.read(Self.agent).items == Self.queue().items)
     }
 
-    @Test func theFileIsPrivate() throws {
-        let (temp, log) = try make()
-        defer { temp.remove() }
-        try log.write(Self.queue(), for: Self.agent)
-        let file = try FileManager.default.attributesOfItem(atPath: try #require(log.url(for: Self.agent)).path)
-        let directory = try FileManager.default.attributesOfItem(atPath: log.directory.path)
-        #expect((file[.posixPermissions] as? Int) == 0o600)
-        #expect((directory[.posixPermissions] as? Int) == 0o700)
+    @Test func aQueueOfASessionThatIsNotStoredCannotBeWritten() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let orphan = PromptQueueLog(database: rows.database, session: SessionID(host: LogDatabase.host, local: "gone"))
+        #expect(throws: (any Error).self) { try orphan.write(Self.queue(), for: Self.agent) }
     }
 
-    @Test func aWriteWhereTheDirectoryCannotBeMadeThrows() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let blocker = temp.url.appending(path: "queue")
-        try Data().write(to: blocker)
-        let log = PromptQueueLog(directory: blocker)
-        #expect(throws: (any Error).self) { try log.write(Self.queue(), for: Self.agent) }
+    @Test func removingTheSessionTakesItsQueue() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        try rows.queue.write(Self.queue(), for: Self.agent)
+        try rows.database.write { try $0.deleteSession(id: LogDatabase.session.description) }
+        #expect(try rows.database.queueRow(Self.agent) == nil)
+    }
+
+    // MARK: Dispatch (#1002)
+
+    private static let head = QueuedPrompt(id: "q0", text: "head", queuedAt: t0)
+
+    @Test func aPromptBeingDispatchedStaysStoredAtTheHeadAndTheQueueLoadsPaused() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        try rows.queue.write(PromptQueue(items: [Self.head] + Self.queue().items), for: Self.agent)
+        // Even a drain's `resume` doesn't send a prompt that may already have reached the agent.
+        try rows.queue.write(Self.queue(), for: Self.agent, resume: true, dispatching: Self.head)
+        let read = rows.queue.read(Self.agent)
+        #expect(read.items.map(\.id) == ["q0", "q1", "q2"])
+        #expect(read.paused)
+    }
+
+    @Test func dequeuingRemovesThePromptOnceAndLaterWritesDoNotBringItBack() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        try rows.queue.write(PromptQueue(items: [Self.head]), for: Self.agent)
+        for _ in 0 ..< 2 {
+            try rows.database.write { try $0.dequeuePrompt("q0", of: Self.agent, in: LogDatabase.session) }
+        }
+        #expect(try rows.database.queueRow(Self.agent) == nil)
+        try rows.queue.write(Self.queue(), for: Self.agent, dispatching: Self.head)
+        #expect(rows.queue.read(Self.agent).items.map(\.id) == ["q1", "q2"])
+    }
+
+    @Test func dequeuingKeepsTheOtherPromptsAndTheResumeFlag() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        try rows.queue.write(Self.queue(), for: Self.agent, resume: true)
+        try rows.database.write { try $0.dequeuePrompt("q1", of: Self.agent, in: LogDatabase.session) }
+        #expect(rows.queue.read(Self.agent) == PromptQueue(items: [Self.queue().items[1]]))
+    }
+
+    @Test func theReferencedAttachmentsAreThoseOfTheStoredItems() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let id = AttachmentID(hashing: Data("a".utf8))
+        #expect(try PromptQueueLog.attachments(queuedFor: Self.agent, in: rows.database).isEmpty)
+        try rows.queue.write(
+            PromptQueue(items: [QueuedPrompt(id: "q", text: "t", queuedAt: Self.t0, attachments: [PromptAttachment(number: 1, id: id)])]),
+            for: Self.agent
+        )
+        #expect(try PromptQueueLog.attachments(queuedFor: Self.agent, in: rows.database) == [id])
     }
 }

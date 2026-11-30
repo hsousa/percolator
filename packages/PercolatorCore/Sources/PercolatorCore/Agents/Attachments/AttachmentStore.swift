@@ -3,11 +3,10 @@ import os
 import PercolatorProtocol
 import Synchronization
 
-/// One agent's store directory, and the project's queue directory (the sweep spares what that agent's queue references).
+/// One agent's store directory.
 struct AttachmentLocation: Hashable, Sendable {
     let agent: AgentID
     let directory: URL
-    let queueDirectory: URL
     var uploads: URL { directory.appending(path: ".uploads", directoryHint: .isDirectory) }
 }
 
@@ -31,6 +30,9 @@ actor AttachmentStore {
     private let now: @Sendable () -> Date
     /// The local ids of a project's agents (the pending sweep); nil = unknown, the pending sweep skips the project.
     private let agentIDs: @Sendable (ProjectID) async -> Set<String>?
+    /// The attachments an agent's stored prompt queue references (the sweep spares them); nil = unreadable, the sweep
+    /// takes none of that agent's unsent files.
+    private let queued: @Sendable (AgentID) -> Set<AttachmentID>?
     /// Agent directories with an upload open (`attachment.begin` to its commit): `movePending`/`discardPending`/the sweep leave them.
     nonisolated let holds = UploadHolds()
 
@@ -44,8 +46,10 @@ actor AttachmentStore {
 
     init(
         paths: PercolatorPaths, host: HostID, now: @escaping @Sendable () -> Date = Date.init,
-        agentIDs: @escaping @Sendable (ProjectID) async -> Set<String>? = { _ in nil }
+        agentIDs: @escaping @Sendable (ProjectID) async -> Set<String>? = { _ in nil },
+        queued: @escaping @Sendable (AgentID) -> Set<AttachmentID>? = { _ in [] }
     ) {
+        self.queued = queued
         self.paths = paths
         self.host = host
         self.now = now
@@ -94,12 +98,8 @@ actor AttachmentStore {
         guard PercolatorPaths.isSafeFileName(agent.local) else {
             throw ProtocolError(code: .invalidRequest, message: "No attachments for agent \(agent)")
         }
-        let projectDirectory = paths.projectDirectory(project)
-        return AttachmentLocation(
-            agent: agent,
-            directory: projectDirectory.appending(path: "attachments", directoryHint: .isDirectory).appending(path: agent.local, directoryHint: .isDirectory),
-            queueDirectory: projectDirectory.appending(path: "queue", directoryHint: .isDirectory)
-        )
+        let attachments = paths.projectDirectory(project).appending(path: "attachments", directoryHint: .isDirectory)
+        return AttachmentLocation(agent: agent, directory: attachments.appending(path: agent.local, directoryHint: .isDirectory))
     }
 
     /// A new empty 0600 file under `.uploads/` for one upload's bytes. `notFound` once the project's directory is gone (a
@@ -195,15 +195,18 @@ actor AttachmentStore {
         if changed { try write(entries, in: location) }
     }
 
-    /// Deletes unsent entries older than `unsentLifetime` that the agent's persisted queue doesn't reference, and `<sha>`
+    /// Deletes unsent entries older than `unsentLifetime` that the agent's stored queue doesn't reference, and `<sha>`
     /// directories no entry names once they are older than `unsentLifetime` too, in every project's `attachments/`.
     func sweep() async {
         let cutoff = now().addingTimeInterval(-Self.unsentLifetime)
         let manager = FileManager.default
         for location in allLocations() {
             var entries = await liveEntries(in: location)
-            let queued = Set(PromptQueueLog(directory: location.queueDirectory).read(location.agent).items.flatMap { $0.attachments ?? [] }.map(\.id))
-            let expired = entries.values.filter { $0.sentAt == nil && $0.uploadedAt < cutoff && !queued.contains($0.id) }.map(\.id)
+            let expired: [AttachmentID] = if let queued = queued(location.agent) {
+                entries.values.filter { $0.sentAt == nil && $0.uploadedAt < cutoff && !queued.contains($0.id) }.map(\.id)
+            } else {
+                []
+            }
             if !expired.isEmpty {
                 var kept = entries
                 for id in expired { kept[id] = nil }

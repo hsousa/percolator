@@ -261,7 +261,7 @@ public final class Daemon: Sendable {
         try await store.load()
         let conversations = ConversationLog(opened: opened, owner: ConversationLog.owners(in: store))
         let database = conversations.database
-        let attachmentService = AttachmentService.make(paths: paths, host: hostID, sessions: store)
+        let attachmentService = AttachmentService.make(paths: paths, host: hostID, sessions: store, database: database)
         let accounts = await Self.loadAccounts(paths: paths, database: database, store: store)
         let hostCache = HostCacheStore(database: database, state: store, isKnownAccount: { id in
             await accounts.account(id) != nil
@@ -280,7 +280,7 @@ public final class Daemon: Sendable {
         let toolTokens = ToolTokenRegistry()
         let agents = AgentSupervisor(
             store: store, accounts: accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: base, registry: registry, paths: paths, hostCache: hostCache, providers: providers, knownEnvironment: knownBase,
+            environment: base, registry: registry, database: database, hostCache: hostCache, providers: providers, knownEnvironment: knownBase,
             conversations: conversations, attachments: attachmentService.store, mcp: Self.makeMcpSetup(paths: paths, tokens: toolTokens),
             invalidateEnvironment: invalidateBase
         )

@@ -20,7 +20,7 @@ ADR 0026 (one daemon database), ADR 0028 (schema). Code: `PercolatorStore` (`Dae
 
 ## Open (`DaemonDatabase.openRecovering`)
 
-1. Existing file fails `quick_check` (not `integrity_check`: minutes on a multi-GB history), or opening it fails with `SQLITE_CORRUPT`/`SQLITE_NOTADB` -> the newest backup passing `integrity_check` is copied to `<db>.restoring`, scrubbed (`device` rows, non-Deny `browserGrant` rows, `rememberedProject` trust hashes) and renamed `<db>.restored`; only then the damaged file moves to `corrupt-<stamp>` with its companions (the check opens it read-write, so a damaged file's WAL may already be reset: only the main file is kept as found; a read-only open would need the `-shm` a clean close deletes) and the copy takes its place (`.restored`), else a new empty file (`.startedEmpty`). A failed staging throws with the damaged file in place (retried next start); no database but a `.restored` + a `corrupt-*` = exit between the moves, finished at open. Any other open error (permissions, lock, fd limit, full disk) throws: the daemon runs without a database, file untouched. `Daemon` runs the open on `BlockingIO`.
+1. Existing file fails `quick_check` (not `integrity_check`: minutes on a multi-GB history), or opening it fails with `SQLITE_CORRUPT`/`SQLITE_NOTADB` -> the newest backup passing `integrity_check` is copied to `<db>.restoring`, scrubbed (`device` rows, non-Deny `browserGrant` rows, `rememberedProject` trust hashes, `promptQueue` `resume`) and renamed `<db>.restored`; only then the damaged file moves to `corrupt-<stamp>` with its companions (the check opens it read-write, so a damaged file's WAL may already be reset: only the main file is kept as found; a read-only open would need the `-shm` a clean close deletes) and the copy takes its place (`.restored`), else a new empty file (`.startedEmpty`). A failed staging throws with the damaged file in place (retried next start); no database but a `.restored` + a `corrupt-*` = exit between the moves, finished at open. Any other open error (permissions, lock, fd limit, full disk) throws: the daemon runs without a database, file untouched. `Daemon` runs the open on `BlockingIO`.
 2. Migrations: an applied id this build doesn't know -> `newerSchema`: the daemon runs without a database (file untouched).
 3. `Daemon` opens it once (`DaemonDatabaseOpening`, never throws) and shares it with `StateStore` (#1001: memory only without it); `ConversationLog(opened:)`: no database or a recovery -> a `problem` text said once per agent (warning `AgentNotice`, published into the hub, so a restored database saves it like any notice).
 
@@ -42,6 +42,7 @@ ADR 0026 (one daemon database), ADR 0028 (schema). Code: `PercolatorStore` (`Dae
 - `.toolResult` -> its row at once; `.sessionStarted` -> provider id (non-empty, unvalidated: a bad one is overwritten by the next start) and `info`.
 - `ConversationLog` maps slots to positions (`nextPosition` = max + 1 read at the agent's first write this run), clears the map on `.flush`, sets `endedAt` on `.end` (also for a conversation opened before a restart).
 - Owner lookup (`ConversationLog.owners(in:)`): the session holding the agent; none -> the op is dropped.
+- A dispatched queued prompt's row (`Op.prompt`, #1002) is written at once, in one `DaemonDatabase.write` with its removal from `promptQueue`.
 
 ## Fork
 

@@ -2,6 +2,7 @@
 import Foundation
 import os
 import PercolatorProtocol
+internal import PercolatorStore
 
 /// Owns every agent's `AgentRunner`: starts turns with the right launch configuration, keeps sessions in
 /// the store in step with what runners report, and stops agents on archive and shutdown.
@@ -12,6 +13,11 @@ actor AgentSupervisor {
     typealias KnownEnvironmentProvider = @Sendable () async -> KnownEnvironment
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
+
+    /// Its executor: queue writes are synchronous database writes, which never run on a cooperative-pool thread.
+    static let queueLabel = "dev.percolator.daemon.agents"
+    private let executorQueue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { executorQueue.asUnownedSerialExecutor() }
 
     nonisolated let hub: ConversationHub
     /// The conversation store (ADR 0026/0028), fed by `hub`'s recorder.
@@ -46,8 +52,9 @@ actor AgentSupervisor {
     private var providersChanged: (@Sendable () async -> Void)?
     /// The provider the account registry belongs to: it builds a session's account overlay.
     private let accountsProvider: any AgentProvider
-    /// Where per-project turn logs live; nil records no turn results.
-    private let paths: PercolatorPaths?
+    /// Where agents' queued prompts and tasks are kept (`PromptQueueLog`, `TaskLog`): the state store's database; nil keeps
+    /// them in memory.
+    private let database: DaemonDatabase?
     private(set) var books: [AgentID: TaskBook] = [:]
     /// Per agent: the absolute paths its conversation touched (ADR 0004, `touchedPaths(in:)`); dropped with the conversation.
     private var touchedIndexes: [AgentID: TouchedPathIndex] = [:]
@@ -56,6 +63,10 @@ actor AgentSupervisor {
     /// Per agent: its queued prompts, loaded from `PromptQueueLog` on first use and kept through eviction (see `AgentSupervisor+Queue`;
     /// internal only because an extension in another file can't reach a private property).
     var queues: [AgentID: PromptQueue] = [:]
+    /// Per agent: the queued prompt whose turn is starting. Gone from `queues`, still stored until its conversation row is.
+    var dispatching: [AgentID: QueuedPrompt] = [:]
+    /// Agents whose stored queue couldn't be read: never replaced this run, only removed (`dropQueue`).
+    var unreadQueues: Set<AgentID> = []
     /// A drain held the queues for its restart (#494): every later write keeps them loading as stored.
     var holdsQueuesForRestart = false
     /// Resolves the session's or project's Xcode into `DEVELOPER_DIR` at each launch (#1066); nil = none (tests).
@@ -126,7 +137,7 @@ actor AgentSupervisor {
         registry: ProcessGroupRegistry = .shared,
         conversationIdleTimeout: Duration = .seconds(600),
         controlTimeout: Duration = AgentRunner.defaultControlTimeout,
-        hub: ConversationHub? = nil, paths: PercolatorPaths? = nil, hostCache: any HostCaching = NoHostCache(),
+        hub: ConversationHub? = nil, database: DaemonDatabase? = nil, hostCache: any HostCaching = NoHostCache(),
         providers: AgentProviders = .default, accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
         knownEnvironment: KnownEnvironmentProvider? = nil, conversations: ConversationLog? = nil, attachments: AttachmentStore? = nil,
         attachmentPrepareHook: (@Sendable () -> Void)? = nil, mcp: McpServerSetup? = nil,
@@ -143,7 +154,7 @@ actor AgentSupervisor {
         self.providers = providers
         self.accountsProvider = accountsProvider
         self.hostCache = hostCache
-        self.paths = paths
+        self.database = database
         // The hub feeds the log's recorder; a hub passed in (tests) records only if it was made with one.
         self.conversations = conversations ?? ConversationLog.disabled()
         self.hub = hub ?? ConversationHub(recorder: conversations?.recorder)
@@ -161,8 +172,10 @@ actor AgentSupervisor {
 
     /// Sends `text` to `agentID`, launching its provider's CLI if needed. Returns once the prompt is written.
     /// `SessionManager.prompt` calls this under the session's operation guard.
+    /// `queued`: the prompt is that queued one (`popQueueHead`), dequeued as its row is written.
     func startTurn(
-        _ text: String, attachments: [PromptAttachment] = [], agent agentID: AgentID, in session: Session, project: Project, kind: TurnKind = .prompt
+        _ text: String, attachments: [PromptAttachment] = [], agent agentID: AgentID, in session: Session, project: Project, kind: TurnKind = .prompt,
+        queued: String? = nil
     ) async throws {
         try ensureRunning()
         guard let agent = session.agents.first(where: { $0.id == agentID }) else {
@@ -253,7 +266,7 @@ actor AgentSupervisor {
             if let location { await recordSent(resolved, in: location, agent: agentID) }
             try await runner(for: agentID, in: session, provider: provider).startTurn(
                 text, attachments: resolved, idleTimeout: .seconds(config.idleTimeoutSeconds), checksAccount: checksAccount, kind: kind,
-                launchWithSettings: launch
+                queued: queued, launchWithSettings: launch
             )
         } catch {
             if let mintedID {
@@ -637,12 +650,18 @@ actor AgentSupervisor {
     }
 
     private func taskLog(for session: Session) -> TaskLog? {
-        paths.map { TaskLog(directory: $0.projectDirectory(session.projectID).appending(path: "tasks", directoryHint: .isDirectory)) }
+        database.map { TaskLog(database: $0, session: session.id) }
     }
 
-    /// Where `session`'s agents' queued prompts are kept; nil without `paths`.
+    /// Where `session`'s agents' queued prompts are kept; nil without a database.
     func queueLog(for session: Session) -> PromptQueueLog? {
-        paths.map { PromptQueueLog(directory: $0.projectDirectory(session.projectID).appending(path: "queue", directoryHint: .isDirectory)) }
+        database.map { PromptQueueLog(database: $0, session: session.id) }
+    }
+
+    private func removeTaskLog(of agentID: AgentID, in session: Session) {
+        do { try taskLog(for: session)?.remove(agentID) } catch {
+            Self.logger.error("Couldn't remove the tasks of \(agentID.description, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// The agent's task book, loaded from its log on first use (tasks left running by a previous daemon become stopped).
@@ -1627,7 +1646,7 @@ extension AgentSupervisor {
         // An armed idle compaction finds no conversation and skips (`IdleCompactionRules`).
         cacheTTLs[agentID] = nil
         // An evicted or never-built book is not loaded just to be cleared: its log is removed directly.
-        if let book = books[agentID] { book.clear() } else { taskLog(for: session)?.remove(agentID) }
+        if let book = books[agentID] { book.clear() } else { removeTaskLog(of: agentID, in: session) }
         books[agentID] = nil
         runners[agentID] = nil
         dropQueue(agentID, in: session)

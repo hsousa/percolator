@@ -271,6 +271,10 @@ actor AgentRunner {
     typealias SettingsLauncher = @Sendable () async throws -> LaunchPlan
     typealias Reporter = @Sendable (AgentRunnerUpdate) async -> Void
 
+    /// Its executor: task signals are synchronous database writes (`TaskBook`), which never run on a cooperative-pool thread.
+    private let executorQueue = DispatchSerialQueue(label: "dev.percolator.daemon.agent-runner", qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { executorQueue.asUnownedSerialExecutor() }
+
     let agentID: AgentID
     private let hub: ConversationHub
     private let now: @Sendable () -> Date
@@ -454,7 +458,7 @@ actor AgentRunner {
     /// `kind` `.idleCompaction`: a housekeeping turn (`TurnKind`), bracketed by `.housekeeping(true/false)` updates.
     func startTurn(
         _ text: String, attachments: [ResolvedAttachment] = [], idleTimeout: Duration, checksAccount: Bool = false, kind: TurnKind = .prompt,
-        launchWithSettings launch: SettingsLauncher
+        queued: String? = nil, launchWithSettings launch: SettingsLauncher
     ) async throws {
         let generation = stopGeneration
         // A turn the agent woke for on its own can begin after the caller saw it idle (#484): this prompt goes once that
@@ -537,7 +541,7 @@ actor AgentRunner {
             hub.publish(.userMessage(UserMessage(
                 id: UUID().uuidString.lowercased(), text: PromptSegments.displayText(text, attachments: attachments), parentToolUseID: nil, sentAt: now(),
                 attachments: placed.isEmpty ? nil : placed
-            )), for: agentID)
+            )), for: agentID, queued: queued)
         }
         promptPublished = true
         enqueue(.turnStarted)

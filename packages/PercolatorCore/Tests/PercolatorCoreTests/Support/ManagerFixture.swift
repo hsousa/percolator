@@ -74,7 +74,9 @@ struct ManagerFixture {
             sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
         await accounts.load()
-        let attachmentStore = AttachmentStore(paths: paths, host: host)
+        let attachmentStore = AttachmentStore(paths: paths, host: host, queued: { agent in
+            try? PromptQueueLog.attachments(queuedFor: agent, in: database)
+        })
         let agents = AgentSupervisor(
             store: store,
             accounts: accounts,
@@ -85,7 +87,7 @@ struct ManagerFixture {
             conversationIdleTimeout: conversationIdleTimeout,
             controlTimeout: controlTimeout,
             hub: ConversationHub(cut: conversationCut, pageCut: pageCut, recorder: conversations?.recorder),
-            paths: recordTurns ? paths : nil,
+            database: recordTurns ? database : nil,
             hostCache: hostCache,
             providers: providers,
             accountsProvider: accountsProvider,

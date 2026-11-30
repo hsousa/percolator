@@ -72,7 +72,8 @@ extension DaemonDatabase {
     }
 
     /// Deletes every paired device and every browser grant but the Denies, and the trust remembered for removed projects
-    /// (an unreadable entry goes whole). A backup from before those tables has none.
+    /// (an unreadable entry goes whole); queued prompts lose
+    /// `resume`. A backup from before those tables has none.
     private static func forgetRevocableRows(in url: URL) throws {
         let queue = try DatabaseQueue(path: url.path)
         defer { try? queue.close() }
@@ -95,6 +96,13 @@ extension DaemonDatabase {
                 try db.execute(sql: """
                     UPDATE project
                     SET json = CAST(json_remove(CAST(json AS TEXT), '$.trustedConfigHash', '$.trustedLocalHash') AS BLOB)
+                    WHERE json_valid(CAST(json AS TEXT))
+                    """)
+            }
+            // Queued prompts come back paused: a backup's queue a drain held for its restart must not send itself.
+            if try db.tableExists("promptQueue") {
+                try db.execute(sql: """
+                    UPDATE promptQueue SET json = CAST(json_remove(CAST(json AS TEXT), '$.resume') AS BLOB)
                     WHERE json_valid(CAST(json AS TEXT))
                     """)
             }

@@ -262,7 +262,10 @@ extension SessionManager {
         sendNowArmed.removeValue(forKey: agentID)
         guard let head = await agents.popQueueHead(agent: agentID, in: session) else { return }
         do {
-            try await agents.startTurn(head.text, attachments: head.attachments ?? [], agent: agentID, in: session, project: project)
+            try await agents.startTurn(
+                head.text, attachments: head.attachments ?? [], agent: agentID, in: session, project: project, queued: head.id
+            )
+            await agents.finishDispatch(agent: agentID, in: session)
         } catch {
             queueLogger.error("Couldn't start a queued prompt of \(agentID.description, privacy: .public): \(String(describing: error), privacy: .public)")
             await agents.restoreQueueHead(head, agent: agentID, in: session)

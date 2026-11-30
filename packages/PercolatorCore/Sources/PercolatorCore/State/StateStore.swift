@@ -217,6 +217,7 @@ public actor StateStore {
             // Derived: a hand-edited row can't set it (ProjectSettingsService computes it after load).
             project.settings = nil
             projectsByID[project.id] = project
+            removeLogFiles(of: project.id)
             // Every stored project has its folder (`save`), even after it was deleted by hand.
             try? FileManager.default.createDirectory(at: paths.projectDirectory(project.id), withIntermediateDirectories: true)
         }
@@ -638,6 +639,19 @@ public actor StateStore {
             try FileManager.default.removeItem(at: removed)
         } catch {
             Self.logger.error("Couldn't delete \(removed.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Deletes the project's file-era prompt queue and task logs (#1002: they are database rows now). Best effort.
+    private func removeLogFiles(of id: ProjectID) {
+        for name in ["queue", "tasks"] {
+            let folder = paths.projectDirectory(id).appending(path: name, directoryHint: .isDirectory)
+            guard FileManager.default.fileExists(atPath: folder.path) else { continue }
+            do {
+                try FileManager.default.removeItem(at: folder)
+            } catch {
+                Self.logger.error("Couldn't delete \(folder.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 

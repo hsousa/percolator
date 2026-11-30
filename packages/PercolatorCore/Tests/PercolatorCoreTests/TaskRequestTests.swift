@@ -10,8 +10,7 @@ import PercolatorProtocol
     }
 
     func seed(_ f: ManagerFixture, _ session: Session, _ entries: [TaskBook.Entry]) throws {
-        let log = TaskLog(directory: f.paths.projectDirectory(session.projectID).appending(path: "tasks", directoryHint: .isDirectory))
-        try log.write(entries, for: session.agents[0].id)
+        try f.taskLog(session).write(entries, for: session.agents[0].id)
     }
 
     func command(_ id: String, status: AgentTask.Status = .completed, file: String?) -> TaskBook.Entry {

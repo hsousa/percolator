@@ -121,13 +121,12 @@ import PercolatorProtocol
         let agent = session.agents[0].id
         _ = try await f.answeredTurn(session)
         await Self.queuePrompt(f, session)
-        let log = PromptQueueLog(directory: f.paths.projectDirectory(session.projectID).appending(path: "queue", directoryHint: .isDirectory))
-        let file = try #require(log.url(for: agent))
-        #expect(FileManager.default.fileExists(atPath: file.path))
+        let database = f.database
+        #expect(try database.queueRow(agent) != nil)
 
         let switched = try await Self.switchAccount(f, session, to: home)
         #expect(await f.agents.queue(of: agent, in: switched).isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try database.queueRow(agent) == nil)
     }
 
     @Test(.timeLimit(.minutes(1)))

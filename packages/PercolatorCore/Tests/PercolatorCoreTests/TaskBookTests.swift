@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PercolatorProtocol
+import PercolatorStore
 @testable import PercolatorCore
 
 @Suite(.timeLimit(.minutes(1))) struct TaskBookTests {
@@ -245,9 +246,9 @@ import PercolatorProtocol
 
     /// #616: a foreground Bash that runs past its timeout is moved to the background; only its tool result says so.
     @Test func aForegroundCommandMovedToTheBackgroundOutlivesItsTurnAndThatIsPersisted() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.tasks
         let book = TaskBook(agent: Self.agent, log: log, now: Self.t0)
         _ = book.apply(TaskSignal(kind: .started, taskID: "b1", runID: "r1", toolUseID: "toolu_1", title: "Test", taskType: "local_bash", isBackgrounded: false), at: Self.t0)
         #expect(book.runningBackgroundKeys.isEmpty)
@@ -308,12 +309,10 @@ import PercolatorProtocol
 
     // MARK: Persistence
 
-    private func log(_ temp: TempDir) -> TaskLog { TaskLog(directory: temp.url.appending(path: "tasks", directoryHint: .isDirectory)) }
-
     @Test func aRestartStopsRunningTasksKeepsTheOutputFileAndPersistsThat() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.tasks
         let first = TaskBook(agent: Self.agent, log: log, now: Self.t0)
         _ = first.apply(started(), at: Self.t0)
         _ = first.apply(TaskSignal(kind: .output, taskID: "b1", isBackgrounded: true, outputFile: "/tmp/x/tasks/b1.output"), at: Self.t0)
@@ -324,53 +323,54 @@ import PercolatorProtocol
         #expect(second.tasks.map(\.status) == [.stopped, .completed])
         #expect(second.tasks[0].endedAt == later(100))
         #expect(second.entry(taskID: "b1")?.outputFile == "/tmp/x/tasks/b1.output")
-        // The stop is on disk: a third book sees the same without anything running.
+        // The stop is stored: a third book sees the same without anything running.
         #expect(TaskBook(agent: Self.agent, log: log, now: later(200)).tasks == second.tasks)
     }
 
     @Test func progressOnlyChangesAreNotWritten() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.tasks
         let book = TaskBook(agent: Self.agent, log: log, now: Self.t0)
         _ = book.apply(started(), at: Self.t0)
-        let file = try #require(log.url(for: Self.agent))
-        let before = try Data(contentsOf: file)
+        let before = try #require(try rows.database.taskRow(Self.agent))
         _ = book.apply(TaskSignal(kind: .progress, taskID: "b1", runID: "r1", tokens: 5, lastTool: "Bash"), at: later(1))
-        #expect(try Data(contentsOf: file) == before)
+        #expect(try rows.database.taskRow(Self.agent) == before)
         #expect(book.tasks[0].lastTool == "Bash")
         _ = book.apply(ended("completed"), at: later(2))
-        #expect(try Data(contentsOf: file) != before)
+        #expect(try rows.database.taskRow(Self.agent) != before)
     }
 
     @Test func aCorruptEntryAndOversizedStringsAreHandledOnLoad() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.tasks
         var long = AgentTask(id: "b1", runID: "r1", kind: .command, title: String(repeating: "t", count: 50_000), status: .completed, startedAt: Self.t0)
         long.prompt = String(repeating: "p", count: 50_000)
         let good = String(decoding: try PercolatorJSON.encoder().encode(TaskBook.Entry(task: long, outputFile: nil, isBackground: true)), as: UTF8.self)
-        try FileManager.default.createDirectory(at: log.directory, withIntermediateDirectories: true)
-        try Data(#"{"version":1,"entries":[\#(good),{"task":3},"junk"]}"#.utf8).write(to: try #require(log.url(for: Self.agent)))
+        try rows.database.seedTaskRow(Self.agent, of: LogDatabase.session, #"{"entries":[\#(good),{"task":3},"junk"]}"#)
         let entries = log.read(Self.agent)
         try #require(entries.count == 1)
         #expect(entries[0].task.title.count <= AgentTask.maxTitleLength + 1)
         #expect((entries[0].task.prompt?.count ?? 0) <= AgentTask.maxPromptLength + 1)
     }
 
-    @Test func anUnreadableOrHugeFileLoadsNothingAndAnUnsafeIDWritesNothing() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
-        try FileManager.default.createDirectory(at: log.directory, withIntermediateDirectories: true)
-        try Data("not json".utf8).write(to: try #require(log.url(for: Self.agent)))
+    @Test func anUnreadableOrHugeRowLoadsNothing() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.tasks
+        try rows.database.seedTaskRow(Self.agent, of: LogDatabase.session, "not json")
         #expect(log.read(Self.agent).isEmpty)
-        try Data(repeating: 0x20, count: TaskLog.maxReadBytes + 1).write(to: try #require(log.url(for: Self.agent)))
+        try rows.database.seedTaskRow(Self.agent, of: LogDatabase.session, String(repeating: " ", count: TaskLog.maxReadBytes + 1))
         #expect(log.read(Self.agent).isEmpty)
-        let unsafe = AgentID(host: HostID(rawValue: "t"), local: "../escape")
-        #expect(log.url(for: unsafe) == nil)
-        try log.write([], for: unsafe)
-        #expect(!FileManager.default.fileExists(atPath: temp.url.appending(path: "escape.json").path))
+    }
+
+    @Test func removingTheSessionTakesItsTasks() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        try rows.tasks.write([], for: Self.agent)
+        try rows.database.write { try $0.deleteSession(id: LogDatabase.session.description) }
+        #expect(try rows.database.taskRow(Self.agent) == nil)
     }
 
     // MARK: Extra edge paths
@@ -435,9 +435,9 @@ import PercolatorProtocol
     }
 
     @Test func aListStopIsPersistedAndKeepsItsEndTimeAcrossARestart() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.tasks
         let book = TaskBook(agent: Self.agent, log: log, now: Self.t0)
         _ = book.apply(started(), at: Self.t0)
         _ = book.reconcile(live: [], at: later(5))
@@ -445,30 +445,17 @@ import PercolatorProtocol
         #expect(TaskBook(agent: Self.agent, log: log, now: later(60)).tasks[0].endedAt == later(5))
     }
 
-    @Test func theLogFileIsPrivate() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
-        let book = TaskBook(agent: Self.agent, log: log, now: Self.t0)
-        _ = book.apply(started(), at: Self.t0)
-        let file = try #require(log.url(for: Self.agent))
-        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
-        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
-    }
-
-    @Test func olderAndMinimalFilesDecodeAndOnlyTheNewestEntriesAreKept() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
-        try FileManager.default.createDirectory(at: log.directory, withIntermediateDirectories: true)
-        let file = try #require(log.url(for: Self.agent))
-        // No `version`, no optional entry fields: still loads.
+    @Test func olderAndMinimalRowsDecodeAndOnlyTheNewestEntriesAreKept() throws {
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.tasks
+        // No optional entry fields: still loads.
         let minimal = #"{"entries":[{"task":{"id":"a","kind":"command","title":"T","startedAt":"2026-10-25T00:00:00Z"},"isBackground":true}]}"#
-        try Data(minimal.utf8).write(to: file)
+        try rows.database.seedTaskRow(Self.agent, of: LogDatabase.session, minimal)
         #expect(log.read(Self.agent).map(\.task.id) == ["a"])
         // Other shapes load nothing and never throw.
         for junk in ["[]", "{}", #"{"entries":3}"#, #"{"entries":null}"#, ""] {
-            try Data(junk.utf8).write(to: file)
+            try rows.database.seedTaskRow(Self.agent, of: LogDatabase.session, junk)
             #expect(log.read(Self.agent).isEmpty)
         }
         let entries = (0 ..< TaskBook.maxEntries + 3).map {
@@ -483,9 +470,9 @@ import PercolatorProtocol
     // MARK: Fix pass
 
     @Test func aNotificationThatOnlyAddsTheSummaryOrFinalUsageIsPersisted() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.tasks
         let book = TaskBook(agent: Self.agent, log: log, now: Self.t0)
         _ = book.apply(started(), at: Self.t0)
         _ = book.apply(ended("completed"), at: later(1))
@@ -496,23 +483,22 @@ import PercolatorProtocol
     }
 
     @Test func aFailedWriteIsRetriedOnTheNextCall() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
-        // A regular file where the directory belongs makes the write fail.
-        try Data().write(to: log.directory)
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.tasks
+        try rows.database.failLogWrites("taskLog")
         let book = TaskBook(agent: Self.agent, log: log, now: Self.t0)
         _ = book.apply(started(), at: Self.t0)
-        try FileManager.default.removeItem(at: log.directory)
+        try rows.database.allowLogWrites("taskLog")
         // Nothing changed since, yet the unwritten snapshot goes out now.
         _ = book.apply(TaskSignal(kind: .progress, taskID: "b1", runID: "r1", tokens: 1), at: later(1))
         #expect(log.read(Self.agent).map(\.task.id) == ["b1"])
     }
 
     @Test func concurrentWritesNeverLeaveAnOlderSnapshotOnDisk() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.tasks
         let book = TaskBook(agent: Self.agent, log: log, now: Self.t0)
         await withTaskGroup(of: Void.self) { group in
             for index in 0 ..< 40 {
@@ -522,19 +508,10 @@ import PercolatorProtocol
         #expect(log.read(Self.agent).map(\.task.id).sorted() == book.tasks.map(\.id).sorted())
     }
 
-    @Test func theTasksDirectoryIsPrivate() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
-        try log.write([], for: Self.agent)
-        let attributes = try FileManager.default.attributesOfItem(atPath: log.directory.path)
-        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o700)
-    }
-
     @Test func readKeepsTheLastEntryOfAKeyThatAppearsTwice() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let log = log(temp)
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.tasks
         func entry(_ title: String) -> TaskBook.Entry {
             TaskBook.Entry(task: AgentTask(id: "b1", runID: "r1", kind: .command, title: title, status: .completed, startedAt: Self.t0), outputFile: nil, isBackground: true)
         }
@@ -543,18 +520,17 @@ import PercolatorProtocol
     }
 
     @Test func clearEmptiesTheBookAndRemovesItsLogAndLaterSignalsStartOver() throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: "taskbook-\(UUID().uuidString)", directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let log = TaskLog(directory: root)
+        let rows = try LogDatabase()
+        defer { rows.remove() }
+        let log = rows.tasks
         let book = TaskBook(agent: Self.agent, log: log, now: Self.t0)
         _ = book.apply(started(), at: Self.t0)
-        let url = try #require(log.url(for: Self.agent))
-        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(try rows.database.taskRow(Self.agent) != nil)
 
         book.clear()
         #expect(book.tasks.isEmpty)
         #expect(book.entry(taskID: "b1") == nil)
-        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(try rows.database.taskRow(Self.agent) == nil)
         #expect(log.read(Self.agent).isEmpty)
 
         // The book is usable again and persists afresh.

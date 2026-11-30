@@ -15,6 +15,9 @@ final class ConversationRecorder: Sendable {
     enum Op: Sendable {
         /// Items of the agent's current turn by their index in it (`slot`): the log maps slots to store positions.
         case items(AgentID, [(slot: Int, item: ConversationItem)])
+        /// `items` holding the prompt row of dispatched queued prompt `queued`: written in one transaction with its
+        /// removal from the stored queue (#1002).
+        case prompt(AgentID, [(slot: Int, item: ConversationItem)], queued: String)
         case toolResult(AgentID, ToolResult)
         case providerConversationID(AgentID, String)
         /// The session header a start reported (#869: a cold read shows it).
@@ -45,11 +48,17 @@ final class ConversationRecorder: Sendable {
     // late `record` must reach the stream in the order they changed the turn, or the log maps a new turn's slot 0 to
     // the old turn's position. A yield only enqueues: it never waits for the consumer.
 
-    func record(_ event: AgentEvent, for agent: AgentID) {
+    func record(_ event: AgentEvent, for agent: AgentID, queued: String? = nil) {
         turns.withLock { turns in
             var turn = turns.removeValue(forKey: agent) ?? Turn()
             defer { turns[agent] = turn.fold.items.isEmpty && turn.dirty.isEmpty ? nil : turn }
-            for op in Self.apply(event, to: &turn, agent: agent) { continuation.yield(op) }
+            var ops = Self.apply(event, to: &turn, agent: agent)
+            if let queued, !turn.fold.items.isEmpty {
+                // Written now, not at the next item: the prompt leaves the queue as its row appears. It stays dirty.
+                let items = turn.dirty.union([turn.fold.items.count - 1])
+                ops.append(.prompt(agent, Self.items(items, of: turn.fold), queued: queued))
+            }
+            for op in ops { continuation.yield(op) }
         }
     }
 
@@ -120,8 +129,12 @@ final class ConversationRecorder: Sendable {
     }
 
     private static func itemsOp(_ slots: Set<Int>, of fold: Conversation, agent: AgentID) -> Op? {
-        let items = slots.sorted().filter { $0 < fold.items.count }.map { (slot: $0, item: fold.items[$0]) }
+        let items = items(slots, of: fold)
         return items.isEmpty ? nil : .items(agent, items)
+    }
+
+    private static func items(_ slots: Set<Int>, of fold: Conversation) -> [(slot: Int, item: ConversationItem)] {
+        slots.sorted().filter { $0 < fold.items.count }.map { (slot: $0, item: fold.items[$0]) }
     }
 
     private static func messageID(of event: AgentEvent) -> String? {

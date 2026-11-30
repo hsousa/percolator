@@ -11,14 +11,6 @@ import PercolatorProtocol
         QueuedPrompt(id: id, text: "text \(id)", queuedAt: ManagerFixture.now)
     }
 
-    private func log(_ f: ManagerFixture, _ session: Session) -> PromptQueueLog {
-        PromptQueueLog(directory: f.paths.projectDirectory(session.projectID).appending(path: "queue", directoryHint: .isDirectory))
-    }
-
-    private func file(_ f: ManagerFixture, _ session: Session) throws -> URL {
-        try #require(log(f, session).url(for: session.agents[0].id))
-    }
-
     /// The next `queueChanged` payload on a stream, or nil if it ends first.
     private static func nextQueue(_ events: inout AsyncStream<AgentStreamEvent>.Iterator) async -> PromptQueue? {
         while let streamed = await events.next() {
@@ -38,8 +30,8 @@ import PercolatorProtocol
         let result = await f.agents.mutateQueue(agent, in: session) { $0.items.append(Self.prompt("q1")) }
         #expect(result.items.map(\.id) == ["q1"])
         #expect(await Self.nextQueue(&events)?.items.map(\.id) == ["q1"])
-        #expect(log(f, session).read(agent).items.map(\.id) == ["q1"])
-        #expect(try FileManager.default.fileExists(atPath: file(f, session).path))
+        #expect(f.queueLog(session).read(agent).items.map(\.id) == ["q1"])
+        #expect(try f.database.queueRow(agent) != nil)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -51,7 +43,7 @@ import PercolatorProtocol
         let (_, stream) = try await f.agents.subscribe(agent)
         var events = stream.makeAsyncIterator()
         await f.agents.mutateQueue(agent, in: session) { _ in }
-        #expect(try !FileManager.default.fileExists(atPath: file(f, session).path))
+        #expect(try f.database.queueRow(agent) == nil)
         // The next change is the first thing published.
         await f.agents.mutateQueue(agent, in: session) { $0.items.append(Self.prompt("q1")) }
         await f.agents.mutateQueue(agent, in: session) { $0.items.append(Self.prompt("q1")); $0.items.removeLast() }
@@ -74,7 +66,7 @@ import PercolatorProtocol
             }
         }
         #expect(await f.agents.queue(of: agent, in: session).items.map(\.id) == ["q1"])
-        #expect(log(f, session).read(agent).items.map(\.id) == ["q1"])
+        #expect(f.queueLog(session).read(agent).items.map(\.id) == ["q1"])
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -106,7 +98,7 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aNewSupervisorOverTheSamePathsLoadsTheQueuePaused() async throws {
+    func aNewSupervisorOverTheSameDatabaseLoadsTheQueuePaused() async throws {
         let f = try await ManagerFixture.make(recordTurns: true)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
@@ -115,7 +107,7 @@ import PercolatorProtocol
         let home = f.temp.url.path
         let restarted = AgentSupervisor(
             store: f.store, accounts: f.accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
-            environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, now: { ManagerFixture.now }, paths: f.paths
+            environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, now: { ManagerFixture.now }, database: f.database
         )
         let queue = await restarted.queue(of: agent, in: session)
         #expect(queue.items.map(\.id) == ["q1", "q2"])
@@ -130,8 +122,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        let directory = f.paths.projectDirectory(session.projectID).appending(path: "queue", directoryHint: .isDirectory)
-        try Data().write(to: directory)
+        try f.database.failLogWrites("promptQueue")
         let (_, stream) = try await f.agents.subscribe(agent)
         var events = stream.makeAsyncIterator()
         let result = await f.agents.mutateQueue(agent, in: session) { $0.items.append(Self.prompt("q1")) }
@@ -141,36 +132,34 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func finishClearRemovesTheFileAndPublishesAnEmptyQueue() async throws {
+    func finishClearRemovesTheRowAndPublishesAnEmptyQueue() async throws {
         let f = try await ManagerFixture.make(recordTurns: true)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
         await f.agents.mutateQueue(agent, in: session) { $0.items.append(Self.prompt("q1")) }
-        let url = try file(f, session)
-        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(try f.database.queueRow(agent) != nil)
         let (_, stream) = try await f.agents.subscribe(agent)
         var events = stream.makeAsyncIterator()
         await f.agents.finishClear(agent, in: session)
         #expect(await Self.nextQueue(&events) == PromptQueue())
-        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(try f.database.queueRow(agent) == nil)
         #expect(await f.agents.queue(of: agent, in: session).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func forgetRemovesTheFileAndTheCachedQueue() async throws {
+    func forgetRemovesTheRowAndTheCachedQueue() async throws {
         let f = try await ManagerFixture.make(recordTurns: true)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
         await f.agents.mutateQueue(agent, in: session) { $0.items.append(Self.prompt("q1")) }
-        let url = try file(f, session)
-        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(try f.database.queueRow(agent) != nil)
         let (_, stream) = try await f.agents.subscribe(agent)
         var events = stream.makeAsyncIterator()
         await f.agents.forget([agent])
         #expect(await Self.nextQueue(&events) == PromptQueue())
-        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(try f.database.queueRow(agent) == nil)
         #expect(await f.agents.queue(of: agent, in: session).isEmpty)
     }
 
@@ -189,13 +178,72 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func droppingAnUncachedQueueStillRemovesItsFile() async throws {
+    func droppingAnUncachedQueueStillRemovesItsRow() async throws {
         let f = try await ManagerFixture.make(recordTurns: true)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        try log(f, session).write(PromptQueue(items: [Self.prompt("q1")]), for: agent)
+        try f.queueLog(session).write(PromptQueue(items: [Self.prompt("q1")]), for: agent)
         await f.agents.dropQueue(agent, in: session)
-        #expect(try !FileManager.default.fileExists(atPath: file(f, session).path))
+        #expect(try f.database.queueRow(agent) == nil)
+    }
+
+    /// Popped for a turn: gone from the queue, still stored until its conversation row is (#1002).
+    @Test func aPoppedHeadStaysStoredUntilItsDispatchEnds() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        await f.agents.mutateQueue(agent, in: session) { $0.items = [Self.prompt("q1"), Self.prompt("q2")] }
+        #expect(await f.agents.popQueueHead(agent: agent, in: session)?.id == "q1")
+        #expect(await f.agents.queue(of: agent, in: session).items.map(\.id) == ["q2"])
+        // What a daemon that died here would load.
+        #expect(f.queueLog(session).read(agent).items.map(\.id) == ["q1", "q2"])
+        await f.agents.mutateQueue(agent, in: session) { $0.items.append(Self.prompt("q3")) }
+        #expect(f.queueLog(session).read(agent).items.map(\.id) == ["q1", "q2", "q3"])
+        await f.agents.finishDispatch(agent: agent, in: session)
+        #expect(f.queueLog(session).read(agent).items.map(\.id) == ["q2", "q3"])
+    }
+
+    @Test func aRestoredHeadIsStoredOnceAndPaused() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        await f.agents.mutateQueue(agent, in: session) { $0.items = [Self.prompt("q1"), Self.prompt("q2")] }
+        let head = try #require(await f.agents.popQueueHead(agent: agent, in: session))
+        await f.agents.restoreQueueHead(head, agent: agent, in: session)
+        let stored = f.queueLog(session).read(agent)
+        #expect(stored.items.map(\.id) == ["q1", "q2"])
+        #expect(await f.agents.queue(of: agent, in: session).paused)
+    }
+
+    @Test func aDropWhoseDeleteFailsStillEmptiesTheQueueInMemory() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        await f.agents.mutateQueue(agent, in: session) { $0.items = [Self.prompt("q1")] }
+        try f.database.failLogDeletes("promptQueue")
+        await f.agents.dropQueue(agent, in: session)
+        // The row stays (it loads paused); the running daemon holds nothing.
+        #expect(try f.database.queueRow(agent) != nil)
+        #expect(f.queueLog(session).read(agent).paused)
+    }
+
+    @Test func aClearWhoseTaskDeleteFailsStillGoesThrough() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        let log = f.taskLog(session)
+        try log.write([], for: agent)
+        try f.database.failLogDeletes("taskLog")
+        // Without a book, then with one.
+        await f.agents.finishClear(agent, in: session)
+        let book = await f.agents.taskBookForTesting(agent, in: session)
+        await f.agents.finishClear(agent, in: session)
+        #expect(book.tasks.isEmpty)
+        #expect(try f.database.taskRow(agent) != nil)
     }
 }

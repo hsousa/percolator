@@ -5,12 +5,17 @@ import PercolatorProtocol
 private let queueLogger = Logger(subsystem: "dev.percolator.daemon", category: "prompt-queue")
 
 /// The daemon-owned prompt queue (#148): prompts sent while an agent was busy, held in memory (`queues`), persisted per agent
-/// (`PromptQueueLog`) and published to followers as `AgentEvent.queueChanged`. Nothing here suspends.
+/// (`PromptQueueLog`) and published to followers as `AgentEvent.queueChanged`. Only a dispatch's two ends
+/// (`finishDispatch`, `restoreQueueHead`) suspend, to wait for the conversation store.
 extension AgentSupervisor {
-    /// The agent's queue, loaded from its log on first use (a queue found on disk comes back paused).
+    /// The agent's queue, loaded from its log on first use (a stored queue comes back paused).
     func queue(of agentID: AgentID, in session: Session) -> PromptQueue {
         if let cached = queues[agentID] { return cached }
-        let loaded = queueLog(for: session)?.read(agentID) ?? PromptQueue()
+        var loaded = PromptQueue()
+        do { loaded = try queueLog(for: session)?.load(agentID) ?? loaded } catch {
+            unreadQueues.insert(agentID)
+            queueLogger.error("Couldn't read the queue of \(agentID.description, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
         queues[agentID] = loaded
         return loaded
     }
@@ -24,13 +29,18 @@ extension AgentSupervisor {
         try change(&after)
         guard after != before else { return before }
         queues[agentID] = after
+        storeQueue(after, of: agentID, in: session)
+        hub.publish(.queueChanged(after), for: agentID)
+        return after
+    }
+
+    private func storeQueue(_ queue: PromptQueue, of agentID: AgentID, in session: Session) {
+        guard !unreadQueues.contains(agentID) else { return }
         do {
-            try queueLog(for: session)?.write(after, for: agentID, resume: holdsQueuesForRestart)
+            try queueLog(for: session)?.write(queue, for: agentID, resume: holdsQueuesForRestart, dispatching: dispatching[agentID])
         } catch {
             queueLogger.error("Couldn't store the queue of \(agentID.description, privacy: .public): \(String(describing: error), privacy: .public)")
         }
-        hub.publish(.queueChanged(after), for: agentID)
-        return after
     }
 
     /// Installs who hears of each settled turn: `.turnEnded` (succeeded or not) and an `.exited` that ended a turn (never
@@ -131,9 +141,12 @@ extension AgentSupervisor {
         return item
     }
 
-    /// Takes the head out of the queue to be the next turn, and unpauses what is left; nil when the queue is empty.
+    /// Takes the head out of the queue to be the next turn, and unpauses what is left; nil when the queue is empty. Stored,
+    /// it stays at the head until the transaction writing its conversation row removes it (#1002): a crash before that
+    /// loads it queued and paused. The caller ends the dispatch with `finishDispatch` or `restoreQueueHead`.
     func popQueueHead(agent agentID: AgentID, in session: Session) -> QueuedPrompt? {
         guard let head = queue(of: agentID, in: session).items.first else { return nil }
+        dispatching[agentID] = head
         mutateQueue(agentID, in: session) { queue in
             queue.items.removeFirst()
             queue.paused = false
@@ -141,12 +154,24 @@ extension AgentSupervisor {
         return head
     }
 
+    /// The popped head's turn started: waits for its row, then stores the queue without it (already so when the row's
+    /// transaction committed; this covers a prompt that has no row, or whose row couldn't be saved).
+    func finishDispatch(agent agentID: AgentID, in session: Session) async {
+        await conversations.sync()
+        guard dispatching.removeValue(forKey: agentID) != nil else { return }
+        storeQueue(queue(of: agentID, in: session), of: agentID, in: session)
+    }
+
     /// Puts back a head whose turn couldn't start, and pauses the queue.
-    func restoreQueueHead(_ item: QueuedPrompt, agent agentID: AgentID, in session: Session) {
+    func restoreQueueHead(_ item: QueuedPrompt, agent agentID: AgentID, in session: Session) async {
+        dispatching[agentID] = nil
         mutateQueue(agentID, in: session) { queue in
             queue.items.insert(item, at: 0)
             queue.paused = true
         }
+        // A row written before the start failed also removes the stored head: stored again once that is applied.
+        await conversations.sync()
+        storeQueue(queue(of: agentID, in: session), of: agentID, in: session)
     }
 
     /// Pauses or resumes the agent's queue; an empty queue is never paused.
@@ -155,22 +180,19 @@ extension AgentSupervisor {
     }
 
     /// A drain (#494) is about to restart: every running queue (loaded, non-empty, not paused) of `sessions`' agents is
-    /// stored to load running in the next daemon, which sends it on. A failed write is logged (that queue loads paused).
+    /// stored to load running in the next daemon, which sends it on. A failed write is logged (that queue loads paused), and
+    /// so does a queue with a prompt still being dispatched.
     func holdQueuesForRestart(in sessions: [Session]) {
         holdsQueuesForRestart = true
         for session in sessions where session.status != .archived {
             for agent in session.agents {
                 guard let queue = queues[agent.id], !queue.isEmpty, !queue.paused else { continue }
-                do {
-                    try queueLog(for: session)?.write(queue, for: agent.id, resume: true)
-                } catch {
-                    queueLogger.error("Couldn't hold the queue of \(agent.id.description, privacy: .public): \(String(describing: error), privacy: .public)")
-                }
+                storeQueue(queue, of: agent.id, in: session)
             }
         }
     }
 
-    /// Agents of `sessions` whose queue, loaded from disk or memory, is running and non-empty (a drain held it, #494).
+    /// Agents of `sessions` whose queue, stored or in memory, is running and non-empty (a drain held it, #494).
     func runningQueues(in sessions: [Session]) -> [AgentID] {
         var running: [AgentID] = []
         for session in sessions where session.status != .archived {
@@ -186,10 +208,14 @@ extension AgentSupervisor {
         ProtocolError(code: .notFound, message: "No queued prompt \(id)")
     }
 
-    /// Forgets the agent's queue (memory and file); followers are told an empty queue if it held prompts.
+    /// Forgets the agent's queue (memory and row); followers are told an empty queue if it held prompts.
     func dropQueue(_ agentID: AgentID, in session: Session) {
         let held = queues.removeValue(forKey: agentID) ?? queueLog(for: session)?.read(agentID) ?? PromptQueue()
-        queueLog(for: session)?.remove(agentID)
+        dispatching[agentID] = nil
+        unreadQueues.remove(agentID)
+        do { try queueLog(for: session)?.remove(agentID) } catch {
+            queueLogger.error("Couldn't remove the queue of \(agentID.description, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
         if !held.isEmpty { hub.publish(.queueChanged(PromptQueue()), for: agentID) }
     }
 }

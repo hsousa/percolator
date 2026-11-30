@@ -180,11 +180,12 @@ final class ConversationHub: Sendable {
         channels.withLock { $0[agent]?.generation }
     }
 
-    func publish(_ event: AgentEvent, for agent: AgentID) {
+    /// `queued`: `event` is the prompt row of that queued prompt (the recorder writes it with its dequeue, #1002).
+    func publish(_ event: AgentEvent, for agent: AgentID, queued: String? = nil) {
         Perf.daemon.emitEvent(Perf.Name.agentFrame)
         // Mutated in place through the dictionary so the conversation isn't copied per event.
         let overflowed = channels.withLock { channels in
-            recorder?.record(event, for: agent)
+            recorder?.record(event, for: agent, queued: queued)
             return channels[agent, default: makeChannel()].append(event, agent: agent)
         }
         // Outside the lock: nothing needs it, and finishing resumes a waiting consumer.

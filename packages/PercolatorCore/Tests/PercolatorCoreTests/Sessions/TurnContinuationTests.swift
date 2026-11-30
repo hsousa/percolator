@@ -110,8 +110,7 @@ import PercolatorProtocol
         let session = try await cutShort(f, pending: true)
         let agent = session.agents[0].id
         let killed = AgentTask(id: "b1", runID: "r1", kind: .command, title: "npm run dev", startedAt: ManagerFixture.now)
-        try TaskLog(directory: f.paths.projectDirectory(session.projectID).appending(path: "tasks", directoryHint: .isDirectory))
-            .write([TaskBook.Entry(task: killed, outputFile: nil, isBackground: true)], for: agent)
+        try f.taskLog(session).write([TaskBook.Entry(task: killed, outputFile: nil, isBackground: true)], for: agent)
 
         try await f.manager.reconcile()
         #expect(await f.manager.interruptedAtStart == [InterruptedTurn(agentID: agent, sessionID: session.id, pendingRequest: true)])

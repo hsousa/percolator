@@ -48,7 +48,7 @@ private actor Caught {
         #expect(stored.unread == unreadBefore)
 
         #expect(tasks.read(agent).isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: try #require(tasks.url(for: agent)).path))
+        #expect(try f.database.taskRow(agent) == nil)
         #expect(await f.agents.bookCountForTesting == 0)
         #expect(await f.agents.runnerCountForTesting == 0)
         #expect(await f.agents.isProcessRunning(agent) == false)
@@ -193,7 +193,7 @@ private actor Caught {
         #expect(stored.conversationID == nil)
         #expect(stored.previousConversationIDs == [oldID])
         #expect(tasks.read(agent).isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: try #require(tasks.url(for: agent)).path))
+        #expect(try f.database.taskRow(agent) == nil)
     }
 
     /// A clear after the idle sweep dropped the agent's task book: the log is removed without loading a book first.
@@ -215,7 +215,7 @@ private actor Caught {
 
         _ = try await f.manager.clearAgent(AgentTarget(agentID: agent))
         #expect(tasks.read(agent).isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: try #require(tasks.url(for: agent)).path))
+        #expect(try f.database.taskRow(agent) == nil)
         #expect(await f.agents.bookCountForTesting == 0)
     }
 

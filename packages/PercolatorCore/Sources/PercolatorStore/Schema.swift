@@ -8,6 +8,7 @@ enum Schema {
         migrator.registerMigration("1-conversations", migrate: conversations)
         migrator.registerMigration("2-host-stores", migrate: hostStores)
         migrator.registerMigration("3-state", migrate: state)
+        migrator.registerMigration("4-agent-logs", migrate: agentLogs)
         return migrator
     }
 
@@ -50,6 +51,20 @@ enum Schema {
                 json BLOB NOT NULL
             );
             """)
+    }
+
+    /// Each agent's prompt queue and tasks (#1002): one JSON payload per agent; a row goes with its session.
+    private static func agentLogs(_ db: Database) throws {
+        for table in ["promptQueue", "taskLog"] {
+            try db.execute(sql: """
+                CREATE TABLE \(table) (
+                    agentID TEXT PRIMARY KEY NOT NULL,
+                    sessionID TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+                    json BLOB NOT NULL
+                );
+                CREATE INDEX \(table)_session ON \(table)(sessionID);
+                """)
+        }
     }
 
     /// ADR 0028. `payload` is the only truth per row; every other row column but the keys is derived from it.

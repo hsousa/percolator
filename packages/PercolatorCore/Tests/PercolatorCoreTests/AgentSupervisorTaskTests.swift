@@ -5,10 +5,6 @@ import PercolatorProtocol
 
 /// Tasks across eviction, restart and forgetting (#136).
 @Suite(.timeLimit(.minutes(1))) struct AgentSupervisorTaskTests {
-    private func log(_ f: ManagerFixture, _ session: Session) -> TaskLog {
-        TaskLog(directory: f.paths.projectDirectory(session.projectID).appending(path: "tasks", directoryHint: .isDirectory))
-    }
-
     @Test(.timeLimit(.minutes(1)))
     func tasksSurviveEvictionAndAreInTheRebuiltSnapshot() async throws {
         let f = try await ManagerFixture.make(recordTurns: true, conversationIdleTimeout: .milliseconds(1))
@@ -60,23 +56,23 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aTaskLeftRunningOnDiskIsStoppedWhenTheAgentIsLoadedAfterARestart() async throws {
+    func aTaskLeftRunningStoredIsStoppedWhenTheAgentIsLoadedAfterARestart() async throws {
         let f = try await ManagerFixture.make(recordTurns: true)
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
         let running = AgentTask(id: "b1", runID: "r1", kind: .command, title: "Sleep", startedAt: ManagerFixture.now)
-        try log(f, session).write([TaskBook.Entry(task: running, outputFile: "/tmp/x/tasks/b1.output", isBackground: true)], for: agent)
+        try f.taskLog(session).write([TaskBook.Entry(task: running, outputFile: "/tmp/x/tasks/b1.output", isBackground: true)], for: agent)
 
         let (snapshot, _) = try await f.agents.subscribe(agent)
         #expect(snapshot.conversation.tasks.map(\.status) == [.stopped])
         #expect(snapshot.conversation.tasks[0].endedAt == ManagerFixture.now)
-        #expect(log(f, session).read(agent).first?.task.status == .stopped)
-        #expect(log(f, session).read(agent).first?.outputFile == "/tmp/x/tasks/b1.output")
+        #expect(f.taskLog(session).read(agent).first?.task.status == .stopped)
+        #expect(f.taskLog(session).read(agent).first?.outputFile == "/tmp/x/tasks/b1.output")
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aProcessThatExitsWithARunningTaskLeavesItStoppedOnDiskAndAfterEviction() async throws {
+    func aProcessThatExitsWithARunningTaskLeavesItStoppedStoredAndAfterEviction() async throws {
         let f = try await ManagerFixture.make(recordTurns: true, conversationIdleTimeout: .milliseconds(1))
         defer { f.temp.remove() }
         let session = try await f.rootSession()
@@ -88,7 +84,7 @@ import PercolatorProtocol
         ])
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
         #expect(await TerminalProbe.eventually { await f.agents.conversation(of: agent).tasks.map(\.status) == [.stopped] })
-        #expect(await TerminalProbe.eventually { log(f, session).read(agent).map(\.task.status) == [.stopped] })
+        #expect(await TerminalProbe.eventually { f.taskLog(session).read(agent).map(\.task.status) == [.stopped] })
         try await Task.sleep(for: .milliseconds(20))
         #expect(await f.agents.evictIdleConversations() == [agent])
         let (snapshot, _) = try await f.agents.subscribe(agent)
@@ -106,7 +102,7 @@ import PercolatorProtocol
         #expect(await TerminalProbe.eventually { await f.agents.conversation(of: agent).tasks.map(\.status) == [.running] })
         await f.agents.stop([agent])
         #expect(await f.agents.conversation(of: agent).tasks.map(\.status) == [.stopped])
-        #expect(log(f, session).read(agent).map(\.task.status) == [.stopped])
+        #expect(f.taskLog(session).read(agent).map(\.task.status) == [.stopped])
         try await Task.sleep(for: .milliseconds(20))
         #expect(await f.agents.evictIdleConversations() == [agent])
         await f.agents.forget([agent])
@@ -120,9 +116,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        let log = log(f, session)
-        try FileManager.default.createDirectory(at: log.directory, withIntermediateDirectories: true)
-        try Data("{{{".utf8).write(to: try #require(log.url(for: agent)))
+        try f.database.seedTaskRow(agent, of: session.id, "{{{")
         let (snapshot, _) = try await f.agents.subscribe(agent)
         #expect(snapshot.conversation.tasks.isEmpty)
     }

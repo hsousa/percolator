@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+internal import PercolatorStore
 
 /// The request side of the store: which agent's directory a request means, the finish pipeline and reads.
 struct AttachmentService: SimulatorAttaching {
@@ -31,9 +32,11 @@ struct AttachmentService: SimulatorAttaching {
     }
 
     /// The daemon's: agents resolve to their project and session through `sessions`.
-    static func make(paths: PercolatorPaths, host: HostID, sessions: StateStore) -> AttachmentService {
+    static func make(paths: PercolatorPaths, host: HostID, sessions: StateStore, database: DaemonDatabase?) -> AttachmentService {
         AttachmentService(store: AttachmentStore(paths: paths, host: host, agentIDs: { project in
             Set(await sessions.sessions(in: project).flatMap(\.agents).map(\.id.local))
+        }, queued: { agent in
+            database.flatMap { try? PromptQueueLog.attachments(queuedFor: agent, in: $0) }
         }), locate: { agent in
             guard let session = await sessions.session(containingAgent: agent) else { return nil }
             return (session.projectID, session.id)

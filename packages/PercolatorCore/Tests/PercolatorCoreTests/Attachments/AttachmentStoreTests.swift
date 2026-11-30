@@ -15,10 +15,18 @@ import PercolatorProtocol
         func advance(_ seconds: TimeInterval) { lock.withLock { value += seconds } }
     }
 
+    final class Queued: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Set<AttachmentID>? = []
+        var ids: Set<AttachmentID>? { lock.withLock { value } }
+        func set(_ ids: Set<AttachmentID>?) { lock.withLock { value = ids } }
+    }
+
     struct Rig {
         let temp: TempDir
         let paths: PercolatorPaths
         let clock = Clock()
+        let queued = Queued()
         let store: AttachmentStore
         let location: AttachmentLocation
 
@@ -26,7 +34,8 @@ import PercolatorProtocol
             temp = try TempDir()
             paths = PercolatorPaths(root: temp.url)
             let clock = self.clock
-            store = AttachmentStore(paths: paths, host: AttachmentStoreTests.host, now: { clock.now })
+            let queued = self.queued
+            store = AttachmentStore(paths: paths, host: AttachmentStoreTests.host, now: { clock.now }, queued: { _ in queued.ids })
             location = try store.location(project: AttachmentStoreTests.project, agent: AttachmentStoreTests.agent)
             try makeProject(AttachmentStoreTests.project)
         }
@@ -117,8 +126,7 @@ import PercolatorProtocol
         let sent = try await rig.put(Data("sent".utf8))
         let queued = try await rig.put(Data("queued".utf8))
         try await rig.store.markSent([sent.id], in: rig.location)
-        let queue = PromptQueue(items: [QueuedPrompt(id: "q", text: "t", queuedAt: rig.clock.now, attachments: [PromptAttachment(number: 1, id: queued.id)])])
-        try PromptQueueLog(directory: rig.location.queueDirectory).write(queue, for: Self.agent)
+        rig.queued.set([queued.id])
         rig.clock.advance(7 * 24 * 3600 + 1)
         let fresh = try await rig.put(Data("fresh".utf8))
         await rig.store.sweep()
@@ -127,6 +135,16 @@ import PercolatorProtocol
         #expect(await rig.store.info(sent.id, in: rig.location) == sent)
         #expect(await rig.store.info(queued.id, in: rig.location) == queued)
         #expect(await rig.store.info(fresh.id, in: rig.location) == fresh)
+    }
+
+    @Test func sweepKeepsEveryUnsentFileOfAnAgentWhoseQueueCannotBeRead() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let old = try await rig.put(Data("old".utf8))
+        rig.queued.set(nil)
+        rig.clock.advance(7 * 24 * 3600 + 1)
+        await rig.store.sweep()
+        #expect(await rig.store.info(old.id, in: rig.location) == old)
     }
 
     @Test func sweepDeletesDirectoriesTheIndexDoesNotName() async throws {

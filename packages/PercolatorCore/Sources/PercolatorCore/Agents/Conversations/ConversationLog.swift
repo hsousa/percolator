@@ -147,20 +147,17 @@ actor ConversationLog {
         case .barrier(let resume):
             resume()
         case let .items(agent, items):
-            guard var state = await state(for: agent) else { return }
-            var writes: [ConversationWrite] = []
-            for (slot, item) in items {
-                let position = state.slots[slot] ?? state.nextPosition
-                if state.slots[slot] == nil {
-                    state.slots[slot] = position
-                    state.nextPosition += 1
-                }
-                do { writes.append(.item(try ConversationRows.row(item, at: position))) } catch {
-                    Self.logger.error("Couldn't encode an item: \(error.localizedDescription, privacy: .public)")
+            guard let (id, writes) = await rows(items, of: agent) else { return }
+            await perform(for: agent) { try $0.write(writes, to: id) }
+        case let .prompt(agent, items, queued):
+            guard let (id, writes) = await rows(items, of: agent), let database, let found = await owner(agent),
+                  let session = SessionID(string: found.owner.sessionID) else { return }
+            await perform(for: agent) { _ in
+                try database.write { tx in
+                    try tx.writeConversation(writes, to: id)
+                    try tx.dequeuePrompt(queued, of: agent, in: session)
                 }
             }
-            agents[agent] = state
-            await perform(for: agent) { try $0.write(writes, to: state.conversationID) }
         case let .toolResult(agent, result):
             guard let state = await state(for: agent) else { return }
             await perform(for: agent) { try $0.write([.toolResult(try ConversationRows.row(result))], to: state.conversationID) }
@@ -180,6 +177,26 @@ actor ConversationLog {
                 try store.endConversation(id, at: date)
             }
         }
+    }
+
+    /// The writes for `items` of the agent's current turn, each at its slot's store position; nil without a conversation.
+    private func rows(
+        _ items: [(slot: Int, item: ConversationItem)], of agent: AgentID
+    ) async -> (conversationID: String, writes: [ConversationWrite])? {
+        guard var state = await state(for: agent) else { return nil }
+        var writes: [ConversationWrite] = []
+        for (slot, item) in items {
+            let position = state.slots[slot] ?? state.nextPosition
+            if state.slots[slot] == nil {
+                state.slots[slot] = position
+                state.nextPosition += 1
+            }
+            do { writes.append(.item(try ConversationRows.row(item, at: position))) } catch {
+                Self.logger.error("Couldn't encode an item: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        agents[agent] = state
+        return (state.conversationID, writes)
     }
 
     /// The agent's open conversation, opened (or created) at its first write this run; nil without a database or owner.

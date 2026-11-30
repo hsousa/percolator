@@ -41,7 +41,7 @@ import PercolatorProtocol
         }
 
         var queueLog: PromptQueueLog {
-            PromptQueueLog(directory: f.paths.projectDirectory(session.projectID).appending(path: "queue", directoryHint: .isDirectory))
+            f.queueLog(session)
         }
     }
 
@@ -120,7 +120,11 @@ import PercolatorProtocol
         #expect(rig.sentAt(info.id) == nil)
         // What a restarted daemon reads back, and what keeps a queued id from the sweep.
         #expect(rig.queueLog.read(rig.agent).items.first?.attachments == expected)
-        let later = AttachmentStore(paths: rig.f.paths, host: ManagerFixture.host, now: { Date().addingTimeInterval(8 * 24 * 3600) })
+        let database = rig.f.database
+        let later = AttachmentStore(
+            paths: rig.f.paths, host: ManagerFixture.host, now: { Date().addingTimeInterval(8 * 24 * 3600) },
+            queued: { try? PromptQueueLog.attachments(queuedFor: $0, in: database) }
+        )
         await later.sweep()
         #expect(await later.info(info.id, in: rig.location) == info)
         // Taking it for Edit hands back the attachments; still unsent.

@@ -1,16 +1,17 @@
 import Foundation
 import PercolatorProtocol
+internal import PercolatorStore
 
-/// One agent's persisted tasks: `<project dir>/tasks/<agent local id>.json`, `{"version":1,"entries":[TaskBook.Entry]}`, rewritten
-/// whole (0600, temp + rename). Daemon-private: it holds prompts and output paths, which never ride `Session`/`session.upserted`.
+/// One session's agents' persisted tasks: a `taskLog` row per agent, `{"entries":[TaskBook.Entry]}`. Daemon-private: it
+/// holds prompts and output paths, which never ride `Session`/`session.upserted`. Synchronous.
 struct TaskLog: Sendable {
-    /// Larger files are ignored (hand-edited or corrupt state).
+    /// Larger rows are ignored (hand-edited or corrupt state).
     static let maxReadBytes = 8 * 1024 * 1024
 
-    let directory: URL
+    let database: DaemonDatabase
+    let session: SessionID
 
-    private struct File: Codable {
-        var version: Int
+    private struct Row: Encodable {
         var entries: [TaskBook.Entry]
     }
 
@@ -20,42 +21,36 @@ struct TaskLog: Sendable {
         init(from decoder: any Decoder) { entry = try? TaskBook.Entry(from: decoder) }
     }
 
-    private struct ReadFile: Decodable {
+    private struct ReadRow: Decodable {
         var entries: [LossyEntry]?
     }
 
-    func url(for id: AgentID) -> URL? {
-        guard PercolatorPaths.isSafeFileName(id.local) else { return nil }
-        return directory.appending(path: "\(id.local).json", directoryHint: .notDirectory)
-    }
+    func read(_ id: AgentID) -> [TaskBook.Entry] { (try? load(id)) ?? [] }
 
-    func read(_ id: AgentID) -> [TaskBook.Entry] {
-        guard let url = url(for: id), let handle = try? FileHandle(forReadingFrom: url) else { return [] }
-        defer { try? handle.close() }
-        guard let size = try? handle.seekToEnd(), size <= UInt64(Self.maxReadBytes), (try? handle.seek(toOffset: 0)) != nil,
-              let data = try? handle.readToEnd(), let file = try? PercolatorJSON.decoder().decode(ReadFile.self, from: data)
+    /// `read`, but throws when the database can't be read.
+    func load(_ id: AgentID) throws -> [TaskBook.Entry] {
+        guard let data = try database.read({ try $0.taskLog(agentID: id.description) }), data.count <= Self.maxReadBytes,
+              let row = try? PercolatorJSON.decoder().decode(ReadRow.self, from: data)
         else { return [] }
-        let entries = (file.entries ?? []).compactMap(\.entry).map { stored -> TaskBook.Entry in
+        let entries = (row.entries ?? []).compactMap(\.entry).map { stored -> TaskBook.Entry in
             var entry = stored
             entry.task = entry.task.capped()
             if let path = entry.outputFile, path.utf8.count > TaskBook.maxPathLength { entry.outputFile = nil }
             return entry
         }
-        // A hand-edited file may hold one key twice: the last entry is the newer one.
+        // A hand-edited row may hold one key twice: the last entry is the newer one.
         var seen = Set<String>()
         let unique = entries.reversed().filter { seen.insert($0.task.key).inserted }.reversed()
         return Array(unique.suffix(TaskBook.maxEntries))
     }
 
     func write(_ entries: [TaskBook.Entry], for id: AgentID) throws {
-        guard let url = url(for: id) else { return }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try PrivateFile.write(try PercolatorJSON.encoder().encode(File(version: 1, entries: entries)), to: url)
+        let json = try PercolatorJSON.encoder().encode(Row(entries: entries))
+        try database.write { try $0.upsertTaskLog(agentID: id.description, sessionID: session.description, json: json) }
     }
 
-    /// Removes the agent's file (idempotent): its conversation was cleared.
-    func remove(_ id: AgentID) {
-        guard let url = url(for: id) else { return }
-        try? FileManager.default.removeItem(at: url)
+    /// Removes the agent's row (idempotent): its conversation was cleared.
+    func remove(_ id: AgentID) throws {
+        try database.write { try $0.deleteTaskLog(agentID: id.description) }
     }
 }

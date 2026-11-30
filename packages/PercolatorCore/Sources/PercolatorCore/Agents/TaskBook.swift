@@ -22,7 +22,7 @@ final class TaskBook: Sendable {
     private struct State {
         var entries: [Entry]
         var pendingOutputs: [String: String] = [:]
-        /// What the file holds now (`fingerprint`).
+        /// What the row holds now (`fingerprint`).
         var written: [String]
     }
 
@@ -30,6 +30,8 @@ final class TaskBook: Sendable {
 
     private let agent: AgentID
     private let log: TaskLog?
+    /// The stored tasks couldn't be read: the row is never replaced, only removed (`clear`).
+    private let keepsStoredRow: Bool
     private let state: Mutex<State>
     private let writeLock = Mutex<Void>(())
     /// The tasks the log still had running at load: the previous daemon (or agent) died with them (#494 names them).
@@ -40,7 +42,13 @@ final class TaskBook: Sendable {
     init(agent: AgentID, log: TaskLog?, now: Date) {
         self.agent = agent
         self.log = log
-        let loaded = log?.read(agent) ?? []
+        var loaded: [Entry] = []
+        var unread = false
+        do { loaded = try log?.load(agent) ?? [] } catch {
+            unread = true
+            Self.logger.error("task log read failed for \(agent.local, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+        keepsStoredRow = unread
         var entries = loaded
         let stamp = Self.whole(now)
         stoppedAtLoad = loaded.map(\.task).filter(\.isRunning)
@@ -138,12 +146,14 @@ final class TaskBook: Sendable {
         return changed
     }
 
-    /// The agent's conversation was cleared: forgets every task and removes the log file. Takes `writeLock`, so a write in
-    /// flight can't bring the file back, and resets `written` so the next `persist` doesn't rewrite an empty file.
+    /// The agent's conversation was cleared: forgets every task and removes the log row. Takes `writeLock`, so a write in
+    /// flight can't bring the row back, and resets `written` so the next `persist` doesn't store an empty one.
     func clear() {
         writeLock.withLock { _ in
             state.withLock { $0 = State(entries: [], written: []) }
-            log?.remove(agent)
+            do { try log?.remove(agent) } catch {
+                Self.logger.error("task log removal failed for \(self.agent.local, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
@@ -250,7 +260,7 @@ final class TaskBook: Sendable {
 
     // MARK: Persistence
 
-    /// What the file records: a change in any of these is written, a progress tick is not.
+    /// What the row records: a change in any of these is written, a progress tick is not.
     private static func fingerprint(_ entries: [Entry]) -> [String] {
         entries.map {
             let task = $0.task
@@ -262,9 +272,9 @@ final class TaskBook: Sendable {
     }
 
     /// Writes run one at a time and each takes its snapshot inside the turn, so an older snapshot never lands after a newer one.
-    /// `written` moves only after the file took the snapshot: a failed write is tried again on the next call.
+    /// `written` moves only after the row took the snapshot: a failed write is tried again on the next call.
     private func persist() {
-        guard let log else { return }
+        guard let log, !keepsStoredRow else { return }
         writeLock.withLock { _ in
             let snapshot = state.withLock { state -> (entries: [Entry], print: [String])? in
                 let current = Self.fingerprint(state.entries)

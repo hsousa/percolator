@@ -75,3 +75,14 @@ Trust (#518, ADR 0007): `claude -p` has no folder-trust dialog, so a workspace's
 - After the await: a turn started, a prompt queued or a newer final message -> not judged finished (compact path continues as before).
 - Memory: `judgedFinished[agent] = message id`; `isJudgedFinished` holds only while that is still the final message, so any new message drops it. Idle compaction reads it (`IdleCompactionRules.skip(judgedFinished:)` -> `.finished`, after `inTurn`).
 - Installed in `Daemon.makeNamer` next to the namer (`autoName: false`, i.e. tests, = no judge).
+
+## Queue dispatch (#1002)
+- `popQueueHead` takes the head from memory only: the stored queue keeps it (and then loads paused, whatever `resume` says).
+- `AgentSupervisor.startTurn(queued:)` -> runner publishes the prompt row tagged (`ConversationHub.publish(queued:)`) -> `ConversationLog` writes the row and `dequeuePrompt` in one `DaemonDatabase.write`.
+- The transaction is at publish time, before the account check and the write to the process: a crash there leaves the prompt in history, unsent and not queued.
+- `finishDispatch` (started) `sync()`s the log, then stores the queue without the head (no conversation row, or its write failed). `restoreQueueHead` (failed) stores the head back at once, `sync()`s, stores again: a pending removal must not take it.
+- A queue or task list the database failed to read is never replaced that run (`unreadQueues`, `TaskBook.keepsStoredRow`), only removed. An undecodable row loads empty and the next change replaces it; the attachment sweep expires nothing while it is there.
+- An empty queue has no row. Task rows: archive keeps them, clear deletes them.
+
+## Held unread (#747)
+- `+HeldUnread`: `.turnEnded` with a running background task sets `lastActivityAt`, not `unread`; the hold is let go (`unread` set) at `heldUnreadLimit` (10 min), `heldUnreadGrace` (60 s) after `runningTasks` hits 0, on `.exited` or at `shutdown`; dropped by `.turnStarted`, a later `.turnEnded` without tasks, `markSeen`, `forget`. Timers on `clock`.

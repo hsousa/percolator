@@ -127,6 +127,9 @@ import SwiftUI
     var publishedPill = JumpPillState.Mirror()
     var jumpPill: Binding<JumpPillState.Mirror>?
     var lastViewportHeight = 0.0
+    /// The heights a viewport resize re-pinned at this turn (#1106), and whether one waits for the next turn.
+    var resizeRepinHeights: Set<Double> = []
+    var resizeRepinDeferred = false
 
     // MARK: Heights
 

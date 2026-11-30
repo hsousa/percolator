@@ -1,0 +1,1 @@
+FIXED: Fixed the app freezing while scrolling a transcript pinned to its end. (#1106)

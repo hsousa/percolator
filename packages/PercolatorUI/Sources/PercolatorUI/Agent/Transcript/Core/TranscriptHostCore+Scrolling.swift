@@ -459,19 +459,40 @@ extension TranscriptHostCore {
         if follow, !holdAtReply() { scrollToBottom(animated: false) }
     }
 
+    /// Distinct heights one turn re-pins at most (#1106): a backstop; a resize moving through new heights stays far below.
+    static let resizeRepinCap = 64
+
     /// The viewport got taller or shorter (something below the transcript grew or shrank, often animated, so once per
     /// frame): the view keeps its top, which keeps the anchor row in place but lets the bottom slide out of view. While
     /// pinned it goes back to the bottom now, inside the same layout pass, so no frame shows it elsewhere.
+    /// #1106: a height this turn already re-pinned at means the view resizes in answer to our own scroll (iOS bars
+    /// reacting to the offset flip it between two heights) and would never settle: the rest of the turn's resizes wait
+    /// for the next turn (one re-pin there), so the layout pass ends. Likewise past `resizeRepinCap`.
     func viewportHeightChanged() {
         guard let viewport, viewport.hasView else { return }
         let height = viewport.viewportHeight
         guard abs(height - lastViewportHeight) >= 0.5 else { return }
         lastViewportHeight = height
-        guard !isAnimatingScroll else { return }
-        if scroller.pin.isPinned {
-            scroll(to: bottomOffset)
-            observeGeometry()
+        guard !isAnimatingScroll, scroller.pin.isPinned else { return }
+        if resizeRepinHeights.isEmpty, !resizeRepinDeferred { onNextTurn { core in core.endResizeTurn() } }
+        let key = (height * 2).rounded() / 2
+        guard !resizeRepinDeferred, !resizeRepinHeights.contains(key), resizeRepinHeights.count < Self.resizeRepinCap else {
+            resizeRepinDeferred = true
+            return
         }
+        resizeRepinHeights.insert(key)
+        scroll(to: bottomOffset)
+        observeGeometry()
+    }
+
+    /// The turn's resizes are over: one deferred re-pin, still pinned, lands now.
+    private func endResizeTurn() {
+        resizeRepinHeights = []
+        guard resizeRepinDeferred else { return }
+        resizeRepinDeferred = false
+        guard let viewport, viewport.hasView, !isAnimatingScroll, scroller.pin.isPinned else { return }
+        scroll(to: bottomOffset)
+        observeGeometry()
     }
 
     /// The person started a live scroll: a Jump to latest still on its way stops where it is.

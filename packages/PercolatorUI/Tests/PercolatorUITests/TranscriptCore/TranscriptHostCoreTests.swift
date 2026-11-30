@@ -366,6 +366,86 @@ import Testing
         #expect(!core.scroller.pin.userScrolling)
     }
 
+    /// A pinned transcript over a tall document at the bottom of a 300 pt viewport, the first resize's turn over.
+    static func pinnedAtBottom() -> (TranscriptHostCore, FakeViewport) {
+        let (core, viewport) = make()
+        update(core, [text("a")])
+        viewport.drain()
+        viewport.noted = [2000]
+        core.viewportHeightChanged()
+        viewport.drain()
+        return (core, viewport)
+    }
+
+    /// #1106: a pinned view whose height flips with its own scroll (bars answering the offset, iOS) re-pins each height
+    /// once per turn: back at one already re-pinned, the rest wait, so the layout pass ends instead of spinning; the
+    /// next turn lands one re-pin at the bottom of the height it ended at.
+    @Test func aHeightFlippingWithinATurnStopsRepinning() {
+        let (core, viewport) = Self.pinnedAtBottom()
+        let scrolls = core.counters.scrolls
+        // 320, 300, then 320 again: a loop.
+        for step in 0 ..< 50 {
+            viewport.viewportHeight = step.isMultiple(of: 2) ? 320 : 300
+            core.viewportHeightChanged()
+        }
+        #expect(core.counters.scrolls - scrolls == 2, "320 and 300 once each")
+        #expect(core.resizeRepinDeferred)
+        #expect(viewport.blocks.count == 1, "one block ends the turn")
+        viewport.viewportHeight = 340
+        core.viewportHeightChanged()
+        #expect(core.counters.scrolls - scrolls == 2, "nothing more this turn, even a new height")
+        viewport.drain()
+        #expect(core.counters.scrolls - scrolls == 3)
+        #expect(viewport.visibleTop == core.bottomOffset)
+        #expect(core.scroller.pin.isPinned)
+        #expect(core.resizeRepinHeights.isEmpty && !core.resizeRepinDeferred)
+    }
+
+    /// #1106: a resize moving through new heights (an animated strip laid out step by step before the run loop turns,
+    /// or one height per frame) re-pins at every one, in the same pass.
+    @Test func newHeightsAlwaysRepin() {
+        let (core, viewport) = Self.pinnedAtBottom()
+        for height in Array(stride(from: 280.0, through: 100, by: -20)) + Array(stride(from: 110.0, through: 290, by: 20)) {
+            viewport.viewportHeight = height
+            core.viewportHeightChanged()
+            #expect(viewport.visibleTop == core.bottomOffset, "at \(height): at the bottom in the same pass")
+        }
+        #expect(!core.resizeRepinDeferred)
+        viewport.drain()
+        for height in [300.0, 280, 300, 280] {
+            viewport.viewportHeight = height
+            core.viewportHeightChanged()
+            #expect(viewport.visibleTop == core.bottomOffset, "at \(height), a turn each: re-pinned")
+            viewport.drain()
+        }
+    }
+
+    /// #1106: the backstop: past `resizeRepinCap` distinct heights in one turn, the rest wait for the next turn.
+    @Test func distinctHeightsPastTheCapWait() {
+        let (core, viewport) = Self.pinnedAtBottom()
+        let scrolls = core.counters.scrolls
+        for step in 1 ... TranscriptHostCore.resizeRepinCap + 10 {
+            viewport.viewportHeight = 300 + Double(step)
+            core.viewportHeightChanged()
+        }
+        #expect(core.counters.scrolls - scrolls == TranscriptHostCore.resizeRepinCap)
+        viewport.drain()
+        #expect(viewport.visibleTop == core.bottomOffset)
+    }
+
+    /// #1106: unpinned, a resize scrolls nothing and queues nothing (the deferred re-pin is for a pinned view only).
+    @Test func anUnpinnedResizeRepinsNothing() {
+        let (core, viewport) = Self.pinnedAtBottom()
+        core.scroller.release()
+        viewport.setOffset(100)
+        let scrolls = core.counters.scrolls
+        viewport.viewportHeight = 350
+        core.viewportHeightChanged()
+        #expect(core.counters.scrolls == scrolls)
+        #expect(viewport.visibleTop == 100)
+        #expect(viewport.blocks.isEmpty)
+    }
+
     /// Scrolled away from rows none of which counts for the pill (the activity line only): away, nothing to count.
     @Test func thePillCountsNoRowWithoutCountedRows() {
         let (core, viewport) = Self.make()

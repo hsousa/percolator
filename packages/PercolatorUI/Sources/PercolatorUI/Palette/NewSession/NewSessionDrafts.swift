@@ -7,8 +7,12 @@ import PercolatorProtocol
 /// discards what it staged (ADR 0021).
 @MainActor public final class NewSessionDrafts {
     public private(set) var drafts: [HostRef: NewSessionDraft] = [:]
+    /// UI-test seam (#909): every draft made from now on attaches this file in place of the picker.
+    public var testAttachFile: URL?
 
-    public init() {}
+    public init(testAttachFile: URL? = nil) {
+        self.testAttachFile = testAttachFile
+    }
 
     /// The project New Session opens on: `requested` (a project header's `+`), else a kept draft holding text or files
     /// keeps its own, else `selected` (the shown session's or project's), else the kept draft's last pick. Nil = none
@@ -43,6 +47,7 @@ import PercolatorProtocol
             return kept
         }
         let made = NewSessionDraft(host: host, project: project, source: source)
+        made.testAttachFile = testAttachFile
         drafts[host] = made
         return made
     }

@@ -128,6 +128,8 @@ struct ShellView: View {
             app.setShown(sceneID, report.session, hosts: hosts)
         }
         .onChange(of: draftHostsKey) { newSessionDrafts.prune(draftHosts) }
+        // Before any New Session can open: its drafts' Files then attach the UI test's file (#909).
+        .onAppear { newSessionDrafts.testAttachFile = app.testAttachFile }
         .onDisappear {
             app.setShown(sceneID, nil, hosts: hosts)
             newSessionDrafts.removeAll()

@@ -89,6 +89,21 @@ import UniformTypeIdentifiers
         #expect(loaded.failed == 2)
     }
 
+    /// iOS drop (#909): a drop is taken only when it carries an attachable item; text stays with the field.
+    @Test func aDropTakesOnlyItsAttachableItemsInOrder() {
+        let png = Self.provider(.png, Data([1])), text = Self.provider(.plainText, Data([2])), pdf = Self.provider(.pdf, Data([3]))
+        #expect(AttachmentItemProviders.attachable([png, text, pdf]) == [png, pdf])
+        #expect(AttachmentItemProviders.attachable([text]).isEmpty)
+        #expect(AttachmentItemProviders.attachable([]).isEmpty)
+    }
+
+    @Test func droppedImagesAreNamedAsDropped() async {
+        let files = Self.files()
+        defer { try? FileManager.default.removeItem(at: files.root) }
+        let loaded = await AttachmentItemProviders.load([Self.provider(.png, Data([1]))], into: files, as: .dropped)
+        #expect(loaded.sources == [.data(Data([1]), name: "Dropped Image.png", mimeType: "image/png")])
+    }
+
     @Test func photosAreNamedByTypeAndNumbered() {
         #expect(AttachmentItemProviders.photo(Data([1]), type: .heic, index: 0)
             == .data(Data([1]), name: "Photo.heic", mimeType: "image/heic"))

@@ -176,6 +176,59 @@ final class PendingTransport: AttachmentTransport {
         #expect(transport.recorded.withLock { $0.discards.isEmpty })
     }
 
+    // MARK: A scene's drafts (iOS, #909)
+
+    /// The scene's draft on `.local`, holding one staged picture.
+    func sceneDraft(in drafts: NewSessionDrafts) async throws -> NewSessionDraft {
+        source.projects = [app, site]
+        source.attachmentTransport = transport
+        let draft = try #require(drafts.draft(on: .local, source: source, requested: app.id, selected: nil))
+        await attach(draft)
+        return draft
+    }
+
+    @Test func aSceneDraftDroppedWithItsProjectDiscardsWhatItStaged() async throws {
+        let drafts = NewSessionDrafts()
+        let draft = try await sceneDraft(in: drafts)
+        drafts.prune([.local: .init(source: source, projects: [site.id])])
+        #expect(drafts.drafts.isEmpty)
+        await closed(draft)
+        #expect(transport.recorded.withLock { $0.discards } == [AttachmentDiscardPendingParams(projectID: app.id, agentID: draft.pendingAgent)])
+    }
+
+    /// Waits for a dropped draft's close: its chips go at once, then its discard is answered.
+    func closed(_ draft: NewSessionDraft) async {
+        await expectEventually("the dropped draft's chips go") { draft.composerDraft.attachments.items.isEmpty }
+        await draft.settled()
+    }
+
+    @Test func theScenesDraftsGoingDiscardWhatTheyStaged() async throws {
+        let drafts = NewSessionDrafts()
+        let draft = try await sceneDraft(in: drafts)
+        drafts.removeAll()
+        #expect(drafts.drafts.isEmpty)
+        await closed(draft)
+        #expect(transport.recorded.withLock { $0.discards.map(\.agentID) } == [draft.pendingAgent])
+    }
+
+    @Test func aSceneDraftReusedOnAnotherProjectMovesItsFiles() async throws {
+        let drafts = NewSessionDrafts()
+        let draft = try await sceneDraft(in: drafts)
+        #expect(drafts.draft(on: .local, source: source, requested: site.id, selected: nil) === draft)
+        await draft.settled()
+        #expect(transport.recorded.withLock { $0.moves } == [AttachmentMovePendingParams(agentID: draft.pendingAgent, fromProjectID: app.id, toProjectID: site.id)])
+        #expect(transport.recorded.withLock { $0.discards.isEmpty })
+    }
+
+    @Test func theScenesUITestFileStandsInForThePickerInEveryDraft() throws {
+        let file = URL(filePath: "/tmp/attach.png")
+        let drafts = NewSessionDrafts(testAttachFile: file)
+        source.projects = [app, site]
+        let draft = try #require(drafts.draft(on: .local, source: source, requested: app.id, selected: nil))
+        #expect(draft.attachmentsInput.testAttachFile == file)
+        #expect(NewSessionDrafts().draft(on: .local, source: source, requested: app.id, selected: nil)?.attachmentsInput.testAttachFile == nil)
+    }
+
     // MARK: Create
 
     /// ↵ in the composer: the draft's press, then its send.

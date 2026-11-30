@@ -12,10 +12,10 @@ final class NewSessionUITests: PercolatorCompanionUITestCase {
     }
 
     /// Paired with a fixture (the recorded fake `claude` answers the first prompt), its sessions listed.
-    private func launch(projects: FixtureSpec.Group? = nil) async throws -> XCUIApplication {
+    private func launch(projects: FixtureSpec.Group? = nil, attachFile: URL? = nil) async throws -> XCUIApplication {
         let fixture = try await startFixture(
             FixtureSpec(project: "demo", sessions: ["main", "feature"], group: projects, fakeClaudeTurn: .text))
-        let app = launchApp(pairedWith: fixture)
+        let app = launchApp(pairedWith: fixture, attachFile: attachFile)
         XCTAssertTrue(element(app, "session-row-feature").waitForExistence(timeout: 30))
         return app
     }
@@ -75,5 +75,35 @@ final class NewSessionUITests: PercolatorCompanionUITestCase {
         XCTAssertFalse(element(app, "project-page").exists, "the + doesn't open the project page")
         create(app)
         assertNewSessionSelected(app)
+    }
+
+    /// Attachments in New Session (#909): the + menu's Files (the picker stood in by the launch seam) stages the file
+    /// under the draft's pending agent before any session exists; Send creates the session with it on the first prompt.
+    func testAFileAttachedInNewSessionIsOnTheCreatedSessionsFirstPrompt() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "ui-new-session-\(UUID().uuidString).png")
+        let size = CGSize(width: 64, height: 48)
+        try UIGraphicsImageRenderer(size: size).pngData { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }.write(to: file)
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        let app = try await launch(projects: FixtureSpec.Group(name: "Work", projects: ["site"]), attachFile: file)
+        let plus = element(app, "new-session-site")
+        XCTAssertTrue(plus.waitForExistence(timeout: 10), app.debugDescription)
+        plus.tap()
+        XCTAssertTrue(element(app, "palette-new-session-project").waitForExistence(timeout: 10), app.debugDescription)
+        let add = element(app, "composer-add")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "New Session's composer offers attachments: \(app.debugDescription)")
+        add.tap()
+        let files = element(app, "composer-add-files")
+        XCTAssertTrue(files.waitForExistence(timeout: 5), app.debugDescription)
+        files.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(element(app, "attachment-1").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(element(app, "palette-new-session-error").waitForNonExistence(timeout: 5), app.debugDescription)
+        create(app)
+        assertNewSessionSelected(app)
+        let sent = app.collectionViews["transcript"].firstMatch.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "prompt-attachment-")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 20), "the first prompt shows no attachment: \(app.debugDescription)")
     }
 }

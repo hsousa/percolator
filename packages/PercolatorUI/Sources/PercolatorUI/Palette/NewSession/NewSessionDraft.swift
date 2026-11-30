@@ -33,6 +33,8 @@ import PercolatorProtocol
     @ObservationIgnored public var onRefused: ((String) -> Void)?
     /// "Set up <provider>…" from the account menu (the app's Settings); nil offers none.
     @ObservationIgnored public var onSetUp: (@MainActor (ProviderID) -> Void)?
+    /// UI-test seam (`-PercolatorUITestAttachFile`, #909): the composer's Files / Add Files… attaches this without the picker.
+    @ObservationIgnored public var testAttachFile: URL?
     @ObservationIgnored let source: any NewSessionSource
     /// The composer's own state (text, caret, popover), kept with the draft so a reopened palette shows it again.
     @ObservationIgnored let composer: ComposerModel
@@ -168,7 +170,8 @@ import PercolatorProtocol
     public var attachmentsInput: ComposerAttachmentsInput {
         ComposerAttachmentsInput(
             draft: composerDraft, previews: nil,
-            previewFile: { _, source in if case .file(let url)? = source { url } else { nil } })
+            previewFile: { _, source in if case .file(let url)? = source { url } else { nil } },
+            testAttachFile: testAttachFile)
     }
 
     /// The core agent id the staged files are under and the next create claims (a UUID minted with the draft).

@@ -235,8 +235,7 @@ final class ComposerUITextView: UITextView {
     override func paste(_ sender: Any?) {
         guard isEditable else { return }
         if let onPasteAttachments {
-            let providers = UIPasteboard.general.itemProviders
-                .filter { AttachmentPasteRule.attachableType($0.registeredTypeIdentifiers) != nil }
+            let providers = AttachmentItemProviders.attachable(UIPasteboard.general.itemProviders)
             if !providers.isEmpty {
                 onPasteAttachments(providers)
                 return

@@ -76,8 +76,21 @@ extension Composer {
                 .accessibilityHidden(true)
         }
         #else
-        // iOS drop: none yet (#437).
+        // iOS drop: on the capsule itself (`dropHandling`): an overlay would take the field's touches.
         EmptyView()
+        #endif
+    }
+
+    /// iOS (#909): files and images dropped anywhere on the capsule, the field included (`ComposerDropDelegate`). Mac:
+    /// `dropTarget`.
+    func dropHandling(_ content: some View) -> some View {
+        #if os(iOS)
+        let delegate = ComposerDropDelegate(
+            isEnabled: canAttach, targeted: { dropTargeted = $0 },
+            onDrop: { providers in attach(loading: { await AttachmentItemProviders.load(providers, into: .shared, as: .dropped) }) })
+        return content.onDrop(of: [.item], delegate: delegate)
+        #else
+        content
         #endif
     }
 

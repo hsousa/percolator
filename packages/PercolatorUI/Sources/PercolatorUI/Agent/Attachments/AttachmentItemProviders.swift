@@ -10,24 +10,37 @@ enum AttachmentItemProviders {
         var failed = 0
     }
 
-    /// Each attachable provider in order: an image as its bytes ("Pasted Image.<ext>"), anything else as a copy in `files`.
-    @MainActor static func load(_ providers: [NSItemProvider], into files: ImportedFiles) async -> Loaded {
+    /// How the providers came: names an image's bytes.
+    enum Origin {
+        case pasted, dropped
+    }
+
+    /// The providers a paste or drop attaches, in order (`AttachmentPasteRule`): text, links and private data aren't.
+    static func attachable(_ providers: [NSItemProvider]) -> [NSItemProvider] {
+        providers.filter { AttachmentPasteRule.attachableType($0.registeredTypeIdentifiers) != nil }
+    }
+
+    /// Each attachable provider in order: an image as its bytes ("Pasted Image.<ext>" / "Dropped Image.<ext>"), anything else
+    /// as a copy in `files`.
+    @MainActor static func load(_ providers: [NSItemProvider], into files: ImportedFiles, as origin: Origin = .pasted) async -> Loaded {
         var loaded = Loaded()
         for provider in providers {
             guard let type = AttachmentPasteRule.attachableType(provider.registeredTypeIdentifiers) else { continue }
             let source = type.conforms(to: .image)
-                ? await image(provider, type: type) : await file(provider, type: type, into: files)
+                ? await image(provider, type: type, origin: origin) : await file(provider, type: type, into: files)
             if let source { loaded.sources.append(source) } else { loaded.failed += 1 }
         }
         return loaded
     }
 
-    @MainActor private static func image(_ provider: NSItemProvider, type: UTType) async -> UploadSource? {
-        await withCheckedContinuation { continuation in
+    @MainActor private static func image(_ provider: NSItemProvider, type: UTType, origin: Origin) async -> UploadSource? {
+        let stem = switch origin {
+        case .pasted: String(localized: "Pasted Image", bundle: #bundle)
+        case .dropped: String(localized: "Dropped Image", bundle: #bundle)
+        }
+        return await withCheckedContinuation { continuation in
             _ = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { @Sendable data, _ in
-                continuation.resume(returning: data.map {
-                    .data($0, name: named(String(localized: "Pasted Image", bundle: #bundle), type), mimeType: mimeType(type))
-                })
+                continuation.resume(returning: data.map { .data($0, name: named(stem, type), mimeType: mimeType(type)) })
             }
         }
     }

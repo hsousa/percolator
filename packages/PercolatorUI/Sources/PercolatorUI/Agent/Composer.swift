@@ -342,7 +342,7 @@ struct Composer: View {
 
     /// The glass bubble: notice, failure, attachment strip, field, then the toolbar row.
     private func capsule(slashAnchor: Int?) -> some View {
-        VStack(alignment: .leading, spacing: ComposerMetrics.inputGap) {
+        dropHandling(VStack(alignment: .leading, spacing: ComposerMetrics.inputGap) {
             if let notice {
                 ComposerNoticeView(notice: notice, onChoose: { apply($0.settings) })
                     .transition(.opacity)
@@ -368,7 +368,7 @@ struct Composer: View {
             if hasToolbarRow { toolbarRow }
         }
         .padding(Spacing.l)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .glassEffect(.regular, in: .rect(cornerRadius: 20)))
         // Outside the glass, so the capsule's height eases with the strip instead of jumping while the strip slides.
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: isTurnActive)

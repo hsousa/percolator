@@ -71,6 +71,8 @@ actor ShellEnvironment {
         let fingerprint: [String: Date?]
         let at: ContinuousClock.Instant
         let failure: CaptureFailure?
+        /// A failed capture's: the last successful capture's environment (what it serves), nil when none succeeded yet.
+        var lastGood: [String: String]?
         var failed: Bool { failure != nil }
     }
 
@@ -125,19 +127,22 @@ actor ShellEnvironment {
             environment: cached.environment, isCurrent: inFlight == nil && isCurrent(cached), failure: cached.failure)
     }
 
-    /// The captured environment, or `fallback()` if the shell failed or took longer than `timeout`. Captured again when a
-    /// startup file changed since, or the capture is older than `maxAge`
-    /// (a failed capture's fallback is only kept for `retryAfter`, so a transient failure heals).
+    /// The captured environment. When the shell fails or takes longer than `timeout`: the last successful capture if there
+    /// was one (#1116: a transient failure, such as a hung directory service, must not hide the person's tools), else
+    /// `fallback()`. Captured again when a startup file changed since, or the capture is older than `maxAge`
+    /// (a failed capture is only kept for `retryAfter`, so a transient failure heals).
     func environment() async -> [String: String] {
         if let cached, isCurrent(cached) { return cached.environment }
         if let inFlight { return await inFlight.value.environment }
         // The fingerprint is taken before the capture: an edit that lands while the shell runs triggers another capture.
         let before = fingerprint()
         let now = self.now
+        let lastGood = cached.flatMap { $0.failed ? $0.lastGood : $0.environment }
         let task = Task {
             switch await self.captureResult() {
             case let .success(captured): Capture(environment: captured, fingerprint: before, at: now(), failure: nil)
-            case let .failure(failure): Capture(environment: Self.fallback(), fingerprint: before, at: now(), failure: failure)
+            case let .failure(failure):
+                Capture(environment: lastGood ?? Self.fallback(), fingerprint: before, at: now(), failure: failure, lastGood: lastGood)
             }
         }
         inFlight = task
@@ -262,13 +267,18 @@ actor ShellEnvironment {
         return environment
     }
 
-    /// Enough to find Claude in its usual install locations when the shell can't be read.
-    static func fallback() -> [String: String] {
-        let home = NSHomeDirectory()
+    /// Version managers' shim directories (mise, asdf, volta), relative to the home directory: an agent CLI installed
+    /// with a managed Node lives behind one of them, outside every system directory (#1116).
+    static let versionManagerShims = [".local/share/mise/shims", ".asdf/shims", ".volta/bin"]
+
+    /// Enough to find the agent CLIs in their usual install locations when no capture of the shell ever succeeded: the
+    /// native installer's `~/.local/bin`, the version managers' shims that exist, Homebrew, the system.
+    static func fallback(home: String = NSHomeDirectory()) -> [String: String] {
+        let shims = versionManagerShims.map { "\(home)/\($0)" }.filter { FileManager.default.fileExists(atPath: $0) }
+        let path = ["\(home)/.local/bin"] + shims + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         return [
             "HOME": home, "USER": NSUserName(), "LOGNAME": NSUserName(), "SHELL": loginShell(),
-            "TMPDIR": NSTemporaryDirectory(),
-            "PATH": "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "TMPDIR": NSTemporaryDirectory(), "PATH": path.joined(separator: ":"),
         ]
     }
 

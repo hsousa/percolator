@@ -351,6 +351,43 @@ extension ShellEnvironmentTests {
         #expect(await environment.environment()["FROM_RC"] == "yes")
     }
 
+    /// A capture that fails after one succeeded keeps the last good environment (#1116): the fallback's PATH lacks the
+    /// person's tools, so a transient failure (a hung directory service) would otherwise hide every agent CLI.
+    @Test(.timeLimit(.minutes(1)))
+    func aFailedCaptureKeepsTheLastGoodEnvironment() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let flag = temp.url.appending(path: "ran").path
+        // Works the first time, fails (exit 1) afterwards.
+        let shell = try fakeShell(in: temp, body: #"if [ -e '\#(flag)' ]; then exit 1; fi; touch '\#(flag)'; export FROM_RC=yes; eval "$4""#)
+        let clock = TestClock()
+        let environment = ShellEnvironment(shell: shell, startupFiles: [], maxAge: .seconds(60), now: { clock.now })
+        #expect(await environment.environment()["FROM_RC"] == "yes")
+        clock.advance(.seconds(61))
+        #expect(await environment.environment()["FROM_RC"] == "yes")
+        let known = await environment.known()
+        #expect(known.environment["FROM_RC"] == "yes")
+        #expect(known.failure == .exited(.exited(1)))
+        // Failing again (past `retryAfter`) still serves the last good one, not the failed capture's own fallback.
+        clock.advance(.seconds(31))
+        #expect(await environment.environment()["FROM_RC"] == "yes")
+    }
+
+    /// The fallback PATH adds the version-manager shim directories that exist (#1116), in front of the system ones.
+    @Test func theFallbackAddsVersionManagerShimsThatExist() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let home = temp.url.path
+        try FileManager.default.createDirectory(atPath: home + "/.local/share/mise/shims", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: home + "/.volta/bin", withIntermediateDirectories: true)
+        let path = try #require(ShellEnvironment.fallback(home: home)["PATH"]).split(separator: ":").map(String.init)
+        #expect(path.contains(home + "/.local/share/mise/shims"))
+        #expect(path.contains(home + "/.volta/bin"))
+        #expect(!path.contains(home + "/.asdf/shims"))
+        #expect(try #require(path.firstIndex(of: home + "/.local/share/mise/shims")) < #require(path.firstIndex(of: "/usr/bin")))
+        #expect(path.first == home + "/.local/bin")
+    }
+
     /// `known()` never runs the shell: the fallback (not current) before any capture, then the capture, current until
     /// it ages past `maxAge`.
     @Test(.timeLimit(.minutes(1)))

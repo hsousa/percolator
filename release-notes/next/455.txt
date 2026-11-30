@@ -1,1 +1,1 @@
-FIXED: Agents no longer stay unavailable after a slow login shell; the daemon retries until it reads PATH. (#455)
+FIXED: A slow or failing login shell no longer hides agents: the last PATH read is kept while it retries. (#455, #1116)

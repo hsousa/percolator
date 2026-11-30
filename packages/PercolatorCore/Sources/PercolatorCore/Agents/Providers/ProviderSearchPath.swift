@@ -12,18 +12,29 @@ enum ProviderSearchPath {
         return summary(path: environment["PATH"])
     }
 
-    /// A CLI not found on a fallback PATH (the login-shell capture failed) is reported as that failure: the fallback's
-    /// PATH isn't the person's, so "not found" would mislead.
+    /// A CLI not found on the PATH of a failed login-shell capture is reported as that failure, kind and reason (the
+    /// reason is also a launch's `launchFailed` and a create's `providerUnavailable` message, #1116): that PATH may not be
+    /// the person's, so "not found, set the binary path" would mislead.
     /// A configured binary path that doesn't resolve (no `searchedPath`) stays `notFound`: PATH played no part.
     static func naming(_ failure: ShellEnvironment.CaptureFailure?, in info: ProviderInfo) -> ProviderInfo {
-        guard info.unavailableKind == .notFound, info.searchedPath != nil, let failure else { return info }
+        guard info.unavailableKind == .notFound, info.searchedPath != nil, let failure,
+              let reason = unavailableReason(failure, displayName: info.displayName) else { return info }
         var named = info
-        switch failure {
-        case .timedOut: named.unavailableKind = .captureTimedOut
-        case .cancelled: return info
-        case .launch, .exited, .noMarker, .undecodable: named.unavailableKind = .captureFailed
-        }
+        named.unavailableKind = failure == .timedOut ? .captureTimedOut : .captureFailed
+        named.unavailableReason = reason
         return named
+    }
+
+    /// Why `displayName` can't be found when the login-shell capture failed with `failure`; nil for a cancellation (no
+    /// failure of the shell).
+    static func unavailableReason(_ failure: ShellEnvironment.CaptureFailure, displayName: String) -> String? {
+        switch failure {
+        case .cancelled: nil
+        case .timedOut:
+            "Can't find \(displayName): your login shell took too long to start, so its PATH isn't known. Percolator keeps retrying."
+        case .launch, .exited, .noMarker, .undecodable:
+            "Can't find \(displayName): your login shell failed (\(failure)), so its PATH isn't known. Percolator keeps retrying."
+        }
     }
 
     /// A file the CLI can be run from: executable and not a directory (a searchable directory is "executable" too, and

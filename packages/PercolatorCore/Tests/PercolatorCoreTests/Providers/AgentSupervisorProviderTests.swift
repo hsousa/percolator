@@ -261,6 +261,24 @@ private struct OverlayProvider: AgentProvider {
         #expect(stored.agents[0].conversationID == nil)
     }
 
+    /// A binary missing from a failed capture's PATH is the shell's failure, not a setting to fix (#1116).
+    @Test(.timeLimit(.minutes(1)))
+    func aMissingBinaryOnAFailedCaptureSaysTheShellFailed() async throws {
+        let f = try await ManagerFixture.make(
+            environment: { ["PATH": "/nonexistent-bin"] },
+            knownEnvironment: { KnownEnvironment(environment: ["PATH": "/nonexistent-bin"], isCurrent: true, failure: .timedOut) })
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        // After the create (its config names the fake): now nothing is configured, so PATH is searched.
+        try "{}".write(to: f.paths.configFile, atomically: true, encoding: .utf8)
+        let error = await #expect(throws: ProtocolError.self) {
+            try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "go"))
+        }
+        let expected = try #require(ProviderSearchPath.unavailableReason(.timedOut, displayName: "Claude"))
+        #expect(error == ProtocolError(code: .launchFailed, message: expected))
+        #expect(await f.store.session(session.id)?.agents[0].lastExit?.message == expected)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aProviderThatResolvesNoBinaryFailsTheLaunchWhateverClaudeWouldSay() async throws {
         var provider = RecordingProvider(log: ProviderCallLog())

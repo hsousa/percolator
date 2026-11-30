@@ -4,7 +4,7 @@ How-it-works for `packages/PercolatorCore/Sources/PercolatorCore/Agents/`. Invar
 
 ## Environment capture retry (#455, #457)
 
-Failed capture (#455): `CaptureFailure` kind logged with duration (category `environment`), `KnownEnvironment.failure`; the capture task publishes the fallback, then retries on `clock` (30 s doubling, 5 min cap; first delay >= `retryAfter` 30 s) holding `environmentCapture`; `startProviderRechecks` every 5 min. `providers.check` (`checkProviders`, #457): cancels the retry task, `invalidateEnvironment` (`ShellEnvironment.invalidate`: cache stale, in-flight capture joined), captures, publishes, answers the list; still failing -> retry loop restarts at its 30 s wait.
+Failed capture (#455): `CaptureFailure` kind logged with duration (category `environment`), `KnownEnvironment.failure`; the failed capture serves the last successful one (`Capture.lastGood`, #1116), else `fallback()`; the capture task publishes it, then retries on `clock` (30 s doubling, 5 min cap; first delay >= `retryAfter` 30 s) holding `environmentCapture`; `startProviderRechecks` every 5 min. `providers.check` (`checkProviders`, #457): cancels the retry task, `invalidateEnvironment` (`ShellEnvironment.invalidate`: cache stale, in-flight capture joined), captures, publishes, answers the list; still failing -> retry loop restarts at its 30 s wait.
 
 ## Woken turns (#484)
 

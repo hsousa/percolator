@@ -178,6 +178,25 @@ private actor ScriptedShell {
         await agents.refreshProviders()
         let claude = try #require(await f.store.providers.first { $0.id == .claude })
         #expect(claude.unavailableKind == kind)
+        #expect(claude.unavailableReason == ProviderSearchPath.unavailableReason(failure, displayName: "Claude"))
+        await agents.shutdown()
+    }
+
+    /// What a create checks (`providerInfo(_:project:)`, its `providerUnavailable` message) names a failed capture too
+    /// (#1116), never "set claude.binaryPath".
+    @Test(.timeLimit(.minutes(1)))
+    func aCreateOnAFailedCaptureSaysTheShellFailed() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        try "{}".write(to: f.paths.configFile, atomically: true, encoding: .utf8)
+        let shell = ScriptedShell(failures: 1, landed: ["PATH": "/usr/bin"])
+        let agents = Self.agents(f, clock: ManualClock(), shell: shell)
+        let info = await agents.providerInfo(.claude, project: nil)
+        #expect(info.unavailableKind == .captureTimedOut)
+        let reason = try #require(info.unavailableReason)
+        #expect(reason == ProviderSearchPath.unavailableReason(.timedOut, displayName: "Claude"))
+        #expect(reason.contains("login shell"))
+        #expect(!reason.contains("binaryPath"))
         await agents.shutdown()
     }
 
@@ -223,12 +242,16 @@ private actor ScriptedShell {
 
     /// A configured path that doesn't resolve stays `notFound` even on a failed capture's fallback: PATH played no part.
     @Test func aConfiguredPathMissIsNeverACaptureFailure() {
-        let configured = ProviderInfo(id: .claude, displayName: "Claude", available: false, unavailableKind: .notFound)
+        let configured = ProviderInfo(
+            id: .claude, displayName: "Claude", available: false, unavailableReason: "set it", unavailableKind: .notFound)
         #expect(ProviderSearchPath.naming(.timedOut, in: configured).unavailableKind == .notFound)
+        #expect(ProviderSearchPath.naming(.timedOut, in: configured).unavailableReason == "set it")
         var searched = configured
         searched.searchedPath = ["/usr/bin"]
         #expect(ProviderSearchPath.naming(.timedOut, in: searched).unavailableKind == .captureTimedOut)
+        #expect(ProviderSearchPath.naming(.timedOut, in: searched).unavailableReason == ProviderSearchPath.unavailableReason(.timedOut, displayName: "Claude"))
         #expect(ProviderSearchPath.naming(.cancelled, in: searched).unavailableKind == .notFound)
+        #expect(ProviderSearchPath.naming(.cancelled, in: searched).unavailableReason == "set it")
         #expect(ProviderSearchPath.naming(nil, in: searched).unavailableKind == .notFound)
     }
 

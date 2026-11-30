@@ -221,6 +221,7 @@ actor AgentSupervisor {
         }
         // Before the shutdown check below: nothing may suspend between it and `runner(for:in:)`.
         let launchInfo = await provider.info(config: config, environment: agentEnvironment)
+        let knownEnvironment = knownEnvironment
         do {
             // Shutdown may have run during the awaits above; it only stops runners that exist by now, so no
             // runner may be created after this check (nothing suspends between it and `runner(for:in:)`).
@@ -229,7 +230,11 @@ actor AgentSupervisor {
             let sessionID = session.id
             let launch: AgentRunner.SettingsLauncher = {
                 guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else {
-                    throw ProtocolError(code: .launchFailed, message: provider.missingBinaryMessage)
+                    // A binary missing from a failed capture's PATH is worded as that failure (#1116). Read only here: an
+                    // injected environment answers `knownEnvironment` by running again, and a launch that finds its
+                    // binary must not (#1118).
+                    let named = ProviderSearchPath.naming(await knownEnvironment().failure, in: launchInfo)
+                    throw ProtocolError(code: .launchFailed, message: named.unavailableReason ?? provider.missingBinaryMessage)
                 }
                 let conversation: ConversationStart
                 if let conversationID = storedID ?? mintedID, await self.canResume(conversationID, provider: provider, history: history, stored: storedID != nil) {
@@ -324,7 +329,10 @@ actor AgentSupervisor {
     /// config: resolved in the agent environment without an account overlay (the binary question is separate from the
     /// account's). `ProviderInfo.unknown` for an unregistered id.
     func providerInfo(_ id: ProviderID, project: Project?) async -> ProviderInfo {
-        await providerInfo(id, project: project, base: await environment())
+        let info = await providerInfo(id, project: project, base: await environment())
+        // The capture failure only words a binary not found (#1116); read only then, like the launch (#1118).
+        guard info.unavailableKind == .notFound else { return info }
+        return ProviderSearchPath.naming(await knownEnvironment().failure, in: info)
     }
 
     /// `providerInfo(_:project:)` in the base environment `base`.
@@ -440,7 +448,7 @@ actor AgentSupervisor {
                 guard let self, await self.environmentCaptured(captured, failure: failure) else { return }
                 let delay = Self.captureRetryDelay(attempt: attempt)
                 Self.logger.notice(
-                    "Providers use the fallback PATH (login shell \(failure?.description ?? "failed", privacy: .public)); capturing again in \(delay, privacy: .public)")
+                    "Providers use the last captured or the fallback PATH (login shell \(failure?.description ?? "failed", privacy: .public)); capturing again in \(delay, privacy: .public)")
                 attempt += 1
                 do { try await clock.sleep(for: delay) } catch { return }
             }

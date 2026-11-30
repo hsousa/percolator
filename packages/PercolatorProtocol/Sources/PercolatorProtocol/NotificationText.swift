@@ -1,0 +1,171 @@
+import Foundation
+
+/// A host notification's words (#177): THE text both the Mac's banners (PercolatorUI `NotificationContent`) and a
+/// host's phone pushes (#1126, ADR 0033) show, so a push never says it differently. Pure.
+public struct NotificationText: Equatable, Sendable {
+    public var title: String
+    public var body: String
+    /// Names the source under the title; empty: none. Always set for a terminal's (its title is any text the terminal
+    /// sent, so alone it could pose as an agent or host notification).
+    public var subtitle: String
+
+    public init(title: String, body: String, subtitle: String = "") {
+        self.title = title
+        self.body = body
+        self.subtitle = subtitle
+    }
+
+    /// What the words are made of: the notification and the names its reader resolves.
+    public struct Facts: Equatable, Sendable {
+        public var kind: NotificationKind
+        public var sessionName: String
+        public var projectName: String
+        /// The host's name for a remote host (prefixes the title); nil for This Mac.
+        public var hostName: String?
+        /// `stopped`: the exit message; `waiting` on an approval: the request's short detail.
+        public var detail: String?
+        /// `waiting` on an approval: its tool.
+        public var tool: String?
+        /// `waiting` carries an approval (else it is a question or any other wait).
+        public var hasApproval: Bool
+        public var limitKind: AgentLimit.Kind?
+        public var resetsAt: Date?
+        /// `terminal`: the terminal's sanitized title; `browserApproval`: the site.
+        public var title: String?
+        /// `terminal`: the terminal's sanitized body; `reported*`: the summary.
+        public var body: String?
+
+        public init(
+            kind: NotificationKind, sessionName: String, projectName: String, hostName: String? = nil, detail: String? = nil,
+            tool: String? = nil, hasApproval: Bool = false, limitKind: AgentLimit.Kind? = nil, resetsAt: Date? = nil,
+            title: String? = nil, body: String? = nil
+        ) {
+            self.kind = kind
+            self.sessionName = sessionName
+            self.projectName = projectName
+            self.hostName = hostName
+            self.detail = detail
+            self.tool = tool
+            self.hasApproval = hasApproval
+            self.limitKind = limitKind
+            self.resetsAt = resetsAt
+            self.title = title
+            self.body = body
+        }
+
+        /// `notification`'s facts with names and details from `session` (the host's or the mirror's current state): the
+        /// `stopped` exit message is the first agent's; a `waiting` approval's tool and detail come from its agent while
+        /// that agent still holds the request, else none.
+        public init(_ notification: HostNotification, session: Session, projectName: String, hostName: String?) {
+            let pending = notification.approval.flatMap { approval in
+                session.agents.first { $0.id == approval.agent }?.pendingRequest.flatMap { $0.requestID == approval.request ? $0 : nil }
+            }
+            let detail: String? = switch notification.kind {
+            case .stopped: session.agents.lazy.compactMap { $0.lastExit?.message }.first
+            case .waiting: pending?.detail
+            case .finished, .limitReached, .limitReset, .terminal, .browserApproval, .reportedDone, .reportedBlocked, .reportedFailed,
+                .reportedHandoff: nil
+            }
+            self.init(
+                kind: notification.kind, sessionName: session.name, projectName: projectName, hostName: hostName, detail: detail,
+                tool: pending?.tool, hasApproval: notification.approval != nil, limitKind: notification.limitKind,
+                resetsAt: notification.resetsAt, title: notification.title, body: notification.body)
+        }
+    }
+
+    /// The words for `facts`; a limit's reset time is said as of `now` in `locale`/`timeZone`.
+    public static func make(
+        _ facts: Facts, now: Date = .now, locale: Locale = .autoupdatingCurrent, timeZone: TimeZone = .autoupdatingCurrent
+    ) -> NotificationText {
+        switch facts.kind {
+        case .terminal: return terminal(facts)
+        case .browserApproval: return site(facts)
+        default: break
+        }
+        var title = facts.projectName.isEmpty ? facts.sessionName : "\(facts.projectName) · \(facts.sessionName)"
+        if let hostName = facts.hostName { title = "\(hostName) · \(title)" }
+        let body: String = switch facts.kind {
+        case .waiting where facts.hasApproval: approvalBody(tool: facts.tool ?? String(localized: "a tool"), detail: facts.detail)
+        case .waiting: String(localized: "Waiting for you.")
+        case .finished: String(localized: "Finished.")
+        case .stopped: facts.detail ?? String(localized: "Stopped.")
+        case .limitReached: limitBody(kind: facts.limitKind, resetsAt: facts.resetsAt, now: now, locale: locale, timeZone: timeZone)
+        case .limitReset: String(localized: "Limit reset. You can continue.")
+        case .reportedDone: reportBody(String(localized: "Done"), summary: facts.body)
+        case .reportedBlocked: reportBody(String(localized: "Blocked"), summary: facts.body)
+        case .reportedFailed: reportBody(String(localized: "Failed"), summary: facts.body)
+        case .reportedHandoff: reportBody(String(localized: "Your turn"), summary: facts.body)
+        case .terminal, .browserApproval: ""
+        }
+        return NotificationText(title: title, body: body)
+    }
+
+    /// "Approval needed: Bash · touch x" (the detail clipped), or just the tool.
+    public static func approvalBody(tool: String, detail: String?) -> String {
+        guard let detail = detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty else {
+            return String(localized: "Approval needed: \(tool)")
+        }
+        let short = detail.count > 120 ? String(detail.prefix(120)) + "…" : detail
+        return String(localized: "Approval needed: \(tool) · \(short)")
+    }
+
+    /// "Blocked: Needs the key", or "Blocked." without a summary. The summary is the daemon's trimmed one-liner.
+    public static func reportBody(_ state: String, summary: String?) -> String {
+        guard let summary = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else { return state + "." }
+        return "\(state): \(summary)"
+    }
+
+    /// "Weekly limit reached. Resets at Wed 3:00 PM.": the reset time as the banner gives it (`resetTime`), two
+    /// sentences localised separately.
+    public static func limitBody(
+        kind: AgentLimit.Kind?, resetsAt: Date?, now: Date = .now,
+        locale: Locale = .autoupdatingCurrent, timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        let reached = switch kind {
+        case .session: String(localized: "Session limit reached.")
+        case .weekly: String(localized: "Weekly limit reached.")
+        case .other, nil: String(localized: "Usage limit reached.")
+        }
+        guard let resetsAt else { return reached }
+        let time = resetTime(resetsAt, now: now, locale: locale, timeZone: timeZone)
+        return reached + " " + String(localized: "Resets at \(time).")
+    }
+
+    /// The time alone for a reset later today, else with the weekday (a weekly reset is days away). The limit banner
+    /// says it the same way.
+    public static func resetTime(_ date: Date, now: Date, locale: Locale, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour().minute()
+        if !calendar.isDate(date, inSameDayAs: now) { style = style.weekday(.abbreviated) }
+        return date.formatted(style)
+    }
+
+    /// A terminal's: its own title (else the session's name, else "Terminal") over its body, the source as subtitle.
+    /// Both are the daemon-sanitized text the terminal sent, shown as plain text.
+    static func terminal(_ facts: Facts) -> NotificationText {
+        let supplied = [facts.title, facts.sessionName]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+        var title = supplied ?? String(localized: "Terminal")
+        let name = facts.sessionName.trimmingCharacters(in: .whitespacesAndNewlines)
+        var subtitle = name.isEmpty ? String(localized: "Terminal") : String(localized: "\(name) · Terminal")
+        if let hostName = facts.hostName {
+            title = "\(hostName) · \(title)"
+            subtitle = "\(hostName) · \(subtitle)"
+        }
+        return NotificationText(title: title, body: facts.body ?? "", subtitle: subtitle)
+    }
+
+    /// A browser site approval (#321): "Allow <site>?" over the session and project it is for.
+    static func site(_ facts: Facts) -> NotificationText {
+        let site = facts.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var title = site.isEmpty ? String(localized: "Allow this site?") : String(localized: "Allow \(site)?")
+        var body = facts.projectName.isEmpty ? facts.sessionName : "\(facts.sessionName) · \(facts.projectName)"
+        if let hostName = facts.hostName {
+            title = "\(hostName) · \(title)"
+            body = "\(hostName) · \(body)"
+        }
+        return NotificationText(title: title, body: body)
+    }
+}

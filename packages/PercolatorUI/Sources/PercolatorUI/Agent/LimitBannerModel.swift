@@ -60,11 +60,7 @@ public struct LimitBannerModel: Equatable, Sendable {
     /// The time alone for a reset later today, else with the weekday (a weekly reset is days away). The notification
     /// body uses it too, so both say a reset time the same way.
     public static func absolute(_ date: Date, now: Date, locale: Locale, timeZone: TimeZone) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
-        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour().minute()
-        if !calendar.isDate(date, inSameDayAs: now) { style = style.weekday(.abbreviated) }
-        return date.formatted(style)
+        NotificationText.resetTime(date, now: now, locale: locale, timeZone: timeZone)
     }
 
     /// The limit the banner shows for `activity`: none while a turn runs (starting one clears the limit anyway).

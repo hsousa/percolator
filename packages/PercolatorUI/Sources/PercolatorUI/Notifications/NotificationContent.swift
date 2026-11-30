@@ -137,96 +137,73 @@ public struct NotificationContent: Equatable, Sendable {
     /// The system category carrying Allow / Deny; set only with an `approval`.
     public var categoryIdentifier: String? { approval == nil ? nil : NotificationAction.approvalCategory }
 
-    /// "Approval needed: Bash · touch x" (the detail clipped), or just the tool.
-    public static func approvalBody(tool: String, detail: String?) -> String {
-        guard let detail = detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty else {
-            return String(localized: "Approval needed: \(tool)", bundle: #bundle)
-        }
-        let short = detail.count > 120 ? String(detail.prefix(120)) + "…" : detail
-        return String(localized: "Approval needed: \(tool) · \(short)", bundle: #bundle)
-    }
+    /// "Approval needed: Bash · touch x" (the detail clipped), or just the tool (`NotificationText`).
+    public static func approvalBody(tool: String, detail: String?) -> String { NotificationText.approvalBody(tool: tool, detail: detail) }
 
-    /// "Blocked: Needs the key", or "Blocked." without a summary. The summary is the daemon's trimmed one-liner.
-    static func reportBody(_ state: String, summary: String?) -> String {
-        guard let summary = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else { return state + "." }
-        return "\(state): \(summary)"
-    }
-
-    /// "Weekly limit reached. Resets at Wed 3:00 PM.": the reset time as the banner gives it (the weekday when it
-    /// isn't today), two sentences localised separately.
+    /// "Weekly limit reached. Resets at Wed 3:00 PM." (`NotificationText`).
     public static func limitBody(
         kind: AgentLimit.Kind?, resetsAt: Date?, now: Date = .now,
         locale: Locale = .autoupdatingCurrent, timeZone: TimeZone = .autoupdatingCurrent
     ) -> String {
-        let reached = switch kind {
-        case .session: String(localized: "Session limit reached.", bundle: #bundle)
-        case .weekly: String(localized: "Weekly limit reached.", bundle: #bundle)
-        case .other, nil: String(localized: "Usage limit reached.", bundle: #bundle)
-        }
-        guard let resetsAt else { return reached }
-        let time = LimitBannerModel.absolute(resetsAt, now: now, locale: locale, timeZone: timeZone)
-        return reached + " " + String(localized: "Resets at \(time).", bundle: #bundle)
+        NotificationText.limitBody(kind: kind, resetsAt: resetsAt, now: now, locale: locale, timeZone: timeZone)
+    }
+
+    /// The words (`NotificationText`, shared with the host's phone pushes) of `notification`.
+    static func text(of notification: SessionNotification, hostName: String?) -> NotificationText {
+        NotificationText.make(NotificationText.Facts(
+            kind: notification.kind.wire, sessionName: notification.sessionName, projectName: notification.projectName,
+            hostName: hostName, detail: notification.detail, tool: notification.tool, hasApproval: notification.approval != nil,
+            limitKind: notification.limitKind, resetsAt: notification.resetsAt, title: notification.title, body: notification.body))
     }
 
     /// A terminal's notification: its own title (else the session's name, else "Terminal") over its body. Both are the
     /// daemon-sanitized text the terminal sent, shown as plain text.
     public static func terminal(from notification: SessionNotification, host: HostRef, hostName: String?) -> NotificationContent {
-        let supplied = [notification.title, notification.sessionName]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty }
-        var title = supplied ?? String(localized: "Terminal", bundle: #bundle)
-        let name = notification.sessionName.trimmingCharacters(in: .whitespacesAndNewlines)
-        var subtitle = name.isEmpty ? String(localized: "Terminal", bundle: #bundle) : String(localized: "\(name) · Terminal", bundle: #bundle)
-        if let hostName {
-            title = "\(hostName) · \(title)"
-            subtitle = "\(hostName) · \(subtitle)"
-        }
+        let text = text(of: notification, hostName: hostName)
         return NotificationContent(
-            host: host, hostName: hostName, sessionID: notification.sessionID, title: title,
-            body: notification.body ?? "", form: .terminal(notification.terminalID), subtitle: subtitle
+            host: host, hostName: hostName, sessionID: notification.sessionID, title: text.title,
+            body: text.body, form: .terminal(notification.terminalID), subtitle: text.subtitle
         )
     }
 
     /// A browser site approval (#321): "Allow <site>?" over the session and project it is for. The site is the daemon's
     /// validated host; tapping opens the session (where the sheet is).
     public static func site(from notification: SessionNotification, host: HostRef, hostName: String?) -> NotificationContent {
-        let site = notification.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var title = site.isEmpty ? String(localized: "Allow this site?", bundle: #bundle) : String(localized: "Allow \(site)?", bundle: #bundle)
-        let name = notification.sessionName
-        var body = notification.projectName.isEmpty ? name : "\(name) · \(notification.projectName)"
-        if let hostName {
-            title = "\(hostName) · \(title)"
-            body = "\(hostName) · \(body)"
-        }
+        let text = text(of: notification, hostName: hostName)
         return NotificationContent(
-            host: host, hostName: hostName, sessionID: notification.sessionID, title: title, body: body, form: .site)
+            host: host, hostName: hostName, sessionID: notification.sessionID, title: text.title, body: text.body, form: .site)
     }
 
     public static func make(from notification: SessionNotification, host: HostRef, hostName: String?) -> NotificationContent {
-        var title = notification.projectName.isEmpty
-            ? notification.sessionName : "\(notification.projectName) · \(notification.sessionName)"
-        if let hostName { title = "\(hostName) · \(title)" }
-        let body: String
         switch notification.kind {
-        case .waiting:
-            body = notification.approval != nil
-                ? approvalBody(tool: notification.tool ?? String(localized: "a tool", bundle: #bundle), detail: notification.detail)
-                : String(localized: "Waiting for you.", bundle: #bundle)
-        case .finished: body = String(localized: "Finished.", bundle: #bundle)
-        case .stopped: body = notification.detail ?? String(localized: "Stopped.", bundle: #bundle)
-        case .limitReached: body = limitBody(kind: notification.limitKind, resetsAt: notification.resetsAt)
-        case .limitReset: body = String(localized: "Limit reset. You can continue.", bundle: #bundle)
-        case .reportedDone: body = reportBody(String(localized: "Done", bundle: #bundle), summary: notification.body)
-        case .reportedBlocked: body = reportBody(String(localized: "Blocked", bundle: #bundle), summary: notification.body)
-        case .reportedFailed: body = reportBody(String(localized: "Failed", bundle: #bundle), summary: notification.body)
-        case .reportedHandoff: body = reportBody(String(localized: "Your turn", bundle: #bundle), summary: notification.body)
         case .terminal: return terminal(from: notification, host: host, hostName: hostName)
         case .browserApproval: return site(from: notification, host: host, hostName: hostName)
+        default: break
         }
+        let text = text(of: notification, hostName: hostName)
         return NotificationContent(
-            host: host, hostName: hostName, sessionID: notification.sessionID, title: title, body: body,
+            host: host, hostName: hostName, sessionID: notification.sessionID, title: text.title, body: text.body,
             approval: notification.approval
         )
+    }
+}
+
+extension SessionNotification.Kind {
+    /// The host's kind this one mirrors.
+    var wire: NotificationKind {
+        switch self {
+        case .waiting: .waiting
+        case .finished: .finished
+        case .stopped: .stopped
+        case .limitReached: .limitReached
+        case .limitReset: .limitReset
+        case .terminal: .terminal
+        case .browserApproval: .browserApproval
+        case .reportedDone: .reportedDone
+        case .reportedBlocked: .reportedBlocked
+        case .reportedFailed: .reportedFailed
+        case .reportedHandoff: .reportedHandoff
+        }
     }
 }
 

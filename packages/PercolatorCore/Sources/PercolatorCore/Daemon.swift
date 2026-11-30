@@ -135,6 +135,8 @@ public final class Daemon: Sendable {
     let remote: RemoteService
     /// Host notifications to subscribed connections (#177).
     let notifier: HostNotifier
+    /// Host notifications to push-registered phones through their relay (#1126, ADR 0033).
+    let pushSender: PushSender
     /// Always present: it listens nowhere while remote access is off (or has no host key), and `remote.configure`
     /// rebinds it live.
     let remoteListener: RemoteListener
@@ -373,12 +375,13 @@ public final class Daemon: Sendable {
             hostCache: hostCache, probers: probers, providers: providers, systemAccountStatus: systemAccountStatus
         )
         let remoteConfig = loader.load(repositoryRoot: nil).config.remote
-        let remote = await Self.makeRemote(
-            paths: paths, database: database, config: remoteConfig, store: store,
-            pushRelays: { loader.load(repositoryRoot: nil).config.pushRelays }
-        ) {
+        let hostName: @Sendable () -> String = {
             HostName.resolve(configured: loader.load(repositoryRoot: nil).config.hostName, computerName: hostSettingsProbes.computerName())
         }
+        let remote = await Self.makeRemote(
+            paths: paths, database: database, config: remoteConfig, store: store,
+            pushRelays: { loader.load(repositoryRoot: nil).config.pushRelays }, hostName: hostName
+        )
         // One gate for every hello, local and remote, so an overridden protocol version is stated the same everywhere.
         let gate = VersionGate(daemonVersion: version, protocolVersion: protocolVersion)
         let shutdownRequests = ShutdownRequests()
@@ -391,6 +394,8 @@ public final class Daemon: Sendable {
         let browserMedia = await browser.media
         let portDiscovery = Self.makePorts(agents: agents, terminals: terminals)
         let notifier = Self.makeNotifier(store: store, hub: hub, terminals: terminals)
+        let pushSender = await Self.makePushSender(
+            notifier: notifier, hub: hub, store: store, remote: remote, browser: browser, hostID: hostID, hostName: hostName)
         await Self.installBrowserApprovals(on: browser, store: store, paths: paths, database: database, ports: portDiscovery,
             notify: { [weak notifier] request in await notifier?.browserApprovalNotification(request: request) })
         let vmImages = xcslotBinary.map { binary in
@@ -443,6 +448,7 @@ public final class Daemon: Sendable {
         self.slots = slots
         self.remote = remote
         self.notifier = notifier
+        self.pushSender = pushSender
         let persons = PersonConnections(verifier: personTickets)
         self.persons = persons
         let server = DaemonServer(
@@ -582,6 +588,32 @@ public final class Daemon: Sendable {
             // Terminal roots first: a pid listed twice goes to the first root (`SessionRootOwners`).
             await terminals.processesBySession().merging(agents.processesBySession(), uniquingKeysWith: +)
         }
+    }
+
+    /// The push sender (#1126): devices and relays from `remote`, names and state from the store; told what clients view.
+    private static func makePushSender(
+        notifier: HostNotifier, hub: EventHub, store: StateStore, remote: RemoteService, browser: BrowserService, hostID: HostID,
+        hostName: @escaping @Sendable () -> String
+    ) async -> PushSender {
+        let devices = remote.devices
+        let sender = PushSender(
+            notifications: notifier, hub: hub,
+            seed: {
+                // Sites after the state: a change in between is also on the hub past `seq`, and applying a site's
+                // requested/resolved again is harmless (the reverse order would drop a resolve as already reflected).
+                let state = await store.welcomeState()
+                let sites = await browser.pendingApprovals()
+                return (state.snapshot.sessions, state.snapshot.projects, sites, state.seq)
+            },
+            registrations: { await devices.pushRegistrations() },
+            connected: { remote.connectedDeviceIDs() }, relays: remote.pushRelays,
+            forget: { [weak remote] device, relayID in await remote?.forgetPush(device: device, relayID: relayID) },
+            hostID: hostID.rawValue, hostName: hostName)
+        await notifier.observeViewing { [weak sender] ids in
+            guard let sender else { return }
+            Task { await sender.viewed(ids) }
+        }
+        return sender
     }
 
     /// Host notifications (#177), seeded from the store's sessions and the hub seq they reflect (`welcomeState`), and the
@@ -981,6 +1013,7 @@ public final class Daemon: Sendable {
             // Before serving: a `notifications.subscribe` finds the baseline following the hub. A stop that stopped the
             // notifier before this started it is caught by the check below, whose catch stops it again.
             await notifier.start()
+            await pushSender.start()
             // Before serving: an orphaned browser host is reaped and host events are followed before the first browser request.
             await browser.start()
             #if DEBUG
@@ -1122,6 +1155,9 @@ public final class Daemon: Sendable {
         // First of all: a stop that overruns `ShutdownCoordinator`'s timeout is force-stopped without the final `close`,
         // so the write-behind changes made before the stop (#646) reach disk now.
         if holdsLock { await manager.store.flush() }
+        // Before connections close and agents release held unreads: a phone whose link closes must not be pushed the
+        // shutdown's own notifications (#1126).
+        await pushSender.stop()
         // First: once the server drains, its connections end, which must not read as clients abandoning new accounts.
         await accountService.beginShutdown()
         // Before the manager stops: a drain under way ends, its held queues stored to load running after a restart.

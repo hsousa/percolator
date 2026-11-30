@@ -29,6 +29,17 @@ extension RemoteService {
         if try await devices.registerPush(registration, id: deviceID) { await publishDevices() }
     }
 
+    /// The relay answered 404/410 for relay device `relayID` (#1126): drops device `deviceID`'s registration if it still
+    /// names it (the phone registers again on its next connect). A failed save keeps it: the next 404/410 tries again.
+    func forgetPush(device deviceID: String, relayID: String) async {
+        if (try? await devices.forgetPush(id: deviceID, relayID: relayID)) == true { await publishDevices() }
+    }
+
+    /// The ids of the devices with a live adopted connection (a phone in the foreground).
+    nonisolated func connectedDeviceIDs() -> Set<String> {
+        connectedDevicesProvider()?() ?? []
+    }
+
     /// Drops device `deviceID`'s registration (none: nothing to do).
     func unregisterPush(device deviceID: String) async throws {
         if try await devices.unregisterPush(id: deviceID) { await publishDevices() }

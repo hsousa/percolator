@@ -1,0 +1,396 @@
+import Foundation
+import OSLog
+import PercolatorProtocol
+
+/// Sends host notifications to push-registered phones through their relay, end-to-end encrypted, and clears them once
+/// resolved (#1126, ADR 0033). One more `HostNotifier` subscriber (all kinds, viewing nothing): `NotificationPolicy`
+/// stays the only source of what is notifiable. Follows the hub itself for what a notification needs (names, the
+/// needs-you count) and for what resolves one. Best effort: no retry queue, nothing persisted (a restart forgets what
+/// was pushed; the phone reconciles on connect). Read `docs/internals/push.md` before changing the payload, hints,
+/// filters or the clear sequence.
+actor PushSender {
+    /// Sessions, projects, pending site approvals and the hub seq they reflect.
+    typealias Seed = @Sendable () async -> (sessions: [Session], projects: [Project], sites: [BrowserApprovalRequest], seq: UInt64)
+
+    /// A device a notification went to, as registered when it went.
+    struct Target: Sendable, Equatable {
+        let deviceID: String
+        let relay: String
+        let relayID: String
+        let key: Data
+    }
+
+    /// What was pushed for one notification id, until it resolves.
+    private struct Pushed {
+        let sessionID: SessionID
+        let kind: NotificationKind
+        /// For `waiting`: the request it asks about (answered once it is no longer the session's first pending one).
+        let requestID: String?
+        /// The session was unread when pushed: it resolves once read (`unread` false).
+        let unreadAtPush: Bool
+        var targets: [Target]
+    }
+
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "push")
+
+    private let notifications: any NotificationSubscribing
+    private let hub: EventHub
+    private let seed: Seed
+    private let registrations: @Sendable () async -> [String: PushRegistration]
+    private let connected: @Sendable () -> Set<String>
+    private let relays: @Sendable () -> [String]
+    private let forget: @Sendable (_ deviceID: String, _ relayID: String) async -> Void
+    private let hostID: String
+    private let hostName: @Sendable () -> String
+    private let gate: any PushRoutingGate
+    private let http: any PushHTTP
+    private let clock: any Clock<Duration>
+    private let timeoutClock: any Clock<Duration>
+    private let now: @Sendable () -> Date
+    private let clearDelay: Duration
+    private let timeout: Duration
+    private let maxTracked: Int
+    private let hubCapacity: Int
+
+    private var sessions: [SessionID: Session] = [:]
+    private var projectNames: [ProjectID: String] = [:]
+    /// Pending browser site approvals: request id → session.
+    private var siteRequests: [String: SessionID] = [:]
+    private var pushed: [String: Pushed] = [:]
+    /// `pushed` ids, oldest first (bounded by `maxTracked`).
+    private var pushOrder: [String] = []
+    private var hubTask: Task<Void, Never>?
+    private var notificationsTask: Task<Void, Never>?
+    private var subscriptionID: UUID?
+    private var sends: [UUID: Task<Void, Never>] = [:]
+    private var appliedSeq: UInt64?
+    private var settledWaiters: [(seq: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
+    private var stopped = false
+
+    init(
+        notifications: any NotificationSubscribing, hub: EventHub, seed: @escaping Seed,
+        registrations: @escaping @Sendable () async -> [String: PushRegistration],
+        connected: @escaping @Sendable () -> Set<String>, relays: @escaping @Sendable () -> [String],
+        forget: @escaping @Sendable (String, String) async -> Void,
+        hostID: String, hostName: @escaping @Sendable () -> String, gate: any PushRoutingGate = AlwaysAwayGate(),
+        http: any PushHTTP = URLSessionPushHTTP(), clock: any Clock<Duration> = ContinuousClock(),
+        timeoutClock: any Clock<Duration> = ContinuousClock(), now: @escaping @Sendable () -> Date = Date.init,
+        clearDelay: Duration = .seconds(2), timeout: Duration = .seconds(5), maxTracked: Int = 256,
+        hubCapacity: Int = EventHub.defaultCapacity
+    ) {
+        self.notifications = notifications
+        self.hub = hub
+        self.seed = seed
+        self.registrations = registrations
+        self.connected = connected
+        self.relays = relays
+        self.forget = forget
+        self.hostID = hostID
+        self.hostName = hostName
+        self.gate = gate
+        self.http = http
+        self.clock = clock
+        self.timeoutClock = timeoutClock
+        self.now = now
+        self.clearDelay = clearDelay
+        self.timeout = timeout
+        self.maxTracked = maxTracked
+        self.hubCapacity = hubCapacity
+    }
+
+    /// Follows the hub (subscribed now, then seeded) and subscribes to the notifier. Idempotent; never after `stop()`.
+    func start() async {
+        guard hubTask == nil, !stopped else { return }
+        let events = hub.subscribe(capacity: hubCapacity)
+        hubTask = Task { await self.follow(events) }
+        let subscription = await notifications.subscribe(kinds: Set(NotificationKind.allCases), viewing: [])
+        subscriptionID = subscription.id
+        guard !stopped else { return await notifications.unsubscribe(subscription.id) }
+        notificationsTask = Task {
+            for await notification in subscription.events { await self.handle(notification) }
+        }
+    }
+
+    /// Ends both follows and every send or clear in flight.
+    func stop() async {
+        stopped = true
+        hubTask?.cancel()
+        hubTask = nil
+        notificationsTask?.cancel()
+        notificationsTask = nil
+        for task in sends.values { task.cancel() }
+        sends = [:]
+        for waiter in settledWaiters { waiter.continuation.resume() }
+        settledWaiters = []
+        if let id = subscriptionID {
+            subscriptionID = nil
+            await notifications.unsubscribe(id)
+        }
+    }
+
+    /// A client started showing these sessions: what was pushed for them is read.
+    func viewed(_ ids: Set<SessionID>) {
+        resolve(pushed.filter { ids.contains($0.value.sessionID) }.map(\.key))
+    }
+
+    /// Internal for tests: notification ids pushed and not yet resolved.
+    var trackedIDs: Set<String> { Set(pushed.keys) }
+
+    /// Internal for tests: sends and clears in flight (a clear counts from its delay on).
+    var inFlight: Int { sends.count }
+
+    /// Returns once the sender's state reflects hub seq `seq` (or it stopped). Test hook, and what each notification
+    /// waits for before it is read.
+    func settled(through seq: UInt64) async {
+        guard hubTask != nil, !stopped else { return }
+        if let appliedSeq, appliedSeq >= seq { return }
+        await withCheckedContinuation { settledWaiters.append((seq, $0)) }
+    }
+
+    // MARK: - Sending
+
+    private func handle(_ notification: HostNotification) async {
+        // The upsert behind it went out before the notifier saw it: read the state as of at least that.
+        await settled(through: hub.lastSeq)
+        guard !stopped, let session = sessions[notification.sessionID], session.status != .archived,
+              Self.stillWaiting(notification, in: session) else { return }
+        let targets = await targets(for: notification.kind)
+        guard !targets.isEmpty, !stopped else { return }
+        let hostName = hostName()
+        let facts = NotificationText.Facts(
+            notification, session: session, projectName: projectNames[session.projectID] ?? "", hostName: hostName)
+        let text = NotificationText.make(facts, now: now())
+        let alert = PushAlert(
+            hostID: hostID, hostName: hostName, sessionID: session.id, notificationID: notification.id, kind: notification.kind,
+            title: text.title, body: text.body, subtitle: text.subtitle, approval: notification.approval,
+            needsYouCount: needsYouCount, sentAt: now())
+        guard let json = alert.fittedJSON() else { return }
+        track(notification, session: session, targets: targets)
+        for target in targets {
+            let thread = PushSeal.tag("thread", session.id.description, key: target.key)
+            let collapse = PushSeal.tag("collapse", notification.id, key: target.key)
+            let hints = Self.hints(for: notification.kind)
+            guard let payload = try? PushSeal.seal(json, key: target.key, deviceID: target.relayID) else { continue }
+            let body = SendBody(
+                id: target.relayID, payload: payload.base64EncodedString(), thread: thread, collapse: collapse,
+                category: hints.category, level: hints.level)
+            launch { [weak self] in
+                guard let self else { return }
+                let status = await self.post(target.relay, path: "/send", body: body)
+                if status == 404 || status == 410 { await self.gone(target) }
+            }
+        }
+    }
+
+    /// A `waiting` notification still asks about what the session waits on (state read after it may be newer: an
+    /// approval answered meanwhile is never pushed). Every other kind: true.
+    static func stillWaiting(_ notification: HostNotification, in session: Session) -> Bool {
+        guard notification.kind == .waiting else { return true }
+        guard let approval = notification.approval else { return session.status == .waiting }
+        guard let pending = session.firstPendingRequest else { return false }
+        return pending.agent == approval.agent && pending.request.requestID == approval.request
+    }
+
+    /// The registered devices a `kind` notification goes to now: no foreground connection, not muted, the kind wanted,
+    /// the relay still allowed, and the person away (the routing gate).
+    private func targets(for kind: NotificationKind) async -> [Target] {
+        let all = await registrations()
+        guard !all.isEmpty else { return [] }
+        let foreground = connected()
+        let allowed = Set(relays())
+        var targets: [Target] = []
+        for (deviceID, registration) in all.sorted(by: { $0.key < $1.key })
+        where !foreground.contains(deviceID) && !registration.muted && registration.kinds.contains(kind)
+            && allowed.contains(registration.relay) {
+            guard await gate.isAway(device: deviceID, kind: kind) else { continue }
+            targets.append(Target(deviceID: deviceID, relay: registration.relay, relayID: registration.id, key: registration.key))
+        }
+        return targets
+    }
+
+    /// `category` and `level` the relay sees: needs-you kinds interrupt (time-sensitive), terminal alerts never do.
+    static func hints(for kind: NotificationKind) -> (category: String, level: String) {
+        switch kind {
+        case .waiting, .browserApproval: ("needsYou", "time-sensitive")
+        case .terminal: ("info", "passive")
+        case .finished, .stopped, .limitReached, .limitReset, .reportedDone, .reportedBlocked, .reportedFailed, .reportedHandoff:
+            ("info", "active")
+        }
+    }
+
+    private func track(_ notification: HostNotification, session: Session, targets: [Target]) {
+        let requestID = notification.kind == .waiting
+            ? notification.approval?.request ?? session.firstPendingRequest?.request.requestID : nil
+        if pushed[notification.id] == nil { pushOrder.append(notification.id) }
+        pushed[notification.id] = Pushed(
+            sessionID: session.id, kind: notification.kind, requestID: requestID, unreadAtPush: session.unread, targets: targets)
+        while pushOrder.count > maxTracked { pushed[pushOrder.removeFirst()] = nil }
+    }
+
+    /// The relay said `target`'s device id is unknown or gone: forget the registration (if it is still that one) and
+    /// stop tracking it.
+    private func gone(_ target: Target) async {
+        for id in pushed.keys { pushed[id]?.targets.removeAll { $0 == target } }
+        await forget(target.deviceID, target.relayID)
+    }
+
+    // MARK: - Clearing
+
+    /// These notifications resolved: after `clearDelay` (so the clear can't overtake the alert) each device they went to
+    /// gets one clear naming those of them it was sent.
+    private func resolve(_ ids: [String]) {
+        var byTarget: [(target: Target, ids: [String])] = []
+        for id in ids.sorted() {
+            guard let record = pushed.removeValue(forKey: id) else { continue }
+            pushOrder.removeAll { $0 == id }
+            for target in record.targets {
+                if let index = byTarget.firstIndex(where: { $0.target == target }) {
+                    byTarget[index].ids.append(id)
+                } else {
+                    byTarget.append((target, [id]))
+                }
+            }
+        }
+        guard !byTarget.isEmpty else { return }
+        let (clock, delay, clears) = (clock, clearDelay, byTarget)
+        launch { [weak self] in
+            do { try await clock.sleep(for: delay) } catch { return }
+            guard let self else { return }
+            for (target, ids) in clears { await self.clear(ids, on: target) }
+        }
+    }
+
+    private func clear(_ ids: [String], on target: Target) async {
+        let clear = PushClear(hostID: hostID, notificationIDs: ids, needsYouCount: needsYouCount)
+        guard let json = try? PercolatorJSON.encoder().encode(clear),
+              let payload = try? PushSeal.seal(json, key: target.key, deviceID: target.relayID) else { return }
+        // Errors from `/clear` never forget anything (a clear is a silent push; the next send says the truth).
+        _ = await post(target.relay, path: "/clear", body: ClearBody(id: target.relayID, payload: payload.base64EncodedString()))
+    }
+
+    /// Sessions waiting on the person: a pending request or a pending site approval.
+    private var needsYouCount: Int {
+        let sites = Set(siteRequests.values)
+        return sessions.values.count { $0.status != .archived && ($0.firstPendingRequest != nil || sites.contains($0.id)) }
+    }
+
+    // MARK: - HTTP
+
+    /// Runs `work` as a send of its own, so a slow relay never holds the actor or the notifier's other subscribers.
+    private func launch(_ work: @escaping @Sendable () async -> Void) {
+        guard !stopped else { return }
+        let id = UUID()
+        sends[id] = Task { [weak self] in
+            await work()
+            await self?.finished(id)
+        }
+    }
+
+    private func finished(_ id: UUID) { sends[id] = nil }
+
+    /// The status of `POST <relay><path>`, or nil when it failed or took longer than `timeout`.
+    private nonisolated func post(_ relay: String, path: String, body: some Encodable & Sendable) async -> Int? {
+        guard let url = URL(string: relay + path), let data = try? JSONEncoder().encode(body) else { return nil }
+        let (http, timeout, timeoutClock) = (http, timeout, timeoutClock)
+        let status: Int? = await withTaskGroup(of: Int?.self) { group in
+            group.addTask { try? await http.post(url, body: data, timeout: timeout) }
+            group.addTask {
+                try? await timeoutClock.sleep(for: timeout)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        if let status, status >= 300 {
+            Self.logger.info("push relay \(path, privacy: .public) answered \(status, privacy: .public)")
+        }
+        return status
+    }
+
+    private struct SendBody: Encodable, Sendable {
+        let id: String
+        let payload: String
+        let thread: String
+        let collapse: String
+        let category: String
+        let level: String
+    }
+
+    private struct ClearBody: Encodable, Sendable {
+        let id: String
+        let payload: String
+    }
+
+    // MARK: - State
+
+    private func follow(_ first: AsyncStream<SequencedEvent>) async {
+        var events = first
+        while !Task.isCancelled {
+            let seeded = await seed()
+            guard !Task.isCancelled else { return }
+            sessions = Dictionary(seeded.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            projectNames = Dictionary(seeded.projects.map { ($0.id, $0.name) }, uniquingKeysWith: { _, last in last })
+            siteRequests = Dictionary(seeded.sites.map { ($0.id, $0.sessionID) }, uniquingKeysWith: { _, last in last })
+            // What changed in a gap: anything pushed for a session now gone, archived, read or answered resolves.
+            resolve(pushed.filter { isResolved($0.value, by: sessions[$0.value.sessionID]) }.map(\.key))
+            markApplied(seeded.seq)
+            for await sequenced in events where sequenced.seq > seeded.seq {
+                apply(sequenced.event)
+                markApplied(sequenced.seq)
+            }
+            guard !Task.isCancelled else { return }
+            events = hub.subscribe(capacity: hubCapacity)
+        }
+    }
+
+    private func apply(_ event: Event) {
+        switch event {
+        case .sessionUpserted(let session):
+            sessions[session.id] = session
+            resolve(pushed.filter { $0.value.sessionID == session.id && isResolved($0.value, by: session) }.map(\.key))
+        case .sessionRemoved(let removal):
+            sessions[removal.sessionID] = nil
+            resolve(pushed.filter { $0.value.sessionID == removal.sessionID }.map(\.key))
+        case .projectUpserted(let project):
+            projectNames[project.id] = project.name
+        case .projectRemoved(let removal):
+            projectNames[removal.projectID] = nil
+            let gone = Set(sessions.values.filter { $0.projectID == removal.projectID }.map(\.id))
+            sessions = sessions.filter { !gone.contains($0.key) }
+            resolve(pushed.filter { gone.contains($0.value.sessionID) }.map(\.key))
+        case .browserApprovalRequested(let request):
+            siteRequests[request.id] = request.sessionID
+        case .browserApprovalResolved(let id):
+            guard let sessionID = siteRequests.removeValue(forKey: id), !siteRequests.values.contains(sessionID) else { return }
+            resolve(pushed.filter { $0.value.sessionID == sessionID && $0.value.kind == .browserApproval }.map(\.key))
+        default:
+            break
+        }
+    }
+
+    /// Whether `session` (nil = gone) shows `record` resolved: archived or gone, read since (`unread` cleared by
+    /// `session.markSeen` or a new turn), its waiting request answered, or no site approval left for a site notification.
+    /// A state, never an edge: a re-seed after a gap reads it the same.
+    private func isResolved(_ record: Pushed, by session: Session?) -> Bool {
+        guard let session, session.status != .archived else { return true }
+        if record.unreadAtPush && !session.unread { return true }
+        switch record.kind {
+        case .waiting:
+            guard let requestID = record.requestID else { return session.status != .waiting }
+            return session.firstPendingRequest?.request.requestID != requestID
+        case .browserApproval:
+            return !siteRequests.values.contains(session.id)
+        default:
+            return false
+        }
+    }
+
+    private func markApplied(_ seq: UInt64) {
+        let applied = max(appliedSeq ?? 0, seq)
+        appliedSeq = applied
+        let ready = settledWaiters.filter { $0.seq <= applied }
+        settledWaiters.removeAll { $0.seq <= applied }
+        for waiter in ready { waiter.continuation.resume() }
+    }
+}

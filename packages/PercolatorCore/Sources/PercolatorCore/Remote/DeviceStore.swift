@@ -164,6 +164,16 @@ actor DeviceStore {
     /// The device's push registration (#1125): only the push sender reads it; it never goes on the wire.
     func pushRegistration(id: String) -> PushRegistration? { registrations[id] }
 
+    /// Every device's push registration, by device id (the push sender's per-notification read).
+    func pushRegistrations() -> [String: PushRegistration] { registrations }
+
+    /// Drops device `id`'s registration only while it still names relay device `relayID` (the relay said that id is
+    /// gone; a phone that registered again since keeps its new one). True when dropped.
+    func forgetPush(id: String, relayID: String) throws -> Bool {
+        guard registrations[id]?.id == relayID else { return false }
+        return try unregisterPush(id: id)
+    }
+
     /// Stores `registration` as device `id`'s, replacing any earlier one (`push.register` comes on every connect). True
     /// when what listings show (`Device.push`) changed (revision bumped). Throws `notFound` for an unknown device and
     /// the save's error (nothing changed).

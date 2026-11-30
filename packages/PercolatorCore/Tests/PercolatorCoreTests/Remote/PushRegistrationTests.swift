@@ -250,6 +250,25 @@ import Testing
         await f.finish()
     }
 
+    /// #1126: the relay's 404/410 forgets the registration it was sent for, never one the phone made since.
+    @Test func forgetPushDropsOnlyTheRegistrationNamingThatRelayID() async throws {
+        let f = try await RemoteFixture()
+        let device = try await f.pair(Curve25519.KeyAgreement.PrivateKey())
+        _ = try await f.devices.registerPush(registration(id: "newer"), id: device.id)
+        await f.remote.forgetPush(device: device.id, relayID: Self.relayID)
+        #expect(await f.devices.pushRegistration(id: device.id)?.id == "newer")
+        #expect(await f.devices.pushRegistrations().keys.sorted() == [device.id])
+        await f.remote.forgetPush(device: device.id, relayID: "newer")
+        #expect(await f.devices.pushRegistration(id: device.id) == nil)
+        #expect(await f.devices.pushRegistrations().isEmpty)
+        let reloaded = DeviceStore(database: try testDatabase(in: f.temp.url))
+        await reloaded.load()
+        #expect(await reloaded.pushRegistration(id: device.id) == nil)
+        // Nothing connected in the fixture: no device counts as in the foreground.
+        #expect(f.remote.connectedDeviceIDs().isEmpty)
+        await f.finish()
+    }
+
     @Test func revokeDropsThePushRegistration() async throws {
         let f = try await RemoteFixture()
         let device = try await f.pair(Curve25519.KeyAgreement.PrivateKey())

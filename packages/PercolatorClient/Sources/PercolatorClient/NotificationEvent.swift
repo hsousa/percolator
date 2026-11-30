@@ -11,20 +11,12 @@ enum NotificationEvent {
     static func map(_ notification: HostNotification, sessions: [SessionID: Session], projects: [Project]) -> SessionNotification? {
         guard let session = sessions[notification.sessionID] else { return nil }
         let project = projects.first { $0.id == session.projectID }
-        let name = session.name
+        // The host's rule for names, tool and detail (`NotificationText.Facts`), shared with its phone pushes.
+        let facts = NotificationText.Facts(notification, session: session, projectName: project?.name ?? "", hostName: nil)
         let approval = notification.approval.map { ApprovalRef(agent: $0.agent, request: $0.request) }
-        let pending = notification.approval.flatMap { approval in
-            session.agents.first { $0.id == approval.agent }?.pendingRequest.flatMap { $0.requestID == approval.request ? $0 : nil }
-        }
-        let detail: String? = switch notification.kind {
-        case .stopped: session.agents.lazy.compactMap { $0.lastExit?.message }.first
-        case .waiting: pending?.detail
-        case .finished, .limitReached, .limitReset, .terminal, .browserApproval, .reportedDone, .reportedBlocked, .reportedFailed,
-            .reportedHandoff: nil
-        }
         return SessionNotification(
-            sessionID: session.id, kind: Self.kind(notification.kind), sessionName: name, projectName: project?.name ?? "",
-            detail: detail, resetsAt: notification.resetsAt, limitKind: notification.limitKind, approval: approval, tool: pending?.tool,
+            sessionID: session.id, kind: Self.kind(notification.kind), sessionName: facts.sessionName, projectName: facts.projectName,
+            detail: facts.detail, resetsAt: notification.resetsAt, limitKind: notification.limitKind, approval: approval, tool: facts.tool,
             terminalID: notification.terminalID, title: notification.title, body: notification.body)
     }
 

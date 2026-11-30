@@ -1,0 +1,1 @@
+INTERNAL: The host now sends end-to-end encrypted notifications to push-registered phones through the push relay and clears them once resolved; the phone side comes later. (#1126)

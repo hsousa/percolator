@@ -41,6 +41,8 @@ actor HostNotifier: NotificationSubscribing {
     /// Highest hub seq the baseline reflects (seed watermark or last applied event); nil until the first seed.
     private var appliedSeq: UInt64?
     private var settledWaiters: [(seq: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
+    /// Told the sessions a subscriber starts viewing (#1126: the push sender clears what it pushed for them).
+    private var viewingObserver: (@Sendable (Set<SessionID>) -> Void)?
 
     init(
         hub: EventHub, initialSessions: @escaping Seed, now: @escaping @Sendable () -> Date = Date.init,
@@ -76,12 +78,26 @@ actor HostNotifier: NotificationSubscribing {
         let (stream, continuation) = AsyncStream.makeStream(of: HostNotification.self, bufferingPolicy: .bufferingNewest(64))
         continuation.onTermination = { [weak self] _ in Task { await self?.remove(id) } }
         subscribers[id] = Subscriber(kinds: kinds, viewing: viewing, continuation: continuation)
+        reportViewing(viewing)
         return NotificationSubscription(id: id, events: stream)
     }
 
     func update(_ id: UUID, kinds: Set<NotificationKind>, viewing: Set<SessionID>) {
+        guard let previous = subscribers[id] else { return }
         subscribers[id]?.kinds = kinds
         subscribers[id]?.viewing = viewing
+        reportViewing(viewing.subtracting(previous.viewing))
+    }
+
+    /// Sets the one observer of sessions a subscriber starts viewing (in `subscribe` or `update`); called on the
+    /// notifier's executor, so it must not wait.
+    func observeViewing(_ observer: @escaping @Sendable (Set<SessionID>) -> Void) {
+        viewingObserver = observer
+    }
+
+    private func reportViewing(_ started: Set<SessionID>) {
+        guard !started.isEmpty else { return }
+        viewingObserver?(started)
     }
 
     func unsubscribe(_ id: UUID) {

@@ -201,6 +201,10 @@ actor RemoteService {
         connectedDevices.withLock { $0 = provider }
     }
 
+    nonisolated func connectedDevicesProvider() -> (@Sendable () -> Set<String>)? {
+        connectedDevices.withLock { $0 }
+    }
+
     nonisolated func onReconfigure(_ reconfigure: @escaping @Sendable (ResolvedRemote) async -> Void) {
         reconfigurer.withLock { $0 = reconfigure }
     }

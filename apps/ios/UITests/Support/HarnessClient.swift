@@ -32,6 +32,9 @@ struct FixtureSpec: Encodable {
         case question
         /// #985: "Send the phone a link" -> "Read the manual first.", "the manual" linking to `ftp://example.com/manual.txt`.
         case link
+        /// #847: five calls in a row (`toolu_g1`...`toolu_g5`, the third failed): group `tool-group-toolu_g1` of four,
+        /// the Edit `g5` its own row, then "Ran the checks: …".
+        case toolRun
     }
 }
 

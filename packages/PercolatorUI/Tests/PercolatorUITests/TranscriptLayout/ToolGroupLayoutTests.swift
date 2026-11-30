@@ -149,13 +149,4 @@ import Testing
         state.prune(keeping: TranscriptRowState.ids(in: []))
         #expect(!state.isExpanded("group-a", default: false) && !state.isExpanded("a", default: false))
     }
-
-    /// The Mac draws groups (surface and Tasks detail build with grouping); iOS keeps them off until #847.
-    @Test func theMacGroupsToolCalls() {
-        #if os(macOS)
-        #expect(IncrementalTranscript.groupsToolCallsHere)
-        #else
-        #expect(!IncrementalTranscript.groupsToolCallsHere)
-        #endif
-    }
 }

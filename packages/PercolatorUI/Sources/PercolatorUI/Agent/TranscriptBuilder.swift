@@ -15,7 +15,7 @@ public enum TranscriptBuilder {
     /// `showingActivity` ends a working turn's rows with the live `.activity` row (#579), before the queued prompts;
     /// the agent surface passes true.
     /// `groupingToolCalls` turns each run of 2+ tool calls into one `.toolGroup` row (#580, `grouping(_:)`), at every
-    /// level; off where the host draws no groups (iOS until #847).
+    /// level; the agent surface and Tasks detail pass true (both apps).
     public static func rows(
         from conversation: Conversation, activity: AgentActivity = AgentActivity(), now: Date = .now,
         markingForkPoints: Bool = false, showingActivity: Bool = false, groupingToolCalls: Bool = false,

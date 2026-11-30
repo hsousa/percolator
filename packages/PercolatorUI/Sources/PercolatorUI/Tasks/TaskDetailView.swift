@@ -10,7 +10,7 @@ struct TaskDetailView: View {
     /// Bumped by Retry: a finished task's output is read once, so a failed read restarts the poll only on request.
     @State private var retries = 0
     /// The conversation's rows, kept up to date per publish; the subagent's are read from them (#628).
-    @State private var transcript = IncrementalTranscript(markingForkPoints: false, groupingToolCalls: IncrementalTranscript.groupsToolCallsHere)
+    @State private var transcript = IncrementalTranscript(markingForkPoints: false, groupingToolCalls: true)
     /// The subagent transcript's own requests (only its Jump to latest pill writes them): they go with this detail view.
     @State private var transcriptRequests = AgentSurfaceState()
 

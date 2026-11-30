@@ -95,6 +95,20 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// `.toolRun` (#847): five calls in a row (one failed; four group, the closing Edit keeps its row), then the closing text.
+    @Test func theToolRunTurnRunsItsCallsInARow() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", fakeClaudeTurn: .toolRun))
+        let (snapshot, client, _) = try await Self.rootSnapshot(info, in: fleet)
+        let text = String(describing: snapshot.conversation.items)
+        for call in 1...5 { #expect(text.contains("toolu_g\(call)")) }
+        #expect(text.contains("Ran the checks"))
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
     /// #1084: the fake records its conversation where Claude would (under the agent's own conversation id), so the daemon
     /// forks the text turn's reply as it forks a real one (the iOS Fork page's UI test).
     @Test func theTextTurnsReplyForks() async throws {

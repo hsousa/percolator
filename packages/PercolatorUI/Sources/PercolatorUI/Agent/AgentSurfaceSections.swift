@@ -38,7 +38,7 @@ struct AgentTranscriptSection: View {
     /// Bumped while `slot` has a status, so its ages tick.
     @State private var slotTick = 0
     /// The transcript's rows, rebuilt per publish only where the conversation changed (#628).
-    @State private var transcript = IncrementalTranscript(showingActivity: true, groupingToolCalls: IncrementalTranscript.groupsToolCallsHere)
+    @State private var transcript = IncrementalTranscript(showingActivity: true, groupingToolCalls: true)
     /// The task card (#363): its place from the conversation, re-scanned only when a publish touched a todo call
     /// (`IncrementalTodos`, #638), spliced into the rows keeping their change hint.
     @State private var todos = IncrementalTodos()

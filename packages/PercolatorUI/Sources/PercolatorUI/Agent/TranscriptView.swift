@@ -139,7 +139,7 @@ struct TranscriptRowView: View {
                 ToolLine(tool: tool)
             }
         case .toolGroup(let group):
-            // Its calls one per line until #847's sheet; the Mac draws groups itself (#846), iOS groups no calls before then.
+            // Its calls one per line: both apps' transcripts draw groups (`ToolLayout.group`, #846, #847), not this view.
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(group.tools) { ToolLine(tool: $0) }
             }

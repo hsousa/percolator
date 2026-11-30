@@ -1,0 +1,1 @@
+INTERNAL: iOS transcript groups runs of tool calls into one row that expands inline, as on the Mac. (#847)

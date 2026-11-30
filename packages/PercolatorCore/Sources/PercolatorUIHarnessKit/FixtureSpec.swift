@@ -43,6 +43,9 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         case question
         /// #985: one finished reply, `linkReply`, holding a non-web (`ftp:`) Markdown link: a tap asks first.
         case link
+        /// #847: five tool calls in a row (`toolu_g1`...`toolu_g5`: Bash, Read, a failed Bash, Bash = group
+        /// `tool-group-toolu_g1`; then an Edit, its own row), then "Ran the checks …".
+        case toolRun
 
         public static let longParagraphs = 60
         /// What `fake-claude` replies to `.link` (kept in step with it).
@@ -54,6 +57,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             case .long: "Tell the phone a long story"
             case .question: "Ask the phone a question"
             case .link: "Send the phone a link"
+            case .toolRun: "Run some tools on the phone"
             }
         }
     }

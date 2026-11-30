@@ -2,7 +2,7 @@ import XCTest
 
 /// The agent tab (#982) against a fixture whose agent has run a recorded turn: the shared surface shows the
 /// transcript, and is back after another tab was shown. The collection-view transcript (#984): it opens at the newest
-/// row, loads earlier pages, jumps back to the latest, toggles a tool line, and hosts a pending question as its last row.
+/// row, loads earlier pages, jumps back to the latest, toggles a tool line and a tool group (#847), and hosts a pending question as its last row.
 /// The composer field (#1075) sends a typed prompt, with an attachment from the `+` menu (#1076).
 final class AgentTabUITests: PercolatorCompanionUITestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
@@ -130,6 +130,38 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(tool.waitForValue("Expanded", timeout: 5), app.debugDescription)
         press(tool)
         XCTAssertTrue(tool.waitForValue("Collapsed", timeout: 5), app.debugDescription)
+    }
+
+    /// #847: a run of calls is one group row, expanding inline as on the Mac: a tap lists one entry per call, an entry
+    /// opens to its call's body, and a second tap on the group closes it again.
+    func testAToolGroupExpandsInlineToItsCallsAndACallToItsBody() async throws {
+        let app = try await openAgent(.toolRun)
+        XCTAssertTrue(transcriptText(app, containing: "Ran the checks").waitForExistence(timeout: 30), app.debugDescription)
+        func any(_ id: String) -> XCUIElement { transcript(app).descendants(matching: .any)[id].firstMatch }
+        let group = any("tool-group-toolu_g1")
+        XCTAssertTrue(group.waitForExistence(timeout: 10), "four calls in a row are no group: \(app.debugDescription)")
+        XCTAssertEqual(group.value as? String, "Collapsed")
+        XCTAssertTrue(group.label.hasPrefix("Ran 3 commands"), group.label)
+        XCTAssertFalse(any("tool-line-toolu_g1").exists, "a closed group shows no entries")
+        XCTAssertTrue(any("tool-line-toolu_g5").exists, "the Edit after the run keeps its own row")
+
+        press(group)
+        XCTAssertTrue(group.waitForValue("Expanded", timeout: 5), app.debugDescription)
+        let entry = any("tool-line-toolu_g1")
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "the open group lists no entries: \(app.debugDescription)")
+        for call in 2...4 { XCTAssertTrue(any("tool-line-toolu_g\(call)").exists, "no entry for call \(call)") }
+        XCTAssertEqual(entry.value as? String, "Collapsed")
+        // The call's output (short: a text region, no Show more toggle `tool-output-<id>`).
+        let output = transcriptText(app, containing: "Sources/Greeting.swift")
+        XCTAssertFalse(output.exists, "a closed entry shows its output")
+
+        press(entry)
+        XCTAssertTrue(entry.waitForValue("Expanded", timeout: 5), app.debugDescription)
+        XCTAssertTrue(output.waitForExistence(timeout: 5), "the entry opened to no body: \(app.debugDescription)")
+
+        press(group)
+        XCTAssertTrue(group.waitForValue("Collapsed", timeout: 5), app.debugDescription)
+        XCTAssertTrue(entry.waitForNonExistence(timeout: 5), "a closed group still shows its entries")
     }
 
     /// The pending question is the transcript's last row (below the prompt, inside the transcript, nothing pinned over the

@@ -27,6 +27,9 @@ case $input in
     sed '/"subtype":"can_use_tool"/q' $fixtures/ask-question-preview.jsonl
     while IFS= read -r input || exit 0; [[ $input != *'"type":"control_response"'* ]]; do :; done
     sed '1,/"subtype":"can_use_tool"/d' $fixtures/ask-question-preview.jsonl ;;
+  (*'Run some tools on the phone'*)
+    # `.toolRun` (#847): five calls in a row, one failed (hand-written, not recorded), then the closing text.
+    cat -- $fixtures/tool-run.jsonl ;;
   (*)
     # The text turn under the daemon's conversation id, recorded where Claude keeps it (#1084: the daemon forks it); written
     # afresh per launch (a resume replays the same turn: never its message ids twice).

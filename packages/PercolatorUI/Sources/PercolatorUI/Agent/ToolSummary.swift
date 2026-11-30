@@ -34,7 +34,7 @@ public struct ToolSummary: Equatable, Sendable {
         let result = tool.result
         // A denied call (#812) never ran: it says so and opens, so the reason shows.
         let notRun = tool.denial == nil ? nil : String(localized: "not run", bundle: #bundle)
-        status = notRun != nil ? .failure : result.map { $0.isError ? .failure : .success } ?? .running
+        status = notRun != nil ? .failure : result.map { $0.isError ? .failure : .success } ?? (tool.isAbandoned ? .success : .running)
         var symbol = "wrench.and.screwdriver"
         var title = tool.name
         var trailing: String?
@@ -96,8 +96,9 @@ public struct ToolSummary: Equatable, Sendable {
         self.symbol = symbol
         self.title = title
         self.lead = Self.lead(of: tool, title: title)
-        (self.trailing, expandsByDefault) = (notRun ?? trailing, notRun != nil)
-        self.changes = notRun == nil ? changeCounts : nil
+        // An abandoned call may never have acted: no result words from its input either.
+        (self.trailing, expandsByDefault) = (notRun ?? (tool.isAbandoned ? nil : trailing), notRun != nil)
+        self.changes = notRun == nil && !tool.isAbandoned ? changeCounts : nil
     }
 
     /// Symbol, title and trailing of the tools no `ToolKind` covers: subagents, task lists, MCP calls; the generic tile

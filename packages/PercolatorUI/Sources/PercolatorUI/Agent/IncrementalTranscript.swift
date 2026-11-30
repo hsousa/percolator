@@ -39,6 +39,7 @@ public final class IncrementalTranscript {
     private var streamingOffset: Int?
     private var limitTurn: Int?
     private var isTurnActive = false
+    private var endedTurnsOffset = 0
     /// The output's last rows come from `TranscriptBuilder.tail` (activity row, queue, exit row).
     private var tailCount = 0
     /// The output is `TranscriptBuilder`'s (malformed nesting): every update rebuilds in full.
@@ -180,6 +181,7 @@ public final class IncrementalTranscript {
             isFallback = false
             streamingOffset = TranscriptBuilder.streamingOffset(in: conversation, activity: activity)
             limitTurn = TranscriptBuilder.limitTurn(top: topOffsets.reversed(), items: conversation.items, activity: activity, now: now)
+            endedTurnsOffset = TranscriptBuilder.endedTurnsOffset(top: topOffsets.reversed(), items: conversation.items, activity: activity)
             let context = context(for: conversation)
             entryFirst = []
             entryStart = []
@@ -344,6 +346,15 @@ public final class IncrementalTranscript {
             for offset in [limitTurn, limit].compactMap(\.self) { dirty.insert(offset) }
             limitTurn = limit
         }
+        let ended = TranscriptBuilder.endedTurnsOffset(top: topOffsets.reversed(), items: items, activity: activity)
+        if ended != endedTurnsOffset {
+            // The calls without a result that the boundary passed over start or stop being abandoned.
+            for offset in min(ended, endedTurnsOffset) ..< max(ended, endedTurnsOffset)
+            where itemTools[offset]?.contains(where: { conversation.toolResults[$0] == nil }) == true {
+                dirty.insert(itemOwner[offset])
+            }
+            endedTurnsOffset = ended
+        }
         return dirty
     }
 
@@ -426,7 +437,7 @@ public final class IncrementalTranscript {
         TranscriptBuilder.Context(
             items: conversation.items, results: conversation.toolResults, activity: conversation.toolActivity,
             children: children, streamingOffset: streamingOffset, base: conversation.baseIndex, limitTurn: limitTurn,
-            denials: denials, groupsToolCalls: groupingToolCalls
+            denials: denials, groupsToolCalls: groupingToolCalls, endedTurnsOffset: endedTurnsOffset
         )
     }
 

@@ -69,7 +69,7 @@ struct TaskDetailView: View {
     }
 
     private func subagentRows(_ toolUseID: String) -> [TranscriptRow] {
-        _ = transcript.rows(for: session, activity: AgentActivity())
+        _ = transcript.rows(for: session, activity: Self.transcriptActivity(task))
         return transcript.subagentRows(toolUseID: toolUseID)
     }
 
@@ -78,6 +78,9 @@ struct TaskDetailView: View {
     private var toolResult: ToolResult? {
         task.toolUseID.flatMap { session.conversation.toolResults[$0] }
     }
+
+    /// A running task's calls run, whatever the session's turn does; a finished one's without a result are abandoned.
+    static func transcriptActivity(_ task: AgentTask) -> AgentActivity { AgentActivity(isTurnActive: task.isRunning) }
 
     @ViewBuilder private var commandBody: some View {
         let output = model.output

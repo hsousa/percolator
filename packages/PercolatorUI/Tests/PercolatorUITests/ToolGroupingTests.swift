@@ -124,10 +124,11 @@ import Testing
         var conversation = Conversation(items: [Self.assistant("m", [Self.tool("a"), Self.tool("b"), Self.tool("c")])])
         conversation.toolResults["a"] = Self.result("a")
         conversation.toolResults["c"] = Self.result("c")
-        guard case .toolGroup(let group)? = Self.grouped(conversation).first else { Issue.record("not a group"); return }
+        let running = AgentActivity(isTurnActive: true)
+        guard case .toolGroup(let group)? = Self.grouped(conversation, activity: running).first else { Issue.record("not a group"); return }
         #expect(group.runningTool?.id == "b")
         conversation.toolResults["b"] = Self.result("b")
-        guard case .toolGroup(let done)? = Self.grouped(conversation).first else { Issue.record("not a group"); return }
+        guard case .toolGroup(let done)? = Self.grouped(conversation, activity: running).first else { Issue.record("not a group"); return }
         #expect(done.runningTool == nil)
         #expect(done.failedCount == 0)
     }

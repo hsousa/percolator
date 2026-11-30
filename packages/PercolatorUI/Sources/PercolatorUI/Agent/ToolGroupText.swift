@@ -62,7 +62,7 @@ public enum ToolGroupText {
     }
 
     /// A call's line: its `description` when it has one (first line), else its one-line title without the title's own
-    /// verb; the verb from its kind.
+    /// verb; the verb from its kind, present while the call runs ("Running"), past once it ended ("Ran").
     public static func entry(_ tool: ToolRow) -> Entry {
         let summary = ToolSummary(tool)
         let described = tool.input["description"]?.stringValue?
@@ -75,25 +75,29 @@ public enum ToolGroupText {
         } else {
             titleSubject = summary.title
         }
-        let verb: String? = switch kind(of: tool) {
-        case .command: String(localized: "Ran", bundle: #bundle)
-        case .read: String(localized: "Read", bundle: #bundle)
-        case .edit: editVerb(summary.lead)
-        case .search: String(localized: "Searched", bundle: #bundle)
-        case .fetch: String(localized: "Fetched", bundle: #bundle)
-        case .skill: String(localized: "Ran skill", bundle: #bundle)
-        case .image: String(localized: "Viewed", bundle: #bundle)
-        case .todos, .browser, .other: nil
-        }
         let subject = kind(of: tool) == .skill ? tool.input["skill"]?.stringValue ?? titleSubject : titleSubject
-        return Entry(verb: verb, subject: described ?? subject)
+        return Entry(verb: verb(kind(of: tool), lead: summary.lead, running: tool.isRunning), subject: described ?? subject)
     }
 
-    private static func editVerb(_ lead: String?) -> String {
+    private static func verb(_ kind: Kind, lead: String?, running: Bool) -> String? {
+        let tenses: (present: String, past: String)? = switch kind {
+        case .command: (String(localized: "Running", bundle: #bundle), String(localized: "Ran", bundle: #bundle))
+        case .read: (String(localized: "Reading", bundle: #bundle), String(localized: "Read", bundle: #bundle))
+        case .edit: editTenses(lead)
+        case .search: (String(localized: "Searching", bundle: #bundle), String(localized: "Searched", bundle: #bundle))
+        case .fetch: (String(localized: "Fetching", bundle: #bundle), String(localized: "Fetched", bundle: #bundle))
+        case .skill: (String(localized: "Running skill", bundle: #bundle), String(localized: "Ran skill", bundle: #bundle))
+        case .image: (String(localized: "Viewing", bundle: #bundle), String(localized: "Viewed", bundle: #bundle))
+        case .todos, .browser, .other: nil
+        }
+        return running ? tenses?.present : tenses?.past
+    }
+
+    private static func editTenses(_ lead: String?) -> (present: String, past: String) {
         switch lead {
-        case "Write": String(localized: "Wrote", bundle: #bundle)
-        case "Delete": String(localized: "Deleted", bundle: #bundle)
-        default: String(localized: "Edited", bundle: #bundle)
+        case "Write": (String(localized: "Writing", bundle: #bundle), String(localized: "Wrote", bundle: #bundle))
+        case "Delete": (String(localized: "Deleting", bundle: #bundle), String(localized: "Deleted", bundle: #bundle))
+        default: (String(localized: "Editing", bundle: #bundle), String(localized: "Edited", bundle: #bundle))
         }
     }
 

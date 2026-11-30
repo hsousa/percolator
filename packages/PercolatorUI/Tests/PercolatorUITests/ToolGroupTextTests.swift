@@ -1,10 +1,11 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
 /// #845: a tool group's header (one phrase per kind, first-seen order) and its entry lines (verb + subject).
-@Suite(.timeLimit(.minutes(1))) struct ToolGroupTextTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ToolGroupTextTests {
     static func call(_ name: String, _ input: [String: JSONValue] = [:], id: String = UUID().uuidString, done: Bool = true) -> ToolRow {
         ToolRow(id: id, name: name, input: .object(input), result: done ? ToolResult(toolUseID: id, content: "x", isError: false, truncated: false) : nil,
                 children: [])
@@ -83,6 +84,87 @@ import Testing
         #expect(ToolGroupText.entry(Self.call("Skill", ["skill": .string("ptr:issue")])) == .init(verb: "Ran skill", subject: "ptr:issue"))
         #expect(ToolGroupText.entry(Self.call("commandExecution", ["command": .string("/bin/zsh -lc 'ls'"), "commandActions": .array([.string("ls")])]))
             == .init(verb: "Ran", subject: "ls"))
+    }
+
+    /// #1102: a call still running reads in the present, its past tense once the result lands.
+    @Test(arguments: [
+        ("Bash", "Running", "Ran"), ("Read", "Reading", "Read"), ("Edit", "Editing", "Edited"), ("Write", "Writing", "Wrote"),
+        ("Grep", "Searching", "Searched"), ("WebFetch", "Fetching", "Fetched"), ("Skill", "Running skill", "Ran skill"),
+        ("imageView", "Viewing", "Viewed"),
+    ])
+    func anEntrysVerbFollowsWhetherItStillRuns(_ name: String, _ running: String, _ finished: String) {
+        #expect(ToolGroupText.entry(Self.call(name, done: false)).verb == running)
+        #expect(ToolGroupText.entry(Self.call(name)).verb == finished)
+    }
+
+    @Test func aDeleteReadsDeletingWhileItRuns() {
+        let delete: [String: JSONValue] = ["changes": .array([.object(["path": .string("/a/b"), "kind": .string("delete")])])]
+        #expect(ToolGroupText.entry(Self.call("fileChange", delete, done: false)).verb == "Deleting")
+        #expect(ToolGroupText.entry(Self.call("fileChange", delete)).verb == "Deleted")
+    }
+
+    @Test func aDeniedCallsEntryReadsPast() {
+        let denied = ToolRow(id: "d", name: "Bash", input: .object([:]), result: nil, children: [],
+                             denial: AgentNotice(level: .warning, text: "Denied"))
+        #expect(ToolGroupText.entry(denied).verb == "Ran")
+    }
+
+    /// An interrupted call never gets a result: once its turn ended it isn't running, in the entry or the header.
+    @Test func aCallLeftWithoutAResultByAnEndedTurnReadsPast() throws {
+        var conversation = Conversation()
+        conversation.apply(IncrementalTranscriptTests.user("u1"))
+        conversation.apply(IncrementalTranscriptTests.final("m1", [IncrementalTranscriptTests.tool("a"), IncrementalTranscriptTests.tool("b")]))
+        func group(active: Bool) throws -> ToolGroup {
+            let rows = TranscriptBuilder.rows(from: conversation, activity: AgentActivity(isTurnActive: active), groupingToolCalls: true)
+            return try #require(rows.lazy.compactMap { if case .toolGroup(let group) = $0 { group } else { nil } }.first)
+        }
+        #expect(ToolGroupText.entry(try group(active: true).tools[0]).verb == "Running")
+        // The session is idle (a daemon restart left no turn end).
+        #expect(ToolGroupText.entry(try group(active: false).tools[0]).verb == "Ran")
+        // The turn's end is in the transcript, the session's status still behind.
+        conversation.apply(IncrementalTranscriptTests.turn(error: true))
+        let ended = try group(active: true)
+        #expect(ToolGroupText.entry(ended.tools[0]).verb == "Ran")
+        #expect(ToolGroupText.header(ended) == "Ran 2 commands")
+        #expect(ended.runningTool == nil)
+        #expect(ToolSummary(ended.tools[0]).status != .running)
+    }
+
+    /// An abandoned edit shows no line counts: it may never have been written.
+    @Test func anAbandonedCallHasNoResultWords() {
+        let edit = ToolRow(id: "w", name: "Write", input: .object(["file_path": .string("/a/b"), "content": .string("x\ny")]),
+                           result: nil, children: [], isAbandoned: true)
+        let summary = ToolSummary(edit)
+        #expect(summary.trailing == nil)
+        #expect(summary.changes == nil)
+    }
+
+    @Test func anInterruptedSubagentAndItsCallsStopRunning() throws {
+        var conversation = Conversation()
+        conversation.apply(IncrementalTranscriptTests.final("m1", [IncrementalTranscriptTests.tool("task", "Task")]))
+        conversation.apply(IncrementalTranscriptTests.final("s1", parent: "task", [IncrementalTranscriptTests.tool("a")]))
+        conversation.apply(IncrementalTranscriptTests.turn(error: true))
+        let rows = TranscriptBuilder.rows(from: conversation)
+        let task = try #require(rows.flatMap(\.toolRows).first)
+        #expect(SubagentSummary.text(for: task) == "1 tool · interrupted")
+        #expect(task.children.flatMap(\.toolRows).map(\.isRunning) == [false])
+    }
+
+    @Test(arguments: [(AgentTask.Status.running, true), (.stopped, false)])
+    func aTasksTranscriptRunsWithTheTask(_ status: AgentTask.Status, _ active: Bool) {
+        let task = AgentTask(id: "t", runID: "r", kind: .subagent, title: "d", status: status, startedAt: .distantPast)
+        #expect(TaskDetailView.transcriptActivity(task).isTurnActive == active)
+    }
+
+    /// A background subagent works past the turn's end: its calls stay running.
+    @Test func aSubagentsCallStillRunsAfterTheTurn() {
+        var conversation = Conversation()
+        conversation.apply(IncrementalTranscriptTests.final("m1", [IncrementalTranscriptTests.tool("task", "Task")]))
+        conversation.apply(IncrementalTranscriptTests.result("task"))
+        conversation.apply(IncrementalTranscriptTests.final("s1", parent: "task", [IncrementalTranscriptTests.tool("a")]))
+        conversation.apply(IncrementalTranscriptTests.turn())
+        let nested = TranscriptBuilder.subagentRows(from: conversation, toolUseID: "task")
+        #expect(nested.flatMap(\.toolRows).map(\.isRunning) == [true])
     }
 
     /// A title that is a sentence (todos, browser, unknown tools) is the whole subject, without a verb.

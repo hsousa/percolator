@@ -99,11 +99,15 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     public let decision: DecisionMark?
     /// The session's build/test job while this is its newest running command call (#1100, `ToolJobInsertion`).
     public let job: ToolJob?
+    /// Its turn ended without a result (an interrupt, a daemon restart): none is coming. A subagent's calls only
+    /// with their parent: a background one works past the turn (`TranscriptBuilder.endedTurnsOffset`).
+    public let isAbandoned: Bool
 
     public init(
         id: String, name: String, input: JSONValue, result: ToolResult?, children: [TranscriptRow], activity: ToolActivity? = nil,
-        denial: AgentNotice? = nil, decision: DecisionMark? = nil, job: ToolJob? = nil
+        denial: AgentNotice? = nil, decision: DecisionMark? = nil, job: ToolJob? = nil, isAbandoned: Bool = false
     ) {
+        self.isAbandoned = isAbandoned
         self.decision = decision
         self.job = job
         self.id = id
@@ -118,17 +122,18 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     /// The same call carrying `decision`.
     func marked(_ decision: DecisionMark?) -> ToolRow {
         ToolRow(id: id, name: name, input: input, result: result, children: children, activity: activity, denial: denial,
-                decision: decision, job: job)
+                decision: decision, job: job, isAbandoned: isAbandoned)
     }
 
     /// The same call carrying `job`.
     func withJob(_ job: ToolJob?) -> ToolRow {
         ToolRow(id: id, name: name, input: input, result: result, children: children, activity: activity, denial: denial,
-                decision: decision, job: job)
+                decision: decision, job: job, isAbandoned: isAbandoned)
     }
 
-    /// Still running: no result and not denied (a denied call never runs, whether or not its result came).
-    var isRunning: Bool { result == nil && denial == nil }
+    /// Still running: no result, not denied (a denied call never runs, whether or not its result came) and its turn not
+    /// ended.
+    var isRunning: Bool { result == nil && denial == nil && !isAbandoned }
     /// Ended badly: an error result or a denial.
     var isFailed: Bool { result?.isError == true || denial != nil }
 

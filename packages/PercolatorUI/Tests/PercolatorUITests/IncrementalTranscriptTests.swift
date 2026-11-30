@@ -186,6 +186,34 @@ import Testing
         #expect(transcript.counters.fullBuilds == 2)
     }
 
+    /// #1102: the turn's end, or the session going idle, abandons the calls still without a result.
+    @Test(arguments: [false, true])
+    func aTurnEndingOverAnUnfinishedCallMatchesTheFullBuild(_ grouping: Bool) {
+        var driver = Driver()
+        let transcript = IncrementalTranscript(groupingToolCalls: grouping)
+        var previous: TranscriptRows?
+        func step(_ events: AgentEvent..., active: Bool = true) {
+            for event in events { driver.apply(event) }
+            driver.activity = AgentActivity(isTurnActive: active)
+            driver.publish()
+            Self.check(driver, transcript, previous: &previous)
+        }
+        func running() -> [String] { (previous.map(Array.init) ?? []).flatMap(\.toolRows).filter(\.isRunning).map(\.id) }
+        step(Self.user("u1"), Self.final("m1", [Self.tool("a"), Self.tool("b")]), Self.final("m2", [.text("ok")]))
+        #expect(running() == ["a", "b"])
+        step(active: false)
+        #expect(running().isEmpty)
+        step()
+        #expect(running() == ["a", "b"])
+        step(Self.turn(error: true))
+        #expect(running().isEmpty)
+        step(Self.user("u2"), Self.final("m3", [Self.tool("c")]))
+        #expect(running() == ["c"])
+        step(Self.user("u3"))
+        #expect(running().isEmpty)
+        #expect(transcript.counters.fullBuilds == 1)
+    }
+
     /// A block replaced by one of another kind at the same index: the row keeps its place but not its id, so the
     /// hint must not offer it as an in-place change (the table would keep the old id's index).
     @Test func aBlockThatChangesKindInPlaceIsLaidOutAgain() {
@@ -510,7 +538,8 @@ import Testing
         step(Self.start("s", parent: "task"), Self.block("s", 0, Self.tool("s1")), Self.block("s", 1, Self.tool("s2")))
         #expect(transcript.subagentRows(toolUseID: "task").map(\.id) == ["group-s1"])
         #expect(transcript.subagentRows(toolUseID: "task")
-            == TranscriptBuilder.subagentRows(from: driver.conversation, toolUseID: "task", groupingToolCalls: true))
+            == TranscriptBuilder.subagentRows(from: driver.conversation, toolUseID: "task", activity: driver.activity,
+                                              groupingToolCalls: true))
         step(Self.start("m6"), Self.block("m6", 0, Self.tool("f")), Self.block("m6", 1, Self.tool("g")))
         step(Self.final("m6", [Self.tool("f"), Self.tool("g")]), Self.turn(), activity: AgentActivity())
         step(Self.user("u2"), activity: AgentActivity(isTurnActive: true))

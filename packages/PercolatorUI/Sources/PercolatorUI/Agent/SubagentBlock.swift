@@ -9,6 +9,8 @@ enum SubagentSummary {
         let tools = count == 1 ? String(localized: "1 tool", bundle: #bundle) : String(localized: "\(count) tools", bundle: #bundle)
         let state = if tool.denial != nil {
             String(localized: "not run", bundle: #bundle)
+        } else if tool.isAbandoned {
+            String(localized: "interrupted", bundle: #bundle)
         } else if tool.result == nil {
             String(localized: "running", bundle: #bundle)
         } else {

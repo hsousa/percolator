@@ -42,7 +42,8 @@ public enum TranscriptBuilder {
             items: items, results: conversation.toolResults, activity: conversation.toolActivity, children: children,
             streamingOffset: streamingOffset(in: conversation, activity: activity), base: conversation.baseIndex,
             limitTurn: limitTurn(top: top.reversed(), items: items, activity: activity, now: now), denials: denials,
-            groupsToolCalls: groupingToolCalls
+            groupsToolCalls: groupingToolCalls,
+            endedTurnsOffset: endedTurnsOffset(top: top.reversed(), items: items, activity: activity)
         )
         var visited = Set<String>()
         var rows = build(top, context, visited: &visited)
@@ -124,8 +125,10 @@ public enum TranscriptBuilder {
     }
 
     /// The rows nested under a subagent's tool call (its own transcript); empty when the call isn't in the conversation.
-    public static func subagentRows(from conversation: Conversation, toolUseID: String, groupingToolCalls: Bool = false) -> [TranscriptRow] {
-        children(of: toolUseID, in: rows(from: conversation, groupingToolCalls: groupingToolCalls)) ?? []
+    public static func subagentRows(
+        from conversation: Conversation, toolUseID: String, activity: AgentActivity = AgentActivity(), groupingToolCalls: Bool = false
+    ) -> [TranscriptRow] {
+        children(of: toolUseID, in: rows(from: conversation, activity: activity, groupingToolCalls: groupingToolCalls)) ?? []
     }
 
     /// The rows nested under tool call `toolUseID`, searched through `rows` (groups' members too) and their nested
@@ -194,6 +197,24 @@ public enum TranscriptBuilder {
         let denials: [String: AgentNotice]
         /// Group a subagent's runs of calls (`grouping`); the top level's own are grouped by the caller.
         let groupsToolCalls: Bool
+        /// Top-level calls before this offset belong to ended turns (`endedTurnsOffset`).
+        let endedTurnsOffset: Int
+        /// Building the calls nested under an abandoned one: those without a result are abandoned too.
+        var parentAbandoned = false
+    }
+
+    /// Items before this offset are in turns that ended: all of them while no turn runs, else those before the latest
+    /// top-level prompt or turn end (`TurnActivityRules.status`'s boundary). `top` = the top-level item offsets, newest
+    /// first.
+    static func endedTurnsOffset(top: some Sequence<Int>, items: [ConversationItem], activity: AgentActivity) -> Int {
+        guard activity.isTurnActive else { return items.count }
+        return top.first {
+            switch items[$0] {
+            case .turnResult, .processExit: true
+            case .user(let message): message.parentToolUseID == nil
+            default: false
+            }
+        } ?? 0
     }
 
     /// The turn result the limit banner speaks for: the latest turn's own error result (after the latest top-level
@@ -277,14 +298,19 @@ public enum TranscriptBuilder {
                         if isEmptyThought(text) { continue }
                         rows.append(.thinking(id: id, text: text, isStreaming: streaming))
                     case .toolUse(let use):
+                        let result = context.results[use.id]
+                        let isAbandoned = result == nil
+                            && (context.parentAbandoned || message.parentToolUseID == nil && offset < context.endedTurnsOffset)
+                        var inner = context
+                        inner.parentAbandoned = isAbandoned
                         var nested = visited.insert(use.id).inserted
-                            ? build(context.children[use.id] ?? [], context, visited: &visited)
+                            ? build(context.children[use.id] ?? [], inner, visited: &visited)
                             : []
                         if context.groupsToolCalls { nested = grouping(nested) }
-                        let result = context.results[use.id]
                         rows.append(.tool(ToolRow(
                             id: use.id, name: use.name, input: use.input, result: result, children: nested,
-                            activity: result == nil ? context.activity[use.id] : nil, denial: context.denials[use.id]
+                            activity: result == nil ? context.activity[use.id] : nil, denial: context.denials[use.id],
+                            isAbandoned: isAbandoned
                         )))
                         // A subagent block has no body to say why: its reason follows it as a notice row.
                         if ToolSummary.isSubagent(use.name), let denial = context.denials[use.id] {

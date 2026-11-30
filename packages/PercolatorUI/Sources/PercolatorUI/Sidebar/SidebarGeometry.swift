@@ -71,6 +71,17 @@ public struct SidebarGeometry: Equatable, Sendable {
         return geometry
     }
 
+    /// The Mac's tile at `side` points, corner and symbol in proportion, for a tile shown outside the sidebar. Drawn at
+    /// that size: a `scaleEffect` would stretch the small tile's pixels (blurry).
+    public static func macTile(side: CGFloat) -> SidebarGeometry {
+        let k = side / SidebarMetrics.tile
+        var geometry = mac
+        geometry.tile = side
+        geometry.tileCornerRadius = SidebarMetrics.tileCornerRadius * k
+        geometry.tileSymbolSize = SidebarMetrics.tileSymbolSize * k
+        return geometry
+    }
+
     public func nameInset(projectLeading: CGFloat) -> CGFloat { projectLeading + tile + nameGap }
     /// Where a session row's text starts under a project header with `projectLeading` padding.
     public func sessionTextInset(projectLeading: CGFloat) -> CGFloat { projectLeading + sessionGlyphIndent + glyph + titleGap }

@@ -7,6 +7,8 @@ public enum SidebarMetrics {
     /// The project tile, 26pt.
     public static let tile: CGFloat = 26
     public static let tileCornerRadius: CGFloat = 7
+    /// The macOS body font's size: what the Mac tile's symbol draws at (`SidebarGeometry.mac`).
+    static let tileSymbolSize: CGFloat = 13
     /// The hairline around a project image.
     public static let tileHairline: CGFloat = 1
     public static let headerHorizontalPadding: CGFloat = Spacing.s

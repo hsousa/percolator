@@ -68,19 +68,18 @@ private struct ProjectOverview: View {
         .accessibilityIdentifier("project-page")
     }
 
-    private static let tileScale: CGFloat = 1.5
+    private static let tileSize = SidebarMetrics.tile * 1.5
 
     private func header(_ model: ProjectPageModel) -> some View {
         let icon = ProjectIcon(resolved: project.settings?.effectiveIcon)
         let iconData: Data? = if case .image(let token) = icon { host.projectIcons.image(for: project.id, token: token) } else { nil }
         return HStack(spacing: Spacing.l) {
-            // The sidebar's tile at 1.5x (its size is fixed); `frame` gives the scaled size its room.
+            // The sidebar's tile at 1.5x.
             ProjectTile(
                 icon: icon, tint: ProjectTint.shown(project.settings),
                 image: iconData.map { ProjectTileImage(project: project.id, data: $0) }
             )
-            .scaleEffect(Self.tileScale)
-            .frame(width: SidebarMetrics.tile * Self.tileScale, height: SidebarMetrics.tile * Self.tileScale)
+            .environment(\.sidebarGeometry, .macTile(side: Self.tileSize))
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(verbatim: model.title)
                     .font(.title2.weight(.semibold))

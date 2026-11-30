@@ -9,6 +9,13 @@ import Testing
 /// #976: the touch (iOS) sidebar geometry, and that the Mac's stays as `SidebarMetrics` says.
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct SidebarGeometryTests {
+    @Test func aMacTileOfAnotherSizeKeepsItsProportions() {
+        let large = SidebarGeometry.macTile(side: SidebarMetrics.tile * 2)
+        #expect(large.tile == 52)
+        #expect(large.tileCornerRadius == 14)
+        #expect(large.tileSymbolSize == 26)
+    }
+
     @Test func theMacGeometryIsTheSidebarMetrics() {
         let mac = SidebarGeometry.mac
         #expect(mac.tile == 26 && mac.glyph == 14 && mac.sessionMinHeight == 32 && mac.sessionLineHeight == 20)

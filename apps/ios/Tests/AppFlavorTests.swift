@@ -13,6 +13,8 @@ import Testing
             "PercolatorKeychainAccessGroup": "THP5S299RN.com.butitworks.percolator.ios.debug",
             "PercolatorURLScheme": "percolator-dev",
             "PercolatorMacAppName": "Percolator Dev",
+            "PercolatorPushRelay": "https://push.butitworks.com",
+            "PercolatorPushTopic": "com.butitworks.percolator.ios.debug",
         ]
     }
 
@@ -21,16 +23,36 @@ import Testing
         #expect(flavor == AppFlavor(
             build: .debug, appGroup: "group.com.butitworks.percolator.ios.debug",
             keychainAccessGroup: "THP5S299RN.com.butitworks.percolator.ios.debug", urlScheme: "percolator-dev",
-            macAppName: "Percolator Dev"))
+            macAppName: "Percolator Dev", pushRelay: "https://push.butitworks.com", pushTopic: "com.butitworks.percolator.ios.debug"))
     }
 
+    /// Debug registers at the relay for APNs' sandbox, Release for production, each on its own bundle id.
     @Test func releaseBuild() throws {
+        #expect(try AppFlavor(info: Self.debugInfo).pushTarget == .init(
+            relay: "https://push.butitworks.com", topic: "com.butitworks.percolator.ios.debug", sandbox: true))
         var info = Self.debugInfo
         info["PercolatorBuild"] = "Release"
-        #expect(try AppFlavor(info: info).build == .release)
+        info["PercolatorPushTopic"] = "com.butitworks.percolator.ios"
+        let release = try AppFlavor(info: info)
+        #expect(release.build == .release)
+        #expect(release.pushTarget == .init(relay: "https://push.butitworks.com", topic: "com.butitworks.percolator.ios", sandbox: false))
     }
 
-    @Test(arguments: ["PercolatorBuild", "PercolatorAppGroup", "PercolatorKeychainAccessGroup", "PercolatorURLScheme", "PercolatorMacAppName"])
+    /// The relay setting is canonicalized; anything but an https origin (an unexpanded `https:` cut by `//`) throws.
+    @Test func thePushRelayMustBeAnHTTPSOrigin() throws {
+        var info = Self.debugInfo
+        info["PercolatorPushRelay"] = "HTTPS://Relay.example:443/"
+        #expect(try AppFlavor(info: info).pushRelay == "https://relay.example")
+        for bad in ["https:", "http://relay.example", "https://relay.example/path"] {
+            info["PercolatorPushRelay"] = bad
+            #expect(throws: AppFlavor.Missing(key: "PercolatorPushRelay")) { try AppFlavor(info: info) }
+        }
+    }
+
+    @Test(arguments: [
+        "PercolatorBuild", "PercolatorAppGroup", "PercolatorKeychainAccessGroup", "PercolatorURLScheme", "PercolatorMacAppName",
+        "PercolatorPushRelay", "PercolatorPushTopic",
+    ])
     func aMissingKeyThrows(key: String) {
         var info = Self.debugInfo
         info[key] = nil
@@ -75,6 +97,7 @@ import Testing
         #expect(flavor.urlScheme == "percolator-dev")
         #expect(flavor.macAppName == "Percolator Dev")
         #expect(Bundle.main.bundleIdentifier == "com.butitworks.percolator.ios.debug")
+        #expect(flavor.pushTarget == .init(relay: "https://push.butitworks.com", topic: "com.butitworks.percolator.ios.debug", sandbox: true))
     }
 
     @Test func theURLSchemeIsRegistered() throws {

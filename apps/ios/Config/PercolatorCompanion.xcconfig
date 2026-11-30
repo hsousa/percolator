@@ -42,3 +42,5 @@ PERCOLATOR_URL_SCHEME[config=Debug] = percolator-dev
 PERCOLATOR_URL_SCHEME[config=Release] = percolator
 PERCOLATOR_MAC_APP_NAME[config=Debug] = Percolator Dev
 PERCOLATOR_MAC_APP_NAME[config=Release] = Percolator
+// Push relay (ADR 0033): its https origin (`AppFlavor.pushRelay`). `$()` keeps `//` from starting an xcconfig comment.
+PERCOLATOR_PUSH_RELAY = https:/$()/push.butitworks.com

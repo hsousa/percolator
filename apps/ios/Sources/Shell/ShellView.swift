@@ -67,9 +67,13 @@ struct ShellView: View {
         }
         .sheet(item: $sheet, onDismiss: openPaletteAfterSheet) { sheet in
             switch sheet {
-            case .settings(let section): SettingsSheet(hosts: hosts, flavor: flavor, section: section, isUITesting: app.isUITesting)
+            case .settings(let section): SettingsSheet(hosts: hosts, flavor: flavor, push: app.push, section: section, isUITesting: app.isUITesting)
             case .buildQueue(let ref): buildQueue(on: ref)
             }
+        }
+        // The first host paired is the moment to ask for notifications (#1128), never the first launch.
+        .onChange(of: hosts.remotes.contains { if case .connected = $0.store.connection { true } else { false } }) { _, connected in
+            if connected, let push = app.push { Task { await push.askIfUndecided() } }
         }
         .sheet(item: $pairing) { model in
             PairHostSheet(model: model, flavor: flavor, scanLink: app.scanLink)
@@ -174,6 +178,11 @@ struct ShellView: View {
             )
                 // A host switch starts a fresh list (no search carried over).
                 .id(host.ref)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if let push = app.push, let banner = push.banner(hosts: hosts) {
+                        PushBanner(banner: banner) { sheet = .settings(.notifications) }
+                    }
+                }
         } else {
             PairHostEmptyState(pair: showPairing)
                 .navigationTitle("Sessions")

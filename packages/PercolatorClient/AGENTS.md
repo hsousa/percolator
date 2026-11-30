@@ -39,6 +39,7 @@
 
 ## Notifications (#177)
 - `follow(notifications:)` ONE stream registered before subscribe; `updateNotifications` keeps it (empty kinds unsubscribes). `DaemonStore.syncNotifications` runs after each `adopt` (before the connect-time remote refresh, on purpose) and on filter change, chained so newest wins; a filter already sent on this link isn't re-sent. `notificationEvents` has exactly ONE long-lived consumer (PercolatorUI `NotificationController`): two concurrent iterators crash; it must not retain the store. No client-side policy.
+- Push (#1128): read `docs/internals/push.md` Phone side before changing `Push/`, `DaemonStore+Push` or push keys in `HostRegistry.remove`.
 
 ## Browser (#255, #319, #323, #344)
 - `DaemonStore` browser requests bracket the tab's session topic per call (counted). A tab model holds `SessionTopic` for the tab's lifetime (input/geometry add no sub/unsub). `linkGeneration` +1 per adopted link (a new link views no tab).

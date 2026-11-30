@@ -6,6 +6,8 @@ import SwiftUI
 struct SettingsSheet: View {
     let hosts: HostsStore
     let flavor: AppFlavor
+    /// Push (#1128): its settings show under Notifications; it holds the permission state too.
+    let push: IOSPush?
     /// The section to show first (`IOSSettingsSection`: a palette Settings row, #1082); nil = the top.
     var section: IOSSettingsSection?
     /// `-UITesting`: no system notification state (the UI-test simulator's centre never answers, #105): shown as
@@ -37,7 +39,12 @@ struct SettingsSheet: View {
     }
 
     private func refreshNotificationPermission() async {
-        notificationPermission = isUITesting ? .notDetermined : await NotificationPermissionSection.read()
+        if let push {
+            await push.refreshPermission()
+            notificationPermission = push.permission
+        } else {
+            notificationPermission = isUITesting ? .notDetermined : await NotificationPermissionSection.read()
+        }
     }
 
     private var form: some View {
@@ -48,6 +55,7 @@ struct SettingsSheet: View {
                     .id(IOSSettingsSection.hosts)
             }
             NotificationPermissionSection(permission: notificationPermission, refresh: refreshNotificationPermission)
+            if let push { PushSettingsSection(push: push, hosts: hosts) }
             Section {
                 LabeledContent("Version", value: AppVersion.main().display)
                     .id(IOSSettingsSection.about)

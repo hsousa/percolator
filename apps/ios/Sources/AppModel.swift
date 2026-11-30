@@ -26,6 +26,8 @@ final class AppModel {
     /// The name this device pairs under, chosen on the pairing sheet (#433).
     @ObservationIgnored let deviceNames: DeviceNameDefaults
     @ObservationIgnored private let lifecycle: HostsLifecycle?
+    /// Push (#1128): relay registration, settings, every host's `push.register`; nil while unavailable.
+    @ObservationIgnored private(set) var push: IOSPush?
     /// Each host's registries (#982), nil while unavailable.
     @ObservationIgnored private(set) var scopes: HostScopes?
     /// What each foreground scene shows (#728): each host's store reports its share as `session.visible`.
@@ -58,6 +60,9 @@ final class AppModel {
             let scopes = HostScopes(hosts: hosts, isUITesting: options.isUITesting, viewing: shown)
             self.scopes = scopes
             scopes.start()
+            let push = IOSPush(hosts: hosts, flavor: flavor, secrets: storage.secrets, isUITesting: options.isUITesting)
+            self.push = push
+            push.start()
             lifecycle.start()
         } catch {
             lifecycle = nil
@@ -102,7 +107,15 @@ final class AppModel {
                 await closing.value
                 assertion.end()
             }
-        case .active: lifecycle.enterForeground()
+        case .active:
+            lifecycle.enterForeground()
+            // The person may have changed notifications in Settings meanwhile; a due relay refresh goes too.
+            if let push {
+                Task {
+                    await push.refreshPermission()
+                    await push.registration.registerIfNeeded()
+                }
+            }
         default: break
         }
     }

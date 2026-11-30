@@ -1,6 +1,6 @@
-# Push (daemon side)
+# Push
 
-ADR 0033. Epic #1123. Storage + wire: #1125; sending is a later issue.
+ADR 0033. Epic #1123. Daemon storage + wire: #1125; phone registration: #1128; sending is a later issue.
 
 ## Sequence
 
@@ -24,3 +24,12 @@ Who: only a remote connection with an admitted device id (`DaemonServer` arm, `s
 - In memory: `registrations[deviceID]`, never on `Device`. `listing()`/`listing(connected:)` overlay `Device.push = DevicePush(registered: true, kinds, muted)`; `all()` never carries it.
 - `registerPush` always saves (refreshes `registeredAt`, whole seconds, store clock); bumps `revision` only when `DevicePush` changes. `unregisterPush` and `remove` drop it; failed saves roll back.
 - `pushRegistration(id:)` is the only read of the key (for the sender).
+
+## Phone side (#1128, PercolatorClient `Push/` + `DaemonStore+Push.swift`, iOS `Push/IOSPush.swift`)
+
+- `PushRelayRegistration`: APNs token -> `POST <relay>/register {app: "percolator", provider: "apns", topic, token (hex), sandbox, id?, secret?}` -> `{id, secret}`, kept as JSON under keychain account `push.relay` (shared group, `AfterFirstUnlockThisDeviceOnly`, no sync). Registers when nothing matches the build's target (relay, topic, sandbox), the token changed, or 7 days passed (`run()` sleeps on the injected clock; retries hourly after a failure). Sends the stored id + secret only to the same relay and topic. A failure keeps the stored credentials (`deviceID` still usable) and shows (`relayFailure`); `apnsFailure` until a token arrives. HTTP seam = `PushRelayClient(send:)`; tests and `-UITesting` never reach the live relay (UI tests: stand-in token + relay answering id `ui-test-device`).
+- `PushHostKeys`: account `push.key.<host id>`, 32 random bytes, made on first enabled registration, reused; a wrong-length value is replaced. `HostRegistry.remove` deletes it (before the header secrets; a failed headers delete still drops it).
+- `PushSettings` (App Group defaults `PercolatorPushSettings`, JSON; missing/unknown fields -> defaults): `enabled` (default on), `groups` (`NotificationKindGroup`: needsYou, finished, limits on; terminal off; every kind in exactly one), `mutedHosts` (host ids; pruned when a host goes).
+- `PushCoordinator`: per remote host `DaemonStore.setPush(...)`: `.off` while disabled, `.unknown` (nothing sent) without a relay id or key, else `.on(PushRegisterParams{relay, id, key, kinds, muted})`. Re-applied on any change of settings, relay id, host list or a host's store (`Observations`).
+- `DaemonStore+Push`: sent after every `adopt` and on change, chained (newest wins); the same wish isn't re-sent on one link; `.off` sends `push.unregister` once per link (accepted with nothing stored). `pushState`: off / pending / registered / relayRefused(message) (`pushRelayNotAllowed`) / failed(message); a refusal stays shown until the next answer.
+- UI: PercolatorUI `PushStatusPresentation` (APNs failed, relay failed, each host state -> text + action), `PushBannerPresentation` (sessions-list banner while enabled and permission denied/banners off or any registration failure). Permission asked when the first host connects or the switch goes on, never at first launch.

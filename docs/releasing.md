@@ -201,5 +201,9 @@ no provider flag, the account has one).
     picker needs full access; `PHPickerViewController` needs none)
   - `NSLocalNetworkUsageDescription`: "Percolator connects to Percolator on Macs on your local network."
   - No `NSBonjourServices`: pairing is by QR code or link, nothing browses Bonjour.
+- **Push** (ADR 0033, #1128): `aps-environment` = `development` (`Config/Debug.entitlements`) / `production`
+  (`Config/Release.entitlements`); the Push capability is on both App IDs, automatic signing adds it to the profiles.
+  Info.plist `PercolatorPushRelay` = `PERCOLATOR_PUSH_RELAY` (`https://push.butitworks.com`), `PercolatorPushTopic` =
+  the bundle id. Debug registers at the relay with `sandbox: true`, Release with `false`.
 - **Device name:** no `com.apple.developer.device-information.user-assigned-device-name` entitlement (`UIDevice.name`
   stays generic); the person names the device at pairing (`HostsStore(deviceName:)`).

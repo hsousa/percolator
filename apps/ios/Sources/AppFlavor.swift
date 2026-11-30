@@ -1,4 +1,6 @@
 import Foundation
+import PercolatorClient
+import PercolatorProtocol
 
 /// Which flavor this build is (`Config/PercolatorCompanion.xcconfig` per configuration): Debug and Release are separate apps that never share state and
 /// pair only with daemons of their own flavor (ADR 0002). Read from Info.plist keys the build settings fill in, so Swift
@@ -23,13 +25,28 @@ struct AppFlavor: Equatable, Sendable {
     var urlScheme: String
     /// The Mac app of the same flavor, the only one this app pairs with.
     var macAppName: String
+    /// The push relay's https origin (`PERCOLATOR_PUSH_RELAY`, ADR 0033), canonical (`PushRelay.origin`).
+    var pushRelay: String
+    /// The APNs topic: this app's bundle id.
+    var pushTopic: String
 
-    init(build: Build, appGroup: String, keychainAccessGroup: String, urlScheme: String, macAppName: String) {
+    init(
+        build: Build, appGroup: String, keychainAccessGroup: String, urlScheme: String, macAppName: String,
+        pushRelay: String = PushRelay.defaultOrigin, pushTopic: String
+    ) {
         self.build = build
         self.appGroup = appGroup
         self.keychainAccessGroup = keychainAccessGroup
         self.urlScheme = urlScheme
         self.macAppName = macAppName
+        self.pushRelay = pushRelay
+        self.pushTopic = pushTopic
+    }
+
+    /// What this build registers at the relay as: Debug builds are signed for APNs' development environment
+    /// (`aps-environment` in `Config/Debug.entitlements`), so they register with `sandbox: true`.
+    var pushTarget: PushRelayRegistration.Target {
+        PushRelayRegistration.Target(relay: pushRelay, topic: pushTopic, sandbox: build == .debug)
     }
 
     init(info: [String: Any]) throws {
@@ -44,9 +61,10 @@ struct AppFlavor: Equatable, Sendable {
         guard keychainAccessGroup.split(separator: ".").first?.allSatisfy({ $0.isUppercase || $0.isNumber }) == true else {
             throw Missing(key: "PercolatorKeychainAccessGroup")
         }
+        guard let pushRelay = PushRelay.origin(try value("PercolatorPushRelay")) else { throw Missing(key: "PercolatorPushRelay") }
         self.init(
             build: build, appGroup: appGroup, keychainAccessGroup: keychainAccessGroup, urlScheme: try value("PercolatorURLScheme"),
-            macAppName: try value("PercolatorMacAppName"))
+            macAppName: try value("PercolatorMacAppName"), pushRelay: pushRelay, pushTopic: try value("PercolatorPushTopic"))
     }
 
     static func current(bundle: Bundle = .main) throws -> AppFlavor {

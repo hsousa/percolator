@@ -307,7 +307,7 @@ enum IOSSettingsSection: String, CaseIterable {
     var pane: PaletteSettingsPane {
         switch self {
         case .hosts: PaletteSettingsPane(id: rawValue, title: String(localized: "Hosts"), symbol: "server.rack", keywords: ["remote", "pair"])
-        case .notifications: PaletteSettingsPane(id: rawValue, title: String(localized: "Notifications"), symbol: "bell", keywords: ["alerts", "banners", "permission"])
+        case .notifications: PaletteSettingsPane(id: rawValue, title: String(localized: "Notifications"), symbol: "bell", keywords: ["alerts", "banners", "permission", "push", "mute"])
         case .about: PaletteSettingsPane(id: rawValue, title: String(localized: "About"), symbol: "info.circle", keywords: ["version", "build"])
         }
     }

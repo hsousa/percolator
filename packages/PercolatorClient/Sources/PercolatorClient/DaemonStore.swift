@@ -243,6 +243,10 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// (`RemoteNames`) before they reach the mirror.
     @ObservationIgnored let cleansNames: Bool
     @ObservationIgnored var notifications = NotificationSync()
+    /// This phone's push registration with the host (`DaemonStore+Push.swift`, #1128).
+    @ObservationIgnored var push = PushSync()
+    /// What the host made of the last `push.register`/`push.unregister` (`DaemonStore+Push.swift`).
+    public internal(set) var pushState: PushHostState = .off
     /// The sessions this app shows on this host (`session.visible`, #728).
     @ObservationIgnored var visibility = VisibilitySync()
     /// Backs `notificationEvents` (`DaemonStore+Notifications.swift`, #177); finished by `close()` or deinit.
@@ -512,6 +516,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
                 adopt(link)
                 let connectedAt = now()
                 linkOwner = loop
+                syncPush()
                 syncNotifications() // after Welcome, before the refresh: subscribing later loses news a slow refresh spans (no replay)
                 syncVisibility()
                 // A daemon that answers nothing (or never) here must not break the connection or stall its events.

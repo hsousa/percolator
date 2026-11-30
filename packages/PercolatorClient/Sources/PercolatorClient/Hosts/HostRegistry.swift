@@ -354,7 +354,10 @@ public final class HostRegistry {
             hosts.insert(removed, at: index)
             throw error
         }
+        // The push key first (ADR 0033): pushes the host still sends must not decrypt, even if the headers' delete fails.
+        let pushKey = Result { try secrets.delete(PushHostKeys.account(id)) }
         try secrets.delete(Self.headersAccount(id))
+        try pushKey.get()
     }
 
     /// First contact: only when the host isn't pinned yet.

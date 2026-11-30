@@ -63,6 +63,25 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         )
     }
 
+    /// The transcript runs behind the glass composer (#1105): its scroll view reaches below the field's top, while the
+    /// newest row, at the bottom, rests above the bubble.
+    func testTheTranscriptScrollsBehindTheComposer() async throws {
+        try installFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectRootAgent(timeout: 20)
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("hello")
+        element("composer-send").click()
+        let transcript = app.scrollViews["transcript"].firstMatch
+        let reply = transcript.staticTexts.matching(NSPredicate(format: "value CONTAINS 'Hello from Claude'")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 20))
+        XCTAssertGreaterThan(transcript.frame.maxY, field.frame.minY, "the transcript reaches under the composer")
+        XCTAssertLessThan(reply.frame.maxY, field.frame.minY, "the newest row sits above the bubble")
+    }
+
     /// A streaming reply goes through our own renderer (#553): half-written bold shows as bold text, not raw markers,
     /// and the row ends on the final text.
     func testAStreamingReplyShowsHalfWrittenMarkdownAndEndsOnTheFinalText() async throws {

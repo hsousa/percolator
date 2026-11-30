@@ -75,7 +75,9 @@ struct AgentTranscriptSection: View {
             hasMore: session.hasMore,
             isLoadingOlder: session.isLoadingOlder,
             loadOlder: { [session] in await session.loadOlder() },
-            state: state
+            state: state,
+            // Behind the glass composer (#1105).
+            scrollsUnderBottom: true
         )
         .transformEnvironment(\.messageActionContext) { [queue, fork] context in
             context.queue = queue

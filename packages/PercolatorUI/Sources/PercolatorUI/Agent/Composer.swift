@@ -174,7 +174,7 @@ struct Composer: View {
     var typeAheadClaimsClicks = true
     /// The agent surface has its window's focus (empty-space keys come here only then).
     var surfaceHasFocus = false
-    /// The transcript ends right above the field (`ComposerMetrics.topPadding`).
+    /// The transcript scrolls right above the field, nothing stacked between (`ComposerMetrics.topPadding`).
     var meetsTranscript = false
     /// Attachments (#130); nil: no + menu, paste, drop or strip.
     let attachmentsInput: ComposerAttachmentsInput?

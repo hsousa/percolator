@@ -18,6 +18,8 @@ struct TranscriptCollection: UIViewRepresentable {
     let jumpRequest: Int
     let memory: TranscriptMemory?
     var reveal: TranscriptReveal?
+    /// How far the composer covers the view's bottom (#1105): added to the bottom spacer.
+    var obscuredBottom = 0.0
     @Binding var jumpPill: JumpPillState.Mirror
 
     func makeCoordinator() -> TranscriptCollectionCoordinator { TranscriptCollectionCoordinator() }
@@ -32,6 +34,7 @@ struct TranscriptCollection: UIViewRepresentable {
         coordinator.core.environmentReducesMotion = context.environment.accessibilityReduceMotion
         coordinator.core.textMotion = context.environment.textMotion
         coordinator.setSideInset(Double(AgentSurfaceRules.blockInset(context.environment.horizontalSizeClass)))
+        coordinator.setObscuredBottom(obscuredBottom)
         coordinator.update(TranscriptCollectionCoordinator.Input(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
@@ -285,6 +288,15 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         guard outset != self.outset else { return }
         self.outset = outset
         scheduleWidthPass()
+    }
+
+    /// How far the composer covers the view's bottom (#1105): the bottom spacer grows by it, the scroll indicator ends
+    /// above it.
+    func setObscuredBottom(_ inset: Double) {
+        let inset = max(0, inset.rounded())
+        guard inset != core.obscuredBottom else { return }
+        collectionView?.verticalScrollIndicatorInsets.bottom = inset
+        _ = core.setObscuredBottom(inset)
     }
 
     // MARK: Links and message actions

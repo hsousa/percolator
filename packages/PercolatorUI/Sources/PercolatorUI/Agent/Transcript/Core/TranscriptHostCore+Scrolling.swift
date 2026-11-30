@@ -209,6 +209,25 @@ extension TranscriptHostCore {
         return true
     }
 
+    /// The composer's height over the view's bottom changed (#1105: it grew with typing, attachments, a banner, the
+    /// keyboard): the bottom spacer follows. Pinned keeps the end in view; scrolled up keeps the anchor, and a shrink
+    /// that would shorten the document under the view pads it (#913) so nothing moves. Never from a layout pass: the
+    /// viewport's own height doesn't change, so `viewportHeightChanged` (#1106) isn't involved.
+    func setObscuredBottom(_ inset: Double) -> Bool {
+        let inset = max(0, inset.rounded())
+        guard inset != obscuredBottom else { return false }
+        let shrink = obscuredBottom - inset
+        obscuredBottom = inset
+        // Before the first update the view has no rows laid out yet: its first pass reads the new height.
+        guard hasUpdated, let viewport, viewport.hasView, !items.isEmpty else { return true }
+        if shrink > 0, !scroller.pin.isPinned {
+            let realMax = max(0, viewport.contentHeight - shrink - viewport.viewportHeight - bottomPadding.height)
+            bottomPadding.grant(offset: visibleTop, realMax: realMax)
+        }
+        changeHeights(IndexSet(integer: items.count - 1))
+        return true
+    }
+
     // MARK: Scrolling
 
     /// Scrolls so the anchor keeps its place (or to the bottom without one). `eligible` limits which rows may stand in

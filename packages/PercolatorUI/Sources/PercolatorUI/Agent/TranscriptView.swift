@@ -24,15 +24,19 @@ public struct TranscriptView: View {
     /// How far the table runs under a top bar (#886: the tab strip, the toolbar): its first row starts below it.
     @State private var obscuredTop = 0.0
     #endif
+    /// How far the composer (the surface's bottom safe-area inset) covers the transcript (#1105): it scrolls behind it.
+    @State private var obscuredBottom = 0.0
+    /// Runs under the bottom safe-area inset (the agent surface's composer, #1105); elsewhere (Tasks detail) it ends there.
+    let scrollsUnderBottom: Bool
 
     public init(
         rows: [TranscriptRow], isTurnActive: Bool, hasPendingAsk: Bool = false, retry: (() -> Void)?,
         hasMore: Bool = false, isLoadingOlder: Bool = false, loadOlder: (@MainActor @Sendable () async -> Bool)? = nil,
-        state: AgentSurfaceState
+        state: AgentSurfaceState, scrollsUnderBottom: Bool = false
     ) {
         self.init(
             rows: TranscriptRows(rows), isTurnActive: isTurnActive, hasPendingAsk: hasPendingAsk, retry: retry, hasMore: hasMore, isLoadingOlder: isLoadingOlder,
-            loadOlder: loadOlder, state: state
+            loadOlder: loadOlder, state: state, scrollsUnderBottom: scrollsUnderBottom
         )
     }
 
@@ -40,8 +44,9 @@ public struct TranscriptView: View {
     public init(
         rows: TranscriptRows, isTurnActive: Bool, hasPendingAsk: Bool = false, retry: (() -> Void)?,
         hasMore: Bool = false, isLoadingOlder: Bool = false, loadOlder: (@MainActor @Sendable () async -> Bool)? = nil,
-        state: AgentSurfaceState
+        state: AgentSurfaceState, scrollsUnderBottom: Bool = false
     ) {
+        self.scrollsUnderBottom = scrollsUnderBottom
         self.rows = rows
         self.isTurnActive = isTurnActive
         self.hasPendingAsk = hasPendingAsk
@@ -75,21 +80,29 @@ public struct TranscriptView: View {
         TranscriptTable(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: hasMore, isLoadingOlder: isLoadingOlder,
             loadOlder: loadOlder, followRequest: requests.followRequest, jumpRequest: requests.jumpRequest,
-            memory: requests.transcript, reveal: requests.reveal, obscuredTop: obscuredTop, jumpPill: $jumpPill
+            memory: requests.transcript, reveal: requests.reveal, obscuredTop: obscuredTop, obscuredBottom: obscuredBottom,
+            jumpPill: $jumpPill
         )
         // On the table's scroll view only: the pill above is a sibling, so a query for `transcript` never matches it.
         .accessibilityIdentifier("transcript")
         // Scrolls under a top bar (#886): the bar's frost shows the transcript through it. Extends only when the table
-        // meets the top edge (no banner above it); the inset it runs under becomes the table's top spacer.
-        .ignoresSafeArea(.container, edges: .top)
+        // meets the top edge (no banner above it); the inset it runs under becomes the table's top spacer. Likewise
+        // under the composer (#1105, below).
+        .ignoresSafeArea(.container, edges: scrollsUnderBottom ? [.top, .bottom] : .top)
         .onGeometryChange(for: Double.self) { Double($0.safeAreaInsets.top) } action: { obscuredTop = $0 }
+        .onGeometryChange(for: Double.self) { [scrollsUnderBottom] proxy in scrollsUnderBottom ? Double(proxy.safeAreaInsets.bottom) : 0 } action: { obscuredBottom = $0 }
         #else
         // The id is the collection view's own (set by its coordinator): never on the representable (two matches).
         TranscriptCollection(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: hasMore, isLoadingOlder: isLoadingOlder,
             loadOlder: loadOlder, followRequest: requests.followRequest, jumpRequest: requests.jumpRequest,
-            memory: requests.transcript, reveal: requests.reveal, jumpPill: $jumpPill
+            memory: requests.transcript, reveal: requests.reveal, obscuredBottom: obscuredBottom, jumpPill: $jumpPill
         )
+        // Scrolls behind the glass composer (#1105, the surface's bottom safe-area inset), the home indicator and the
+        // keyboard: the inset it runs under (all of them) becomes the bottom spacer. Ignoring the container alone, the
+        // frame stopped at the keyboard while the reported inset still counted it (the keyboard counted twice).
+        .ignoresSafeArea(.all, edges: scrollsUnderBottom ? .bottom : [])
+        .onGeometryChange(for: Double.self) { [scrollsUnderBottom] proxy in scrollsUnderBottom ? Double(proxy.safeAreaInsets.bottom) : 0 } action: { obscuredBottom = $0 }
         #endif
     }
 }

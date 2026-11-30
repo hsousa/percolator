@@ -6,10 +6,9 @@ import Testing
         #expect(ComposerMetrics.buttonSide == 26)
     }
 
-    @Test func onlyAComposerRightUnderTheMacTranscriptHasNoTopPadding() {
+    /// #1105: on both apps the transcript scrolls behind the bubble, its bottom spacer being the gap.
+    @Test func onlyAComposerRightUnderTheTranscriptHasNoTopPadding() {
         #expect(ComposerMetrics.topPadding(meetsTranscript: false) == ComposerMetrics.capsulePadding)
-        #if os(macOS)
         #expect(ComposerMetrics.topPadding(meetsTranscript: true) == 0)
-        #endif
     }
 }

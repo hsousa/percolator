@@ -234,70 +234,17 @@ public struct AgentSurfaceView: View {
                 // Throwaway per-agent leaves (ADR 0016): a Check Again result or a Switch confirmation is the agent's.
                 .id(session.agentID)
             }
-            if showsEmptyState {
-                AgentEmptyState()
-            } else {
-                AgentTranscriptSection(
-                    session: session, activity: activity, providerBlock: providerBlock, state: surface,
-                    queue: queueActions, fork: forkAction, linkPreviewer: linkPreviewer,
-                    pendingQuestionHost: PendingQuestionHost(
-                        session: session, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus,
-                        onFocusGained: onFocusGained, spawnAnswer: onAnswerSpawn, heldAnswer: onAnswerHeld,
-                        hostName: hostName,
-                        shortcutOwner: PendingQuestionInsertion.shortcutOwner(
-                            requests: facts.pendingRequests, spawns: spawnApprovals, held: heldMessages)
-                    ),
-                    spawnApprovals: onAnswerSpawn == nil ? [] : spawnApprovals,
-                    heldMessages: onAnswerHeld == nil ? [] : heldMessages,
-                    slot: slot
-                )
+            Group {
+                if showsEmptyState {
+                    AgentEmptyState()
+                } else {
+                    transcript(facts)
+                }
             }
-            if let limit = LimitBannerModel.bannerLimit(for: activity) {
-                LimitBanner(
-                    limit: limit, accountName: limitAccountName, accountChoices: accountChoices,
-                    onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL,
-                    usageURL: LimitBannerModel.usageURL(for: provider)
-                )
-                .contentColumn()  // no state of its own: kept across agents (its account menu is an AppKit pop-up, #794)
-            }
-            if let onFixModel, let problem = ModelProblemBannerModel.bannerProblem(for: activity) {
-                ModelProblemBanner(
-                    problem: problem, providerName: ProviderDisplay.name(for: provider),
-                    models: ProviderChoices(provider: provider).models(catalog: statusBar?.catalog ?? []), onFix: onFixModel
-                )
-                .contentColumn()
-                .transition(.opacity)
-            }
-            if let startError {
-                Text(startError)
-                    .font(.callout)
-                    .foregroundStyle(.statusError)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .agentBlockInset()
-                    .padding(.vertical, Spacing.xs)
-                    .contentColumn()
-                    .transition(.opacity)
-                    .accessibilityIdentifier("composer-start-error")
-            }
-            Composer(
-                session: session, isTurnActive: activity.isTurnActive, focus: shown.focus($composerFocused, for: session.agentID),
-                disabled: AgentSurfaceRules.composerDisabled(block: providerBlock),
-                initialText: draft, onSend: { [surface] in surface.follow(); onSent() }, onDraftChange: onDraftChange,
-                toolbar: toolbar, onClear: onClear,
-                sessionHooks: composerSessionHooks, model: surface.composer,
-                projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
-                providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
-                commandDetails: commandDetails,
-                typeAhead: true,
-                typeAheadKeptDigits: PendingShortcuts.keptDigits(pending: facts.pendingRequests, surfaceHasFocus: hasSurfaceFocus),
-                typeAheadClaimsClicks: PendingShortcuts.claimsClicks(pendingRequests: facts.pendingRequests.count, surfaceHasFocus: hasSurfaceFocus),
-                surfaceHasFocus: hasSurfaceFocus, commandUsage: commandUsage, onSlashCommandUsed: onSlashCommandUsed,
-                meetsTranscript: startError == nil && LimitBannerModel.bannerLimit(for: activity) == nil
-            )
-            // A click in the composer chooses it even when `composerFocused` doesn't change (the field already first
-            // responder while this surface wasn't the chosen one).
-            .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
-            .contentColumn()
+            // The composer and the banners stacked with it float over the transcript's bottom (#1105): the transcript
+            // scrolls behind the glass bubble, reading this inset as its bottom spacer.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottomStack(facts) }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: startError)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: activity.modelProblem)
@@ -359,6 +306,91 @@ public struct AgentSurfaceView: View {
         .environment(\.openTask, TasksGating.gated(onOpenTasks.map { open in { key in open(key) } }, provider: provider))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-surface")
+    }
+
+    private func transcript(_ facts: AgentSurfaceFacts) -> some View {
+        AgentTranscriptSection(
+            session: session, activity: activity, providerBlock: providerBlock, state: surface,
+            queue: queueActions, fork: forkAction, linkPreviewer: linkPreviewer,
+            pendingQuestionHost: PendingQuestionHost(
+                session: session, composerFocused: composerFocused, surfaceHasFocus: hasSurfaceFocus,
+                onFocusGained: onFocusGained, spawnAnswer: onAnswerSpawn, heldAnswer: onAnswerHeld,
+                hostName: hostName,
+                shortcutOwner: PendingQuestionInsertion.shortcutOwner(
+                    requests: facts.pendingRequests, spawns: spawnApprovals, held: heldMessages)
+            ),
+            spawnApprovals: onAnswerSpawn == nil ? [] : spawnApprovals,
+            heldMessages: onAnswerHeld == nil ? [] : heldMessages,
+            slot: slot
+        )
+    }
+
+    /// What floats over the transcript's bottom (#1105): the banners (on the window's background: their tints alone
+    /// would let rows read through) above the glass composer.
+    private func bottomStack(_ facts: AgentSurfaceFacts) -> some View {
+        let limit = LimitBannerModel.bannerLimit(for: activity)
+        let problem = onFixModel == nil ? nil : ModelProblemBannerModel.bannerProblem(for: activity)
+        let meetsTranscript = AgentSurfaceRules.composerMeetsTranscript(
+            hasLimit: limit != nil, hasModelProblem: problem != nil, hasStartError: startError != nil
+        )
+        return VStack(spacing: 0) {
+            if !meetsTranscript {
+                banners(limit: limit, problem: problem)
+                    .background(Color.platformWindowBackground)
+                    .transition(.opacity)
+            }
+            Composer(
+                session: session, isTurnActive: activity.isTurnActive, focus: shown.focus($composerFocused, for: session.agentID),
+                disabled: AgentSurfaceRules.composerDisabled(block: providerBlock),
+                initialText: draft, onSend: { [surface] in surface.follow(); onSent() }, onDraftChange: onDraftChange,
+                toolbar: toolbar, onClear: onClear,
+                sessionHooks: composerSessionHooks, model: surface.composer,
+                projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
+                providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
+                commandDetails: commandDetails,
+                typeAhead: true,
+                typeAheadKeptDigits: PendingShortcuts.keptDigits(pending: facts.pendingRequests, surfaceHasFocus: hasSurfaceFocus),
+                typeAheadClaimsClicks: PendingShortcuts.claimsClicks(pendingRequests: facts.pendingRequests.count, surfaceHasFocus: hasSurfaceFocus),
+                surfaceHasFocus: hasSurfaceFocus, commandUsage: commandUsage, onSlashCommandUsed: onSlashCommandUsed,
+                meetsTranscript: meetsTranscript
+            )
+            // A click in the composer chooses it even when `composerFocused` doesn't change (the field already first
+            // responder while this surface wasn't the chosen one).
+            .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
+            .contentColumn()
+        }
+    }
+
+    private func banners(limit: AgentLimit?, problem: AgentModelProblem?) -> some View {
+        VStack(spacing: 0) {
+            if let limit {
+                LimitBanner(
+                    limit: limit, accountName: limitAccountName, accountChoices: accountChoices,
+                    onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL,
+                    usageURL: LimitBannerModel.usageURL(for: provider)
+                )
+                .contentColumn()  // no state of its own: kept across agents (its account menu is an AppKit pop-up, #794)
+            }
+            if let onFixModel, let problem {
+                ModelProblemBanner(
+                    problem: problem, providerName: ProviderDisplay.name(for: provider),
+                    models: ProviderChoices(provider: provider).models(catalog: statusBar?.catalog ?? []), onFix: onFixModel
+                )
+                .contentColumn()
+                .transition(.opacity)
+            }
+            if let startError {
+                Text(startError)
+                    .font(.callout)
+                    .foregroundStyle(.statusError)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .agentBlockInset()
+                    .padding(.vertical, Spacing.xs)
+                    .contentColumn()
+                    .transition(.opacity)
+                    .accessibilityIdentifier("composer-start-error")
+            }
+        }
     }
 
     /// The body's session reads, counted as one `view.body` run (#638).
@@ -457,6 +489,11 @@ enum AgentSurfaceRules {
     static func retryPrompt(in conversation: Conversation) -> (text: String, attachments: [PromptAttachment])? {
         guard let message = conversation.lastPromptMessage else { return nil }
         return (message.text, (message.attachments ?? []).map { PromptAttachment(number: $0.number, id: $0.id) })
+    }
+
+    /// Nothing is stacked between the transcript and the composer (#1105): the bubble takes no top padding.
+    static func composerMeetsTranscript(hasLimit: Bool, hasModelProblem: Bool, hasStartError: Bool) -> Bool {
+        !hasLimit && !hasModelProblem && !hasStartError
     }
 
     /// Why the composer can't send (#235): an unavailable provider.

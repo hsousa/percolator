@@ -63,7 +63,7 @@ extension TranscriptHostCore {
     /// Item `index`'s height: its kind's (a drawn row its layout's in its expansion), the spacers' and Load earlier's.
     func height(ofItem index: Int) -> Double {
         switch items[index] {
-        case .bottom: return Self.edgeInset + bottomPadding.height
+        case .bottom: return Self.edgeInset + obscuredBottom + bottomPadding.height
         case .loadEarlier: return viewport?.loadEarlierHeight ?? 0
         case .row: break
         }

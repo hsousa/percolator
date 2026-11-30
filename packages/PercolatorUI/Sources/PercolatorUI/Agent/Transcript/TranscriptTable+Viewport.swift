@@ -137,7 +137,6 @@ extension TranscriptTableCoordinator: TranscriptViewport {
     }
 
     func positionChanged() {
-        updateBottomFade()
         placeHighlight()
     }
 

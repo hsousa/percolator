@@ -122,6 +122,9 @@ import SwiftUI
     var bottomPadding = TranscriptBottomPadding()
     /// How far the view runs under a top bar (#886): the top inset grows by it.
     var obscuredTop = 0.0
+    /// How far the composer (and the banners stacked with it) covers the view's bottom (#1105): the bottom spacer grows
+    /// by it, so the last row rests above the bubble and everything measuring the bottom sees it.
+    var obscuredBottom = 0.0
     var publishedPinned = true
     /// What the pill was last told (#850), and where it is told.
     var publishedPill = JumpPillState.Mirror()

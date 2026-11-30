@@ -16,14 +16,10 @@ enum ComposerMetrics {
     #endif
     /// Between the bubble's sections (notice, strip, field, toolbar row) and the row's buttons and items.
     static let inputGap = Spacing.m
-    /// Above the bubble. None right under the Mac transcript, whose fading edge (#949) meets the composer; a banner or
-    /// error above it, a composer with no transcript, and iOS (no fade yet) keep the capsule's padding.
+    /// Above the bubble. None right under the transcript, which scrolls behind it (#1105: its bottom spacer is the gap);
+    /// a banner or error above it keeps the capsule's padding.
     static func topPadding(meetsTranscript: Bool) -> CGFloat {
-        #if os(macOS)
         meetsTranscript ? 0 : capsulePadding
-        #else
-        capsulePadding
-        #endif
     }
     /// The bubble's padding at the sides and the bottom, to the window's edge.
     static let capsulePadding = Spacing.l

@@ -5,6 +5,14 @@ import Testing
 @testable import PercolatorUI
 
 @Suite(.timeLimit(.minutes(1))) struct AgentSurfaceRulesTests {
+    /// #1105: only a composer with nothing stacked above it meets the transcript (no top padding); any banner keeps it.
+    @Test func anyBannerAboveTheComposerKeepsItFromMeetingTheTranscript() {
+        #expect(AgentSurfaceRules.composerMeetsTranscript(hasLimit: false, hasModelProblem: false, hasStartError: false))
+        #expect(!AgentSurfaceRules.composerMeetsTranscript(hasLimit: true, hasModelProblem: false, hasStartError: false))
+        #expect(!AgentSurfaceRules.composerMeetsTranscript(hasLimit: false, hasModelProblem: true, hasStartError: false))
+        #expect(!AgentSurfaceRules.composerMeetsTranscript(hasLimit: false, hasModelProblem: false, hasStartError: true))
+    }
+
     @Test func aLiveAgentWithNoItemsShowsTheEmptyState() {
         #expect(AgentSurfaceRules.showsEmptyState(phase: .live, hasItems: false, isTurnActive: false))
     }

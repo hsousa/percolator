@@ -23,6 +23,8 @@ struct TranscriptTable: NSViewRepresentable {
     var reveal: TranscriptReveal?
     /// How far the scroll view runs under a top bar (#886): added to the top spacer, the scroller starts below it.
     var obscuredTop = 0.0
+    /// How far the composer covers the scroll view's bottom (#1105): added to the bottom spacer, the scroller ends above it.
+    var obscuredBottom = 0.0
     /// Mirrors "not pinned" and the pill's visibility for the pill (#850); written on the next run-loop turn, never
     /// during an update.
     @Binding var jumpPill: JumpPillState.Mirror
@@ -40,6 +42,7 @@ struct TranscriptTable: NSViewRepresentable {
         coordinator.core.environmentReducesMotion = context.environment.accessibilityReduceMotion
         coordinator.textMotion = context.environment.textMotion
         coordinator.setObscuredTop(obscuredTop)
+        coordinator.setObscuredBottom(obscuredBottom)
         coordinator.update(TranscriptTableCoordinator.Input(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
@@ -140,7 +143,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private(set) weak var scrollView: NSScrollView?
     /// A vertical wheel over a code block scrolls the transcript (#550).
     let wheelRouter = TranscriptWheelRouter()
-    let fadeMask = TranscriptBottomFadeMask()
     /// The pinned view's slide frames (#233, `TranscriptHostCore+Follow`).
     var followLink: CADisplayLink?
     private var lastWidth = 0.0
@@ -383,6 +385,15 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         _ = core.setObscuredTop(inset)
     }
 
+    /// How far the composer covers the scroll view's bottom (#1105): the bottom spacer grows by it and the scroller
+    /// ends above it, so the last row rests above the bubble and scrolls under it.
+    func setObscuredBottom(_ inset: Double) {
+        let inset = max(0, inset.rounded())
+        guard inset != core.obscuredBottom else { return }
+        scrollView?.scrollerInsets.bottom = inset
+        _ = core.setObscuredBottom(inset)
+    }
+
     @objc private func boundsDidChange(_ notification: Notification) {
         // Every scroll, ours too: other rows in view (their strips), other rows under a still pointer.
         scheduleChromeRefresh()
@@ -391,7 +402,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     @objc private func frameDidChange(_ notification: Notification) {
         core.viewportHeightChanged()
-        updateBottomFade()
         scheduleChromeRefresh()
         // A width change lays rows out at the new column: at most one pass per turn while a live resize sends a frame
         // change per step.

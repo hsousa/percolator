@@ -19,10 +19,14 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
     /// In the transcript's viewport. Drawn rows' elements aren't `isHittable` to XCUITest (its accessibility hit test
     /// doesn't reach a collection view cell's custom elements: #643 E), so on screen is read from frames and taps go to
     /// coordinates, the touch a person makes.
+    /// The transcript runs behind the composer (#1105): only what lies above the field counts.
     private func isShown(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
         guard element.exists else { return false }
         let frame = element.frame
-        return transcript(app).frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+        var visible = transcript(app).frame
+        let field = self.element(app, "composer-field")
+        if field.exists { visible.size.height = max(0, min(visible.maxY, field.frame.minY) - visible.minY) }
+        return visible.contains(CGPoint(x: frame.midX, y: frame.midY))
     }
 
     private func waitShown(_ element: XCUIElement, in app: XCUIApplication, timeout: TimeInterval = 10) -> Bool {
@@ -62,6 +66,19 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(waitShown(end, in: app), app.debugDescription)
         XCTAssertFalse(isShown(transcriptText(app, containing: "Paragraph 1."), in: app))
         XCTAssertFalse(element(app, "jump-to-latest").exists)
+    }
+
+    /// The transcript runs behind the glass composer (#1105): it reaches below the field's top, while the newest row
+    /// rests above the bubble.
+    func testTheTranscriptScrollsBehindTheComposer() async throws {
+        let app = try await openAgent(.long)
+        let end = transcriptText(app, containing: Self.longTurnEnd)
+        XCTAssertTrue(end.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(waitShown(end, in: app), app.debugDescription)
+        let field = element(app, "composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertGreaterThan(transcript(app).frame.maxY, field.frame.minY, "the transcript reaches under the composer")
+        XCTAssertLessThan(end.frame.maxY, field.frame.minY, "the newest row sits above the bubble")
     }
 
     /// Scrolled up, the Jump to latest pill shows; it scrolls back to the newest row and goes away.

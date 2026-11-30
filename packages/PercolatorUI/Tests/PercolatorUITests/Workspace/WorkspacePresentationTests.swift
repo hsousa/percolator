@@ -344,7 +344,7 @@ import Testing
 
     @Test func closeOpsCollapseAnEmptiedRegion() {
         let p = Self.presentation()
-        #expect(p.closeOps(.diff) == [.closeTab(.diff), .setCollapsed(.side, true)])
+        #expect(p.closeOps(.diff) == [.closeTab(.diff), .setCollapsed(.side, true), .setFraction(.side, 0.5)])
         #expect(p.closeOps(.agent(Self.core)).isEmpty)
     }
 }

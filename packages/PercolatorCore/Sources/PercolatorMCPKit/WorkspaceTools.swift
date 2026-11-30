@@ -149,7 +149,7 @@ public enum WorkspaceTools {
             try await context.closeTerminal(id)
             if let emptied {
                 do {
-                    _ = try await context.applyLayout([.setCollapsed(emptied, true)])
+                    _ = try await context.applyLayout(TabClose.emptying(emptied))
                 } catch {
                     return ToolResult(text: text + "; the empty \(emptied.rawValue) region stayed open (\(ToolResult.failure(error).text)).")
                 }

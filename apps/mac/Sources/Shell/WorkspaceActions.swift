@@ -287,7 +287,7 @@ struct WorkspaceActions {
             if case .terminal(let id) = surface {
                 let emptied = TabClose.emptiedRegion(removing: surface, from: layout)
                 try await store.closeTerminal(id)
-                if let emptied { _ = try await store.applyLayout(.setCollapsed(emptied, true), to: session.id) }
+                if let emptied { _ = try await store.applyLayout(TabClose.emptying(emptied), to: session.id) }
             } else {
                 let ops = TabClose.ops(closing: surface, in: layout)
                 guard !ops.isEmpty else { return }

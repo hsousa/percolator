@@ -5,7 +5,7 @@ import PercolatorProtocol
 public enum TabMove {
     /// Ops moving `surface` (open in any region of `layout`) to `region`, before `before` (nil = end).
     /// Same region → `TabReorder.ops`. Appends `.setCollapsed(region, false)` when the target is bottom/side and collapsed,
-    /// then `.setCollapsed(source, true)` when the move empties a bottom/side source (`TabClose.emptiedRegion`; main never).
+    /// then `TabClose.emptying(source)` when the move empties a bottom/side source (`TabClose.emptiedRegion`; main never).
     /// [] when: surface not open in layout, `before == surface`, or same-region no-op.
     public static func ops(
         moving surface: Surface, to region: LayoutRegion, before: Surface?, in layout: SessionLayout
@@ -19,7 +19,7 @@ public enum TabMove {
         let index = before.flatMap { target.firstIndex(of: $0) } ?? target.count
         var ops: [LayoutOp] = [.moveTab(surface, to: region, at: index)]
         if region != .main, layout.isCollapsed(region) { ops.append(.setCollapsed(region, false)) }
-        if let emptied = TabClose.emptiedRegion(removing: surface, from: layout) { ops.append(.setCollapsed(emptied, true)) }
+        if let emptied = TabClose.emptiedRegion(removing: surface, from: layout) { ops += TabClose.emptying(emptied) }
         return ops
     }
 
@@ -36,13 +36,23 @@ public enum TabMove {
 
 /// Plans closing a tab (close button, Close Tab, middle click) as one atomic `layout.apply` batch (#265).
 public enum TabClose {
-    /// `.closeTab(surface)`, then `.setCollapsed(region, true)` when it is the only tab of a shown bottom/side region.
+    /// `.closeTab(surface)`, then `emptying(region)` when it is the only tab of a shown bottom/side region.
     /// [] when `surface` is not open in `layout`.
     public static func ops(closing surface: Surface, in layout: SessionLayout) -> [LayoutOp] {
         guard layout.region(of: surface) != nil else { return [] }
         var ops: [LayoutOp] = [.closeTab(surface)]
-        if let emptied = emptiedRegion(removing: surface, from: layout) { ops.append(.setCollapsed(emptied, true)) }
+        if let emptied = emptiedRegion(removing: surface, from: layout) { ops += emptying(emptied) }
         return ops
+    }
+
+    /// An emptied bottom/side region collapses and drops the size the person dragged it to: the next tab opens it at
+    /// its default size (`SessionLayout.defaultBottomFraction`/`defaultSideFraction`). The toggle keeps the size.
+    public static func emptying(_ region: LayoutRegion) -> [LayoutOp] {
+        switch region {
+        case .main: []
+        case .bottom: [.setCollapsed(.bottom, true), .setFraction(.bottom, SessionLayout.defaultBottomFraction)]
+        case .side: [.setCollapsed(.side, true), .setFraction(.side, SessionLayout.defaultSideFraction)]
+        }
     }
 
     /// The bottom/side region `surface` is the only tab of (shown, not collapsed): taking it away empties it, so it

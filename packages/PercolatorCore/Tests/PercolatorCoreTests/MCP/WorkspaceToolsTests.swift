@@ -93,7 +93,7 @@ import PercolatorProtocol
         #expect(described.contains("preview:p1 - file preview") && !described.contains("file preview of"), "\(described)")
         let closed = await run(context, "workspace_close", #"{"tab": "preview:p1"}"#)
         #expect(closed.text == "Closed preview:p1 and collapsed the empty side region.")
-        #expect(await context.workspaceCalls == [.closeTab(.preview(preview), [.closeTab(.preview(preview)), .setCollapsed(.side, true)])])
+        #expect(await context.workspaceCalls == [.closeTab(.preview(preview), [.closeTab(.preview(preview)), .setCollapsed(.side, true), .setFraction(.side, 0.5)])])
     }
 
     // MARK: workspace_open
@@ -133,7 +133,7 @@ import PercolatorProtocol
         let context = FakeToolContext()
         try await context.place([.diff], in: .side, collapsed: false)
         #expect(await run(context, "workspace_open", #"{"kind": "diff", "region": "bottom", "reveal": false}"#).text == "Opened diff in bottom.")
-        #expect(await context.workspaceCalls == [.apply([.moveTab(.diff, to: .bottom, at: 0), .setCollapsed(.bottom, false), .setCollapsed(.side, true)])])
+        #expect(await context.workspaceCalls == [.apply([.moveTab(.diff, to: .bottom, at: 0), .setCollapsed(.bottom, false), .setCollapsed(.side, true), .setFraction(.side, 0.5)])])
         let layout = try await context.session().effectiveLayout
         #expect(layout.bottom == [.diff] && !layout.bottomCollapsed && layout.sideCollapsed)
     }
@@ -236,7 +236,7 @@ import PercolatorProtocol
         #expect(moved.text == #"Opened preview:p1 (file "a.md") in bottom."#)
         #expect(await context.workspaceCalls.suffix(3) == [
             // The file's own open tab reads as a sibling, so no region is named; the move below places it.
-            .openPreview("a.md", nil), .apply([.moveTab(Self.preview, to: .bottom, at: 0), .setCollapsed(.bottom, false), .setCollapsed(.side, true)]),
+            .openPreview("a.md", nil), .apply([.moveTab(Self.preview, to: .bottom, at: 0), .setCollapsed(.bottom, false), .setCollapsed(.side, true), .setFraction(.side, 0.5)]),
             .reveal(Self.preview),
         ])
         #expect(try await context.session().previewTabs?.count == 1)
@@ -353,7 +353,7 @@ import PercolatorProtocol
         try await context.place([.browser(Self.browser)], in: .side, collapsed: false)
         let result = await run(context, "workspace_close", #"{"tab": "browser:b1"}"#)
         #expect(result.text == "Closed browser:b1 and collapsed the empty side region.")
-        #expect(await context.workspaceCalls == [.closeTab(.browser(Self.browser), [.closeTab(.browser(Self.browser)), .setCollapsed(.side, true)])])
+        #expect(await context.workspaceCalls == [.closeTab(.browser(Self.browser), [.closeTab(.browser(Self.browser)), .setCollapsed(.side, true), .setFraction(.side, 0.5)])])
     }
 
     @Test func closingATerminalEndsItThenCollapsesItsEmptyRegion() async throws {
@@ -361,7 +361,7 @@ import PercolatorProtocol
         try await context.place([.terminal(Self.terminal)], in: .bottom, collapsed: false)
         let result = await run(context, "workspace_close", #"{"tab": "terminal:mac:t9"}"#)
         #expect(result.text == "Closed terminal:t9 and collapsed the empty bottom region.")
-        #expect(await context.workspaceCalls == [.closeTerminal(Self.terminal), .apply([.setCollapsed(.bottom, true)])])
+        #expect(await context.workspaceCalls == [.closeTerminal(Self.terminal), .apply([.setCollapsed(.bottom, true), .setFraction(.bottom, 0.3)])])
     }
 
     @Test func aTerminalClosedButItsRegionLeftOpenSaysSo() async throws {
@@ -418,7 +418,7 @@ import PercolatorProtocol
         let result = await run(context, "workspace_move", #"{"tab": "terminal:t9", "region": "side", "index": 0}"#)
         #expect(result.text == "Moved terminal:t9 to side.")
         #expect(await context.workspaceCalls == [.apply([
-            .moveTab(.terminal(Self.terminal), to: .side, at: 0), .setCollapsed(.side, false), .setCollapsed(.bottom, true),
+            .moveTab(.terminal(Self.terminal), to: .side, at: 0), .setCollapsed(.side, false), .setCollapsed(.bottom, true), .setFraction(.bottom, 0.3),
         ])])
         let reorder = await run(context, "workspace_move", #"{"tab": "files", "region": "main", "index": 1}"#)
         #expect(reorder.text == "Moved files to main.")

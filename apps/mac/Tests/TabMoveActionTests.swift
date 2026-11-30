@@ -145,7 +145,7 @@ import UniformTypeIdentifiers
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         await WorkspaceActions(store: store, scene: scene).moveTab(.terminal(Self.terminal), to: .main, before: nil, in: Self.session)
-        #expect(link.applied == [[.moveTab(.terminal(Self.terminal), to: .main, at: 2), .setCollapsed(.bottom, true)]])
+        #expect(link.applied == [[.moveTab(.terminal(Self.terminal), to: .main, at: 2), .setCollapsed(.bottom, true), .setFraction(.bottom, 0.3)]])
         #expect(scene.errorMessage == nil)
         await store.stop()
     }
@@ -160,7 +160,7 @@ import UniformTypeIdentifiers
         let store = await Self.connectedStore(link)
         let actions = WorkspaceActions(store: store, scene: SceneModel())
         await actions.close(.files, in: session)
-        #expect(link.applied == [[.closeTab(.files), .setCollapsed(.side, true)]])
+        #expect(link.applied == [[.closeTab(.files), .setCollapsed(.side, true), .setFraction(.side, 0.5)]])
         // Not in the layout (already closed): nothing sent.
         await actions.close(.settings, in: session)
         #expect(link.applied.count == 1)
@@ -181,7 +181,7 @@ import UniformTypeIdentifiers
         let store = await Self.connectedStore(link)
         await WorkspaceActions(store: store, scene: SceneModel()).close(.terminal(Self.terminal), in: Self.session)
         #expect(link.terminalCloses == [Self.terminal])
-        #expect(link.applied == [[.setCollapsed(.bottom, true)]])
+        #expect(link.applied == [[.setCollapsed(.bottom, true), .setFraction(.bottom, 0.3)]])
         await store.stop()
     }
 

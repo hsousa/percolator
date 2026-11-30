@@ -89,13 +89,13 @@ import PercolatorProtocol
     @Test func theLastTabOutOfTheSideCollapsesItAfterTheMove() {
         let l = Self.layout(main: [Self.t1], side: [Self.t2])
         #expect(TabMove.ops(moving: Self.t2, to: .main, before: nil, in: l)
-            == [.moveTab(Self.t2, to: .main, at: 1), .setCollapsed(.side, true)])
+            == [.moveTab(Self.t2, to: .main, at: 1), .setCollapsed(.side, true), .setFraction(.side, 0.5)])
     }
 
     @Test func theLastTabOutOfTheBottomCollapsesItAfterTheMove() {
         let l = Self.layout(main: [Self.t1], bottom: [Self.t2], side: [Self.t3])
         #expect(TabMove.ops(moving: Self.t2, to: .side, before: Self.t3, in: l)
-            == [.moveTab(Self.t2, to: .side, at: 0), .setCollapsed(.bottom, true)])
+            == [.moveTab(Self.t2, to: .side, at: 0), .setCollapsed(.bottom, true), .setFraction(.bottom, 0.3)])
     }
 
     @Test func aSourceWithOtherTabsStaysOpen() {
@@ -120,7 +120,7 @@ import PercolatorProtocol
     @Test func aCollapsedTargetOpensThenTheEmptiedSourceCollapses() {
         let l = Self.layout(main: [Self.t1], bottom: [Self.t2], side: [Self.t3], bottomCollapsed: true)
         #expect(TabMove.ops(moving: Self.t3, to: .bottom, before: nil, in: l)
-            == [.moveTab(Self.t3, to: .bottom, at: 1), .setCollapsed(.bottom, false), .setCollapsed(.side, true)])
+            == [.moveTab(Self.t3, to: .bottom, at: 1), .setCollapsed(.bottom, false), .setCollapsed(.side, true), .setFraction(.side, 0.5)])
     }
 }
 
@@ -129,15 +129,22 @@ import PercolatorProtocol
     static let t2 = TabMoveTests.t2
     static let t3 = TabMoveTests.t3
 
-    @Test func closingTheLastSideTabCollapsesTheSide() {
+    @Test func closingTheLastSideTabCollapsesTheSideAtItsDefaultWidth() {
         let l = TabMoveTests.layout(main: [Self.t1], side: [Self.t2])
-        #expect(TabClose.ops(closing: Self.t2, in: l) == [.closeTab(Self.t2), .setCollapsed(.side, true)])
+        #expect(TabClose.ops(closing: Self.t2, in: l) == [.closeTab(Self.t2), .setCollapsed(.side, true), .setFraction(.side, 0.5)])
         #expect(TabClose.emptiedRegion(removing: Self.t2, from: l) == .side)
     }
 
-    @Test func closingTheLastBottomTabCollapsesTheBottom() {
+    @Test func closingTheLastBottomTabCollapsesTheBottomAtItsDefaultHeight() {
         let l = TabMoveTests.layout(main: [Self.t1], bottom: [Self.t2])
-        #expect(TabClose.ops(closing: Self.t2, in: l) == [.closeTab(Self.t2), .setCollapsed(.bottom, true)])
+        #expect(TabClose.ops(closing: Self.t2, in: l) == [.closeTab(Self.t2), .setCollapsed(.bottom, true), .setFraction(.bottom, 0.3)])
+    }
+
+    /// A size the person dragged to lasts while the region holds tabs; the next tab after it empties opens at the default.
+    @Test func emptyingResetsTheRegionToItsDefaultSize() {
+        #expect(TabClose.emptying(.side) == [.setCollapsed(.side, true), .setFraction(.side, SessionLayout.defaultSideFraction)])
+        #expect(TabClose.emptying(.bottom) == [.setCollapsed(.bottom, true), .setFraction(.bottom, SessionLayout.defaultBottomFraction)])
+        #expect(TabClose.emptying(.main).isEmpty)
     }
 
     @Test func closingATabWithSiblingsOnlyCloses() {

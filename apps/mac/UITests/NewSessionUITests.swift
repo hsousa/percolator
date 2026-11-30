@@ -86,6 +86,21 @@ final class NewSessionUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-\(Self.generatedTitle)").waitForExistence(timeout: 20))
     }
 
+    /// The composer's Send button creates like ↵ does, clicked anywhere in its circle (not only on the arrow).
+    func testTheSendButtonCreatesTheSession() async throws {
+        try installRecordedFakeClaude()
+        try await openPalette()
+        let field = newSessionField()
+        field.click()
+        field.typeText(Self.prompt)
+        let send = newSessionPage().descendants(matching: .any).matching(identifier: "composer-send").firstMatch
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: send)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "send never enabled")
+        send.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).click()
+        waitUntilGone("palette-new-session", timeout: 20)
+        XCTAssertTrue(promptBubble().waitForExistence(timeout: 20), "Send didn't create the session")
+    }
+
     /// ⌘K's New Session opens as a step of the same palette (never a second palette): the root's field gives way to
     /// the page, a click on the palette that no control takes leaves it open, Esc goes back to the root.
     func testNewSessionFromTheCommandPaletteIsAStepOfIt() async throws {

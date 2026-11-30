@@ -408,8 +408,9 @@ struct Composer: View {
             if isTurnActive {
                 Button(action: interrupt) {
                     Label { Text("Interrupt", bundle: .module) } icon: { Image(systemName: "stop.fill") }
+                        .composerCircle()
                 }
-                .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.semibold)).composerCircle()
+                .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.semibold))
                 .keyboardShortcut(".", modifiers: .command)
                 .help(Text("Interrupt (Esc)", bundle: .module))
                 .accessibilityIdentifier("composer-interrupt")
@@ -490,12 +491,10 @@ struct Composer: View {
                     Image(systemName: "arrow.up")
                 }
             }
+            // Prominent glass: the accent tints the circle's glass (the other buttons' plain glass), lighter while dimmed.
+            .composerCircle(.regular.tint(Color.accentColor.opacity(enabled ? 1 : 0.4)).interactive(enabled))
         }
         .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.semibold)).foregroundStyle(.white)
-        .frame(width: ComposerMetrics.buttonSide, height: ComposerMetrics.buttonSide)
-        .contentShape(.circle)
-        // Prominent glass: the accent tints the circle's glass (the other buttons' plain glass), lighter while dimmed.
-        .glassEffect(.regular.tint(Color.accentColor.opacity(enabled ? 1 : 0.4)).interactive(enabled), in: .circle)
         .disabled(!enabled)
         .help(Text("Send (Return)", bundle: .module))
         .accessibilityIdentifier("composer-send")
@@ -608,10 +607,11 @@ struct ComposerEmptyReport: Equatable {
 }
 
 extension View {
-    /// One `ComposerMetrics.buttonSide` glass circle for the toolbar row's icon buttons (`+`, Stop; #1071).
-    func composerCircle() -> some View {
+    /// One `ComposerMetrics.buttonSide` glass circle for the toolbar row's icon buttons (`+`, Stop, Send; #1071). Goes on
+    /// the button's LABEL: outside the button the frame is not clickable (only the glyph is).
+    func composerCircle(_ glass: Glass = .regular.interactive()) -> some View {
         frame(width: ComposerMetrics.buttonSide, height: ComposerMetrics.buttonSide)
             .contentShape(.circle)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .glassEffect(glass, in: .circle)
     }
 }

@@ -262,6 +262,10 @@ protocol ProviderConnection: Sendable {
     /// A turn is about to be sent; `idleCompaction`: it is the daemon's idle compaction (#449, `AgentProvider.idleCompactionPrompt`),
     /// whose compaction notice says so. Holds until the next call; the default does nothing.
     mutating func beginTurn(idleCompaction: Bool)
+
+    /// Whether `use` runs a shell command in its own child process of the provider's (#1101: a slot job is matched to
+    /// it, `SlotCallMatcher`). The default: none (Codex runs its commands under the app-server).
+    func isCommandCall(_ use: ToolUse) -> Bool
 }
 
 extension ProviderConnection {
@@ -269,6 +273,7 @@ extension ProviderConnection {
     func interrupt(requestID: String) -> Data { interrupt() }
     func stillQueued(afterInterrupt answer: JSONValue) -> [String] { [] }
     mutating func beginTurn(idleCompaction: Bool) {}
+    func isCommandCall(_ use: ToolUse) -> Bool { false }
     var hasAccountCheck: Bool { false }
     func accountCheck(requestID: String) -> Data? { nil }
     func accountCheckSaysSignedOut(_ response: ProviderResponse) -> Bool { false }

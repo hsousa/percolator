@@ -8,6 +8,8 @@ struct ProcessTree: Sendable {
     var group: [Int32: Int32] = [:]
     /// Session id (`getsid`). Terminal shells are session leaders (sid == shell pid).
     var session: [Int32: Int32] = [:]
+    /// Start time (`pbi_start_tvsec`/`usec`): a slot job's call shell is matched to its tool call by it (#1101).
+    var started: [Int32: Date] = [:]
 
     /// `pid` followed by its ancestors, nearest first. Stops at a missing parent, pid 0 or a cycle.
     func ancestry(of pid: Int32) -> [Int32] {
@@ -30,6 +32,7 @@ struct ProcessTree: Sendable {
             guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { continue }
             tree.parent[pid] = Int32(bitPattern: info.pbi_ppid)
             tree.group[pid] = Int32(bitPattern: info.pbi_pgid)
+            tree.started[pid] = Date(timeIntervalSince1970: TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1_000_000)
             let sid = getsid(pid)
             if sid > 0 { tree.session[pid] = sid }
         }

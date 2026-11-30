@@ -177,7 +177,8 @@ extension SlotMonitor {
     init(
         store: FixtureSlotStore, sessions: StateStore, environment: [String: String] = [:], pollInterval: Duration = .seconds(2),
         clock: any Clock<Duration> = ContinuousClock(), watch: (any SlotStatusWatching)? = nil, control: (any SlotQueueControl)? = nil,
-        timelineStream: (any SlotTimelineStreaming)? = nil
+        timelineStream: (any SlotTimelineStreaming)? = nil, calls: (@Sendable () async -> [AgentCommandCalls])? = nil,
+        processTree: @escaping @Sendable () -> ProcessTree = ProcessTree.live
     ) {
         let variables = store.environment(environment)
         let binary = BundledExecutable.locate(XcslotHelper.name)
@@ -185,6 +186,7 @@ extension SlotMonitor {
         if binary == nil { Issue.record("xcslot isn't built next to the test bundle") }
         self.init(
             environment: { variables }, sessions: sessions, xcslot: binary,
-            pollInterval: pollInterval, clock: clock, watch: watch, control: control, timelineStream: timelineStream)
+            pollInterval: pollInterval, clock: clock, watch: watch, control: control, timelineStream: timelineStream,
+            calls: calls, processTree: processTree)
     }
 }

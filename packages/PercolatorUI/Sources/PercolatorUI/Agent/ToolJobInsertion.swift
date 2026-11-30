@@ -1,6 +1,7 @@
 import Foundation
 
-/// Puts the session's build/test job on its newest running command call (#1100, `ToolJobRules.target`) while a turn runs.
+/// Puts the session's build/test job on the call the daemon matched it to (#1101), else on the newest running command call
+/// (#1100) while a turn runs (`ToolJobRules.target`).
 /// Keeps the output's change hint true (#628): only the call's row (and the one it left) changes. One per surface, after
 /// `DecisionMarkInsertion`.
 @MainActor
@@ -14,7 +15,7 @@ final class ToolJobInsertion {
 
     /// The reference.
     static func rows(_ rows: [TranscriptRow], job: ToolJob?, isTurnActive: Bool) -> [TranscriptRow] {
-        guard let job, isTurnActive, let target = ToolJobRules.target(in: rows) else { return rows }
+        guard let job, let target = target(in: rows, job: job, isTurnActive: isTurnActive) else { return rows }
         var out = rows
         out[target.index] = ToolJobRules.apply(job, toolID: target.toolID, to: rows[target.index])
         return out
@@ -22,7 +23,7 @@ final class ToolJobInsertion {
 
     func rows(_ base: TranscriptRows, job: ToolJob?, isTurnActive: Bool) -> TranscriptRows {
         defer { baseGeneration = base.generation }
-        let target = job != nil && isTurnActive ? ToolJobRules.target(in: base) : nil
+        let target = job.flatMap { Self.target(in: base, job: $0, isTurnActive: isTurnActive) }
         if base.generation == baseGeneration, outputGeneration != 0, job == lastJob, target?.index == placed { return output }
         guard let job, let target else {
             if placed == nil || outputGeneration == 0 {
@@ -42,6 +43,13 @@ final class ToolJobInsertion {
         rows.generation = IncrementalTranscript.nextGeneration()
         (outputGeneration, output, placed, lastJob) = (rows.generation, rows, target.index, job)
         return rows
+    }
+
+    /// A matched job is placed in any turn (a backgrounded call outlives it); the fallback only while one runs.
+    private static func target(in rows: some RandomAccessCollection<TranscriptRow>, job: ToolJob, isTurnActive: Bool)
+        -> (index: Int, toolID: String)? {
+        guard isTurnActive || job.toolUseID != nil else { return nil }
+        return ToolJobRules.target(in: rows, toolUseID: job.toolUseID)
     }
 
     /// The base's hint as one about the new output against the last: the rows this output and the last one put a job

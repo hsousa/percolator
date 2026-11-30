@@ -49,6 +49,29 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func commandCallsAreStampedOnceWithTheProcessThatRanThem() async throws {
+        // #1101: the slot matcher's input: each Bash call once (a repeated block keeps its first stamp), no other tool.
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(sessionID: Self.session),
+            FakeLine.toolUse(id: "toolu_1", command: "scripts/test.sh"),
+            FakeLine.toolUse(id: "toolu_1", command: "scripts/test.sh"),
+            FakeLine.toolUse(id: "toolu_2", name: "Read", input: #"{"file_path":"/x"}"#),
+            FakeLine.toolUse(id: "toolu_3", command: "swift build", messageID: "msg_2"),
+            FakeLine.result("ok"),
+            "#await",
+        ])
+        try await f.start()
+        #expect(await TerminalProbe.eventually { await f.runner.commandCalls()?.calls.count == 2 })
+        let calls = try #require(await f.runner.commandCalls())
+        #expect(calls.calls == [CommandCall(toolUseID: "toolu_1", seenAt: Self.stamp), CommandCall(toolUseID: "toolu_3", seenAt: Self.stamp)])
+        #expect(calls.processID == (await f.runner.processID))
+        await f.runner.stop()
+        #expect(await f.runner.commandCalls() == nil, "no process, no calls")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aListThatOmitsABackgroundTaskStopsItAndTheEventIsPublished() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }

@@ -1088,6 +1088,15 @@ extension AgentSupervisor {
         }
         return roots.mapValues { $0.sorted { $0.pid < $1.pid } }
     }
+
+    /// Every live provider process's command calls (#1101: the slot monitor matches jobs to them); in pid order.
+    func commandCalls() async -> [AgentCommandCalls] {
+        var all: [AgentCommandCalls] = []
+        for runner in runners.values {
+            if let calls = await runner.commandCalls() { all.append(calls) }
+        }
+        return all.sorted { $0.processID < $1.processID }
+    }
 }
 
 extension AgentSupervisor {

@@ -69,12 +69,16 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
     /// Waiting jobs only: set when its build folder is held (it waits whatever the budget); nil otherwise, from older
     /// daemons, or malformed (105, #815).
     public var folderWait: SlotFolderWait?
+    /// The agent tool call whose process started the job (its shell, `SlotCallMatcher`); nil when the daemon matched
+    /// none (a terminal's or another tool's job, a provider without the rule), from older daemons, or malformed/empty
+    /// (156, #1101). Clients without it keep the newest-running-command fallback.
+    public var toolUseID: String?
 
     public init(
         id: String, pool: String, weight: Int, state: SlotJobState, position: Int? = nil,
         project: String, worktree: String, sessionID: SessionID? = nil,
         label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil, memoryWait: SlotMemoryPressure? = nil,
-        folderWait: SlotFolderWait? = nil
+        folderWait: SlotFolderWait? = nil, toolUseID: String? = nil
     ) {
         self.id = id
         self.pool = pool
@@ -90,6 +94,7 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
         self.admittedAt = admittedAt
         self.memoryWait = memoryWait
         self.folderWait = folderWait
+        self.toolUseID = toolUseID
     }
 
     public init(from decoder: any Decoder) throws {
@@ -108,6 +113,7 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
         admittedAt = try container.decodeIfPresent(Date.self, forKey: .admittedAt)
         memoryWait = try? container.decodeIfPresent(SlotMemoryPressure.self, forKey: .memoryWait)
         folderWait = try? container.decodeIfPresent(SlotFolderWait.self, forKey: .folderWait)
+        toolUseID = (try? container.decodeIfPresent(String.self, forKey: .toolUseID)).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

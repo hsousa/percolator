@@ -93,6 +93,26 @@ final class FakeSlotWatch: SlotStatusWatching {
         #expect(f.watch.stopped(0))
     }
 
+    @Test func eachJobIsMatchedToTheAgentCallWhoseShellRunsIt() async throws {
+        // #1101: the job's pid (4242) runs under a shell (200) the agent (100) started right after call A.
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let watch = FakeSlotWatch()
+        let seen = Date(timeIntervalSince1970: 5_000)
+        var tree = ProcessTree(parent: [100: 1, 200: 100, 4242: 200])
+        tree.started = [200: seen.addingTimeInterval(0.05), 4242: seen.addingTimeInterval(1)]
+        let monitor = SlotMonitor(
+            store: rig.store, sessions: rig.state, pollInterval: TestTiming.beyondTheTimeLimit, clock: ManualClock(), watch: watch,
+            calls: { [AgentCommandCalls(processID: 100, calls: [CommandCall(toolUseID: "toolu_A", seenAt: seen)])] },
+            processTree: { [tree] in tree })
+        let subscribing = Task { await monitor.subscribe() }
+        #expect(await waitFor { watch.count == 1 })
+        watch.write(0, FakeSlotWatch.line([(7, rig.worktreePath)]))
+        let (snapshot, _) = await subscribing.value
+        #expect(snapshot.jobs.map(\.toolUseID) == ["toolu_A"])
+        await monitor.shutdown()
+    }
+
     @Test func aWatchThatEndsIsRespawnedWithBackoffKeepingItsLastQueue() async throws {
         let f = try await Fixture()
         defer { f.rig.temp.remove() }

@@ -307,7 +307,7 @@ public final class Daemon: Sendable {
         let storeEnvironment: @Sendable () async -> [String: String] = {
             XcslotHome.applying(to: await ownEnvironment(), home: xcslotHome)
         }
-        let slots = Self.makeSlots(environment: storeEnvironment, sessions: store, xcslot: xcslotBinary)
+        let slots = Self.makeSlots(environment: storeEnvironment, sessions: store, xcslot: xcslotBinary, agents: agents)
         let scriptedSimctl = simctl != nil
         let registryEnvironment: @Sendable () async -> [String: String] = {
             XcslotHome.simRegistry(environment: await storeEnvironment(), scriptedSimctl: scriptedSimctl)
@@ -765,11 +765,11 @@ public final class Daemon: Sendable {
 
     /// The `xcslot` queue monitor: this home's store (`XcslotHome`) over the injected environment (tests), else this
     /// process's (launchd's for the LaunchAgent; never the login shell's), read on the first `slots.*` request. Queue
-    /// changes come from the bundled `xcslot watch` (none without one).
+    /// changes come from the bundled `xcslot watch` (none without one). Jobs are matched to the agents' calls (#1101).
     private static func makeSlots(
-        environment: @escaping @Sendable () async -> [String: String], sessions: StateStore, xcslot: URL?
+        environment: @escaping @Sendable () async -> [String: String], sessions: StateStore, xcslot: URL?, agents: AgentSupervisor
     ) -> SlotMonitor {
-        SlotMonitor(environment: environment, sessions: sessions, xcslot: xcslot)
+        SlotMonitor(environment: environment, sessions: sessions, xcslot: xcslot, calls: { [weak agents] in await agents?.commandCalls() ?? [] })
     }
 
     /// `host.setSetting`: config keys to the global `config.json`, pool budgets through the slot monitor's store; publishes

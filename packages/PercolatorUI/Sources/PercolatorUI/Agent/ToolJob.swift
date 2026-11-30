@@ -10,15 +10,18 @@ public struct ToolJob: Equatable, Hashable, Sendable {
     public var status: String?
     /// Not admitted yet: the status and the line take the waiting tint.
     public var isWaiting: Bool
+    /// The call the daemon matched the job to (#1101, `SlotJob.toolUseID`); nil: the newest running command call.
+    public var toolUseID: String?
 
-    public init(line: String, status: String?, isWaiting: Bool) {
+    public init(line: String, status: String?, isWaiting: Bool, toolUseID: String? = nil) {
         self.line = line
         self.status = status
         self.isWaiting = isWaiting
+        self.toolUseID = toolUseID
     }
 
     public init(_ slot: SlotStatus, now: Date) {
-        self.init(line: slot.jobLineText(now: now), status: slot.callStatusText, isWaiting: slot.isWaiting)
+        self.init(line: slot.jobLineText(now: now), status: slot.callStatusText, isWaiting: slot.isWaiting, toolUseID: slot.job.toolUseID)
     }
 }
 
@@ -34,9 +37,31 @@ enum ToolJobRules {
     /// Rows looked at from the end (the call runs in the turn in flight; older history is never rescanned per publish).
     static let window = 300
 
-    /// The call the job rides on: the newest running command call of the turn in flight (top-level rows after the latest
-    /// prompt or turn end; a group's member counts), as its row's index and the call's id. nil when none runs. First
-    /// cut: the session's job goes to that call; exact job ↔ call matching is a follow-up.
+    /// The call the job rides on, as its top-level row's index and the call's id. A job matched to its call (#1101,
+    /// `ToolJob.toolUseID`) goes on that call wherever it sits in the window (a group's member, running or not, any turn;
+    /// a subagent's nested call: on the subagent's row, outside its fold); nil when the window doesn't hold it (another agent's call, an older one): never the
+    /// fallback's. Without a match: the newest running command call of the turn in flight (#1100).
+    static func target(in rows: some RandomAccessCollection<TranscriptRow>, toolUseID: String?) -> (index: Int, toolID: String)? {
+        guard let toolUseID else { return target(in: rows) }
+        var index = rows.endIndex
+        let floor = rows.index(rows.endIndex, offsetBy: -window, limitedBy: rows.startIndex) ?? rows.startIndex
+        while index > floor {
+            index = rows.index(before: index)
+            // A subagent's nested call: its subagent row carries the line, shown with the fold closed.
+            if let tool = rows[index].toolRows.first(where: { holds(toolUseID, $0) }) {
+                return (rows.distance(from: rows.startIndex, to: index), tool.id)
+            }
+        }
+        return nil
+    }
+
+    /// `tool` is the call `id` or holds it among its subagent's rows.
+    private static func holds(_ id: String, _ tool: ToolRow) -> Bool {
+        tool.id == id || tool.children.contains { $0.toolRows.contains { holds(id, $0) } }
+    }
+
+    /// The fallback when the daemon matched none (#1100): the newest running command call of the turn in flight (top-level
+    /// rows after the latest prompt or turn end; a group's member counts). nil when none runs.
     static func target(in rows: some RandomAccessCollection<TranscriptRow>) -> (index: Int, toolID: String)? {
         var index = rows.endIndex
         let floor = rows.index(rows.endIndex, offsetBy: -window, limitedBy: rows.startIndex) ?? rows.startIndex
@@ -69,9 +94,10 @@ enum ToolJobRules {
         tool.activity?.checkingPermission == true ? nil : tool.job?.status
     }
 
-    /// A group's live member: the one carrying the job, else the newest running.
+    /// A group's live member: the running one carrying the job, else the newest running, else (#1101) an ended one the
+    /// daemon matched the job to.
     static func liveMember(of group: ToolGroup) -> ToolRow? {
-        group.tools.last { $0.isRunning && $0.job != nil } ?? group.runningTool
+        group.tools.last { $0.job != nil && $0.isRunning } ?? group.runningTool ?? group.tools.last { $0.job != nil }
     }
 
     /// The line as it reads: the arrow, then the reason.

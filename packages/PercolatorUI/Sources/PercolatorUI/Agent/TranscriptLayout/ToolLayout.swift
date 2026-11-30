@@ -110,7 +110,7 @@ enum ToolLayout {
         build.add(header.piece, at: CGPoint(x: 0, y: inset))
         var headerBottom = inset + header.height
         // The session's slot job (#1100), under the title, outside the fold: shown open or closed.
-        if let job = tool.job, tool.isRunning {
+        if let job = tool.job {
             headerBottom = addJobLine(job, into: &build, top: headerBottom, indent: entry ? 0 : ToolLine.tileSize + Double(Spacing.m),
                                       context: context, id: "tool-job-\(tool.id)")
         }

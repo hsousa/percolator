@@ -1,0 +1,140 @@
+import Foundation
+@testable import PercolatorCore
+import Testing
+
+/// Job -> tool call (#1101): the job's ancestor right under an agent's process is the call's shell, matched by start time
+/// to the call the daemon saw just before it.
+@Suite(.timeLimit(.minutes(1))) struct SlotCallMatcherTests {
+    static let agent: Int32 = 100
+    static let t0 = Date(timeIntervalSince1970: 1_000_000)
+
+    static func at(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
+
+    /// The agent (100), its MCP server (101) and `shells` (pid -> start), each running `test.sh` (pid * 10) and the
+    /// queued `swift` (pid * 100).
+    static func tree(shells: [Int32: TimeInterval], extra: [Int32: (parent: Int32, name: String, start: TimeInterval)] = [:]) -> ProcessTree {
+        var tree = ProcessTree(parent: [agent: 1, 101: agent])
+        tree.started = [agent: at(-60), 101: at(-59)]
+        for (shell, start) in shells {
+            tree.parent[shell] = agent
+            tree.started[shell] = at(start)
+            tree.parent[shell * 10] = shell
+            tree.parent[shell * 100] = shell * 10
+        }
+        for (pid, info) in extra {
+            tree.parent[pid] = info.parent
+            tree.started[pid] = at(info.start)
+        }
+        return tree
+    }
+
+    static func calls(_ calls: [(String, TimeInterval)]) -> AgentCommandCalls {
+        AgentCommandCalls(processID: agent, calls: calls.map { CommandCall(toolUseID: $0.0, seenAt: at($0.1)) })
+    }
+
+    @Test func twoConcurrentCallsEachGetTheirOwnJob() {
+        // A runs from 0 s, B from 30 s: the job holding the slot is A's, the queued one B's.
+        let tree = Self.tree(shells: [200: 0.05, 300: 30.05])
+        let ids = SlotCallMatcher.toolUseIDs(
+            jobs: [("xcode:1", 20000), ("xcode:2", 30000)], agents: [Self.calls([("A", 0), ("B", 30)])], tree: tree)
+        #expect(ids == ["xcode:1": "A", "xcode:2": "B"])
+    }
+
+    @Test func aBackgroundCallThatReturnedKeepsItsJob() {
+        // A (backgrounded) returned; the agent went on to a Monitor (not a command) and a short Bash C that ended.
+        let tree = Self.tree(shells: [200: 0.05])
+        let ids = SlotCallMatcher.toolUseIDs(
+            jobs: [("tests:4", 20000)], agents: [Self.calls([("A", 0), ("C", 40)])], tree: tree)
+        #expect(ids == ["tests:4": "A"])
+    }
+
+    @Test func callsOfOneMessageGoInOrder() {
+        // Two calls the daemon saw at the same instant: the older shell takes the older call.
+        let tree = Self.tree(shells: [200: 0.1, 300: 0.2])
+        let ids = SlotCallMatcher.toolUseIDs(
+            jobs: [("xcode:1", 20000), ("xcode:2", 30000)], agents: [Self.calls([("A", 0), ("B", 0)])], tree: tree)
+        #expect(ids == ["xcode:1": "A", "xcode:2": "B"])
+    }
+
+    @Test func aShellSlightlyAheadOfItsCallStillMatches() {
+        // The block's line reached the daemon just after the CLI spawned the shell (within the tolerance).
+        let tree = Self.tree(shells: [200: 9.6])
+        let ids = SlotCallMatcher.toolUseIDs(jobs: [("xcode:1", 20000)], agents: [Self.calls([("A", 0), ("B", 10)])], tree: tree)
+        #expect(ids == ["xcode:1": "B"])
+    }
+
+    @Test func aJobOutsideEveryAgentMapsToNone() {
+        // A terminal's shell (400, under a login shell) and a job whose ancestry is unreadable.
+        let tree = Self.tree(shells: [200: 0.05], extra: [400: (1, "zsh", 5), 4000: (400, "swift", 6)])
+        let ids = SlotCallMatcher.toolUseIDs(
+            jobs: [("xcode:1", 4000), ("xcode:2", 9999)], agents: [Self.calls([("A", 0)])], tree: tree)
+        #expect(ids.isEmpty)
+    }
+
+    @Test func aShellOlderThanEveryCallMapsToNone() {
+        let tree = Self.tree(shells: [200: 0.05])
+        let ids = SlotCallMatcher.toolUseIDs(jobs: [("xcode:1", 20000)], agents: [Self.calls([("A", 5)])], tree: tree)
+        #expect(ids.isEmpty)
+    }
+
+    @Test func childrenRunningNoJobTakeNoCall() {
+        // The CLI's own `rg` (a Grep call) started after B: B's shell still gets B.
+        let tree = Self.tree(shells: [200: 30.05], extra: [500: (Self.agent, "rg", 31)])
+        let ids = SlotCallMatcher.toolUseIDs(jobs: [("xcode:1", 20000)], agents: [Self.calls([("A", 0), ("B", 30)])], tree: tree)
+        #expect(ids == ["xcode:1": "B"])
+    }
+
+    @Test func aHookOrStatusLineShellTakesNoCall() {
+        // B (backgrounded) runs the job; a newer `sh -c` (a hook, the status line) runs nothing queued: B keeps its job.
+        let tree = Self.tree(shells: [200: 30.05], extra: [500: (Self.agent, "sh", 45)])
+        let ids = SlotCallMatcher.toolUseIDs(jobs: [("xcode:1", 20000)], agents: [Self.calls([("A", 0), ("B", 30)])], tree: tree)
+        #expect(ids == ["xcode:1": "B"])
+    }
+
+    @Test func eachAgentMatchesOnlyItsOwnShells() {
+        var tree = Self.tree(shells: [200: 0.05])
+        tree.parent[600] = 1
+        tree.parent[700] = 600
+        tree.started[700] = Self.at(50.05)
+        tree.parent[7000] = 700
+        let other = AgentCommandCalls(processID: 600, calls: [CommandCall(toolUseID: "X", seenAt: Self.at(50))])
+        let ids = SlotCallMatcher.toolUseIDs(
+            jobs: [("xcode:1", 20000), ("xcode:2", 7000)], agents: [Self.calls([("A", 0)]), other], tree: tree)
+        #expect(ids == ["xcode:1": "A", "xcode:2": "X"])
+    }
+
+    @Test func aShellWithoutAStartTimeIsSkipped() {
+        var tree = Self.tree(shells: [200: 0.05])
+        tree.started[200] = nil
+        let ids = SlotCallMatcher.toolUseIDs(jobs: [("xcode:1", 20000)], agents: [Self.calls([("A", 0)])], tree: tree)
+        #expect(ids.isEmpty)
+    }
+
+    @Test func theLogKeepsFirstStampsAndTheNewestCalls() {
+        var log = CommandCallLog()
+        log.record("a", at: Self.at(0))
+        log.record("a", at: Self.at(5))
+        #expect(log.calls == [CommandCall(toolUseID: "a", seenAt: Self.at(0))])
+        for index in 1 ... CommandCallLog.maxCalls { log.record("c\(index)", at: Self.at(Double(index))) }
+        #expect(log.calls.count == CommandCallLog.maxCalls)
+        #expect(log.calls.first?.toolUseID == "c1")
+        #expect(log.calls.last?.toolUseID == "c\(CommandCallLog.maxCalls)")
+    }
+
+    @Test func aShellThatExecdItsCommandStillCounts() {
+        // `zsh -c swift build` may exec swift in place: the job's own pid is the agent's child.
+        var tree = Self.tree(shells: [:])
+        tree.parent[800] = Self.agent
+        tree.started[800] = Self.at(0.05)
+        let ids = SlotCallMatcher.toolUseIDs(jobs: [("xcode:1", 800)], agents: [Self.calls([("A", 0)])], tree: tree)
+        #expect(ids == ["xcode:1": "A"])
+    }
+
+    @Test func theLiveTreeReadsStartTimes() throws {
+        // This test process: a start time in the past.
+        let tree = ProcessTree.live()
+        let me = getpid()
+        let started = try #require(tree.started[me])
+        #expect(started <= Date() && started > Date(timeIntervalSince1970: 1_000_000_000))
+    }
+}

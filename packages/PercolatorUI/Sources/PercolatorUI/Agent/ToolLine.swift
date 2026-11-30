@@ -43,7 +43,7 @@ public struct ToolLine: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("tool-line-\(tool.id)")
             }
-            if let job = tool.job, tool.isRunning { jobLine(job) }
+            if let job = tool.job { jobLine(job) }
             if expandable && expanded { ToolBody(tool: tool) }
         }
     }

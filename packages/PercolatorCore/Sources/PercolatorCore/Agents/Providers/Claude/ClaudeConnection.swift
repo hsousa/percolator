@@ -14,6 +14,9 @@ struct ClaudeConnection: ProviderConnection {
 
     var displayName: String { "Claude" }
 
+    /// Each Bash call (a subagent's too) runs as its own `zsh -c` child of the CLI.
+    func isCommandCall(_ use: ToolUse) -> Bool { use.name == "Bash" }
+
     mutating func decode(line: Data) -> [ProviderOutput] {
         adapter.decode(line)
     }

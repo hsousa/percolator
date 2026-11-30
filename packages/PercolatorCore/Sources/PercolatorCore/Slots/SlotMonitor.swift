@@ -38,6 +38,9 @@ actor SlotMonitor: SlotSubscribing {
     /// `slots.follow`'s streams (`xcslot follow`).
     let timelineStream: any SlotTimelineStreaming
     let pollInterval: Duration
+    /// The live agents' command calls and the process tree (#1101, `SlotCallMatcher`); no calls = no tree read.
+    private let calls: (@Sendable () async -> [AgentCommandCalls])?
+    private let processTree: @Sendable () -> ProcessTree
     let io = DispatchQueue(label: "percolator.slots.io")
     /// Respawn backoffs (watch, follow); tests inject a `ManualClock`.
     let clock: any Clock<Duration>
@@ -85,12 +88,17 @@ actor SlotMonitor: SlotSubscribing {
     /// - Parameter watch: the status stream (default: `xcslot watch`).
     /// - Parameter control: on-demand status, actions and timelines (default: `xcslot` per call).
     /// - Parameter timelineStream: `slots.follow`'s streams (default: `xcslot follow`).
+    /// - Parameter calls: the live agents' command calls, matched to jobs through `processTree` (#1101).
     init(
         environment: @escaping @Sendable () async -> [String: String], sessions: StateStore, xcslot: URL? = XcslotHelper.url,
         pollInterval: Duration = .seconds(2), clock: any Clock<Duration> = ContinuousClock(),
-        watch: (any SlotStatusWatching)? = nil, control: (any SlotQueueControl)? = nil, timelineStream: (any SlotTimelineStreaming)? = nil
+        watch: (any SlotStatusWatching)? = nil, control: (any SlotQueueControl)? = nil, timelineStream: (any SlotTimelineStreaming)? = nil,
+        calls: (@Sendable () async -> [AgentCommandCalls])? = nil,
+        processTree: @escaping @Sendable () -> ProcessTree = ProcessTree.live
     ) {
         self.source = environment
+        self.calls = calls
+        self.processTree = processTree
         self.sessions = sessions
         self.pollInterval = pollInterval
         self.clock = clock
@@ -377,8 +385,15 @@ actor SlotMonitor: SlotSubscribing {
     private func read() async -> SlotSnapshot {
         guard let status else { return SlotSnapshot(revision: 0, pools: [], jobs: []) }
         let state = await sessions.snapshot
+        let jobs = status.pools.flatMap { pool in
+            (pool.running + pool.waiting).map { (id: SlotSessionMapper.jobID(pool: pool.name, seq: $0.seq), pid: $0.pid) }
+        }
+        let agents = jobs.isEmpty ? [] : await calls?() ?? []
+        let processTree = processTree
         return (try? await onIO {
-            SlotSessionMapper.map(status, sessions: state.sessions, projects: state.projects)
+            let toolUseIDs = agents.contains { !$0.calls.isEmpty }
+                ? SlotCallMatcher.toolUseIDs(jobs: jobs, agents: agents, tree: processTree()) : [:]
+            return SlotSessionMapper.map(status, sessions: state.sessions, projects: state.projects, toolUseIDs: toolUseIDs)
         }) ?? SlotSnapshot(revision: 0, pools: [], jobs: [])
     }
 

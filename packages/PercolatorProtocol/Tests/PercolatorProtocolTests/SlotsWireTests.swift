@@ -102,6 +102,24 @@ import Testing
         #expect(try decode(#","folderWait":"/f""#) == nil, "wrong type")
     }
 
+    // MARK: - Tool call (156, #1101)
+
+    @Test func toolUseIDGoldenAndTolerantDecode() throws {
+        var job = Self.snapshot.jobs[0]
+        job.toolUseID = "toolu_01"
+        let json = try String(decoding: PercolatorJSON.encoder().encode(job), as: UTF8.self)
+        #expect(json.contains(#""toolUseID":"toolu_01""#))
+        #expect(try PercolatorJSON.decoder().decode(SlotJob.self, from: Data(json.utf8)) == job)
+        let plain = try String(decoding: PercolatorJSON.encoder().encode(Self.snapshot.jobs[0]), as: UTF8.self)
+        #expect(!plain.contains("toolUseID"))
+        let base = #"{"id":"xcode:3","pool":"xcode","weight":1,"state":"running","project":"p","worktree":"w","label":"l","command":"c","enqueuedAt":"2026-11-02T10:00:00Z""#
+        let decode = { (field: String) in try PercolatorJSON.decoder().decode(SlotJob.self, from: Data((base + field + "}").utf8)).toolUseID }
+        #expect(try decode("") == nil, "an older daemon's job")
+        #expect(try decode(#","toolUseID":"toolu_9""#) == "toolu_9")
+        #expect(try decode(#","toolUseID":"""#) == nil, "empty")
+        #expect(try decode(#","toolUseID":7"#) == nil, "wrong type")
+    }
+
     @Test func unknownStateDecodesAsWaiting() throws {
         #expect(try PercolatorJSON.decoder().decode(SlotJobState.self, from: Data(#""paused""#.utf8)) == .waiting)
         #expect(try PercolatorJSON.decoder().decode(SlotJobState.self, from: Data(#""running""#.utf8)) == .running)
@@ -1091,6 +1109,17 @@ import Testing
             "SlotPrioritizeParams": ["minutes", "sessionID"],
             "SlotCancelParams": ["jobID"],
         ],
+        156: [
+            "SlotPool": ["budget", "name", "used"],
+            "SlotJob": [
+                "admittedAt", "command", "enqueuedAt", "folderWait", "id", "label", "memoryWait", "pool", "position", "project", "sessionID",
+                "state", "toolUseID", "weight", "worktree",
+            ],
+            "SlotFolderWait": ["folder", "holderID"],
+            "SlotSnapshot": ["jobs", "pools", "revision"],
+            "SlotPrioritizeParams": ["minutes", "sessionID"],
+            "SlotCancelParams": ["jobID"],
+        ],
     ]
 
     private func keys(_ value: some Encodable) throws -> [String] {
@@ -1104,6 +1133,7 @@ import Testing
         job.position = 1
         job.memoryWait = .warn
         job.folderWait = SlotFolderWait(folder: "/dd/P-x", holderID: "xcode:1")
+        job.toolUseID = "toolu_01"
         #expect(try keys(Self.snapshot.pools[0]) == pinned["SlotPool"])
         #expect(try keys(SlotFolderWait(folder: "/f", holderID: "xcode:1")) == pinned["SlotFolderWait"])
         #expect(try keys(job) == pinned["SlotJob"])

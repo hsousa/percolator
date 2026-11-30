@@ -278,6 +278,9 @@ actor AgentRunner {
     private let tasks: TaskBook
     private let deliveries = DeliveryQueue()
     private var process: ManagedProcess?
+    /// The command calls `commandLogOwner` streamed (#1101); a new process starts a new log.
+    private var commandLog = CommandCallLog()
+    private weak var commandLogOwner: ManagedProcess?
     private var reader: Task<Void, Never>?
     /// An idle process being terminated. A new launch (and `stop()`) waits for it, so two processes never
     /// share a session, and its `.exited(nil)` is queued before anything from the next turn.
@@ -411,6 +414,20 @@ actor AgentRunner {
     var processID: Int32? {
         guard let process, process.termination == nil else { return nil }
         return process.pid
+    }
+
+    /// The live process's command calls (#1101, `SlotCallMatcher`); nil when none runs.
+    func commandCalls() -> AgentCommandCalls? {
+        guard let process, process.termination == nil else { return nil }
+        return AgentCommandCalls(processID: process.pid, calls: commandLogOwner === process ? commandLog.calls : [])
+    }
+
+    /// Stamps `blocks`' command calls of `source` (a new process starts a new log).
+    private func recordCommandCalls(_ blocks: AssistantBlocks, from source: ManagedProcess) {
+        for case .toolUse(let use) in blocks.blocks where connection.isCommandCall(use) {
+            if commandLogOwner !== source { (commandLog, commandLogOwner) = (CommandCallLog(), source) }
+            commandLog.record(use.id, at: now())
+        }
     }
 
     private func enqueue(_ update: AgentRunnerUpdate) {
@@ -1152,6 +1169,7 @@ actor AgentRunner {
             // A housekeeping turn shows no result row; its compaction notice (the first notice with an id) is logged at its end.
             if silentTurn, case .turnCompleted = event {} else { hub.publish(stamped(event), for: agentID) }
             if silentTurn, silentNotice == nil, case let .notice(notice) = event, notice.id != nil { silentNotice = notice }
+            if case .assistantBlocks(let blocks) = event { recordCommandCalls(blocks, from: source) }
             switch event {
             case .sessionStarted(let info):
                 if connection.isValidConversationID(info.conversationID) { enqueue(.sessionIdentified(info.conversationID)) }

@@ -19,9 +19,9 @@ enum SlotSessionMapper {
     /// order); `position` 1-based among the pool's listed waiting jobs; `memoryWait`/`folderWait` = xcslot's `hold`
     /// (`memory`; `folder` -> the holder's job id, `outside` -> `outside:<pid>`; other kinds: none), never a client
     /// guess; `revision` 0 (the monitor numbers pushes). A VM run's test step (`testStepsOfVMRuns`) is no job of its own
-    /// (#963); pool counts keep it.
+    /// (#963); pool counts keep it. `toolUseIDs` (`SlotCallMatcher`, by job id) names each job's tool call (#1101).
     static func map(
-        _ status: SlotsStatus, sessions: [Session], projects: [Project],
+        _ status: SlotsStatus, sessions: [Session], projects: [Project], toolUseIDs: [String: String] = [:],
         caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume },
         isCheckoutRoot: (String) -> Bool = WorkspaceIdentity.isCheckoutRoot
     ) -> SlotSnapshot {
@@ -34,12 +34,15 @@ enum SlotSessionMapper {
             pools.append(SlotPool(name: pool.name, budget: pool.budget, used: pool.used))
             for running in pool.running.filter(isListed) {
                 let session = match(running.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
-                jobs.append(job(running, state: .running, position: nil, session: session))
+                var job = job(running, state: .running, position: nil, session: session)
+                job.toolUseID = toolUseIDs[job.id]
+                jobs.append(job)
             }
             for (index, queued) in pool.waiting.filter(isListed).enumerated() {
                 let session = match(queued.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
                 var waiting = job(queued, state: .waiting, position: index + 1, session: session)
                 (waiting.memoryWait, waiting.folderWait) = waits(queued.hold, pool: pool.name)
+                waiting.toolUseID = toolUseIDs[waiting.id]
                 jobs.append(waiting)
             }
         }

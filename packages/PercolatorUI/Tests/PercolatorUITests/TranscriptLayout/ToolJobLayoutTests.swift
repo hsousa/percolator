@@ -47,6 +47,17 @@ import Testing
         #expect(S.texts(row).contains("Running\u{2026} 6m"))
     }
 
+    @Test func anEndedCallTheDaemonMatchedStillShowsItsLine() throws {
+        // #1101: a backgrounded call returned while its job runs: the line stays, its status is the result's.
+        let ended = ToolRow(id: "b", name: "Bash", input: .object(["command": .string("scripts/test.sh PercolatorUI")]),
+                            result: ToolResult(toolUseID: "b", content: "started", isError: false, truncated: false), children: [],
+                            job: Self.waiting)
+        let row = try S.layout(.tool(ended))
+        let line = try #require(Self.jobText(row))
+        #expect(line.layout.string.string == ToolJobRules.text(Self.waiting))
+        #expect(!S.texts(row).contains("Queued \u{B7} 1st"), "the waiting status takes only a running call's place")
+    }
+
     @Test func aWaitingJobTintsTheCallsStatusAndTheWholeReasonWraps() throws {
         let row = try S.layout(.tool(Self.bash(job: Self.waiting)), context: Self.context(width: 320))
         #expect(S.texts(row).contains("Queued \u{B7} 1st"))

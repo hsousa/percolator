@@ -97,7 +97,8 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     public let denial: AgentNotice?
     /// What the person answered to the call's approval (#941, `DecisionMarkInsertion`); nil = nothing to show.
     public let decision: DecisionMark?
-    /// The session's build/test job while this is its newest running command call (#1100, `ToolJobInsertion`).
+    /// The session's build/test job on its call (#1101: the daemon's match, else the newest running command call, #1100;
+    /// `ToolJobInsertion`).
     public let job: ToolJob?
     /// Its turn ended without a result (an interrupt, a daemon restart): none is coming. A subagent's calls only
     /// with their parent: a background one works past the turn (`TranscriptBuilder.endedTurnsOffset`).

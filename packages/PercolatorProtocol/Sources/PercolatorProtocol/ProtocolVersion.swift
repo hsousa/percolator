@@ -208,6 +208,7 @@
 /// 154: `project.setUITestsScreen` (`ProjectUITestsScreenParams`) -> `.project`, `Project.uiTestsScreen` (optional),
 ///     `host.setUserShims` (`HostUserShimsParams`) -> `.accepted` (#1011)
 /// 155: `TurnResult.hitLimit` (optional, only true kept, #1079)
+/// 156: `SlotJob.toolUseID` (optional, #1101)
 public enum ProtocolVersion {
-    public static let current = 155
+    public static let current = 156
 }

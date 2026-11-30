@@ -157,33 +157,35 @@ import PercolatorProtocol
 
     private func caretOffset(_ pick: SlashPick) -> Int { pick.text.distance(from: pick.text.startIndex, to: pick.caret) }
 
-    @Test func returnAndClickMidPromptOnlyComplete() throws {
+    @Test func aPickMidPromptCompletesTheToken() throws {
         let clear = rows("clea", native: ["clear"])[0]
-        #expect(SlashPopoverRules.picked(clear, forceComplete: false).runs, "alone, /clea + Return would run /clear")
-        for text in ["run /clea", "/clea please", "a\n/clea"] {
-            let pick = SlashPopoverRules.pick(clear, token: try token(text, caret: text.hasPrefix("/") ? 5 : nil), in: text, forceComplete: false)
-            #expect(!pick.runs, "\(text): Return mid-prompt never runs")
-        }
-        let pick = SlashPopoverRules.pick(clear, token: try token("run /clea"), in: "run /clea", forceComplete: false)
+        let pick = SlashPopoverRules.pick(clear, token: try token("run /clea"), in: "run /clea")
         #expect(pick.text == "run /clear ")
         #expect(caretOffset(pick) == 11)
     }
 
-    @Test func aWholeFieldPickStillRunsOrCompletesAsBefore() throws {
-        let clear = rows("clea", native: ["clear"])[0]
-        let run = SlashPopoverRules.pick(clear, token: try token("/clea"), in: "/clea", forceComplete: false)
-        #expect(run == SlashPick(text: "/clear", caret: "/clear".endIndex, runs: true))
-        let tab = SlashPopoverRules.pick(clear, token: try token("/clea"), in: "/clea", forceComplete: true)
-        #expect(tab.text == "/clear " && !tab.runs && caretOffset(tab) == 7)
-        let model = rows("mod", native: ["model"])[0]
-        let hinted = SlashPopoverRules.pick(model, token: try token("/mod"), in: "/mod", forceComplete: false)
-        #expect(hinted.text == "/model " && !hinted.runs)
+    @Test func aWholeFieldPickOnlyCompletesNeverRuns() throws {
+        // A bare command, an exact match, a hinted one and a weak match all complete to `/name `: a mis-tap or an
+        // argument still to type never sends; a second Return does (the space ends the token, the popover goes).
+        let cases: [(query: String, commands: [String], native: [String], name: String)] = [
+            ("clea", [], ["clear"], "clear"), ("clear", [], ["clear"], "clear"), ("mod", [], ["model"], "model"),
+            ("clr", [], ["clear"], "clear"), ("", [], ["clear"], "clear"), ("term", ["term"], [], "term"),
+            ("iss", ["ptr:issue"], [], "ptr:issue"),
+        ]
+        for item in cases {
+            let row = try #require(rows(item.query, commands: item.commands, native: item.native).first)
+            let text = "/" + item.query
+            let pick = SlashPopoverRules.pick(row, token: try token(text), in: text)
+            #expect(pick.text == "/\(item.name) ", "\(text)")
+            #expect(caretOffset(pick) == item.name.count + 2)
+            #expect(SlashCommands.token(in: pick.text, caret: pick.caret) == nil, "\(text): the popover goes, Return then sends")
+        }
     }
 
     @Test func aPickInTheMiddleOfATokenReplacesTheWholeToken() throws {
         let compact = rows("co", commands: ["compact"])[0]
         let text = "x /cozz y"
-        let pick = SlashPopoverRules.pick(compact, token: try token(text, caret: 5), in: text, forceComplete: true)
+        let pick = SlashPopoverRules.pick(compact, token: try token(text, caret: 5), in: text)
         #expect(pick.text == "x /compact y")
         #expect(caretOffset(pick) == 11, "the caret lands after the kept space")
     }
@@ -204,61 +206,7 @@ import PercolatorProtocol
         #expect(result.map(\.name) == ["term", "terminal", "terminator"])
         #expect(result[0].matchTier == .exact)
         #expect(result[0].matchedOffsets == [0, 1, 2, 3])
-        #expect(SlashPopoverRules.picked(result[0], forceComplete: false) == ("/term", true), "Return runs the project's /term")
         #expect(rows("TERM", commands: ["term"], native: ["terminal"])[0].name == "term", "exact is case-insensitive")
-    }
-
-    @Test func returnOnlyCompletesForAnEmptyQuery() {
-        let result = rows("", commands: ["compact"], native: ["clear"])
-        #expect(result.allSatisfy { $0.matchTier == .all })
-        #expect(result[0].name == "clear")
-        #expect(SlashPopoverRules.pickAction(for: result[0]) == .complete)
-        #expect(SlashPopoverRules.picked(result[0], forceComplete: false) == ("/clear ", false), "`/` + Return never runs /clear")
-    }
-
-    @Test func returnOnlyCompletesASubsequenceOrSubstringMatch() {
-        for typo in ["clr", "cer"] {
-            let row = rows(typo, native: ["clear"])[0]
-            #expect(row.matchTier == .subsequence)
-            #expect(SlashPopoverRules.picked(row, forceComplete: false) == ("/clear ", false), "/\(typo) + Return never runs /clear")
-        }
-        let substring = rows("lea", native: ["clear"])[0]
-        #expect(substring.matchTier == .substring)
-        #expect(SlashPopoverRules.picked(substring, forceComplete: false) == ("/clear ", false))
-    }
-
-    @Test func returnRunsAPrefixOrBoundaryMatchWithoutAHint() {
-        let prefix = rows("clea", native: ["clear"])[0]
-        #expect(prefix.matchTier == .prefix)
-        #expect(SlashPopoverRules.picked(prefix, forceComplete: false) == ("/clear", true))
-        let boundary = rows("iss", commands: ["ptr:issue"])[0]
-        #expect(boundary.matchTier == .boundary)
-        #expect(SlashPopoverRules.picked(boundary, forceComplete: false) == ("/ptr:issue", true))
-        let exactWithHint = rows("model", native: ["model"])[0]
-        #expect(exactWithHint.matchTier == .exact)
-        #expect(SlashPopoverRules.picked(exactWithHint, forceComplete: false) == ("/model ", false), "a hint still only completes")
-    }
-
-    @Test func pickingRunsABareCommandAndOnlyCompletesOneTakingAnArgument() {
-        let bare = SlashRow(name: "clear", isNative: true, provider: "claude", detail: nil, matchedOffsets: [])
-        let hinted = SlashRow(
-            name: "model", isNative: true, provider: "claude", detail: .init(name: "model", argumentHint: "[model]"),
-            matchedOffsets: [])
-        #expect(SlashPopoverRules.picked(bare, forceComplete: false) == ("/clear", true))
-        #expect(SlashPopoverRules.picked(bare, forceComplete: true) == ("/clear ", false))
-        #expect(SlashPopoverRules.picked(hinted, forceComplete: false) == ("/model ", false))
-        #expect(SlashPopoverRules.picked(hinted, forceComplete: true) == ("/model ", false))
-    }
-
-    @Test func pickActionDependsOnHint() {
-        func row(_ hint: String?) -> SlashRow {
-            SlashRow(name: "a", isNative: false, provider: "claude", detail: .init(name: "a", argumentHint: hint), matchedOffsets: [])
-        }
-        #expect(SlashPopoverRules.pickAction(for: row(nil)) == .completeAndRun)
-        #expect(SlashPopoverRules.pickAction(for: row("<n>")) == .complete)
-        #expect(SlashPopoverRules.pickAction(for: row("")) == .completeAndRun)
-        let bare = SlashRow(name: "a", isNative: false, provider: "claude", detail: nil, matchedOffsets: [])
-        #expect(SlashPopoverRules.pickAction(for: bare) == .completeAndRun)
     }
 
     @Test func everyNativeNameHasADetail() {

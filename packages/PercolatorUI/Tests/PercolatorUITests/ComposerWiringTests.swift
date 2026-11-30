@@ -250,7 +250,9 @@ import Testing
         #expect(SlashPopoverRules.keyAction(.down, rowCount: 3, highlighted: 2) == .highlight(0))
         #expect(SlashPopoverRules.keyAction(.down, rowCount: 3, highlighted: 0) == .highlight(1))
         #expect(SlashPopoverRules.keyAction(.tab, rowCount: 3, highlighted: 1) == .complete(1))
-        #expect(SlashPopoverRules.keyAction(.returnKey, rowCount: 3, highlighted: 1) == .pick(1))
+        #expect(SlashPopoverRules.keyAction(.returnKey, rowCount: 3, highlighted: 1) == .complete(1), "Return completes, never runs")
+        #expect(SlashPopoverRules.keyAction(.returnKey, rowCount: 3, highlighted: 1, highlightedIsExact: true) == .send, "typed in full: Return sends")
+        #expect(SlashPopoverRules.keyAction(.tab, rowCount: 3, highlighted: 1, highlightedIsExact: true) == .complete(1), "Tab still completes")
         #expect(SlashPopoverRules.keyAction(.escape, rowCount: 3, highlighted: 1) == .dismiss)
     }
 

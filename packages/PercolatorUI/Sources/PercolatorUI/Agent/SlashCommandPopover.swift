@@ -2,7 +2,7 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The composer's slash-command list: compact rows (name with the matched characters emphasised, source tag), the
-/// highlighted one filled with the accent colour and scrolled into view, at most `SlashPopoverPlacement.maxVisibleRows` tall, then a footer with
+/// highlighted one tinted with the accent colour (as the palette's selection) and scrolled into view, at most `SlashPopoverPlacement.maxVisibleRows` tall, then a footer with
 /// the highlighted command's `/name hint` and description; at most `ContentWidth.slashPopover` wide. Keys live in
 /// `Composer`; the agent surface floats it above the composer (`SlashPopoverLayer`); moving the pointer over a row highlights it, a
 /// click picks (as Return does).
@@ -23,7 +23,7 @@ struct SlashCommandPopover: View {
     /// The footer's measured height (divider included), 0 without one.
     @State private var footerHeight: CGFloat = 0
     /// Scales with Dynamic Type (the callout name and caption tag fit at every size).
-    @ScaledMetric(relativeTo: .callout) private var rowHeight: CGFloat = 24
+    @ScaledMetric(relativeTo: .callout) private var rowHeight = SlashPopoverPlacement.rowHeight
     /// Where the pointer last moved over a row (global): a row scrolled under a resting pointer reports the same point,
     /// which must not take the highlight from the keyboard.
     @State private var lastPointer: CGPoint?
@@ -101,19 +101,22 @@ private struct SlashCommandRow: View {
             Spacer(minLength: Spacing.m)
             tag
                 .font(.caption2)
-                .foregroundStyle(isHighlighted ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                .foregroundStyle(.secondary)
                 .padding(.horizontal, Spacing.s)
                 .padding(.vertical, Spacing.xxs)
                 .overlay {
-                    Capsule().strokeBorder(isHighlighted ? AnyShapeStyle(.white.opacity(0.6)) : AnyShapeStyle(.separator))
+                    Capsule().strokeBorder(.separator)
                 }
         }
         .padding(.horizontal, Spacing.s)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: height)
-        .foregroundStyle(isHighlighted ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+        .foregroundStyle(.primary)
         .background {
-            if isHighlighted { RoundedRectangle(cornerRadius: SlashCommandPopover.rowCornerRadius).fill(Color.accentColor) }
+            // The palette's selection tint (`PaletteRowView`), not a solid fill.
+            if isHighlighted {
+                RoundedRectangle(cornerRadius: SlashCommandPopover.rowCornerRadius).fill(Color.accentColor.opacity(0.2))
+            }
         }
         .contentShape(.rect)
     }
@@ -126,7 +129,7 @@ private struct SlashCommandRow: View {
         }
     }
 
-    /// `/name` with the matched characters bold (and accent-coloured unless the row's fill is the accent).
+    /// `/name` with the matched characters bold and accent-coloured.
     private var name: AttributedString {
         let matched = Set(row.matchedOffsets)
         var result = AttributedString("/")
@@ -134,7 +137,7 @@ private struct SlashCommandRow: View {
             var part = AttributedString(String(character))
             if matched.contains(offset) {
                 part.inlinePresentationIntent = .stronglyEmphasized
-                if !isHighlighted { part.swiftUI.foregroundColor = Color.accentColor }
+                part.swiftUI.foregroundColor = Color.accentColor
             }
             result.append(part)
         }
@@ -191,17 +194,15 @@ private struct SlashDetailFooter: View {
 }
 
 extension View {
-    /// A floating sheet's look (Xcode's completion list): solid `.regularMaterial` (not glass), a hairline border and a
-    /// soft drop shadow over a tight contact shadow, all on `cornerRadius`; semantic colours, so light and dark both work.
-    /// The shadows are drawn by the background shape only: no text shadow, no layout or hit area beyond the sheet.
+    /// A floating sheet's look: regular Liquid Glass on `cornerRadius`, the composer's and the palette's material. No
+    /// shadow of its own under the translucent glass (it showed through and darkened the sheet). The glass is a background
+    /// leaf: on the content itself it grew the sheet's accessibility frame past its edges.
     func floatingSheet(cornerRadius: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius)
-        return background {
-            shape.fill(.regularMaterial)
-                .shadow(color: .black.opacity(0.10), radius: 2, y: 1)
-                .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+        background {
+            Color.clear
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
+                .accessibilityHidden(true)
         }
-        .overlay { shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5).allowsHitTesting(false) }
     }
 }
 
@@ -244,7 +245,7 @@ struct SlashPopoverLayer: View {
     /// The popover's frame in the layer, each time it changes (tests).
     var onPopoverFrame: ((CGRect) -> Void)?
     /// The popover's row height (`SlashCommandPopover`'s, scaled alike): the flip decision's preferred height.
-    @ScaledMetric(relativeTo: .callout) private var rowHeight: CGFloat = 24
+    @ScaledMetric(relativeTo: .callout) private var rowHeight = SlashPopoverPlacement.rowHeight
 
     var body: some View {
         GeometryReader { proxy in

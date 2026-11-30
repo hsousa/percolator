@@ -12,7 +12,7 @@ struct SlashRow: Equatable, Identifiable {
     let detail: SlashCommandDetail?
     /// Character offsets in `name` to emphasise; [] for an empty query.
     let matchedOffsets: [Int]
-    /// How the query matched: a weak match (`SlashMatchTier.isWeak`) is only completed by Return, never run.
+    /// How the query matched (ranking).
     var matchTier: SlashMatchTier = .prefix
     var id: String { name }
     /// What the popover exposes to accessibility: `builtIn` or the provider id.
@@ -22,14 +22,6 @@ struct SlashRow: Equatable, Identifiable {
 
 /// How a row matched the query: the shared matcher's tiers (`PaletteMatcher`).
 typealias SlashMatchTier = PaletteMatchTier
-
-extension PaletteMatchTier {
-    /// Return only completes such a slash row: the person may not mean it (`/` alone, a typo matching as a subsequence).
-    var isWeak: Bool { self == .substring || self == .subsequence || self == .all }
-}
-
-/// What picking a row does: a command that takes an argument, or matched only weakly, is completed; others completed and run.
-enum SlashPickAction: Equatable { case complete, completeAndRun }
 
 /// Where the popover floats (`SlashPopoverLayer`, over the whole agent surface; never in the composer's layout): by the `/`
 /// of the token it completes (`frame`), `gap` above the capsule (or the token's line), rising over the transcript.
@@ -47,6 +39,13 @@ enum SlashPopoverPlacement {
     static func maxHeight(capsuleTop: CGFloat) -> CGFloat {
         max(0, capsuleTop - gap - topMargin)
     }
+
+    /// A row's height before Dynamic Type scaling: compact for a pointer, the 44 pt minimum touch target on iOS.
+    #if os(iOS)
+    static let rowHeight: CGFloat = 44
+    #else
+    static let rowHeight: CGFloat = 24
+    #endif
 
     /// The most rows the list shows before it scrolls (#824: few, the most used first).
     static let maxVisibleRows = 5
@@ -133,7 +132,7 @@ enum SlashPopoverPlacement {
     }
 }
 
-/// Pure rules for the slash-command popover: ranking, emphasis, selection movement, pick action.
+/// Pure rules for the slash-command popover: ranking, emphasis, selection movement, picks.
 enum SlashPopoverRules {
     /// A longer query matches nothing (keeps matching cheap however much is typed).
     static let maxQueryLength = PaletteMatcher.maxQueryLength
@@ -183,66 +182,51 @@ enum SlashPopoverRules {
         id.flatMap { id in rows.firstIndex { $0.id == id } } ?? 0
     }
 
-    static func pickAction(for row: SlashRow) -> SlashPickAction {
-        if row.matchTier.isWeak { return .complete }
-        guard let hint = row.argumentHint, !hint.isEmpty else { return .completeAndRun }
-        return .complete
-    }
-
     /// The rows the popover shows: nil (no popover) when nothing matches or Esc dismissed this very text and token.
     static func visible(_ rows: [SlashRow], at key: SlashDismissal, dismissed: SlashDismissal?) -> [SlashRow]? {
         rows.isEmpty || dismissed == key ? nil : rows
     }
 
-    /// What picking `row` leaves in the field and whether it then runs. Tab (`forceComplete`), a command with an
-    /// argument hint and a weak match complete to `/name `; otherwise (Return, click) the bare `/name` runs, no trailing space, so the router
-    /// sees a bare command.
-    static func picked(_ row: SlashRow, forceComplete: Bool) -> (text: String, runs: Bool) {
-        if !forceComplete, pickAction(for: row) == .completeAndRun { return ("/\(row.name)", true) }
-        return (SlashCommands.completing(row.name), false)
-    }
-
-    /// Picking `row` for `token` in `text`: a run (`picked`) only when the token is the whole field; with other text
-    /// around it Return and click only complete (a send would send the whole prompt), replacing the token with
-    /// `/name ` (`SlashCommands.replacing`), the caret after it.
-    static func pick(_ row: SlashRow, token: SlashToken, in text: String, forceComplete: Bool) -> SlashPick {
-        let picked = picked(row, forceComplete: forceComplete || !token.isWholeField)
-        if picked.runs { return SlashPick(text: picked.text, caret: picked.text.endIndex, runs: true) }
+    /// Picking `row` (Tab, Return, click) for `token` in `text`: always a completion, never a run (a mis-tap or an argument
+    /// still to type must never send): the token becomes `/name ` (`SlashCommands.replacing`), the caret after the space,
+    /// so a second Return sends.
+    static func pick(_ row: SlashRow, token: SlashToken, in text: String) -> SlashPick {
         let replaced = SlashCommands.replacing(token, in: text, with: row.name)
-        return SlashPick(text: replaced.text, caret: replaced.caret, runs: false)
+        return SlashPick(text: replaced.text, caret: replaced.caret)
     }
 }
 
 /// What a key the field hands over (`ComposerKey`) does while the popover shows (#270): move the highlight to a row,
-/// complete or pick a row (by index), dismiss, or nothing (the field's own behaviour).
-enum SlashKeyAction: Equatable { case ignore, highlight(Int), complete(Int), pick(Int), dismiss }
+/// complete a row (by index), send the text as typed, dismiss, or nothing (the field's own behaviour).
+enum SlashKeyAction: Equatable { case ignore, highlight(Int), complete(Int), send, dismiss }
 
 extension SlashPopoverRules {
-    /// ↑/↓ move the highlight (wrapping), Tab completes, Return picks, Esc dismisses; every key is ignored while no popover
+    /// ↑/↓ move the highlight (wrapping), Tab and Return complete (never run), Esc dismisses. Return on a highlighted row
+    /// the typed word already names in full (`highlightedIsExact`: its match tier is `.exact`) has nothing to complete:
+    /// it sends, as without a popover; every key is ignored while no popover
     /// shows (`rowCount` 0). Modifiers and marked text never get here (the field's `onKey` sees bare keys only).
-    static func keyAction(_ key: ComposerKey, rowCount: Int, highlighted: Int) -> SlashKeyAction {
+    static func keyAction(_ key: ComposerKey, rowCount: Int, highlighted: Int, highlightedIsExact: Bool = false) -> SlashKeyAction {
         guard rowCount > 0 else { return .ignore }
         let current = min(max(0, highlighted), rowCount - 1)
         return switch key {
         case .up: .highlight(moved(current, by: -1, count: rowCount))
         case .down: .highlight(moved(current, by: 1, count: rowCount))
         case .tab: .complete(current)
-        case .returnKey: .pick(current)
+        case .returnKey: highlightedIsExact ? .send : .complete(current)
         case .escape: .dismiss
         // ⇧⇥ is the composer's (the mode cycle), popover or not.
         case .backTab: .ignore
         }
     }
 
-    /// A Return the popover left (none shows, or a pick refused while a command runs) sends only while none shows.
+    /// Return sends only while no popover shows (with one it completes).
     static func submitsOnReturn(popoverShowing: Bool) -> Bool { !popoverShowing }
 }
 
-/// What a pick leaves in the field: its text, the caret (an index into `text`), and whether the command then runs.
+/// What a pick leaves in the field: its text and the caret (an index into `text`).
 struct SlashPick: Equatable {
     let text: String
     let caret: String.Index
-    let runs: Bool
 }
 
 /// What Esc dismissed the popover on: the text and the token under the caret. It stays hidden until either changes.

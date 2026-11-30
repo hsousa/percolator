@@ -148,11 +148,6 @@ final class ComposerModel {
         slashDismissed = SlashDismissal(text: text, range: token.range)
     }
 
-    /// A pick that runs: the popover stays dismissed on the whole picked text while it runs.
-    func dismissSlash(onWhole text: String) {
-        slashDismissed = SlashDismissal(text: text, range: text.startIndex..<text.endIndex)
-    }
-
     /// A notice raised together with a text change the composer made (attach, Edit): that change doesn't dismiss it.
     func raise(_ raised: ComposerNotice, in target: Target) {
         notice = raised

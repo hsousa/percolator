@@ -96,8 +96,8 @@ import Testing
         await hosted.close()
     }
 
-    /// ↓ moves the highlight, Esc dismisses the popover on this text, typing on brings it back; Return on a bare
-    /// `/clear` runs it from the model and empties the field.
+    /// ↓ moves the highlight, Esc dismisses the popover on this text, typing on brings it back; Return on `/cle` only
+    /// completes to `/clear ` (#1112), the next Return runs it from the model and empties the field.
     @Test func slashKeysAndARunningPickGoThroughTheModel() async throws {
         let record = Record()
         let hosted = try await host(draft: nil, record: record)
@@ -113,6 +113,10 @@ import Testing
         hosted.field.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
         hosted.window.contentView?.layoutSubtreeIfNeeded()
         #expect(await waitUntil { model.text(in: hosted.target) == "/cle" })
+        hosted.field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(await waitUntil { model.text(in: hosted.target) == "/clear " })
+        #expect(record.clears == 0, "the completing Return ran nothing")
+        hosted.window.contentView?.layoutSubtreeIfNeeded()
         hosted.field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         #expect(await waitUntil { record.clears == 1 && !model.isSending })
         #expect(model.text(in: hosted.target) == "")

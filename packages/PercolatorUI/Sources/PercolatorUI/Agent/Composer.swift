@@ -315,7 +315,7 @@ struct Composer: View {
                 SlashPopoverRequest(
                     capsule: slashCapsuleFrame, field: slashFieldFrame, anchor: anchor, rows: state.rows, providerName: providerName,
                     highlighted: SlashPopoverRules.highlightedIndex(model.slashHighlightID, in: state.rows),
-                    onHover: { [model] in model.slashHighlightID = $0 }, onPick: { pickSlash($0, forceComplete: false) })
+                    onHover: { [model] in model.slashHighlightID = $0 }, onPick: { pickSlash($0) })
             })
             .padding(.horizontal, ComposerMetrics.capsulePadding)
             .padding(.top, ComposerMetrics.topPadding(meetsTranscript: meetsTranscript))
@@ -502,39 +502,33 @@ struct Composer: View {
     }
 
     /// A key the field hands over (`ComposerKey`: bare, no marked text; the field adds Shift-Return's line itself): ↑/↓
-    /// move the popover's highlight (wrapping, announced), Tab completes, Return picks (`pickSlash`; mid-prompt it only
-    /// completes), Esc dismisses it until the text or the caret's token changes (`SlashPopoverRules.keyAction`). False
-    /// (the field's own behaviour) while no popover shows, and for a Return whose pick was refused.
+    /// move the popover's highlight (wrapping, announced), Tab and Return complete the highlighted row (`pickSlash`, never
+    /// a run; Return on a row the typed word names in full sends instead: nothing to complete), Esc dismisses it until the text or the caret's token changes (`SlashPopoverRules.keyAction`). False (the
+    /// field's own behaviour) while no popover shows.
     func handleSlashKey(_ key: ComposerKey) -> Bool {
         let state = slashState
         let rows = state?.rows ?? []
-        switch SlashPopoverRules.keyAction(key, rowCount: rows.count, highlighted: SlashPopoverRules.highlightedIndex(model.slashHighlightID, in: rows)) {
+        let highlighted = SlashPopoverRules.highlightedIndex(model.slashHighlightID, in: rows)
+        let exact = rows.indices.contains(highlighted) && rows[highlighted].matchTier == .exact
+        switch SlashPopoverRules.keyAction(key, rowCount: rows.count, highlighted: highlighted, highlightedIsExact: exact) {
         case .ignore: return false
         case .highlight(let index):
             model.slashHighlightID = rows[index].id
             AccessibilityNotification.Announcement("/" + rows[index].name).post()
-        case .complete(let index): pickSlash(rows[index], forceComplete: true)
-        case .pick(let index): return pickSlash(rows[index], forceComplete: false)
+        case .complete(let index): pickSlash(rows[index])
+        case .send: send()
         case .dismiss: if state != nil { model.dismissSlash(in: target) }
         }
         return true
     }
 
-    /// Replaces the caret's token with `row` (`SlashPopoverRules.pick`, the caret after it) and, when the token is the
-    /// whole field and the rules say so, runs the bare command; the popover stays dismissed on that text while it runs.
-    /// Mid-prompt a pick only completes. A run while a command is still in flight does nothing (false): `send` would
-    /// refuse it after the field was already rewritten.
-    @discardableResult
-    private func pickSlash(_ row: SlashRow, forceComplete: Bool) -> Bool {
-        guard let token = slashToken else { return false }
-        let pick = SlashPopoverRules.pick(row, token: token, in: text, forceComplete: forceComplete)
-        if pick.runs, isBusy { return false }
+    /// Replaces the caret's token with `/name ` (`SlashPopoverRules.pick`, the caret after it). Never runs: the person
+    /// adds arguments or sends with a second Return (the space ends the token, so the popover is gone by then).
+    private func pickSlash(_ row: SlashRow) {
+        guard let token = slashToken else { return }
+        let pick = SlashPopoverRules.pick(row, token: token, in: text)
         model.setText(pick.text, in: target)
         model.setSelection(ComposerSelection(insertionPoint: pick.caret, in: pick.text), in: target)
-        guard pick.runs else { return true }
-        model.dismissSlash(onWhole: pick.text)
-        send()
-        return true
     }
 
     func send() {

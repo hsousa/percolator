@@ -97,6 +97,7 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         // The turn never ends: Interrupt replaces Send, so the command is sent with return.
         XCTAssertTrue(element("composer-interrupt").waitForExistence(timeout: 20))
         typeInComposer("/clear")
+        // Typed in full: nothing to complete, so Return sends at once (popover or not).
         element("composer-field").typeKey(.return, modifierFlags: [])
         XCTAssertTrue(element("composer-clear-error").waitForExistence(timeout: 10))
         XCTAssertTrue(draft().contains("/clear"), "a refused /clear keeps the draft")
@@ -315,7 +316,8 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         XCTAssertFalse(transcript().staticTexts["/com"].exists, "nothing was sent")
     }
 
-    func testReturnRunsTheHighlightedBareCommand() async throws {
+    /// Return on the popover only completes, even a bare command typed in full: a second Return sends it.
+    func testReturnCompletesTheHighlightedBareCommandAndASecondReturnRunsIt() async throws {
         try installRecordedFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         openAfterATurn()
@@ -323,9 +325,14 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         typeInComposer("/clea")
         XCTAssertTrue(element("slash-command-clear").waitForExistence(timeout: 10))
         key(.return)
-        XCTAssertTrue(element("agent-empty-state").waitForExistence(timeout: 20), "Return ran /clear")
-        XCTAssertFalse(reply().exists)
-        waitUntilDraftNoLonger(containing: "/clea")
+        expectDraft("/clear ")
+        waitUntilGone("slash-popover")
+        XCTAssertTrue(reply().exists, "the completing Return ran /clear")
+        XCTAssertFalse(element("agent-empty-state").exists)
+
+        key(.return)
+        XCTAssertTrue(element("agent-empty-state").waitForExistence(timeout: 20), "the second Return ran /clear")
+        waitUntilDraftNoLonger(containing: "/clear")
     }
 
     func testReturnOnlyCompletesACommandTakingAnArgumentThenSendsAsUsual() async throws {
@@ -500,7 +507,7 @@ final class SlashCommandsUITests: PercolatorUITestCase {
 
     /// Hover moving the highlight is checked by hand: XCUI's synthesized pointer moves reach SwiftUI's hover only
     /// sometimes on the VM lane.
-    func testAClickOnARowThatIsNotHighlightedRunsIt() async throws {
+    func testAClickOnARowThatIsNotHighlightedCompletesIt() async throws {
         try installControlFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         openAfterATurn()
@@ -518,15 +525,16 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         compact.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
         try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(compact.frame, before, "the row moved under the pointer")
-        // /compact takes no argument: the click completes and sends it (claude lists it, so it is a prompt).
+        // The click only completes (a mis-click, or arguments still to type, never sends).
         compact.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
-        XCTAssertTrue(transcript().staticTexts["/compact"].waitForExistence(timeout: 20), "the click sent /compact")
+        expectDraft("/compact ")
         waitUntilGone("slash-popover")
-        XCTAssertFalse(element("agent-empty-state").exists, "the highlighted /clear didn't run")
+        XCTAssertFalse(transcript().staticTexts["/compact"].exists, "the click sent /compact")
+        XCTAssertFalse(element("agent-empty-state").exists, "the highlighted /clear ran")
     }
 
     /// Completing from the popover puts the caret after the completed command (#130: the field's bound selection would keep
-    /// it mid-word), so typing goes on at the end. Tab only completes (a click or Return would also run /compact, #269).
+    /// it mid-word), so typing goes on at the end.
     func testACompletionLeavesTheCaretAtTheEnd() async throws {
         try installControlFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])

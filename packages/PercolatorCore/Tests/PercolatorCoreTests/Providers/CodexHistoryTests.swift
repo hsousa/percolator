@@ -339,9 +339,9 @@ enum CodexRecorded {
         try FileManager.default.createDirectory(at: claudeHome, withIntermediateDirectories: true)
         let store = AccountStore(
             root: rig.temp.url.appending(path: "accounts", directoryHint: .isDirectory),
-            sharedClaudeDirectory: claudeHome, sharedClaudeJSON: rig.temp.url.appending(path: "claude.json"), sharedCodexDirectory: rig.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
+            database: try testDatabase(in: rig.temp.url), sharedClaudeDirectory: claudeHome, sharedClaudeJSON: rig.temp.url.appending(path: "claude.json"), sharedCodexDirectory: rig.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
-        try await store.load()
+        await store.load()
         return store
     }
 

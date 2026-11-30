@@ -284,7 +284,8 @@ import Testing
         // The restarted daemon's own reconcile keeps it too.
         let manager = SessionManager(
             store: reloaded, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: r.f.paths), agents: r.f.agents,
-            terminals: r.f.terminals, accounts: r.f.accounts, paths: r.f.paths, hostID: ManagerFixture.host, now: { ManagerFixture.now }
+            terminals: r.f.terminals, accounts: r.f.accounts, paths: r.f.paths, database: r.f.database,
+            hostID: ManagerFixture.host, now: { ManagerFixture.now }
         )
         try await manager.reconcile()
         #expect(try #require(await reloaded.session(session.id)).retitle == expected)

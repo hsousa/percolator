@@ -23,6 +23,8 @@ public final class DaemonDatabase: Sendable {
     }
 
     static func open(at url: URL, migrator: DatabaseMigrator) throws -> DaemonDatabase {
+        // Before SQLite opens it: the WAL companions take the database file's mode.
+        try makePrivate(url)
         let pool = try DatabasePool(path: url.path)
         do {
             let unknown = try pool.read { db in
@@ -36,6 +38,18 @@ public final class DaemonDatabase: Sendable {
             throw error
         }
         return DaemonDatabase(pool: pool)
+    }
+
+    /// 0600, like the state files it replaced (#1003: devices, grants, accounts): creates a missing file with that mode
+    /// and tightens an existing one and its companions. Anything that isn't a regular file is left for the open to refuse.
+    static func makePrivate(_ url: URL) throws {
+        let descriptor = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        if descriptor >= 0 { Darwin.close(descriptor) }
+        for path in [url.path] + companionSuffixes.map({ url.path + $0 }) {
+            var info = stat()
+            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o777 != 0o600 else { continue }
+            guard chmod(path, 0o600) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EPERM) }
+        }
     }
 
     /// Closes the connections; the value is unusable afterwards.
@@ -62,6 +76,7 @@ public final class DaemonDatabase: Sendable {
             if !existed { try? FileManager.default.removeItem(at: destination) }
             throw error
         }
+        try Self.makePrivate(destination)
         try Self.checkIntegrity(of: destination)
     }
 

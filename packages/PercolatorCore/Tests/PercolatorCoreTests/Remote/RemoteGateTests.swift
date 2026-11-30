@@ -182,7 +182,7 @@ import Testing
         #expect(await f.limiter.adoptedCount == 1)
 
         // Persisted.
-        let reloaded = DeviceStore(file: f.temp.url.appending(path: "remote/devices.json"))
+        let reloaded = DeviceStore(database: try testDatabase(in: f.temp.url))
         await reloaded.load()
         let device = try #require(await reloaded.device(forKey: key.publicKey.rawRepresentation))
         #expect(device.name == "iPad")

@@ -23,9 +23,9 @@ import Testing
             let shared = temp.url.appending(path: "claude-home", directoryHint: .isDirectory)
             accounts = AccountStore(
                 root: temp.url.appending(path: "accounts", directoryHint: .isDirectory),
-                sharedClaudeDirectory: shared, sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
+                database: try testDatabase(in: temp.url), sharedClaudeDirectory: shared, sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
             )
-            try await accounts.load()
+            await accounts.load()
         }
 
         func file(_ name: String) -> URL { temp.url.appending(path: name) }

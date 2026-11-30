@@ -95,11 +95,12 @@ actor ConversationLog {
     static func wording(_ recovery: DatabaseRecovery) -> String {
         switch recovery {
         case let .restored(backup, damaged):
-            "Percolator's history database was damaged and was restored from its backup \(backup.lastPathComponent): history " +
-                "after it is lost. The damaged file is kept at \(damaged.path)."
+            "Percolator's database was damaged and was restored from its backup \(backup.lastPathComponent): history after " +
+                "it is lost, devices must be paired again and browser sites approved again. The damaged file is kept at " +
+                "\(damaged.path)."
         case .startedEmpty(let damaged):
-            "Percolator's history database was damaged and no backup could be restored, so history starts empty. The damaged " +
-                "file is kept at \(damaged.path)."
+            "Percolator's database was damaged and no backup could be restored, so history, accounts, paired devices and " +
+                "browser approvals start empty. The damaged file is kept at \(damaged.path)."
         }
     }
 

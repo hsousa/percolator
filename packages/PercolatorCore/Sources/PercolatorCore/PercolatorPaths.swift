@@ -20,23 +20,18 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var processGroupsFile: URL { root.appending(path: "process-groups.json") }
     public var hostFile: URL { root.appending(path: "host.json") }
     public var sidebarFile: URL { root.appending(path: "sidebar.json") }
-    public var rememberedProjectsFile: URL { root.appending(path: "remembered-projects.json") }
-    public var browserGrantsFile: URL { root.appending(path: "browser-grants.json") }
     public var projectsRoot: URL { root.appending(path: "projects", directoryHint: .isDirectory) }
     public var worktreesRoot: URL { root.appending(path: "worktrees", directoryHint: .isDirectory) }
     /// Removed worktrees waiting for deletion (#606): beside `worktreesRoot` (same volume, so the move is a rename), never
     /// inside it, where a project's worktree folder could carry the same name.
     public var worktreeTrashRoot: URL { root.appending(path: "worktree-trash", directoryHint: .isDirectory) }
     public var accountsRoot: URL { root.appending(path: "accounts", directoryHint: .isDirectory) }
-    public var accountsFile: URL { accountsRoot.appending(path: "accounts.json") }
-    public var claudeCacheFile: URL { root.appending(path: "claude-cache.json") }
     /// The daemon database (ADR 0026); its WAL companions sit beside it.
     public var databaseFile: URL { root.appending(path: "daemon.sqlite") }
     /// Daily database backups and damaged files kept aside (#868).
     public var databaseBackupsRoot: URL { root.appending(path: "backups", directoryHint: .isDirectory) }
     public var remoteRoot: URL { root.appending(path: "remote", directoryHint: .isDirectory) }
     public var hostKeyFile: URL { remoteRoot.appending(path: "host.key") }
-    public var devicesFile: URL { remoteRoot.appending(path: "devices.json") }
     public var logsRoot: URL { root.appending(path: "logs", directoryHint: .isDirectory) }
     /// Rendered icon thumbnails (`IconThumbnailCache`, #133): disposable.
     public var iconCacheRoot: URL { root.appending(path: "icon-cache", directoryHint: .isDirectory) }
@@ -81,7 +76,7 @@ public struct PercolatorPaths: Sendable, Equatable {
         }
     }
 
-    /// Creates `remote/` and forces it to 0700 on every call: it holds the host key and the paired devices.
+    /// Creates `remote/` and forces it to 0700 on every call: it holds the host key.
     public func createRemoteRoot() throws {
         try createRoot()
         try FileManager.default.createDirectory(

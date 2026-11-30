@@ -6,14 +6,14 @@ import PercolatorProtocol
 @Suite(.timeLimit(.minutes(1))) struct AccountEnvironmentTests {
     @Test func overlayIsEmptyForNilAndDefault() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         #expect(try await AccountEnvironment.overlay(for: nil, store: s) == [:])
         #expect(try await AccountEnvironment.overlay(for: Account.defaultID, store: s) == [:])
     }
 
     @Test func overlayForKnownAccountSetsBothVariables() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let a = try await s.create(label: "Work")
         let overlay = try await AccountEnvironment.overlay(for: a.id, store: s)
         #expect(overlay[AccountEnvironment.credentialVariable] == f.root.appending(path: "claude/\(a.id)").path)
@@ -23,7 +23,7 @@ import PercolatorProtocol
 
     @Test func overlayForUnknownAccountThrows() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         do { _ = try await AccountEnvironment.overlay(for: "nope", store: s); Issue.record("expected throw") } catch let e as ProtocolError {
             #expect(e.code == .accountUnavailable)
         }

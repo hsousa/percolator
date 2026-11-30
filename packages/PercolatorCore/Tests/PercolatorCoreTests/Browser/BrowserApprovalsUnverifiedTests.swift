@@ -33,8 +33,8 @@ private final class Origins: @unchecked Sendable {
 /// #547: an unverified local caller's prompts (ADR 0007) name it, never merge with the agent's, and its answers cover
 /// that connection alone; the project's grants and the agent's allow-once never cover it (a project deny still blocks).
 @Suite(.timeLimit(.minutes(1))) struct BrowserApprovalsUnverifiedTests {
-    private func rig() async -> (ApprovalRig, Origins) {
-        let rig = ApprovalRig()
+    private func rig() async throws -> (ApprovalRig, Origins) {
+        let rig = try ApprovalRig()
         let origins = Origins()
         await rig.approvals.setAskerOrigin { origins.text($0) }
         return (rig, origins)
@@ -45,7 +45,7 @@ private final class Origins: @unchecked Sendable {
     }
 
     @Test func itsPromptNamesItAndNeverMergesWithTheAgents() async throws {
-        let (rig, origins) = await rig(); defer { rig.clean() }
+        let (rig, origins) = try await rig(); defer { rig.clean() }
         let agent = rig.start(url: "https://example.com/a")
         try await rig.announced(1)
         let caller = rig.start(url: "https://example.com/b", caller: .unverified(c1))
@@ -66,7 +66,7 @@ private final class Origins: @unchecked Sendable {
     }
 
     @Test func twoConnectionsPromptSeparatelyAndOneConnectionsCallsShareItsPrompt() async throws {
-        let (rig, origins) = await rig(); defer { rig.clean() }
+        let (rig, origins) = try await rig(); defer { rig.clean() }
         let first = rig.start(url: "https://example.com/a", caller: .unverified(c1))
         try await rig.announced(1)
         let again = rig.start(url: "https://www.example.com/b", caller: .unverified(c1))
@@ -84,7 +84,7 @@ private final class Origins: @unchecked Sendable {
 
     @Test(arguments: [BrowserApprovalAnswer.allow, .allowOnce])
     func anAllowCoversThatConnectionInThatSessionOnlyAndIsNeverAGrant(_ answer: BrowserApprovalAnswer) async throws {
-        let (rig, origins) = await rig(); defer { rig.clean() }
+        let (rig, origins) = try await rig(); defer { rig.clean() }
         let task = rig.start(url: "https://example.com", caller: .unverified(c1))
         try await rig.announced(1)
         try await rig.approvals.answer(requestID: request(rig, asker: origins.text(c1)).id, answer)
@@ -108,7 +108,7 @@ private final class Origins: @unchecked Sendable {
     }
 
     @Test func aDenyRefusesThatConnectionWithoutAskingAgainAndLeavesTheAgentAlone() async throws {
-        let (rig, origins) = await rig(); defer { rig.clean() }
+        let (rig, origins) = try await rig(); defer { rig.clean() }
         let task = rig.start(url: "https://evil.test", caller: .unverified(c1))
         try await rig.announced(1)
         try await rig.approvals.answer(requestID: request(rig, asker: origins.text(c1)).id, .deny)
@@ -126,7 +126,7 @@ private final class Origins: @unchecked Sendable {
     }
 
     @Test func theAgentsGrantAndAllowOnceNeverCoverIt() async throws {
-        let (rig, origins) = await rig(); defer { rig.clean() }
+        let (rig, origins) = try await rig(); defer { rig.clean() }
         await rig.store.set(project: "/p", site: "granted.com", .allow)
         try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: "https://granted.com")
         let agentOnce = rig.start(url: "https://once.com")
@@ -147,7 +147,7 @@ private final class Origins: @unchecked Sendable {
     }
 
     @Test func aProjectDenyBlocksItWithoutAPromptAndDevServersStayOpen() async throws {
-        let (rig, origins) = await rig(); defer { rig.clean() }
+        let (rig, origins) = try await rig(); defer { rig.clean() }
         await rig.store.set(project: "/p", site: "evil.test", .deny)
         #expect(await protocolCode {
             try await rig.approvals.authorize(session: s1, tab: nil, project: "/p", url: "https://evil.test", caller: .unverified(c1))
@@ -159,7 +159,7 @@ private final class Origins: @unchecked Sendable {
     }
 
     @Test func unverifiedPromptsHaveTheirOwnCap() async throws {
-        let (rig, _) = await rig(); defer { rig.clean() }
+        let (rig, _) = try await rig(); defer { rig.clean() }
         let cap = BrowserApprovals.maxPendingPerSession
         var tasks = (0..<cap).map { rig.start(url: "https://agent\($0).com") }
         try await rig.announced(cap)
@@ -178,7 +178,7 @@ private final class Origins: @unchecked Sendable {
     }
 
     @Test func theConnectionsEndResolvesItsPromptsAndForgetsItsAnswers() async throws {
-        let (rig, origins) = await rig(); defer { rig.clean() }
+        let (rig, origins) = try await rig(); defer { rig.clean() }
         let allowed = rig.start(url: "https://ok.com", caller: .unverified(c1))
         try await rig.announced(1)
         try await rig.approvals.answer(requestID: request(rig, asker: origins.text(c1)).id, .allow)
@@ -208,7 +208,7 @@ private final class Origins: @unchecked Sendable {
     }
 
     @Test func droppingTheSessionTheProjectOrTheSiteForgetsItsAnswers() async throws {
-        let (rig, origins) = await rig(); defer { rig.clean() }
+        let (rig, origins) = try await rig(); defer { rig.clean() }
         func allow(_ site: String, session: SessionID = s1, project: String = "/p") async throws {
             let task = rig.start(session: session, project: project, url: "https://\(site)", caller: .unverified(c1))
             try await rig.announced(1)
@@ -240,7 +240,7 @@ private final class Origins: @unchecked Sendable {
     }
 
     @Test func withoutAnOriginLookupItSaysAProgramOnThisMac() async throws {
-        let rig = ApprovalRig(); defer { rig.clean() }
+        let rig = try ApprovalRig(); defer { rig.clean() }
         let task = rig.start(url: "https://example.com", caller: .unverified(c1))
         try await rig.announced(1)
         let open = try #require(rig.recorder.requested.first)

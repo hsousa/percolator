@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import PercolatorProtocol
 import Testing
+@_spi(Testing) import PercolatorStore
 @testable import PercolatorCore
 
 /// The remote gate redeeming a pairing invitation (`DaemonServer.pendingPairing`) and `remote.invitationOnly`, over real
@@ -425,8 +426,7 @@ import Testing
     @Test func redemptionStoreFailurePublishesCancelledAndClosesTheConnection() async throws {
         let f = try await RemoteFixture()
         let local = try await f.local()
-        // A directory where the devices file goes makes the atomic replace fail.
-        try FileManager.default.createDirectory(at: f.temp.url.appending(path: "remote/devices.json"), withIntermediateDirectories: true)
+        try f.database.blockWrites(to: .device)
         let (invitation, link) = try await f.invite()
         let (peer, _, proof) = try await joiner(f, link)
         let response = try await hello(peer, invitation: proof)

@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import PercolatorProtocol
+import PercolatorStore
 import Synchronization
 import Testing
 @testable import PercolatorCore
@@ -42,6 +43,8 @@ struct RemoteFixture {
     let temp: TempDir
     let hub = EventHub()
     let store: StateStore
+    /// The daemon database under `temp`, `devices`' own.
+    let database: DaemonDatabase
     let devices: DeviceStore
     let clock = ManualClock()
     let limiter: ConnectionLimiter
@@ -94,7 +97,8 @@ struct RemoteFixture {
         let hostKeyFile = temp.url.appending(path: "remote/host.key")
         self.hostKeyFile = hostKeyFile
         store = StateStore(paths: PercolatorPaths(root: temp.url), hub: hub)
-        devices = DeviceStore(file: temp.url.appending(path: "remote/devices.json"))
+        database = try testDatabase(in: temp.url)
+        devices = DeviceStore(database: database)
         await devices.load()
         self.limiter = limiter
         remote = RemoteService(

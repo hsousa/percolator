@@ -1,23 +1,22 @@
 import Foundation
 import os
 import PercolatorProtocol
+internal import PercolatorStore
 
-/// What a removed project's host-side settings were (#250), kept by canonical path in `<home>/remembered-projects.json`
-/// so a re-add of the folder restores them. No in-memory cache: every call reads the file, so entries survive a restart.
-/// Reads are tolerant (an unreadable or wrongly shaped file is empty, one malformed entry is dropped alone); a file of a
-/// newer `version` is ignored and never overwritten; write failures are logged, never thrown.
+/// What a removed project's host-side settings were (#250), kept by canonical path in the daemon database so a re-add
+/// of the folder restores them. No in-memory cache: every call reads the rows, so entries survive a restart. Reads are
+/// tolerant (one malformed entry is dropped alone); without a database, or when it can't be read, there are none and
+/// nothing is written; write failures are logged, never thrown.
 actor RememberedProjects {
-    /// Its executor (#761): every change rewrites the file synchronously, so the actor runs on a queue of its own, never a cooperative-pool thread
+    /// Its executor (#761): every change writes the database synchronously, so the actor runs on a queue of its own, never a cooperative-pool thread
     /// (`BlockingIO`).
     static let queueLabel = "dev.percolator.daemon.remembered-projects"
     private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     static let logger = Logger(subsystem: "dev.percolator.daemon", category: "remembered-projects")
-    static let version = 1
     fileprivate static let maxText = 1024
     private static let maxPath = 4096
-    static let maxFileBytes = 4 * 1024 * 1024
 
     struct Entry: Codable, Equatable, Sendable {
         var name: String
@@ -62,7 +61,7 @@ actor RememberedProjects {
             try container.encodeIfPresent(trustedLocalHash, forKey: .trustedLocalHash)
         }
 
-        /// Bounds that keep a hostile file from putting absurd values into a project.
+        /// Bounds that keep a hostile row from putting absurd values into a project.
         fileprivate var isSane: Bool {
             let limit = RememberedProjects.maxText
             return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.utf8.count <= limit
@@ -73,96 +72,75 @@ actor RememberedProjects {
         }
     }
 
-    private struct File: Encodable {
-        var version: Int
-        var projects: [String: Entry]
-    }
+    private let database: DaemonDatabase?
 
-    private enum Loaded {
-        case entries([String: Entry])
-        /// A file this daemon can't vouch for (newer `version`, unreadable, oversized): read as empty, never overwritten.
-        case leaveAlone
-    }
-
-    private let url: URL
-
-    init(url: URL) { self.url = url }
+    init(database: DaemonDatabase?) { self.database = database }
 
     /// Remembers `entry` for the folder at `path`, replacing an older entry for the same place.
     func remember(path: String, entry: Entry, caseInsensitive: Bool) {
-        guard case var .entries(entries) = load() else { return }
-        for key in entries.keys where URL.pathsMatch(key, path, caseInsensitive: caseInsensitive) { entries[key] = nil }
-        entries[path] = entry
-        save(entries)
+        guard let entries = load() else { return }
+        let older = entries.keys.filter { URL.pathsMatch($0, path, caseInsensitive: caseInsensitive) }
+        write { writer in
+            for key in older { try writer.delete(.rememberedProject, id: key) }
+            try writer.put(Self.row(path, entry), in: .rememberedProject)
+        }
     }
 
     /// The entry for the folder at `path` (the latest when several spellings match), without removing it.
     func entry(for path: String, caseInsensitive: Bool) -> Entry? {
-        guard case let .entries(entries) = load() else { return nil }
-        return entries.filter { URL.pathsMatch($0.key, path, caseInsensitive: caseInsensitive) }.values.max { $0.removedAt < $1.removedAt }
+        load()?.filter { URL.pathsMatch($0.key, path, caseInsensitive: caseInsensitive) }.values.max { $0.removedAt < $1.removedAt }
     }
 
     /// Deletes the entry for the folder at `path` (every matching spelling).
     func forget(path: String, caseInsensitive: Bool) {
-        guard case var .entries(entries) = load() else { return }
+        guard let entries = load() else { return }
         let keys = entries.keys.filter { URL.pathsMatch($0, path, caseInsensitive: caseInsensitive) }
         guard !keys.isEmpty else { return }
-        for key in keys { entries[key] = nil }
-        save(entries)
+        write { writer in
+            for key in keys { try writer.delete(.rememberedProject, id: key) }
+        }
     }
 
     /// Removes `id` as the remembered default account of every entry (the account is gone); the entries stay.
     func clearAccount(_ id: AccountID) {
-        guard case var .entries(entries) = load() else { return }
-        var changed = false
-        for (key, var entry) in entries where entry.defaultAccountID == id {
-            entry.defaultAccountID = nil
-            entries[key] = entry
-            changed = true
+        guard let entries = load() else { return }
+        let changed = entries.filter { $0.value.defaultAccountID == id }
+        guard !changed.isEmpty else { return }
+        write { writer in
+            for (path, var entry) in changed {
+                entry.defaultAccountID = nil
+                try writer.put(Self.row(path, entry), in: .rememberedProject)
+            }
         }
-        if changed { save(entries) }
     }
 
-    private func load() -> Loaded {
-        // Only a missing file is empty: any other read problem (permissions, a directory in the way, a huge file) leaves
-        // the file alone rather than risk replacing entries that may be fine.
-        guard FileManager.default.fileExists(atPath: url.path) else { return .entries([:]) }
-        let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int
-        if let size, size > Self.maxFileBytes {
-            Self.logger.error("remembered-projects.json is \(size, privacy: .public) bytes; leaving it alone")
-            return .leaveAlone
-        }
-        let data: Data
+    /// The usable entries by path; nil when they can't be read.
+    private func load() -> [String: Entry]? {
+        guard let database else { return nil }
+        let rows: [EntityRow]
         do {
-            data = try Data(contentsOf: url)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-            return .entries([:])
+            rows = try database.entities(.rememberedProject)
         } catch {
-            Self.logger.error("Couldn't read remembered projects, leaving the file alone: \(error.localizedDescription, privacy: .public)")
-            return .leaveAlone
+            Self.logger.error("Couldn't read remembered projects: \(error.localizedDescription, privacy: .public)")
+            return nil
         }
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let version = root["version"] as? Int else { return .entries([:]) }
-        if version > Self.version {
-            Self.logger.error("remembered-projects.json is from a newer Percolator; leaving it alone")
-            return .leaveAlone
-        }
-        guard version == Self.version, let projects = root["projects"] as? [String: Any] else { return .entries([:]) }
         let decoder = PercolatorJSON.decoder()
         var entries: [String: Entry] = [:]
-        for (key, value) in projects {
-            guard key.hasPrefix("/"), key.utf8.count <= Self.maxPath, JSONSerialization.isValidJSONObject(value),
-                  let raw = try? JSONSerialization.data(withJSONObject: value),
-                  let entry = try? decoder.decode(Entry.self, from: raw), entry.isSane else { continue }
-            entries[key] = entry
+        for row in rows {
+            guard row.id.hasPrefix("/"), row.id.utf8.count <= Self.maxPath,
+                  let entry = try? decoder.decode(Entry.self, from: row.json), entry.isSane else { continue }
+            entries[row.id] = entry
         }
-        return .entries(entries)
+        return entries
     }
 
-    private func save(_ entries: [String: Entry]) {
+    private static func row(_ path: String, _ entry: Entry) throws -> EntityRow {
+        EntityRow(id: path, json: try PercolatorJSON.encoder().encode(entry))
+    }
+
+    private func write(_ body: (EntityWriter) throws -> Void) {
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try PercolatorJSON.encoder().encode(File(version: Self.version, projects: entries)).write(to: url, options: .atomic)
+            try database?.writeEntities(body)
         } catch {
             Self.logger.error("Couldn't write remembered projects: \(error.localizedDescription, privacy: .public)")
         }

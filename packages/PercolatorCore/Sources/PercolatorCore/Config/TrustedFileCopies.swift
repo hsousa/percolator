@@ -1,21 +1,26 @@
 import Foundation
 import PercolatorProtocol
+internal import PercolatorStore
 
 /// The approved versions of a project's Claude project files (#744), so a review of a changed file can show what changed.
-/// Lives in the daemon's project folder (`<project dir>/trusted-files`, never the repo): `approved.json` lists the files an
-/// approval covered (by item value) and the `Project.trustedConfigHash` it was recorded for, and each kept file is a
-/// `<sha256 hex>` copy beside it. Written on approval, deleted on revoke, moved with the project folder on removal; read
+/// The list of the files an approval covered (by item value) and the `Project.trustedConfigHash` it was recorded for is
+/// a database row (`trustedFiles`, by project); each kept file is a `<sha256 hex>` copy in the daemon's project folder
+/// (`<project dir>/trusted-files`, never the repo). Written on approval, deleted on revoke and on project removal; read
 /// only while the project's hash is the recorded one, so a failed or older write never passes for the current approval.
 /// Only an aid to review: trust is the hash.
 /// Synchronous file work: callers on an actor run it in `BlockingIO`.
 struct TrustedFileCopies: Sendable {
     let directory: URL
+    private let project: ProjectID
+    private let database: DaemonDatabase?
 
-    init(projectDirectory: URL) {
+    init(project: ProjectID, projectDirectory: URL, database: DaemonDatabase?) {
         directory = projectDirectory.appending(path: "trusted-files", directoryHint: .isDirectory)
+        self.project = project
+        self.database = database
     }
 
-    /// Largest `approved.json` read; a real one lists two files.
+    /// Largest stored manifest read; a real one lists two files.
     static let maxManifestBytes = 64 * 1024
 
     struct Manifest: Codable, Equatable {
@@ -27,7 +32,6 @@ struct TrustedFileCopies: Sendable {
             var kept: Bool
         }
 
-        var version = 1
         /// The shared gate hash this approval pinned (`Project.trustedConfigHash`); nil when it pinned none.
         var trustHash: String?
         var files: [Entry]
@@ -52,7 +56,7 @@ struct TrustedFileCopies: Sendable {
             }
             entries.append(entry)
         }
-        try write(try PercolatorJSON.encoder().encode(Manifest(trustHash: trustHash, files: entries)), to: manifestURL)
+        try save(Manifest(trustHash: trustHash, files: entries))
         for name in (try? manager.contentsOfDirectory(atPath: directory.path)) ?? [] where Self.isCopyName(name) && !kept.contains(name) {
             try? manager.removeItem(at: directory.appending(path: name))
         }
@@ -63,16 +67,17 @@ struct TrustedFileCopies: Sendable {
     func rebind(from old: String?, to new: String?) throws {
         guard var manifest = manifest(), manifest.trustHash == old else { return }
         manifest.trustHash = new
-        try write(try PercolatorJSON.encoder().encode(manifest), to: manifestURL)
+        try save(manifest)
     }
 
     /// Forgets every approved version (trust revoked).
     func clear() throws {
+        // The record first; the copies go even when deleting it fails (the failure is thrown after).
+        let record = Result { if database != nil { try removeManifest() } }
         do {
             try FileManager.default.removeItem(at: directory)
-        } catch CocoaError.fileNoSuchFile {
-            return
-        }
+        } catch CocoaError.fileNoSuchFile {}
+        try record.get()
     }
 
     /// `file` as the approval pinned as `trustHash` had it: nil when that isn't known (no record, one for another hash, or
@@ -92,21 +97,22 @@ struct TrustedFileCopies: Sendable {
         return ClaudeProjectFiles.shown(data)
     }
 
-    private var manifestURL: URL { directory.appending(path: "approved.json") }
-
     private func removeManifest() throws {
-        do {
-            try FileManager.default.removeItem(at: manifestURL)
-        } catch CocoaError.fileNoSuchFile {
-            return
-        }
+        guard let database else { throw ProtocolError.databaseUnavailable }
+        try database.writeEntities { try $0.delete(.trustedFiles, id: project.local) }
+    }
+
+    private func save(_ manifest: Manifest) throws {
+        guard let database else { throw ProtocolError.databaseUnavailable }
+        let row = EntityRow(id: project.local, json: try PercolatorJSON.encoder().encode(manifest))
+        try database.writeEntities { try $0.put(row, in: .trustedFiles) }
     }
 
     private func manifest() -> Manifest? {
-        guard let data = read(manifestURL, limit: Self.maxManifestBytes),
-              let manifest = try? PercolatorJSON.decoder().decode(Manifest.self, from: data), manifest.version == 1
+        guard let row = (try? database?.entities(.trustedFiles, owner: ""))?.first(where: { $0.id == project.local }),
+              row.json.count <= Self.maxManifestBytes
         else { return nil }
-        return manifest
+        return try? PercolatorJSON.decoder().decode(Manifest.self, from: row.json)
     }
 
     /// A regular file's bytes (never through a link), nil past `limit` or on any failure.

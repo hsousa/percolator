@@ -26,9 +26,9 @@ struct LoginFixture {
         try FileManager.default.createDirectory(at: claudeHome, withIntermediateDirectories: true)
         let accounts = AccountStore(
             root: temp.url.appending(path: "accounts", directoryHint: .isDirectory),
-            sharedClaudeDirectory: claudeHome, sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
+            database: try testDatabase(in: temp.url), sharedClaudeDirectory: claudeHome, sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
-        try await accounts.load()
+        await accounts.load()
         return LoginFixture(temp: temp, accounts: accounts, fake: try FakeClaude.make(in: temp.url), registry: ProcessGroupRegistry())
     }
 

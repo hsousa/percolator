@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import PercolatorProtocol
 import Testing
+import PercolatorStore
 @testable import PercolatorCore
 
 /// Live device state (#182): `Device.connected` in `device.list` and the `devices` event, and the pushed `remote.status`.
@@ -345,7 +346,7 @@ import Testing
 
     // MARK: Never stored
 
-    @Test func devicesFileNeverCarriesConnected() async throws {
+    @Test func deviceRowsNeverCarryConnected() async throws {
         let f = try await RemoteFixture()
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)
@@ -354,21 +355,22 @@ import Testing
         #expect(await nextDevices(&events)?.first?.connected == true)
         // A save while the device is connected.
         try await f.pair(Curve25519.KeyAgreement.PrivateKey(), name: "Pad")
-        let file = f.temp.url.appending(path: "remote/devices.json")
-        let data = try Data(contentsOf: file)
-        #expect(!String(decoding: data, as: UTF8.self).contains("connected"))
+        let rows = try storedRows(f.database, .device)
+        #expect(rows.count == 2)
+        #expect(rows.values.allSatisfy { !$0.contains("connected") })
         #expect(await f.devices.all().allSatisfy { $0.connected == nil })
         await f.finish()
     }
 
-    @Test func aDevicesFileThatCarriesConnectedLoadsWithoutIt() async throws {
+    @Test func aDeviceRowThatCarriesConnectedLoadsWithoutIt() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        let file = temp.url.appending(path: "devices.json")
+        let database = try testDatabase(in: temp.url)
         let device = Device(id: "d-00000001", name: "Phone", publicKey: Data(repeating: 1, count: 32).base64EncodedString(), addedAt: Date(timeIntervalSince1970: 1_800_000_000), connected: true)
-        struct Stored: Encodable { var version: Int; var devices: [Device] }
-        try PercolatorJSON.encoder().encode(Stored(version: 1, devices: [device])).write(to: file)
-        let store = DeviceStore(file: file)
+        let json = String(decoding: try PercolatorJSON.encoder().encode(device), as: UTF8.self)
+        #expect(json.contains("connected"))
+        try seedRow(database, .device, id: device.id, json)
+        let store = DeviceStore(database: database)
         await store.load()
         #expect(await store.all().map(\.connected) == [nil])
         #expect(await store.listing(connected: { [] }).devices.map(\.connected) == [false])
@@ -377,7 +379,7 @@ import Testing
     @Test func aChangeInWhoIsConnectedBumpsTheRevision() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        let store = DeviceStore(file: temp.url.appending(path: "devices.json"))
+        let store = DeviceStore(database: try testDatabase(in: temp.url))
         await store.load()
         let device = try await store.add(name: "Phone", key: Data(repeating: 1, count: 32))
         let start = await store.listing(connected: { [] }).revision
@@ -395,7 +397,7 @@ import Testing
     @Test func removingAConnectedDeviceBumpsTheRevisionOnce() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        let store = DeviceStore(file: temp.url.appending(path: "devices.json"))
+        let store = DeviceStore(database: try testDatabase(in: temp.url))
         await store.load()
         let device = try await store.add(name: "Phone", key: Data(repeating: 1, count: 32))
         _ = await store.listing(connected: { [device.id] })

@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import PercolatorStore
 import Testing
 @testable import PercolatorCore
 
@@ -14,9 +15,8 @@ import Testing
         let paths: PercolatorPaths
         let state: StateStore
         let hub: EventHub
+        let database: DaemonDatabase
         let cache: HostCacheStore
-
-        var file: URL { paths.claudeCacheFile }
     }
 
     func rig(isKnownAccount: (@Sendable (AccountID) async -> Bool)? = nil) throws -> Rig {
@@ -25,14 +25,15 @@ import Testing
         try paths.createDirectories()
         let hub = EventHub()
         let state = StateStore(paths: paths, hub: hub)
-        let cache = isKnownAccount.map { HostCacheStore(url: paths.claudeCacheFile, state: state, isKnownAccount: $0) }
-            ?? HostCacheStore(url: paths.claudeCacheFile, state: state)
-        return Rig(temp: temp, paths: paths, state: state, hub: hub, cache: cache)
+        let database = try testDatabase(in: paths.root)
+        let cache = isKnownAccount.map { HostCacheStore(database: database, state: state, isKnownAccount: $0) }
+            ?? HostCacheStore(database: database, state: state)
+        return Rig(temp: temp, paths: paths, state: state, hub: hub, database: database, cache: cache)
     }
 
     func restarted(_ r: Rig) -> (StateStore, HostCacheStore) {
         let state = StateStore(paths: r.paths, hub: EventHub())
-        return (state, HostCacheStore(url: r.file, state: state))
+        return (state, HostCacheStore(database: r.database, state: state))
     }
 
     static func model(_ name: String, _ utilization: Double = 0.3) -> ModelUsageWindow {
@@ -154,29 +155,32 @@ import Testing
         #expect(stored[2].window.durationMinutes == nil)
     }
 
-    @Test func anOldFileWithoutTheFieldLoadsWithNil() async throws {
+    @Test func aRowWithoutTheFieldLoadsWithNil() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        try Data(#"{"version":1,"usage":{"default":{"fiveHour":{"utilization":0.2},"updatedAt":"2026-10-14T17:46:40Z"}},"modelCatalog":[]}"#.utf8).write(to: r.file)
+        try seedRow(
+            r.database, .hostCache, owner: HostCacheStore.Kind.usage.rawValue, id: "default",
+            #"{"fiveHour":{"utilization":0.2},"updatedAt":"2026-10-14T17:46:40Z"}"#
+        )
         #expect(await r.cache.load().isEmpty)
         let entry = try #require(await r.state.snapshot.usage["default"])
         #expect(entry.fiveHour?.utilization == 0.2 && entry.modelWeekly == nil)
     }
 
-    @Test func aHostileFileListIsSanitizedOnLoad() async throws {
+    @Test func aHostileStoredListIsSanitizedOnLoad() async throws {
         let r = try rig()
         defer { r.temp.remove() }
         let long = String(repeating: "n", count: 200)
         let extra = (0..<30).map { #"{"name":"X\#($0)","window":{"utilization":0.1}}"# }.joined(separator: ",")
         let json = #"""
-        {"version":1,"modelCatalog":[],"usage":{"default":{"updatedAt":"2026-10-14T17:46:40Z","modelWeekly":[
-        {"name":"‮Sonnet\u0007","window":{"utilization":5,"durationMinutes":99999999}},
+        {"updatedAt":"2026-10-14T17:46:40Z","modelWeekly":[
+        {"name":"\u202eSonnet\u0007","window":{"utilization":5,"durationMinutes":99999999}},
         {"name":"Sonnet","window":{"utilization":0.2}},
         {"name":"","window":{"utilization":0.2}},
         {"name":"\#(long)","window":{"utilization":0.2}},
-        \#(extra)]}}}
+        \#(extra)]}
         """#
-        try Data(json.utf8).write(to: r.file)
+        try seedRow(r.database, .hostCache, owner: HostCacheStore.Kind.usage.rawValue, id: "default", json)
         _ = await r.cache.load()
         let stored = try #require(await r.state.snapshot.usage["default"]?.modelWeekly)
         #expect(stored.count == AccountUsage.maxModelWindows)

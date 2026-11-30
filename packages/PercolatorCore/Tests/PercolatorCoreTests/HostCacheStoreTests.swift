@@ -1,7 +1,14 @@
 import Foundation
 import Testing
 import PercolatorProtocol
+@_spi(Testing) import PercolatorStore
 @testable import PercolatorCore
+
+/// Stores `value` as the `kind` row `id` of the host cache, as a hand edit or an older build would have left it.
+func seedHostCacheRow(_ database: DaemonDatabase, _ kind: HostCacheStore.Kind, id: String, _ value: some Encodable) throws {
+    let json = String(decoding: try PercolatorJSON.encoder().encode(value), as: UTF8.self)
+    try seedRow(database, .hostCache, owner: kind.rawValue, id: id, json)
+}
 
 /// Forwards to a cache that exists only once the fixture's state store does.
 actor LateHostCache: HostCaching {
@@ -63,9 +70,8 @@ actor LateHostCache: HostCaching {
         let paths: PercolatorPaths
         let hub: EventHub
         let state: StateStore
+        let database: DaemonDatabase
         let cache: HostCacheStore
-
-        var file: URL { paths.claudeCacheFile }
     }
 
     func rig() throws -> Rig {
@@ -74,14 +80,17 @@ actor LateHostCache: HostCaching {
         try paths.createDirectories()
         let hub = EventHub()
         let state = StateStore(paths: paths, hub: hub)
-        return Rig(temp: temp, paths: paths, hub: hub, state: state, cache: HostCacheStore(url: paths.claudeCacheFile, state: state))
+        let database = try testDatabase(in: paths.root)
+        return Rig(
+            temp: temp, paths: paths, hub: hub, state: state, database: database, cache: HostCacheStore(database: database, state: state)
+        )
     }
 
     /// A second daemon life over the same home.
     func restarted(_ r: Rig) -> (StateStore, HostCacheStore, EventHub) {
         let hub = EventHub()
         let state = StateStore(paths: r.paths, hub: hub)
-        return (state, HostCacheStore(url: r.file, state: state), hub)
+        return (state, HostCacheStore(database: r.database, state: state), hub)
     }
 
     func models(_ count: Int) -> [ModelInfo] {
@@ -111,17 +120,17 @@ actor LateHostCache: HostCaching {
         #expect(await cache.contextWindow(for: "claude-opus-5[1m]") == 1_000_000)
     }
 
-    @Test func aRepeatedWindowDoesNotWriteTheFileAgain() async throws {
+    @Test func aRepeatedWindowDoesNotWriteAgain() async throws {
         let r = try rig()
         defer { r.temp.remove() }
         await r.cache.load()
         await r.cache.recordContextWindow(1000, model: "m")
-        #expect(FileManager.default.fileExists(atPath: r.file.path))
-        try FileManager.default.removeItem(at: r.file)
+        #expect(try storedRows(r.database, .hostCache) == ["m": "1000"])
+        try r.database.writeEntities { try $0.replace(.hostCache, with: []) }
         await r.cache.recordContextWindow(1000, model: "m")
-        #expect(!FileManager.default.fileExists(atPath: r.file.path))
+        #expect(try storedRows(r.database, .hostCache).isEmpty)
         await r.cache.recordContextWindow(2000, model: "m")
-        #expect(FileManager.default.fileExists(atPath: r.file.path))
+        #expect(try storedRows(r.database, .hostCache) == ["m": "2000"])
     }
 
     @Test func anExistingModelCanBeUpdatedAtTheCap() async throws {
@@ -133,16 +142,6 @@ actor LateHostCache: HostCaching {
         await r.cache.recordContextWindow(5000, model: "one-too-many")
         #expect(await r.cache.contextWindow(for: "model-0") == 5000)
         #expect(await r.cache.contextWindow(for: "one-too-many") == nil)
-    }
-
-    @Test func aWrongTypedContextWindowsMapLosesOnlyTheWindows() async throws {
-        let r = try rig()
-        defer { r.temp.remove() }
-        try Data(#"{"version":1,"usage":{},"modelCatalog":[{"value":"m","displayName":"M"}],"contextWindows":{"m":"big"}}"#.utf8).write(to: r.file)
-        let issues = await r.cache.load()
-        #expect(issues.isEmpty)
-        #expect(await r.cache.contextWindow(for: "m") == nil)
-        #expect(await r.cache.hasCatalog(provider: .claude))
     }
 
     @Test func hostileContextWindowsAreDroppedOnRecord() async throws {
@@ -161,28 +160,19 @@ actor LateHostCache: HostCaching {
         #expect(stored == HostCacheStore.maxContextWindowModels)
     }
 
-    @Test func hostileContextWindowsInTheFileAreDroppedOnLoad() async throws {
+    @Test func hostileContextWindowRowsAreDroppedOnLoad() async throws {
         let r = try rig()
         defer { r.temp.remove() }
         var windows = ["ok": 1000, "zero": 0, "negative": -1, "huge": 100_000_001, String(repeating: "k", count: 129): 5]
         for index in 0..<80 { windows["bulk-\(index)"] = 10 }
-        try PercolatorJSON.encoder().encode(File(version: 1, usage: [:], modelCatalog: [], contextWindows: windows)).write(to: r.file)
+        for (model, window) in windows { try seedHostCacheRow(r.database, .contextWindow, id: model, window) }
         await r.cache.load()
         #expect(await r.cache.contextWindow(for: "bulk-0") == 10)
         for model in ["zero", "negative", "huge", String(repeating: "k", count: 129)] { #expect(await r.cache.contextWindow(for: model) == nil) }
         #expect(HostCacheStore.sanitized(windows: windows).count == HostCacheStore.maxContextWindowModels)
     }
 
-    @Test func aFileWithoutContextWindowsStillLoads() async throws {
-        let r = try rig()
-        defer { r.temp.remove() }
-        try Data(#"{"version":1,"usage":{},"modelCatalog":[]}"#.utf8).write(to: r.file)
-        let issues = await r.cache.load()
-        #expect(issues.isEmpty)
-        #expect(await r.cache.contextWindow(for: "x") == nil)
-    }
-
-    @Test func roundTripsThroughTheFileAndTheWelcomeSnapshot() async throws {
+    @Test func roundTripsThroughTheRowsAndTheWelcomeSnapshot() async throws {
         let r = try rig()
         defer { r.temp.remove() }
         await r.cache.load()
@@ -197,57 +187,100 @@ actor LateHostCache: HostCaching {
         #expect(welcome.claudeModelCatalog == models(2))
     }
 
-    @Test func aMissingFileIsEmptyWithoutAnIssue() async throws {
+    @Test func everyKindIsARowOfItsOwnAndRoundTripsAcrossARestart() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        await r.cache.load()
+        await r.cache.recordUsage(five, seven, account: "work", at: Self.t0)
+        await r.cache.recordCatalog(models(2), provider: .claude)
+        await r.cache.recordCatalog(models(1), provider: Self.codex)
+        await r.cache.recordSlashCommands(["compact"], provider: .claude)
+        await r.cache.recordSlashCommandUse("compact", provider: .claude, at: Self.t0)
+        await r.cache.recordContextWindow(200_000, model: "claude-opus-5")
+        let keys = try r.database.entities(.hostCache).map { "\($0.owner)/\($0.id)" }
+        #expect(keys.sorted() == [
+            "catalog/claude", "catalog/codex", "contextWindow/claude-opus-5", "slashCommands/claude", "slashUsage/claude",
+            "usage/work",
+        ])
+
+        let state = StateStore(paths: r.paths, hub: EventHub())
+        let cache = HostCacheStore(database: try testDatabase(in: r.paths.root), state: state)
+        #expect(await cache.load().isEmpty)
+        let snapshot = await state.snapshot
+        #expect(snapshot.usage == ["work": AccountUsage(fiveHour: five, sevenDay: seven, updatedAt: Self.t0)])
+        #expect(snapshot.modelCatalogs == [.claude: models(2), Self.codex: models(1)])
+        #expect(snapshot.slashCommands == [.claude: ["compact"]])
+        #expect(snapshot.slashCommandUsage == [.claude: ["compact": SlashCommandUse(score: 1, at: Self.t0)]])
+        #expect(await cache.contextWindow(for: "claude-opus-5") == 200_000)
+    }
+
+    @Test(arguments: [
+        HostCacheStore.Kind.usage, .catalog, .slashCommands, .slashUsage, .contextWindow,
+    ])
+    func anUndecodableRowIsDroppedAloneWithAnIssue(kind: HostCacheStore.Kind) async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        try seedHostCacheRow(r.database, .usage, id: "work", AccountUsage(fiveHour: five, updatedAt: Self.t0))
+        try seedHostCacheRow(r.database, .catalog, id: "claude", models(1))
+        try seedHostCacheRow(r.database, .slashCommands, id: "claude", ["compact"])
+        try seedHostCacheRow(r.database, .slashUsage, id: "claude", ["compact": SlashCommandUse(score: 1, at: Self.t0)])
+        try seedHostCacheRow(r.database, .contextWindow, id: "m", 1000)
+        try seedRow(r.database, .hostCache, owner: kind.rawValue, id: "broken", "{not json")
+
+        let issues = await r.cache.load()
+        #expect(issues.map(\.message) == ["\(kind.rawValue): dropped \"broken\" (not of the right type)"])
+        #expect(issues.first?.file == "hostCache")
+        let snapshot = await r.state.snapshot
+        #expect(snapshot.usage.keys.sorted() == ["work"])
+        #expect(snapshot.modelCatalogs == [.claude: models(1)])
+        #expect(snapshot.slashCommands == [.claude: ["compact"]])
+        #expect(snapshot.slashCommandUsage[.claude]?.keys.sorted() == ["compact"])
+        #expect(await r.cache.contextWindow(for: "m") == 1000)
+    }
+
+    @Test func anEmptyDatabaseIsEmptyWithoutAnIssue() async throws {
         let r = try rig()
         defer { r.temp.remove() }
         #expect(await r.cache.load().isEmpty)
         let snapshot = await r.state.snapshot
         #expect(snapshot.usage.isEmpty && snapshot.claudeModelCatalog.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: r.file.path))
+        #expect(try storedRows(r.database, .hostCache).isEmpty)
     }
 
-    @Test func aCorruptFileStartsEmptyWithAnIssueAndIsLeftInPlaceUntilTheFirstWrite() async throws {
+    @Test func withoutADatabaseRecordsStayInMemoryAndPublish() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        let corrupt = Data("{not json".utf8)
-        try corrupt.write(to: r.file)
-        let issues = await r.cache.load()
-        #expect(issues.count == 1)
-        #expect(issues.first?.file == r.file.path)
-        #expect(await r.state.snapshot.usage.isEmpty)
-        #expect(try Data(contentsOf: r.file) == corrupt)
-
-        // The first write moves the unreadable file aside rather than destroying it.
-        await r.cache.recordCatalog(models(1), provider: .claude)
-        let names = try FileManager.default.contentsOfDirectory(atPath: r.temp.url.path)
-        let aside = try #require(names.first { $0.hasPrefix("claude-cache.json.corrupt-") })
-        #expect(try Data(contentsOf: r.temp.url.appending(path: aside)) == corrupt)
-        let (state, cache, _) = restarted(r)
+        let cache = HostCacheStore(database: nil, state: r.state)
         #expect(await cache.load().isEmpty)
-        #expect(await state.snapshot.claudeModelCatalog == models(1))
+        await expectKeptInMemory(cache, r)
+        #expect(try storedRows(r.database, .hostCache).isEmpty)
     }
 
-    @Test func aNewerFileIsIgnoredAndNeverOverwritten() async throws {
+    @Test func anUnreadableTableIsReportedAndRecordsStayInMemoryAndPublish() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        let newer = Data(#"{"version": 99, "usage": {}, "modelCatalog": [], "future": true}"#.utf8)
-        try newer.write(to: r.file)
+        try r.database.dropTable(.hostCache)
         let issues = await r.cache.load()
-        #expect(issues.count == 1)
-        await r.cache.recordCatalog(models(1), provider: .claude)
-        await r.cache.recordUsage(five, nil, account: "default", at: Self.t0)
-        #expect(try Data(contentsOf: r.file) == newer)
-        // Still served from memory.
-        let snapshot = await r.state.snapshot
-        #expect(snapshot.claudeModelCatalog == models(1))
-        #expect(snapshot.usage["default"]?.fiveHour == five)
+        #expect(issues.map(\.file) == ["hostCache"])
+        #expect(issues.first?.message.hasPrefix("Unreadable; kept in memory only") == true)
+        await expectKeptInMemory(r.cache, r)
+    }
+
+    private func expectKeptInMemory(_ cache: HostCacheStore, _ r: Rig) async {
+        var events = r.hub.subscribe().makeAsyncIterator()
+        await cache.recordUsage(five, nil, account: "work", at: Self.t0)
+        await cache.recordCatalog(models(1), provider: .claude)
+        await cache.recordContextWindow(1000, model: "m")
+        #expect(await events.next()?.event == .usageUpdated(["work": AccountUsage(fiveHour: five, updatedAt: Self.t0)]))
+        #expect(await events.next()?.event == .modelCatalogUpdated(provider: .claude, models: models(1)))
+        #expect(await r.state.snapshot.claudeModelCatalog == models(1))
+        #expect(await cache.contextWindow(for: "m") == 1000)
     }
 
     @Test func aHugeCatalogIsTruncatedOnLoadAndOnRecord() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        let huge = File(version: 1, usage: [:], modelCatalog: models(HostCacheStore.maxModels + 200))
-        try PercolatorJSON.encoder().encode(huge).write(to: r.file)
+        try seedHostCacheRow(r.database, .catalog, id: "claude", models(HostCacheStore.maxModels + 200))
         await r.cache.load()
         #expect(await r.state.snapshot.claudeModelCatalog.count == HostCacheStore.maxModels)
 
@@ -255,12 +288,12 @@ actor LateHostCache: HostCaching {
         #expect(await r.state.snapshot.claudeModelCatalog == models(HostCacheStore.maxModels))
     }
 
-    @Test func aHugeUsageMapIsTruncatedOnLoad() async throws {
+    @Test func tooManyUsageRowsAreCappedOnLoad() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        var usage: [AccountID: AccountUsage] = [:]
-        for index in 0..<(HostCacheStore.maxAccounts + 50) { usage["a\(index)"] = AccountUsage(fiveHour: five, updatedAt: Self.t0) }
-        try PercolatorJSON.encoder().encode(File(version: 1, usage: usage, modelCatalog: [])).write(to: r.file)
+        for index in 0..<(HostCacheStore.maxAccounts + 50) {
+            try seedHostCacheRow(r.database, .usage, id: "a\(index)", AccountUsage(fiveHour: five, updatedAt: Self.t0))
+        }
         await r.cache.load()
         #expect(await r.state.snapshot.usage.count == HostCacheStore.maxAccounts)
     }
@@ -355,7 +388,7 @@ actor LateHostCache: HostCaching {
         await r.cache.recordSlashCommands([], provider: .claude)
         #expect(!(await r.cache.hasSlashCommands(provider: .claude)))
         #expect(r.hub.lastSeq == 0)
-        #expect(!FileManager.default.fileExists(atPath: r.file.path))
+        #expect(try storedRows(r.database, .hostCache).isEmpty)
         await r.cache.recordSlashCommands(["compact"], provider: .claude)
         let seq = r.hub.lastSeq
         await r.cache.recordSlashCommands([], provider: .claude)
@@ -364,33 +397,11 @@ actor LateHostCache: HostCaching {
         #expect(await r.state.snapshot.claudeSlashCommands == ["compact"])
     }
 
-    @Test func aFileWrittenBeforeSlashCommandsLoadsWithNoneAndKeepsUsageAndCatalog() async throws {
-        let r = try rig()
-        defer { r.temp.remove() }
-        try Data(#"{"version":1,"usage":{},"modelCatalog":[{"value":"m","displayName":"M"}]}"#.utf8).write(to: r.file)
-        let issues = await r.cache.load()
-        #expect(issues.isEmpty)
-        #expect(!(await r.cache.hasSlashCommands(provider: .claude)))
-        #expect(await r.state.snapshot.claudeSlashCommands.isEmpty)
-        #expect(await r.cache.hasCatalog(provider: .claude))
-    }
-
-    @Test func aWrongTypedSlashCommandsFieldLosesOnlyTheCommands() async throws {
-        let r = try rig()
-        defer { r.temp.remove() }
-        try Data(#"{"version":1,"usage":{},"modelCatalog":[{"value":"m","displayName":"M"}],"slashCommands":"x"}"#.utf8).write(to: r.file)
-        let issues = await r.cache.load()
-        #expect(issues.isEmpty)
-        #expect(!(await r.cache.hasSlashCommands(provider: .claude)))
-        #expect(await r.state.snapshot.claudeModelCatalog.map(\.value) == ["m"])
-    }
-
     @Test func aHostileSlashCommandListLoadsSanitized() async throws {
         let r = try rig()
         defer { r.temp.remove() }
         let names = ["/compact", "compact", "bad\nname"] + (0..<600).map { "c\($0)" }
-        let list = try String(decoding: JSONEncoder().encode(names), as: UTF8.self)
-        try Data(#"{"version":1,"usage":{},"modelCatalog":[],"slashCommands":\#(list)}"#.utf8).write(to: r.file)
+        try seedHostCacheRow(r.database, .slashCommands, id: "claude", names)
         await r.cache.load()
         let loaded = await r.state.snapshot.claudeSlashCommands
         #expect(loaded.count == SlashCommandList.maxCount)
@@ -402,7 +413,7 @@ actor LateHostCache: HostCaching {
     @Test func usageForAnUnknownAccountIsIgnoredButDefaultIsAlwaysAllowed() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        let cache = HostCacheStore(url: r.file, state: r.state, isKnownAccount: { $0 == "work" })
+        let cache = HostCacheStore(database: r.database, state: r.state, isKnownAccount: { $0 == "work" })
         await cache.load()
         await cache.recordUsage(five, nil, account: "gone", at: Self.t0)
         #expect(await r.state.snapshot.usage.isEmpty)
@@ -416,7 +427,7 @@ actor LateHostCache: HostCaching {
     @Test func theClaudeAndCodexSystemAccountsAreKeptApartAndPersist() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        let cache = HostCacheStore(url: r.file, state: r.state, isKnownAccount: { _ in false })
+        let cache = HostCacheStore(database: r.database, state: r.state, isKnownAccount: { _ in false })
         await cache.load()
         let codex = Account.systemID(for: .codex)
         await cache.recordUsage(five, nil, account: Account.defaultID, at: Self.t0)
@@ -437,24 +448,6 @@ actor LateHostCache: HostCaching {
         #expect(await state.snapshot.usage == [Account.defaultID: claude])
     }
 
-    @Test func anOldFileWithoutTheCodexKeyLoadsWithClaudesDefaultOnly() async throws {
-        let r = try rig()
-        defer { r.temp.remove() }
-        try Data(#"""
-        {"version":1,"usage":{"default":{"fiveHour":{"utilization":0.25},"plan":"max","updatedAt":"2026-10-01T00:00:00Z"},"work":{"sevenDay":{"utilization":0.5},"updatedAt":"2026-10-01T00:00:00Z"}},"modelCatalog":[]}
-        """#.utf8).write(to: r.file)
-        let issues = await r.cache.load()
-        #expect(issues.isEmpty)
-        let usage = await r.state.snapshot.usage
-        #expect(usage.keys.sorted() == ["default", "work"])
-        #expect(usage["default"]?.plan == "max")
-        #expect(usage[Account.systemID(for: .codex)] == nil)
-        // The first Codex record adds its key beside them.
-        await r.cache.recordPlan("plus", account: Account.systemID(for: .codex), at: Self.t1)
-        #expect(await r.state.snapshot.usage.keys.sorted() == ["default", "default:codex", "work"])
-        #expect(await r.state.snapshot.usage["default"]?.plan == "max")
-    }
-
     @Test func theRecordTimeAccountCapRefusesNewAccountsButUpdatesKnownOnes() async throws {
         let r = try rig()
         defer { r.temp.remove() }
@@ -471,17 +464,10 @@ actor LateHostCache: HostCaching {
     @Test func aFailingWriteKeepsMemoryAndPublishesWithoutCrashing() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        // The cache file's parent is a regular file, so neither the directory nor the file can be made.
-        let blocker = r.temp.url.appending(path: "blocker")
-        try Data("x".utf8).write(to: blocker)
-        let cache = HostCacheStore(url: blocker.appending(path: "claude-cache.json"), state: r.state)
-        await cache.load()
-        var events = r.hub.subscribe().makeAsyncIterator()
-        await cache.recordUsage(five, nil, account: "work", at: Self.t0)
-        await cache.recordCatalog(models(1), provider: .claude)
-        #expect(await events.next()?.event == .usageUpdated(["work": AccountUsage(fiveHour: five, updatedAt: Self.t0)]))
-        #expect(await events.next()?.event == .modelCatalogUpdated(provider: .claude, models: models(1)))
-        #expect(await r.state.snapshot.claudeModelCatalog == models(1))
+        try r.database.blockWrites(to: .hostCache)
+        #expect(await r.cache.load().isEmpty)
+        await expectKeptInMemory(r.cache, r)
+        #expect(try storedRows(r.database, .hostCache).isEmpty)
     }
 
     @Test func anUnchangedReportIsSkippedWhileFreshAndTakenOnceStale() async throws {
@@ -504,8 +490,8 @@ actor LateHostCache: HostCaching {
     @Test func hostileUtilizationIsClampedOrDroppedOnLoadAndRecord() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        let hostile = ["high": AccountUsage(fiveHour: UsageWindow(utilization: 5), sevenDay: UsageWindow(utilization: -2), updatedAt: Self.t0)]
-        try PercolatorJSON.encoder().encode(File(version: 1, usage: hostile, modelCatalog: [])).write(to: r.file)
+        let hostile = AccountUsage(fiveHour: UsageWindow(utilization: 5), sevenDay: UsageWindow(utilization: -2), updatedAt: Self.t0)
+        try seedHostCacheRow(r.database, .usage, id: "high", hostile)
         await r.cache.load()
         let high = try #require(await r.state.snapshot.usage["high"])
         #expect(high.fiveHour?.utilization == 1 && high.sevenDay?.utilization == 0)
@@ -539,12 +525,12 @@ actor LateHostCache: HostCaching {
     @Test func overLongCatalogStringsAreDroppedOrTrimmedOnLoadAndOnRecord() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        try PercolatorJSON.encoder().encode(File(version: 1, usage: [:], modelCatalog: hostileCatalog())).write(to: r.file)
+        try seedHostCacheRow(r.database, .catalog, id: "claude", hostileCatalog())
         await r.cache.load()
         expectSanitizedCatalog(await r.state.snapshot.claudeModelCatalog)
 
         let (state, cache, _) = restarted(r)
-        try FileManager.default.removeItem(at: r.file)
+        try r.database.writeEntities { try $0.replace(.hostCache, with: []) }
         await cache.load()
         await cache.recordCatalog(hostileCatalog(), provider: .claude)
         expectSanitizedCatalog(await state.snapshot.claudeModelCatalog)
@@ -557,48 +543,6 @@ actor LateHostCache: HostCaching {
     // MARK: Per provider (#220)
 
     static let codex: ProviderID = "codex"
-
-    /// The cache file as parsed JSON.
-    func fileObject(_ r: Rig) throws -> [String: Any] {
-        try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: r.file)) as? [String: Any])
-    }
-
-    @Test func aFileFromBeforeProvidersLoadsAsClaudesAndKeepsUsage() async throws {
-        let r = try rig()
-        defer { r.temp.remove() }
-        let old = #"{"version":1,"usage":{"work":{"fiveHour":{"utilization":0.5},"updatedAt":"2026-10-01T00:00:00Z"}},"#
-            + #""modelCatalog":[{"value":"m","displayName":"M"}],"slashCommands":["compact"]}"#
-        try Data(old.utf8).write(to: r.file)
-        #expect(await r.cache.load().isEmpty)
-        let snapshot = await r.state.snapshot
-        #expect(snapshot.modelCatalogs == [.claude: [ModelInfo(value: "m", displayName: "M")]])
-        #expect(snapshot.slashCommands == [.claude: ["compact"]])
-        #expect(snapshot.usage["work"]?.fiveHour?.utilization == 0.5)
-        #expect(await r.cache.hasCatalog(provider: .claude))
-        #expect(!(await r.cache.hasCatalog(provider: Self.codex)))
-        #expect(await r.cache.hasSlashCommands(provider: .claude))
-        #expect(!(await r.cache.hasSlashCommands(provider: Self.codex)))
-    }
-
-    @Test func writesUseThePerProviderKeysOnly() async throws {
-        let r = try rig()
-        defer { r.temp.remove() }
-        try Data(#"{"version":1,"usage":{},"modelCatalog":[{"value":"m","displayName":"M"}],"slashCommands":["compact"]}"#.utf8).write(to: r.file)
-        await r.cache.load()
-        await r.cache.recordCatalog(models(1), provider: Self.codex)
-        let object = try fileObject(r)
-        #expect(object["version"] as? Int == 1)
-        #expect(object["modelCatalog"] == nil && object["slashCommands"] == nil)
-        let catalogs = try #require(object["modelCatalogs"] as? [String: Any])
-        #expect(Set(catalogs.keys) == ["claude", "codex"])
-        let commands = try #require(object["providerSlashCommands"] as? [String: [String]])
-        #expect(commands == ["claude": ["compact"]])
-
-        let (state, cache, _) = restarted(r)
-        #expect(await cache.load().isEmpty)
-        #expect(await state.snapshot.modelCatalogs == [.claude: [ModelInfo(value: "m", displayName: "M")], Self.codex: models(1)])
-        #expect(await state.snapshot.slashCommands == [.claude: ["compact"]])
-    }
 
     @Test func providersAreKeptApartAndEachPublishesOncePerChange() async throws {
         let r = try rig()
@@ -642,100 +586,76 @@ actor LateHostCache: HostCaching {
         #expect(hub.lastSeq == 0)
     }
 
-    @Test func anUnknownProvidersEntriesLoadAndSurviveAWrite() async throws {
+    @Test func anUnknownProvidersRowsLoadAndSurviveAWrite() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        let file = #"{"version":1,"usage":{},"modelCatalogs":{"from-the-future":[{"value":"f","displayName":"F"}]},"#
-            + #""providerSlashCommands":{"from-the-future":["warp"]}}"#
-        try Data(file.utf8).write(to: r.file)
+        let future = [ModelInfo(value: "f", displayName: "F")]
+        try seedHostCacheRow(r.database, .catalog, id: "from-the-future", future)
+        try seedHostCacheRow(r.database, .slashCommands, id: "from-the-future", ["warp"])
         #expect(await r.cache.load().isEmpty)
-        #expect(await r.state.snapshot.modelCatalogs == ["from-the-future": [ModelInfo(value: "f", displayName: "F")]])
+        #expect(await r.state.snapshot.modelCatalogs == ["from-the-future": future])
         await r.cache.recordCatalog(models(1), provider: .claude)
-        let object = try fileObject(r)
-        let catalogs = try #require(object["modelCatalogs"] as? [String: Any])
+        let catalogs = try storedRows(r.database, .hostCache, owner: HostCacheStore.Kind.catalog.rawValue)
         #expect(Set(catalogs.keys) == ["claude", "from-the-future"])
-        #expect(object["providerSlashCommands"] as? [String: [String]] == ["from-the-future": ["warp"]])
+        let commands = try storedRows(r.database, .hostCache, owner: HostCacheStore.Kind.slashCommands.rawValue)
+        #expect(commands == ["from-the-future": #"["warp"]"#])
     }
 
-    @Test func aWrongTypedProviderEntryCostsOnlyThatEntry() async throws {
+    @Test func aWrongTypedProviderRowCostsOnlyThatRow() async throws {
         let r = try rig()
         defer { r.temp.remove() }
         let long = String(repeating: "p", count: HostCacheStore.maxProviderKeyBytes + 1)
-        let file = #"{"version":1,"usage":{"work":{"plan":"Pro","updatedAt":"2026-10-01T00:00:00Z"}},"#
-            + #""modelCatalogs":{"claude":"x","codex":[{"value":"c","displayName":"C"}],"":[{"value":"e","displayName":"E"}],"#
-            + #""\#(long)":[{"value":"l","displayName":"L"}],"empty":[]},"#
-            + #""providerSlashCommands":{"claude":["compact"],"codex":5,"slashes":["/"]}}"#
-        try Data(file.utf8).write(to: r.file)
-        // The wrong-typed entries are reported (logged as warnings); the rest loads.
+        try seedHostCacheRow(r.database, .usage, id: "work", AccountUsage(updatedAt: Self.t0, plan: "Pro"))
+        try seedHostCacheRow(r.database, .catalog, id: "claude", "x")
+        try seedHostCacheRow(r.database, .catalog, id: "codex", [ModelInfo(value: "c", displayName: "C")])
+        try seedHostCacheRow(r.database, .catalog, id: "", [ModelInfo(value: "e", displayName: "E")])
+        try seedHostCacheRow(r.database, .catalog, id: long, [ModelInfo(value: "l", displayName: "L")])
+        try seedHostCacheRow(r.database, .catalog, id: "empty", [ModelInfo]())
+        try seedHostCacheRow(r.database, .slashCommands, id: "claude", ["compact"])
+        try seedHostCacheRow(r.database, .slashCommands, id: "codex", 5)
+        try seedHostCacheRow(r.database, .slashCommands, id: "slashes", ["/"])
+        // The wrong-typed rows are reported (logged as warnings); the rest loads.
         let issues = await r.cache.load()
         #expect(issues.map(\.message) == [
-            #"modelCatalogs: dropped provider "claude" (not a list of the right type)"#,
-            #"providerSlashCommands: dropped provider "codex" (not a list of the right type)"#,
-            "modelCatalogs: dropped provider \"(empty)\" (empty or over-long provider id)",
-            "modelCatalogs: dropped provider \"\(long.prefix(16))…\" (empty or over-long provider id)",
-            #"providerSlashCommands: dropped provider "slashes" (nothing usable in its list)"#,
+            #"catalog: dropped "claude" (not of the right type)"#,
+            "catalog: dropped provider \"(empty)\" (empty or over-long provider id)",
+            "catalog: dropped provider \"\(long.prefix(16))…\" (empty or over-long provider id)",
+            #"slashCommands: dropped "codex" (not of the right type)"#,
+            #"slashCommands: dropped provider "slashes" (nothing usable in its list)"#,
         ])
-        #expect(issues.allSatisfy { $0.file == r.file.path })
+        #expect(issues.allSatisfy { $0.file == "hostCache" })
         let snapshot = await r.state.snapshot
         #expect(snapshot.modelCatalogs == [Self.codex: [ModelInfo(value: "c", displayName: "C")]])
         #expect(snapshot.slashCommands == [.claude: ["compact"]])
         #expect(snapshot.usage["work"]?.plan == "Pro")
     }
 
-    @Test func aWrongTypedPerProviderMapCostsOnlyThatMap() async throws {
-        let r = try rig()
-        defer { r.temp.remove() }
-        try Data(#"{"version":1,"usage":{},"modelCatalogs":["x"],"providerSlashCommands":{"claude":["compact"]}}"#.utf8).write(to: r.file)
-        let issues = await r.cache.load()
-        #expect(issues.map(\.message) == ["modelCatalogs: dropped the whole map (not an object of lists)"])
-        #expect(await r.state.snapshot.modelCatalogs.isEmpty)
-        #expect(await r.state.snapshot.slashCommands == [.claude: ["compact"]])
-    }
-
     @Test func aListThatSanitizesToNothingIsReported() async throws {
         let r = try rig()
         defer { r.temp.remove() }
         let long = String(repeating: "m", count: HostCacheStore.maxValueBytes + 1)
-        let file = #"{"version":1,"usage":{},"modelCatalogs":{"claude":[{"value":"\#(long)","displayName":"X"}],"empty":[]},"#
-            + #""providerSlashCommands":{"claude":["compact"]}}"#
-        try Data(file.utf8).write(to: r.file)
+        try seedHostCacheRow(r.database, .catalog, id: "claude", [ModelInfo(value: long, displayName: "X")])
+        try seedHostCacheRow(r.database, .catalog, id: "empty", [ModelInfo]())
+        try seedHostCacheRow(r.database, .slashCommands, id: "claude", ["compact"])
         let issues = await r.cache.load()
         // A stored empty list is not a loss; a non-empty one that sanitizes to nothing is.
-        #expect(issues.map(\.message) == [#"modelCatalogs: dropped provider "claude" (nothing usable in its list)"#])
+        #expect(issues.map(\.message) == [#"catalog: dropped provider "claude" (nothing usable in its list)"#])
         #expect(await r.state.snapshot.modelCatalogs.isEmpty)
-    }
-
-    @Test func theNewKeysWinOverTheLegacyOnes() async throws {
-        let r = try rig()
-        defer { r.temp.remove() }
-        let file = #"{"version":1,"usage":{},"modelCatalog":[{"value":"old","displayName":"Old"}],"slashCommands":["old"],"#
-            + #""modelCatalogs":{"claude":[{"value":"new","displayName":"New"}]},"providerSlashCommands":{"claude":["new"]}}"#
-        try Data(file.utf8).write(to: r.file)
-        await r.cache.load()
-        #expect(await r.state.snapshot.claudeModelCatalog.map(\.value) == ["new"])
-        #expect(await r.state.snapshot.claudeSlashCommands == ["new"])
     }
 
     @Test func theProviderCountIsCappedOnLoadClaudeFirst() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        var catalogs: [String: [ModelInfo]] = ["claude": models(1)]
-        var commands: [String: [String]] = ["claude": ["compact"]]
-        for index in 0..<(HostCacheStore.maxProviders + 4) {
-            catalogs["p\(index)"] = models(1)
-            commands["p\(index)"] = ["c"]
+        let providers = ["claude"] + (0..<(HostCacheStore.maxProviders + 4)).map { "p\($0)" }
+        for provider in providers {
+            try seedHostCacheRow(r.database, .catalog, id: provider, models(1))
+            try seedHostCacheRow(r.database, .slashCommands, id: provider, ["compact"])
         }
-        let object: [String: Any] = [
-            "version": 1, "usage": [String: Any](),
-            "modelCatalogs": try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(catalogs)),
-            "providerSlashCommands": commands,
-        ]
-        try JSONSerialization.data(withJSONObject: object).write(to: r.file)
         let issues = await r.cache.load()
-        // One warning per map, naming the providers it dropped (Claude is kept first, then by id).
+        // One warning per kind, naming the providers it dropped (Claude is kept first, then by id).
         #expect(issues.count == 2)
-        #expect(issues.first?.message.hasPrefix("modelCatalogs: dropped 5 provider(s) beyond the cap of \(HostCacheStore.maxProviders)") == true)
-        #expect(issues.last?.message.hasPrefix("providerSlashCommands: dropped 5 provider(s)") == true)
+        #expect(issues.first?.message.hasPrefix("catalog: dropped 5 provider(s) beyond the cap of \(HostCacheStore.maxProviders)") == true)
+        #expect(issues.last?.message.hasPrefix("slashCommands: dropped 5 provider(s)") == true)
         let snapshot = await r.state.snapshot
         #expect(snapshot.modelCatalogs.count == HostCacheStore.maxProviders && snapshot.modelCatalogs[.claude] == models(1))
         #expect(snapshot.slashCommands.count == HostCacheStore.maxProviders && snapshot.slashCommands[.claude] == ["compact"])
@@ -761,27 +681,6 @@ actor LateHostCache: HostCaching {
         #expect(await r.state.snapshot.slashCommands["p0"] == ["d"])
     }
 
-    @Test func aNewerFileIsNeverOverwrittenByAnyProvidersRecord() async throws {
-        let r = try rig()
-        defer { r.temp.remove() }
-        let newer = Data(#"{"version": 2, "usage": {}, "modelCatalogs": {}}"#.utf8)
-        try newer.write(to: r.file)
-        #expect(await r.cache.load().count == 1)
-        await r.cache.recordCatalog(models(1), provider: Self.codex)
-        await r.cache.recordSlashCommands(["review"], provider: Self.codex)
-        #expect(try Data(contentsOf: r.file) == newer)
-        #expect(await r.state.snapshot.modelCatalogs == [Self.codex: models(1)])
-    }
-
-    @Test func aCorruptFileStartsWithNoProvidersCatalogs() async throws {
-        let r = try rig()
-        defer { r.temp.remove() }
-        try Data(#"{"version":1,"modelCatalogs":{"claude":[]}"#.utf8).write(to: r.file)
-        #expect(await r.cache.load().count == 1)
-        let snapshot = await r.state.snapshot
-        #expect(snapshot.modelCatalogs.isEmpty && snapshot.slashCommands.isEmpty)
-    }
-
     @Test func windowDurationsAreKeptWhenSaneAndDroppedOtherwise() async throws {
         let r = try rig()
         defer { r.temp.remove() }
@@ -791,7 +690,7 @@ actor LateHostCache: HostCaching {
             "bad": AccountUsage(fiveHour: window(-5), sevenDay: window(HostCacheStore.maxDurationMinutes + 1), updatedAt: Self.t0),
             "zero": AccountUsage(fiveHour: window(0), updatedAt: Self.t0),
         ]
-        try PercolatorJSON.encoder().encode(File(version: 1, usage: usage, modelCatalog: [])).write(to: r.file)
+        for (account, entry) in usage { try seedHostCacheRow(r.database, .usage, id: account, entry) }
         await r.cache.load()
         var snapshot = await r.state.snapshot
         #expect(snapshot.usage["fine"]?.fiveHour?.durationMinutes == 300 && snapshot.usage["fine"]?.sevenDay?.durationMinutes == 10_080)
@@ -866,7 +765,7 @@ actor LateHostCache: HostCaching {
     @Test func aPlanForAnUnknownAccountIsIgnoredButDefaultIsAlwaysAllowed() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        let cache = HostCacheStore(url: r.file, state: r.state, isKnownAccount: { $0 == "work" })
+        let cache = HostCacheStore(database: r.database, state: r.state, isKnownAccount: { $0 == "work" })
         await cache.load()
         await cache.recordPlan("Claude Pro", account: "gone", at: Self.t0)
         #expect(await r.state.snapshot.usage.isEmpty)
@@ -895,7 +794,7 @@ actor LateHostCache: HostCaching {
             "long": AccountUsage(fiveHour: five, updatedAt: Self.t0, plan: long),
             "fine": AccountUsage(updatedAt: Self.t0, plan: String(repeating: "p", count: AccountUsage.maxPlanLength)),
         ]
-        try PercolatorJSON.encoder().encode(File(version: 1, usage: hostile, modelCatalog: [])).write(to: r.file)
+        for (account, entry) in hostile { try seedHostCacheRow(r.database, .usage, id: account, entry) }
         await r.cache.load()
         let snapshot = await r.state.snapshot
         #expect(snapshot.usage["long"]?.plan == nil)
@@ -936,8 +835,7 @@ actor LateHostCache: HostCaching {
     @Test func aPlanIsStrippedOfControlAndBidiCharactersOnLoadAndOnRecord() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        let hostile = ["work": AccountUsage(updatedAt: Self.t0, plan: "\u{202E}Claude\u{0007} Pro")]
-        try PercolatorJSON.encoder().encode(File(version: 1, usage: hostile, modelCatalog: [])).write(to: r.file)
+        try seedHostCacheRow(r.database, .usage, id: "work", AccountUsage(updatedAt: Self.t0, plan: "\u{202E}Claude\u{0007} Pro"))
         await r.cache.load()
         #expect(await r.state.snapshot.usage["work"]?.plan == "Claude Pro")
         await r.cache.recordPlan("\u{2066}Claude Max\u{2069}", account: "home", at: Self.t0)
@@ -947,7 +845,7 @@ actor LateHostCache: HostCaching {
     @Test func accountServiceRemovalDropsTheAccountsUsage() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let cache = HostCacheStore(url: f.paths.claudeCacheFile, state: f.store)
+        let cache = HostCacheStore(database: f.database, state: f.store)
         await cache.load()
         let service = AccountService(
             store: f.accounts, state: f.store, sessions: f.manager,
@@ -968,7 +866,7 @@ actor LateHostCache: HostCaching {
         let late = LateHostCache()
         let f = try await ManagerFixture.make(hostCache: late)
         defer { f.temp.remove() }
-        await late.set(HostCacheStore(url: f.paths.claudeCacheFile, state: f.store))
+        await late.set(HostCacheStore(database: f.database, state: f.store))
         let pinned = try await f.rootSession(named: "pinned")
         let loose = try await f.manager.createSession(SessionCreateParams(projectID: pinned.projectID, name: "loose", workspace: .root)).session
         let work = try await f.accounts.create(label: "Work")
@@ -986,19 +884,5 @@ actor LateHostCache: HostCaching {
             #expect(await TerminalProbe.eventually { await f.store.snapshot.usage[expected]?.fiveHour?.utilization == 0.25 })
         }
         #expect(await f.store.snapshot.usage["work"]?.updatedAt == ManagerFixture.now)
-    }
-}
-
-private struct File: Codable {
-    var version: Int
-    var usage: [AccountID: AccountUsage]
-    var modelCatalog: [ModelInfo]
-    var contextWindows: [String: Int]?
-
-    init(version: Int, usage: [AccountID: AccountUsage], modelCatalog: [ModelInfo], contextWindows: [String: Int]? = nil) {
-        self.version = version
-        self.usage = usage
-        self.modelCatalog = modelCatalog
-        self.contextWindows = contextWindows
     }
 }

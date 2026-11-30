@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+@_spi(Testing) import PercolatorStore
 import Testing
 @testable import PercolatorCore
 
@@ -90,7 +91,7 @@ import Testing
         let file = try await Self.file(f, project, Self.settings)
         #expect(file.approved?.text == Self.changedText)
         let names = try FileManager.default.contentsOfDirectory(atPath: Self.copies(f, project).path).sorted()
-        #expect(names == ["approved.json", ClaudeProjectFiles.hex(of: Data(Self.changedText.utf8))].sorted())
+        #expect(names == [ClaudeProjectFiles.hex(of: Data(Self.changedText.utf8))])
     }
 
     @Test func copiesAreReadableOnlyByThePerson() async throws {
@@ -139,7 +140,9 @@ import Testing
         try Self.changedText.write(to: root.appending(path: Self.settings), atomically: true, encoding: .utf8)
         #expect(ClaudeProjectFiles.contents(root: root, matching: items).isEmpty)
         // Recorded without a copy: the review says there's none rather than showing the racing edit as approved.
-        let copies = TrustedFileCopies(projectDirectory: temp.url.appending(path: "state", directoryHint: .isDirectory))
+        let copies = TrustedFileCopies(
+            project: ProjectID(host: ManagerFixture.host, local: "p1"),
+            projectDirectory: temp.url.appending(path: "state", directoryHint: .isDirectory), database: try testDatabase(in: temp.url))
         try copies.record(items: items, contents: [:], trustHash: "h")
         let approved = try #require(copies.approved(Self.settings, trustHash: "h"))
         #expect(approved.exists && approved.text == nil && approved.unshownReason != nil)
@@ -259,9 +262,7 @@ import Testing
         try Self.write(f, #"{"agent": {"permissionMode": "default"}}"#, ".percolator.json")
         let project = try await f.manager.addProject(path: f.repo.path)
         try await Self.approve(f, project)
-        let folder = Self.copies(f, project)
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        try f.database.blockWrites(to: .trustedFiles)
         _ = try await f.update(project, .permissionMode, shared: .set(.string("acceptEdits")))
         // The record still names the old hash: unknown rather than wrongly current.
         #expect(try await Self.file(f, project, Self.settings).approved == nil)

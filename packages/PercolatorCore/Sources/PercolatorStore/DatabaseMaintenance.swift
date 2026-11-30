@@ -16,7 +16,10 @@ extension DaemonDatabase {
     /// Opens `url` like `open(at:)`, after checking an existing file (`PRAGMA quick_check`: a full `integrity_check` of
     /// a multi-GB history would hold startup for minutes). A file failing the check is moved into `backups` as
     /// `corrupt-<stamp>.sqlite` (kept, never deleted automatically) and the newest backup passing its own check replaces
-    /// it; none -> a new empty file. `newerSchema` is never "recovered": it throws, file untouched.
+    /// it, without its paired devices, Allow grants and remembered trust (one revoked since the backup must not return);
+    /// none -> a new empty file. The damaged file moves only once the replacement is ready beside it (`<url>.restored`),
+    /// so a failure or exit never leaves a fresh empty database where a restore was due. `newerSchema` is never
+    /// "recovered": it throws, file untouched.
     public static func openRecovering(at url: URL, backups: URL, now: Date) throws -> (DaemonDatabase, DatabaseRecovery?) {
         try openRecovering(at: url, backups: backups, now: now, migrator: Schema.migrator)
     }
@@ -24,18 +27,77 @@ extension DaemonDatabase {
     static func openRecovering(
         at url: URL, backups: URL, now: Date, migrator: DatabaseMigrator
     ) throws -> (DaemonDatabase, DatabaseRecovery?) {
-        guard FileManager.default.fileExists(atPath: url.path), try !isSound(url) else {
+        let ready = URL(fileURLWithPath: url.path + ".restored")
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            // An exit between the two moves below left the replacement waiting.
+            if FileManager.default.fileExists(atPath: ready.path),
+               let damaged = corruptFiles(in: backups).first, let backup = BackupRotation.backups(in: backups).first {
+                for suffix in companionSuffixes { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+                try FileManager.default.moveItem(at: ready, to: url)
+                return (try open(at: url, migrator: migrator), .restored(backup: backup, damaged: damaged))
+            }
             return (try open(at: url, migrator: migrator), nil)
         }
-        try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true)
-        let damaged = backups.appending(path: "corrupt-\(BackupRotation.stamp(now)).sqlite")
-        try moveDatabase(at: url, to: damaged)
-        for backup in BackupRotation.backups(in: backups) {
-            guard (try? checkIntegrity(of: backup)) != nil else { continue }
-            try FileManager.default.copyItem(at: backup, to: url)
-            return (try open(at: url, migrator: migrator), .restored(backup: backup, damaged: damaged))
+        guard try !isSound(url) else {
+            try? FileManager.default.removeItem(at: ready)
+            return (try open(at: url, migrator: migrator), nil)
         }
-        return (try open(at: url, migrator: migrator), .startedEmpty(damaged: damaged))
+        try makePrivateDirectory(backups)
+        let damaged = backups.appending(path: "corrupt-\(BackupRotation.stamp(now)).sqlite")
+        let sound = BackupRotation.backups(in: backups).first { (try? checkIntegrity(of: $0)) != nil }
+        if let sound { try stage(sound, as: ready, beside: url) }
+        try moveDatabase(at: url, to: damaged)
+        try makePrivate(damaged)
+        guard let sound else { return (try open(at: url, migrator: migrator), .startedEmpty(damaged: damaged)) }
+        try FileManager.default.moveItem(at: ready, to: url)
+        return (try open(at: url, migrator: migrator), .restored(backup: sound, damaged: damaged))
+    }
+
+    /// Copies `backup` to `ready` without its revocable rows; the name appears only once the copy is complete.
+    private static func stage(_ backup: URL, as ready: URL, beside url: URL) throws {
+        let partial = URL(fileURLWithPath: url.path + ".restoring")
+        try? FileManager.default.removeItem(at: partial)
+        try? FileManager.default.removeItem(at: ready)
+        try FileManager.default.copyItem(at: backup, to: partial)
+        try makePrivate(partial)
+        try forgetRevocableRows(in: partial)
+        try FileManager.default.moveItem(at: partial, to: ready)
+    }
+
+    /// Damaged databases set aside in `directory`, newest first.
+    private static func corruptFiles(in directory: URL) -> [URL] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.filter { $0.hasPrefix("corrupt-") && $0.hasSuffix(BackupRotation.suffix) }
+            .sorted(by: >).map { directory.appending(path: $0) }
+    }
+
+    /// Deletes every paired device and every browser grant but the Denies, and the trust remembered for removed projects
+    /// (an unreadable entry goes whole). A backup from before those tables has none.
+    private static func forgetRevocableRows(in url: URL) throws {
+        let queue = try DatabaseQueue(path: url.path)
+        defer { try? queue.close() }
+        try queue.write { db in
+            if try db.tableExists(EntityTable.device.rawValue) {
+                try db.execute(sql: "DELETE FROM device")
+            }
+            if try db.tableExists(EntityTable.browserGrant.rawValue) {
+                try db.execute(sql: "DELETE FROM browserGrant WHERE CAST(json AS BLOB) != ?", arguments: [EntityTable.deniedGrant])
+            }
+            if try db.tableExists(EntityTable.rememberedProject.rawValue) {
+                try db.execute(sql: "DELETE FROM rememberedProject WHERE NOT json_valid(CAST(json AS TEXT))")
+                try db.execute(sql: """
+                    UPDATE rememberedProject
+                    SET json = CAST(json_remove(CAST(json AS TEXT), '$.trustedConfigHash', '$.trustedLocalHash') AS BLOB)
+                    """)
+            }
+        }
+        try queue.close()
+    }
+
+    /// 0700, created or tightened: backups are copies of the database.
+    static func makePrivateDirectory(_ directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard chmod(directory.path, 0o700) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EPERM) }
     }
 
     /// Whether the file at `url` passes `PRAGMA quick_check` (its WAL included). Only damage answers false (a failed
@@ -106,7 +168,7 @@ public enum BackupRotation {
     /// newest `keep`. Returns the new backup, nil when today's already existed.
     @discardableResult
     public static func backUp(_ database: DaemonDatabase, into directory: URL, now: Date) throws -> URL? {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try DaemonDatabase.makePrivateDirectory(directory)
         let destination = directory.appending(path: name(for: now))
         var made: URL?
         if !FileManager.default.fileExists(atPath: destination.path) {

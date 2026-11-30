@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import PercolatorProtocol
 import Testing
+@_spi(Testing) import PercolatorStore
 @testable import PercolatorCore
 
 private actor Notices {
@@ -46,13 +47,15 @@ private struct ParkGate: Sendable {
         let clock = ManualClock()
         let notices = Notices()
         let time = DateBox(InvitationCoordinatorTests.start)
+        let database: DaemonDatabase
         let store: DeviceStore
         let coordinator: InvitationCoordinator
 
-        init(hostName: String = "Mac", storeFile: URL? = nil, gate: ParkGate? = nil,
+        init(hostName: String = "Mac", gate: ParkGate? = nil,
              naming: (@Sendable () -> String)? = nil) async throws {
             temp = try TempDir()
-            store = DeviceStore(file: storeFile ?? temp.url.appending(path: "remote/devices.json"))
+            database = try testDatabase(in: temp.url)
+            store = DeviceStore(database: database)
             await store.load()
             let notices = notices, time = time
             var hook: @Sendable () async -> Void = { @Sendable in }
@@ -243,11 +246,9 @@ private struct ParkGate: Sendable {
     }
 
     @Test func storeFailureWhileRedeemingAndShutdownPublishesOneCancelled() async throws {
-        let temp = try TempDir()
-        let file = temp.url.appending(path: "devices.json")
         let gate = ParkGate()
-        let f = try await Fixture(storeFile: file, gate: gate)
-        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        let f = try await Fixture(gate: gate)
+        try f.database.blockWrites(to: .device)
         let invitation = try await created(f.coordinator)
         let task = try await parked(f, gate, invitation)
         await f.coordinator.shutdown()
@@ -418,11 +419,8 @@ private struct ParkGate: Sendable {
     }
 
     @Test func deviceStoreFailureSpendsTheInvitationAndPublishesCancelled() async throws {
-        let temp = try TempDir()
-        let file = temp.url.appending(path: "devices.json")
-        let f = try await Fixture(storeFile: file)
-        // A directory where the file goes makes the atomic replace fail.
-        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        let f = try await Fixture()
+        try f.database.blockWrites(to: .device)
         let invitation = try await created(f.coordinator)
         let p = try proof(for: invitation, hash: hash(1))
         let c = f.coordinator

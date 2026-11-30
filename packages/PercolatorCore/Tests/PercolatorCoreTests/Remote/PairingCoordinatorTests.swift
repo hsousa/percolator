@@ -32,7 +32,7 @@ private actor EventLog {
 
         init() async throws {
             temp = try TempDir()
-            store = DeviceStore(file: temp.url.appending(path: "remote/devices.json"))
+            store = DeviceStore(database: try testDatabase(in: temp.url))
             await store.load()
             let log = log
             coordinator = PairingCoordinator(notify: { await log.add($0) }, deviceStore: store, clock: clock)
@@ -235,7 +235,7 @@ private actor EventLog {
     @Test func requestedIsDeliveredBeforeAResultEvenWhenNotifySuspends() async throws {
         let gate = Gate()
         let temp = try TempDir()
-        let store = DeviceStore(file: temp.url.appending(path: "remote/devices.json"))
+        let store = DeviceStore(database: try testDatabase(in: temp.url))
         let coordinator = PairingCoordinator(notify: { event in
             let first = gate.events.isEmpty
             gate.record(event)
@@ -252,7 +252,7 @@ private actor EventLog {
     @Test func connectionGoneAfterRequestStaysOrdered() async throws {
         let gate = Gate()
         let temp = try TempDir()
-        let store = DeviceStore(file: temp.url.appending(path: "remote/devices.json"))
+        let store = DeviceStore(database: try testDatabase(in: temp.url))
         let coordinator = PairingCoordinator(notify: { event in
             let first = gate.events.isEmpty
             gate.record(event)
@@ -267,7 +267,7 @@ private actor EventLog {
 
     @Test func aNotifyThatNeverReturnsDoesNotDelayTheWaiter() async throws {
         let temp = try TempDir()
-        let store = DeviceStore(file: temp.url.appending(path: "remote/devices.json"))
+        let store = DeviceStore(database: try testDatabase(in: temp.url))
         await store.load()
         let coordinator = PairingCoordinator(notify: { _ in
             try? await Task.sleep(for: .seconds(3600))
@@ -297,7 +297,7 @@ private actor EventLog {
 
     @Test func droppingTheCoordinatorFinishesThePendingWaiter() async throws {
         let temp = try TempDir()
-        let store = DeviceStore(file: temp.url.appending(path: "remote/devices.json"))
+        let store = DeviceStore(database: try testDatabase(in: temp.url))
         var coordinator: PairingCoordinator? = PairingCoordinator(notify: { _ in }, deviceStore: store, clock: ManualClock())
         let (_, outcome) = try await coordinator!.request(deviceName: "a", key: key(1), handshakeHash: hash)
         coordinator = nil

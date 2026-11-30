@@ -221,10 +221,10 @@ import Testing
         let temp = try TempDir()
         defer { temp.remove() }
         let store = AccountStore(
-            root: temp.url.appending(path: "accounts"), sharedClaudeDirectory: temp.url.appending(path: "claude"),
+            root: temp.url.appending(path: "accounts"), database: try testDatabase(in: temp.url), sharedClaudeDirectory: temp.url.appending(path: "claude"),
             sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
-        try await store.load()
+        await store.load()
         let account = try await store.create(label: "Work")
         #expect(try await provider.accountOverlay(for: nil, store: store) == [:])
         #expect(try await provider.accountOverlay(for: Account.defaultID, store: store) == [:])

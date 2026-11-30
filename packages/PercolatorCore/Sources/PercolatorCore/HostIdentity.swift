@@ -1,7 +1,8 @@
 import Foundation
 import PercolatorProtocol
 
-/// The daemon's stable HostID, derived from the machine name once and persisted in `host.json`.
+/// The daemon's stable HostID, derived from the machine name once and persisted in `host.json`. A file, not a database
+/// row: every id and paired client depends on it, so it holds for a daemon running without its database.
 public enum HostIdentity {
     private struct Stored: Codable {
         var id: HostID

@@ -4,9 +4,9 @@ Code: `Sessions/SessionManager+WorktreePool.swift`, `Sessions/WorktreePool.swift
 
 ## State
 - Names: new slots `ptr-NN` (numbered apart from `wt-NN`). Slots made as `wt-NN` are never moved: pooled, recycled, adopted and unarchive-detected (`isSlotName`) under that name until trashed, so DerivedData, simulators and session paths stay valid.
-- `worktreePools[project]` = slots `{path (canonical), releasedAt?}`, lazily read from `<home>/projects/<id>/worktree-pool.json`. Held = `releasedAt == nil`. Every mutation is synchronous on the actor (read list, change, write file); no await between choosing and writing, so concurrent creates/archives/prunes never interleave a write.
+- `worktreePools[project]` = slots `{path (canonical), releasedAt?}`, lazily read from the database (`worktreeSlot`, owner = project, id = path). Held = `releasedAt == nil`. Every mutation is synchronous on the actor (read list, change, write rows); no await between choosing and writing, so concurrent creates/archives/prunes never interleave a write.
 - `retiredSlotPaths`: slot paths trashed/dropped this run. Never a new slot's path again until restart: the trashed copy's cleanup deletes DerivedData/simulators by original path.
-- File decode (`WorktreePoolFile.load`): >1 MiB, unreadable or non-object -> empty; malformed/relative entries dropped alone; duplicates: first wins; `version` ignored on read. Reconcile rebuilds from git anyway.
+- Row decode (`WorktreePool.load`): unreadable -> empty; undecodable, relative or path != row id dropped alone. Reconcile rebuilds from git anyway.
 
 ## Create
 1. `planWorkspace(reserve:)` (inside the per-project create slot): branch chosen (explicit: `branchExists` -> `branchExists` error; derived: suffix loop on branch only), `checkBranchNameWithGit`, then `pickSlot`: most recently released free slot that exists and no live session uses, never a git-locked one; else lowest `ptr-NN` not on disk, not registered, not in the pool, not retired. `reserve` marks it held (new slot appended held). Preview peeks (`reserve: false`).

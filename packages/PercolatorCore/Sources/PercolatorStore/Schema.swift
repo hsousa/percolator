@@ -6,7 +6,26 @@ enum Schema {
     static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("1-conversations", migrate: conversations)
+        migrator.registerMigration("2-host-stores", migrate: hostStores)
         return migrator
+    }
+
+    /// The host-level stores (#1003): one JSON-per-entity table each (`EntityTable`).
+    private static func hostStores(_ db: Database) throws {
+        let tables = [
+            "account", "retiredAccount", "accountDefault", "device", "hostCache", "rememberedProject", "browserGrant",
+            "worktreeSlot", "trustedFiles",
+        ]
+        for table in tables {
+            try db.execute(sql: """
+                CREATE TABLE \(table) (
+                    owner TEXT NOT NULL DEFAULT '',
+                    id TEXT NOT NULL,
+                    json BLOB NOT NULL,
+                    PRIMARY KEY (owner, id)
+                )
+                """)
+        }
     }
 
     /// ADR 0028. `payload` is the only truth per row; every other row column but the keys is derived from it.

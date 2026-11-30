@@ -155,6 +155,7 @@ private func isBlocked(_ store: DaemonStore) -> Bool {
         await local.close()
         await daemon.stop()
         try FileManager.default.removeItem(at: home.paths.remoteRoot)
+        for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: home.paths.databaseFile.path + suffix) }
         try home.configure(port: port)
         daemon = try await home.daemon(anyPort: false)
         #expect(await daemon.remoteBoundPorts == [port])

@@ -1,13 +1,14 @@
 import Foundation
 import OSLog
 import PercolatorProtocol
+internal import PercolatorStore
 
-/// The registry of extra accounts, any provider's (`<home>/accounts/accounts.json`), and their per-account directories:
+/// The registry of extra accounts, any provider's (daemon database), and their per-account directories:
 /// `<provider>/<id>` holds the login (credential directory); for Claude, `claude/<id>/config` is a `CLAUDE_CONFIG_DIR`
 /// that shares everything but the login with the person's own `~/.claude`. Account ids are one namespace across providers.
 /// A provider's default account is the person's own login (`~/.claude`) and is never stored here.
 actor AccountStore {
-    /// Its executor (#761): account create, rename, remove and default changes write `accounts.json` and lay out account directories synchronously, so the actor runs on a queue of its own, never a cooperative-pool thread
+    /// Its executor (#761): account create, rename, remove and default changes write the registry and lay out account directories synchronously, so the actor runs on a queue of its own, never a cooperative-pool thread
     /// (`BlockingIO`).
     static let queueLabel = "dev.percolator.daemon.accounts"
     private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
@@ -15,44 +16,11 @@ actor AccountStore {
 
     /// Never linked into an account's config directory: they hold the login and its refresh lock.
     static let neverShared = [".credentials.json", ".oauth_refresh.lock"]
-    private static let schemaVersion = 1
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "accounts")
 
-    private struct File: Codable {
-        var version: Int
-        var accounts: [Account]
-        /// Ids of removed accounts, never handed out again: sessions and projects may still pin them. Optional on disk
-        /// (files written before it existed decode as empty).
-        var retiredIDs: [AccountID]
-        /// Claude's host-wide default account (#142); absent is the Default account, never stored as `"default"`. Kept
-        /// beside `defaultAccountIDs` (always Claude's entry) so a daemon that predates the map still reads it.
-        var defaultAccountID: AccountID?
-        /// Each provider's host-wide default account (#221), absent entries are that provider's Default account. Omitted
-        /// when empty. A value of the wrong type decodes as none.
-        var defaultAccountIDs: [ProviderID: AccountID]?
-
-        init(
-            version: Int, accounts: [Account], retiredIDs: [AccountID], defaultAccountID: AccountID?,
-            defaultAccountIDs: [ProviderID: AccountID]?
-        ) {
-            self.version = version
-            self.accounts = accounts
-            self.retiredIDs = retiredIDs
-            self.defaultAccountID = defaultAccountID
-            self.defaultAccountIDs = defaultAccountIDs
-        }
-
-        init(from decoder: any Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            version = try container.decode(Int.self, forKey: .version)
-            accounts = try container.decode([Account].self, forKey: .accounts)
-            retiredIDs = try container.decodeIfPresent([AccountID].self, forKey: .retiredIDs) ?? []
-            defaultAccountID = try container.decodeIfPresent(AccountID.self, forKey: .defaultAccountID)
-            defaultAccountIDs = try? container.decodeIfPresent([ProviderID: AccountID].self, forKey: .defaultAccountIDs)
-        }
-    }
-
     private let root: URL
+    /// nil without a database, or after a failed `load` (writing then would replace rows never read).
+    private var database: DaemonDatabase?
     private let sharedClaudeDirectory: URL
     private let sharedClaudeJSON: URL
     private let sharedCodexDirectory: URL
@@ -69,55 +37,64 @@ actor AccountStore {
     private var revision: UInt64 = 0
 
     init(
-        root: URL, sharedClaudeDirectory: URL, sharedClaudeJSON: URL,
+        root: URL, database: DaemonDatabase?, sharedClaudeDirectory: URL, sharedClaudeJSON: URL,
         sharedCodexDirectory: URL,
         now: @Sendable @escaping () -> Date = Date.init
     ) {
         self.root = root
+        self.database = database
         self.sharedClaudeDirectory = sharedClaudeDirectory
         self.sharedClaudeJSON = sharedClaudeJSON
         self.sharedCodexDirectory = sharedCodexDirectory
         self.now = now
     }
 
-    private var file: URL { root.appending(path: "accounts.json") }
-
     /// Claude's host-wide default (the only one before #221); nil is the Default account.
     var defaultAccountID: AccountID? { defaultAccountIDs[.claude] }
 
     func defaultAccountID(for provider: ProviderID) -> AccountID? { defaultAccountIDs[provider] }
 
-    /// Missing file is an empty registry; an unreadable one, or one written by a newer version, also loads empty (logged).
-    func load() throws {
+    /// A row that doesn't decode as a usable account is dropped and its id retired. A registry that can't be read loads
+    /// empty (logged) and the store stops writing.
+    func load() {
         accounts = []
         retiredIDs = []
         defaultAccountIDs = [:]
         revision += 1
-        guard let data = try? Data(contentsOf: file) else { return }
+        guard let database else { return }
         do {
-            let decoded = try PercolatorJSON.decoder().decode(File.self, from: data)
-            guard decoded.version <= Self.schemaVersion else {
-                Self.logger.error("accounts.json is version \(decoded.version), newer than \(Self.schemaVersion); ignoring it")
-                return
+            let decoder = PercolatorJSON.decoder()
+            var retired = Set(try database.entities(.retiredAccount).map(\.id))
+            var loaded: [Account] = []
+            for row in try database.entities(.account) {
+                guard let account = try? decoder.decode(Account.self, from: row.json), account.id == row.id,
+                      PercolatorPaths.isSafeFileName(account.id), !Account.isSystem(account.id),
+                      Self.isUsableProvider(account.provider) else {
+                    // A dropped account's id stays taken: the next save would otherwise erase it and a create could reuse it.
+                    Self.logger.error("Dropping an unusable account row \(row.id, privacy: .public)")
+                    retired.insert(row.id)
+                    continue
+                }
+                loaded.append(account)
             }
-            let usable: (Account) -> Bool = {
-                PercolatorPaths.isSafeFileName($0.id) && !Account.isSystem($0.id) && Self.isUsableProvider($0.provider)
+            // Stored as is, even naming no loaded account.
+            var defaults: [ProviderID: AccountID] = [:]
+            for row in try database.entities(.accountDefault) {
+                guard let id = try? decoder.decode(AccountID.self, from: row.json), id != Account.defaultID else { continue }
+                defaults[ProviderID(row.id)] = id
             }
-            accounts = decoded.accounts.filter(usable)
-            // A dropped account's id stays taken: the next save would otherwise erase it and a create could reuse it.
-            retiredIDs = Set(decoded.retiredIDs).union(decoded.accounts.filter { !usable($0) }.map(\.id))
-            // Stored as is, even naming no loaded account; the legacy key is Claude's when the map has no Claude entry.
-            var defaults = (decoded.defaultAccountIDs ?? [:]).filter { $0.value != Account.defaultID }
-            if defaults[.claude] == nil, let legacy = decoded.defaultAccountID, legacy != Account.defaultID { defaults[.claude] = legacy }
+            accounts = loaded
+            retiredIDs = retired
             defaultAccountIDs = defaults
         } catch {
-            Self.logger.error("accounts.json is unreadable: \(String(describing: error), privacy: .public)")
+            Self.logger.error("The accounts can't be read: \(String(describing: error), privacy: .public)")
+            self.database = nil
         }
     }
 
     func list() -> [Account] { Self.listed(accounts) }
 
-    /// Every listing's order: by label, ignoring case (`alpha` before `Zed`), ties by id. `accounts.json` keeps the
+    /// Every listing's order: by label, ignoring case (`alpha` before `Zed`), ties by id. The registry keeps the
     /// order accounts were added in; `StateStore` lists the System accounts before these.
     static func listed(_ accounts: [Account]) -> [Account] {
         accounts.sorted {
@@ -191,12 +168,15 @@ actor AccountStore {
         removing.remove(id)
     }
 
-    /// The id is the label's slug, suffixed `-2`, `-3`… past any current or removed account's id (any provider's).
+    /// The id is the label's slug, suffixed `-2`, `-3`… past any current or removed account's id and any account
+    /// directory already there (a login lost with an old database is never taken over), whatever the provider.
     /// `invalidRequest` for a provider that isn't a safe directory name.
     func create(label: String, provider: ProviderID = .claude) throws -> Account {
         guard Self.isUsableProvider(provider.rawValue) else {
             throw ProtocolError(code: .invalidRequest, message: "Invalid provider \(provider).")
         }
+        // Before any directory work: unread accounts may own the directory this id would name.
+        guard database != nil else { throw ProtocolError.databaseUnavailable }
         let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
         try checkLabel(label, excluding: nil)
         var base = String(Slug.make(label, fallback: "account").prefix(64))
@@ -204,7 +184,8 @@ actor AccountStore {
         if base.isEmpty { base = "account" }
         var id = base
         var suffix = 2
-        while id == Account.defaultID || retiredIDs.contains(id) || accounts.contains(where: { $0.id == id }) {
+        while id == Account.defaultID || retiredIDs.contains(id) || accounts.contains(where: { $0.id == id })
+            || hasDirectory(id) {
             id = "\(base)-\(suffix)"
             suffix += 1
         }
@@ -230,7 +211,7 @@ actor AccountStore {
         return try update(id) { $0.label = label }
     }
 
-    /// Retires the id for good (see `File.retiredIDs`). The host-wide default goes back to Default if it was this account.
+    /// Retires the id for good (sessions and projects may still pin it). The host-wide default goes back to Default if it was this account.
     func remove(_ id: AccountID) throws {
         guard let index = accounts.firstIndex(where: { $0.id == id }) else { throw Self.notFound(id) }
         // Directory first: if it can't be deleted the account stays registered (and repairable), never orphaned.
@@ -343,10 +324,16 @@ actor AccountStore {
 
     // MARK: Private
 
-    /// A provider names a directory in the accounts root: a safe file name that can't collide with `accounts.json` (or a
-    /// temp file of its atomic write) and isn't hidden.
+    /// A provider names a directory in the accounts root: a safe file name that isn't hidden, nor one the registry file
+    /// older daemons kept there used.
     static func isUsableProvider(_ name: String) -> Bool {
         PercolatorPaths.isSafeFileName(name) && !name.hasPrefix(".") && !name.hasPrefix("accounts.json")
+    }
+
+    /// Whether any provider's folder holds `id`.
+    private func hasDirectory(_ id: AccountID) -> Bool {
+        let providers = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        return providers.contains { Self.exists(root.appending(path: $0).appending(path: id)) }
     }
 
     /// True for anything at the path, including a dangling symlink.
@@ -374,12 +361,19 @@ actor AccountStore {
         ProtocolError(code: .notFound, message: "No account \(id).")
     }
 
+    /// The whole registry in one transaction.
     private func save() throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let data = try PercolatorJSON.encoder().encode(File(
-            version: Self.schemaVersion, accounts: accounts, retiredIDs: retiredIDs.sorted(), defaultAccountID: defaultAccountID,
-            defaultAccountIDs: defaultAccountIDs.isEmpty ? nil : defaultAccountIDs
-        ))
-        try data.write(to: file, options: .atomic)
+        guard let database else { throw ProtocolError.databaseUnavailable }
+        let encoder = PercolatorJSON.encoder()
+        let accountRows = try accounts.map { EntityRow(id: $0.id, json: try encoder.encode($0)) }
+        let retiredRows = retiredIDs.sorted().map { EntityRow(id: $0, json: Data("true".utf8)) }
+        let defaultRows = try defaultAccountIDs.sorted { $0.key < $1.key }.map {
+            EntityRow(id: $0.key.rawValue, json: try encoder.encode($0.value))
+        }
+        try database.writeEntities { writer in
+            try writer.replace(.account, with: accountRows)
+            try writer.replace(.retiredAccount, with: retiredRows)
+            try writer.replace(.accountDefault, with: defaultRows)
+        }
     }
 }

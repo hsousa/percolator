@@ -22,7 +22,8 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
   - `packages/PercolatorProtocol/` wire, Noise
   - `packages/PercolatorSlots/` `xcslot` slot queue store, admission, watchdog
   - `packages/PercolatorCore/Sources/PercolatorCore/<Area>/`: `Remote`, `Agents` (+`Providers/Codex`, `Attachments`), `Config`, `Git`, `Diff`, `Disk`, `Sessions`, `Accounts`, `Terminals`, `MenuBar`, `Files`, `LinkPreviews`, `Slots`, `Icons`, `Ports`, `Notifications`, `Person`, `Browser`, `Simulators`
-  - `packages/PercolatorCore/Sources/PercolatorMCPKit/` `percolator-mcp` (agent tools MCP server); `.../PercolatorSimWorkerKit/` `percolator-sim-worker`
+  - `packages/PercolatorCore/Sources/PercolatorStore/` database
+  - `.../PercolatorMCPKit/` `percolator-mcp` (agent tools MCP server); `.../PercolatorSimWorkerKit/` `percolator-sim-worker`
   - `helpers/browser-host/` CEF browser host (only non-Swift code: Obj-C++/C++20)
   - `docs/internals/testing.md` (time limits, clocks, uncancellable waits), `docs/internals/github.md` (labels, board ids)
 

@@ -14,7 +14,7 @@ import Testing
 
         init(maxCoolingSources: Int = 4096) async throws {
             temp = try TempDir()
-            store = DeviceStore(file: temp.url.appending(path: "remote/devices.json"))
+            store = DeviceStore(database: try testDatabase(in: temp.url))
             await store.load()
             coordinator = PairingCoordinator(notify: { _ in }, deviceStore: store, clock: clock, maxCoolingSources: maxCoolingSources)
         }

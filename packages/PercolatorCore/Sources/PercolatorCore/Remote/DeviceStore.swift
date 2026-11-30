@@ -1,36 +1,21 @@
 import Foundation
 import OSLog
 import PercolatorProtocol
+internal import PercolatorStore
 
-/// The devices paired with this Mac (`<home>/remote/devices.json`, 0600).
+/// The devices paired with this Mac (daemon database).
 actor DeviceStore {
-    /// Its executor (#761): pairing, removal and touches rewrite the file synchronously, so the actor runs on a queue of its own, never a cooperative-pool thread
+    /// Its executor (#761): pairing, removal and touches write the database synchronously, so the actor runs on a queue of its own, never a cooperative-pool thread
     /// (`BlockingIO`).
     static let queueLabel = "dev.percolator.daemon.devices"
     private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
-    private static let schemaVersion = 1
     private static let touchInterval: TimeInterval = 60
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "devices")
 
-    private struct File: Codable {
-        var version: Int
-        var devices: [Device]
-
-        init(version: Int, devices: [Device]) {
-            self.version = version
-            self.devices = devices
-        }
-
-        init(from decoder: any Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            version = try container.decode(Int.self, forKey: .version)
-            devices = try container.decodeIfPresent([Device].self, forKey: .devices) ?? []
-        }
-    }
-
-    private let file: URL
+    /// nil without a database, or after a failed `load` (writing then would replace rows never read).
+    private var database: DaemonDatabase?
     private let now: @Sendable () -> Date
     private var devices: [Device] = []
     private var lastSaved: [String: Date] = [:]
@@ -39,39 +24,36 @@ actor DeviceStore {
     /// The connected device ids `listing(connected:)` saw last.
     private var lastConnected: Set<String> = []
 
-    init(file: URL, now: @Sendable @escaping () -> Date = Date.init) {
-        self.file = file
+    init(database: DaemonDatabase?, now: @Sendable @escaping () -> Date = Date.init) {
+        self.database = database
         self.now = now
     }
 
-    /// Missing file is empty; an unreadable one, or one written by a newer version, also loads empty (logged) and is left
-    /// untouched until a later change is saved.
+    /// A row that doesn't check out is dropped. Devices that can't be read load empty (logged, nobody is paired) and the
+    /// store stops writing.
     func load() {
         devices = []
         lastSaved = [:]
         lastConnected = []
         revision += 1
-        guard let data = try? Data(contentsOf: file) else { return }
+        guard let database else { return }
         do {
-            let decoded = try PercolatorJSON.decoder().decode(File.self, from: data)
-            guard decoded.version <= Self.schemaVersion else {
-                Self.logger.error("devices.json is version \(decoded.version), newer than \(Self.schemaVersion); ignoring it")
-                return
-            }
-            var seenIDs = Set<String>()
+            let decoder = PercolatorJSON.decoder()
             var seenKeys = Set<String>()
-            // First wins: a later entry with a repeated id or public key is dropped.
-            devices = decoded.devices.filter {
-                PercolatorPaths.isSafeFileName($0.id) && !seenIDs.contains($0.id) && !seenKeys.contains($0.publicKey)
-                    && seenIDs.insert($0.id).inserted && seenKeys.insert($0.publicKey).inserted
-            }.map { device in
-                // Live state, never stored: a file that carries it (written by hand) doesn't bring it back.
-                var device = device
+            // First wins: a later row with a repeated public key is dropped (ids are the table's key).
+            devices = try database.entities(.device).compactMap { row in
+                guard var device = try? decoder.decode(Device.self, from: row.json), device.id == row.id,
+                      PercolatorPaths.isSafeFileName(device.id), seenKeys.insert(device.publicKey).inserted else {
+                    Self.logger.error("Dropping an unusable paired device row")
+                    return nil
+                }
+                // Live state, never stored: a row that carries it (written by hand) doesn't bring it back.
                 device.connected = nil
                 return device
             }
         } catch {
-            Self.logger.error("devices.json is unreadable: \(String(describing: error), privacy: .public)")
+            Self.logger.error("The paired devices can't be read: \(String(describing: error), privacy: .public)")
+            self.database = nil
         }
     }
 
@@ -152,7 +134,7 @@ actor DeviceStore {
             try save()
             lastSaved[id] = date
         } catch {
-            Self.logger.error("devices.json not saved: \(String(describing: error), privacy: .public)")
+            Self.logger.error("Paired devices not saved: \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -163,7 +145,7 @@ actor DeviceStore {
         devices[index].kind = kind
         revision += 1
         do { try save() } catch {
-            Self.logger.error("devices.json not saved: \(String(describing: error), privacy: .public)")
+            Self.logger.error("Paired devices not saved: \(String(describing: error), privacy: .public)")
         }
         return true
     }
@@ -174,9 +156,9 @@ actor DeviceStore {
     }
 
     private func save() throws {
-        let directory = file.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let data = try PercolatorJSON.encoder().encode(File(version: Self.schemaVersion, devices: devices))
-        try PrivateFile.write(data, to: file)
+        guard let database else { throw ProtocolError.databaseUnavailable }
+        let encoder = PercolatorJSON.encoder()
+        let rows = try devices.map { EntityRow(id: $0.id, json: try encoder.encode($0)) }
+        try database.writeEntities { try $0.replace(.device, with: rows) }
     }
 }

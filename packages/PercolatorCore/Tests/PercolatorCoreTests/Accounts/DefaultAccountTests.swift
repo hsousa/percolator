@@ -1,17 +1,20 @@
 import CryptoKit
 import Foundation
 import PercolatorProtocol
+@_spi(Testing) import PercolatorStore
 import Testing
 @testable import PercolatorCore
 
 /// The host-wide default account (#142): `AccountStore` keeps it, `StateStore` mirrors and publishes it, `createSession`
 /// resolves request > project > global, and `account.setDefault` routes from local and paired remote connections.
 @Suite(.timeLimit(.minutes(1))) struct DefaultAccountTests {
-    private func freshStore(_ f: ManagerFixture) async throws -> AccountStore {
+    private func freshStore(_ f: ManagerFixture) async -> AccountStore {
         let store = AccountStore(
-            root: f.paths.accountsRoot, sharedClaudeDirectory: f.claudeHome, sharedClaudeJSON: f.temp.url.appending(path: "claude.json"), sharedCodexDirectory: f.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
+            root: f.paths.accountsRoot, database: f.database, sharedClaudeDirectory: f.claudeHome,
+            sharedClaudeJSON: f.temp.url.appending(path: "claude.json"),
+            sharedCodexDirectory: f.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
-        try await store.load()
+        await store.load()
         return store
     }
 
@@ -37,14 +40,13 @@ import Testing
 
     // MARK: AccountStore
 
-    @Test func aFileWithoutTheKeyLoadsDefault() async throws {
+    @Test func aRegistryWithoutADefaultLoadsDefault() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let work = try await f.accounts.create(label: "Work")
-        // `create` wrote the file without a default.
-        let data = try Data(contentsOf: f.paths.accountsRoot.appending(path: "accounts.json"))
-        #expect(!String(decoding: data, as: UTF8.self).contains("defaultAccountID"))
-        let reloaded = try await freshStore(f)
+        // `create` stored no default.
+        #expect(try storedRows(f.database, .accountDefault).isEmpty)
+        let reloaded = await freshStore(f)
         #expect(await reloaded.defaultAccountID == nil)
         #expect(await reloaded.list().map(\.id) == [work.id])
     }
@@ -56,18 +58,17 @@ import Testing
         #expect(try await f.accounts.setDefault(work.id) == work.id)
         #expect(await f.accounts.defaultAccountID == work.id)
         #expect(await f.accounts.listing().defaultAccountID == work.id)
-        #expect(try await freshStore(f).defaultAccountID == work.id)
+        #expect(await freshStore(f).defaultAccountID == work.id)
 
         #expect(try await f.accounts.setDefault(nil) == nil)
-        #expect(try await freshStore(f).defaultAccountID == nil)
+        #expect(await freshStore(f).defaultAccountID == nil)
 
         _ = try await f.accounts.setDefault(work.id)
         // "default" is the Default account: cleared, never stored as "default".
         #expect(try await f.accounts.setDefault(Account.defaultID) == nil)
         #expect(await f.accounts.defaultAccountID == nil)
-        let data = try Data(contentsOf: f.paths.accountsRoot.appending(path: "accounts.json"))
-        #expect(!String(decoding: data, as: UTF8.self).contains("defaultAccountID"))
-        #expect(try await freshStore(f).defaultAccountID == nil)
+        #expect(try storedRows(f.database, .accountDefault).isEmpty)
+        #expect(await freshStore(f).defaultAccountID == nil)
     }
 
     @Test func settingTheDefaultBumpsTheRevision() async throws {
@@ -84,24 +85,20 @@ import Testing
         defer { f.temp.remove() }
         let work = try await f.accounts.create(label: "Work")
         _ = try await f.accounts.setDefault(work.id)
-        let file = f.paths.accountsRoot.appending(path: "accounts.json")
-        let past = Date(timeIntervalSince1970: 1_000_000)
-        try FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: file.path)
         let revision = await f.accounts.listing().revision
+        // Any save now throws.
+        try f.database.blockWrites(to: .account)
+        try f.database.blockWrites(to: .accountDefault)
 
         #expect(try await f.accounts.setDefault(work.id) == work.id)
         #expect(await f.accounts.listing().revision == revision)
-        let modified = try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
-        #expect(modified == past)
     }
 
     @Test func aStoredDefaultIdLoadsAsNoDefault() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        try FileManager.default.createDirectory(at: f.paths.accountsRoot, withIntermediateDirectories: true)
-        try Data(#"{"version":1,"accounts":[],"defaultAccountID":"default"}"#.utf8)
-            .write(to: f.paths.accountsRoot.appending(path: "accounts.json"))
-        try await f.accounts.load()
+        try seedRow(f.database, .accountDefault, id: "claude", #""default""#)
+        await f.accounts.load()
         #expect(await f.accounts.defaultAccountID == nil)
         #expect(await f.accounts.listing().defaultAccountID == nil)
     }
@@ -113,7 +110,7 @@ import Testing
         _ = try await f.accounts.setDefault(work.id)
         await expectAccountError(.accountUnavailable) { try await f.accounts.setDefault("ghost") }
         #expect(await f.accounts.defaultAccountID == work.id)
-        #expect(try await freshStore(f).defaultAccountID == work.id)
+        #expect(await freshStore(f).defaultAccountID == work.id)
     }
 
     @Test func removingTheDefaultAccountClearsIt() async throws {
@@ -130,7 +127,7 @@ import Testing
         try await f.accounts.remove(work.id)
         #expect(await f.accounts.defaultAccountID == nil)
         #expect(await f.accounts.listing().defaultAccountID == nil)
-        #expect(try await freshStore(f).defaultAccountID == nil)
+        #expect(await freshStore(f).defaultAccountID == nil)
     }
 
     @Test func aRemoveThatCantSaveKeepsTheDefault() async throws {
@@ -138,21 +135,17 @@ import Testing
         defer { f.temp.remove() }
         let work = try await f.accounts.create(label: "Work")
         _ = try await f.accounts.setDefault(work.id)
-        // The account's directory goes first; then the file can't be replaced.
-        let root = f.paths.accountsRoot
-        #expect(chmod(root.path, 0o500) == 0)
-        defer { chmod(root.path, 0o700) }
+        // The account's directory goes first; then the registry can't be saved.
+        try f.database.blockWrites(to: .account)
         await #expect(throws: (any Error).self) { try await f.accounts.remove(work.id) }
         #expect(await f.accounts.defaultAccountID == work.id)
     }
 
-    @Test func aDanglingDefaultOnDiskIsKept() async throws {
+    @Test func aDanglingStoredDefaultIsKept() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        try FileManager.default.createDirectory(at: f.paths.accountsRoot, withIntermediateDirectories: true)
-        try Data(#"{"version":1,"accounts":[],"defaultAccountID":"ghost"}"#.utf8)
-            .write(to: f.paths.accountsRoot.appending(path: "accounts.json"))
-        try await f.accounts.load()
+        try seedRow(f.database, .accountDefault, id: "claude", #""ghost""#)
+        await f.accounts.load()
         #expect(await f.accounts.defaultAccountID == "ghost")
     }
 
@@ -282,10 +275,8 @@ import Testing
     @Test func aDanglingGlobalIsUnavailableAndCreatesNoWorktree() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        try FileManager.default.createDirectory(at: f.paths.accountsRoot, withIntermediateDirectories: true)
-        try Data(#"{"version":1,"accounts":[],"defaultAccountID":"ghost"}"#.utf8)
-            .write(to: f.paths.accountsRoot.appending(path: "accounts.json"))
-        try await f.accounts.load()
+        try seedRow(f.database, .accountDefault, id: "claude", #""ghost""#)
+        await f.accounts.load()
         let project = try await project(f)
         await expectAccountError(.accountUnavailable) {
             try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "wt", workspace: .newWorktree(branch: nil, baseRef: nil)))

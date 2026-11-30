@@ -43,6 +43,8 @@ import Testing
         let r = try await DiskRig.make()
         defer { r.f.temp.remove() }
         let paths = await r.manager.paths
+        // The fixture's own database goes first.
+        for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: paths.databaseFile.path + suffix) }
         let none = try await r.manager.diskUsage(DiskUsageParams(projectID: r.project.id, refresh: true))
         #expect(none.databaseBytes == nil && none.databaseBackupBytes == nil)
 

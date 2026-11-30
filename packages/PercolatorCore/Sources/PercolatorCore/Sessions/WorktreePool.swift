@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+internal import PercolatorStore
 
 /// One pooled worktree folder (`<worktrees dir>/<Project>/ptr-NN`, #748, ADR 0015). Never moved or renamed.
 struct WorktreePoolSlot: Codable, Sendable, Equatable {
@@ -12,65 +13,33 @@ struct WorktreePoolSlot: Codable, Sendable, Equatable {
     var name: String { URL(fileURLWithPath: path).lastPathComponent }
 }
 
-/// `<home>/projects/<id>/worktree-pool.json`. Decoding is tolerant: a malformed slot is dropped alone, a newer `version`
-/// still yields the slots it can read, an unreadable file reads empty (startup reconcile re-adopts from `git worktree list`).
-enum WorktreePoolFile {
-    static let name = "worktree-pool.json"
-    static let version = 1
-    /// Larger files are left alone and read empty.
-    static let maxBytes = 1 << 20
-
-    private struct Document: Encodable {
-        var version: Int
-        var slots: [WorktreePoolSlot]
-    }
-
-    private struct Lenient: Decodable {
-        var slots: [WorktreePoolSlot]
-
-        enum CodingKeys: String, CodingKey { case slots }
-        private struct Skip: Decodable {}
-
-        init(from decoder: any Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            var list = try container.nestedUnkeyedContainer(forKey: .slots)
-            var slots: [WorktreePoolSlot] = []
-            while !list.isAtEnd {
-                if let slot = try? list.decode(WorktreePoolSlot.self), slot.path.hasPrefix("/") {
-                    slots.append(slot)
-                } else {
-                    _ = try? list.decode(Skip.self)
-                }
-            }
-            self.slots = slots
-        }
-    }
-
-    static func url(in projectDirectory: URL) -> URL { projectDirectory.appending(path: name) }
-
+/// A project's slots: `worktreeSlot` rows of the daemon database (owner = project, id = path). Reading is tolerant: a
+/// malformed slot is dropped alone and no database gives none; rows that can't be read throw, so they are never
+/// replaced by what wasn't read (startup reconcile re-adopts from `git worktree list`).
+enum WorktreePool {
     static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = [.sortedKeys]
         return encoder
     }
 
-    static func load(_ url: URL) -> [WorktreePoolSlot] {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-              (attributes[.size] as? Int ?? 0) <= maxBytes,
-              let data = try? Data(contentsOf: url) else { return [] }
+    static func load(_ project: ProjectID, from database: DaemonDatabase?) throws -> [WorktreePoolSlot] {
+        guard let rows = try database?.entities(.worktreeSlot, owner: project.local) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let document = try? decoder.decode(Lenient.self, from: data) else { return [] }
-        // One entry per folder: the first wins.
-        var seen = Set<String>()
-        return document.slots.filter { seen.insert($0.path).inserted }
+        return rows.compactMap { row in
+            guard let slot = try? decoder.decode(WorktreePoolSlot.self, from: row.json), slot.path == row.id,
+                  slot.path.hasPrefix("/") else { return nil }
+            return slot
+        }
     }
 
-    static func save(_ slots: [WorktreePoolSlot], to url: URL) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try encoder().encode(Document(version: version, slots: slots))
-        try data.write(to: url, options: .atomic)
+    static func save(_ slots: [WorktreePoolSlot], for project: ProjectID, to database: DaemonDatabase?) throws {
+        guard let database else { throw ProtocolError.databaseUnavailable }
+        let encoder = encoder()
+        let rows = try slots.map { EntityRow(owner: project.local, id: $0.path, json: try encoder.encode($0)) }
+        try database.writeEntities { try $0.replace(.worktreeSlot, owner: project.local, with: rows) }
     }
 
     private static let slotPrefix = "ptr-"

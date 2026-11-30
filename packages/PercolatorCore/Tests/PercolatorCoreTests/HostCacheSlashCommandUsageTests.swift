@@ -1,10 +1,11 @@
 import Foundation
 import PercolatorProtocol
+import PercolatorStore
 import Testing
 @testable import PercolatorCore
 
 /// #824: the host cache counts slash command runs per provider and name (a decayed count, `SlashCommandUse`), persists
-/// them in `claude-cache.json`, mirrors them into snapshots and publishes `slashCommandUsage`; `slashCommands.used` records one.
+/// them in the daemon database, mirrors them into snapshots and publishes `slashCommandUsage`; `slashCommands.used` records one.
 @Suite(.timeLimit(.minutes(1))) struct HostCacheSlashCommandUsageTests {
     static let t0 = Date(timeIntervalSince1970: 1_792_000_000)
 
@@ -13,15 +14,14 @@ import Testing
         let paths: PercolatorPaths
         let hub: EventHub
         let state: StateStore
+        let database: DaemonDatabase
         let cache: HostCacheStore
-
-        var file: URL { paths.claudeCacheFile }
 
         /// A second daemon life over the same home.
         func restarted() -> (StateStore, HostCacheStore, EventHub) {
             let hub = EventHub()
             let state = StateStore(paths: paths, hub: hub)
-            return (state, HostCacheStore(url: file, state: state), hub)
+            return (state, HostCacheStore(database: database, state: state), hub)
         }
     }
 
@@ -31,11 +31,14 @@ import Testing
         try paths.createDirectories()
         let hub = EventHub()
         let state = StateStore(paths: paths, hub: hub)
-        return Rig(temp: temp, paths: paths, hub: hub, state: state, cache: HostCacheStore(url: paths.claudeCacheFile, state: state))
+        let database = try testDatabase(in: paths.root)
+        return Rig(
+            temp: temp, paths: paths, hub: hub, state: state, database: database, cache: HostCacheStore(database: database, state: state)
+        )
     }
 
-    private func write(_ json: String, to url: URL) throws {
-        try Data(json.utf8).write(to: url)
+    private func seed(_ r: Rig, _ kind: HostCacheStore.Kind, _ provider: String, _ json: String) throws {
+        try seedRow(r.database, .hostCache, owner: kind.rawValue, id: provider, json)
     }
 
     @Test func aRunPersistsPublishesTheWholeMapAndRestoresWithoutAnEvent() async throws {
@@ -85,7 +88,7 @@ import Testing
         await r.cache.recordSlashCommandUse("ok", provider: ProviderID(rawValue: String(repeating: "p", count: HostCacheStore.maxProviderKeyBytes + 1)), at: Self.t0)
         #expect(r.hub.lastSeq == seq)
         #expect(await r.state.snapshot.slashCommandUsage.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: r.file.path), "nothing written")
+        #expect(try storedRows(r.database, .hostCache).isEmpty, "nothing written")
     }
 
     @Test func aProviderBeyondTheCapIsRefused() async throws {
@@ -106,9 +109,9 @@ import Testing
     @Test func aFullProviderDropsItsLowestScoreForANewCommand() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        // A hand-written file at the cap: c0 the least used.
+        // A hand-written row at the cap: c0 the least used.
         let entries = (0..<SlashCommandList.maxCount).map { #""c\#($0)":{"at":"2026-10-14T00:00:00Z","score":\#($0 + 1)}"# }
-        try write(#"{"version":1,"usage":{},"modelCatalogs":{},"providerSlashCommands":{},"slashCommandUsage":{"claude":{\#(entries.joined(separator: ","))}}}"#, to: r.file)
+        try seed(r, .slashUsage, "claude", "{\(entries.joined(separator: ","))}")
         await r.cache.load()
         #expect(await r.state.snapshot.slashCommandUsage[.claude]?.count == SlashCommandList.maxCount)
         await r.cache.recordSlashCommandUse("fresh", provider: .claude, at: Self.t0)
@@ -119,21 +122,21 @@ import Testing
         #expect(usage["c1"] != nil)
     }
 
-    @Test func anOverfullFileKeepsTheHighestScores() async throws {
+    @Test func anOverfullRowKeepsTheHighestScores() async throws {
         let r = try rig()
         defer { r.temp.remove() }
         let entries = (0...SlashCommandList.maxCount).map { #""c\#($0)":{"at":"2026-10-14T00:00:00Z","score":\#($0 + 1)}"# }
-        try write(#"{"version":1,"usage":{},"modelCatalogs":{},"providerSlashCommands":{},"slashCommandUsage":{"claude":{\#(entries.joined(separator: ","))}}}"#, to: r.file)
+        try seed(r, .slashUsage, "claude", "{\(entries.joined(separator: ","))}")
         await r.cache.load()
         let usage = try #require(await r.state.snapshot.slashCommandUsage[.claude])
         #expect(usage.count == SlashCommandList.maxCount)
         #expect(usage["c0"] == nil)
     }
 
-    @Test func aFileWithoutUsageLoadsEmptyAndKeepsTheRest() async throws {
+    @Test func withoutAUsageRowItLoadsEmptyAndKeepsTheRest() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        try write(#"{"version":1,"usage":{},"modelCatalogs":{},"providerSlashCommands":{"claude":["compact"]}}"#, to: r.file)
+        try seed(r, .slashCommands, "claude", #"["compact"]"#)
         let issues = await r.cache.load()
         #expect(issues.isEmpty)
         #expect(await r.state.snapshot.slashCommandUsage.isEmpty)
@@ -148,8 +151,11 @@ import Testing
     @Test func malformedEntriesDropThemselvesOnly() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        let usage = #"{"claude":{"ok":{"at":"2026-10-14T00:00:00Z","score":2},"neg":{"at":"2026-10-14T00:00:00Z","score":-1},"/slash":{"at":"2026-10-14T00:00:00Z","score":1},"text":"x"},"codex":[1],"":{"a":{"at":"2026-10-14T00:00:00Z","score":1}}}"#
-        try write(#"{"version":1,"usage":{},"modelCatalogs":{},"providerSlashCommands":{"claude":["compact"]},"slashCommandUsage":\#(usage)}"#, to: r.file)
+        let usage = #"{"ok":{"at":"2026-10-14T00:00:00Z","score":2},"neg":{"at":"2026-10-14T00:00:00Z","score":-1},"/slash":{"at":"2026-10-14T00:00:00Z","score":1},"text":"x"}"#
+        try seed(r, .slashUsage, "claude", usage)
+        try seed(r, .slashUsage, "codex", "[1]")
+        try seed(r, .slashUsage, "", #"{"a":{"at":"2026-10-14T00:00:00Z","score":1}}"#)
+        try seed(r, .slashCommands, "claude", #"["compact"]"#)
         let issues = await r.cache.load()
         let stored = await r.state.snapshot.slashCommandUsage
         #expect(Array(stored.keys) == [.claude])
@@ -158,14 +164,15 @@ import Testing
         #expect(await r.state.snapshot.slashCommands[.claude] == ["compact"])
     }
 
-    @Test func aWrongTypedUsageMapCostsOnlyItself() async throws {
+    @Test func aWrongTypedUsageRowCostsOnlyItself() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        try write(#"{"version":1,"usage":{},"modelCatalogs":{},"providerSlashCommands":{"claude":["compact"]},"slashCommandUsage":7}"#, to: r.file)
+        try seed(r, .slashUsage, "claude", "7")
+        try seed(r, .slashCommands, "claude", #"["compact"]"#)
         let issues = await r.cache.load()
         #expect(await r.state.snapshot.slashCommandUsage.isEmpty)
         #expect(await r.state.snapshot.slashCommands[.claude] == ["compact"])
-        #expect(issues.contains { $0.message.contains("slashCommandUsage") })
+        #expect(issues.contains { $0.message.contains("slashUsage") })
     }
 
     // MARK: Request
@@ -174,7 +181,7 @@ import Testing
         let late = LateHostCache()
         let f = try await ManagerFixture.make(hostCache: late)
         defer { f.temp.remove() }
-        let cache = HostCacheStore(url: f.paths.claudeCacheFile, state: f.store)
+        let cache = HostCacheStore(database: f.database, state: f.store)
         await cache.load()
         await late.set(cache)
         let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)

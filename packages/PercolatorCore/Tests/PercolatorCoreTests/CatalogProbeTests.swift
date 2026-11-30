@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorStore
 import Synchronization
 import Testing
 @testable import PercolatorCore
@@ -347,10 +348,10 @@ import Testing
         let claudeHome = r.temp.url.appending(path: "claude-home", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: claudeHome, withIntermediateDirectories: true)
         let store = AccountStore(
-            root: r.temp.url.appending(path: "accounts", directoryHint: .isDirectory),
+            root: r.temp.url.appending(path: "accounts", directoryHint: .isDirectory), database: try testDatabase(in: r.temp.url),
             sharedClaudeDirectory: claudeHome, sharedClaudeJSON: r.temp.url.appending(path: "claude.json"), sharedCodexDirectory: r.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
-        try await store.load()
+        await store.load()
         return store
     }
 
@@ -578,14 +579,15 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aProbesDetailsReachTheStateButNotTheCacheFile() async throws {
+    func aProbesDetailsReachTheStateButNotTheStoredCache() async throws {
         let r = try Rig()
         defer { r.temp.remove() }
         let accounts = try await accounts(r)
         let paths = PercolatorPaths(root: r.temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createDirectories()
         let state = StateStore(paths: paths, hub: EventHub())
-        let cache = HostCacheStore(url: paths.claudeCacheFile, state: state)
+        let database = try testDatabase(in: paths.root)
+        let cache = HostCacheStore(database: database, state: state)
         await cache.load()
         try r.fake.enqueue([
             "#control " + FakeLine.initializeResponse(
@@ -596,8 +598,9 @@ import Testing
         #expect(await prober(r, accounts: accounts, cache: cache).probe(Account.defaultID))
         #expect(await state.snapshot.slashCommandDetails == [.claude: [.init(name: "ptr:issue", argumentHint: "<n>")]])
         #expect(await state.snapshot.claudeSlashCommands == ["compact", "ptr:issue"])
-        let file = String(decoding: try Data(contentsOf: paths.claudeCacheFile), as: UTF8.self)
-        #expect(!file.contains("<n>") && !file.contains("argumentHint"))
+        let stored = try database.entities(.hostCache).map { String(decoding: $0.json, as: UTF8.self) }.joined()
+        #expect(stored.contains("ptr:issue"))
+        #expect(!stored.contains("<n>") && !stored.contains("argumentHint"))
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -609,7 +612,7 @@ import Testing
         try paths.createDirectories()
         let hub = EventHub()
         let state = StateStore(paths: paths, hub: hub)
-        let cache = HostCacheStore(url: paths.claudeCacheFile, state: state)
+        let cache = HostCacheStore(database: try testDatabase(in: paths.root), state: state)
         await cache.load()
         await cache.recordSlashCommands(["compact"], provider: .claude)
         try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default")))
@@ -625,7 +628,7 @@ import Testing
         let paths = PercolatorPaths(root: r.temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createDirectories()
         let state = StateStore(paths: paths, hub: EventHub())
-        let cache = HostCacheStore(url: paths.claudeCacheFile, state: state)
+        let cache = HostCacheStore(database: try testDatabase(in: paths.root), state: state)
         await cache.load()
         await cache.recordPlan("Claude Pro", account: Account.defaultID, at: ManagerFixture.now)
         try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default")))
@@ -717,14 +720,16 @@ import Testing
         {"claude": {"binaryPath": "\#(r.fake.executable.path)"}, "codex": {"binaryPath": "\#(codex.executable.path)"},
          "env": {"FAKE_CLAUDE_DIR": "\#(r.fake.directory.path)", "FAKE_CODEX_DIR": "\#(codex.directory.path)"}}
         """#.utf8).write(to: r.paths.configFile)
+        let database = try testDatabase(in: r.paths.root)
         let store = AccountStore(
-            root: r.paths.accountsRoot, sharedClaudeDirectory: r.temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
+            root: r.paths.accountsRoot, database: database, sharedClaudeDirectory: r.temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
             sharedClaudeJSON: r.temp.url.appending(path: "claude.json"),
             sharedCodexDirectory: r.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
-        try await store.load()
+        await store.load()
         let work = try await store.create(label: "Codex work", provider: .codex)
         let codexHome = await store.credentialDirectory(work.id).path
+        try database.close()
         let daemon = try await r.daemon(catalogProbe: true)
 
         // Claude's prober never takes a Codex account.
@@ -783,13 +788,15 @@ import Testing
         let r = try DaemonRig()
         defer { r.temp.remove() }
         // The account exists before the start but needs a sign-in, so the startup probe skips it.
+        let database = try testDatabase(in: r.paths.root)
         let stored = AccountStore(
-            root: r.paths.accountsRoot, sharedClaudeDirectory: r.temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
+            root: r.paths.accountsRoot, database: database, sharedClaudeDirectory: r.temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
             sharedClaudeJSON: r.temp.url.appending(path: "claude.json"), sharedCodexDirectory: r.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
-        try await stored.load()
+        await stored.load()
         let work = try await stored.create(label: "Work")
         _ = try await stored.update(work.id) { $0.needsReauth = true }
+        try database.close()
         // Launch 1: the startup probe of the default account.
         try r.fake.enqueue(Self.answered(FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")))
         let daemon = try await r.daemon(catalogProbe: true)

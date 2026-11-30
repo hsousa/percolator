@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+@_spi(Testing) import PercolatorStore
 import Testing
 @testable import PercolatorCore
 
@@ -8,17 +9,20 @@ import Testing
     static let file = ".mcp.json"
     static let text = #"{"mcpServers": {}}"#
     static let hash = "approved-hash"
+    static let project = ProjectID(host: HostID(rawValue: "test"), local: "p1")
 
     struct Fixture {
         let temp: TempDir
+        let database: DaemonDatabase
         let copies: TrustedFileCopies
 
         init() throws {
             temp = try TempDir()
-            copies = TrustedFileCopies(projectDirectory: temp.url)
+            database = try testDatabase(in: temp.url)
+            copies = TrustedFileCopies(project: TrustedFileCopiesTests.project, projectDirectory: temp.url, database: database)
         }
 
-        var manifest: URL { copies.directory.appending(path: "approved.json") }
+        func manifests() throws -> [String: String] { try storedRows(database, .trustedFiles) }
 
         func recordText() throws {
             let data = Data(TrustedFileCopiesTests.text.utf8)
@@ -27,8 +31,7 @@ import Testing
         }
 
         func writeManifest(_ json: String) throws {
-            try FileManager.default.createDirectory(at: copies.directory, withIntermediateDirectories: true)
-            try json.write(to: manifest, atomically: true, encoding: .utf8)
+            try seedRow(database, .trustedFiles, id: TrustedFileCopiesTests.project.local, json)
         }
     }
 
@@ -47,10 +50,10 @@ import Testing
         try f.copies.clear()
     }
 
-    @Test func aMalformedOrNewerManifestMeansUnknown() throws {
+    @Test func aMalformedManifestMeansUnknown() throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        for json in ["not json", #"{"version": 2, "files": []}"#, #"{"files": 3}"#, "[]"] {
+        for json in ["not json", "{}", #"{"files": 3}"#, "[]"] {
             try f.writeManifest(json)
             #expect(f.copies.approved(Self.file, trustHash: Self.hash) == nil)
         }
@@ -59,8 +62,10 @@ import Testing
     @Test func anOversizedManifestIsNotRead() throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        let padding = String(repeating: " ", count: TrustedFileCopies.maxManifestBytes)
-        try f.writeManifest(#"{"version": 1, "files": []}"# + padding)
+        let manifest = #"{"trustHash": "approved-hash", "files": []}"#
+        try f.writeManifest(manifest)
+        #expect(f.copies.approved(Self.file, trustHash: Self.hash) == .absent)
+        try f.writeManifest(manifest + String(repeating: " ", count: TrustedFileCopies.maxManifestBytes))
         #expect(f.copies.approved(Self.file, trustHash: Self.hash) == nil)
     }
 
@@ -89,7 +94,7 @@ import Testing
     @Test func aManifestNamingAPathOutsideTheFolderReadsNothing() throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        try f.writeManifest(#"{"version": 1, "trustHash": "approved-hash", "files": [{"file": ".mcp.json", "value": "sha256:../../etc/passwd (3 bytes)", "kept": true}]}"#)
+        try f.writeManifest(#"{"trustHash": "approved-hash", "files": [{"file": ".mcp.json", "value": "sha256:../../etc/passwd (3 bytes)", "kept": true}]}"#)
         #expect(f.copies.approved(Self.file, trustHash: Self.hash)?.text == nil)
     }
 
@@ -101,13 +106,35 @@ import Testing
         #expect(f.copies.approved(Self.file, trustHash: Self.hash) == TrustFileVersion(exists: true, unshownReason: ClaudeProjectFiles.unshownReason(for: ClaudeProjectFiles.notRegular)))
     }
 
-    @Test func clearRemovesEverything() throws {
+    @Test func clearRemovesTheDirectoryAndTheRow() throws {
         let f = try Fixture()
         defer { f.temp.remove() }
         try f.recordText()
+        try seedRow(f.database, .trustedFiles, id: "other", "{}")
+        #expect(try f.manifests().keys.sorted() == ["other", Self.project.local])
         try f.copies.clear()
         #expect(!FileManager.default.fileExists(atPath: f.copies.directory.path))
+        #expect(try f.manifests().keys.sorted() == ["other"])
         #expect(f.copies.approved(Self.file, trustHash: Self.hash) == nil)
+    }
+
+    @Test func aClearThatCantDeleteTheRowThrowsButRemovesTheCopies() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.recordText()
+        try f.database.blockWrites(to: .trustedFiles)
+        #expect(throws: (any Error).self) { try f.copies.clear() }
+        #expect(!FileManager.default.fileExists(atPath: f.copies.directory.path))
+    }
+
+    @Test func withoutADatabaseRecordingThrowsAndNothingIsApproved() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let copies = TrustedFileCopies(project: Self.project, projectDirectory: temp.url, database: nil)
+        #expect(throws: ProtocolError.self) { try copies.record(items: [], contents: [:], trustHash: Self.hash) }
+        #expect(copies.approved(Self.file, trustHash: Self.hash) == nil)
+        try copies.clear()
+        #expect(!FileManager.default.fileExists(atPath: copies.directory.path))
     }
 
     @Test func aRecordForAnotherHashIsUnknown() throws {
@@ -134,5 +161,6 @@ import Testing
         defer { f.temp.remove() }
         try f.copies.rebind(from: nil, to: "new")
         #expect(!FileManager.default.fileExists(atPath: f.copies.directory.path))
+        #expect(try f.manifests().isEmpty)
     }
 }

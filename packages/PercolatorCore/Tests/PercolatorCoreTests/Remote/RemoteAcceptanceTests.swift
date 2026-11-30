@@ -3,6 +3,7 @@ import Foundation
 import Network
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorStore
 import Testing
 @testable import PercolatorCore
 
@@ -13,14 +14,16 @@ private struct Home {
     let temp: TempDir
     let paths: PercolatorPaths
 
-    init(devicesJSON: String? = nil) throws {
+    /// `device`: a paired device row (id and json) stored before the daemon opens the database.
+    init(device: (id: String, json: String)? = nil) throws {
         temp = try TempDir()
         paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createRoot()
         try Data(#"{"remote": {"enabled": true, "bind": ["127.0.0.1"]}}"#.utf8).write(to: paths.configFile)
-        if let devicesJSON {
-            try FileManager.default.createDirectory(at: paths.devicesFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(devicesJSON.utf8).write(to: paths.devicesFile)
+        if let device {
+            let database = try testDatabase(in: paths.root)
+            try seedRow(database, .device, id: device.id, device.json)
+            try database.close()
         }
     }
 
@@ -115,10 +118,11 @@ private func rawDial(port: UInt16, headers: [String: String]) async -> (NWConnec
         await f.finish()
     }
 
-    @Test func olderDevicesFileLoadsAndItsDeviceConnectsThroughDaemonClient() async throws {
+    @Test func olderDeviceRowLoadsAndItsDeviceConnectsThroughDaemonClient() async throws {
         let key = Curve25519.KeyAgreement.PrivateKey()
         let b64 = key.publicKey.rawRepresentation.base64EncodedString()
-        let home = try Home(devicesJSON: #"{"version":1,"devices":[{"id":"d-aaaa0001","name":"Old","publicKey":"\#(b64)","addedAt":"2026-01-01T00:00:00Z"}]}"#)
+        let json = #"{"id":"d-aaaa0001","name":"Old","publicKey":"\#(b64)","addedAt":"2026-01-01T00:00:00Z"}"#
+        let home = try Home(device: (id: "d-aaaa0001", json: json))
         defer { home.temp.remove() }
         let daemon = try await home.daemon()
         try await daemon.start()

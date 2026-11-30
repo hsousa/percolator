@@ -37,7 +37,7 @@ import Testing
         #expect(await nextDevices(&events) == [kept.live(false)])
         #expect(disconnected.ids == [device.id])
         // Persisted.
-        let reloaded = DeviceStore(file: f.temp.url.appending(path: "remote/devices.json"))
+        let reloaded = DeviceStore(database: try testDatabase(in: f.temp.url))
         await reloaded.load()
         #expect(await reloaded.all() == [kept])
         await f.finish()
@@ -166,7 +166,7 @@ import Testing
     @Test func requestHandlerRoutesRemoteRequests() async throws {
         let m = try await ManagerFixture.make()
         defer { m.temp.remove() }
-        let devices = DeviceStore(file: m.temp.url.appending(path: "remote/devices.json"))
+        let devices = DeviceStore(database: m.database)
         await devices.load()
         let device = try await devices.add(name: "Phone", key: key(1))
         let remote = RemoteService(hostKey: nil, devices: devices, state: m.store)

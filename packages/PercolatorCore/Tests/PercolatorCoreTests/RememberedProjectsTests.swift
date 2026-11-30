@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+@_spi(Testing) import PercolatorStore
 import Testing
 @testable import PercolatorCore
 
@@ -34,7 +35,8 @@ private actor Seen {
         )
     }
 
-    private func remembered(_ f: ManagerFixture) -> Data? { try? Data(contentsOf: f.paths.rememberedProjectsFile) }
+    /// The stored rows' json, by path.
+    private func remembered(_ f: ManagerFixture) throws -> [String: String] { try storedRows(f.database, .rememberedProject) }
 
     // MARK: Restore
 
@@ -49,7 +51,7 @@ private actor Seen {
         _ = try await f.manager.setProjectTrust(SetTrustParams(projectID: project.id, hash: hash))
         _ = try await f.manager.setProjectDefault(SetProjectDefaultParams(projectID: project.id, provider: Self.codex, accountID: work.id))
         try await remove(f, project)
-        #expect(remembered(f) != nil)
+        #expect(try remembered(f).keys.sorted() == [f.repo.canonicalized.path])
 
         let again = try await f.manager.addProject(path: f.repo.path)
         #expect(again.id != project.id)
@@ -58,9 +60,7 @@ private actor Seen {
         #expect(again.defaultAccountID == work.id)
         #expect(again.defaultProvider == Self.codex)
         #expect(try await trust(f, again).state == .trusted)
-        let data = try #require(remembered(f))
-        let file = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect((file["projects"] as? [String: Any])?.isEmpty == true)
+        #expect(try remembered(f).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -162,43 +162,37 @@ private actor Seen {
     // MARK: Tolerant reads
 
     @Test(.timeLimit(.minutes(1)))
-    func aCorruptOrWronglyShapedFileIsEmptyAndRemovalStillWorks() async throws {
-        for garbage in [Data([0xFF, 0x00, 0xFE]), Data("[1,2]".utf8), Data(#"{"version":1,"projects":[]}"#.utf8), Data(#"{"projects":{}}"#.utf8)] {
+    func aCorruptOrWronglyShapedRowIsIgnoredAndRemovalReplacesIt() async throws {
+        for garbage in ["{not json", "[1,2]", "{}", #"{"name":"x"}"#] {
             let f = try await fixture(); defer { f.temp.remove() }
-            try garbage.write(to: f.paths.rememberedProjectsFile)
+            try seedRow(f.database, .rememberedProject, id: f.repo.canonicalized.path, garbage)
             let project = try await f.manager.addProject(path: f.repo.path)
             #expect(project.name == "snout")
             _ = try await f.manager.renameProject(ProjectRenameParams(projectID: project.id, name: "Renamed"))
             try await remove(f, project)
-            // The garbage was replaced by a valid file holding the new entry.
+            // The garbage was replaced by the new entry.
             let again = try await f.manager.addProject(path: f.repo.path)
             #expect(again.name == "Renamed")
         }
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func anUnreadableFileIsLeftAloneNotOverwritten() async throws {
-        guard getuid() != 0 else { return }
+    func anUnreadableTableFailsNeitherAddNorRemove() async throws {
         let f = try await fixture(); defer { f.temp.remove() }
-        let file = f.paths.rememberedProjectsFile
-        let content = Data(#"{"version":1,"projects":{}}"#.utf8)
-        try content.write(to: file)
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path) }
+        try f.database.dropTable(.rememberedProject)
         let project = try await f.manager.addProject(path: f.repo.path)
         try await remove(f, project)
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
-        #expect(remembered(f) == content)
+        #expect(await f.store.project(project.id) == nil)
+        #expect(await f.manager.rememberedProjects.entry(for: f.repo.canonicalized.path, caseInsensitive: false) == nil)
+        #expect(try await f.manager.addProject(path: f.repo.path).name == "snout")
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func anOversizedFileIsLeftAloneNotOverwritten() async throws {
-        let f = try await fixture(); defer { f.temp.remove() }
-        let big = Data(#"{"version":1,"projects":{},"pad":""#.utf8) + Data(repeating: 0x61, count: RememberedProjects.maxFileBytes) + Data(#""}"#.utf8)
-        try big.write(to: f.paths.rememberedProjectsFile)
-        let project = try await f.manager.addProject(path: f.repo.path)
-        try await remove(f, project)
-        #expect(remembered(f) == big)
+    @Test func withoutADatabaseNothingIsRemembered() async {
+        let store = RememberedProjects(database: nil)
+        await store.remember(path: "/a", entry: entry(account: "w"), caseInsensitive: false)
+        await store.clearAccount("w")
+        #expect(await store.entry(for: "/a", caseInsensitive: false) == nil)
+        await store.forget(path: "/a", caseInsensitive: false)
     }
 
     // MARK: Removal ordering
@@ -265,43 +259,27 @@ private actor Seen {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func oneBadEntryIsDroppedWithoutLosingTheOthers() async throws {
+    func oneBadRowIsDroppedWithoutLosingTheOthers() async throws {
         let f = try await fixture(); defer { f.temp.remove() }
         let path = f.repo.canonicalized.path
         let good = #"{"name":"Good","removedAt":"2026-01-01T00:00:00Z"}"#
         let huge = String(repeating: "x", count: 5000)
-        let file = """
-        {"version":1,"projects":{
-          "\(path)": \(good),
-          "/bad/type": {"name": 5, "removedAt": "2026-01-01T00:00:00Z"},
-          "/bad/empty": {"name": "", "removedAt": "2026-01-01T00:00:00Z"},
-          "/bad/huge": {"name": "\(huge)", "removedAt": "2026-01-01T00:00:00Z"},
-          "relative/path": \(good),
-          "/bad/date": {"name": "x", "removedAt": "yesterday"}
-        }}
-        """
-        try Data(file.utf8).write(to: f.paths.rememberedProjectsFile)
+        let bad = [
+            "/bad/json": "{not json",
+            "/bad/type": #"{"name":5,"removedAt":"2026-01-01T00:00:00Z"}"#,
+            "/bad/empty": #"{"name":"","removedAt":"2026-01-01T00:00:00Z"}"#,
+            "/bad/huge": #"{"name":"\#(huge)","removedAt":"2026-01-01T00:00:00Z"}"#,
+            "relative/path": good,
+            "/bad/date": #"{"name":"x","removedAt":"yesterday"}"#,
+        ]
+        for (key, json) in bad { try seedRow(f.database, .rememberedProject, id: key, json) }
+        try seedRow(f.database, .rememberedProject, id: path, good)
         let store = f.manager.rememberedProjects
-        for bad in ["/bad/type", "/bad/empty", "/bad/huge", "relative/path", "/bad/date"] {
-            #expect(await store.entry(for: bad, caseInsensitive: false) == nil)
+        for key in bad.keys {
+            #expect(await store.entry(for: key, caseInsensitive: false) == nil)
         }
         let again = try await f.manager.addProject(path: f.repo.path)
         #expect(again.name == "Good")
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aNewerVersionIsIgnoredAndNeverOverwritten() async throws {
-        let f = try await fixture(); defer { f.temp.remove() }
-        let path = f.repo.canonicalized.path
-        let newer = Data(#"{"version":2,"projects":{"\#(path)":{"name":"Future","removedAt":"2026-01-01T00:00:00Z"}}}"#.utf8)
-        try newer.write(to: f.paths.rememberedProjectsFile)
-        let project = try await f.manager.addProject(path: f.repo.path)
-        #expect(project.name == "snout")
-        try await remove(f, project)
-        #expect(remembered(f) == newer)
-        let again = try await f.manager.addProject(path: f.repo.path)
-        #expect(again.name == "snout")
-        #expect(remembered(f) == newer)
     }
 
     // MARK: Persistence and edges
@@ -317,7 +295,8 @@ private actor Seen {
         _ = try await reloaded.load()
         let manager = SessionManager(
             store: reloaded, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: f.paths), agents: f.agents,
-            terminals: f.terminals, accounts: f.accounts, paths: f.paths, hostID: ManagerFixture.host, now: { ManagerFixture.now }
+            terminals: f.terminals, accounts: f.accounts, paths: f.paths, database: f.database, hostID: ManagerFixture.host,
+            now: { ManagerFixture.now }
         )
         #expect(try await manager.addProject(path: f.repo.path).name == "Renamed")
     }
@@ -327,11 +306,11 @@ private actor Seen {
         let f = try await fixture(); defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
         await f.manager.rememberedProjects.remember(path: f.repo.canonicalized.path, entry: entry("Stale"), caseInsensitive: false)
-        let before = remembered(f)
+        let before = try remembered(f)
         let again = try await f.manager.addProject(path: f.repo.path)
         #expect(again.id == project.id)
         #expect(again.name == project.name)
-        #expect(remembered(f) == before)
+        #expect(try remembered(f) == before)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -352,9 +331,7 @@ private actor Seen {
     @Test(.timeLimit(.minutes(1)))
     func aFailedWriteOnRemoveDoesNotFailTheRemoval() async throws {
         let f = try await fixture(); defer { f.temp.remove() }
-        // A non-empty directory in the file's place: the atomic write can't replace it.
-        let blocker = f.paths.rememberedProjectsFile
-        try FileManager.default.createDirectory(at: blocker.appending(path: "inner"), withIntermediateDirectories: true)
+        try f.database.blockWrites(to: .rememberedProject)
         let project = try await f.manager.addProject(path: f.repo.path)
         try await remove(f, project)
         #expect(await f.store.project(project.id) == nil)

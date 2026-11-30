@@ -13,32 +13,36 @@ struct SlotUse: Sendable {
 }
 
 /// The worktree pool (#748, ADR 0015): stable `ptr-NN` folders reused across sessions so build caches stay warm.
-/// State per project in `worktree-pool.json`; held = `releasedAt == nil`. All pool mutations run on the actor without an
-/// await between reading and writing the slot list, and the file is written synchronously, so writes never reorder.
+/// State per project in the daemon database; held = `releasedAt == nil`. All pool mutations run on the actor without an
+/// await between reading and writing the slot list, and the rows are written synchronously, so writes never reorder.
 extension SessionManager {
     static let poolMaintenanceInterval: Duration = .seconds(24 * 60 * 60)
 
-    private func poolFile(_ project: ProjectID) -> URL {
-        WorktreePoolFile.url(in: paths.projectDirectory(project))
-    }
-
-    /// The project's slots (loaded from disk once).
+    /// The project's slots (loaded from the database once).
     func poolSlots(_ project: ProjectID) -> [WorktreePoolSlot] {
         if let slots = worktreePools[project] { return slots }
-        let slots = WorktreePoolFile.load(poolFile(project))
+        var slots: [WorktreePoolSlot] = []
+        do {
+            slots = try WorktreePool.load(project, from: database)
+        } catch {
+            unreadPools.insert(project)
+            Self.logger.error("Couldn't read the worktree pool of \(project, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
         worktreePools[project] = slots
         return slots
     }
 
-    /// Replaces the project's slots in memory and on disk. A failed write is logged: memory stays authoritative, and the
-    /// next start reconciles the file against git.
+    /// Replaces the project's slots in memory and in the database. A failed write is logged: memory stays authoritative, and the
+    /// next start reconciles the rows against git.
     func setPoolSlots(_ slots: [WorktreePoolSlot], for project: ProjectID) {
         guard slots != poolSlots(project) else { return }
         worktreePools[project] = slots
-        do {
-            try WorktreePoolFile.save(slots, to: poolFile(project))
-        } catch {
-            Self.logger.error("Couldn't save the worktree pool of \(project, privacy: .public): \(String(describing: error), privacy: .public)")
+        if !unreadPools.contains(project) {
+            do {
+                try WorktreePool.save(slots, for: project, to: database)
+            } catch {
+                Self.logger.error("Couldn't save the worktree pool of \(project, privacy: .public): \(String(describing: error), privacy: .public)")
+            }
         }
         schedulePoolCountsPublish(project)
     }
@@ -117,10 +121,10 @@ extension SessionManager {
         let taken = Set(slots.map(\.path)).union(retiredSlotPaths)
             .union(registered.map { URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path })
         var number = 1
-        var directory = root.appending(path: WorktreePoolFile.slotName(number), directoryHint: .isDirectory)
+        var directory = root.appending(path: WorktreePool.slotName(number), directoryHint: .isDirectory)
         while FileManager.default.fileExists(atPath: directory.path) || taken.contains(directory.canonicalized.path) {
             number += 1
-            directory = root.appending(path: WorktreePoolFile.slotName(number), directoryHint: .isDirectory)
+            directory = root.appending(path: WorktreePool.slotName(number), directoryHint: .isDirectory)
         }
         if reserve {
             let path = directory.canonicalized.path
@@ -348,7 +352,7 @@ extension SessionManager {
             let known = Set(poolSlots(project.id).map(\.path))
             let candidates = listed.filter { path in
                 let url = URL(fileURLWithPath: path, isDirectory: true)
-                return known.contains(path) || (url.deletingLastPathComponent().path == root && WorktreePoolFile.isSlotName(url.lastPathComponent))
+                return known.contains(path) || (url.deletingLastPathComponent().path == root && WorktreePool.isSlotName(url.lastPathComponent))
             }
             var dirty = Set<String>()
             for path in candidates.sorted() where !live.contains(path) && FileManager.default.fileExists(atPath: path) {
@@ -448,7 +452,7 @@ extension SessionManager {
     /// worktree folder. Legacy name-derived folders never match.
     private func isPrunedSlot(_ path: String, of project: Project) async -> Bool {
         let url = URL(fileURLWithPath: path, isDirectory: true)
-        guard WorktreePoolFile.isSlotName(url.lastPathComponent), !FileManager.default.fileExists(atPath: path),
+        guard WorktreePool.isSlotName(url.lastPathComponent), !FileManager.default.fileExists(atPath: path),
               let root = try? await worktreeRoot(for: project, config: configs.config(for: project)) else { return false }
         return url.deletingLastPathComponent().canonicalized.path == root.canonicalized.path
     }

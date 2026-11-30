@@ -16,11 +16,11 @@ struct CodexLoginFixture {
         let temp = try TempDir()
         let accounts = AccountStore(
             root: temp.url.appending(path: "accounts", directoryHint: .isDirectory),
-            sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
+            database: try testDatabase(in: temp.url), sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
             sharedClaudeJSON: temp.url.appending(path: "claude.json"),
             sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
-        try await accounts.load()
+        await accounts.load()
         return CodexLoginFixture(temp: temp, accounts: accounts, fake: try FakeCodex.make(in: temp.url), registry: ProcessGroupRegistry())
     }
 

@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+@_spi(Testing) import PercolatorStore
 import Testing
 @testable import PercolatorCore
 
@@ -18,7 +19,7 @@ import Testing
     @Test func createLinksOnlyTheSharedConfigRulesAndSkills() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         try sharedFiles(f)
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let account = try await s.create(label: "Work", provider: .codex)
         let directory = await s.credentialDirectory(account.id)
         for name in ["config.toml", "rules", "skills"] {
@@ -31,7 +32,7 @@ import Testing
 
     @Test func aMissingSharedDirectorySeedsNothingAndStillCreates() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let account = try await s.create(label: "Work", provider: .codex)
         let directory = await s.credentialDirectory(account.id)
         #expect(try fm.contentsOfDirectory(atPath: directory.path).isEmpty)
@@ -40,7 +41,7 @@ import Testing
     @Test func onlyTheSharedEntriesThatExistAreLinked() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         try sharedFiles(f, ["config.toml"], directories: [])
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let account = try await s.create(label: "Work", provider: .codex)
         let directory = await s.credentialDirectory(account.id)
         #expect(try fm.contentsOfDirectory(atPath: directory.path).sorted() == ["config.toml"])
@@ -49,7 +50,7 @@ import Testing
     @Test func danglingAndRetargetedLinksAreDroppedAndRelinked() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         try sharedFiles(f, ["config.toml"], directories: [])
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let account = try await s.create(label: "Work", provider: .codex)
         let directory = await s.credentialDirectory(account.id)
         // rules: dangling link to a shared entry that never existed; config.toml: points elsewhere; auth.json: a link.
@@ -67,7 +68,7 @@ import Testing
     @Test func aLinkWhoseSharedTargetWasRemovedIsDropped() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         try sharedFiles(f, ["config.toml"], directories: [])
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let account = try await s.create(label: "Work", provider: .codex)
         let directory = await s.credentialDirectory(account.id)
         try fm.removeItem(at: f.sharedCodex.appending(path: "config.toml"))
@@ -78,7 +79,7 @@ import Testing
     @Test func aRealFileOrDirectoryIsNeverOverwritten() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         try sharedFiles(f)
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let account = try await s.create(label: "Work", provider: .codex)
         let directory = await s.credentialDirectory(account.id)
         try fm.removeItem(at: directory.appending(path: "config.toml"))
@@ -96,7 +97,7 @@ import Testing
     @Test func ensureIsIdempotentAndKeepsTheModeAndLinks() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         try sharedFiles(f)
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let account = try await s.create(label: "Work", provider: .codex)
         let directory = await s.credentialDirectory(account.id)
         let first = try fm.contentsOfDirectory(atPath: directory.path).sorted()
@@ -109,7 +110,7 @@ import Testing
     @Test func repeatedEnsuresAfterDeletingTheDirectoryRecreateItConsistently() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         try sharedFiles(f)
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let account = try await s.create(label: "Work", provider: .codex)
         let directory = await s.credentialDirectory(account.id)
         try fm.removeItem(at: directory)
@@ -123,7 +124,7 @@ import Testing
     @Test func unsafeOrUnknownIDsAreRefusedAndCreateNothing() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         try sharedFiles(f)
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         for id in ["../escape", "a/b", "..", "", "ghost", Account.defaultID, "default:codex"] {
             await expectAccountError(.accountUnavailable) { try await s.ensureConfigDir(id) }
         }
@@ -134,9 +135,9 @@ import Testing
     @Test func aCreateThatFailsAfterTheDirectoryExistsRemovesItAndRegistersNothing() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         try sharedFiles(f)
-        // A directory where accounts.json belongs: seeding succeeds, saving the registry fails.
-        try fm.createDirectory(at: f.root.appending(path: "accounts.json"), withIntermediateDirectories: true)
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
+        // Seeding succeeds, saving the registry fails.
+        try f.database.blockWrites(to: .account)
         await #expect(throws: (any Error).self) { try await s.create(label: "Work", provider: .codex) }
         #expect(await s.list().isEmpty)
         #expect(!fm.fileExists(atPath: f.root.appending(path: "codex/work").path))
@@ -148,7 +149,7 @@ import Testing
         let f = try AccountFixture(); defer { f.cleanup() }
         try sharedFiles(f)
         try Data("x".utf8).write(to: f.sharedCodex.appending(path: "skills/one.md"))
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let account = try await s.create(label: "Work", provider: .codex)
         let directory = await s.credentialDirectory(account.id)
         #expect(isLink(directory.appending(path: "skills")))
@@ -162,7 +163,7 @@ import Testing
     @Test func claudeSeedingIsUnchangedByCodexSeeding() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         try sharedFiles(f)
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let claude = try await s.create(label: "Claude work")
         let config = await s.configDirectory(claude.id)
         #expect(try fm.destinationOfSymbolicLink(atPath: config.appending(path: "settings.json").path) == f.shared.appending(path: "settings.json").path)

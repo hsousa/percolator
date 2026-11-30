@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PercolatorProtocol
+@_spi(Testing) import PercolatorStore
 @testable import PercolatorCore
 
 /// Opens once; every waiter (before or after) goes on.
@@ -74,6 +75,42 @@ private actor HookRecorder {
         #expect(await f.store.sessions(in: project.id).isEmpty)
         #expect(await f.store.session(old.id) == nil)
         #expect(!FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func removingAProjectDeletesItsPoolAndTrustedFileRowsOnly() async throws {
+        let f = try await ManagerFixture.make(worktreeReuse: true)
+        defer { f.temp.remove() }
+        try "{}".write(to: f.repo.appending(path: ".mcp.json"), atomically: true, encoding: .utf8)
+        try await GitFixture.commitAll("mcp", in: f.repo)
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let status = try await f.manager.projectTrust(ProjectTarget(projectID: project.id))
+        _ = try await f.manager.setProjectTrust(SetTrustParams(projectID: project.id, hash: status.hash))
+        _ = try await f.manager.createSession(
+            SessionCreateParams(projectID: project.id, name: "pooled", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        try seedRow(f.database, .worktreeSlot, owner: "other", id: "/other/ptr-01", #"{"path":"/other/ptr-01"}"#)
+        try seedRow(f.database, .trustedFiles, id: "other", #"{"files":[]}"#)
+        #expect(try storedRows(f.database, .worktreeSlot, owner: project.id.local).count == 1)
+        #expect(try storedRows(f.database, .trustedFiles).keys.sorted() == ["other", project.id.local].sorted())
+
+        _ = try await remove(f, project.id, force: true)
+        await f.manager.waitForWorktreeCleanups(project.id)
+        #expect(try storedRows(f.database, .worktreeSlot, owner: project.id.local).isEmpty)
+        #expect(try storedRows(f.database, .worktreeSlot).keys.sorted() == ["/other/ptr-01"])
+        #expect(try storedRows(f.database, .trustedFiles).keys.sorted() == ["other"])
+    }
+
+    /// The rows are cleanup: failing to delete them never fails a committed removal.
+    @Test(.timeLimit(.minutes(1)))
+    func aRemovalSucceedsWhenItsRowsCantBeDeleted() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        try seedRow(f.database, .worktreeSlot, owner: project.id.local, id: "/gone/ptr-01", #"{"path":"/gone/ptr-01"}"#)
+        try f.database.blockWrites(to: .worktreeSlot)
+        _ = try await remove(f, project.id, force: true)
+        #expect(await f.store.project(project.id) == nil)
+        #expect(try storedRows(f.database, .worktreeSlot, owner: project.id.local).count == 1)
     }
 
     @Test(.timeLimit(.minutes(1)))

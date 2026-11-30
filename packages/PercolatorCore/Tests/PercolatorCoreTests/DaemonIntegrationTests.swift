@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PercolatorProtocol
+import PercolatorStore
 import PercolatorClient
 @testable import PercolatorCore
 
@@ -32,10 +33,10 @@ import PercolatorClient
 
         await daemon.stop()
         let accounts = AccountStore(
-            root: paths.accountsRoot, sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
+            root: paths.accountsRoot, database: try testDatabase(in: paths.root), sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
             sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
-        try await accounts.load()
+        await accounts.load()
         #expect(await accounts.account(work.id) != nil)
     }
 
@@ -213,13 +214,15 @@ import PercolatorClient
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createRoot()
+        let database = try testDatabase(in: paths.root)
         let accounts = AccountStore(
-            root: paths.accountsRoot, sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
+            root: paths.accountsRoot, database: database, sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
             sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
-        try await accounts.load()
+        await accounts.load()
         let work = try await accounts.create(label: "Work")
         _ = try await accounts.setDefault(work.id)
+        try database.close()
 
         let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await daemon.start()

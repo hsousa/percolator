@@ -217,7 +217,7 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
     }
 
     /// config.json -> Daemon -> an unknown device pairs, approved by a local client -> the device's hello is welcomed.
-    /// A restarted daemon knows the device (devices.json) and presents the same host key.
+    /// A restarted daemon knows the device (its database row) and presents the same host key.
     @Test func remoteDevicePairsAndIsKnownAfterARestart() async throws {
         let home = try DaemonHome(config: DaemonHome.remoteConfig())
         defer { home.temp.remove() }

@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import OSLog
 import PercolatorProtocol
+internal import PercolatorStore
 import Synchronization
 
 public enum DaemonError: Error, Equatable, Sendable, LocalizedError {
@@ -255,9 +256,13 @@ public final class Daemon: Sendable {
         let hub = EventHub()
         let store = StateStore(paths: paths, hub: hub)
         try await store.load()
+        let owners = ConversationLog.owners(in: store)
+        // Off the cooperative pool: `quick_check`, migrations, maybe a backup restore read the whole file.
+        let conversations = await BlockingIO.runToCompletion { ConversationLog.open(paths: paths, owner: owners) }
+        let database = conversations.database
         let attachmentService = AttachmentService.make(paths: paths, host: hostID, sessions: store)
-        let accounts = try await Self.loadAccounts(paths: paths, store: store)
-        let hostCache = HostCacheStore(url: paths.claudeCacheFile, state: store, isKnownAccount: { id in
+        let accounts = await Self.loadAccounts(paths: paths, database: database, store: store)
+        let hostCache = HostCacheStore(database: database, state: store, isKnownAccount: { id in
             await accounts.account(id) != nil
         })
         await hostCache.load()
@@ -272,9 +277,6 @@ public final class Daemon: Sendable {
             xcslotBinary: xcslotBinary, loader: loader
         )
         let toolTokens = ToolTokenRegistry()
-        let owners = ConversationLog.owners(in: store)
-        // Off the cooperative pool: `quick_check`, migrations, maybe a backup restore read the whole file.
-        let conversations = await BlockingIO.runToCompletion { ConversationLog.open(paths: paths, owner: owners) }
         let agents = AgentSupervisor(
             store: store, accounts: accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: base, registry: registry, paths: paths, hostCache: hostCache, providers: providers, knownEnvironment: knownBase,
@@ -327,7 +329,7 @@ public final class Daemon: Sendable {
         let simulatorUses = await Self.makeSimulatorUses(simulators, store: store, root: paths.simulatorState)
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
-            terminals: terminals, accounts: accounts, paths: paths, hostID: hostID,
+            terminals: terminals, accounts: accounts, paths: paths, database: database, hostID: hostID,
             cleaner: Self.makeCleaner(
                 environment: storeEnvironment, registry: simRegistry, simulators: simulators, uses: simulatorUses, store: store)
         )
@@ -370,7 +372,7 @@ public final class Daemon: Sendable {
             hostCache: hostCache, probers: probers, providers: providers, systemAccountStatus: systemAccountStatus
         )
         let remoteConfig = loader.load(repositoryRoot: nil).config.remote
-        let remote = await Self.makeRemote(paths: paths, config: remoteConfig, store: store) {
+        let remote = await Self.makeRemote(paths: paths, database: database, config: remoteConfig, store: store) {
             HostName.resolve(configured: loader.load(repositoryRoot: nil).config.hostName, computerName: hostSettingsProbes.computerName())
         }
         // One gate for every hello, local and remote, so an overridden protocol version is stated the same everywhere.
@@ -385,7 +387,7 @@ public final class Daemon: Sendable {
         let browserMedia = await browser.media
         let portDiscovery = Self.makePorts(agents: agents, terminals: terminals)
         let notifier = Self.makeNotifier(store: store, hub: hub, terminals: terminals)
-        await Self.installBrowserApprovals(on: browser, store: store, paths: paths, ports: portDiscovery,
+        await Self.installBrowserApprovals(on: browser, store: store, paths: paths, database: database, ports: portDiscovery,
             notify: { [weak notifier] request in await notifier?.browserApprovalNotification(request: request) })
         let vmImages = xcslotBinary.map { binary in
             VMImageSetup(
@@ -553,10 +555,10 @@ public final class Daemon: Sendable {
     /// Per-site browser approval (#321): one grant store under the daemon's home, prompts published to every connection.
     /// `notify` raises the host notification (`HostNotifier.browserApprovalNotification`); loopback lookup: `BrowserApprovals.discoveredLoopback(via:)`.
     private static func installBrowserApprovals(
-        on browser: BrowserService, store: StateStore, paths: PercolatorPaths, ports: any PortSubscribing,
+        on browser: BrowserService, store: StateStore, paths: PercolatorPaths, database: DaemonDatabase?, ports: any PortSubscribing,
         notify: @escaping BrowserApprovals.Notify
     ) async {
-        let grants = BrowserGrantStore(url: paths.browserGrantsFile)
+        let grants = BrowserGrantStore(database: database)
         let approvals = BrowserApprovals(
             store: grants, publish: { await store.publishNotice($0) }, notify: notify,
             discoveredLoopback: BrowserApprovals.discoveredLoopback(via: ports),
@@ -609,15 +611,16 @@ public final class Daemon: Sendable {
     }
 
     /// The account store over the user's shared Claude/Codex config, loaded and mirrored into `store`.
-    private static func loadAccounts(paths: PercolatorPaths, store: StateStore) async throws -> AccountStore {
+    private static func loadAccounts(paths: PercolatorPaths, database: DaemonDatabase?, store: StateStore) async -> AccountStore {
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         let accounts = AccountStore(
             root: paths.accountsRoot,
+            database: database,
             sharedClaudeDirectory: home.appending(path: ".claude", directoryHint: .isDirectory),
             sharedClaudeJSON: home.appending(path: ".claude.json"),
             sharedCodexDirectory: home.appending(path: ".codex", directoryHint: .isDirectory)
         )
-        try await accounts.load()
+        await accounts.load()
         let listing = await accounts.listing()
         await store.setAccounts(listing.accounts, defaultAccountIDs: listing.defaultAccountIDs, revision: listing.revision)
         return accounts
@@ -856,7 +859,7 @@ public final class Daemon: Sendable {
     /// that can't be read, a `remote/` that can't be made private, or remote access on without a bind address leaves
     /// remote connections refused (status says why) and never stops the local daemon.
     private static func makeRemote(
-        paths: PercolatorPaths, config: ResolvedRemote, store: StateStore, hostName: @escaping @Sendable () -> String
+        paths: PercolatorPaths, database: DaemonDatabase?, config: ResolvedRemote, store: StateStore, hostName: @escaping @Sendable () -> String
     ) async -> RemoteService {
         var rootFailure: String?
         do {
@@ -865,7 +868,7 @@ public final class Daemon: Sendable {
             rootFailure = "remote access is off: \(paths.remoteRoot.path) can't be made private (\(String(describing: error)))"
             logger.error("\(rootFailure ?? "", privacy: .public)")
         }
-        let devices = DeviceStore(file: paths.devicesFile)
+        let devices = DeviceStore(database: database)
         await devices.load()
         let enabled = config.enabled
         var hostKey: Curve25519.KeyAgreement.PrivateKey?

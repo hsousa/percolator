@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+internal import PercolatorStore
 import os
 
 /// Removing a project (#242): its work stops, its state folder and archived history go. The project folder is never
@@ -97,6 +98,8 @@ extension SessionManager {
             throw ProtocolError(code: .internalError, message: "Couldn't remove \(project.name): \(error.localizedDescription)")
         }
         worktreePools[id] = nil
+        unreadPools.remove(id)
+        forgetProjectRows(id)
         // After the commit (a failed one keeps the project, so its history too); `forget` above flushed open turns first.
         await agents.conversations.deleteConversations(projectID: id)
         dropDiskUsage(id)
@@ -105,6 +108,18 @@ extension SessionManager {
         IconThumbnailCache(root: paths.iconCacheRoot).removeProject(id)
         await sessionsRemoved?(sessions.map(\.id))
         return ProjectRemoval(projectID: id, keptWorktrees: kept)
+    }
+
+    /// The removed project's pool slots and trust review list (a re-added folder starts without them).
+    private func forgetProjectRows(_ id: ProjectID) {
+        do {
+            try database?.writeEntities { writer in
+                try writer.replace(.worktreeSlot, owner: id.local, with: [])
+                try writer.delete(.trustedFiles, id: id.local)
+            }
+        } catch {
+            Self.logger.error("Couldn't delete the rows of \(id, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
     }
 
     /// The owned worktrees still on disk (live or archived sessions, each path once): one whose branch Percolator made

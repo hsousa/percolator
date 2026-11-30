@@ -12,7 +12,7 @@ import PercolatorProtocol
 
         static func make(remote current: ResolvedRemote? = nil) async throws -> Rig {
             let f = try await ManagerFixture.make()
-            let devices = DeviceStore(file: f.temp.url.appending(path: "remote/devices.json"))
+            let devices = DeviceStore(database: f.database)
             await devices.load()
             let remote = RemoteService(hostKey: nil, devices: devices, state: f.store, current: current)
             let handler = RequestHandler(

@@ -1,6 +1,7 @@
 import Foundation
 import os
 import PercolatorProtocol
+internal import PercolatorStore
 
 /// Owns project registration and the session lifecycle (create, archive, reconcile).
 public actor SessionManager {
@@ -21,6 +22,7 @@ public actor SessionManager {
     private let terminals: TerminalSupervisor
     let accounts: AccountStore
     let paths: PercolatorPaths
+    let database: DaemonDatabase?
     /// Settings of removed projects, restored when the folder is added again (#250).
     nonisolated let rememberedProjects: RememberedProjects
     let hostID: HostID
@@ -111,8 +113,10 @@ public actor SessionManager {
     /// Per project, the newest background cleanup (prune, branch delete, trash deletion); each waits for the one before.
     var worktreeCleanups: [ProjectID: (token: UInt64, task: Task<Void, Never>)] = [:]
     var nextCleanupToken: UInt64 = 0
-    /// Per project, the worktree pool's slots (#748), loaded lazily from `worktree-pool.json` (`+WorktreePool`).
+    /// Per project, the worktree pool's slots (#748), loaded lazily from the database (`+WorktreePool`).
     var worktreePools: [ProjectID: [WorktreePoolSlot]] = [:]
+    /// Projects whose pool rows couldn't be read: held in memory this run, never written over the rows.
+    var unreadPools: Set<ProjectID> = []
     /// The newest `Project.worktreePool` publish (#750); each waits for the one before (`schedulePoolCountsPublish`).
     var poolCountsTail: Task<Void, Never>?
     /// Slot paths removed from a pool since start: never a new slot's path again this run, since their background
@@ -172,6 +176,7 @@ public actor SessionManager {
         terminals: TerminalSupervisor,
         accounts: AccountStore,
         paths: PercolatorPaths,
+        database: DaemonDatabase?,
         hostID: HostID,
         cleaner: (any WorktreeArtifactCleaning)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
@@ -189,9 +194,10 @@ public actor SessionManager {
         self.terminals = terminals
         self.accounts = accounts
         self.paths = paths
+        self.database = database
         self.worktreeTrash = WorktreeTrash(root: paths.worktreeTrashRoot)
         self.disposableSweeper = DisposableSweeper(now: now)
-        self.rememberedProjects = RememberedProjects(url: paths.rememberedProjectsFile)
+        self.rememberedProjects = RememberedProjects(database: database)
         self.hostID = hostID
         self.now = now
     }
@@ -310,12 +316,16 @@ public actor SessionManager {
         return stored
     }
 
+    private func trustedFileCopies(_ project: ProjectID) -> TrustedFileCopies {
+        TrustedFileCopies(project: project, projectDirectory: paths.projectDirectory(project), database: database)
+    }
+
     /// Records an approval's Claude files (`files`, pinned as `trustHash`), or forgets them on a revoke (nil). A failure
     /// only costs the next review its diff: trust is the hash, already saved.
     private func keepApprovedFiles(
         _ files: (items: [TrustItem], contents: [String: Data])?, of project: Project, trustHash: String?
     ) async {
-        let copies = TrustedFileCopies(projectDirectory: paths.projectDirectory(project.id))
+        let copies = trustedFileCopies(project.id)
         let failure: String? = await BlockingIO.runToCompletion {
             do {
                 if let files {
@@ -335,7 +345,7 @@ public actor SessionManager {
 
     /// A re-pin moved the shared hash without changing the Claude files: their review copies follow it.
     func rebindApprovedFiles(of project: Project, from old: String?, to new: String?) async {
-        let copies = TrustedFileCopies(projectDirectory: paths.projectDirectory(project.id))
+        let copies = trustedFileCopies(project.id)
         let failure: String? = await BlockingIO.runToCompletion {
             do {
                 try copies.rebind(from: old, to: new)
@@ -358,7 +368,7 @@ public actor SessionManager {
             throw ProtocolError(code: .invalidRequest, message: "\(params.file) isn't a file trust reviews")
         }
         let root = URL(fileURLWithPath: project.path, isDirectory: true)
-        let copies = TrustedFileCopies(projectDirectory: paths.projectDirectory(project.id))
+        let copies = trustedFileCopies(project.id)
         // A project with no approval has no approved version, whatever a stale record says; a record is read only for
         // the hash it was written for.
         let approved = project.trustedConfigHash != nil || project.trustedLocalHash != nil

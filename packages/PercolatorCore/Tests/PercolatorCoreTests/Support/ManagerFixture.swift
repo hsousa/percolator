@@ -1,11 +1,14 @@
 import Foundation
 import PercolatorProtocol
+import PercolatorStore
 @testable import PercolatorCore
 
 struct ManagerFixture {
     let temp: TempDir
     let paths: PercolatorPaths
     let store: StateStore
+    /// The one connection to `paths.databaseFile` every store of this fixture shares.
+    let database: DaemonDatabase
     let hub: EventHub
     let agents: AgentSupervisor
     /// The agents' account registry, linking accounts' config directories to `claudeHome`.
@@ -61,13 +64,14 @@ struct ManagerFixture {
         let hub = EventHub()
         let store = StateStore(paths: paths, hub: hub, upsertWindow: upsertWindow)
         let home = temp.url.path
+        let conversations = recordConversations ? ConversationLog.open(paths: paths, owner: ConversationLog.owners(in: store)) : nil
+        let database = try conversations?.database ?? testDatabase(in: paths.root)
         let accounts = AccountStore(
-            root: paths.accountsRoot, sharedClaudeDirectory: claudeHome, sharedClaudeJSON: temp.url.appending(path: "claude.json"),
+            root: paths.accountsRoot, database: database, sharedClaudeDirectory: claudeHome, sharedClaudeJSON: temp.url.appending(path: "claude.json"),
             sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
-        try await accounts.load()
+        await accounts.load()
         let attachmentStore = AttachmentStore(paths: paths, host: host)
-        let conversations = recordConversations ? ConversationLog.open(paths: paths, owner: ConversationLog.owners(in: store)) : nil
         let agents = AgentSupervisor(
             store: store,
             accounts: accounts,
@@ -105,13 +109,13 @@ struct ManagerFixture {
         if let messageClock { messageElapsed = { messageClock.now.offset } }
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
-            terminals: terminals, accounts: accounts, paths: paths, hostID: host, cleaner: cleaner, now: { now },
+            terminals: terminals, accounts: accounts, paths: paths, database: database, hostID: host, cleaner: cleaner, now: { now },
             messageElapsed: messageElapsed
         )
         await manager.installQueueHooks()
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         return ManagerFixture(
-            temp: temp, paths: paths, store: store, hub: hub, agents: agents, accounts: accounts, terminals: terminals, shell: shell, registry: registry, manager: manager,
+            temp: temp, paths: paths, store: store, database: database, hub: hub, agents: agents, accounts: accounts, terminals: terminals, shell: shell, registry: registry, manager: manager,
             repo: repo, fake: fake, claudeHome: claudeHome, attachmentStore: attachmentStore
         )
     }

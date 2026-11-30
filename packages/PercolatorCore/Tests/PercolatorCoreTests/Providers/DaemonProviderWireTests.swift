@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PercolatorProtocol
+import PercolatorStore
 import PercolatorClient
 @testable import PercolatorCore
 
@@ -207,11 +208,13 @@ import PercolatorClient
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aLegacyCacheFileShowsAsClaudesCatalogAndCommands() async throws {
+    func storedCacheRowsShowInTheWelcomeAsClaudesCatalogAndCommands() async throws {
         let r = try rig()
         defer { r.temp.remove() }
-        let legacy = #"{"version":1,"usage":{},"modelCatalog":[{"value":"old-model","displayName":"Old"}],"slashCommands":["old-cmd"]}"#
-        try Data(legacy.utf8).write(to: r.paths.claudeCacheFile)
+        let database = try testDatabase(in: r.paths.root)
+        try seedRow(database, .hostCache, owner: "catalog", id: "claude", #"[{"value":"old-model","displayName":"Old"}]"#)
+        try seedRow(database, .hostCache, owner: "slashCommands", id: "claude", #"["old-cmd"]"#)
+        try database.close()
         let daemon = try await r.daemon()
         defer { await daemon.stop() }
         let (client, welcome) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)

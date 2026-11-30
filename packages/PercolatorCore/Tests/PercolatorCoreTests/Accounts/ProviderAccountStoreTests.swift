@@ -1,120 +1,88 @@
 import Foundation
 import PercolatorProtocol
+import PercolatorStore
 import Testing
 @testable import PercolatorCore
 
-/// Per-provider accounts and defaults (#221) in `AccountStore`: the `defaultAccountIDs` map, its legacy Claude key,
-/// provider-matched defaults and the `accounts/<provider>/<id>` layout.
+/// Per-provider accounts and defaults (#221) in `AccountStore`: the stored default rows, provider-matched defaults and the
+/// `accounts/<provider>/<id>` layout.
 @Suite(.timeLimit(.minutes(1))) struct ProviderAccountStoreTests {
     private static let codex: ProviderID = "codex"
 
-    private func writeFile(_ f: AccountFixture, _ json: String) throws {
-        try FileManager.default.createDirectory(at: f.root, withIntermediateDirectories: true)
-        try Data(json.utf8).write(to: f.root.appending(path: "accounts.json"))
-    }
-
-    private func accountJSON(id: String, provider: String? = nil) -> String {
+    private func seedAccount(_ f: AccountFixture, id: String, provider: String? = nil) throws {
         let providerPart = provider.map { #","provider":"\#($0)""# } ?? ""
-        return #"{"id":"\#(id)"\#(providerPart),"label":"\#(id)","needsReauth":false,"createdAt":"2026-01-01T00:00:00Z"}"#
+        try seedRow(f.database, .account, id: id, #"{"id":"\#(id)"\#(providerPart),"label":"\#(id)","needsReauth":false,"createdAt":"2026-01-01T00:00:00Z"}"#)
     }
 
-    private func raw(_ f: AccountFixture) throws -> [String: Any] {
-        let data = try Data(contentsOf: f.root.appending(path: "accounts.json"))
-        return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    private func seedDefault(_ f: AccountFixture, _ provider: String, _ json: String) throws {
+        try seedRow(f.database, .accountDefault, id: provider, json)
     }
 
     // MARK: Loading
 
-    @Test func anOldFileWithOnlyTheLegacyKeyLoadsAsClaudes() async throws {
-        let f = try AccountFixture(); defer { f.cleanup() }
-        try writeFile(f, #"{"version":1,"accounts":[\#(accountJSON(id: "work"))],"retiredIDs":[],"defaultAccountID":"work"}"#)
-        let s = f.store(); try await s.load()
-        #expect(await s.defaultAccountID == "work")
-        #expect(await s.defaultAccountIDs == [.claude: "work"])
-        #expect(await s.defaultAccountID(for: Self.codex) == nil)
-        #expect(await s.listing().defaultAccountID == "work")
-    }
-
-    @Test func theMapWinsOverTheLegacyKeyForClaude() async throws {
-        let f = try AccountFixture(); defer { f.cleanup() }
-        try writeFile(f, #"""
-        {"version":1,"accounts":[\#(accountJSON(id: "a")),\#(accountJSON(id: "b")),\#(accountJSON(id: "c", provider: "codex"))],
-         "defaultAccountID":"a","defaultAccountIDs":{"claude":"b","codex":"c"}}
-        """#)
-        let s = f.store(); try await s.load()
-        #expect(await s.defaultAccountIDs == [.claude: "b", Self.codex: "c"])
-    }
-
     @Test func aDefaultStoredAsDefaultIsDroppedAndADanglingOneLoadsAsStored() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        try writeFile(f, #"{"version":1,"accounts":[],"defaultAccountID":"default","defaultAccountIDs":{"codex":"default","claude":"ghost"}}"#)
-        let s = f.store(); try await s.load()
-        // The map's Claude entry is kept as stored, even though no such account exists.
+        try seedDefault(f, "codex", #""default""#)
+        try seedDefault(f, "claude", #""ghost""#)
+        let s = f.store(); await s.load()
+        // Claude's row is kept as stored, even though no such account exists.
         #expect(await s.defaultAccountIDs == [.claude: "ghost"])
         #expect(await s.defaultAccountID(for: Self.codex) == nil)
+        #expect(await s.listing().defaultAccountID == "ghost")
     }
 
-    @Test func aMalformedMapIsIgnoredAndTheLegacyKeyStillApplies() async throws {
+    @Test func aMalformedDefaultRowIsIgnoredAndTheOthersStillApply() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        try writeFile(f, #"{"version":1,"accounts":[],"defaultAccountID":"work","defaultAccountIDs":["claude","work"]}"#)
-        let s = f.store(); try await s.load()
+        try seedDefault(f, "codex", "7")
+        try seedDefault(f, "claude", #""work""#)
+        let s = f.store(); await s.load()
         #expect(await s.defaultAccountIDs == [.claude: "work"])
-
-        try writeFile(f, #"{"version":1,"accounts":[],"defaultAccountIDs":{"codex":7}}"#)
-        try await s.load()
-        #expect(await s.defaultAccountIDs.isEmpty)
     }
 
     @Test func accountsWithAnUnsafeProviderAreDroppedOnLoad() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        try writeFile(f, #"""
-        {"version":1,"accounts":[\#(accountJSON(id: "ok", provider: "codex")),\#(accountJSON(id: "evil", provider: "../x")),
-        \#(accountJSON(id: "empty", provider: ""))]}
-        """#)
-        let s = f.store(); try await s.load()
+        try seedAccount(f, id: "ok", provider: "codex")
+        try seedAccount(f, id: "evil", provider: "../x")
+        try seedAccount(f, id: "empty", provider: "")
+        let s = f.store(); await s.load()
         #expect(await s.list().map(\.id) == ["ok"])
     }
 
     // MARK: Writing
 
-    @Test func claudesDefaultIsWrittenToTheMapAndTheLegacyKey() async throws {
+    @Test func claudesDefaultIsStoredUnderItsProvider() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let work = try await s.create(label: "Work")
         try await s.setDefault(work.id)
-        let object = try raw(f)
-        #expect(object["defaultAccountID"] as? String == work.id)
-        #expect(object["defaultAccountIDs"] as? [String: String] == ["claude": work.id])
+        #expect(try storedRows(f.database, .accountDefault) == ["claude": #""work""#])
     }
 
-    @Test func clearingEveryDefaultOmitsBothKeys() async throws {
+    @Test func clearingEveryDefaultLeavesNoRows() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let work = try await s.create(label: "Work")
         try await s.setDefault(work.id)
         try await s.setDefault(nil)
-        let object = try raw(f)
-        #expect(object["defaultAccountID"] == nil)
-        #expect(object["defaultAccountIDs"] == nil)
+        #expect(try storedRows(f.database, .accountDefault).isEmpty)
     }
 
-    @Test func aNonClaudeDefaultDoesNotTouchTheLegacyKey() async throws {
+    @Test func aNonClaudeDefaultStoresOnlyItsOwnRow() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let codex = try await s.create(label: "Personal", provider: Self.codex)
         try await s.setDefault(codex.id, provider: Self.codex)
-        let object = try raw(f)
-        #expect(object["defaultAccountID"] == nil)
-        #expect(object["defaultAccountIDs"] as? [String: String] == ["codex": codex.id])
+        #expect(try storedRows(f.database, .accountDefault) == ["codex": #""personal""#])
     }
 
     @Test func defaultsRoundTripAcrossInstancesAndUnknownProvidersSurviveAWrite() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        try writeFile(f, #"{"version":1,"accounts":[\#(accountJSON(id: "w", provider: "future"))],"defaultAccountIDs":{"future":"w"}}"#)
-        let a = f.store(); try await a.load()
+        try seedAccount(f, id: "w", provider: "future")
+        try seedDefault(f, "future", #""w""#)
+        let a = f.store(); await a.load()
         let work = try await a.create(label: "Work")
         try await a.setDefault(work.id)
-        let b = f.store(); try await b.load()
+        let b = f.store(); await b.load()
         #expect(await b.defaultAccountIDs == [.claude: work.id, "future": "w"])
     }
 
@@ -122,7 +90,7 @@ import Testing
 
     @Test func eachProvidersDefaultIsIndependent() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let claude = try await s.create(label: "Work")
         let codex = try await s.create(label: "Personal", provider: Self.codex)
         #expect(try await s.setDefault(claude.id) == claude.id)
@@ -138,7 +106,7 @@ import Testing
 
     @Test func aDefaultFromAnotherProviderIsRefusedAndNothingChanges() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let claude = try await s.create(label: "Work")
         let codex = try await s.create(label: "Personal", provider: Self.codex)
         try await s.setDefault(claude.id)
@@ -153,7 +121,7 @@ import Testing
 
     @Test func settingTheStoredValueAgainKeepsTheRevision() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let codex = try await s.create(label: "Personal", provider: Self.codex)
         try await s.setDefault(codex.id, provider: Self.codex)
         let revision = await s.listing().revision
@@ -165,7 +133,7 @@ import Testing
 
     @Test func removingAnAccountClearsOnlyTheEntryThatNamedIt() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let claude = try await s.create(label: "Work")
         let codex = try await s.create(label: "Personal", provider: Self.codex)
         try await s.setDefault(claude.id)
@@ -173,7 +141,7 @@ import Testing
 
         try await s.remove(codex.id)
         #expect(await s.defaultAccountIDs == [.claude: claude.id])
-        let reloaded = f.store(); try await reloaded.load()
+        let reloaded = f.store(); await reloaded.load()
         #expect(await reloaded.defaultAccountIDs == [.claude: claude.id])
 
         try await s.remove(claude.id)
@@ -182,7 +150,7 @@ import Testing
 
     @Test func removingAnAccountWithNoDefaultLeavesTheDefaultsAlone() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let claude = try await s.create(label: "Work")
         let other = try await s.create(label: "Other", provider: Self.codex)
         try await s.setDefault(claude.id)
@@ -194,7 +162,7 @@ import Testing
 
     @Test func createStoresTheProviderAndUsesItsOwnDirectory() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let codex = try await s.create(label: "Personal", provider: Self.codex)
         #expect(codex.provider == "codex")
         let credential = await s.credentialDirectory(codex.id)
@@ -212,7 +180,7 @@ import Testing
 
     @Test func claudesPathIsUnchangedAndTheDefaultProviderIsClaude() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let work = try await s.create(label: "Work")
         #expect(work.provider == "claude")
         #expect(await s.credentialDirectory(work.id).path == f.root.appending(path: "claude/\(work.id)").path)
@@ -223,7 +191,7 @@ import Testing
 
     @Test func idsAreOneNamespaceAcrossProviders() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let first = try await s.create(label: "Work")
         let second = try await s.create(label: "work!", provider: Self.codex)
         #expect(first.id == "work")
@@ -235,7 +203,7 @@ import Testing
 
     @Test func aProviderThatIsNotASafeDirectoryNameIsRefused() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         for provider in ["../x", "", "a/b", ".."] {
             await expectAccountError(.invalidRequest) { try await s.create(label: "X", provider: ProviderID(provider)) }
         }
@@ -245,32 +213,29 @@ import Testing
 
     @Test func ensureConfigDirOnAnUnknownAccountIsRefused() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         await expectAccountError(.accountUnavailable) { try await s.ensureConfigDir("ghost") }
     }
 }
 
 /// Hardening of the provider-aware registry (#221 review).
 @Suite(.timeLimit(.minutes(1))) struct ProviderAccountStoreHardeningTests {
-    private func write(_ f: AccountFixture, _ json: String) throws {
-        try FileManager.default.createDirectory(at: f.root, withIntermediateDirectories: true)
-        try Data(json.utf8).write(to: f.root.appending(path: "accounts.json"))
-    }
-
-    private func entry(_ id: String, _ provider: String) -> String {
-        #"{"id":"\#(id)","provider":"\#(provider)","label":"\#(id)","createdAt":"2026-01-01T00:00:00Z"}"#
+    private func seed(_ f: AccountFixture, _ id: String, _ provider: String) throws {
+        let json = #"{"id":"\#(id)","provider":"\#(provider)","label":"\#(id)","createdAt":"2026-01-01T00:00:00Z"}"#
+        try seedRow(f.database, .account, id: id, json)
     }
 
     @Test func anAccountDroppedAtLoadKeepsItsIDRetiredAcrossSaves() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        try write(f, #"{"version":1,"accounts":[\#(entry("evil", "../x")),\#(entry("hidden", ".git")),\#(entry("clash", "accounts.json"))]}"#)
-        let s = f.store(); try await s.load()
+        try seed(f, "evil", "../x")
+        try seed(f, "hidden", ".git")
+        try seed(f, "clash", "accounts.json")
+        let s = f.store(); await s.load()
         #expect(await s.list().isEmpty)
-        // A save writes the file again; the ids must still be retired afterwards.
+        // A save replaces the rows; the ids must still be retired afterwards.
         _ = try await s.create(label: "Other")
-        let reloaded = f.store(); try await reloaded.load()
-        let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: f.root.appending(path: "accounts.json"))) as? [String: Any])
-        #expect(Set(object["retiredIDs"] as? [String] ?? []) == ["evil", "hidden", "clash"])
+        let reloaded = f.store(); await reloaded.load()
+        #expect(try Set(storedRows(f.database, .retiredAccount).keys) == ["evil", "hidden", "clash"])
         // A label whose slug is a dropped id gets a suffix.
         let reused = try await reloaded.create(label: "Evil")
         #expect(reused.id == "evil-2")
@@ -278,7 +243,7 @@ import Testing
 
     @Test func updateCannotChangeTheProvider() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         let work = try await s.create(label: "Work")
         let updated = try await s.update(work.id) { $0.provider = "codex"; $0.label = "Job" }
         #expect(updated.provider == "claude")
@@ -288,7 +253,7 @@ import Testing
 
     @Test func reservedProviderNamesAreRefused() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
-        let s = f.store(); try await s.load()
+        let s = f.store(); await s.load()
         for name in ["accounts.json", "accounts.json.tmp", ".hidden", "."] {
             await expectAccountError(.invalidRequest) { try await s.create(label: "X", provider: ProviderID(name)) }
         }

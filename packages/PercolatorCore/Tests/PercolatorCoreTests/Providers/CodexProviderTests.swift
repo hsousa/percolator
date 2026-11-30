@@ -332,11 +332,11 @@ import UniformTypeIdentifiers
     private func accounts(_ temp: TempDir) async throws -> AccountStore {
         let store = AccountStore(
             root: temp.url.appending(path: "accounts", directoryHint: .isDirectory),
-            sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
+            database: try testDatabase(in: temp.url), sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
             sharedClaudeJSON: temp.url.appending(path: "claude.json"),
             sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
-        try await store.load()
+        await store.load()
         return store
     }
 

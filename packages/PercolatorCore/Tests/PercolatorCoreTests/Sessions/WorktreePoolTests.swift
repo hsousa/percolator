@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+@_spi(Testing) import PercolatorStore
 import Testing
 @testable import PercolatorCore
 
@@ -53,8 +54,7 @@ import Testing
         #expect(branch == "first" && owned)
         #expect(await slots(r) == [WorktreePoolSlot(path: slotPath, releasedAt: nil)])
         // Persisted.
-        let file = WorktreePoolFile.url(in: r.f.paths.projectDirectory(r.project.id))
-        #expect(WorktreePoolFile.load(file) == [WorktreePoolSlot(path: slotPath, releasedAt: nil)])
+        #expect(try WorktreePool.load(r.project.id, from: r.f.database) == [WorktreePoolSlot(path: slotPath, releasedAt: nil)])
         let second = try await create(r, "second")
         #expect(URL(fileURLWithPath: try path(second)).lastPathComponent == "ptr-02")
     }
@@ -664,10 +664,11 @@ import Testing
         let session = try await create(r, "one")
         _ = try await archive(r, session)
         let expected = await slots(r)
-        // A fresh manager over the same home: the pool comes from the file.
+        // A fresh manager over the same home: the pool comes from the database.
         let manager = SessionManager(
             store: r.f.store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: r.f.paths), agents: r.f.agents,
-            terminals: r.f.terminals, accounts: r.f.accounts, paths: r.f.paths, hostID: ManagerFixture.host, now: { ManagerFixture.now }
+            terminals: r.f.terminals, accounts: r.f.accounts, paths: r.f.paths, database: r.f.database, hostID: ManagerFixture.host,
+            now: { ManagerFixture.now }
         )
         await manager.reconcileWorktreePools()
         #expect(await manager.poolSlots(r.project.id) == expected)
@@ -703,14 +704,13 @@ import Testing
         #expect(await slots(r).first?.isFree == false)
     }
 
-    @Test func anUnwritablePoolFileKeepsThePoolInMemory() async throws {
+    @Test func anUnwritablePoolTableKeepsThePoolInMemory() async throws {
         let r = try await rig()
         defer { r.f.temp.remove() }
-        // A folder where the file goes: every save fails.
-        let file = WorktreePoolFile.url(in: r.f.paths.projectDirectory(r.project.id))
-        try FileManager.default.createDirectory(at: file.appending(path: "block"), withIntermediateDirectories: true)
+        try r.f.database.blockWrites(to: .worktreeSlot)
         let session = try await create(r, "one")
         #expect(await slots(r).map(\.path) == [try url(session).canonicalized.path])
+        #expect(try storedRows(r.f.database, .worktreeSlot).isEmpty)
     }
 
     @Test func aBranchCheckedOutBeforeAFreshSlotsCheckoutFailsAndLeavesNoSlot() async throws {
@@ -913,59 +913,98 @@ import Testing
     }
 }
 
-/// `worktree-pool.json` decoding (#748): tolerant of hostile and newer content.
-@Suite(.timeLimit(.minutes(1))) struct WorktreePoolFileTests {
-    func load(_ text: String) throws -> [WorktreePoolSlot] {
+/// `worktreeSlot` rows (#748): tolerant of hostile and newer content.
+@Suite(.timeLimit(.minutes(1))) struct WorktreePoolRowTests {
+    static let project = ProjectID(host: HostID(rawValue: "test"), local: "p1")
+    static let other = ProjectID(host: HostID(rawValue: "test"), local: "p2")
+
+    func withDatabase(_ body: (DaemonDatabase) throws -> Void) throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        let url = temp.url.appending(path: WorktreePoolFile.name)
-        try text.write(to: url, atomically: true, encoding: .utf8)
-        return WorktreePoolFile.load(url)
+        try body(try testDatabase(in: temp.url))
+    }
+
+    func seed(_ database: DaemonDatabase, id: String, _ json: String) throws {
+        try seedRow(database, .worktreeSlot, owner: Self.project.local, id: id, json)
     }
 
     @Test func roundTrips() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let url = temp.url.appending(path: "p/\(WorktreePoolFile.name)")
-        let slots = [WorktreePoolSlot(path: "/w/ptr-01", releasedAt: nil), WorktreePoolSlot(path: "/w/ptr-02", releasedAt: Date(timeIntervalSince1970: 1_000))]
-        try WorktreePoolFile.save(slots, to: url)
-        #expect(WorktreePoolFile.load(url) == slots)
+        try withDatabase { database in
+            let slots = [WorktreePoolSlot(path: "/w/ptr-01", releasedAt: nil), WorktreePoolSlot(path: "/w/ptr-02", releasedAt: Date(timeIntervalSince1970: 1_000))]
+            try WorktreePool.save(slots, for: Self.project, to: database)
+            #expect(try WorktreePool.load(Self.project, from: database) == slots)
+        }
+    }
+
+    @Test func savingReplacesOnlyThatProjectsRows() throws {
+        try withDatabase { database in
+            let kept = [WorktreePoolSlot(path: "/o/ptr-01", releasedAt: nil)]
+            try WorktreePool.save(kept, for: Self.other, to: database)
+            try WorktreePool.save([WorktreePoolSlot(path: "/w/ptr-01", releasedAt: nil)], for: Self.project, to: database)
+            try WorktreePool.save([WorktreePoolSlot(path: "/w/ptr-02", releasedAt: nil)], for: Self.project, to: database)
+            #expect(try WorktreePool.load(Self.project, from: database).map(\.path) == ["/w/ptr-02"])
+            #expect(try WorktreePool.load(Self.other, from: database) == kept)
+            try WorktreePool.save([], for: Self.project, to: database)
+            #expect(try WorktreePool.load(Self.project, from: database).isEmpty)
+            #expect(try WorktreePool.load(Self.other, from: database) == kept)
+        }
     }
 
     @Test func aMalformedSlotIsDroppedAlone() throws {
-        let slots = try load(#"""
-        {"version": 1, "slots": [{"path": "/w/ptr-01"}, {"path": 3}, {"nope": true}, {"path": "relative"},
-         {"path": "/w/ptr-02", "releasedAt": "not a date"}, {"path": "/w/ptr-03", "releasedAt": "2026-01-01T00:00:00Z"},
-         {"path": "/w/ptr-01", "releasedAt": "2026-01-01T00:00:00Z"}]}
-        """#)
-        #expect(slots.map(\.path) == ["/w/ptr-01", "/w/ptr-03"])
-        #expect(slots[0].releasedAt == nil)
+        try withDatabase { database in
+            try seed(database, id: "/w/ptr-01", #"{"path": "/w/ptr-01"}"#)
+            try seed(database, id: "/w/number", #"{"path": 3}"#)
+            try seed(database, id: "/w/nope", #"{"nope": true}"#)
+            try seed(database, id: "/w/json", "not json")
+            try seed(database, id: "relative", #"{"path": "relative"}"#)
+            try seed(database, id: "/w/ptr-02", #"{"path": "/w/ptr-02", "releasedAt": "not a date"}"#)
+            // The path must be the row's id.
+            try seed(database, id: "/w/mismatch", #"{"path": "/w/ptr-04"}"#)
+            try seed(database, id: "/w/ptr-03", #"{"path": "/w/ptr-03", "releasedAt": "2026-01-01T00:00:00Z"}"#)
+            let slots = try WorktreePool.load(Self.project, from: database)
+            #expect(slots.map(\.path) == ["/w/ptr-01", "/w/ptr-03"])
+            #expect(slots.first?.releasedAt == nil)
+        }
     }
 
-    @Test func aNewerVersionYieldsTheSlotsItCanRead() throws {
-        let slots = try load(#"{"version": 9, "future": {}, "slots": [{"path": "/w/ptr-01", "releasedAt": "2026-01-01T00:00:00Z", "extra": 1}]}"#)
-        #expect(slots.map(\.path) == ["/w/ptr-01"])
+    @Test func unknownFieldsAreIgnored() throws {
+        try withDatabase { database in
+            try seed(database, id: "/w/ptr-01", #"{"path": "/w/ptr-01", "releasedAt": "2026-01-01T00:00:00Z", "extra": 1}"#)
+            #expect(try WorktreePool.load(Self.project, from: database).map(\.path) == ["/w/ptr-01"])
+        }
     }
 
-    @Test func garbageAndMissingFilesReadEmpty() throws {
-        #expect(try load("not json").isEmpty)
-        #expect(try load(#"{"slots": 4}"#).isEmpty)
-        #expect(try load("[]").isEmpty)
-        #expect(WorktreePoolFile.load(URL(fileURLWithPath: "/nonexistent/\(UUID())")).isEmpty)
+    @Test func aMissingDatabaseReadsEmptyAndRefusesWritesAndAnUnreadableOneThrows() throws {
+        #expect(try WorktreePool.load(Self.project, from: nil).isEmpty)
+        #expect(throws: ProtocolError.self) { try WorktreePool.save([], for: Self.project, to: nil) }
+        try withDatabase { database in
+            #expect(try WorktreePool.load(Self.project, from: database).isEmpty)
+            try database.dropTable(.worktreeSlot)
+            #expect(throws: (any Error).self) { try WorktreePool.load(Self.project, from: database) }
+        }
     }
 
-    @Test func anOversizedFileReadsEmpty() throws {
-        let big = #"{"slots": [], "pad": ""# + String(repeating: "x", count: WorktreePoolFile.maxBytes) + #""}"#
-        #expect(try load(big).isEmpty)
+    @Test func aPoolThatCouldntBeReadNeverReplacesItsRows() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let stored = [WorktreePoolSlot(path: "/w/ptr-01", releasedAt: nil)]
+        try WorktreePool.save(stored, for: Self.project, to: f.database)
+        try f.database.hideTable(.worktreeSlot)
+        #expect(await f.manager.poolSlots(Self.project).isEmpty)
+        try f.database.unhideTable(.worktreeSlot)
+        let reserved = [WorktreePoolSlot(path: "/w/ptr-02", releasedAt: nil)]
+        await f.manager.setPoolSlots(reserved, for: Self.project)
+        #expect(await f.manager.poolSlots(Self.project) == reserved, "held for the run")
+        #expect(try WorktreePool.load(Self.project, from: f.database) == stored)
     }
 
     @Test func slotNames() {
-        #expect(WorktreePoolFile.slotName(1) == "ptr-01" && WorktreePoolFile.slotName(123) == "ptr-123")
-        #expect(WorktreePoolFile.isSlotName("ptr-01") && WorktreePoolFile.isSlotName("ptr-100"))
-        #expect(!WorktreePoolFile.isSlotName("ptr-1") && !WorktreePoolFile.isSlotName("ptr-ab") && !WorktreePoolFile.isSlotName("743-issue"))
-        #expect(!WorktreePoolFile.isSlotName("ptr-٠١"))
+        #expect(WorktreePool.slotName(1) == "ptr-01" && WorktreePool.slotName(123) == "ptr-123")
+        #expect(WorktreePool.isSlotName("ptr-01") && WorktreePool.isSlotName("ptr-100"))
+        #expect(!WorktreePool.isSlotName("ptr-1") && !WorktreePool.isSlotName("ptr-ab") && !WorktreePool.isSlotName("743-issue"))
+        #expect(!WorktreePool.isSlotName("ptr-٠١"))
         // Slots made before `ptr-NN` stay slots.
-        #expect(WorktreePoolFile.isSlotName("wt-01") && WorktreePoolFile.isSlotName("wt-100"))
-        #expect(!WorktreePoolFile.isSlotName("wt-1") && !WorktreePoolFile.isSlotName("wt-ab") && !WorktreePoolFile.isSlotName("ptrwt-01"))
+        #expect(WorktreePool.isSlotName("wt-01") && WorktreePool.isSlotName("wt-100"))
+        #expect(!WorktreePool.isSlotName("wt-1") && !WorktreePool.isSlotName("wt-ab") && !WorktreePool.isSlotName("ptrwt-01"))
     }
 }

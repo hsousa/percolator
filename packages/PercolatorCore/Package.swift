@@ -29,6 +29,7 @@ let package = Package(
         .target(
             name: "PercolatorStore",
             dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            exclude: ["AGENTS.md", "CLAUDE.md"],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
         .target(
@@ -134,6 +135,7 @@ let package = Package(
             name: "PercolatorCoreTests",
             dependencies: [
                 "PercolatorCore",
+                "PercolatorStore",
                 "PercolatorMCPKit",
                 "PercolatorSimWorkerKit",
                 "PercolatorUIHarnessKit",

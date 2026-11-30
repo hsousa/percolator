@@ -1,6 +1,7 @@
 import Foundation
 import Synchronization
 import PercolatorProtocol
+import PercolatorStore
 import Testing
 @testable import PercolatorCore
 
@@ -66,21 +67,21 @@ import Testing
         let service = f.accountService(systemProviders: [.claude, Self.codex])
         await service.refreshSystemAccounts()
         _ = try await service.create(label: "Work")
-        let text = try String(contentsOf: f.paths.accountsRoot.appending(path: "accounts.json"), encoding: .utf8)
-        #expect(!text.contains("\"default"))
+        let stored = try storedRows(f.database, .account)
+        #expect(stored.count == 1)
+        #expect(!stored.keys.contains { Account.isSystem($0) })
+        #expect(!stored.values.contains { $0.contains("\"default") })
         #expect(await f.accounts.list().map(\.label) == ["Work"])
     }
 
-    @Test func aHandEditedFileCannotShadowSystem() async throws {
+    @Test func aStoredRowCannotShadowSystem() async throws {
         let f = try await fixture(); defer { f.temp.remove() }
-        let file = f.paths.accountsRoot.appending(path: "accounts.json")
-        let json = #"{"version":1,"accounts":[{"id":"default:codex","provider":"codex","label":"X","needsReauth":false,"createdAt":0}],"retiredIDs":[]}"#
-        try FileManager.default.createDirectory(at: f.paths.accountsRoot, withIntermediateDirectories: true)
-        try json.write(to: file, atomically: true, encoding: .utf8)
+        let json = #"{"id":"default:codex","provider":"codex","label":"X","needsReauth":false,"createdAt":"2026-01-01T00:00:00Z"}"#
+        try seedRow(f.database, .account, id: "default:codex", json)
         let store = AccountStore(
-            root: f.paths.accountsRoot, sharedClaudeDirectory: f.temp.url.appending(path: ".claude"),
+            root: f.paths.accountsRoot, database: f.database, sharedClaudeDirectory: f.temp.url.appending(path: ".claude"),
             sharedClaudeJSON: f.temp.url.appending(path: ".claude.json"), sharedCodexDirectory: f.temp.url.appending(path: "codex-home", directoryHint: .isDirectory))
-        try await store.load()
+        await store.load()
         #expect(await store.list().isEmpty)
     }
 

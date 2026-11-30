@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import PercolatorStore
 import Testing
 @testable import PercolatorCore
 
@@ -132,10 +133,8 @@ import Testing
     @Test func aDanglingGlobalDefaultStillFailsForItsProviderOnly() async throws {
         let f = try await fixture(); defer { f.temp.remove() }
         let project = try await project(f)
-        try FileManager.default.createDirectory(at: f.paths.accountsRoot, withIntermediateDirectories: true)
-        try Data(#"{"version":1,"accounts":[],"defaultAccountIDs":{"codex":"ghost"}}"#.utf8)
-            .write(to: f.paths.accountsRoot.appending(path: "accounts.json"))
-        try await f.accounts.load()
+        try seedRow(f.database, .accountDefault, id: "codex", #""ghost""#)
+        await f.accounts.load()
         await expectAccountError(.accountUnavailable) { try await create(f, in: project, provider: Self.codex) }
         #expect(try await create(f, in: project, name: "claude").accountID == nil)
     }

@@ -36,7 +36,7 @@ private actor ReplayHandler: RequestHandling {
 
     private func withRig(_ body: (Rig, BrowserApprovals, BrowserGrantStore) async throws -> Void) async throws {
         let rig = try await Rig.make()
-        let grants = BrowserGrantStore(url: rig.f.temp.url.appending(path: "browser-grants.json"))
+        let grants = BrowserGrantStore(database: rig.f.database)
         let approvals = BrowserApprovals(
             store: grants, publish: { _ in }, notify: { _ in }, discoveredLoopback: { _ in [] }, clock: ManualClock()
         )

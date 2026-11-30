@@ -53,7 +53,7 @@ final class Outcome: @unchecked Sendable {
 
     private func withGate(url: String = "https://a.test/", _ body: (Gate) async throws -> Void) async throws {
         let rig = try await Rig.make(url: url)
-        let grants = BrowserGrantStore(url: rig.temp.url.appending(path: "browser-grants.json"))
+        let grants = BrowserGrantStore(database: try testDatabase(in: rig.temp.url))
         let clock = ManualClock()
         let published = ApprovalPublished()
         let approvals = BrowserApprovals(

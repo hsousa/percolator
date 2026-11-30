@@ -436,7 +436,8 @@ import PercolatorProtocol
         )
         let manager = SessionManager(
             store: f.store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: f.paths), agents: agents,
-            terminals: f.terminals, accounts: f.accounts, paths: f.paths, hostID: ManagerFixture.host, now: { ManagerFixture.now }
+            terminals: f.terminals, accounts: f.accounts, paths: f.paths, database: f.database,
+            hostID: ManagerFixture.host, now: { ManagerFixture.now }
         )
         await manager.installQueueHooks()
         let (snapshot, _) = try await agents.subscribe(r.agent)

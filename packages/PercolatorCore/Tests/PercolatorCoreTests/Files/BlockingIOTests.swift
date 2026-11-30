@@ -132,27 +132,28 @@ extension ShellEnvironment {
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url)
-        let cache = HostCacheStore(url: paths.claudeCacheFile, state: StateStore(paths: paths, hub: EventHub()))
+        let cache = HostCacheStore(database: try testDatabase(in: paths.root), state: StateStore(paths: paths, hub: EventHub()))
         #expect(await cache.isolatedQueueLabel() == HostCacheStore.queueLabel)
     }
 
-    /// The actors that do synchronous file work on most calls run on queues of their own (#761).
-    @Test func theFileBackedActorsRunOnTheirOwnQueues() async throws {
+    /// The actors that do synchronous file or database work on most calls run on queues of their own (#761).
+    @Test func theBlockingActorsRunOnTheirOwnQueues() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url)
+        let database = try testDatabase(in: paths.root)
         let accounts = AccountStore(
-            root: temp.url.appending(path: "accounts"), sharedClaudeDirectory: temp.url.appending(path: "claude"),
+            root: temp.url.appending(path: "accounts"), database: database, sharedClaudeDirectory: temp.url.appending(path: "claude"),
             sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex")
         )
         #expect(await accounts.isolatedQueueLabel() == AccountStore.queueLabel)
         let attachments = AttachmentStore(paths: paths, host: ManagerFixture.host)
         #expect(await attachments.isolatedQueueLabel() == AttachmentStore.queueLabel)
-        let grants = BrowserGrantStore(url: temp.url.appending(path: "grants.json"))
+        let grants = BrowserGrantStore(database: database)
         #expect(await grants.isolatedQueueLabel() == BrowserGrantStore.queueLabel)
-        let devices = DeviceStore(file: temp.url.appending(path: "devices.json"))
+        let devices = DeviceStore(database: database)
         #expect(await devices.isolatedQueueLabel() == DeviceStore.queueLabel)
-        let remembered = RememberedProjects(url: temp.url.appending(path: "remembered.json"))
+        let remembered = RememberedProjects(database: database)
         #expect(await remembered.isolatedQueueLabel() == RememberedProjects.queueLabel)
         let screenshots = ScreenshotCache(root: temp.url.appending(path: "shots"))
         #expect(await screenshots.isolatedQueueLabel() == ScreenshotCache.queueLabel)

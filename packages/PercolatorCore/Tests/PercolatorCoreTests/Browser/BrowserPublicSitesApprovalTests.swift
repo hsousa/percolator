@@ -2,6 +2,7 @@ import Foundation
 import PercolatorProtocol
 import Synchronization
 import Testing
+@_spi(Testing) import PercolatorStore
 @testable import PercolatorCore
 
 private final class Mode: Sendable {
@@ -13,10 +14,16 @@ private final class Mode: Sendable {
 /// `browser.publicSites` (#962) in the gate.
 @Suite(.timeLimit(.minutes(1))) struct BrowserPublicSitesApprovalTests {
     private let session = SessionID(host: HostID(rawValue: "h"), local: "s1")
-    private let url = FileManager.default.temporaryDirectory.appending(path: "public-\(UUID().uuidString)").appending(path: "browser-grants.json")
+    private let temp: TempDir
+    private let database: DaemonDatabase
     private let clock = ManualClock()
     private let recorder = ApprovalRecorder()
     private let mode = Mode(.allow)
+
+    init() throws {
+        temp = try TempDir()
+        database = try testDatabase(in: temp.url)
+    }
 
     private func make(_ store: BrowserGrantStore) -> BrowserApprovals {
         let (recorder, mode) = (recorder, mode)
@@ -25,7 +32,7 @@ private final class Mode: Sendable {
             publicSites: { mode.current }, clock: clock)
     }
 
-    private func clean() { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    private func clean() { temp.remove() }
 
     private func code(_ approvals: BrowserApprovals, _ target: String, caller: BrowserCaller = .agent) async -> ProtocolError.Code? {
         do {
@@ -55,7 +62,7 @@ private final class Mode: Sendable {
     @Test(arguments: ["https://example.com/x", "http://93.184.216.34/", "https://www.revolut.com/careers"])
     func allowLetsTheAgentUseAPublicSiteWithoutAPromptOrAGrant(_ target: String) async throws {
         defer { clean() }
-        let store = BrowserGrantStore(url: url)
+        let store = BrowserGrantStore(database: database)
         let approvals = make(store)
         #expect(try await !asks(approvals, target))
         #expect(await code(approvals, target) == nil)
@@ -68,51 +75,50 @@ private final class Mode: Sendable {
     ])
     func allowStillAsksForAPrivateHost(_ target: String) async throws {
         defer { clean() }
-        #expect(try await asks(make(BrowserGrantStore(url: url)), target))
+        #expect(try await asks(make(BrowserGrantStore(database: database)), target))
     }
 
     @Test func allowStillAsksAnUnverifiedCaller() async throws {
         defer { clean() }
-        #expect(try await asks(make(BrowserGrantStore(url: url)), "https://example.com/", caller: .unverified(UUID())))
+        #expect(try await asks(make(BrowserGrantStore(database: database)), "https://example.com/", caller: .unverified(UUID())))
     }
 
     @Test func aSavedDenyStillBinds() async throws {
         defer { clean() }
-        let store = BrowserGrantStore(url: url)
+        let store = BrowserGrantStore(database: database)
         await store.set(project: "/p", site: "example.com", .deny)
         let approvals = make(store)
         #expect(await code(approvals, "https://sub.example.com/") == .siteDenied)
         #expect(recorder.requested.isEmpty)
     }
 
-    @Test func anUnusableGrantsFileAsksBecauseItsDeniesAreUnknown() async throws {
+    @Test func noDatabaseAsksBecauseItsDeniesAreUnknown() async throws {
         defer { clean() }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("not json".utf8).write(to: url)
-        #expect(try await asks(make(BrowserGrantStore(url: url)), "https://example.com/"))
+        #expect(try await asks(make(BrowserGrantStore(database: nil)), "https://example.com/"))
     }
 
-    @Test(arguments: [#"{"/p":{"example.com":"Deny"}}"#, #"{"/p":{"other.com":"block"}}"#, #"{"/p":"deny"}"#])
-    func aDroppedEntryOfTheProjectAsksBecauseItMayHaveBeenADeny(_ grants: String) async throws {
+    @Test func unreadableGrantsAskBecauseTheirDeniesAreUnknown() async throws {
         defer { clean() }
-        try write(grants)
-        #expect(try await asks(make(BrowserGrantStore(url: url)), "https://example.com/"))
+        try database.dropTable(.browserGrant)
+        #expect(try await asks(make(BrowserGrantStore(database: database)), "https://example.com/"))
+    }
+
+    @Test(arguments: [("example.com", #""Deny""#), ("other.com", #""block""#), ("example.com", "deny")])
+    func aDroppedEntryOfTheProjectAsksBecauseItMayHaveBeenADeny(site: String, json: String) async throws {
+        defer { clean() }
+        try seedRow(database, .browserGrant, owner: "/p", id: site, json)
+        #expect(try await asks(make(BrowserGrantStore(database: database)), "https://example.com/"))
     }
 
     @Test func aDroppedEntryOfAnotherProjectDoesNotAsk() async throws {
         defer { clean() }
-        try write(#"{"/q":{"example.com":"Deny"}}"#)
-        #expect(try await !asks(make(BrowserGrantStore(url: url)), "https://example.com/"))
-    }
-
-    private func write(_ grants: String) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(#"{"version":1,"grants":\#(grants)}"#.utf8).write(to: url)
+        try seedRow(database, .browserGrant, owner: "/q", id: "example.com", #""Deny""#)
+        #expect(try await !asks(make(BrowserGrantStore(database: database)), "https://example.com/"))
     }
 
     @Test func theModeIsReadOnEveryCall() async throws {
         defer { clean() }
-        let approvals = make(BrowserGrantStore(url: url))
+        let approvals = make(BrowserGrantStore(database: database))
         #expect(try await !asks(approvals, "https://example.com/"))
         mode.current = .ask
         #expect(try await asks(approvals, "https://example.com/"))

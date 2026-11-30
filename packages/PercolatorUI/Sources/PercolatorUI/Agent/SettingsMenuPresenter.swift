@@ -22,9 +22,6 @@ import SwiftUI
 @MainActor enum SettingsNSMenu {
     /// Between the longest title and the value column.
     static let valueGap: CGFloat = 24
-    /// After a value, so it never meets the submenu chevron.
-    static let valueTrailing: CGFloat = 8
-
     static func make(_ nodes: [SettingsMenuNode], perform: @escaping @MainActor (SettingsMenuNode.Action) -> Void) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -44,7 +41,7 @@ import SwiftUI
         return (rows.map { width($0.title) }.max() ?? 0) + valueGap + (values.map(width).max() ?? 0)
     }
 
-    /// The title, a tab and the value in secondary colour, ending at `column` with `valueTrailing` after it.
+    /// The title, a tab and the value in secondary colour, ending at `column` (AppKit keeps its own room for the chevron).
     static func title(_ title: String, value: String, column: CGFloat) -> NSAttributedString {
         let font = NSFont.menuFont(ofSize: 0)
         let paragraph = NSMutableParagraphStyle()
@@ -53,8 +50,6 @@ import SwiftUI
         text.append(NSAttributedString(string: value, attributes: [
             .font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor.secondaryLabelColor,
         ]))
-        // Space after the value without moving the tab: kerning on its last character.
-        if !value.isEmpty { text.addAttribute(.kern, value: valueTrailing, range: NSRange(location: text.length - 1, length: 1)) }
         return text
     }
 

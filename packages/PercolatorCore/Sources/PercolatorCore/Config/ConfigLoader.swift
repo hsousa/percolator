@@ -145,6 +145,14 @@ public struct ConfigLoader: Sendable {
                 globalIssues.append(issue)
             }
         }
+        if let relays = merged.push?.relays {
+            let refused = Self.validatedRelays(relays).refused
+            if !refused.isEmpty {
+                let issue = ConfigIssue(file: paths.configFile.path, message: Self.pushRelaysRefused(refused))
+                issues.append(issue)
+                globalIssues.append(issue)
+            }
+        }
         if merged.remote?.enabled == true, merged.remote?.bind?.isEmpty ?? true, merged.remote?.networks?.isEmpty ?? true {
             let issue = ConfigIssue(file: paths.configFile.path, message: Self.remoteWithoutBind)
             issues.append(issue)
@@ -225,6 +233,26 @@ public struct ConfigLoader: Sendable {
     static func remoteNetworksRefused(_ entries: [String]) -> String {
         #""remote.networks" entries that aren't a network (tailscale or a subnet like 10.0.0.0/24) are ignored: "#
             + entries.map { #""\#($0)""# }.joined(separator: ", ")
+    }
+
+    /// `push.relays` entries that aren't an https origin (#1125).
+    static func pushRelaysRefused(_ entries: [String]) -> String {
+        #""push.relays" entries that aren't an https origin (like https://push.butitworks.com) are ignored: "#
+            + entries.map { #""\#($0)""# }.joined(separator: ", ")
+    }
+
+    /// The canonical relay origins, deduplicated in order, and the entries that aren't one (`PushRelay.origin`).
+    static func validatedRelays(_ entries: [String]) -> (kept: [String], refused: [String]) {
+        var kept: [String] = []
+        var refused: [String] = []
+        for entry in entries {
+            guard let origin = PushRelay.origin(entry) else {
+                refused.append(entry)
+                continue
+            }
+            if !kept.contains(origin) { kept.append(origin) }
+        }
+        return (kept, refused)
     }
 
     /// The canonical networks, deduplicated in order, and the entries that aren't one (#967, `RemoteNetwork.canonical`).

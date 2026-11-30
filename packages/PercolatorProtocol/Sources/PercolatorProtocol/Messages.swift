@@ -519,6 +519,8 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// Added in 114 (#836): an `ifIdle` `session.archive` of a session with work running (a working agent, a
         /// background task, a terminal's job); `stopWork` (or `force`) archives anyway.
         case workRunning
+        /// Added in 158 (#1125): a `push.register` whose `relay` isn't in the host's `push.relays`; nothing was stored.
+        case pushRelayNotAllowed
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

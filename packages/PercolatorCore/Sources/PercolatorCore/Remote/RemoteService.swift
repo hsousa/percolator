@@ -70,6 +70,8 @@ actor RemoteService {
     /// The clock `gateSendTimeout` runs on (apart from `clock`, so the gate's sends never add sleepers to it).
     nonisolated let gateSendClock: any Clock<Duration>
     private let state: StateStore
+    /// The relay origins `push.register` may name (`push.relays`, canonical; read per request).
+    nonisolated let pushRelays: @Sendable () -> [String]
     /// Why remote access is configured on but can't run (an unusable host key); reported in `remote.status`. Cleared by
     /// a successful `remote.configure`.
     private var startupFailure: String?
@@ -128,9 +130,11 @@ actor RemoteService {
         current: ResolvedRemote? = nil, configWriter: RemoteConfigWriter? = nil,
         makeHostKey: @escaping @Sendable () throws -> Curve25519.KeyAgreement.PrivateKey = { throw HostKeyUnavailable() },
         listInterfaces: @escaping @Sendable () -> [RemoteInterface] = { InterfaceLister.list() },
-        readRouteNames: (@Sendable () async -> RouteNames)? = nil
+        readRouteNames: (@Sendable () async -> RouteNames)? = nil,
+        pushRelays: @escaping @Sendable () -> [String] = { [PushRelay.defaultOrigin] }
     ) {
         self.readRouteNames = readRouteNames
+        self.pushRelays = pushRelays
         self.startupFailure = startupFailure
         self.devices = devices
         self.state = state

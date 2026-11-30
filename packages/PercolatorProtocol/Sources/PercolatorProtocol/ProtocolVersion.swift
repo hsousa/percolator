@@ -210,6 +210,7 @@
 /// 155: `TurnResult.hitLimit` (optional, only true kept, #1079)
 /// 156: `SlotJob.toolUseID` (optional, #1101)
 /// 157: `SlotJob.outsideAgents` (optional, #1110)
+/// 158: `push.register`/`push.unregister`, `PushRegisterParams`, `Device.push` (`DevicePush`, optional), error code `pushRelayNotAllowed` (#1125, ADR 0033)
 public enum ProtocolVersion {
-    public static let current = 157
+    public static let current = 158
 }

@@ -373,7 +373,10 @@ public final class Daemon: Sendable {
             hostCache: hostCache, probers: probers, providers: providers, systemAccountStatus: systemAccountStatus
         )
         let remoteConfig = loader.load(repositoryRoot: nil).config.remote
-        let remote = await Self.makeRemote(paths: paths, database: database, config: remoteConfig, store: store) {
+        let remote = await Self.makeRemote(
+            paths: paths, database: database, config: remoteConfig, store: store,
+            pushRelays: { loader.load(repositoryRoot: nil).config.pushRelays }
+        ) {
             HostName.resolve(configured: loader.load(repositoryRoot: nil).config.hostName, computerName: hostSettingsProbes.computerName())
         }
         // One gate for every hello, local and remote, so an overridden protocol version is stated the same everywhere.
@@ -860,7 +863,8 @@ public final class Daemon: Sendable {
     /// that can't be read, a `remote/` that can't be made private, or remote access on without a bind address leaves
     /// remote connections refused (status says why) and never stops the local daemon.
     private static func makeRemote(
-        paths: PercolatorPaths, database: DaemonDatabase?, config: ResolvedRemote, store: StateStore, hostName: @escaping @Sendable () -> String
+        paths: PercolatorPaths, database: DaemonDatabase?, config: ResolvedRemote, store: StateStore,
+        pushRelays: @escaping @Sendable () -> [String], hostName: @escaping @Sendable () -> String
     ) async -> RemoteService {
         var rootFailure: String?
         do {
@@ -897,7 +901,8 @@ public final class Daemon: Sendable {
                 try paths.createRemoteRoot()
                 return try HostKeyStore.loadOrCreate(at: paths.hostKeyFile)
             },
-            readRouteNames: { await RouteNameReader.read() }
+            readRouteNames: { await RouteNameReader.read() },
+            pushRelays: pushRelays
         )
     }
 

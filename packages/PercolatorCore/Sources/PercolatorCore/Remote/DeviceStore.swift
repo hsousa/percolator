@@ -18,6 +18,9 @@ actor DeviceStore {
     private var database: DaemonDatabase?
     private let now: @Sendable () -> Date
     private var devices: [Device] = []
+    /// Each device's push registration (#1125, ADR 0033), saved in its row; the key never leaves the daemon (listings
+    /// carry `Device.push` = `PushRegistration.status` only).
+    private var registrations: [String: PushRegistration] = [:]
     private var lastSaved: [String: Date] = [:]
     /// Bumped by every change to `devices`, and by a change in which of them are connected (`listing(connected:)`).
     private(set) var revision = 0
@@ -33,6 +36,7 @@ actor DeviceStore {
     /// store stops writing.
     func load() {
         devices = []
+        registrations = [:]
         lastSaved = [:]
         lastConnected = []
         revision += 1
@@ -41,16 +45,21 @@ actor DeviceStore {
             let decoder = PercolatorJSON.decoder()
             var seenKeys = Set<String>()
             // First wins: a later row with a repeated public key is dropped (ids are the table's key).
+            var registrations: [String: PushRegistration] = [:]
             devices = try database.entities(.device).compactMap { row in
-                guard var device = try? decoder.decode(Device.self, from: row.json), device.id == row.id,
-                      PercolatorPaths.isSafeFileName(device.id), seenKeys.insert(device.publicKey).inserted else {
+                guard let stored = try? decoder.decode(StoredDevice.self, from: row.json), stored.device.id == row.id,
+                      PercolatorPaths.isSafeFileName(stored.device.id), seenKeys.insert(stored.device.publicKey).inserted else {
                     Self.logger.error("Dropping an unusable paired device row")
                     return nil
                 }
-                // Live state, never stored: a row that carries it (written by hand) doesn't bring it back.
+                var device = stored.device
+                // Live or derived state, never stored: a row that carries it (written by hand) doesn't bring it back.
                 device.connected = nil
+                device.push = nil
+                registrations[device.id] = stored.push
                 return device
             }
+            self.registrations = registrations
         } catch {
             Self.logger.error("The paired devices can't be read: \(String(describing: error), privacy: .public)")
             self.database = nil
@@ -60,7 +69,7 @@ actor DeviceStore {
     func all() -> [Device] { devices }
 
     /// The list with the revision it was read at, read in one actor turn (for `StateStore.setDevices`).
-    func listing() -> (devices: [Device], revision: Int) { (devices, revision) }
+    func listing() -> (devices: [Device], revision: Int) { (devices.map(withPushStatus), revision) }
 
     /// `listing()` with each device's live `connected` flag set from `connected` (the ids with a live connection), read in
     /// the same actor turn, so a later call always reflects later connection state. A change in which paired devices are
@@ -76,7 +85,7 @@ actor DeviceStore {
             revision += 1
         }
         let overlaid = devices.map { device in
-            var device = device
+            var device = withPushStatus(device)
             device.connected = live.contains(device.id)
             return device
         }
@@ -112,8 +121,10 @@ actor DeviceStore {
     func remove(id: String) throws -> Device? {
         guard let index = devices.firstIndex(where: { $0.id == id }) else { return nil }
         let removed = devices.remove(at: index)
+        let registration = registrations.removeValue(forKey: id)
         do { try save() } catch {
             devices.insert(removed, at: index)
+            registrations[id] = registration
             throw error
         }
         lastSaved[id] = nil
@@ -150,6 +161,44 @@ actor DeviceStore {
         return true
     }
 
+    /// The device's push registration (#1125): only the push sender reads it; it never goes on the wire.
+    func pushRegistration(id: String) -> PushRegistration? { registrations[id] }
+
+    /// Stores `registration` as device `id`'s, replacing any earlier one (`push.register` comes on every connect). True
+    /// when what listings show (`Device.push`) changed (revision bumped). Throws `notFound` for an unknown device and
+    /// the save's error (nothing changed).
+    func registerPush(_ registration: PushRegistration, id: String) throws -> Bool {
+        guard devices.contains(where: { $0.id == id }) else { throw ProtocolError(code: .notFound, message: "This device isn't paired.") }
+        var registration = registration
+        registration.registeredAt = Self.wholeSeconds(now())
+        let previous = registrations[id]
+        registrations[id] = registration
+        do { try save() } catch {
+            registrations[id] = previous
+            throw error
+        }
+        guard previous?.status != registration.status else { return false }
+        revision += 1
+        return true
+    }
+
+    /// Drops device `id`'s push registration. True when it had one (saved, revision bumped).
+    func unregisterPush(id: String) throws -> Bool {
+        guard let previous = registrations.removeValue(forKey: id) else { return false }
+        do { try save() } catch {
+            registrations[id] = previous
+            throw error
+        }
+        revision += 1
+        return true
+    }
+
+    private func withPushStatus(_ device: Device) -> Device {
+        var device = device
+        device.push = registrations[device.id]?.status
+        return device
+    }
+
     /// Dates are stored to the second, so what is in memory is what a reload returns.
     private static func wholeSeconds(_ date: Date) -> Date {
         Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
@@ -158,7 +207,79 @@ actor DeviceStore {
     private func save() throws {
         guard let database else { throw ProtocolError.databaseUnavailable }
         let encoder = PercolatorJSON.encoder()
-        let rows = try devices.map { EntityRow(id: $0.id, json: try encoder.encode($0)) }
+        let rows = try devices.map { EntityRow(id: $0.id, json: try encoder.encode(StoredDevice(device: $0, push: registrations[$0.id]))) }
         try database.writeEntities { try $0.replace(.device, with: rows) }
+    }
+}
+
+/// How a phone asked this host to push to it (`push.register`, #1125, ADR 0033). Daemon only: `key` never goes on the
+/// wire, in `device.list` or in any event.
+struct PushRegistration: Codable, Sendable, Equatable {
+    /// Canonical https origin (`PushRelay.origin`), in `push.relays` when it was registered.
+    var relay: String
+    /// The phone's device id at the relay.
+    var id: String
+    /// The 32-byte AES-256-GCM key for this (phone, host) pair.
+    var key: Data
+    var kinds: [NotificationKind]
+    var muted: Bool
+    var registeredAt: Date
+
+    /// What listings show.
+    var status: DevicePush { DevicePush(registered: true, kinds: kinds, muted: muted) }
+
+    init(relay: String, id: String, key: Data, kinds: [NotificationKind], muted: Bool, registeredAt: Date) {
+        self.relay = relay
+        self.id = id
+        self.key = key
+        self.kinds = kinds
+        self.muted = muted
+        self.registeredAt = registeredAt
+    }
+
+    private enum CodingKeys: String, CodingKey { case relay, id, key, kinds, muted, registeredAt }
+
+    /// A kind this build doesn't know is dropped; a key that isn't 32 bytes fails the registration (the row's device stays).
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        relay = try container.decode(String.self, forKey: .relay)
+        id = try container.decode(String.self, forKey: .id)
+        key = try container.decode(Data.self, forKey: .key)
+        guard key.count == PushRelay.keyLength else {
+            throw DecodingError.dataCorruptedError(forKey: .key, in: container, debugDescription: "A push key is 32 bytes")
+        }
+        kinds = try container.decode([String].self, forKey: .kinds).compactMap(NotificationKind.init(rawValue:))
+        muted = try container.decode(Bool.self, forKey: .muted)
+        registeredAt = try container.decode(Date.self, forKey: .registeredAt)
+    }
+}
+
+/// A paired device's database row: the `Device` fields plus its push registration under `pushRegistration` (nullable,
+/// absent in rows written before #1125). A registration that doesn't read is dropped; the device stays.
+private struct StoredDevice: Codable {
+    var device: Device
+    var push: PushRegistration?
+
+    private enum CodingKeys: String, CodingKey { case pushRegistration }
+
+    init(device: Device, push: PushRegistration?) {
+        self.device = device
+        self.push = push
+    }
+
+    init(from decoder: any Decoder) throws {
+        device = try Device(from: decoder)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        push = (try? container.decodeIfPresent(PushRegistration.self, forKey: .pushRegistration)) ?? nil
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var device = device
+        device.connected = nil
+        device.isCurrent = nil
+        device.push = nil
+        try device.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(push, forKey: .pushRegistration)
     }
 }

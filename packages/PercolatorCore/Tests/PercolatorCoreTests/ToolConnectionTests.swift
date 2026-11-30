@@ -135,7 +135,8 @@ import PercolatorClient
             .browserOpen(BrowserOpenParams(sessionID: rig.other.id, url: "")), .agentSubscribe(AgentTarget(agentID: scope.agentID)),
             .terminalSubscribe(TerminalSubscribeParams(terminalID: TerminalID(host: ManagerFixture.host, local: "t"), streamID: 1)),
             .diffSubscribe(SessionTarget(sessionID: rig.mine.id)), .sub(.session(rig.other.id)), .slotsSubscribe,
-            .daemonShutdown(DaemonShutdownParams(restart: false)), .accountList,
+            .daemonShutdown(DaemonShutdownParams(restart: false)), .accountList, .pushUnregister,
+            .pushRegister(PushRegisterParams(relay: PushRelay.defaultOrigin, id: "i", key: Data(count: 32).base64EncodedString(), kinds: [])),
         ] {
             guard case .failure(let error) = try await client.request(request) else { Issue.record("\(request.method) passed"); continue }
             #expect(error.message.contains("not allowed for this tool"), "\(request.method): \(error.message)")

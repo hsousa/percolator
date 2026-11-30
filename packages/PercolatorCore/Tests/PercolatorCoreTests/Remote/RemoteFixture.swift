@@ -87,7 +87,8 @@ struct RemoteFixture {
         simulatorLanes: SimulatorLanes? = nil, simulatorStates: (any SimulatorStateSubscribing)? = nil,
         browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
         serverHandler: (any RequestHandling)? = nil, persons: PersonConnections? = nil,
-        sendClock: any Clock<Duration> = ContinuousClock()
+        sendClock: any Clock<Duration> = ContinuousClock(),
+        pushRelays: @escaping @Sendable () -> [String] = { [PushRelay.defaultOrigin] }
     ) async throws {
         temp = try TempDir()
         self.listInterfaces = listInterfaces
@@ -108,7 +109,7 @@ struct RemoteFixture {
             current: ResolvedRemote(enabled: enabled, bind: bind, port: port, invitationOnly: invitationOnly),
             configWriter: RemoteConfigWriter(file: configFile),
             makeHostKey: makeHostKey ?? { try HostKeyStore.loadOrCreate(at: hostKeyFile) },
-            listInterfaces: listInterfaces, readRouteNames: readRouteNames
+            listInterfaces: listInterfaces, readRouteNames: readRouteNames, pushRelays: pushRelays
         )
         if let listening, enabled {
             await remote.recordListener(listening: listening, failure: nil, sequence: 1)

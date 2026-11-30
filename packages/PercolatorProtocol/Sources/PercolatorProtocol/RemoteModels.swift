@@ -15,10 +15,13 @@ public struct Device: Codable, Sendable, Hashable, Identifiable {
     /// The client kind the device last connected as (91, #433): nil from older daemons, for a device not seen since,
     /// and for a kind this build doesn't know.
     public var kind: ClientKind?
+    /// The device's push registration as others may see it (158, #1125): nil when it has none, and from older daemons;
+    /// malformed decodes nil. Never the relay id or key: those stay in the daemon.
+    public var push: DevicePush?
 
     public init(
         id: String, name: String, publicKey: String, addedAt: Date, lastSeen: Date? = nil, connected: Bool? = nil, isCurrent: Bool? = nil,
-        kind: ClientKind? = nil
+        kind: ClientKind? = nil, push: DevicePush? = nil
     ) {
         self.id = id
         self.name = name
@@ -28,10 +31,11 @@ public struct Device: Codable, Sendable, Hashable, Identifiable {
         self.connected = connected
         self.isCurrent = isCurrent
         self.kind = kind
+        self.push = push
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, publicKey, addedAt, lastSeen, connected, isCurrent, kind
+        case id, name, publicKey, addedAt, lastSeen, connected, isCurrent, kind, push
     }
 
     public init(from decoder: any Decoder) throws {
@@ -44,6 +48,7 @@ public struct Device: Codable, Sendable, Hashable, Identifiable {
         connected = try container.decodeIfPresent(Bool.self, forKey: .connected)
         isCurrent = try container.decodeIfPresent(Bool.self, forKey: .isCurrent)
         kind = try? container.decodeIfPresent(ClientKind.self, forKey: .kind)
+        push = (try? container.decodeIfPresent(DevicePush.self, forKey: .push)) ?? nil
     }
 }
 

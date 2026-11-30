@@ -639,6 +639,12 @@ public final class DaemonServer: @unchecked Sendable {
                         let failure = ProtocolError(code: .invalidRequest, message: "\(request.method) is only accepted from this Mac")
                         try await send(.failure(failure), id: id, on: connection)
                         continue
+                    case .pushRegister, .pushUnregister:
+                        // For the paired device this connection was admitted as; a local one has none (refused). A tool's
+                        // went to its scope above (denied).
+                        let device = kind.isRemote ? served.deviceID() : nil
+                        try await send(await Self.push(request, remote: served.remote, deviceID: device), id: id, on: connection)
+                        continue
                     case .sub(let topic):
                         if kind.isRemote, case .session(let session) = topic { topics.insert(session) }
                         try await send(.accepted, id: id, on: connection)

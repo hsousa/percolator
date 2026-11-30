@@ -94,6 +94,7 @@ public enum ErrorMessage {
         case .personRequired: PersonVerification.refusal  // #561: in an app it means this window isn't verified as the person
         case .personDenied: String(localized: "That wasn't approved.", bundle: #bundle)
         case .pairingPaused: String(localized: "This Mac paused pairing from this network for a few minutes.", bundle: #bundle)
+        case .pushRelayNotAllowed: String(localized: "This Mac doesn't send notifications through that relay.", bundle: #bundle)
         }
     }
 

@@ -415,6 +415,21 @@ public struct HostConfig: Codable, Sendable, Equatable {
     }
 }
 
+/// Global-only `push` (#1125, ADR 0033): `relays` = the https origins this host may push through (default
+/// `PushRelay.defaultOrigin`; `[]` = none). A value that isn't a list of strings reads as unset.
+public struct PushConfig: Codable, Sendable, Equatable {
+    public var relays: [String]?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case relays }
+
+    public init(relays: [String]? = nil) { self.relays = relays }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try? decoder.container(keyedBy: CodingKeys.self)
+        relays = (try? container?.decodeIfPresent([String].self, forKey: .relays)) ?? nil
+    }
+}
+
 /// `.percolator.json` `uiTests` (xcslot's, ADR 0029): `vm: false` keeps Mac UI tests off the VM, `screen: false` keeps
 /// them off this screen when no VM can run them.
 public struct UITestsConfig: Codable, Sendable, Equatable {
@@ -442,12 +457,13 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var disk: DiskConfig?
     public var browser: BrowserConfig?
     public var host: HostConfig?
+    public var push: PushConfig?
     /// Read by xcslot's shims, not the daemon (#1043, #1011): known here so it is no "Unknown key".
     public var uiTests: UITestsConfig?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot, attachments, disk, browser, host,
-            uiTests
+            push, uiTests
     }
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
@@ -602,7 +618,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize),
             disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace),
             browser: BrowserConfig(publicSites: overlay.browser?.publicSites ?? browser?.publicSites),
-            host: HostConfig(name: overlay.host?.name ?? host?.name)
+            host: HostConfig(name: overlay.host?.name ?? host?.name),
+            push: PushConfig(relays: overlay.push?.relays ?? push?.relays)
         )
     }
 }
@@ -618,7 +635,7 @@ extension PercolatorConfig {
     }
 
     /// Drops what only the global config may set (a repo file's `claude`, `codex`, `remote`, `linkPreviews`,
-    /// `xcslot`, `browser`, `host`, `sessions.autoName.instructions`, `disk.lowSpace`), reporting each.
+    /// `xcslot`, `browser`, `host`, `push`, `sessions.autoName.instructions`, `disk.lowSpace`), reporting each.
     func removingGlobalOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
         var copy = self
         func report(_ key: String) {
@@ -651,6 +668,10 @@ extension PercolatorConfig {
         if host != nil {
             report("host")
             copy.host = nil
+        }
+        if push != nil {
+            report("push")
+            copy.push = nil
         }
         if sessions?.autoName?.instructions != nil {
             report("sessions.autoName.instructions")

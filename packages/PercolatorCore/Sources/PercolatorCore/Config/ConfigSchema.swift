@@ -74,6 +74,7 @@ extension PercolatorConfig: ConfigTable {
         case .disk: DiskConfig.schema
         case .browser: BrowserConfig.schema
         case .host: HostConfig.schema
+        case .push: PushConfig.schema
         case .uiTests: UITestsConfig.schema
         }
     }
@@ -108,6 +109,14 @@ extension HostConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
         case .name: .value
+        }
+    }
+}
+
+extension PushConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .relays: .value
         }
     }
 }

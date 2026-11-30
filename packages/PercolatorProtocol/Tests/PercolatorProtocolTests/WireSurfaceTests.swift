@@ -146,6 +146,8 @@ import Testing
         case .pairingDeny: "pairing.deny"
         case .deviceList: "device.list"
         case .deviceRevoke: "device.revoke"
+        case .pushRegister: "push.register"
+        case .pushUnregister: "push.unregister"
         case .remoteStatus: "remote.status"
         case .remoteConfigure: "remote.configure"
         case .remoteInterfaces: "remote.interfaces"
@@ -526,6 +528,7 @@ import Testing
         155: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         156: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         157: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        158: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -641,6 +644,7 @@ import Testing
         155: ["mac", "ios", "cli", "test", "tool"],
         156: ["mac", "ios", "cli", "test", "tool"],
         157: ["mac", "ios", "cli", "test", "tool"],
+        158: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -753,6 +757,7 @@ import Testing
         155: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         156: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
         157: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
+        158: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -876,6 +881,7 @@ import Testing
             .pairingDeny(id: "p"),
             .deviceList,
             .deviceRevoke(id: "d-00000000"),
+            .pushRegister(PushRegisterParams(relay: PushRelay.defaultOrigin, id: "r", key: "k", kinds: [.waiting], muted: true)), .pushUnregister,
             .remoteStatus,
             .remoteConfigure(RemoteConfigureParams(enabled: true)), .remoteInterfaces,
             .invitationCreate, .invitationCancel(id: "i"),
@@ -1267,6 +1273,7 @@ import Testing
         155: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         156: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         157: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        158: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1450,5 +1457,6 @@ extension WireSurfaceTests {
         155: [64, 96, 96],
         156: [64, 96, 96],
         157: [64, 96, 96],
+        158: [64, 96, 96],
     ]
 }

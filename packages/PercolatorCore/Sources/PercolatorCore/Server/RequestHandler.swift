@@ -319,6 +319,9 @@ public struct RequestHandler: RequestHandling {
                 return .xcodes(try await manager.listXcodes())
             case .pairingApprove, .pairingDeny, .deviceList, .deviceRevoke, .remoteStatus, .remoteConfigure, .remoteInterfaces, .invitationCreate, .invitationCancel:
                 return await handleRemote(request)
+            case .pushRegister, .pushUnregister:
+                // A paired device's are answered by the server (`DaemonServer.push`); a local or tool connection has no phone.
+                return .failure(RemoteService.pushNeedsDevice(request))
             case .hostCheckAccess:
                 return await checkFullDiskAccess()
             case .vmImageStatus, .vmImageSetup, .vmImageCancel, .vmImageDelete:

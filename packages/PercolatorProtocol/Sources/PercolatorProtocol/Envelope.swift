@@ -210,6 +210,10 @@ public enum Request: Sendable, Equatable {
     case pairingDeny(id: String)
     case deviceList
     case deviceRevoke(id: String)
+    /// `push.register`: a paired phone tells this host how to push to it (ADR 0033); idempotent, replaces its previous
+    /// registration -> `.accepted`. Paired remote devices only. `push.unregister` drops it -> `.accepted`. Added in 158 (#1125).
+    case pushRegister(PushRegisterParams)
+    case pushUnregister
     case remoteStatus
     case remoteConfigure(RemoteConfigureParams)
     case remoteInterfaces
@@ -417,6 +421,8 @@ public enum Request: Sendable, Equatable {
         case .pairingDeny: "pairing.deny"
         case .deviceList: "device.list"
         case .deviceRevoke: "device.revoke"
+        case .pushRegister: "push.register"
+        case .pushUnregister: "push.unregister"
         case .remoteStatus: "remote.status"
         case .remoteConfigure: "remote.configure"
         case .remoteInterfaces: "remote.interfaces"
@@ -614,9 +620,10 @@ public enum Request: Sendable, Equatable {
         case .simulatorSetTabDevice(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
+        case .pushRegister(let params): try container.encode(params, forKey: key)
         case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .vmImageStatus,
              .vmImageCancel, .providersCheck, .slotsSubscribe, .slotsUnsubscribe, .slotsTimelines,
-            .daemonCancelDrain, .xcodeList: break
+            .daemonCancelDrain, .xcodeList, .pushUnregister: break
         }
     }
 
@@ -750,6 +757,8 @@ public enum Request: Sendable, Equatable {
         case "pairing.deny": .pairingDeny(id: try container.decode(String.self, forKey: key))
         case "device.list": .deviceList
         case "device.revoke": .deviceRevoke(id: try container.decode(String.self, forKey: key))
+        case "push.register": .pushRegister(try container.decode(PushRegisterParams.self, forKey: key))
+        case "push.unregister": .pushUnregister
         case "remote.status": .remoteStatus
         case "remote.configure": .remoteConfigure(try container.decode(RemoteConfigureParams.self, forKey: key))
         case "remote.interfaces": .remoteInterfaces

@@ -121,4 +121,10 @@ import Testing
         #expect(ErrorMessage.text(for: ProtocolError(code: .pairingPaused, message: "")) == text)
         #expect(ErrorMessage.text(for: ProtocolError(code: .pairingPaused, message: text)) == text)
     }
+
+    /// #1125: the fixed text, then the daemon's naming the relay and `push.relays`.
+    @Test func pushRelayNotAllowedNamesTheRelay() {
+        let error = ProtocolError(code: .pushRelayNotAllowed, message: "This host doesn't push through https://r.example.")
+        #expect(ErrorMessage.text(for: error) == "This Mac doesn't send notifications through that relay. (This host doesn't push through https://r.example.)")
+    }
 }

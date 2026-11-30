@@ -48,6 +48,27 @@ struct WorkspaceActions {
         return true
     }
 
+    /// Opens `agent`'s Tasks tab (#926: the composer's chip, a task link, Show Tasks), or shows it when open, optionally
+    /// with one task selected; nothing for a provider without background tasks.
+    func openTasks(agent: AgentID, selecting key: String? = nil, model: TasksModel) async {
+        guard store.offersTasks(for: agent) else { return }
+        let surface = Surface.tasks(agent)
+        var target = store.session(session.id) ?? session
+        // An archived session's layout can't change: only a Tasks tab that shows is selected, else the workspace says why.
+        guard let ops = WorkspacePresentation.openOps(
+            surface, in: target.effectiveLayout, isCompact: isCompact, isArchived: target.status == .archived) else {
+            errorMessage = String(localized: "Restore \(target.name) to open its tasks.")
+            return
+        }
+        if !ops.isEmpty {
+            // Refused: nothing opened, so nothing selected either.
+            guard let updated = await apply(ops) else { return }
+            target = updated
+        }
+        if let key { model.select(key) }
+        select(surface, in: target)
+    }
+
     func apply(_ ops: [LayoutOp]) async -> Session? {
         guard !ops.isEmpty else { return nil }
         do {

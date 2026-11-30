@@ -152,7 +152,7 @@ struct TranscriptRowView: View {
         case .queued(let prompt, let paused): QueuedPromptView(prompt: prompt, paused: paused, rowID: row.id)
         case .sending(let message): PromptBlock(message: message).opacity(QueuedPromptView.opacity)
         case .activity(let activity): TurnActivityRow(activity: activity)
-        // The Mac draws it (`TodoCardLayout`); the iOS card is #926.
+        // Both transcripts draw it (`TodoCardLayout`); a subagent's rows never hold one.
         case .todos: EmptyView()
         case .pendingQuestion(let pending):
             if let pendingQuestionHost { PendingQuestionRow(pending: pending, host: pendingQuestionHost) }

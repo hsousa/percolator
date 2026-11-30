@@ -134,10 +134,17 @@ struct SessionWorkspace: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The agent (#982) and simulator (#294) surfaces; every other surface is a placeholder until its iOS twin lands
-    /// (#437-#444).
+    /// The agent (#982), simulator (#294) and Tasks (#926) surfaces; every other surface is a placeholder until its iOS
+    /// twin lands (#437-#444).
     @ViewBuilder private func surface(_ surface: Surface?) -> some View {
-        if case .simulator(let id)? = surface {
+        if case .tasks(let id)? = surface {
+            if let scope, scope.store === host.store {
+                TasksTab(agentID: id, scope: scope, model: memory.tasks(for: id))
+                    .id(TasksTabKey(scope: ObjectIdentifier(scope), agent: id))
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if case .simulator(let id)? = surface {
             if let scope, scope.store === host.store {
                 SimulatorTab(tabID: id, session: session, scope: scope, drafts: drafts, scene: $scene,
                              revealAgent: { agent in await actions.show(.agent(agent)) })
@@ -151,7 +158,11 @@ struct SessionWorkspace: View {
                 AgentTab(
                     agentID: id, session: session, scope: scope, hostName: host.name,
                     hasSurfaceFocus: presentation.holdsSurfaceFocus(.agent(id)), drafts: drafts,
-                    testAttachFile: testAttachFile, scene: $scene, state: memory.surfaces.state(for: id)
+                    testAttachFile: testAttachFile, scene: $scene, state: memory.surfaces.state(for: id),
+                    // The composer's tasks chip and the transcript's task links (#926).
+                    openTasks: { [actions, memory] key in
+                        Task { await actions.openTasks(agent: id, selecting: key, model: memory.tasks(for: id)) }
+                    }
                 )
                 // A replaced store is a new scope: its registries and sessions are new, so is the surface.
                 .id(ObjectIdentifier(scope))
@@ -222,6 +233,12 @@ struct SessionWorkspace: View {
     private struct SimulatorTabKey: Hashable {
         let scope: ObjectIdentifier
         let tab: SimulatorTabID
+    }
+
+    /// Another agent's (or scope's) Tasks tab is a new view: its own lease.
+    private struct TasksTabKey: Hashable {
+        let scope: ObjectIdentifier
+        let agent: AgentID
     }
 
     private struct SeenKey: Equatable {

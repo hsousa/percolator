@@ -242,6 +242,37 @@ import Testing
         #expect(WorkspacePresentation.agentJumpOps(Self.second, in: closed, isCompact: true, isArchived: true) == nil)
     }
 
+    /// #926: the composer's tasks chip on iOS opens the agent's Tasks tab where tabs open (#666: side), its region shown at
+    /// regular width; an open one only shows.
+    @Test func aTasksTabOpensWhereTabsOpenAndAnOpenOneShows() {
+        let tasks = Surface.tasks(Self.core)
+        let closed = SessionLayout(main: [.agent(Self.core)], sideCollapsed: true)
+        #expect(closed.openingRegion(for: tasks) == .side)
+        #expect(WorkspacePresentation.openOps(tasks, in: closed, isCompact: false)
+            == [.openTab(tasks, in: .side, at: nil), .setCollapsed(.side, false)])
+        #expect(WorkspacePresentation.openOps(tasks, in: closed, isCompact: true) == [.openTab(tasks, in: .side, at: nil)])
+        // Another agent's Tasks tab is not this one's.
+        let others = SessionLayout(main: [.agent(Self.core)], side: [.tasks(Self.second)], sideCollapsed: false)
+        #expect(WorkspacePresentation.openOps(tasks, in: others, isCompact: false) == [.openTab(tasks, in: .side, at: nil)])
+
+        let open = SessionLayout(main: [.agent(Self.core)], side: [tasks], sideCollapsed: true)
+        #expect(WorkspacePresentation.openOps(tasks, in: open, isCompact: false) == [.setCollapsed(.side, false)])
+        #expect(WorkspacePresentation.openOps(tasks, in: open, isCompact: true).isEmpty)
+        // Moved to main by the person: it stays there.
+        #expect(WorkspacePresentation.openOps(tasks, in: SessionLayout(main: [.agent(Self.core), tasks]), isCompact: false).isEmpty)
+    }
+
+    /// An archived session's layout can't change: its Tasks tab opens only when it shows without a change.
+    @Test func anArchivedSessionShowsOnlyATasksTabThatShows() {
+        let tasks = Surface.tasks(Self.core)
+        let closed = SessionLayout(main: [.agent(Self.core)])
+        #expect(WorkspacePresentation.openOps(tasks, in: closed, isCompact: true, isArchived: true) == nil)
+        let hidden = SessionLayout(main: [.agent(Self.core)], side: [tasks], sideCollapsed: true)
+        #expect(WorkspacePresentation.openOps(tasks, in: hidden, isCompact: true, isArchived: true) == [])
+        #expect(WorkspacePresentation.openOps(tasks, in: hidden, isCompact: false, isArchived: true) == nil)
+        #expect(WorkspacePresentation.openOps(tasks, in: closed, isCompact: true, isArchived: false) == [.openTab(tasks, in: .side, at: nil)])
+    }
+
     // MARK: Reveal dots
 
     @Test func aRevealOfAHiddenTabMarksItUnseenUntilShown() {

@@ -1,18 +1,4 @@
-import PercolatorClient
 import PercolatorProtocol
-
-extension Session {
-    /// The agent the toolbar's Background Tasks item acts on, from the session's agent ids in order: the agent of the
-    /// main region's selected agent or tasks tab, else the first.
-    static func tasksAgent(of agents: [AgentID], selection: SurfaceSelection) -> AgentID? {
-        let selected: AgentID? = switch selection.main {
-        case .agent(let id)?, .tasks(let id)?: id
-        default: nil
-        }
-        if let selected, agents.contains(selected) { return selected }
-        return agents.first
-    }
-}
 
 /// What opening a one-per-session tab (Tasks, Diff, Files, Settings, Home) needs from the daemon. Pure, so it is tested.
 enum TabOpening {
@@ -34,14 +20,5 @@ enum TasksOpening {
     /// The Add menu item: how many tasks run, when any.
     static func menuTitle(running: Int) -> String {
         running > 0 ? String(localized: "Background Tasks (\(running) running)") : String(localized: "Background Tasks")
-    }
-}
-
-extension DaemonStore {
-    /// The Tasks tab is offered for `agent` (toolbar Add, Session > Show Tasks, the palette): its provider has background
-    /// tasks, or isn't reported yet (no flash of a missing entry).
-    func offersTasks(for agent: AgentID) -> Bool {
-        guard let provider = provider(ofAgent: agent) else { return true }
-        return TasksGating.isEnabled(provider: providerInfo(for: provider))
     }
 }

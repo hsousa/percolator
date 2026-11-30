@@ -32,8 +32,8 @@ import Testing
     // MARK: Ladder
 
     @Test func theLadderStepsAccumulateInOrder() {
-        #expect(ComposerToolbarLadder.allCases == [.full, .glyphSettings, .hidesTasks, .ringOnly])
-        let flags: [(ComposerToolbarLadder) -> Bool] = [\.compactsSettings, \.hidesTasksCount, \.hidesContextFigure]
+        #expect(ComposerToolbarLadder.allCases == [.full, .glyphSettings, .ringOnly])
+        let flags: [(ComposerToolbarLadder) -> Bool] = [\.compactsSettings, \.hidesContextFigure]
         for step in ComposerToolbarLadder.allCases {
             // Step n turns on exactly the first n flags.
             #expect(flags.map { $0(step) } == flags.indices.map { $0 < step.rawValue })
@@ -87,11 +87,11 @@ import Testing
 
     // MARK: Tasks
 
-    @Test func theTasksBadgeCountsRunningTasksUntilItsStep() {
-        #expect(Self.status(tasks: 0).tasksBadge == nil, "finished tasks: the task card has them")
-        #expect(Self.status(tasks: 2).tasksBadge == 2)
-        #expect(Self.status(tasks: 2, step: .glyphSettings).tasksBadge == 2)
-        #expect(Self.status(tasks: 2, step: .hidesTasks).tasksBadge == nil)
+    /// #926 (#849's narrow ladder): the badge is the only way to the tasks in the row, so no width hides it (an iPhone's
+    /// row sits at a narrow step).
+    @Test func theTasksBadgeCountsRunningTasksAtEveryStep() {
+        #expect(Self.status(tasks: 0).tasksBadge == nil, "nothing running: no badge")
+        for step in ComposerToolbarLadder.allCases { #expect(Self.status(tasks: 2, step: step).tasksBadge == 2, "\(step)") }
     }
 
     // MARK: Mode glyph

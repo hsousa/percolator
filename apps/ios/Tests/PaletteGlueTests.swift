@@ -14,14 +14,17 @@ import Testing
     }
 
     @Test func iOSRunsOnlyTheCommandsItHasAndTheRestAreUnsupported() throws {
-        let phone = IOSCommandTarget.context(hasSession: true, canRenameSession: true, multipleScenes: false)
+        let phone = IOSCommandTarget.context(hasSession: true, canRenameSession: true, canOpenTasks: true, multipleScenes: false)
         let registry = AppCommandRegistry.builtIn
         let available = Set(registry.commands.filter { $0.isAvailable(in: phone) }.map(\.id))
         #expect(available == ["add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files", "rename-session",
-                              "new-simulator-tab"])
+                              "new-simulator-tab", "show-tasks"])
         let pad = IOSCommandTarget.context(hasSession: true, multipleScenes: true)
         #expect(try #require(registry.command("new-window")).isAvailable(in: pad))
-        #expect(!(try #require(registry.command("show-tasks")).isAvailable(in: pad)))
+        // #926: Show Tasks runs on iOS, enabled while the shown session has an agent whose provider has background tasks.
+        let showTasks = try #require(registry.command("show-tasks"))
+        #expect(!showTasks.isAvailable(in: pad))
+        #expect(showTasks.isAvailable(in: IOSCommandTarget.context(hasSession: true, canOpenTasks: true, multipleScenes: false)))
         let noSession = IOSCommandTarget.context(hasSession: false, multipleScenes: false)
         #expect(!(try #require(registry.command("new-terminal")).isAvailable(in: noSession)), "the command's own rule still applies")
         #expect(!(try #require(registry.command("rename-session")).isAvailable(in: noSession)), "nothing to rename")

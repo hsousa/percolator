@@ -162,16 +162,22 @@ public struct WorkspacePresentation: Equatable, Sendable {
     /// where tabs open (`SessionLayout.openingRegion`, its region shown at regular width), an open one shows (`showOps`).
     /// An archived session's layout can't change: nil unless the tab shows without a change.
     public static func agentJumpOps(_ agent: AgentID, in layout: SessionLayout, isCompact: Bool, isArchived: Bool) -> [LayoutOp]? {
-        let surface = Surface.agent(agent)
-        let ops: [LayoutOp]
-        if layout.region(of: surface) == nil {
-            let region = layout.openingRegion(for: surface)
-            let reveal: [LayoutOp] = !isCompact && layout.isCollapsed(region) ? [.setCollapsed(region, false)] : []
-            ops = [.openTab(surface, in: region, at: nil)] + reveal
-        } else {
-            ops = showOps(surface, in: layout, isCompact: isCompact)
-        }
+        openOps(.agent(agent), in: layout, isCompact: isCompact, isArchived: isArchived)
+    }
+
+    /// Opening `surface` (iOS's Tasks tab from the composer's chip, #926): a closed tab opens where tabs open
+    /// (`SessionLayout.openingRegion`), an open one stays where it is; at regular width its region is shown.
+    /// An archived session's layout can't change: nil unless the tab shows without a change.
+    public static func openOps(_ surface: Surface, in layout: SessionLayout, isCompact: Bool, isArchived: Bool) -> [LayoutOp]? {
+        let ops = openOps(surface, in: layout, isCompact: isCompact)
         return isArchived && !ops.isEmpty ? nil : ops
+    }
+
+    public static func openOps(_ surface: Surface, in layout: SessionLayout, isCompact: Bool) -> [LayoutOp] {
+        guard layout.region(of: surface) == nil else { return showOps(surface, in: layout, isCompact: isCompact) }
+        let region = layout.openingRegion(for: surface)
+        let reveal: [LayoutOp] = !isCompact && layout.isCollapsed(region) ? [.setCollapsed(region, false)] : []
+        return [.openTab(surface, in: region, at: nil)] + reveal
     }
 
     /// Showing `surface`: at regular width its region must be on screen, so a collapsed side/bottom is revealed first.

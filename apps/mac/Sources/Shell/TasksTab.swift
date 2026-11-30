@@ -11,34 +11,14 @@ struct TasksTab: View {
     let host: HostScope
     @State private var lease: SessionLease<AgentSession>?
 
-    private var agentProvider: ProviderID? { host.store.provider(ofAgent: agentID) }
-
-    private var providerInfo: ProviderInfo? { host.store.providerInfo(for: agentProvider) }
-
-    @ViewBuilder
-    private func content(_ agentSession: AgentSession) -> some View {
-        switch TasksGating.tabContent(provider: providerInfo) {
-        case .list:
-            TasksView(
-                session: agentSession, model: scene.tasksModel(for: agentID),
-                providerName: ProviderDisplay.name(for: providerInfo))
-        case .unavailable(let name):
-            // A tab restored from before the provider was known to lack background tasks: closable like any tab.
-            ContentUnavailableView {
-                Label { Text("No background tasks") } icon: { Image(systemName: "list.bullet.rectangle") }
-            } description: {
-                Text("Background tasks aren't available for \(name).")
-            }
-            .accessibilityIdentifier("tasks-unavailable")
-        }
-    }
-
     var body: some View {
         // A stable container: the lifecycle modifiers must sit on a view that exists while `lease` is still nil.
         ZStack {
             Color.clear
             if let agentSession = lease?.session {
-                content(agentSession)
+                TasksSurface(
+                    session: agentSession, model: scene.tasksModel(for: agentID),
+                    provider: host.store.providerInfo(for: host.store.provider(ofAgent: agentID)))
             }
         }
         .onAppear {

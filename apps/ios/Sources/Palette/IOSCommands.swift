@@ -11,16 +11,18 @@ import UIKit
     nonisolated static func supported(multipleScenes: Bool) -> Set<String> {
         let always: Set<String> = [
             "add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files", "rename-session",
-            "new-simulator-tab",
+            "new-simulator-tab", "show-tasks",
         ]
         return multipleScenes ? always.union(["new-window"]) : always
     }
 
     /// The scene's context: a shown session (renamable or not), the commands iOS can't run marked unsupported.
     nonisolated static func context(
-        hasSession: Bool, canRenameSession: Bool = false, multipleScenes: Bool, registry: AppCommandRegistry = .builtIn
+        hasSession: Bool, canRenameSession: Bool = false, canOpenTasks: Bool = false, multipleScenes: Bool,
+        registry: AppCommandRegistry = .builtIn
     ) -> CommandContext {
-        var context = CommandContext(hasWindow: true, hasSession: hasSession, canRenameSession: canRenameSession)
+        var context = CommandContext(
+            hasWindow: true, hasSession: hasSession, canOpenTasks: canOpenTasks, canRenameSession: canRenameSession)
         context.unsupported = Set(registry.commands.map(\.id)).subtracting(supported(multipleScenes: multipleScenes))
         return context
     }
@@ -44,7 +46,22 @@ import UIKit
         let session = shown.flatMap { shown in shell.connection(shown.host)?.store.session(shown.session) }
         return Self.context(
             hasSession: shown != nil, canRenameSession: session.map(RenameSessionModel.canRename) ?? false,
-            multipleScenes: UIApplication.shared.supportsMultipleScenes)
+            canOpenTasks: tasksAgent != nil, multipleScenes: UIApplication.shared.supportsMultipleScenes)
+    }
+
+    /// The agent Show Tasks opens (#926): the shown session's focused agent, else its selected one, else its first, while
+    /// its provider has background tasks.
+    private var tasksAgent: AgentID? {
+        guard let shown, let store = shell.connection(shown.host)?.store, let session = store.session(shown.session),
+              let agent = Session.tasksAgent(
+                  of: session.agents.map(\.id), selection: shell.scene.selection(in: session), focus: shell.scene.focus(in: session)),
+              store.offersTasks(for: agent) else { return nil }
+        return agent
+    }
+
+    func openTasks() {
+        guard let shown, let agent = tasksAgent else { return }
+        shell.openTasks(agent: agent, in: shown.session, on: shown.host)
     }
 
     func newWindow() { NewSceneRequest.open(nil) }
@@ -79,7 +96,6 @@ import UIKit
     // Unsupported on iOS (`supported`): never called.
     func searchTranscript() {}
     func newBrowserTab() {}
-    func openTasks() {}
     func openLocation() {}
     func reloadPage() {}
     func copyPageURL() {}

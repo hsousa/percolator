@@ -4,6 +4,22 @@
 # and idles, answering later control requests. Checked in and never rewritten (Gatekeeper scans each new executable once).
 [[ $1 == auth ]] && { print -r -- '{"loggedIn":true,"email":"ui@example.com"}'; exit 0 }
 fixtures=${0:A:h}/../../Tests/PercolatorCoreTests/Fixtures/claude
+# Answers a control request (#1077: a live settings change), echoing a set permission mode.
+respond() {
+  local rid=${1#*'"request_id":"'} payload='{}' mode
+  rid=${rid%%\"*}
+  if [[ $1 == *'"mode":"'* ]]; then mode=${1#*'"mode":"'}; payload='{"mode":"'${mode%%\"*}'"}'; fi
+  print -r -- '{"type":"control_response","response":{"subtype":"success","request_id":"'$rid'","response":'$payload'}}'
+}
+# Waits for the next prompt, answering control requests meanwhile; false once stdin ends.
+next_prompt() {
+  local line
+  while IFS= read -r line; do
+    [[ $line == *'"type":"control_request"'* ]] || return 0
+    respond $line
+  done
+  return 1
+}
 while IFS= read -r input || exit 0; [[ $input == *'"type":"control_request"'* ]]; do :; done
 case $input in
   (*'Tell the phone a long story'*)
@@ -30,6 +46,14 @@ case $input in
   (*'Run some tools on the phone'*)
     # `.toolRun` (#847): five calls in a row, one failed (hand-written, not recorded), then the closing text.
     cat -- $fixtures/tool-run.jsonl ;;
+  (*'Plan the work on the phone'*)
+    # `.todos` (#926, hand-written): two open tasks; the next prompt finishes both, the one after only answers.
+    cat -- $fixtures/todo-run.jsonl
+    next_prompt && head -n 4 $fixtures/todo-done.jsonl
+    next_prompt && tail -n 2 $fixtures/todo-done.jsonl ;;
+  (*'Build it in the background on the phone'*)
+    # `.backgroundTask` (#926, hand-written): one background command `cmd1` left running.
+    cat -- $fixtures/tasks-run.jsonl ;;
   (*)
     # The text turn under the daemon's conversation id, recorded where Claude keeps it (#1084: the daemon forks it); written
     # afresh per launch (a resume replays the same turn: never its message ids twice).
@@ -43,11 +67,7 @@ case $input in
       cat -- $fixtures/text-turn.jsonl
     fi ;;
 esac
-# Idle: accepts every later control request (#1077: a live settings change), echoing a set permission mode.
+# Idle: accepts every later control request.
 while IFS= read -r input; do
-  [[ $input == *'"type":"control_request"'* ]] || continue
-  rid=${input#*'"request_id":"'}; rid=${rid%%\"*}
-  payload='{}'
-  if [[ $input == *'"mode":"'* ]]; then mode=${input#*'"mode":"'}; payload='{"mode":"'${mode%%\"*}'"}'; fi
-  print -r -- '{"type":"control_response","response":{"subtype":"success","request_id":"'$rid'","response":'$payload'}}'
+  [[ $input == *'"type":"control_request"'* ]] && respond $input
 done

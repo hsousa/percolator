@@ -6,15 +6,13 @@ enum ComposerToolbarLadder: Int, CaseIterable, Comparable, Sendable {
     case full
     /// ① The settings compact: model and effort merge into one menu, the mode menu shows only its glyph.
     case glyphSettings
-    /// ② The background-tasks count hides (the task card still has it).
-    case hidesTasks
-    /// ③ The context figure hides: the ring alone.
+    /// ② The context figure hides: the ring alone. The background-tasks badge never hides (#926, #849): it is the row's
+    /// only way to the tasks, and an iPhone's row sits at a narrow step.
     case ringOnly
 
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 
     var compactsSettings: Bool { self >= .glyphSettings }
-    var hidesTasksCount: Bool { self >= .hidesTasks }
     var hidesContextFigure: Bool { self >= .ringOnly }
 }
 
@@ -33,7 +31,7 @@ struct LiveStatus: Equatable, Sendable {
     var spoken = ""
 
     init(_ model: StatusBarModel, runningTasks: Int, step: ComposerToolbarLadder) {
-        tasksBadge = runningTasks > 0 && !step.hidesTasksCount ? runningTasks : nil
+        tasksBadge = runningTasks > 0 ? runningTasks : nil
         guard model.showsUsage else { return }
         showsGauge = true
         figure = step.hidesContextFigure ? nil : model.gaugeFigure

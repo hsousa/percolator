@@ -73,6 +73,14 @@ import UIKit
             }
         }
     }
+
+    /// Opens (or shows, when open) `agent`'s Tasks tab in `session` after showing it (#926: Show Tasks).
+    func openTasks(agent: AgentID, in session: SessionID, on host: HostRef) {
+        guard let (connection, target) = show(session, on: host) else { return }
+        let actions = workspace(target, on: connection)
+        let model = memory.tasks(for: agent)
+        Task { await actions.openTasks(agent: agent, model: model) }
+    }
 }
 
 /// The scene's width class, read by palette actions when they run.

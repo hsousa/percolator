@@ -244,6 +244,9 @@ import PercolatorProtocol
         await h.emit(.sessionUpserted(limited))
         #expect(store.sessionBadges[limited.id]?.badge(at: Date()) == .limited)
         #expect(store.provider(ofAgent: second.id) == Self.codex)
+        // #926: the Tasks entries follow the agent's provider (Codex, unreported here: none; Claude: built in).
+        #expect(!store.offersTasks(for: second.id))
+        #expect(store.offersTasks(for: limited.agents[0].id))
         expectMatchesFullRecomputation(store)
 
         var archived = Fixtures.session("old", in: other, status: .archived)
@@ -253,6 +256,8 @@ import PercolatorProtocol
 
         await h.emit(.projectRemoved(ProjectRemoved(projectID: other.id)))
         #expect(store.provider(ofAgent: second.id) == nil)
+        // An agent not mirrored (yet): offered, no flash of a missing entry.
+        #expect(store.offersTasks(for: second.id))
         #expect(store.archivedSessions.isEmpty)
         expectMatchesFullRecomputation(store)
         await store.stop()

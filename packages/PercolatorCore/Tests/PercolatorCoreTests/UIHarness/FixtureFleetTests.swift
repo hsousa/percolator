@@ -109,6 +109,47 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// `.todos` (#926): the seeded turn writes two open tasks; the next prompt finishes both, the one after only answers.
+    @Test func theTodosTurnOpensAListTheNextPromptsFinishAndPass() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", fakeClaudeTurn: .todos))
+        let (snapshot, client, events) = try await Self.rootSnapshot(info, in: fleet)
+        let seeded = String(describing: snapshot.conversation.items)
+        #expect(seeded.contains("toolu_t1") && seeded.contains("Planned the work in two steps."))
+        #expect(!seeded.contains("toolu_t2"))
+        var completions = events.compactMap { event -> Bool? in
+            if case .turnCompleted = event.event { return true }
+            return nil
+        }.makeAsyncIterator()
+        for prompt in ["finish", "thanks"] {
+            try await client.prompt(prompt, to: snapshot.agentID)
+            #expect(await completions.next() == true, "\(prompt) never finished")
+        }
+        await client.close()
+        let (after, again, _) = try await Self.rootSnapshot(info, in: fleet)
+        let text = String(describing: after.conversation.items)
+        #expect(text.contains("toolu_t2") && text.contains("Finished both steps.") && text.contains("Nothing left to do."))
+        await again.close()
+        #expect(await fleet.stop(info.id))
+    }
+
+    /// `.backgroundTask` (#926): one background command left running after the turn.
+    @Test func theBackgroundTaskTurnLeavesACommandRunning() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", fakeClaudeTurn: .backgroundTask))
+        let (snapshot, client, _) = try await Self.rootSnapshot(info, in: fleet)
+        #expect(String(describing: snapshot.conversation.items).contains("Started the build in the background."))
+        let task = try #require(snapshot.conversation.tasks.first)
+        #expect(snapshot.conversation.tasks.count == 1)
+        #expect(task.isRunning)
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
     /// #1084: the fake records its conversation where Claude would (under the agent's own conversation id), so the daemon
     /// forks the text turn's reply as it forks a real one (the iOS Fork page's UI test).
     @Test func theTextTurnsReplyForks() async throws {

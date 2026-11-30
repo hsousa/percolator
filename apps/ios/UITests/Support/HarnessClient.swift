@@ -35,6 +35,11 @@ struct FixtureSpec: Encodable {
         /// #847: five calls in a row (`toolu_g1`...`toolu_g5`, the third failed): group `tool-group-toolu_g1` of four,
         /// the Edit `g5` its own row, then "Ran the checks: …".
         case toolRun
+        /// #926: "First step" in progress, "Second step" pending, then "Planned the work in two steps."; the next prompt
+        /// finishes both ("Finished both steps."), the one after only answers ("Nothing left to do.").
+        case todos
+        /// #926: one background command (`cmd1`) left running, then "Started the build in the background.".
+        case backgroundTask
     }
 }
 

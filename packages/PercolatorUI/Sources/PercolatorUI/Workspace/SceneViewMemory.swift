@@ -46,8 +46,8 @@ public final class WorkspaceViewState {
     public init() {}
 }
 
-/// An iOS window's view state kept outside the views (ADR 0016, #796): per agent (`surfaces`) and per session
-/// (`workspace(for:)`), for the shown host only. Memory only: a new scene starts empty.
+/// An iOS window's view state kept outside the views (ADR 0016, #796): per agent (`surfaces`, `tasks(for:)`) and per
+/// session (`workspace(for:)`), for the shown host only. Memory only: a new scene starts empty.
 @MainActor
 public final class SceneViewMemory {
     public let surfaces = AgentSurfaceStates()
@@ -64,6 +64,16 @@ public final class SceneViewMemory {
         return state
     }
 
+    /// `agent`'s Tasks tab state (selection, cleared rows, polled output, #926), made the first time it is asked for.
+    public func tasks(for agent: AgentID) -> TasksModel {
+        if let model = tasksModels[agent] { return model }
+        let model = TasksModel()
+        tasksModels[agent] = model
+        return model
+    }
+
+    private var tasksModels: [AgentID: TasksModel] = [:]
+
     /// The window shows `host` now: another host than before drops everything (its ids are another daemon's). The first
     /// one keeps what was made before it was reported (a restored selection draws first; nothing redraws on a drop here).
     public func show(host: HostRef?) {
@@ -74,6 +84,7 @@ public final class SceneViewMemory {
         guard !first else { return }
         workspaces.removeAll()
         surfaces.removeAll()
+        tasksModels.removeAll()
     }
 
     private var hasShownHost = false
@@ -82,6 +93,8 @@ public final class SceneViewMemory {
     public func retain(sessions: [Session]) {
         let ids = Set(sessions.map(\.id))
         workspaces = workspaces.filter { ids.contains($0.key) }
-        surfaces.retain(agents: Set(sessions.flatMap(\.agents).map(\.id)))
+        let agents = Set(sessions.flatMap(\.agents).map(\.id))
+        surfaces.retain(agents: agents)
+        tasksModels = tasksModels.filter { agents.contains($0.key) }
     }
 }

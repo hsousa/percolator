@@ -73,6 +73,24 @@ import Testing
         #expect(memory.surfaces.state(for: Self.other) !== other)
     }
 
+    /// #926: an agent's Tasks tab state (selection, cleared rows) is the window's, kept across tab switches and dropped
+    /// with its agent or host.
+    @Test func anAgentKeepsItsTasksStateUntilItOrItsHostIsGone() {
+        let memory = SceneViewMemory()
+        memory.show(host: .local)
+        let core = memory.tasks(for: W.core)
+        let other = memory.tasks(for: Self.other)
+        #expect(memory.tasks(for: W.core) === core)
+        #expect(other !== core)
+
+        memory.retain(sessions: [Self.session("a", agents: [W.core])])
+        #expect(memory.tasks(for: W.core) === core)
+        #expect(memory.tasks(for: Self.other) !== other)
+
+        memory.show(host: HostRef(rawValue: "remote:abc")!)
+        #expect(memory.tasks(for: W.core) !== core)
+    }
+
     /// A restored selection draws before the shell reports its host: the first host shown keeps what that pass made.
     @Test func theFirstHostShownKeepsWhatWasMadeBeforeIt() {
         let memory = SceneViewMemory()

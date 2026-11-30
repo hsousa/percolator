@@ -6,7 +6,7 @@ import SwiftUI
 /// The agent tab (#982): leases the agent's shared `AgentSession` from the host's registry while on screen and shows the
 /// shared agent surface over it. One tab for every agent its column shows (ADR 0016, #796): the lease is retargeted in
 /// the body pass that first shows another agent, its per-agent view state is the scene's (`state`), and the transcript
-/// retargets on the agent's layout source. Mac-only parts (links, files, the Tasks tab, account switching) are left out
+/// retargets on the agent's layout source. Mac-only parts (links, files, account switching) are left out
 /// until their iOS twins land; the composer field is the UITextView twin (#1075), its draft the shell's (`ComposerDrafts`).
 struct AgentTab: View {
     let agentID: AgentID
@@ -21,6 +21,9 @@ struct AgentTab: View {
     @Binding var scene: ClientSceneState
     /// The agent's view state, owned by the scene (`SceneViewMemory.surfaces`).
     let state: AgentSurfaceState
+    /// Opens the agent's Tasks tab, a task selected when given (#926): the composer's tasks chip, the transcript's task
+    /// links. The surface gates it by the provider (`TasksGating`).
+    let openTasks: (String?) -> Void
 
     /// Unobserved: retargeting from the body invalidates nothing.
     @State private var lease = RetargetingLease<AgentID, AgentSession>()
@@ -70,6 +73,7 @@ struct AgentTab: View {
                 guard url.scheme == "https", !isUITesting else { return }
                 openURL(url)
             },
+            onOpenTasks: openTasks,
             statusBar: inputs.statusBar,
             slot: { [slots = scope.slots] in slots.status(for: sessionID) },
             context: { [weak store] in store?.context(ofAgent: agentID) },

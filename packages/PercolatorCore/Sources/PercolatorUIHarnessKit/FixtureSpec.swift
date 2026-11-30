@@ -46,6 +46,11 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         /// #847: five tool calls in a row (`toolu_g1`...`toolu_g5`: Bash, Read, a failed Bash, Bash = group
         /// `tool-group-toolu_g1`; then an Edit, its own row), then "Ran the checks …".
         case toolRun
+        /// #926: a task list ("First step" in progress, "Second step" pending), "Planned the work in two steps."; the
+        /// next prompt sent finishes both ("Finished both steps."), the one after only answers ("Nothing left to do.").
+        case todos
+        /// #926: one background command (`cmd1`, "Run the build") left running, "Started the build in the background.".
+        case backgroundTask
 
         public static let longParagraphs = 60
         /// What `fake-claude` replies to `.link` (kept in step with it).
@@ -58,6 +63,8 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             case .question: "Ask the phone a question"
             case .link: "Send the phone a link"
             case .toolRun: "Run some tools on the phone"
+            case .todos: "Plan the work on the phone"
+            case .backgroundTask: "Build it in the background on the phone"
             }
         }
     }

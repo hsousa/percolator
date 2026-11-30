@@ -90,6 +90,14 @@ extension DaemonDatabase {
                     SET json = CAST(json_remove(CAST(json AS TEXT), '$.trustedConfigHash', '$.trustedLocalHash') AS BLOB)
                     """)
             }
+            // Live projects (#1001) carry the same trust: never kept from a backup.
+            if try db.tableExists("project") {
+                try db.execute(sql: """
+                    UPDATE project
+                    SET json = CAST(json_remove(CAST(json AS TEXT), '$.trustedConfigHash', '$.trustedLocalHash') AS BLOB)
+                    WHERE json_valid(CAST(json AS TEXT))
+                    """)
+            }
         }
         try queue.close()
     }

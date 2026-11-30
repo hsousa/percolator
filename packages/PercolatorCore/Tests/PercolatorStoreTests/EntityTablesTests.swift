@@ -171,6 +171,30 @@ import Testing
         #expect(try restored.entities(.rememberedProject) == [EntityRow(id: "/p", json: Data(#"{"name":"P"}"#.utf8))])
     }
 
+    /// A live project row (#1001) holds the same trust hashes: revoked since the backup, they must not return either.
+    /// The rest of the row (and its sessions) stays.
+    @Test func aRestoredBackupForgetsProjectTrust() throws {
+        let dir = try StoreTempDir()
+        defer { dir.remove() }
+        let url = dir.url.appending(path: "daemon.sqlite")
+        let backups = dir.url.appending(path: "backups")
+        let database = try DaemonDatabase.open(at: url)
+        try database.write { tx in
+            let trusted = #"{"name":"P","trustedConfigHash":"a","trustedLocalHash":"b"}"#
+            try tx.upsertProject(StoredProject(id: "h:p", json: Data(trusted.utf8)))
+            try tx.upsertProject(StoredProject(id: "h:bad", json: Data("not json".utf8)))
+            try tx.upsertSession(StoredSession(id: "h:s", projectID: "h:p", json: Data("{}".utf8)))
+        }
+        try damage(database, at: url, backingUpInto: backups)
+
+        let (restored, _) = try DaemonDatabase.openRecovering(at: url, backups: backups, now: Date(timeIntervalSince1970: 90_000))
+        // A row that isn't JSON holds no readable trust: left as it is (a delete would cascade its sessions).
+        #expect(try restored.read { try $0.projects() } == [
+            StoredProject(id: "h:bad", json: Data("not json".utf8)), StoredProject(id: "h:p", json: Data(#"{"name":"P"}"#.utf8)),
+        ])
+        #expect(try restored.read { try $0.sessions() }.map(\.id) == ["h:s"])
+    }
+
     /// The damaged file stays until its replacement is ready, so a failed recovery is retried, never an empty database.
     @Test func aRestoreThatFailsLeavesTheDamagedFileInPlace() throws {
         let dir = try StoreTempDir()

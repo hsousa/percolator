@@ -8,17 +8,14 @@ import AppKit
 /// `MessageChrome`). The action strip itself is the table's overlay (`TranscriptChromeOverlay`).
 extension TranscriptDrawnCell {
     /// The row's links as drawn now (its expansion, folds and cuts applied), in cell coordinates; a clip view's are its own.
-    var shownLinks: [ShownLink] {
-        let x = Self.contentX(width: Double(bounds.width))
-        return rowLinks.map { ShownLink(rect: $0.rect.offsetBy(dx: x, dy: 0), url: $0.url, text: $0.text, range: $0.range) }
-    }
+    var shownLinks: [ShownLink] { rowLinks }
 
     /// The link under `point` (cell coordinates): in a shown clip view at its scrolled offset, else the row's.
     func link(at point: CGPoint) -> URL? {
-        if let clip = clipViews.first(where: { !$0.isHidden && $0.frame.contains(point) }) {
-            return clip.link(at: convert(point, to: clip.documentView))
+        let clips = clipViews.filter { !$0.isHidden }.map {
+            TranscriptRowLinks.Clip(frame: $0.frame, offset: $0.scrollOffset, links: $0.slot?.content.links ?? [])
         }
-        return shownLinks.first { $0.rect.contains(point) }?.url
+        return TranscriptRowLinks.url(at: point, links: shownLinks, clips: clips)
     }
 
     /// Where the pointing hand shows (`resetCursorRects`).
@@ -35,46 +32,36 @@ extension TranscriptDrawnCell {
     }
 
     /// The right-click menu at `point` (cell coordinates): Copy while the row holds a selection (#740), over a link Open
-    /// Link and Copy Link, then the message's actions; nil when there is none of them (the default menu).
+    /// Link and Copy Link, then the message's actions (`TranscriptRowMenu`); nil when there is none of them (the default
+    /// menu).
     func contextMenu(at point: CGPoint) -> NSMenu? {
-        var items: [NSMenuItem] = []
+        var sections: [[NSMenuItem]] = []
+        let pasteboard = pasteboard
         if selection != nil, let text = selectedText {
-            let pasteboard = pasteboard
-            items.append(MenuAction.item(String(localized: "Copy", bundle: .module), symbol: "doc.on.doc") {
+            sections.append([MenuAction.item(String(localized: "Copy", bundle: .module), symbol: "doc.on.doc") {
                 pasteboard.setString(text)
+            }])
+        }
+        let openLink = openLink
+        let rowMenu = TranscriptRowMenu(link: link(at: point), opensLinks: openLink != nil, actions: messageActions?() ?? [])
+        for section in rowMenu.sections {
+            sections.append(section.map { entry in
+                let item = MenuAction.item(entry.title, symbol: entry.symbol) {
+                    entry.perform(openLink: { openLink?($0, false) }, pasteboard: pasteboard)
+                }
+                item.isEnabled = entry.isEnabled
+                if case .action(let action) = entry { item.toolTip = action.detail }
+                return item
             })
         }
-        if let url = link(at: point) {
-            if !items.isEmpty { items.append(.separator()) }
-            if let openLink {
-                items.append(MenuAction.item(String(localized: "Open Link", bundle: .module), symbol: "arrow.up.right.square") {
-                    openLink(url, false)
-                })
-            }
-            let pasteboard = pasteboard
-            items.append(MenuAction.item(String(localized: "Copy Link", bundle: .module), symbol: "link") {
-                pasteboard.setString(Self.copiedText(for: url))
-            })
-        }
-        let actions = messageActions?() ?? []
-        if !items.isEmpty, !actions.isEmpty { items.append(.separator()) }
-        for action in actions {
-            let item = MenuAction.item(action.title, symbol: action.symbol, perform: action.perform)
-            item.isEnabled = action.isEnabled
-            item.toolTip = action.detail
-            items.append(item)
-        }
-        guard !items.isEmpty else { return nil }
+        guard !sections.isEmpty else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        items.forEach(menu.addItem)
+        for (index, section) in sections.enumerated() {
+            if index > 0 { menu.addItem(.separator()) }
+            section.forEach(menu.addItem)
+        }
         return menu
-    }
-
-    /// What Copy Link writes: a file link's workspace path, else the URL.
-    static func copiedText(for url: URL) -> String {
-        if url.scheme == TranscriptFileLinks.scheme, let path = TranscriptFileLinks.path(ofLink: url) { return path }
-        return url.absoluteString
     }
 
     /// A menu item running a closure (its `representedObject` is the target).
@@ -273,10 +260,5 @@ extension TranscriptDrawnCell {
             }
         }
     }
-}
-
-extension TranscriptClipView {
-    /// The link under `point` (document coordinates).
-    func link(at point: CGPoint) -> URL? { slot?.content.links.first { $0.rect.contains(point) }?.url }
 }
 #endif

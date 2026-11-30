@@ -180,12 +180,6 @@ import Testing
         #expect(elsewhere.items.map(\.title) == ["Copy"])
     }
 
-    @Test func aFileLinkCopiesItsPath() throws {
-        let url = try #require(TranscriptFileLinks.url(forPath: "Sources/App.swift"))
-        #expect(TranscriptDrawnCell.copiedText(for: url) == "Sources/App.swift")
-        #expect(TranscriptDrawnCell.copiedText(for: Self.url) == Self.url.absoluteString)
-    }
-
     @Test func aDisabledActionIsADisabledItemAndNoMenuWithoutAnything() throws {
         let (cell, _) = try Status.cell(Self.reply)
         #expect(cell.contextMenu(at: CGPoint(x: 2, y: 2)) == nil, "no link, no actions: the default menu")

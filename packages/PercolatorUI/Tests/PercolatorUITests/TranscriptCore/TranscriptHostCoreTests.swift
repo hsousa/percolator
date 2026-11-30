@@ -490,20 +490,24 @@ import Testing
         let forks = Forks()
         let context = MessageActionContext(
             pasteboard: MessagePasteboard { _ in }, fork: ForkAction(perform: { forks.ids.append($0.messageID) }, revision: 0))
-        let actions = core.messageActions(ofItem: 0, context: context)
-        #expect(actions.map(\.id) == ["copy", "fork"])
-        let fork = try #require(actions.first { $0.id == "fork" })
-        fork.perform()
+        let menu = core.rowMenu(ofItem: 0, link: nil, context: context)
+        #expect(menu.sections.map { $0.map(\.id) } == [["copy", "fork"]])
+        let fork = try #require(menu.sections.first?.first { $0.id == "fork" })
+        fork.perform(openLink: { _ in }, pasteboard: context.pasteboard)
         #expect(forks.ids == ["m1"])
-        #expect(!core.messageActions(ofItem: 1, context: context).map(\.id).contains("fork"), "not a fork point")
+        #expect(!core.rowMenu(ofItem: 1, link: nil, context: context).sections.joined().map(\.id).contains("fork"), "not a fork point")
         withExtendedLifetime(viewport) {}
     }
 
-    @Test func itemsThatAreNoMessageListNothing() {
+    @Test func itemsThatAreNoMessageListOnlyTheirLink() {
         let (core, viewport) = TranscriptHostCoreTests.make()
         TranscriptHostCoreTests.update(core, [.activity(TurnActivity(status: .working, startedAt: nil))])
-        #expect(core.messageActions(ofItem: 0, context: MessageActionContext(pasteboard: MessagePasteboard { _ in })).isEmpty)
-        #expect(core.messageActions(ofItem: 5, context: MessageActionContext(pasteboard: MessagePasteboard { _ in })).isEmpty, "past the end")
+        let context = MessageActionContext(pasteboard: MessagePasteboard { _ in })
+        #expect(core.rowMenu(ofItem: 0, link: nil, context: context).isEmpty)
+        #expect(core.rowMenu(ofItem: 5, link: nil, context: context).isEmpty, "past the end")
+        let url = URL(string: "https://example.com")!
+        #expect(core.rowMenu(ofItem: 0, link: url, context: context).sections.map { $0.map(\.id) } == [["open-link", "copy-link"]])
+        #expect(core.rowMenu(ofItem: 5, link: url, context: context).isEmpty, "past the end: no row, no link")
         withExtendedLifetime(viewport) {}
     }
 }

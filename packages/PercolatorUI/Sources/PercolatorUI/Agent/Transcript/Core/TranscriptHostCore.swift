@@ -467,13 +467,16 @@ import SwiftUI
     }
 }
 
-// MARK: Message actions
+// MARK: Row menu
 
 extension TranscriptHostCore {
-    /// The message actions of item `index` now (`MessageActions.actions`); none for an item that is no message row.
-    /// iOS lists them on a long-press (`TranscriptCollection`, #1084): its drawn rows have no strip.
-    func messageActions(ofItem index: Int, context: MessageActionContext) -> [MessageAction] {
-        guard items.indices.contains(index), case .row(let row) = items[index], let target = MessageTarget(row: row) else { return [] }
-        return MessageActions.actions(for: target, context: context)
+    /// Item `index`'s menu now with `link` under the press (`TranscriptRowMenu`): the link's items, then a message row's
+    /// actions; empty past the items or on an item that is no row. iOS shows it on a long-press (`TranscriptCollection`,
+    /// #1084, #985): its drawn rows have no strip.
+    func rowMenu(ofItem index: Int, link: URL?, context: MessageActionContext) -> TranscriptRowMenu {
+        guard items.indices.contains(index), case .row(let row) = items[index] else {
+            return TranscriptRowMenu(link: nil, opensLinks: true, actions: [])
+        }
+        return TranscriptRowMenu(row: row, link: link, opensLinks: true, context: context)
     }
 }

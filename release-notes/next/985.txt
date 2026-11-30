@@ -1,0 +1,1 @@
+NEW ios: Tap a link in an agent's reply to open it (links to other apps ask first), and long-press any message for Copy, Fork from Here and its other actions, with Open Link and Copy Link first when you press a link. (#985)

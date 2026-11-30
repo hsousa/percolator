@@ -37,7 +37,7 @@ struct TranscriptCollection: UIViewRepresentable {
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
             memory: memory, openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse,
             diffOpener: context.environment.diffOpener, messageActionContext: context.environment.messageActionContext,
-            providerInfo: context.environment.providerInfo, transcriptAttachments: context.environment.transcriptAttachments,
+            linkPreviewer: context.environment.linkPreviewer, providerInfo: context.environment.providerInfo, transcriptAttachments: context.environment.transcriptAttachments,
             transcriptFiles: context.environment.transcriptFiles, transcriptLayouts: context.environment.transcriptLayouts,
             catchesUp: context.environment.transcriptCatchesUp, pendingQuestionHost: context.environment.pendingQuestionHost,
             reveal: reveal))
@@ -135,6 +135,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         var taskKeys: [String: String]
         var diffOpener: DiffOpener?
         var messageActionContext: MessageActionContext
+        var linkPreviewer: LinkPreviewer?
         var providerInfo: ProviderInfo?
         var transcriptAttachments: TranscriptAttachments?
         var transcriptFiles: TranscriptFiles?
@@ -158,6 +159,10 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
     private var taskKeys: [String: String] = [:]
     private var diffOpener: DiffOpener?
     private var messageActionContext = MessageActionContext()
+    private var linkPreviewer: LinkPreviewer?
+    /// A link's system open and the ask before a non-web one (`LinkOpener`; tests replace them).
+    var openSystemLink: @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
+    var confirmLink: @MainActor (URL) async -> Bool = LinkOpener.ask
     private var providerInfo: ProviderInfo?
     private var transcriptAttachments: TranscriptAttachments?
     private var transcriptFiles: TranscriptFiles?
@@ -248,6 +253,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         transcriptAttachments = input.transcriptAttachments
         transcriptFiles = input.transcriptFiles
         messageActionContext = input.messageActionContext
+        linkPreviewer = input.linkPreviewer
         isLoadingOlder = input.isLoadingOlder
         core.layoutSource = input.transcriptLayouts
         core.linksFiles = transcriptFiles != nil
@@ -281,24 +287,41 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         scheduleWidthPass()
     }
 
-    // MARK: Message actions
+    // MARK: Links and message actions
 
-    /// A long-press on a message row lists its actions (`MessageActions`, as the Mac's strip and right-click; #1084: Fork
-    /// from Here on a finished turn's reply); other rows show no menu.
+    /// A drawn link's tap or Open Link (#985, `LinkOpener` as the Mac table's; no modifier on iOS).
+    func openLink(_ url: URL) {
+        LinkOpener(previewer: linkPreviewer, files: transcriptFiles, inherited: openSystemLink, confirm: confirmLink)
+            .open(url, commandDown: false)
+    }
+
+    /// A long-press on a row (#985, `TranscriptRowMenu` as the Mac's right-click): over a link Open Link and Copy Link
+    /// (titled with where it goes), then a message row's actions (#1084: Fork from Here on a finished turn's reply); no
+    /// menu without either. The preview is the system's, of the cell.
     func collectionView(
         _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard indexPaths.count == 1, let index = indexPaths.first?.item else { return nil }
-        let actions = core.messageActions(ofItem: index, context: messageActionContext)
-        guard !actions.isEmpty else { return nil }
-        let rowID = core.items[index].id
-        let items = actions.map { action in
-            let item = UIAction(title: action.title, image: UIImage(systemName: action.symbol)) { _ in action.perform() }
-            item.attributes = action.isEnabled ? [] : .disabled
-            item.accessibilityIdentifier = "message-action-\(action.id)-\(rowID)"
-            return item
+        guard indexPaths.count == 1, let indexPath = indexPaths.first, core.items.indices.contains(indexPath.item) else { return nil }
+        let link = (collectionView.cellForItem(at: indexPath) as? TranscriptDrawnUICell).flatMap { cell in
+            cell.link(at: cell.contentView.convert(point, from: collectionView))
         }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: items) }
+        let menu = core.rowMenu(ofItem: indexPath.item, link: link, context: messageActionContext)
+        guard !menu.isEmpty else { return nil }
+        let rowID = core.items[indexPath.item].id
+        let pasteboard = messageActionContext.pasteboard
+        let sections = menu.sections.map { section in
+            UIMenu(options: .displayInline, children: section.map { entry in
+                let action = UIAction(title: entry.title, image: UIImage(systemName: entry.symbol)) { [weak self] _ in
+                    entry.perform(openLink: { self?.openLink($0) }, pasteboard: pasteboard)
+                }
+                action.attributes = entry.isEnabled ? [] : .disabled
+                action.accessibilityIdentifier = entry.accessibilityID(rowID: rowID)
+                return action
+            })
+        }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            UIMenu(title: menu.title ?? "", children: sections)
+        }
     }
 
     // MARK: Data source
@@ -365,6 +388,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         cell.taskKeys = taskKeys
         cell.openDiff = diffOpener == nil ? nil : { [weak self] path in self?.diffOpener?.open(path) }
         cell.pasteboard = messageActionContext.pasteboard
+        cell.openLink = { [weak self] url in self?.openLink(url) }
     }
 
     // MARK: Pending request cards

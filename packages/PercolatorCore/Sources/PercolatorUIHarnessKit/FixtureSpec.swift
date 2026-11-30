@@ -41,14 +41,19 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         /// #984: the recorded `AskUserQuestion` turn ("Which card layout do you prefer?", Stacked / Side by side),
         /// waiting on the answer; the seed returns while it waits.
         case question
+        /// #985: one finished reply, `linkReply`, holding a non-web (`ftp:`) Markdown link: a tap asks first.
+        case link
 
         public static let longParagraphs = 60
+        /// What `fake-claude` replies to `.link` (kept in step with it).
+        public static let linkReply = "Read [the manual](ftp://example.com/manual.txt) first."
 
         public var prompt: String {
             switch self {
             case .text: "Say hello to the phone"
             case .long: "Tell the phone a long story"
             case .question: "Ask the phone a question"
+            case .link: "Send the phone a link"
             }
         }
     }

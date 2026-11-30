@@ -30,6 +30,8 @@ struct FixtureSpec: Encodable {
         case long
         /// #984: waits on "Which card layout do you prefer?" (Stacked / Side by side); answered -> "Stacked. …".
         case question
+        /// #985: "Send the phone a link" -> "Read the manual first.", "the manual" linking to `ftp://example.com/manual.txt`.
+        case link
     }
 }
 

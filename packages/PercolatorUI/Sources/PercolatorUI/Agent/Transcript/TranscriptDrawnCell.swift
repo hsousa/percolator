@@ -382,7 +382,7 @@ final class TranscriptDrawnCell: NSView {
         placeClips(Array(zip(placement.clips, placement.clipRects)))
         placeCopies(placement.copies.map { ($0.rect, $0.value) })
         updateClipHighlights()
-        rowLinks = rowLayout?.links(geometry: geometry, isShown: isShown) ?? []
+        rowLinks = rowLayout.map { TranscriptRowLinks.shown($0, expansion: shownExpansion, width: Double(bounds.width)) } ?? []
         invalidateAccessibilityChildren()
         window?.invalidateCursorRects(for: self)
     }
@@ -690,8 +690,8 @@ final class TranscriptDrawnCell: NSView {
         placeSubviews()
     }
 
-    /// The row's shown links in row coordinates, kept from the last `placeSubviews` (each show and state swap): the
-    /// pointer asks on every move.
+    /// The row's shown links in cell coordinates (`TranscriptRowLinks.shown`), kept from the last `placeSubviews` (each
+    /// show, state swap and `layout`): the pointer asks on every move.
     private(set) var rowLinks: [ShownLink] = []
 
     // MARK: Drawing

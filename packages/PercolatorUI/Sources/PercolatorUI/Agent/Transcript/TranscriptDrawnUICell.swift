@@ -6,7 +6,8 @@ import UIKit
 /// The UIKit twin of `TranscriptDrawnCell` (#984, ADR 0014): a collection view cell drawing a finished `RowLayout`
 /// through `TranscriptRowPainter` in `draw(_:)`, with the native views the layout reserves placed per the shared
 /// `TranscriptCellPlacement`, made on first need. A tap on a toggle toggles it (`TranscriptRowState`); on a picture or
-/// a loaded file image it opens the viewer. Motion (fades, sweeps, chevron turns) is #643 F, selection G, links D.
+/// a loaded file image it opens the viewer; on a link it opens it (#985, `TranscriptRowLinks`; the long-press menu is
+/// the coordinator's). Motion (fades, sweeps, chevron turns) is #643 F, selection G.
 final class TranscriptDrawnUICell: UICollectionViewCell {
     static let reuseIdentifier = "transcript-drawn-cell"
 
@@ -25,6 +26,8 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     }
     /// A tap on a toggle: its `TranscriptRowState` key and default.
     var onToggle: ((String, Bool) -> Void)?
+    /// A tap on a link (#985): the host's `LinkOpener`; nil leaves links inert.
+    var openLink: ((URL) -> Void)?
     var openTask: ((String) -> Void)?
     var openDiff: ((String) -> Void)?
     var taskKeys: [String: String] = [:]
@@ -323,10 +326,25 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
                 }
             }
         }
-        guard let toggle = TranscriptCellPlacement.toggle(at: point, in: rowLayout, expansion: expansion, rowExpanded: isExpanded,
-                                                          width: width) else { return false }
-        onToggle?(toggle.key, toggle.defaultValue)
+        if let toggle = TranscriptCellPlacement.toggle(at: point, in: rowLayout, expansion: expansion, rowExpanded: isExpanded,
+                                                       width: width) {
+            onToggle?(toggle.key, toggle.defaultValue)
+            return true
+        }
+        guard let openLink, let url = link(at: point) else { return false }
+        openLink(url)
         return true
+    }
+
+    /// The link under `point` (cell coordinates) as drawn now, within a finger's reach: a shown clip's at its scroll, else
+    /// the row's (#985).
+    func link(at point: CGPoint) -> URL? {
+        guard let rowLayout else { return nil }
+        let clips = clipViews.filter { !$0.isHidden }.map {
+            TranscriptRowLinks.Clip(frame: $0.frame, offset: $0.scrollOffset, links: $0.slot?.content.links ?? [])
+        }
+        let links = TranscriptRowLinks.shown(rowLayout, expansion: expansion, width: Double(bounds.width))
+        return TranscriptRowLinks.url(at: point, links: links, clips: clips, slop: TranscriptRowLinks.touchSlop)
     }
 
     // MARK: Elapsed time

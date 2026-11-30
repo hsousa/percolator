@@ -188,6 +188,21 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// `.link` (#985): a finished reply holding a non-web Markdown link (a tap asks before it leaves the app).
+    @Test func aLinkFakeTurnRepliesWithALink() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", fakeClaudeTurn: .link))
+        let (snapshot, client, _) = try await Self.rootSnapshot(info, in: fleet)
+        let text = String(describing: snapshot.conversation.items)
+        #expect(text.contains(FixtureSpec.FakeTurn.link.prompt))
+        #expect(text.contains(FixtureSpec.FakeTurn.linkReply))
+        #expect(FixtureSpec.FakeTurn.linkReply.contains("](ftp://"))
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
     /// `.question` (#984): the agent waits on the recorded `AskUserQuestion`; answering it finishes the turn.
     @Test func aQuestionFakeTurnWaitsOnItsQuestionUntilAnswered() async throws {
         let temp = try TempDir()

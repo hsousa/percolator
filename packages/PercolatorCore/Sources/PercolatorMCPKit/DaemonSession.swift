@@ -131,10 +131,10 @@ public actor DaemonSession: ToolContext {
 
     /// `session.spawn` from this session (#699). Answered at once: the child, or pending in the session's plan (#1069);
     /// never resent (a lost answer may hide a created child: the sidebar shows it). Daemon refusals are the tool error.
-    public func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String?) async throws -> SpawnedSession {
+    public func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String?, project: ProjectID?) async throws -> SpawnedSession {
         let params = SessionSpawnParams(
             sessionID: sessionID, prompt: prompt, base: base, projectRoot: projectRoot, provider: provider.map { ProviderID(rawValue: $0) },
-            model: model, effort: effort, completion: completion
+            model: model, effort: effort, completion: completion, projectID: project
         )
         let response = try await send(.sessionSpawn(params), resend: false, what: "session_create", lost: .session)
         switch response {
@@ -155,10 +155,10 @@ public actor DaemonSession: ToolContext {
     }
 
     /// `session.list` from this session (#701). Resent after a lost connection: it only reads.
-    public func listSessions() async throws -> [SessionDigest] {
+    public func listSessions() async throws -> SessionDigests {
         let response = try await send(.sessionList(SessionListParams(sessionID: sessionID)))
         guard case .sessionDigests(let digests) = response else { throw Self.unexpected(response) }
-        return digests.sessions
+        return digests
     }
 
     /// `session.send` from this session (#701). Never resent: a lost answer may hide a delivered message.

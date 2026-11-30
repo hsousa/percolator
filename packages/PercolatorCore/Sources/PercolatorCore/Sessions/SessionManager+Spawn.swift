@@ -37,7 +37,7 @@ extension SessionManager {
             await clearSpentPlan(of: parent.id)
             return .created(created)
         }
-        if await planApproval(for: parent) == .allow {
+        if await planApproval(for: parent, project: request.project) == .allow {
             return .created(try await startChild(request, id: childID, spending: nil))
         }
         return .pending(try await addImplicitItem(request))
@@ -53,11 +53,18 @@ extension SessionManager {
         var base: String?
         var provider: ProviderID?
         var settings: AgentSettings
+        /// The project the child works in (#1132): the requested one, else the parent's.
+        var project: ProjectID
 
-        /// An unspent item covers this spawn: same effective provider (nil = the parent's), model and workspace kind.
+        /// The project as a plan item stores it: nil for the parent's own.
+        var itemProject: ProjectID? { project == parent.projectID ? nil : project }
+
+        /// An unspent item covers this spawn: same project (nil = the parent's), effective provider (nil = the parent's),
+        /// model and workspace kind.
         func matches(_ item: SpawnPlanItem) -> Bool {
             let parentProvider = parent.agents.first?.provider
-            return (item.provider ?? parentProvider) == (provider ?? parentProvider)
+            return (item.projectID ?? parent.projectID) == project
+                && (item.provider ?? parentProvider) == (provider ?? parentProvider)
                 && item.model == settings.model
                 && (item.workspace == .root) == root
         }
@@ -75,8 +82,9 @@ extension SessionManager {
             throw ProtocolError(code: .invalidRequest, message: "A completion request is at most \(SessionSpawnParams.maxCompletionBytes) bytes")
         }
         let parent = try await spawningParent(params.sessionID)
-        // A project that vanished meanwhile makes the create itself fail `notFound`.
-        let project = await store.project(parent.projectID)
+        let target = params.projectID ?? parent.projectID
+        // A project that vanished meanwhile makes the create itself fail `notFound`; another one must exist now (#1132).
+        let project = try await spawnTarget(target, of: parent)
         let root = params.projectRoot == true || project?.isGitRepository != true
         let base = params.base.flatMap { $0.isEmpty ? nil : $0 }
         // The child's own pick (#938), checked like the status bar's before the person is asked or a plan item spent.
@@ -87,8 +95,18 @@ extension SessionManager {
         }
         return SpawnRequest(
             params: params, parent: parent, prompt: prompt, completion: completion, root: root, base: base,
-            provider: params.provider, settings: settings
+            provider: params.provider, settings: settings, project: target
         )
+    }
+
+    /// The project a child starts in (#1132, ADR 0034): the parent's (nil when it vanished meanwhile), or another project
+    /// already added on this host (`notFound` otherwise: a spawn never adds a project).
+    func spawnTarget(_ target: ProjectID, of parent: Session) async throws -> Project? {
+        let project = await store.project(target)
+        guard project != nil || target == parent.projectID else {
+            throw ProtocolError(code: .notFound, message: "No project \(target) on this host: name one session_list lists")
+        }
+        return project
     }
 
     /// The provider a child's model or effort is checked against: the chosen one (the child's, else its parent's), else the
@@ -103,8 +121,9 @@ extension SessionManager {
     /// `spending` back: the item is unspent again.
     func startChild(_ request: SpawnRequest, id: SessionID, spending itemID: String?) async throws -> SessionCreated {
         var create = SessionCreateParams(
-            projectID: request.parent.projectID, name: "", workspace: request.root ? .root : .newWorktree(branch: nil, baseRef: request.base),
-            accountID: request.parent.accountID, prompt: request.prompt, autoName: true,
+            projectID: request.project, name: "", workspace: request.root ? .root : .newWorktree(branch: nil, baseRef: request.base),
+            // In another project the target's default account applies (#1132), never the parent's pin.
+            accountID: request.itemProject == nil ? request.parent.accountID : nil, prompt: request.prompt, autoName: true,
             provider: request.params.provider ?? request.parent.agents.first?.provider,
             settings: request.settings.isEmpty ? nil : request.settings
         )

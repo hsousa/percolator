@@ -6,7 +6,7 @@ import Testing
 /// (#130). Split from `WireSurfaceTests.swift` (length limits).
 extension WireSurfaceTests {
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = Dictionary(uniqueKeysWithValues: (2...159).map { ($0, 12) })
+    static let dataHeaderLengths: [Int: Int] = Dictionary(uniqueKeysWithValues: (2...160).map { ($0, 12) })
     /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
     /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
     static let dataHeaderGolden: [Int: [UInt8]] = [
@@ -168,6 +168,7 @@ extension WireSurfaceTests {
         157: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         158: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         159: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
+        160: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
     ]
 
     @Test func currentVersionMatchesItsPinnedDataHeader() {
@@ -289,6 +290,7 @@ extension WireSurfaceTests {
         157: [2, 0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         158: [2, 0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         159: [2, 0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
+        160: [2, 0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
     ]
 
     @Test func currentVersionMatchesItsPinnedUploadFrame() {

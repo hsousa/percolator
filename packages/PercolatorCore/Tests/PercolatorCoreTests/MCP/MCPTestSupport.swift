@@ -46,7 +46,7 @@ actor FakeToolContext: ToolContext {
         case openPreview(String, LayoutRegion?)
         case rename(String)
         case report(SessionOutcomeState, String, confirm: Bool = false)
-        case spawn(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String? = nil)
+        case spawn(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String? = nil, project: ProjectID? = nil)
         case plan(summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem])
         case list
         case send(to: String, text: String)
@@ -182,23 +182,26 @@ actor FakeToolContext: ToolContext {
         return planAnswer
     }
 
-    func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String?) async throws -> SpawnedSession {
-        workspaceCalls.append(.spawn(prompt: prompt, base: base, projectRoot: projectRoot, provider: provider, model: model, effort: effort, completion: completion))
+    func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String?, project: ProjectID?) async throws -> SpawnedSession {
+        workspaceCalls.append(.spawn(prompt: prompt, base: base, projectRoot: projectRoot, provider: provider, model: model, effort: effort, completion: completion, project: project))
         if let failure { throw failure }
         return spawnAnswer
     }
 
     /// What the daemon answers `session.list` and `session.send` (#701).
     var listAnswer: [SessionDigest] = []
+    /// The projects `session.list` names (#1132); nil = an older daemon's answer.
+    var projectsAnswer: [ProjectDigest]?
     var sendAnswer = SessionSent(status: .delivered)
 
     func setListAnswer(_ answer: [SessionDigest]) { listAnswer = answer }
+    func setProjectsAnswer(_ answer: [ProjectDigest]?) { projectsAnswer = answer }
     func setSendAnswer(_ answer: SessionSent) { sendAnswer = answer }
 
-    func listSessions() async throws -> [SessionDigest] {
+    func listSessions() async throws -> SessionDigests {
         workspaceCalls.append(.list)
         if let failure { throw failure }
-        return listAnswer
+        return SessionDigests(sessions: listAnswer, projects: projectsAnswer)
     }
 
     func sendSession(to: String, text: String) async throws -> SessionSent {

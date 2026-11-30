@@ -11,10 +11,12 @@ extension SessionManager {
     /// Sessions with a pending plan the host may hold; a new one past it is refused (`personDenied`).
     static let maxPendingPlans = 8
 
-    /// The policy for `session`'s plans: its daemon-set grant, else its project's override, else the host's setting.
-    public func planApproval(for session: Session) async -> PlanApproval {
-        if let grant = session.spawnGrant { return grant }
-        guard let project = await store.project(session.projectID) else { return .ask }
+    /// The policy for a child `session` starts in `project` (nil = its own; ADR 0032, 0034): its daemon-set grant (own
+    /// project only), else the target project's override, else the host's setting.
+    public func planApproval(for session: Session, project target: ProjectID? = nil) async -> PlanApproval {
+        let target = target ?? session.projectID
+        if target == session.projectID, let grant = session.spawnGrant { return grant }
+        guard let project = await store.project(target) else { return .ask }
         if let override = project.planApproval { return override }
         return await configs.config(for: project).planApproval
     }
@@ -28,10 +30,12 @@ extension SessionManager {
         guard (1...SpawnPlan.maxItems).contains(params.items.count) else {
             throw ProtocolError(code: .invalidRequest, message: "A plan lists 1...\(SpawnPlan.maxItems) sessions")
         }
-        let project = await store.project(parent.projectID)
-        let gitProject = project?.isGitRepository == true
         var items: [SpawnPlanItem] = []
+        var targets: Set<ProjectID> = []
         for draft in params.items {
+            let target = draft.projectID ?? parent.projectID
+            let project = try await spawnTarget(target, of: parent)
+            targets.insert(target)
             let title = Self.displayText(draft.title, limit: SpawnPlanItem.maxTitleLength)
             guard !title.isEmpty else { throw ProtocolError(code: .invalidRequest, message: "Every planned session needs a title") }
             let model = draft.model?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -42,10 +46,15 @@ extension SessionManager {
             }
             items.append(SpawnPlanItem(
                 id: UUID().uuidString, title: title, purpose: Self.displayText(draft.purpose, limit: SpawnPlanItem.maxPurposeLength),
-                provider: provider, model: model, workspace: draft.projectRoot == true || !gitProject ? .root : .worktree
+                provider: provider, model: model, workspace: draft.projectRoot == true || project?.isGitRepository != true ? .root : .worktree,
+                projectID: target == parent.projectID ? nil : target
             ))
         }
-        let policy = await planApproval(for: parent)
+        // One card for the whole plan: it asks if any item's project asks (ADR 0034).
+        var policy = PlanApproval.allow
+        for target in targets {
+            if await planApproval(for: parent, project: target) == .ask { policy = .ask }
+        }
         var plan = SpawnPlan(
             id: UUID().uuidString, summary: Self.displayText(params.summary, limit: SpawnPlan.maxSummaryLength), mode: params.mode,
             items: items, requestedAt: now()
@@ -65,7 +74,7 @@ extension SessionManager {
         if !replaced.replaced.isEmpty {
             await notePlanEvent(.replaced(count: replaced.replaced.count), for: parent.id)
         }
-        if policy == .allow { postPlanNotice(Self.approvedByPolicyNotice(plan), on: parent) }
+        if policy == .allow { postPlanNotice(Self.approvedByPolicyNotice(plan, projectNames: await projectNames()), on: parent) }
         return plan
     }
 
@@ -77,10 +86,11 @@ extension SessionManager {
         let item = SpawnPlanItem(
             id: UUID().uuidString, title: Self.displayText(PromptExcerpt.make(request.prompt), limit: SpawnPlanItem.maxTitleLength), purpose: "",
             provider: request.params.provider, model: request.settings.model, workspace: request.root ? .root : .worktree,
-            request: request.params, promptExcerpt: Self.displayText(request.prompt, limit: SpawnPlanItem.maxPurposeLength)
+            projectID: request.itemProject, request: request.params, promptExcerpt: Self.displayText(request.prompt, limit: SpawnPlanItem.maxPurposeLength)
         )
         let claim = SpawnClaim()
         let at = now()
+        let names = await projectNames()
         _ = try await store.updateSession(parentID, durable: true) { session in
             if var plan = session.plan, plan.isPending {
                 guard plan.items.count < SpawnPlan.maxItems else {
@@ -91,7 +101,7 @@ extension SessionManager {
                 session.plan = plan
             } else if let plan = session.plan, plan.state == .approved, !plan.unspentItems.isEmpty {
                 let declared = plan.unspentItems.filter { !$0.isImplicit }
-                let left = declared.map { Self.itemDescription($0) }.joined(separator: "; ")
+                let left = declared.map { Self.itemDescription($0, projectNames: names) }.joined(separator: "; ")
                 claim.refusal = ProtocolError(
                     code: .invalidRequest,
                     message: declared.isEmpty
@@ -217,16 +227,25 @@ extension SessionManager {
         agents.hub.publish(.notice(AgentNotice(level: .info, text: text, sentAt: now())), for: agent)
     }
 
-    static func approvedByPolicyNotice(_ plan: SpawnPlan) -> String {
+    static func approvedByPolicyNotice(_ plan: SpawnPlan, projectNames: [ProjectID: String] = [:]) -> String {
         let lead = plan.summary.isEmpty ? "Plan approved by your settings" : "Plan approved by your settings: \(plan.summary)"
         let mode = plan.mode == .parallel ? "parallel" : "one at a time"
         return "\(lead) (\(plan.items.count) session\(plan.items.count == 1 ? "" : "s"), \(mode))\n"
-            + plan.items.map { "- \($0.title)\($0.purpose.isEmpty ? "" : ": \($0.purpose)")" }.joined(separator: "\n")
+            + plan.items.map { item in
+                let place = item.projectID.map { " (in \(projectNames[$0] ?? $0.description))" } ?? ""
+                return "- \(item.title)\(place)\(item.purpose.isEmpty ? "" : ": \(item.purpose)")"
+            }.joined(separator: "\n")
+    }
+
+    /// Every project's name by id: items in another project (#1132) name it to the agent and the person.
+    func projectNames() async -> [ProjectID: String] {
+        Dictionary(await store.snapshot.projects.map { ($0.id, $0.name) }) { first, _ in first }
     }
 
     /// One unspent item as the agent reads it in a refusal.
-    static func itemDescription(_ item: SpawnPlanItem) -> String {
+    static func itemDescription(_ item: SpawnPlanItem, projectNames: [ProjectID: String] = [:]) -> String {
         var parts = ["“\(item.title)”", item.workspace == .root ? "project root" : "worktree"]
+        if let project = item.projectID { parts.append("project \(projectNames[project] ?? project.description)") }
         if let provider = item.provider { parts.append("provider \(provider.rawValue)") }
         if let model = item.model { parts.append("model \(model)") }
         return parts.joined(separator: ", ")

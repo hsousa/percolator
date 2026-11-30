@@ -21,7 +21,8 @@ extension SessionManager {
         guard await store.session(caller) != nil else { throw ProtocolError(code: .notFound, message: "No such session \(caller)") }
         var names: [ProjectID: String] = [:]
         var digests: [SessionDigest] = []
-        let live = await store.snapshot.sessions.filter { $0.status != .archived && $0.status != .missing && $0.status != .creating }
+        let snapshot = await store.snapshot
+        let live = snapshot.sessions.filter { $0.status != .archived && $0.status != .missing && $0.status != .creating }
         for session in live.sorted(by: { ($0.lastActivityAt, $0.id.local) > ($1.lastActivityAt, $1.id.local) }) {
             if names[session.projectID] == nil { names[session.projectID] = await store.project(session.projectID)?.name ?? "" }
             let own = session.parentID == caller
@@ -31,7 +32,9 @@ extension SessionManager {
                 model: session.agents.first?.settings?.model, effort: session.agents.first?.settings?.effort
             ))
         }
-        return SessionDigests(sessions: digests)
+        // Every project added on the host, so an agent can name one for a child (#1132), even with no live session.
+        let projects = snapshot.projects.map { ProjectDigest(id: $0.id, name: $0.name) }
+        return SessionDigests(sessions: digests, projects: projects)
     }
 
     // MARK: Send

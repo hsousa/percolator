@@ -79,6 +79,26 @@ import Testing
         """)
     }
 
+    /// #1132: a session started in another project names it, worded like the other fields.
+    @Test func aCrossProjectCreateOrPlanItemNamesItsProject() {
+        #expect(Self.card("session_create", ["prompt": .string("go"), "project": .string("push relay"), "base": .string("main")]).body == """
+        Project: push relay
+        Base branch: main
+        Prompt:
+          go
+        """)
+        let plan = Self.card("session_plan", [
+            "sessions": .array([.object(["title": .string("#1"), "purpose": .string("one"), "project": .string("push relay"), "model": .string("m")])]),
+        ])
+        #expect(plan.body == """
+        Session 1:
+          Title: #1
+          Purpose: one
+          Project: push relay
+          Model: m
+        """)
+    }
+
     @Test func aSendShowsTheTargetByIdAndTheMessage() {
         let content = Self.card("session_send", ["session": .string("mac:s2"), "text": .string("done")])
         #expect(content.eyebrow == "Send a message")

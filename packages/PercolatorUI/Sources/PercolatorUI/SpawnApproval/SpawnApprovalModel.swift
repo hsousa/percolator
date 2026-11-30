@@ -24,7 +24,7 @@ public final class SpawnApprovalModel {
         /// The agent's purpose; an implicit item's prompt excerpt (`isPrompt`).
         public var text: String
         public var isPrompt: Bool
-        /// Non-default choices: "project root", provider, model; nil when none.
+        /// Non-default choices: "in <project>" (another project, #1132), "project root", provider, model; nil when none.
         public var detail: String?
     }
 
@@ -80,6 +80,10 @@ public final class SpawnApprovalModel {
     public var items: [Item] {
         pending.plan.items.map { item in
             var details: [String] = []
+            if let project = item.projectID {
+                details.append(pending.projectNames[project].map { String(localized: "in \($0)", bundle: #bundle) }
+                    ?? String(localized: "in another project", bundle: #bundle))
+            }
             if item.workspace == .root { details.append(String(localized: "project root", bundle: #bundle)) }
             if let provider = item.provider { details.append(provider.rawValue) }
             if let model = item.model { details.append(model) }

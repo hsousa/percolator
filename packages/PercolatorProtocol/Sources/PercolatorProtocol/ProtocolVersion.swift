@@ -213,6 +213,8 @@
 /// 158: `push.register`/`push.unregister`, `PushRegisterParams`, `Device.push` (`DevicePush`, optional), error code `pushRelayNotAllowed` (#1125, ADR 0033)
 /// 159: `SessionOutcomeState.handoff`, `NotificationKind.reportedHandoff`, `SessionReportParams.confirm` (optional), error
 ///     code `reportUnconfirmed` (#1120: a `done` with work left in the checkout needs a confirm)
+/// 160: cross-project spawns (#1132, ADR 0034): `SessionSpawnParams.projectID`, `SpawnPlanDraftItem.projectID`,
+///     `SpawnPlanItem.projectID`, `SessionDigests.projects` (`ProjectDigest`), all optional
 public enum ProtocolVersion {
-    public static let current = 159
+    public static let current = 160
 }

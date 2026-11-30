@@ -133,7 +133,8 @@ import PercolatorProtocol
         defer { Task { await rig.teardown() } }
         let session = try await Self.session(rig)
         let digests = try await session.listSessions()
-        #expect(Set(digests.map(\.id)) == [rig.mine.id, rig.other.id])
+        #expect(Set(digests.sessions.map(\.id)) == [rig.mine.id, rig.other.id])
+        #expect(digests.projects?.isEmpty == false, "the daemon names its projects (#1132)")
     }
 
     @Test func aSendThroughTheDaemonReachesTheOtherSession() async throws {

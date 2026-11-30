@@ -97,6 +97,8 @@ extension SessionManager {
             await rememberedProjects.forget(path: current.path, caseInsensitive: caseInsensitive)
             throw ProtocolError(code: .internalError, message: "Couldn't remove \(project.name): \(error.localizedDescription)")
         }
+        // Children started in other projects (#1132) outlive their parent: detached like an archived parent's.
+        for session in sessions { await detachChildren(of: session.id) }
         worktreePools[id] = nil
         unreadPools.remove(id)
         forgetProjectRows(id)

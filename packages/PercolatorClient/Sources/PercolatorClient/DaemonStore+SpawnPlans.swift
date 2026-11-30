@@ -6,16 +6,20 @@ public struct PendingSpawnPlan: Hashable, Sendable, Identifiable {
     public var sessionID: SessionID
     public var sessionName: String
     public var plan: SpawnPlan
+    /// The names of the projects its items start sessions in, when not the asking session's (#1132, ADR 0034); a project
+    /// the client doesn't know has no entry.
+    public var projectNames: [ProjectID: String]
 
     public var id: String { plan.id }
     /// The card's identity: the plan and the items it lists. A plan that gains an item is a new card (re-armed), so
     /// Allow never covers a session the person wasn't shown.
     public var cardKey: String { ([plan.id] + plan.items.map(\.id)).joined(separator: "|") }
 
-    public init(sessionID: SessionID, sessionName: String, plan: SpawnPlan) {
+    public init(sessionID: SessionID, sessionName: String, plan: SpawnPlan, projectNames: [ProjectID: String] = [:]) {
         self.sessionID = sessionID
         self.sessionName = sessionName
         self.plan = plan
+        self.projectNames = projectNames
     }
 }
 
@@ -27,7 +31,9 @@ extension DaemonStore {
         let plans = sessionStore.values
             .compactMap { session -> PendingSpawnPlan? in
                 guard session.status != .archived, let plan = session.plan, plan.isPending, !answeringSpawnPlans.contains(plan.id) else { return nil }
-                return PendingSpawnPlan(sessionID: session.id, sessionName: session.name, plan: plan)
+                // The daemon stores a project only for an item outside the session's own (ADR 0034).
+                let names = Dictionary(plan.items.compactMap { item in item.projectID.flatMap { id in project(id).map { (id, $0.name) } } }) { first, _ in first }
+                return PendingSpawnPlan(sessionID: session.id, sessionName: session.name, plan: plan, projectNames: names)
             }
             .sorted { $0.plan.requestedAt == $1.plan.requestedAt ? $0.id < $1.id : $0.plan.requestedAt < $1.plan.requestedAt }
         if plans != pendingSpawnPlans { pendingSpawnPlans = plans }

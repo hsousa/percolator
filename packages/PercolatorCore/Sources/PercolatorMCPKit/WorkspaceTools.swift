@@ -278,11 +278,12 @@ public enum WorkspaceTools {
         description: """
             Before starting more than one session with session_create, declare them here: the person approves the whole plan \
             once instead of one card per session. `summary` is one line saying what the sessions are for; `sessions` lists each \
-            one's `title` and `purpose` (one line each), and its `provider`, `model` or `project_root` if it won't use the \
-            defaults; `mode` says whether you will run them in `parallel` or `sequential` (one at a time). The answer comes at \
-            once: approved (the person's settings allow plans) or waiting for the person, who answers in a later turn of yours. \
-            Once approved, each session_create matching an unstarted entry (same provider, model and workspace) starts at once. \
-            A new plan replaces what is left of the last one. Declare only what you mean to start.
+            one's `title` and `purpose` (one line each), and its `provider`, `model`, `project_root` or `project` if it won't \
+            use the defaults (`project`: another project added on this host, by id or name as session_list lists it); `mode` \
+            says whether you will run them in `parallel` or `sequential` (one at a time). The answer comes at once: approved \
+            (the person's settings allow plans) or waiting for the person, who answers in a later turn of yours. Once approved, \
+            each session_create matching an unstarted entry (same project, provider, model and workspace) starts at once. A new \
+            plan replaces what is left of the last one. Declare only what you mean to start.
             """,
         inputSchema: SimulatorTools.schema([
             "summary": .object(["type": .string("string"), "description": .string("One line: what the sessions are for.")]),
@@ -301,6 +302,9 @@ public enum WorkspaceTools {
                         "provider": .object(["type": .string("string"), "description": .string("Agent provider id, if not this session's.")]),
                         "model": .object(["type": .string("string"), "description": .string("Model, if not the host default.")]),
                         "project_root": .object(["type": .string("boolean"), "description": .string("Works in the project root, no new worktree.")]),
+                        "project": .object([
+                            "type": .string("string"), "description": .string("Another project on this host, by id or name as session_list lists it."),
+                        ]),
                     ]),
                     "required": .array([.string("title"), .string("purpose")]),
                 ]),
@@ -314,8 +318,8 @@ public enum WorkspaceTools {
         guard let entries = args.values["sessions"]?.arrayValue, (1...SpawnPlan.maxItems).contains(entries.count) else {
             throw ToolError("sessions must list 1...\(SpawnPlan.maxItems) sessions")
         }
-        let items = try entries.map { entry -> SpawnPlanDraftItem in
-            let item = try Arguments(entry, allowed: ["title", "purpose", "provider", "model", "project_root"])
+        let drafts = try entries.map { entry -> (SpawnPlanDraftItem, String?) in
+            let item = try Arguments(entry, allowed: ["title", "purpose", "provider", "model", "project_root", "project"])
             let title = try item.string("title").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !title.isEmpty else { throw ToolError("every session needs a title") }
             func short(_ name: String) throws -> String? {
@@ -323,10 +327,17 @@ public enum WorkspaceTools {
                 guard value.utf8.count <= 256, !value.contains(where: \.isNewline) else { throw ToolError("\(name) must be one short line") }
                 return value
             }
-            return SpawnPlanDraftItem(
+            return (SpawnPlanDraftItem(
                 title: title, purpose: try item.string("purpose"), provider: try short("provider").map { ProviderID(rawValue: $0) },
                 model: try short("model"), projectRoot: try item.optionalBool("project_root")
-            )
+            ), try short("project"))
+        }
+        // One list for every named project, and only when one is named.
+        let projects = drafts.contains { $0.1 != nil } ? try await context.listSessions().projects : nil
+        let items = try drafts.map { draft, name -> SpawnPlanDraftItem in
+            var draft = draft
+            if let name { draft.projectID = try ProjectChoice.resolve(name, in: projects) }
+            return draft
         }
         let plan = try await context.planSessions(summary: summary, mode: mode, items: items)
         let count = "\(plan.items.count) session\(plan.items.count == 1 ? "" : "s")"
@@ -342,12 +353,13 @@ public enum WorkspaceTools {
         description: """
             Start a new session (its own worktree and agent) for separate work: an unrelated bug you found, or one part of a \
             bigger job you are splitting up. Starting several? Declare them first with session_plan. The person decides: a \
-            session your approved plan covers (same provider, model and workspace) starts at once; otherwise the request waits \
+            session your approved plan covers (same project, provider, model and workspace) starts at once; otherwise the request waits \
             for the person and the answer comes in a later turn of yours (the call itself never waits). Don't use it for work \
             that belongs in this session. `prompt` is the new agent's whole task, written so it needs no other context. A session \
             made this way can't create sessions itself, and only a limited number may be unfinished at once. `base` is the branch to start \
             from (default: the project's default branch), `project_root: true` works in the project folder instead of a new \
-            worktree, `provider` picks another agent (default: this session's). `model` and `effort` choose the new agent's model and \
+            worktree, `provider` picks another agent (default: this session's), `project` starts it in another project added on this \
+            host, by id or name as session_list lists it (default: this session's project; `base` is that project's branch). `model` and `effort` choose the new agent's model and \
             effort (e.g. a cheaper model for routine work, a stronger one for design); omitted, the child starts on the host \
             default, not this session's model. An unknown value is refused. `completion` is what you want \
             back when it is done (a PR number, a verdict): the child puts it in its `session_report`, which reaches you without any \
@@ -364,9 +376,10 @@ public enum WorkspaceTools {
                 "type": .string("string"),
                 "description": .string("What you want back when it is done (e.g. the PR number). It goes in its session_report."),
             ]),
+            "project": .object(["type": .string("string"), "description": .string("Another project on this host, by id or name as session_list lists it.")]),
         ], required: ["prompt"])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["prompt", "base", "project_root", "provider", "model", "effort", "completion"])
+        let args = try Arguments(arguments, allowed: ["prompt", "base", "project_root", "provider", "model", "effort", "completion", "project"])
         let prompt = try args.string("prompt").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, prompt.utf8.count <= SessionSpawnParams.maxPromptBytes else {
             throw ToolError("prompt must be 1...\(SessionSpawnParams.maxPromptBytes) bytes")
@@ -387,10 +400,12 @@ public enum WorkspaceTools {
             }
             completion = trimmed.isEmpty ? nil : trimmed
         }
+        var project: ProjectID?
+        if let name = try oneLine("project") { project = try ProjectChoice.resolve(name, in: try await context.listSessions().projects) }
         let spawned = try await context.spawnSession(
             prompt: prompt, base: try oneLine("base"), projectRoot: try args.optionalBool("project_root"), provider: try oneLine("provider"),
             model: try oneLine("model"), effort: try oneLine("effort"),
-            completion: completion
+            completion: completion, project: project
         )
         switch spawned {
         case let .created(id, name):
@@ -406,13 +421,19 @@ public enum WorkspaceTools {
         description: """
             List every live session on this host: id, name, project, status and outcome (what it reported). For sessions you \
             started, also their git state. Metadata only: you can't read another session's conversation. Use it to find the \
-            `session` id for `session_send`.
+            `session` id for `session_send`. Also lists every project on this host, which session_create and session_plan \
+            take as `project` to start a session in another project.
             """,
         inputSchema: SimulatorTools.schema([:], required: [])
     ) { arguments, context in
         _ = try Arguments(arguments, allowed: [])
-        let sessions = try await context.listSessions()
-        guard !sessions.isEmpty else { return ToolResult(text: "No live sessions.") }
+        let digests = try await context.listSessions()
+        let sessions = digests.sessions
+        var projectLines: [String] = []
+        if let projects = digests.projects, !projects.isEmpty {
+            projectLines = ["Projects on this host:"] + projects.map { "\($0.id) \"\(SimulatorFormat.sanitized($0.name, max: 120))\"" }
+        }
+        guard !sessions.isEmpty else { return ToolResult(text: (["No live sessions."] + projectLines).joined(separator: "\n")) }
         let lines = sessions.map { digest -> String in
             var line = "\(digest.id) \"\(SimulatorFormat.sanitized(digest.name, max: 120))\" in project \"\(SimulatorFormat.sanitized(digest.projectName, max: 120))\" [\(digest.status.rawValue)]"
             if digest.isChild == true { line += " (your child)" }
@@ -426,7 +447,7 @@ public enum WorkspaceTools {
             }
             return line
         }
-        return ToolResult(text: lines.joined(separator: "\n"))
+        return ToolResult(text: (lines + projectLines).joined(separator: "\n"))
     }
 
     /// `session_send` (#701, ADR 0012): a message to another live session on this host.
@@ -769,5 +790,25 @@ enum WorkspaceTab {
         case .settings: return "session settings (the person's)"
         case .unknown: return "a tab this tool doesn't know"
         }
+    }
+}
+
+/// `project` as an agent names it on `session_create`/`session_plan` (#1132, ADR 0034): an exact project id first, else a
+/// case-insensitive name, from `session.list`'s projects. Unknown or ambiguous -> a tool error naming the choices.
+enum ProjectChoice {
+    static func resolve(_ name: String, in projects: [ProjectDigest]?) throws -> ProjectID {
+        guard let projects else { throw ToolError("This Percolator can't list its projects, so a session can't start in another project") }
+        if let exact = projects.first(where: { $0.id.description == name }) { return exact.id }
+        let named = projects.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        if named.count == 1 { return named[0].id }
+        let quoted = SimulatorFormat.sanitized(name, max: 120)
+        if named.isEmpty {
+            throw ToolError("No project \"\(quoted)\" on this host. Projects: \(describe(projects))")
+        }
+        throw ToolError("More than one project is called \"\(quoted)\": \(describe(named)). Name one by its id")
+    }
+
+    private static func describe(_ projects: [ProjectDigest]) -> String {
+        projects.isEmpty ? "none" : projects.map { "\(SimulatorFormat.sanitized($0.name, max: 120)) (\($0.id))" }.joined(separator: ", ")
     }
 }

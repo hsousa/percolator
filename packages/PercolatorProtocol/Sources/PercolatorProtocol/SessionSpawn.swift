@@ -41,6 +41,8 @@ public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
     /// Nil = the host default.
     public var model: String?
     public var workspace: SpawnWorkspaceKind
+    /// The project the child works in when it isn't the parent's (160, #1132, ADR 0034); nil = the parent's project.
+    public var projectID: ProjectID?
     /// The child that spent this item; nil while unspent.
     public var childID: SessionID?
     /// An implicit item's (a `session.spawn` with no plan item to spend) full request, kept so the daemon can start it on
@@ -51,7 +53,7 @@ public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
 
     public init(
         id: String, title: String, purpose: String, provider: ProviderID? = nil, model: String? = nil,
-        workspace: SpawnWorkspaceKind = .worktree, childID: SessionID? = nil, request: SessionSpawnParams? = nil,
+        workspace: SpawnWorkspaceKind = .worktree, projectID: ProjectID? = nil, childID: SessionID? = nil, request: SessionSpawnParams? = nil,
         promptExcerpt: String? = nil
     ) {
         self.id = id
@@ -60,6 +62,7 @@ public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
         self.provider = provider
         self.model = model
         self.workspace = workspace
+        self.projectID = projectID
         self.childID = childID
         self.request = request
         self.promptExcerpt = promptExcerpt
@@ -69,7 +72,7 @@ public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
     /// An item the daemon starts itself on Allow (it carries the agent's request).
     public var isImplicit: Bool { request != nil }
 
-    private enum CodingKeys: String, CodingKey { case id, title, purpose, provider, model, workspace, childID, request, promptExcerpt }
+    private enum CodingKeys: String, CodingKey { case id, title, purpose, provider, model, workspace, projectID, childID, request, promptExcerpt }
 
     /// Tolerant optionals (malformed -> nil); an unknown `workspace` reads `worktree`.
     public init(from decoder: any Decoder) throws {
@@ -80,6 +83,7 @@ public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
         provider = (try? container.decodeIfPresent(ProviderID.self, forKey: .provider)) ?? nil
         model = (try? container.decodeIfPresent(String.self, forKey: .model)) ?? nil
         workspace = (try? container.decodeIfPresent(SpawnWorkspaceKind.self, forKey: .workspace)) ?? .worktree
+        projectID = (try? container.decodeIfPresent(ProjectID.self, forKey: .projectID)) ?? nil
         childID = (try? container.decodeIfPresent(SessionID.self, forKey: .childID)) ?? nil
         request = (try? container.decodeIfPresent(SessionSpawnParams.self, forKey: .request)) ?? nil
         promptExcerpt = (try? container.decodeIfPresent(String.self, forKey: .promptExcerpt)) ?? nil
@@ -93,6 +97,7 @@ public struct SpawnPlanItem: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(provider, forKey: .provider)
         try container.encodeIfPresent(model, forKey: .model)
         try container.encode(workspace, forKey: .workspace)
+        try container.encodeIfPresent(projectID, forKey: .projectID)
         try container.encodeIfPresent(childID, forKey: .childID)
         try container.encodeIfPresent(promptExcerpt, forKey: .promptExcerpt)
         if encoder.userInfo[.persistsSpawnRequests] as? Bool == true {
@@ -186,13 +191,18 @@ public struct SpawnPlanDraftItem: Codable, Hashable, Sendable {
     public var model: String?
     /// Work in the project root instead of a new worktree.
     public var projectRoot: Bool?
+    /// Another project added on this host for the child (160, #1132, ADR 0034); nil = the parent's.
+    public var projectID: ProjectID?
 
-    public init(title: String, purpose: String, provider: ProviderID? = nil, model: String? = nil, projectRoot: Bool? = nil) {
+    public init(
+        title: String, purpose: String, provider: ProviderID? = nil, model: String? = nil, projectRoot: Bool? = nil, projectID: ProjectID? = nil
+    ) {
         self.title = title
         self.purpose = purpose
         self.provider = provider
         self.model = model
         self.projectRoot = projectRoot
+        self.projectID = projectID
     }
 }
 
@@ -237,11 +247,14 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
     /// What the parent wants back when the child is done (133, #943): the daemon tells the child to include it in its
     /// `session_report`. Optional; malformed or blank decodes nil.
     public var completion: String?
+    /// Another project added on this host for the child (160, #1132, ADR 0034); nil = the parent's. `base` resolves in its repo.
+    public var projectID: ProjectID?
 
     public init(
         sessionID: SessionID, prompt: String, base: String? = nil, projectRoot: Bool? = nil, provider: ProviderID? = nil,
-        model: String? = nil, effort: String? = nil, completion: String? = nil
+        model: String? = nil, effort: String? = nil, completion: String? = nil, projectID: ProjectID? = nil
     ) {
+        self.projectID = projectID
         self.sessionID = sessionID
         self.prompt = prompt
         self.base = base
@@ -252,7 +265,7 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
         self.completion = completion
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionID, prompt, base, projectRoot, provider, model, effort, completion }
+    private enum CodingKeys: String, CodingKey { case sessionID, prompt, base, projectRoot, provider, model, effort, completion, projectID }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -264,6 +277,7 @@ public struct SessionSpawnParams: Codable, Hashable, Sendable {
         model = try container.decodeIfPresent(String.self, forKey: .model)
         effort = try container.decodeIfPresent(String.self, forKey: .effort)
         completion = (try? container.decodeIfPresent(String.self, forKey: .completion)).flatMap { $0.isEmpty ? nil : $0 }
+        projectID = try container.decodeIfPresent(ProjectID.self, forKey: .projectID)
     }
 }
 

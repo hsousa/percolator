@@ -77,6 +77,18 @@ import Testing
         #expect(items[2].text == "fix the flaky test" && items[2].isPrompt)
     }
 
+    /// #1132 (ADR 0034): an item outside the asking session's project names it first; an unknown one still says so.
+    @Test func aCrossProjectItemNamesItsProject() {
+        let relay = ProjectID(host: Self.session.host, local: "r")
+        var pending = Self.pending()
+        pending.plan.items[0].projectID = relay
+        pending.plan.items[1].projectID = ProjectID(host: Self.session.host, local: "gone")
+        pending.projectNames = [relay: "push relay"]
+        let items = model(pending).items
+        #expect(items[0].detail == "in push relay")
+        #expect(items[1].detail == "in another project · project root · codex · m")
+    }
+
     @Test func aLongPlanCollapsesAfterFiveUntilExpanded() {
         let model = model(Self.pending(items: 8))
         #expect(model.visibleItems.count == SpawnApprovalModel.collapsedItems && model.hiddenCount == 3)

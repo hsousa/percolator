@@ -50,6 +50,29 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #1132 (ADR 0034): a card names the project of each item outside the asking session's, and follows a rename.
+    @Test func aCrossProjectItemCarriesItsProjectsNameAndFollowsARename() async {
+        let host = Self.session.host
+        let own = Project(id: ProjectID(host: host, local: "p"), name: "snout", path: "/p", isGitRepository: true)
+        let relay = Project(id: ProjectID(host: host, local: "r"), name: "relay", path: "/r", isGitRepository: true)
+        var plan = Self.plan("x")
+        plan.items.append(SpawnPlanItem(id: "j", title: "b", purpose: "", projectID: relay.id))
+        plan.items.append(SpawnPlanItem(id: "k", title: "c", purpose: "", projectID: ProjectID(host: host, local: "gone")))
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [own, relay], sessions: [Self.session(plan: plan)], seq: 5), responder: { _ in .accepted })
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        #expect(store.pendingSpawnPlans.first?.projectNames == [relay.id: "relay"], "own items and unknown projects carry no name")
+        var renamed = relay
+        renamed.name = "push relay"
+        link.emit(6, .projectUpserted(renamed))
+        await waitUntil { store.pendingSpawnPlans.first?.projectNames[relay.id] == "push relay" }
+        #expect(store.pendingSpawnPlans.first?.projectNames[relay.id] == "push relay")
+        await store.stop()
+    }
+
     @Test func anUpsertAddsAndEndsACard() async {
         let (store, link) = await connected(sessions: [Self.session(plan: nil)])
         link.emit(6, .sessionUpserted(Self.session(plan: Self.plan("p"))))

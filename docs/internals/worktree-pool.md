@@ -45,6 +45,7 @@ Code: `Sessions/SessionManager+WorktreePool.swift`, `Sessions/WorktreePool.swift
 Per git project with a readable `git worktree list`: drop slots whose folder is missing (then `worktree prune`) or that git doesn't list (folder left alone: may be a live session's work); `git status` every non-live candidate (pool slots + unknown registered slot names directly under the project's worktree folder): dirty or unreadable -> dropped/not adopted (a recycle would discard it); unknown clean one adopted; then held iff a non-archived session's workspace is the path, else free (`releasedAt` kept, or now).
 
 ## Project removal
+- `removeWorktrees` (moved from Sessions/AGENTS.md): owned only, never forced; unmerged branch kept `.unmerged`, uncommitted/git failure kept `.dirty`; clean ones trashed + background cleanup as archive (#606), so a later branch-delete failure isn't reported in `keptWorktrees`.
 Archived sessions whose slot was released (`slotReleased`) are skipped by `removeOwnedWorktrees`; slot paths it removes are retired; free slots are trashed whatever `removeWorktrees` says; `worktreePools[id]` dropped after the commit.
 
 ## Settings (moved from Sessions/AGENTS.md)

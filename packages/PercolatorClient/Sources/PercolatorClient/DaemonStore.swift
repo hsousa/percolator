@@ -38,7 +38,11 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     public private(set) var hostID: HostID?
     /// In the daemon's order (`sidebar.projectIDs`): the client never sorts them.
     public private(set) var projects: [Project] = [] {
-        didSet { projectIndex = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+        didSet {
+            projectIndex = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            // Plan cards name other projects' items (#1132): a renamed, added or removed project changes them.
+            if oldValue.map(\.name) != projects.map(\.name) || oldValue.map(\.id) != projects.map(\.id) { refreshPendingSpawnPlans() }
+        }
     }
     /// `projects` by id, rebuilt with every write (#627).
     @ObservationIgnored private var projectIndex: [ProjectID: Project] = [:]

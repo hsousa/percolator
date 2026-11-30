@@ -57,23 +57,50 @@ public struct SessionDigest: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// One project added on the host, as `session.list` names it (160, #1132): what a spawn may target.
+public struct ProjectDigest: Codable, Hashable, Sendable, Identifiable {
+    public var id: ProjectID
+    public var name: String
+
+    public init(id: ProjectID, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
 /// `session.list`'s answer.
 public struct SessionDigests: Codable, Hashable, Sendable {
     public var sessions: [SessionDigest]
+    /// Every project added on the host (160, #1132, ADR 0034); nil from an older daemon.
+    public var projects: [ProjectDigest]?
 
-    public init(sessions: [SessionDigest]) { self.sessions = sessions }
+    public init(sessions: [SessionDigest], projects: [ProjectDigest]? = nil) {
+        self.sessions = sessions
+        self.projects = projects
+    }
 
-    private enum CodingKeys: String, CodingKey { case sessions }
+    private enum CodingKeys: String, CodingKey { case sessions, projects }
 
-    /// Lossy: an entry that doesn't decode is dropped.
+    /// Lossy: an entry that doesn't decode is dropped; a malformed `projects` reads nil.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        var list = try container.nestedUnkeyedContainer(forKey: .sessions)
-        var items: [SessionDigest] = []
+        sessions = Self.lossy(SessionDigest.self, try container.nestedUnkeyedContainer(forKey: .sessions))
+        projects = (try? container.nestedUnkeyedContainer(forKey: .projects)).map { Self.lossy(ProjectDigest.self, $0) }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(sessions, forKey: .sessions)
+        try container.encodeIfPresent(projects, forKey: .projects)
+    }
+
+    private static func lossy<T: Decodable>(_ type: T.Type, _ container: UnkeyedDecodingContainer) -> [T] {
+        var list = container
+        var items: [T] = []
         while !list.isAtEnd {
-            if let item = try? list.decode(SessionDigest.self) { items.append(item) } else { _ = try? list.decode(DiscardedValue.self) }
+            if let item = try? list.decode(T.self) { items.append(item) } else if (try? list.decode(DiscardedValue.self)) == nil { break }
         }
-        sessions = items
+        return items
     }
 
     private struct DiscardedValue: Decodable {

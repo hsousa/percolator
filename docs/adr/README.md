@@ -37,3 +37,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0031](0031-xcode-choice-per-project-and-session.md) The Xcode is chosen per session, project or repo `.xcode-version`, by version; xcslot owns Xcode discovery, images per installed Xcode, runtime-aware sims; amends 0027, 0029 (#1053)
 - [0032](0032-spawn-consent-is-a-declared-plan.md) Spawn consent is a declared plan, approved asynchronously; ask|allow policy per host/project/session grant; live-children cap (#1031)
 - [0033](0033-ios-push-through-shared-relay.md) iOS push through one shared end-to-end encrypted relay (push.butitworks.com, own repo); per-host phone keys; push only while away from every Mac (#1123)
+- [0034](0034-cross-project-spawns-follow-the-target-project.md) Agents may spawn into another added project; its consent follows the target project's planApproval, session grants cover only the own project; amends 0032 (#1132)

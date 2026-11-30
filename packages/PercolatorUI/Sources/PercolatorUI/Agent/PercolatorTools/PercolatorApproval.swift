@@ -159,6 +159,7 @@ struct PercolatorApproval {
         [
             Field("title", String(localized: "Title", bundle: #bundle)),
             Field("purpose", String(localized: "Purpose", bundle: #bundle)),
+            Field("project", String(localized: "Project", bundle: #bundle)),
             Field("provider", String(localized: "Provider", bundle: #bundle)),
             Field("model", String(localized: "Model", bundle: #bundle)),
             Field("project_root", String(localized: "Project root", bundle: #bundle), .bool),
@@ -229,7 +230,8 @@ struct PercolatorApproval {
             [Field("summary", String(localized: "Summary", bundle: #bundle)), Field("mode", String(localized: "Mode", bundle: #bundle)),
              Field("sessions", String(localized: "Sessions", bundle: #bundle), .sessions)]
         case .sessionCreate:
-            [Field("base", String(localized: "Base branch", bundle: #bundle)),
+            [Field("project", String(localized: "Project", bundle: #bundle)),
+             Field("base", String(localized: "Base branch", bundle: #bundle)),
              Field("project_root", String(localized: "Project root", bundle: #bundle), .bool),
              Field("provider", String(localized: "Provider", bundle: #bundle)), Field("model", String(localized: "Model", bundle: #bundle)),
              Field("effort", String(localized: "Effort", bundle: #bundle)),

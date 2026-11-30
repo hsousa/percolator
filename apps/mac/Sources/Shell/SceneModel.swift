@@ -472,18 +472,8 @@ final class SceneModel {
     /// The pending browser approval this window presents (`BrowserApprovalPresentation`); set by the window's side effects.
     var browserApprovalID: String?
 
-    @ObservationIgnored private var approvalModels: [String: BrowserApprovalSheetModel] = [:]
-
-    /// The sheet model of `request`, kept while it is presented (its arming clock survives the body re-running);
-    /// models of other requests are dropped.
-    func approvalModel(
-        for request: BrowserApprovalRequest, make: () -> BrowserApprovalSheetModel
-    ) -> BrowserApprovalSheetModel {
-        if let model = approvalModels[request.id] { return model }
-        let model = make()
-        approvalModels = [request.id: model]
-        return model
-    }
+    /// The presented request's sheet model (PercolatorUI `BrowserApprovalModels`).
+    @ObservationIgnored let approvalModels = BrowserApprovalModels()
 
     // MARK: Person approval (#492)
 

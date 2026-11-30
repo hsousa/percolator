@@ -32,6 +32,8 @@ public struct HarnessResponse: Equatable, Sendable {
 /// - `GET /health` → 200 `{}`
 /// - `POST /daemons` (`FixtureSpec` JSON, empty body = defaults) → 200 `FixtureInfo`; 400 bad spec; 500 start failed
 /// - `DELETE /daemons/<id>` → 204; 404 unknown id
+/// - `POST /daemons/<id>/browser-open` (`FixtureBrowserOpen` JSON) → 200 `FixtureBrowserOutcome` once the daemon
+///   answers (after the person's answer to its prompt, #559); 400 bad body; 404 unknown id; 500 failed
 /// Anything else: 404 (unknown path) or 405 (known path, other method).
 public struct HarnessRouter: Sendable {
     let fixtures: any FixtureProvider
@@ -53,10 +55,30 @@ public struct HarnessRouter: Sendable {
         case ("DELETE", 2, "daemons"):
             let id = String(parts[1])
             return await fixtures.stop(id) ? HarnessResponse(status: 204) : .error(404, "no fixture \(id)")
+        case ("POST", 3, "daemons") where parts[2] == "browser-open":
+            return await browserOpen(String(parts[1]), request.body)
+        case (_, 3, "daemons") where parts[2] == "browser-open":
+            return .error(405, "\(request.method) \(path)")
         case (_, 1, "daemons"), (_, 2, "daemons"):
             return .error(405, "\(request.method) \(path)")
         default:
             return .error(404, "no route \(request.method) \(path)")
+        }
+    }
+
+    private func browserOpen(_ id: String, _ body: Data) async -> HarnessResponse {
+        let open: FixtureBrowserOpen
+        do {
+            open = try JSONDecoder().decode(FixtureBrowserOpen.self, from: body)
+        } catch {
+            return .error(400, "invalid browser-open JSON: \(error)")
+        }
+        if let problem = open.problem { return .error(400, problem) }
+        do {
+            guard let outcome = try await fixtures.browserOpen(id, open) else { return .error(404, "no fixture \(id)") }
+            return HarnessResponse(status: 200, body: try JSONEncoder().encode(outcome))
+        } catch {
+            return .error(500, String(describing: error))
         }
     }
 

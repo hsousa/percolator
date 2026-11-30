@@ -5,6 +5,8 @@ public protocol FixtureProvider: Sendable {
     func start(_ spec: FixtureSpec) async throws -> FixtureInfo
     /// False when no running fixture has that id.
     func stop(_ id: String) async -> Bool
+    /// The fixture's agent opens a site (#559); nil when no running fixture has that id.
+    func browserOpen(_ id: String, _ open: FixtureBrowserOpen) async throws -> FixtureBrowserOutcome?
 }
 
 /// Every fixture daemon one harness runs, by id. A start that fails leaves nothing behind (process and home); `stopAll`
@@ -44,6 +46,11 @@ public actor FixtureFleet: FixtureProvider {
         guard let daemon = daemons.removeValue(forKey: id) else { return false }
         await daemon.stop()
         return true
+    }
+
+    public func browserOpen(_ id: String, _ open: FixtureBrowserOpen) async throws -> FixtureBrowserOutcome? {
+        guard let daemon = daemons[id] else { return nil }
+        return try await daemon.browserOpen(open)
     }
 
     public func stopAll() async {

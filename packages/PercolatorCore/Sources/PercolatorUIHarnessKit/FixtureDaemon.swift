@@ -82,9 +82,11 @@ actor FixtureDaemon {
     /// The global config: the stub `claude`, no real `codex`/`gh`/network and no low-space reclaim (as the Mac harness's
     /// `hostToolsOff`), remote access on loopback only. No port: the daemon binds one it picks
     /// (`PERCOLATOR_REMOTE_ANY_PORT`, `environment`).
-    static func configJSON(claude: String) -> String {
-        """
-        {"claude":{"binaryPath":"\(claude)"},\
+    static func configJSON(claude: String, browserAsks: Bool = false) -> String {
+        // #559: public sites pass unasked by default (#962); a fixture that wants the prompt asks for every one.
+        let browser = browserAsks ? #""browser":{"publicSites":"ask"},"# : ""
+        return """
+        {"claude":{"binaryPath":"\(claude)"},\(browser)\
         "codex":{"binaryPath":"/nonexistent/percolator-ui-test-codex"},\
         "linkPreviews":{"generic":false,"ghBinaryPath":"/nonexistent/percolator-ui-test-gh"},\
         "disk":{"lowSpace":0},\
@@ -166,8 +168,10 @@ actor FixtureDaemon {
     /// with a root session named after it, plus one worktree session per name after the first, then an invitation.
     func seed(_ spec: FixtureSpec, remotePort: UInt16) async throws -> FixtureInfo {
         // Read by the daemon at the agent's start: before any session is made.
-        if spec.fakeClaudeTurn != nil {
-            try Data(Self.configJSON(claude: Self.fakeClaude.path).utf8).write(to: home.appending(path: "config.json"))
+        if spec.fakeClaudeTurn != nil || spec.browserAsks {
+            let claude = spec.fakeClaudeTurn != nil ? Self.fakeClaude.path : home.appending(path: "claude-stub").path
+            try Data(Self.configJSON(claude: claude, browserAsks: spec.browserAsks).utf8)
+                .write(to: home.appending(path: "config.json"))
         }
         var groupRepos: [URL] = []
         for name in spec.group?.projects ?? [] { groupRepos.append(try await makeRepo(name)) }

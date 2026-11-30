@@ -28,6 +28,8 @@ struct FixtureSpec: Encodable {
         var label: String
         var lines: [String] = []
     }
+    /// #559: the daemon asks before any public site, so `HarnessClient.browserOpen` prompts.
+    var browserAsks = false
 
     enum FakeTurn: String, Encodable {
         /// "Say hello to the phone" -> "Hello from Claude."
@@ -66,6 +68,16 @@ struct Fixture: Decodable {
     var remotePort: UInt16
     /// The spec's queued job (`<pool>:<seq>`: `slots-row-<id>`), nil without one.
     var slotJobID: String?
+}
+
+/// The daemon's answer to an agent's `browser.open` (`FixtureBrowserOutcome`, #559).
+struct BrowserOutcome: Decodable, Equatable {
+    /// `opened` or `refused`.
+    var outcome: String
+    /// The refusal's `ProtocolError.Code` (`siteDenied`, ...).
+    var code: String?
+    /// The refusal's message.
+    var message: String?
 }
 
 enum HarnessError: Error, CustomStringConvertible {
@@ -111,6 +123,18 @@ struct HarnessClient {
         request.httpMethod = "DELETE"
         request.timeoutInterval = 60
         _ = try await send(request, expecting: 204)
+    }
+
+    /// The fixture's root agent opens `url` in `session` (#559). Returns once the daemon answers: for an undecided site,
+    /// after the person's answer in the app, so start it unstructured.
+    func browserOpen(_ fixture: Fixture, session: String, url: String) async throws -> BrowserOutcome {
+        var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/browser-open"))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(["session": session, "url": url])
+        // The prompt waits for the person (the test's tap).
+        request.timeoutInterval = 120
+        let data = try await send(request, expecting: 200)
+        return try JSONDecoder().decode(BrowserOutcome.self, from: data)
     }
 
     private func send(_ request: URLRequest, expecting status: Int) async throws -> Data {

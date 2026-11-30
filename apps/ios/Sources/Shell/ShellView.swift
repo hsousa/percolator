@@ -88,6 +88,10 @@ struct ShellView: View {
         } message: {
             Text(actionError ?? "")
         }
+        // Site prompts (#559) of the session this scene shows, while nothing else is up.
+        .browserApprovals(
+            host: shown, viewing: scenePhase == .active ? shownSession?.session : nil,
+            eligible: sheet == nil && pairing == nil && palette == nil && actionError == nil)
         .focusedSceneValue(\.sceneCommands, SceneCommandFocus(context: commandTarget.context, target: commandTarget))
         // iPad New Window from a palette row (#1082): this new scene shows that session.
         .onContinueUserActivity(NewSceneRequest.activityType) { activity in

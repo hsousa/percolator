@@ -222,9 +222,11 @@ struct RootView: View {
         guard let id = scene.browserApprovalID,
               let request = host.store.pendingBrowserApprovals.first(where: { $0.id == id }) else { return nil }
         let store = host.store
-        return .browserApproval(scene.approvalModel(for: request) {
+        let hostName = host.ref == .local ? nil : app.hosts.connection(for: host.ref)?.name
+        return .browserApproval(scene.approvalModels.model(for: request) {
             BrowserApprovalSheetModel(
-                request: request, sessionName: store.session(request.sessionID)?.name ?? String(localized: "This session")
+                request: request, sessionName: store.session(request.sessionID)?.name ?? String(localized: "This session"),
+                hostName: hostName
             ) { id, answer in try await store.answerBrowserApproval(id, answer) }
         })
     }

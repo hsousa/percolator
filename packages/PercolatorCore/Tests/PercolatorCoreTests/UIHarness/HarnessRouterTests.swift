@@ -25,6 +25,17 @@ private actor FakeFixtures: FixtureProvider {
         stopped.append(id)
         return known.remove(id) != nil
     }
+
+    var opens: [(String, FixtureBrowserOpen)] = []
+    var openOutcome = FixtureBrowserOutcome(outcome: .opened)
+
+    func browserOpen(_ id: String, _ open: FixtureBrowserOpen) async throws -> FixtureBrowserOutcome? {
+        opens.append((id, open))
+        if let failure { throw failure }
+        return known.contains(id) ? openOutcome : nil
+    }
+
+    func answer(_ outcome: FixtureBrowserOutcome) { openOutcome = outcome }
 }
 
 private struct Boom: Error, CustomStringConvertible {
@@ -139,8 +150,55 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(await fixtures.stopped == ["f1", "f1"])
     }
 
+    /// #559: `browserAsks` makes the fixture's daemon ask before any public site.
+    @Test func browserAsksIsDecodedAndDefaultsOff() async throws {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"fakeClaudeTurn":"text","browserAsks":true}"#.utf8)
+        _ = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: "POST", path: "/daemons", body: body))
+        #expect(await fixtures.started == [FixtureSpec(fakeClaudeTurn: .text, browserAsks: true)])
+        #expect(try JSONDecoder().decode(FixtureSpec.self, from: Data("{}".utf8)).browserAsks == false)
+    }
+
+    /// #559: the root agent opens a site; the answer is the daemon's, once the person answered its prompt.
+    @Test func browserOpenOpensAsTheAgentAndReturnsTheOutcome() async throws {
+        let fixtures = FakeFixtures()
+        await fixtures.answer(FixtureBrowserOutcome(outcome: .refused, code: "siteDenied"))
+        let body = Data(#"{"session":"ui-f1:s1","url":"https://approval.test/start"}"#.utf8)
+        let response = await HarnessRouter(fixtures: fixtures)
+            .handle(HarnessRequest(method: "POST", path: "/daemons/f1/browser-open", body: body))
+        #expect(response.status == 200)
+        let outcome = try JSONDecoder().decode(FixtureBrowserOutcome.self, from: response.body)
+        #expect(outcome == FixtureBrowserOutcome(outcome: .refused, code: "siteDenied"))
+        let opens = await fixtures.opens
+        #expect(opens.map(\.0) == ["f1"])
+        #expect(opens.map(\.1) == [FixtureBrowserOpen(session: "ui-f1:s1", url: "https://approval.test/start")])
+    }
+
+    @Test(arguments: ["", "not json", #"{"url":"https://a.test"}"#, #"{"session":"ui-f1:s1"}"#,
+                      #"{"session":"nohost","url":"https://a.test"}"#, #"{"session":"ui-f1:s1","url":""}"#])
+    func aBadBrowserOpenIsRefusedWithoutOpening(body: String) async {
+        let fixtures = FakeFixtures()
+        let response = await HarnessRouter(fixtures: fixtures)
+            .handle(HarnessRequest(method: "POST", path: "/daemons/f1/browser-open", body: Data(body.utf8)))
+        #expect(response.status == 400)
+        #expect(error(response) != nil)
+        #expect(await fixtures.opens.isEmpty)
+    }
+
+    @Test func browserOpenOnAnUnknownFixtureIs404AndAFailureIs500() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"session":"ui-f1:s1","url":"https://a.test"}"#.utf8)
+        let router = HarnessRouter(fixtures: fixtures)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/nope/browser-open", body: body)).status == 404)
+        await fixtures.fail(with: Boom())
+        let failed = await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/browser-open", body: body))
+        #expect(failed.status == 500)
+        #expect(error(failed) == "the daemon exploded")
+    }
+
     @Test(arguments: [("GET", "/daemons", 405), ("PUT", "/daemons/f1", 405), ("POST", "/health", 405), ("GET", "/nope", 404),
-                      ("DELETE", "/daemons/a/b", 404), ("GET", "/", 404)])
+                      ("DELETE", "/daemons/a/b", 404), ("GET", "/", 404), ("GET", "/daemons/f1/browser-open", 405),
+                      ("POST", "/daemons/f1/other", 404)])
     func otherRoutesAreRefused(method: String, path: String, status: Int) async {
         let fixtures = FakeFixtures()
         let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: method, path: path))

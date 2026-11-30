@@ -81,6 +81,60 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// #559: with `browserAsks`, the root agent's `browser.open` of a public site prompts every client (a paired phone
+    /// too); the open returns the daemon's answer to the phone's Deny.
+    @Test(arguments: [ClientKind.test, .ios])
+    @MainActor func aBrowserOpenAsksThePairedAppAndReturnsItsAnswer(kind: ClientKind) async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", fakeClaudeTurn: .text, browserAsks: true))
+        let secrets = InMemorySecretStore()
+        let registry = HostRegistry(file: temp.url.appending(path: "hosts-browser.json"), secrets: secrets)
+        let hosts = HostsStore(registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "UI test", clientKind: kind)
+        let connection = try hosts.addHost(link: try PairingLink.parse(info.link))
+        await waitUntil { if case .connected = connection.store.connection { true } else { false } }
+
+        let open = FixtureBrowserOpen(session: info.sessions[0].id, url: "https://approval.test/start")
+        let outcome = Task { try await fleet.browserOpen(info.id, open) }
+        await waitUntil { !connection.store.pendingBrowserApprovals.isEmpty }
+        let request = try #require(connection.store.pendingBrowserApprovals.first)
+        #expect(request.site == "approval.test" && request.sessionID.description == info.sessions[0].id && request.asker == nil)
+        try await connection.store.answerBrowserApproval(request.id, .deny)
+        let refused = try #require(try await outcome.value)
+        #expect(refused.outcome == .refused && refused.code == "siteDenied" && refused.message?.isEmpty == false)
+
+        #expect(try await fleet.browserOpen("nope", open) == nil, "an unknown fixture")
+        await hosts.stopAll()
+        #expect(await fleet.stop(info.id))
+    }
+
+    /// #559: without a running agent there is no MCP config to take a token from: the open fails once the wait is over
+    /// (zero: one look); only the session's own agent's config counts; a config without a token fails at once.
+    /// Unstarted daemons: only the home is read.
+    @Test func aBrowserOpenWithoutTheAgentsTokenFails() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let daemon = try FixtureDaemon(binary: try Self.daemon(), homeRoot: temp.url)
+        let open = FixtureBrowserOpen(session: "ui-x:s1", url: "https://approval.test/start")
+        await #expect(throws: FixtureError.self) { try await daemon.browserOpen(open, timeout: .zero) }
+
+        let directory = await daemon.home.appending(path: "tmp/mcp", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: directory.appending(path: "a-bad.json"))
+        let session = try #require(SessionID(string: open.session))
+        #expect(FixtureDaemon.mcpEnvironment(in: directory, session: session) == nil, "an unreadable config is skipped")
+        try Data(#"{"mcpServers":{"percolator":{"env":{"PERCOLATOR_MCP_SESSION":"ui-x:other","PERCOLATOR_MCP_TOKEN":"t"}}}}"#.utf8)
+            .write(to: directory.appending(path: "b-other.json"))
+        #expect(FixtureDaemon.mcpEnvironment(in: directory, session: session) == nil, "another session's agent")
+        let own = ["PERCOLATOR_MCP_SESSION": "ui-x:s1", "PERCOLATOR_MCP_SOCKET": "/nope"]
+        try JSONSerialization.data(withJSONObject: ["mcpServers": ["percolator": ["env": own]]])
+            .write(to: directory.appending(path: "c-agent.json"))
+        #expect(FixtureDaemon.mcpEnvironment(in: directory, session: session) == own)
+        await #expect(throws: FixtureError.self) { try await daemon.browserOpen(open, timeout: .zero) }
+        await daemon.stop()
+    }
+
     /// `fakeClaudeTurn` (#982): the root session's agent answered the fixture's prompt with the recorded turn.
     @Test func aFakeTurnSpecSeedsASessionWhoseAgentHasRunATurn() async throws {
         let temp = try TempDir()

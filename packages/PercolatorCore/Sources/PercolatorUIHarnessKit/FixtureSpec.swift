@@ -5,8 +5,9 @@ import Foundation
 /// projects (each with one root session named after it) in one sidebar group, listed before `project`, which
 /// stays top-level. `archived` (#892): later session names archived once made (a project page's history). `fakeClaudeTurn`
 /// (#982): `claude` is the recorded fake (`fake-claude`) and the root session's agent has run that turn (`FakeTurn`).
-/// `folders` (#1084): git repos made beside the project's, never added (Add Project has something to add). Missing keys
-/// take the defaults.
+/// `folders` (#1084): git repos made beside the project's, never added (Add Project has something to add).
+/// `browserAsks` (#559): the daemon asks before any public site (`browser.publicSites: ask`), so the agent's open
+/// (`POST /daemons/<id>/browser-open`) prompts. Missing keys take the defaults.
 public struct FixtureSpec: Codable, Equatable, Sendable {
     public static let maxSessions = 8
     public static let maxGroupProjects = 4
@@ -52,6 +53,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             lines = try container.decodeIfPresent([String].self, forKey: .lines) ?? []
         }
     }
+    public var browserAsks: Bool
 
     /// The turn the fake `claude` replays, picked by the prompt the fixture sends (`fake-claude` matches it).
     public enum FakeTurn: String, Codable, Sendable {
@@ -93,10 +95,12 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
 
     public init(
         project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = [],
-        fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false, folders: [String] = [], slotJob: SlotJob? = nil
+        fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false, folders: [String] = [], slotJob: SlotJob? = nil,
+        browserAsks: Bool = false
     ) {
         self.slotJob = slotJob
         self.folders = folders
+        self.browserAsks = browserAsks
         self.fakeClaudeTurn = fakeClaudeTurn
         self.turnInEverySession = turnInEverySession
         self.project = project
@@ -115,6 +119,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         turnInEverySession = try container.decodeIfPresent(Bool.self, forKey: .turnInEverySession) ?? false
         folders = try container.decodeIfPresent([String].self, forKey: .folders) ?? []
         slotJob = try container.decodeIfPresent(SlotJob.self, forKey: .slotJob)
+        browserAsks = try container.decodeIfPresent(Bool.self, forKey: .browserAsks) ?? false
     }
 
     /// The prompt the fixture sends `session`'s agent (nil without a turn). #796: with `turnInEverySession` it names the

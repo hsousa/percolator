@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorProtocol
+import PercolatorUI
 import Testing
-@testable import Percolator_Dev
 
 enum BrowserApprovalFixtures {
     static let host = HostID(rawValue: "mac")
@@ -60,9 +60,11 @@ enum BrowserApprovalFixtures {
         var answers: [(String, BrowserApprovalAnswer)] = []
         var failure: (any Error)?
 
-        func model(_ request: BrowserApprovalRequest = A.request("r1"), shown: Bool = true) -> BrowserApprovalSheetModel {
+        func model(
+            _ request: BrowserApprovalRequest = A.request("r1"), hostName: String? = nil, shown: Bool = true
+        ) -> BrowserApprovalSheetModel {
             let model = BrowserApprovalSheetModel(
-                request: request, sessionName: "feature",
+                request: request, sessionName: "feature", hostName: hostName,
                 answer: { [unowned self] id, answer in
                     if let failure { throw failure }
                     answers.append((id, answer))
@@ -96,6 +98,14 @@ enum BrowserApprovalFixtures {
         #expect(model.isArmed(now: rig.clock))
         model.markShown()
         #expect(!model.isArmed(now: rig.clock))
+    }
+
+    /// The default clock is the real one: a sheet just shown isn't armed yet.
+    @Test func theDefaultClockArmsFromNow() {
+        let model = BrowserApprovalSheetModel(request: A.request("r1"), sessionName: "feature") { _, _ in }
+        model.markShown()
+        #expect(!model.canAct(now: Date()))
+        #expect(model.canAct(now: Date().addingTimeInterval(BrowserApprovalSheetModel.armDelay + 1)))
     }
 
     @Test func returnMapsToDeny() {
@@ -132,6 +142,7 @@ enum BrowserApprovalFixtures {
         #expect(model.askerLine == nil)
         #expect(model.offersRememberedAllow)
         #expect(model.allowOnceTitle == "Allow for this session")
+        #expect(model.allowOnceHelp.contains("this session only") && model.allowOnceHelp.contains("Not remembered"))
         #expect(model.consentLine == BrowserApprovalSheetModel.consentLine)
     }
 
@@ -143,8 +154,33 @@ enum BrowserApprovalFixtures {
         #expect(model.askerLine == #"Asked from "curl" on ttys003, outside Percolator"#)
         #expect(!model.offersRememberedAllow)
         #expect(model.allowOnceTitle == "Allow for this program")
-        #expect(model.consentLine == BrowserApprovalSheetModel.programConsentLine)
-        #expect(BrowserApprovalSheetModel.programConsentLine.contains("not your agent"))
+        #expect(model.allowOnceHelp.contains("until it disconnects") && model.allowOnceHelp.contains("never for the agent"))
+        #expect(model.consentLine == BrowserApprovalSheetModel.programConsentLine(hostName: nil))
+        #expect(model.consentLine.contains("not your agent"))
+        #expect(model.consentLine.contains("a program on this Mac"))
+        #expect(model.id == "r1")
+    }
+
+    /// #559: the program runs on the asking host; a phone (or a Mac viewing another host) names that host, never "this Mac".
+    @Test func aProgramOnAnotherHostIsPlacedOnThatHost() {
+        var request = A.request("r1")
+        request.asker = #"from "curl" on ttys003, outside Percolator"#
+        let model = Rig().model(request, hostName: "Studio")
+        #expect(model.consentLine.contains("a program on Studio that Percolator can't vouch for"))
+        #expect(!model.consentLine.contains("this Mac"))
+        // The agent's own line names no host.
+        #expect(Rig().model(hostName: "Studio").consentLine == BrowserApprovalSheetModel.consentLine)
+    }
+
+    /// One model per presented request: the arming clock survives the body re-running; another request starts fresh.
+    @Test func theModelsKeepThePresentedRequestsModelOnly() {
+        let rig = Rig()
+        let models = BrowserApprovalModels()
+        let first = models.model(for: A.request("a")) { rig.model(A.request("a"), shown: false) }
+        #expect(models.model(for: A.request("a")) { rig.model(A.request("a")) } === first)
+        let second = models.model(for: A.request("b")) { rig.model(A.request("b")) }
+        #expect(second !== first)
+        #expect(models.model(for: A.request("a")) { rig.model(A.request("a")) } !== first, "the old model was dropped")
     }
 
     @Test func notFoundNeedsNothingButOtherFailuresShowALine() async {

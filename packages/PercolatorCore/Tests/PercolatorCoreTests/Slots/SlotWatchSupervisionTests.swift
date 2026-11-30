@@ -93,6 +93,24 @@ final class FakeSlotWatch: SlotStatusWatching {
         #expect(f.watch.stopped(0))
     }
 
+    @Test func aTerminalsJobIsMarkedEvenWhenNoAgentStreamedACall() async throws {
+        // #1110: the agent (100) runs but streamed no command call; the job (4242) runs under a terminal's shell (300).
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let watch = FakeSlotWatch()
+        let tree = ProcessTree(parent: [100: 1, 300: 1, 4242: 300])
+        let monitor = SlotMonitor(
+            store: rig.store, sessions: rig.state, pollInterval: TestTiming.beyondTheTimeLimit, clock: ManualClock(), watch: watch,
+            calls: { [AgentCommandCalls(processID: 100, calls: [])] }, processTree: { [tree] in tree })
+        let subscribing = Task { await monitor.subscribe() }
+        #expect(await waitFor { watch.count == 1 })
+        watch.write(0, FakeSlotWatch.line([(7, rig.worktreePath)]))
+        let (snapshot, _) = await subscribing.value
+        #expect(snapshot.jobs.map(\.outsideAgents) == [true])
+        #expect(snapshot.jobs.map(\.toolUseID) == [nil])
+        await monitor.shutdown()
+    }
+
     @Test func eachJobIsMatchedToTheAgentCallWhoseShellRunsIt() async throws {
         // #1101: the job's pid (4242) runs under a shell (200) the agent (100) started right after call A.
         let rig = try await SlotRig.make()

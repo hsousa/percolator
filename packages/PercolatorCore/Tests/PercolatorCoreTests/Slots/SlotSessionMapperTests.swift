@@ -53,6 +53,17 @@ import Testing
         #expect(job.worktree == "\(Self.root)/.worktrees/a/sub" && job.admittedAt == Date(timeIntervalSince1970: 3_000))
     }
 
+    @Test func aJobOutsideEveryAgentIsMarked() {
+        // #1110: the matcher's outside set by job id; other jobs stay unmarked (nil, omitted on the wire).
+        let wt = Self.session("wt", Self.worktree("\(Self.root)/.worktrees/a"))
+        let snapshot = SlotSessionMapper.map(
+            Self.store([Self.pool("xcode", budget: 1, running: [Self.ticket(1, worktree: "\(Self.root)/.worktrees/a", admitted: true)],
+                                  waiting: [Self.ticket(2, worktree: "\(Self.root)/.worktrees/a")])]),
+            sessions: [wt], projects: [Self.project], outsideAgents: ["xcode:2", "xcode:9"], caseInsensitive: { _ in false }
+        )
+        #expect(snapshot.jobs.map(\.outsideAgents) == [nil, true])
+    }
+
     @Test func eachJobCarriesTheToolCallMatchedToIt() {
         // #1101: the matcher's ids by job id; a job without one (a terminal's) carries none.
         let wt = Self.session("wt", Self.worktree("\(Self.root)/.worktrees/a"))

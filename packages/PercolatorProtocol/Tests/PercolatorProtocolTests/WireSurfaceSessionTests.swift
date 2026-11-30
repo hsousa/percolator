@@ -138,6 +138,7 @@ extension WireSurfaceTests {
         154: ["fiveHour", "modelWeekly", "modelWeeklyUpdatedAt", "plan", "sevenDay", "updatedAt"],
         155: ["fiveHour", "modelWeekly", "modelWeeklyUpdatedAt", "plan", "sevenDay", "updatedAt"],
         156: ["fiveHour", "modelWeekly", "modelWeeklyUpdatedAt", "plan", "sevenDay", "updatedAt"],
+        157: ["fiveHour", "modelWeekly", "modelWeeklyUpdatedAt", "plan", "sevenDay", "updatedAt"],
     ]
 
     /// `ModelUsageWindow`'s JSON keys; pinned from version 62, which added it.
@@ -237,6 +238,7 @@ extension WireSurfaceTests {
         154: ["name", "window"],
         155: ["name", "window"],
         156: ["name", "window"],
+        157: ["name", "window"],
     ]
 
     @Test func currentVersionMatchesItsPinnedModelUsageWindowFields() throws {
@@ -733,6 +735,10 @@ extension WireSurfaceTests {
             "provider", "runningTasks", "settings", "turn", "turnStartedAt",
         ],
         156: [
+            "context", "conversationID", "effective", "id", "lastExit", "limit", "modelProblem", "pendingRequest", "previousConversationIDs",
+            "provider", "runningTasks", "settings", "turn", "turnStartedAt",
+        ],
+        157: [
             "context", "conversationID", "effective", "id", "lastExit", "limit", "modelProblem", "pendingRequest", "previousConversationIDs",
             "provider", "runningTasks", "settings", "turn", "turnStartedAt",
         ],
@@ -2314,6 +2320,19 @@ extension WireSurfaceTests {
             "BranchInfo": ["checkedOutIn", "name"],
             "SetAccountParams": ["accountID", "restart", "sessionID"],
         ],
+        157: [
+            "Session": [
+                "accountID", "agents", "browserTabs", "createdAt", "git", "id", "lastActivityAt", "layout", "name", "namePending", "previewTabs", "projectID",
+                "retitle", "simulatorTabs", "status", "terminals", "unread", "workspace", "xcode",
+            ],
+            "SessionCreateParams": ["accountID", "agentID", "attachments", "autoName", "name", "projectID", "prompt", "provider", "settings", "workspace"],
+            "SessionPreviewParams": ["name", "projectID", "prompt", "workspace"],
+            "WorkspacePreview": ["autoNamed", "branch", "directoryName", "kind", "name"],
+            "SessionRenameParams": ["branch", "name", "sessionID"],
+            "ProjectBranches": ["branches", "defaultBase"],
+            "BranchInfo": ["checkedOutIn", "name"],
+            "SetAccountParams": ["accountID", "restart", "sessionID"],
+        ],
     ]
 
     static let existingBranchEncodings: [Int: String] = [
@@ -2437,6 +2456,7 @@ extension WireSurfaceTests {
         154: #"{"existingBranch":{"name":"x"}}"#,
         155: #"{"existingBranch":{"name":"x"}}"#,
         156: #"{"existingBranch":{"name":"x"}}"#,
+        157: #"{"existingBranch":{"name":"x"}}"#,
     ]
 
     @Test func currentVersionMatchesItsPinnedPromptFirstFields() throws {

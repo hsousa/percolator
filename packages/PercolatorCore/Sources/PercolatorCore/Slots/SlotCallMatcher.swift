@@ -51,6 +51,21 @@ enum SlotCallMatcher {
         }
         return shellOfJob.compactMapValues { callOfShell[$0] }
     }
+
+    /// `jobs`' ids whose whole process chain was read and holds no agent process (#1110): a terminal's or another
+    /// tool's job. A chain cut short (a pid gone or unreadable) is unknown, never outside; no live agent = none.
+    static func outsideAgents(jobs: [(id: String, pid: Int32)], agents: [AgentCommandCalls], tree: ProcessTree) -> Set<String> {
+        guard !agents.isEmpty else { return [] }
+        let processes = Set(agents.map(\.processID))
+        var outside: Set<String> = []
+        for job in jobs where job.pid > 1 {
+            let chain = tree.ancestry(of: job.pid)
+            // Read up to launchd: a pid gone or unreadable mid-chain may have been an agent's.
+            guard chain.count > 1, chain.last == 1, !chain.contains(where: processes.contains) else { continue }
+            outside.insert(job.id)
+        }
+        return outside
+    }
 }
 
 /// One provider process's command calls as first seen (#1101): a streamed block seen again keeps its first stamp; the

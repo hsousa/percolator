@@ -120,6 +120,29 @@ import Testing
         #expect(try decode(#","toolUseID":7"#) == nil, "wrong type")
     }
 
+    // MARK: - Outside every agent (157, #1110)
+
+    @Test func outsideAgentsGoldenAndTolerantDecode() throws {
+        var job = Self.snapshot.jobs[0]
+        job.outsideAgents = true
+        let json = try String(decoding: PercolatorJSON.encoder().encode(job), as: UTF8.self)
+        #expect(json.contains(#""outsideAgents":true"#))
+        #expect(try PercolatorJSON.decoder().decode(SlotJob.self, from: Data(json.utf8)) == job)
+        let plain = try String(decoding: PercolatorJSON.encoder().encode(Self.snapshot.jobs[0]), as: UTF8.self)
+        #expect(!plain.contains("outsideAgents"))
+        let built = SlotJob(
+            id: "x:1", pool: "x", weight: 1, state: .running, project: "p", worktree: "w", label: "l", command: "c",
+            enqueuedAt: Date(timeIntervalSince1970: 0), outsideAgents: false
+        )
+        #expect(built.outsideAgents == nil, "only true is kept")
+        let base = #"{"id":"xcode:3","pool":"xcode","weight":1,"state":"running","project":"p","worktree":"w","label":"l","command":"c","enqueuedAt":"2026-11-02T10:00:00Z""#
+        let decode = { (field: String) in try PercolatorJSON.decoder().decode(SlotJob.self, from: Data((base + field + "}").utf8)).outsideAgents }
+        #expect(try decode("") == nil, "an older daemon's job")
+        #expect(try decode(#","outsideAgents":true"#) == true)
+        #expect(try decode(#","outsideAgents":false"#) == nil, "only true kept")
+        #expect(try decode(#","outsideAgents":"yes""#) == nil, "wrong type")
+    }
+
     @Test func unknownStateDecodesAsWaiting() throws {
         #expect(try PercolatorJSON.decoder().decode(SlotJobState.self, from: Data(#""paused""#.utf8)) == .waiting)
         #expect(try PercolatorJSON.decoder().decode(SlotJobState.self, from: Data(#""running""#.utf8)) == .running)
@@ -1120,6 +1143,17 @@ import Testing
             "SlotPrioritizeParams": ["minutes", "sessionID"],
             "SlotCancelParams": ["jobID"],
         ],
+        157: [
+            "SlotPool": ["budget", "name", "used"],
+            "SlotJob": [
+                "admittedAt", "command", "enqueuedAt", "folderWait", "id", "label", "memoryWait", "outsideAgents", "pool", "position",
+                "project", "sessionID", "state", "toolUseID", "weight", "worktree",
+            ],
+            "SlotFolderWait": ["folder", "holderID"],
+            "SlotSnapshot": ["jobs", "pools", "revision"],
+            "SlotPrioritizeParams": ["minutes", "sessionID"],
+            "SlotCancelParams": ["jobID"],
+        ],
     ]
 
     private func keys(_ value: some Encodable) throws -> [String] {
@@ -1134,6 +1168,7 @@ import Testing
         job.memoryWait = .warn
         job.folderWait = SlotFolderWait(folder: "/dd/P-x", holderID: "xcode:1")
         job.toolUseID = "toolu_01"
+        job.outsideAgents = true
         #expect(try keys(Self.snapshot.pools[0]) == pinned["SlotPool"])
         #expect(try keys(SlotFolderWait(folder: "/f", holderID: "xcode:1")) == pinned["SlotFolderWait"])
         #expect(try keys(job) == pinned["SlotJob"])

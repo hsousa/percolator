@@ -25,6 +25,26 @@ import Testing
         #expect(ToolJob(ToolJobInsertionTests.waitingSlot, now: SlotPresentationTests.now).toolUseID == nil)
     }
 
+    @Test func aJobOutsideEveryAgentRidesNoCall() {
+        // #1110: the person's `scripts/test.sh` in the session's terminal while the agent's `git status` runs.
+        var slot = ToolJobInsertionTests.waitingSlot
+        slot.job.outsideAgents = true
+        let job = ToolJob(slot, now: SlotPresentationTests.now)
+        #expect(job.outsideAgents)
+        let rows: [TranscriptRow] = [C.prompt("u0"), .tool(T.tool("git"))]
+        #expect(ToolJobInsertion.rows(rows, job: job, isTurnActive: true) == rows)
+        let insertion = ToolJobInsertion()
+        #expect(Array(insertion.rows(TranscriptRows(rows), job: job, isTurnActive: true)) == rows)
+    }
+
+    @Test func anUnmarkedJobStillFallsBack() {
+        // An absent field (older daemon, Codex, an unmatched agent job) keeps the #1100 fallback.
+        let job = ToolJob(ToolJobInsertionTests.waitingSlot, now: SlotPresentationTests.now)
+        #expect(!job.outsideAgents)
+        let rows: [TranscriptRow] = [C.prompt("u0"), .tool(T.tool("git"))]
+        #expect(ToolJobInsertion.rows(rows, job: job, isTurnActive: true)[1] == .tool(T.tool("git").withJob(job)))
+    }
+
     @Test func theMatchedCallWinsOverTheNewestRunningOne() {
         // Two calls at once: the older holds the slot.
         let rows: [TranscriptRow] = [C.prompt("u0"), .tool(T.tool("a")), .tool(T.tool("b"))]

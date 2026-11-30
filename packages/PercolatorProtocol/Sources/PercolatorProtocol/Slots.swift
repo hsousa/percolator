@@ -73,12 +73,16 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
     /// none (a terminal's or another tool's job, a provider without the rule), from older daemons, or malformed/empty
     /// (156, #1101). Clients without it keep the newest-running-command fallback.
     public var toolUseID: String?
+    /// True when the daemon read the job's whole process chain and no live agent process is in it (a terminal's or
+    /// another tool's job): clients never put it on an agent's call. Only `true` kept (anything else nil, omitted); nil
+    /// from older daemons or when unknown (157, #1110).
+    public var outsideAgents: Bool?
 
     public init(
         id: String, pool: String, weight: Int, state: SlotJobState, position: Int? = nil,
         project: String, worktree: String, sessionID: SessionID? = nil,
         label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil, memoryWait: SlotMemoryPressure? = nil,
-        folderWait: SlotFolderWait? = nil, toolUseID: String? = nil
+        folderWait: SlotFolderWait? = nil, toolUseID: String? = nil, outsideAgents: Bool? = nil
     ) {
         self.id = id
         self.pool = pool
@@ -95,6 +99,7 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
         self.memoryWait = memoryWait
         self.folderWait = folderWait
         self.toolUseID = toolUseID
+        self.outsideAgents = outsideAgents == true ? true : nil
     }
 
     public init(from decoder: any Decoder) throws {
@@ -114,6 +119,7 @@ public struct SlotJob: Codable, Hashable, Sendable, Identifiable {
         memoryWait = try? container.decodeIfPresent(SlotMemoryPressure.self, forKey: .memoryWait)
         folderWait = try? container.decodeIfPresent(SlotFolderWait.self, forKey: .folderWait)
         toolUseID = (try? container.decodeIfPresent(String.self, forKey: .toolUseID)).flatMap { $0.isEmpty ? nil : $0 }
+        outsideAgents = (try? container.decodeIfPresent(Bool.self, forKey: .outsideAgents)) == true ? true : nil
     }
 }
 

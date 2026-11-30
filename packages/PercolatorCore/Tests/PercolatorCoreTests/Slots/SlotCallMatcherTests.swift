@@ -71,6 +71,29 @@ import Testing
         #expect(ids.isEmpty)
     }
 
+    @Test func aTerminalsJobIsMarkedOutsideEveryAgent() {
+        // #1110: a terminal's shell (400, a login shell under launchd) runs 4000; an agent's job (20000) and a job whose
+        // chain is cut short (9999, gone) stay unmarked.
+        let tree = Self.tree(shells: [200: 0.05], extra: [400: (1, "zsh", 5), 4000: (400, "swift", 6)])
+        let jobs: [(id: String, pid: Int32)] = [("xcode:1", 4000), ("xcode:2", 20000), ("xcode:3", 9999)]
+        #expect(SlotCallMatcher.outsideAgents(jobs: jobs, agents: [Self.calls([("A", 0)])], tree: tree) == ["xcode:1"])
+    }
+
+    @Test func anAgentsUnmatchedJobIsNotMarked() {
+        // #1110: the agent streamed no command call yet (Codex, a call seen too late): its job is still an agent's.
+        let tree = Self.tree(shells: [200: 0.05], extra: [400: (1, "zsh", 5), 4000: (400, "swift", 6)])
+        let agents = [AgentCommandCalls(processID: Self.agent, calls: [])]
+        let jobs: [(id: String, pid: Int32)] = [("xcode:1", 20000), ("xcode:2", 4000)]
+        #expect(SlotCallMatcher.toolUseIDs(jobs: jobs, agents: agents, tree: tree).isEmpty)
+        #expect(SlotCallMatcher.outsideAgents(jobs: jobs, agents: agents, tree: tree) == ["xcode:2"])
+    }
+
+    @Test func withoutALiveAgentNothingIsMarked() {
+        // No agent process runs, so no call could take the job either way: no tree read is needed.
+        let tree = Self.tree(shells: [:], extra: [400: (1, "zsh", 5), 4000: (400, "swift", 6)])
+        #expect(SlotCallMatcher.outsideAgents(jobs: [("xcode:1", 4000)], agents: [], tree: tree).isEmpty)
+    }
+
     @Test func aShellOlderThanEveryCallMapsToNone() {
         let tree = Self.tree(shells: [200: 0.05])
         let ids = SlotCallMatcher.toolUseIDs(jobs: [("xcode:1", 20000)], agents: [Self.calls([("A", 5)])], tree: tree)

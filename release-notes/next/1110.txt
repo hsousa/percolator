@@ -1,0 +1,1 @@
+FIXED mac: A build or test you run in a session's terminal no longer shows under the agent's running Bash call. (#1110)

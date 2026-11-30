@@ -12,16 +12,23 @@ public struct ToolJob: Equatable, Hashable, Sendable {
     public var isWaiting: Bool
     /// The call the daemon matched the job to (#1101, `SlotJob.toolUseID`); nil: the newest running command call.
     public var toolUseID: String?
+    /// The daemon found no agent in the job's process chain (#1110, `SlotJob.outsideAgents`: a terminal's job): no call
+    /// takes it, the fallback included.
+    public var outsideAgents: Bool
 
-    public init(line: String, status: String?, isWaiting: Bool, toolUseID: String? = nil) {
+    public init(line: String, status: String?, isWaiting: Bool, toolUseID: String? = nil, outsideAgents: Bool = false) {
         self.line = line
         self.status = status
         self.isWaiting = isWaiting
         self.toolUseID = toolUseID
+        self.outsideAgents = outsideAgents
     }
 
     public init(_ slot: SlotStatus, now: Date) {
-        self.init(line: slot.jobLineText(now: now), status: slot.callStatusText, isWaiting: slot.isWaiting, toolUseID: slot.job.toolUseID)
+        self.init(
+            line: slot.jobLineText(now: now), status: slot.callStatusText, isWaiting: slot.isWaiting, toolUseID: slot.job.toolUseID,
+            outsideAgents: slot.job.outsideAgents == true
+        )
     }
 }
 

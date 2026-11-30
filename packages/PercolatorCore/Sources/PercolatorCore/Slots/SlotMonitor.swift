@@ -38,7 +38,7 @@ actor SlotMonitor: SlotSubscribing {
     /// `slots.follow`'s streams (`xcslot follow`).
     let timelineStream: any SlotTimelineStreaming
     let pollInterval: Duration
-    /// The live agents' command calls and the process tree (#1101, `SlotCallMatcher`); no calls = no tree read.
+    /// The live agents' command calls and the process tree (#1101, `SlotCallMatcher`); no live agent = no tree read.
     private let calls: (@Sendable () async -> [AgentCommandCalls])?
     private let processTree: @Sendable () -> ProcessTree
     let io = DispatchQueue(label: "percolator.slots.io")
@@ -391,9 +391,12 @@ actor SlotMonitor: SlotSubscribing {
         let agents = jobs.isEmpty ? [] : await calls?() ?? []
         let processTree = processTree
         return (try? await onIO {
-            let toolUseIDs = agents.contains { !$0.calls.isEmpty }
-                ? SlotCallMatcher.toolUseIDs(jobs: jobs, agents: agents, tree: processTree()) : [:]
-            return SlotSessionMapper.map(status, sessions: state.sessions, projects: state.projects, toolUseIDs: toolUseIDs)
+            // No live agent: no call to match nor to keep a terminal's job off (#1110), so no tree read.
+            let tree = agents.isEmpty ? nil : processTree()
+            let toolUseIDs = tree.map { SlotCallMatcher.toolUseIDs(jobs: jobs, agents: agents, tree: $0) } ?? [:]
+            let outside = tree.map { SlotCallMatcher.outsideAgents(jobs: jobs, agents: agents, tree: $0) } ?? []
+            return SlotSessionMapper.map(
+                status, sessions: state.sessions, projects: state.projects, toolUseIDs: toolUseIDs, outsideAgents: outside)
         }) ?? SlotSnapshot(revision: 0, pools: [], jobs: [])
     }
 

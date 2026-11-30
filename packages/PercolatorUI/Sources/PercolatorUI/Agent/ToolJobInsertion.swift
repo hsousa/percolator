@@ -1,7 +1,7 @@
 import Foundation
 
 /// Puts the session's build/test job on the call the daemon matched it to (#1101), else on the newest running command call
-/// (#1100) while a turn runs (`ToolJobRules.target`).
+/// (#1100) while a turn runs (`ToolJobRules.target`); a job outside every agent (#1110) on none.
 /// Keeps the output's change hint true (#628): only the call's row (and the one it left) changes. One per surface, after
 /// `DecisionMarkInsertion`.
 @MainActor
@@ -45,10 +45,11 @@ final class ToolJobInsertion {
         return rows
     }
 
-    /// A matched job is placed in any turn (a backgrounded call outlives it); the fallback only while one runs.
+    /// A matched job is placed in any turn (a backgrounded call outlives it); the fallback only while one runs; a job
+    /// outside every agent (#1110, a terminal's) nowhere.
     private static func target(in rows: some RandomAccessCollection<TranscriptRow>, job: ToolJob, isTurnActive: Bool)
         -> (index: Int, toolID: String)? {
-        guard isTurnActive || job.toolUseID != nil else { return nil }
+        guard !job.outsideAgents, isTurnActive || job.toolUseID != nil else { return nil }
         return ToolJobRules.target(in: rows, toolUseID: job.toolUseID)
     }
 

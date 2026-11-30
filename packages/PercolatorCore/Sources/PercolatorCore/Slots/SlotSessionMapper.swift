@@ -19,9 +19,11 @@ enum SlotSessionMapper {
     /// order); `position` 1-based among the pool's listed waiting jobs; `memoryWait`/`folderWait` = xcslot's `hold`
     /// (`memory`; `folder` -> the holder's job id, `outside` -> `outside:<pid>`; other kinds: none), never a client
     /// guess; `revision` 0 (the monitor numbers pushes). A VM run's test step (`testStepsOfVMRuns`) is no job of its own
-    /// (#963); pool counts keep it. `toolUseIDs` (`SlotCallMatcher`, by job id) names each job's tool call (#1101).
+    /// (#963); pool counts keep it. `toolUseIDs` (`SlotCallMatcher`, by job id) names each job's tool call (#1101);
+    /// `outsideAgents` the jobs no agent runs (#1110).
     static func map(
         _ status: SlotsStatus, sessions: [Session], projects: [Project], toolUseIDs: [String: String] = [:],
+        outsideAgents: Set<String> = [],
         caseInsensitive: (String) -> Bool = { URL(fileURLWithPath: $0).isOnCaseInsensitiveVolume },
         isCheckoutRoot: (String) -> Bool = WorkspaceIdentity.isCheckoutRoot
     ) -> SlotSnapshot {
@@ -36,6 +38,7 @@ enum SlotSessionMapper {
                 let session = match(running.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
                 var job = job(running, state: .running, position: nil, session: session)
                 job.toolUseID = toolUseIDs[job.id]
+                job.outsideAgents = outsideAgents.contains(job.id) ? true : nil
                 jobs.append(job)
             }
             for (index, queued) in pool.waiting.filter(isListed).enumerated() {
@@ -43,6 +46,7 @@ enum SlotSessionMapper {
                 var waiting = job(queued, state: .waiting, position: index + 1, session: session)
                 (waiting.memoryWait, waiting.folderWait) = waits(queued.hold, pool: pool.name)
                 waiting.toolUseID = toolUseIDs[waiting.id]
+                waiting.outsideAgents = outsideAgents.contains(waiting.id) ? true : nil
                 jobs.append(waiting)
             }
         }

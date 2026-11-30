@@ -82,6 +82,9 @@ public struct SlotQueueSummary: Equatable, Sendable {
 
     public var isEmpty: Bool { running == 0 && waiting == 0 }
 
+    /// The iOS queue button's badge (#708): every job in the queue; 0 shows none.
+    public var badgeCount: Int { running + waiting }
+
     /// `2 running · 3 waiting`; nil while nothing is queued.
     public var line: String? {
         isEmpty ? nil : String(localized: "\(running) running · \(waiting) waiting", bundle: #bundle)

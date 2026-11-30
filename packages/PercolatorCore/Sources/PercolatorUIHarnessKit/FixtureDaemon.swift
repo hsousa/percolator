@@ -30,6 +30,8 @@ actor FixtureDaemon {
     let hostID: String
     private let binary: URL
     private var process: Process?
+    /// `FixtureSpec.slotJob` (#708) once seeded; stopped with the daemon.
+    private var slotJob: FixtureSlotJob?
 
     /// Creates the home and its files; nothing runs until `start()`.
     init(binary: URL, homeRoot: URL) throws {
@@ -251,6 +253,12 @@ actor FixtureDaemon {
                 try await runTurn(turn, prompt: spec.prompt(inSession: name), client, in: created.session)
             }
         }
+        if let job = spec.slotJob {
+            let slotHome = home.appending(path: "xcslot", directoryHint: .isDirectory)
+            // The root session's checkout is the project's repo: the daemon maps the job to it.
+            slotJob = try FixtureSlotJob.start(
+                slotHome: slotHome, worktree: repo.path, project: spec.project, label: job.label, lines: job.lines)
+        }
         let invitation: Invitation
         switch try await client.request(.invitationCreate) {
         case .invitation(let created): invitation = created
@@ -258,7 +266,8 @@ actor FixtureDaemon {
         default: throw FixtureError.unexpectedResponse("invitation.create")
         }
         return FixtureInfo(
-            id: id, link: invitation.link, hostID: hostID, project: spec.project, sessions: sessions, remotePort: remotePort)
+            id: id, link: invitation.link, hostID: hostID, project: spec.project, sessions: sessions, remotePort: remotePort,
+            slotJobID: slotJob?.id)
     }
 
     /// Sends `prompt` (naming `turn`: `FixtureSpec.prompt(inSession:)`) to the session's agent and waits for the turn to
@@ -284,6 +293,12 @@ actor FixtureDaemon {
 
     /// SIGTERM, SIGKILL after `grace`, then the home is removed. Safe to repeat.
     func stop(grace: Duration = .seconds(10)) async {
+        if let slotJob {
+            slotJob.stop()
+            // Reaped before the home goes (a zombie still answers `kill(pid, 0)`).
+            _ = await Self.waitForExit(slotJob.owner, timeout: grace)
+        }
+        slotJob = nil
         if let process, process.isRunning {
             process.terminate()
             if !(await Self.waitForExit(process, timeout: grace)) {
@@ -294,6 +309,9 @@ actor FixtureDaemon {
         process = nil
         await OffPool.perform { [home] in try? FileManager.default.removeItem(at: home) }
     }
+
+    /// The spec's queued job's owner (`FixtureSpec.slotJob`) while the fixture runs.
+    var slotOwnerPID: Int32? { slotJob.map(\.owner.processIdentifier) }
 
     var isRunning: Bool { process?.isRunning ?? false }
     var processIdentifier: Int32? { process?.processIdentifier }

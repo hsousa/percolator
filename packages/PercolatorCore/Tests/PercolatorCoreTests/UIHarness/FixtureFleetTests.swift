@@ -477,6 +477,100 @@ import PercolatorMCPKit
         #expect(try FileManager.default.attributesOfItem(atPath: shared.path)[.modificationDate] as? Date == written)
     }
 
+    /// #708: `slotJob` puts a running job in the daemon's build/test queue, in the root session's checkout, with a live
+    /// timeline holding its lines; the fixture names the job, and a stop ends its owner.
+    @Test func aSlotJobRunsInTheRootSessionsQueue() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", slotJob: .init(label: "build", lines: ["Compiling A.swift"])))
+        let jobID = try #require(info.slotJobID)
+        let daemon = try #require(await fleet.daemon(info.id))
+        let owner = try #require(await daemon.slotOwnerPID)
+        let (client, _) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
+        let follow = try await client.followSlots()
+        var snapshot = follow.snapshot
+        var events = follow.events.makeAsyncIterator()
+        while !snapshot.jobs.contains(where: { $0.id == jobID }), let next = await events.next() { snapshot = next }
+        let job = try #require(snapshot.jobs.first { $0.id == jobID })
+        #expect(job.state == .running)
+        #expect(job.label == "build")
+        #expect(job.sessionID?.description == info.sessions.first?.id, "the root session's checkout")
+        #expect(!snapshot.pools.isEmpty, "the queue card's pools")
+
+        let runs = try await client.slotTimelines()
+        let run = try #require(runs.first { $0.jobID == jobID }, "the job's timeline: \(runs.map(\.jobID))")
+        #expect(run.label == "build")
+        let timeline = try await client.followSlotTimeline(job: jobID).snapshot
+        #expect(timeline.lines == ["Compiling A.swift"])
+        #expect(!timeline.ended, "the timeline's writer still holds it")
+        await client.close()
+
+        #expect(await fleet.stop(info.id))
+        #expect(kill(owner, 0) != 0, "the job's owner outlived its fixture")
+    }
+
+    @Test func aSlotJobThatCannotBeWrittenFailsToStart() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let file = temp.url.appending(path: "not-a-dir")
+        try Data().write(to: file)
+        #expect(throws: (any Error).self) {
+            try FixtureSlotJob.start(slotHome: file, worktree: temp.url.path, project: "app", label: "build", lines: [])
+        }
+    }
+
+    @Test func aSlotJobWhoseTimelineIsHeldElsewhereFailsToWrite() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let first = try FixtureSlotJob.write(
+            slotHome: temp.url, pid: 4242, worktree: temp.url.path, project: "app", label: "build", lines: [], now: Date())
+        defer { close(first.lockFD) }
+        // Rewind the pool's seq so the next ticket lands on the same, still-locked timeline.
+        try "0\n".write(to: temp.url.appending(path: "v1/pools/xcode/seq"), atomically: true, encoding: .utf8)
+        #expect(throws: CocoaError.self) {
+            _ = try FixtureSlotJob.write(
+                slotHome: temp.url, pid: 4242, worktree: temp.url.path, project: "app", label: "build", lines: [], now: Date())
+        }
+    }
+
+    @Test func aHalfWrittenTimelineIsNotLeftLocked() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let dir = temp.url.appending(path: "v1/live/xcode-1-4242", directoryHint: .isDirectory)
+        // A directory where the output file goes: the write after the lock fails.
+        try FileManager.default.createDirectory(at: dir.appending(path: "output.0"), withIntermediateDirectories: true)
+        #expect(throws: (any Error).self) {
+            _ = try FixtureSlotJob.write(
+                slotHome: temp.url, pid: 4242, worktree: temp.url.path, project: "app", label: "build", lines: [], now: Date())
+        }
+        let fd = open(dir.appending(path: ".lock").path, O_RDWR | O_CLOEXEC)
+        defer { close(fd) }
+        #expect(fd >= 0)
+        #expect(flock(fd, LOCK_EX | LOCK_NB) == 0, "the failed write still holds the timeline's lock")
+    }
+
+    @Test func aDroppedSlotJobEndsItsOwner() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        var job: FixtureSlotJob? = try FixtureSlotJob.start(
+            slotHome: temp.url, worktree: temp.url.path, project: "app", label: "build", lines: [])
+        let owner = try #require(job?.owner)
+        job = nil
+        #expect(job == nil)
+        #expect(await FixtureDaemon.waitForExit(owner, timeout: .seconds(10)), "the dropped job's owner still runs")
+    }
+
+    @Test func aFixtureWithoutASlotJobNamesNone() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app"))
+        #expect(info.slotJobID == nil)
+        #expect(await fleet.daemon(info.id)?.slotOwnerPID == nil)
+        #expect(await fleet.stop(info.id))
+    }
+
     /// #294: every fixture daemon lists the fake simulator's devices, never this Mac's.
     @Test func theDaemonListsTheFakeSimulator() async throws {
         let temp = try TempDir()

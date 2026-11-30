@@ -21,6 +21,13 @@ struct FixtureSpec: Encodable {
     var turnInEverySession = false
     /// #1084: git repos made beside the project's, never added (Add Project has something to add).
     var folders: [String] = []
+    /// #708: a running job in the build/test queue, in the home session's checkout, its output `lines` (`Fixture.slotJobID`).
+    var slotJob: SlotJob?
+
+    struct SlotJob: Encodable {
+        var label: String
+        var lines: [String] = []
+    }
 
     enum FakeTurn: String, Encodable {
         /// "Say hello to the phone" -> "Hello from Claude."
@@ -57,6 +64,8 @@ struct Fixture: Decodable {
     var project: String
     var sessions: [Session]
     var remotePort: UInt16
+    /// The spec's queued job (`<pool>:<seq>`: `slots-row-<id>`), nil without one.
+    var slotJobID: String?
 }
 
 enum HarnessError: Error, CustomStringConvertible {

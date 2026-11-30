@@ -3,61 +3,11 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The footer queue's actions. Run next prioritizes the job's session; Cancel drops a waiting job at once and, on a
-/// running one, sets `stopping` so the view asks first. A refusal shows in the window's alert.
-@MainActor @Observable
-final class FooterQueueModel {
-    let slots: SlotQueue
-    let scene: SceneModel
-    /// A running job whose Cancel was clicked, awaiting the confirmation.
-    var stopping: SlotJob?
-
-    init(slots: SlotQueue, scene: SceneModel) {
-        self.slots = slots
-        self.scene = scene
-    }
-
-    /// Show Session from a job's popover: selects its session when this client knows it (`isKnown`).
-    func showSession(of job: SlotJob, isKnown: (SessionID) -> Bool) {
-        guard let id = job.sessionID, isKnown(id) else { return }
-        scene.selectedSessionID = id
-    }
-
-    /// Stopping a running job kills a build or test run: asked first. A waiting one is dropped at once.
-    nonisolated static func asksBeforeCancelling(_ job: SlotJob) -> Bool { job.state == .running }
-
-    func runNext(_ job: SlotJob) async {
-        guard let session = job.sessionID else { return }
-        do { try await slots.prioritize(session) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
-    }
-
-    func requestCancel(_ job: SlotJob) async {
-        guard Self.asksBeforeCancelling(job) else { return await cancel(job) }
-        stopping = job
-    }
-
-    /// Drops a stale prompt: the job left the queue (finished or cancelled elsewhere), or the queue isn't live.
-    func reconcile(snapshot: SlotSnapshot, isLive: Bool) {
-        guard let job = stopping else { return }
-        if !isLive || !snapshot.jobs.contains(where: { $0.id == job.id }) { stopping = nil }
-    }
-
-    /// Stops `job`, the one the dialog was shown for: SwiftUI clears `stopping` when the dialog dismisses, before the
-    /// button's task runs, so the job comes from the dialog, never from `stopping`.
-    func confirmStop(_ job: SlotJob) async {
-        stopping = nil
-        await cancel(job)
-    }
-
-    private func cancel(_ job: SlotJob) async {
-        do { try await slots.cancel(job) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
-    }
-}
-
 /// The footer's build queue: `BuildQueueCard` over the host's queue (rows from `HostScope.slotLinger`), each row's
 /// popover a `SlotJobPopover` on the host's timelines, with the stop confirmation for a running job.
 struct FooterBuildQueue: View {
-    @State private var model: FooterQueueModel
+    @State private var model: SlotQueueActions
+    private let scene: SceneModel
     /// Space above the card while it shows (0 when it is the first card or hidden).
     private let topSpacing: CGFloat
     private let host: HostScope
@@ -66,7 +16,8 @@ struct FooterBuildQueue: View {
     init(host: HostScope, scene: SceneModel, topSpacing: CGFloat = 0) {
         self.topSpacing = topSpacing
         self.host = host
-        _model = State(initialValue: FooterQueueModel(slots: host.slots, scene: scene))
+        self.scene = scene
+        _model = State(initialValue: SlotQueueActions(slots: host.slots, onError: { [weak scene] in scene?.errorMessage = $0 }))
     }
 
     var body: some View {
@@ -111,7 +62,13 @@ struct FooterBuildQueue: View {
         return SlotJobPopover(
             id: SlotJobWindowID(host: ref, jobID: job.id), registry: host.slotTimelines, source: { [weak store] in store?.client },
             onOpenWindow: { [app] in app.openSlotJob(SlotJobWindowID(host: ref, jobID: job.id)) },
-            onShowSession: job.sessionID.flatMap { store.session($0) } == nil ? nil : { model.showSession(of: job) { store.session($0) != nil } },
+            // Shown only for a session this client knows (#746), re-checked at the tap.
+            onShowSession: SlotQueueActions.shownSession(job) { store.session($0) != nil }.map { _ in
+                { [scene, weak store] in
+                    guard let store, let id = SlotQueueActions.shownSession(job, isKnown: { store.session($0) != nil }) else { return }
+                    scene.selectedSessionID = id
+                }
+            },
             onOpenJob: { [app] id in app.openSlotJob(SlotJobWindowID(host: ref, jobID: id)) },
             onOpenReport: ref == .local && !app.options.isUITesting ? { SlotJobWindow.reveal($0) } : nil,
             waitReason: { [slots = model.slots] in SlotWaitReason.of(jobID: job.id, in: slots.snapshot) })

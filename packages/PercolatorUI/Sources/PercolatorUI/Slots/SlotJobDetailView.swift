@@ -7,13 +7,17 @@ import SwiftUI
 /// parent/children links (`slot-job-parent`, `slot-job-child-<id>`), events (`slot-job-events`), tests
 /// (`slot-job-tests`), CPU/memory (`slot-job-chart`), the output tail (`slot-job-output`, follows the end unless
 /// scrolled up) and, once ended, the exit footer (`slot-job-exit`, report link `slot-job-report`). Everything shown
-/// comes from `SlotJobDetail`; while running the header re-reads the clock every second, once ended never.
+/// comes from `SlotJobDetail`; while running the header re-reads the clock every second, once ended never. Too narrow
+/// for the events beside the output (`SlotJobDetailLayout`, #708: iPhone) the events and output stack behind an
+/// Output | Events switch (`slot-job-pane`).
 public struct SlotJobDetailView: View {
     private let timeline: SlotTimeline
     private let children: [SlotTimelineSummary]
     private let onOpenJob: (String) -> Void
     private let onOpenReport: ((String) -> Void)?
     private let waitReason: @MainActor () -> SlotWaitReason?
+    @State private var width: CGFloat = 0
+    @State private var pane = SlotJobDetailLayout.Pane.output
 
     /// `onOpenJob` opens another job's window (parent, child); `onOpenReport` opens a hang/stall report path (nil: the
     /// path is only shown, selectable: the report is on another Mac). `waitReason` reads the job's live
@@ -31,6 +35,7 @@ public struct SlotJobDetailView: View {
 
     public var body: some View {
         content(Self.detail(timeline, now: .now, waitReason: waitReason()))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("slot-job-window")
     }
@@ -61,18 +66,52 @@ public struct SlotJobDetailView: View {
                     detail: String(localized: "This run's xcslot wrote none (an older version), or it was pruned.", bundle: #bundle))
                     .accessibilityIdentifier("slot-job-unavailable")
             default:
-                HStack(alignment: .top, spacing: 0) {
-                    SlotJobEvents(rows: detail.rows).frame(width: ContentWidth.slotJobEvents)
-                    Divider()
-                    VStack(alignment: .leading, spacing: 0) {
-                        SlotJobMetrics(samples: timeline.samples, tests: detail.tests).padding(Spacing.l)
+                switch SlotJobDetailLayout(width: width) {
+                case .split:
+                    HStack(alignment: .top, spacing: 0) {
+                        SlotJobEvents(rows: detail.rows).frame(width: ContentWidth.slotJobEvents)
                         Divider()
-                        SlotJobOutput(
-                            lines: timeline.lines, firstLineNumber: timeline.firstLineNumber, status: detail.status,
-                            notCaptured: detail.notices.contains(.outputNotCaptured))
+                        VStack(alignment: .leading, spacing: 0) {
+                            SlotJobMetrics(samples: timeline.samples, tests: detail.tests).padding(Spacing.l)
+                            Divider()
+                            output(detail)
+                        }
                     }
+                case .stacked:
+                    stacked(detail)
                 }
                 if detail.isEnded { SlotJobExitFooter(detail: detail, onOpenReport: onOpenReport) }
+            }
+        }
+    }
+
+    private func output(_ detail: SlotJobDetail) -> some View {
+        SlotJobOutput(
+            lines: timeline.lines, firstLineNumber: timeline.firstLineNumber, status: detail.status,
+            notCaptured: detail.notices.contains(.outputNotCaptured))
+    }
+
+    /// Metrics, then the switch over the rest of the height (#708).
+    private func stacked(_ detail: SlotJobDetail) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SlotJobMetrics(samples: timeline.samples, tests: detail.tests).padding(Spacing.l)
+            Picker(String(localized: "Show", bundle: #bundle), selection: $pane) {
+                ForEach(SlotJobDetailLayout.Pane.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, Spacing.l)
+            .padding(.bottom, Spacing.m)
+            .accessibilityIdentifier("slot-job-pane")
+            Divider()
+            // The output stays built under the events: switching panes keeps its scroll position and whether it
+            // follows the end. The events exist only while picked (not in the accessibility tree otherwise).
+            ZStack {
+                output(detail).opacity(pane == .output ? 1 : 0).allowsHitTesting(pane == .output)
+                    .accessibilityHidden(pane != .output)
+                if pane == .events {
+                    SlotJobEvents(rows: detail.rows).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
             }
         }
     }

@@ -47,7 +47,7 @@ import Testing
 
     @Test func runningAndWaitingJobsGiveTheSummaryLine() {
         let jobs = [
-            FooterQueueModelTests.job(1, .running), FooterQueueModelTests.job(2, .waiting), FooterQueueModelTests.job(3, .waiting)
+            SlotJobFixture.job(1, .running), SlotJobFixture.job(2, .waiting), SlotJobFixture.job(3, .waiting)
         ]
         let snapshot = SlotSnapshot(revision: 1, pools: [SlotPool(name: "xcode", budget: 2, used: 1)], jobs: jobs)
         #expect(SlotQueueSummary(snapshot: snapshot).line == "1 running · 2 waiting")

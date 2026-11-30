@@ -30,6 +30,28 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     /// #796: `fakeClaudeTurn` runs in every live session, not only the root one (a switch between two transcripts).
     public var turnInEverySession: Bool
     public var folders: [String]
+    /// #708: a running job in the daemon's build/test queue, in the root session's checkout (`FixtureInfo.slotJobID`).
+    public var slotJob: SlotJob?
+
+    /// A job queued the way `xcslot` would: an admitted ticket owned by a `sleep` the fixture ends on stop, and a live
+    /// timeline (`live/<pool>-<seq>-<pid>/`) whose lock the fixture holds, its output `lines`.
+    public struct SlotJob: Codable, Equatable, Sendable {
+        public static let maxLines = 200
+
+        public var label: String
+        public var lines: [String]
+
+        public init(label: String, lines: [String] = []) {
+            self.label = label
+            self.lines = lines
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            label = try container.decode(String.self, forKey: .label)
+            lines = try container.decodeIfPresent([String].self, forKey: .lines) ?? []
+        }
+    }
 
     /// The turn the fake `claude` replays, picked by the prompt the fixture sends (`fake-claude` matches it).
     public enum FakeTurn: String, Codable, Sendable {
@@ -71,8 +93,9 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
 
     public init(
         project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = [],
-        fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false, folders: [String] = []
+        fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false, folders: [String] = [], slotJob: SlotJob? = nil
     ) {
+        self.slotJob = slotJob
         self.folders = folders
         self.fakeClaudeTurn = fakeClaudeTurn
         self.turnInEverySession = turnInEverySession
@@ -91,6 +114,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         fakeClaudeTurn = try container.decodeIfPresent(FakeTurn.self, forKey: .fakeClaudeTurn)
         turnInEverySession = try container.decodeIfPresent(Bool.self, forKey: .turnInEverySession) ?? false
         folders = try container.decodeIfPresent([String].self, forKey: .folders) ?? []
+        slotJob = try container.decodeIfPresent(SlotJob.self, forKey: .slotJob)
     }
 
     /// The prompt the fixture sends `session`'s agent (nil without a turn). #796: with `turnInEverySession` it names the
@@ -102,7 +126,8 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
 
     /// Why the spec can't be built, nil when it can: names become directory and branch names, so only `[A-Za-z0-9._-]`,
     /// 1-64 characters, not starting with `.` or `-`; 1...`maxSessions` sessions, no duplicates; a group's
-    /// 1...`maxGroupProjects` projects likewise, none named as `project`; `archived` names later sessions, each once.
+    /// 1...`maxGroupProjects` projects likewise, none named as `project`; `archived` names later sessions, each once; a
+    /// `slotJob` label of 1-64 characters, at most `SlotJob.maxLines` lines.
     public var problem: String? {
         if let reason = Self.nameProblem(project) { return "project: \(reason)" }
         guard (1...Self.maxSessions).contains(sessions.count) else { return "sessions: 1...\(Self.maxSessions) names" }
@@ -114,6 +139,10 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             return "archived: later session names, each once"
         }
         if let group, let problem = groupProblem(group) { return problem }
+        if let slotJob {
+            guard (1...64).contains(slotJob.label.count) else { return "slotJob label: 1-64 characters" }
+            guard slotJob.lines.count <= SlotJob.maxLines else { return "slotJob lines: at most \(SlotJob.maxLines)" }
+        }
         return foldersProblem
     }
 
@@ -176,8 +205,13 @@ public struct FixtureInfo: Codable, Equatable, Sendable {
     public var sessions: [SessionInfo]
     /// The remote listener's loopback port.
     public var remotePort: UInt16
+    /// #708: the spec's queued job (`<pool>:<seq>`, the `slots-row-<id>` row), nil without one.
+    public var slotJobID: String?
 
-    public init(id: String, link: String, hostID: String, project: String, sessions: [SessionInfo], remotePort: UInt16) {
+    public init(
+        id: String, link: String, hostID: String, project: String, sessions: [SessionInfo], remotePort: UInt16, slotJobID: String? = nil
+    ) {
+        self.slotJobID = slotJobID
         self.id = id
         self.link = link
         self.hostID = hostID

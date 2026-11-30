@@ -55,8 +55,10 @@ struct BuildQueuePane: View {
             }
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 ForEach(recent.runs) { run in
-                    recentRow(SlotRecentRunPresentation(run: run, now: context.date))
-                        .id(run.jobID)
+                    SlotRecentRunRow(SlotRecentRunPresentation(run: run, now: context.date)) {
+                        app.openSlotJob(SlotJobWindowID(host: host.ref, jobID: run.jobID))
+                    }
+                    .id(run.jobID)
                 }
             }
         } header: {
@@ -71,34 +73,6 @@ struct BuildQueuePane: View {
                     .accessibilityIdentifier("build-queue-recent-refresh")
             }
         }
-    }
-
-    private func recentRow(_ row: SlotRecentRunPresentation) -> some View {
-        Button {
-            app.openSlotJob(SlotJobWindowID(host: host.ref, jobID: row.id))
-        } label: {
-            HStack(spacing: Spacing.m) {
-                Image(systemName: row.symbol).foregroundStyle(row.isFailure ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: row.title).lineLimit(1).truncationMode(.middle)
-                    Text(verbatim: row.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer(minLength: Spacing.s)
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text(verbatim: row.state).font(.caption)
-                    if let when = row.when { Text(verbatim: when).font(.caption).foregroundStyle(.secondary) }
-                }
-                .monospacedDigit()
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Show this run's output and progress")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: row.accessibilityLabel))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier(row.accessibilityID)
     }
 
     private func form(_ model: BuildQueuePaneModel, editable: Bool) -> some View {

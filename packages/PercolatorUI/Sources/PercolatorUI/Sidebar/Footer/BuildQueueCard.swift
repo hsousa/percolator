@@ -41,8 +41,8 @@ public struct BuildQueueCard: View {
     public nonisolated static func isVisible(_ snapshot: SlotSnapshot) -> Bool { !snapshot.pools.isEmpty }
 
     /// The summary's right-hand text: the queue's counts, else how many just-finished jobs failed (a collapsed card
-    /// still tells), else Idle.
-    static func summaryText(for snapshot: SlotSnapshot, entries: [SlotQueueEntry] = []) -> String {
+    /// still tells), else Idle. Also the iOS Build Queue sheet's header (#708).
+    public static func summaryText(for snapshot: SlotSnapshot, entries: [SlotQueueEntry] = []) -> String {
         if let line = SlotQueueSummary(snapshot: snapshot).line { return line }
         let failed = entries.count { if case .exit(let code?) = $0.finish { code != 0 } else { false } }
         return failed > 0 ? String(localized: "\(failed) failed", bundle: #bundle) : String(localized: "Idle", bundle: #bundle)

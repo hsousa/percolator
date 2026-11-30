@@ -49,6 +49,8 @@ struct ShellView: View {
     enum Sheet: Identifiable, Hashable {
         /// On a section (a palette Settings row), else the top.
         case settings(IOSSettingsSection?)
+        /// The host's build queue (#708).
+        case buildQueue(HostRef)
         var id: Self { self }
     }
 
@@ -66,6 +68,7 @@ struct ShellView: View {
         .sheet(item: $sheet, onDismiss: openPaletteAfterSheet) { sheet in
             switch sheet {
             case .settings(let section): SettingsSheet(hosts: hosts, flavor: flavor, section: section, isUITesting: app.isUITesting)
+            case .buildQueue(let ref): buildQueue(on: ref)
             }
         }
         .sheet(item: $pairing) { model in
@@ -307,6 +310,14 @@ struct ShellView: View {
             }
         }
         ToolbarItem(placement: .bottomBar) { settingsButton }
+        // #708: beside Settings while the shown host's queue has pools to meter (`BuildQueueCard.isVisible`).
+        if let scope = shownScope, BuildQueueCard.isVisible(scope.slots.snapshot) {
+            ToolbarItem(placement: .bottomBar) {
+                Button("Build Queue", systemImage: "hammer") { sheet = .buildQueue(scope.ref) }
+                    .badge(SlotQueueSummary(snapshot: scope.slots.snapshot).badgeCount)
+                    .accessibilityIdentifier("shell.buildQueue")
+            }
+        }
         ToolbarSpacer(.flexible, placement: .bottomBar)
         // New Session (#1083) and the palette (#1082) at the trailing edge. ⌘N / ⌘K anywhere: `SceneCommands`.
         ToolbarItem(placement: .bottomBar) {
@@ -316,6 +327,28 @@ struct ShellView: View {
         ToolbarItem(placement: .bottomBar) {
             Button("Search", systemImage: "magnifyingglass") { togglePalette() }
                 .accessibilityIdentifier("shell.palette")
+        }
+    }
+
+    /// The shown host's scope while it is connected (its queue is only live then).
+    private var shownScope: HostScope? {
+        guard let host = shown, case .connected = host.store.connection else { return nil }
+        return app.scopes?.scope(for: host.ref)
+    }
+
+    /// The Build Queue sheet (#708); Show Session closes it on the job's session (through the list's binding, as a row tap).
+    @ViewBuilder private func buildQueue(on ref: HostRef) -> some View {
+        if let scope = app.scopes?.scope(for: ref) {
+            BuildQueueSheet(scope: scope) { session in
+                sheet = nil
+                // The scene switched hosts under the sheet: never select another host's session (#267).
+                guard shown?.ref == ref else { return }
+                pickingScene.wrappedValue.selectedSession = session
+            }
+            .presentationDetents([.medium, .large])
+        } else {
+            ContentUnavailableView("Host Unavailable", systemImage: "network.slash", description: Text(SlotJobWindowModel.hostMissingMessage))
+                .accessibilityIdentifier("slot-job-host-missing")
         }
     }
 

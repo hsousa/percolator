@@ -1,0 +1,68 @@
+import XCTest
+
+/// The build queue on iOS (#708) against a fixture daemon with one running job (`FixtureSpec.slotJob`, in the home
+/// session's checkout): the bottom bar's ⚒ opens the Build Queue sheet, the job's row pushes its timeline (title,
+/// status, output; Events behind the compact switch), Recent runs opens the same timeline, and Show Session closes the
+/// sheet on the job's session.
+final class BuildQueueUITests: PercolatorCompanionUITestCase {
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any)[id].firstMatch
+    }
+
+    private func waitFor(_ element: XCUIElement, containing text: String, timeout: TimeInterval = 15) {
+        let predicate = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)
+        let found = XCTWaiter().wait(for: [expectation(for: predicate, evaluatedWith: element)], timeout: timeout)
+        XCTAssertEqual(found, .completed, "\(element.identifier) is \"\(element.label)\", not \"\(text)\"")
+    }
+
+    private func outputLine(_ app: XCUIApplication, _ text: String) -> XCUIElement {
+        element(app, "slot-job-output").staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", text, text)).firstMatch
+    }
+
+    func testTheQueueOpensAJobsTimelineFromItsRowAndFromRecentRuns() async throws {
+        let fixture = try await startFixture(FixtureSpec(
+            project: "demo", sessions: ["main"], slotJob: .init(label: "build", lines: ["Compiling Feature.swift"])))
+        let jobID = try XCTUnwrap(fixture.slotJobID)
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(element(app, "session-row-demo").waitForExistence(timeout: 30))
+
+        // The bottom bar's queue button, once the host reports its pools.
+        let button = element(app, "shell.buildQueue")
+        XCTAssertTrue(button.waitForExistence(timeout: 20), app.debugDescription)
+        button.tap()
+        XCTAssertTrue(element(app, "build-queue-sheet").waitForExistence(timeout: 10), app.debugDescription)
+        waitFor(element(app, "build-queue-summary"), containing: "1 running")
+
+        // The job's row pushes its timeline.
+        let row = element(app, "slots-row-\(jobID)")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
+        row.tap()
+        XCTAssertTrue(element(app, "slot-job-window").waitForExistence(timeout: 10), app.debugDescription)
+        waitFor(element(app, "slot-job-title"), containing: "build")
+        waitFor(element(app, "slot-job-status"), containing: "Running")
+        XCTAssertTrue(outputLine(app, "Compiling Feature.swift").waitForExistence(timeout: 10), app.debugDescription)
+        // A running job in a live queue: Stop and its session.
+        XCTAssertTrue(element(app, "slot-job-stop").exists)
+        XCTAssertTrue(element(app, "slot-job-show-session").exists)
+
+        // iPhone width: Events behind the switch.
+        XCTAssertFalse(element(app, "slot-job-events").exists, "the events show beside the output only where both fit")
+        element(app, "slot-job-pane").buttons["Events"].tap()
+        XCTAssertTrue(element(app, "slot-job-events").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(element(app, "slot-job-event-1").exists, "the admitted event")
+
+        // Back: Recent runs lists the run and opens the same timeline.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let run = element(app, "build-queue-run-\(jobID)")
+        XCTAssertTrue(run.waitForExistence(timeout: 15), app.debugDescription)
+        run.tap()
+        waitFor(element(app, "slot-job-title"), containing: "build")
+
+        // Show Session: the sheet closes on the job's session.
+        element(app, "slot-job-show-session").tap()
+        XCTAssertTrue(element(app, "build-queue-sheet").waitForNonExistence(timeout: 10))
+        let detail = element(app, "session.detail")
+        XCTAssertTrue(detail.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(detail.label, "demo")
+    }
+}

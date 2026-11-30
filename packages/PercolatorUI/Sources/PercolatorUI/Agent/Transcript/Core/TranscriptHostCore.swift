@@ -106,6 +106,9 @@ import SwiftUI
     /// Ids of rows inserted live into a following table, until their cell takes them (#856: a reply sweeps in, a sent
     /// prompt springs in). Loaded history, a retarget's rows and rows added to a reading position never enter.
     var enteringLive: Set<String> = []
+    /// The update's prompt landed where its `.sending` row was drawn (`PromptSpring.landsSent`): it already sprang in,
+    /// so `rowsApplied` takes it out of `enteringLive`.
+    private var landedSentPrompt: String?
     /// Ids of rows a catch-up (`catchesUp`) added or changed, until their current layout shows: drawn as laid out, never
     /// fading in from what the cell showed before.
     var quietRows: Set<String> = []
@@ -187,7 +190,6 @@ import SwiftUI
         var resumed: TranscriptScroller.Anchor?
         var follow = false
         var jump = false
-        var promptID: String?
         var reveal: TranscriptReveal?
     }
 
@@ -206,7 +208,7 @@ import SwiftUI
         }
         memory = update.memory
         let promptID = update.rows.last { if case .prompt = $0 { true } else { false } }?.id
-        begun.promptID = promptID
+        landedSentPrompt = PromptSpring.landsSent(from: rows, to: update.rows) ? promptID : nil
         if hasUpdated {
             begun.follow = update.followRequest != lastFollowRequest || (update.isTurnActive && !lastTurnActive)
                 || (promptID != nil && promptID != lastPromptID)
@@ -227,6 +229,8 @@ import SwiftUI
 
     /// After the rows applied: what the update learned of them.
     func rowsApplied() {
+        if let landedSentPrompt { enteringLive.remove(landedSentPrompt) }
+        landedSentPrompt = nil
         if !hasFilled { hasFilled = TranscriptScroller.hasContent(items) }
         if loadEarlierFinished { // The page has landed (this update or the prepending one): the anchor waits no more.
             loadEarlierFinished = false

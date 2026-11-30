@@ -22,6 +22,8 @@ struct RootView: View {
         switch model.phase {
         case .ready(let hosts, let flavor):
             ShellView(app: model, hosts: hosts, flavor: flavor)
+                // Text motion (#233, #987) off under `-UITesting`, as on the Mac: rows draw as laid out at once.
+                .environment(\.textMotion, !model.isUITesting)
         case .unavailable(let reason):
             ContentUnavailableView {
                 Label("Percolator can't open its storage", systemImage: "externaldrive.badge.exclamationmark")

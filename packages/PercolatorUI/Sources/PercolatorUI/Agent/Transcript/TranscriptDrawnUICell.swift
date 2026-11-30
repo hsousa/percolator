@@ -7,7 +7,8 @@ import UIKit
 /// through `TranscriptRowPainter` in `draw(_:)`, with the native views the layout reserves placed per the shared
 /// `TranscriptCellPlacement`, made on first need. A tap on a toggle toggles it (`TranscriptRowState`); on a picture or
 /// a loaded file image it opens the viewer; on a link it opens it (#985, `TranscriptRowLinks`; the long-press menu is
-/// the coordinator's). Motion (fades, sweeps, chevron turns) is #643 F, selection G.
+/// the coordinator's). Text motion (#987, `+Motion`): streamed chunks fade or sweep in, a sent prompt springs in, a
+/// queued one fades in, all decided as the Mac cell's (`StreamingReveal.landing`). Selection is #643 G.
 final class TranscriptDrawnUICell: UICollectionViewCell {
     static let reuseIdentifier = "transcript-drawn-cell"
 
@@ -33,7 +34,31 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     var taskKeys: [String: String] = [:]
     var retry: (() -> Void)?
     var attachments: TranscriptAttachments?
-    var reduceMotion = false
+    /// Reduce Motion (the host's): no fade-in, a still spinner, streamed text at once.
+    var reduceMotion = false {
+        didSet { if reduceMotion { stopReveal() } }
+    }
+    /// Streamed chunks fade in (#233; off with `\.textMotion`, `-UITesting`, and for a catch-up's rows).
+    var revealsStreaming = true {
+        didSet { if !revealsStreaming { stopReveal() } }
+    }
+    /// The streamed text's fade, and when it is now (`revealClock`).
+    var reveal = StreamingReveal()
+    var revealClock: any Clock<Duration> = ContinuousClock() {
+        didSet { revealNow = MotionTime.elapsed(on: revealClock) }
+    }
+    lazy var revealNow: () -> Duration = MotionTime.elapsed(on: revealClock)
+    /// Redraws the fading band each frame while one fades.
+    var revealLink: CADisplayLink?
+    /// The next row shown entered live (`TranscriptHostCore.shows`): a tall reply sweeps in, a sent prompt springs in.
+    /// Spent by that show.
+    var entersLive = false
+    /// Asked once per row the cell starts showing that fades in (`RowLayout.fadesIn`): true = its first appearance
+    /// (`TranscriptRowState.markEntered`).
+    var onEnter: ((String) -> Bool)?
+    /// The shown row fades in, or springs in, once the cell is in a window.
+    var pendingFade = false
+    var pendingSpring = false
     var pasteboard: MessagePasteboard = .system
     /// Now, for the activity row's ticking time (tests set it).
     var now: () -> Date = Date.init
@@ -41,7 +66,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     var agentEpoch = 0
 
     /// Draws the row (a subview, so the native views sit above it), sized by `drawing`, never with an animating cell.
-    private let canvas = Canvas()
+    let canvas = Canvas()
     private var drawing = TranscriptCellDrawing()
     /// Handed out again: what it last showed is nothing to collapse from.
     private var isReused = false
@@ -88,6 +113,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     isolated deinit {
         thumbnailLoads.values.forEach { $0.cancel() }
         elapsedTimer?.invalidate()
+        revealLink?.invalidate()
     }
 
     /// Shows `layout` in `expansion` (a key absent: its default). Another row drops the last one's thumbnails and flashes.
@@ -103,10 +129,14 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
             updateElapsedTimer()
             return
         }
-        if layout.id != rowLayout?.id {
+        let newRow = layout.id != rowLayout?.id
+        if newRow {
             dropThumbnails()
             copyButtons.forEach { $0.resetFlash() }
         }
+        let landing = revealLanding(of: layout, expansion: expansion, newRow: newRow)
+        let springs = newRow && entersLive && layout.springsIn
+        entersLive = false
         drawing.take(layout, expansion: expansion, replacing: replaced)
         rowLayout = layout
         self.expansion = expansion
@@ -114,6 +144,11 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         placeSubviews()
         updateElapsedTimer()
         loadThumbnails(layout)
+        if newRow {
+            fadeInIfEntering(layout)
+            springInIfEntering(springs)
+        }
+        landReveal(landing)
         canvas.setNeedsDisplay()
     }
 
@@ -121,6 +156,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     func forgetRow() {
         rowLayout = nil
         attachmentRoot = nil
+        stopReveal()
         clipViews.forEach { $0.forgetRow() }
     }
 
@@ -409,6 +445,9 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         updateElapsedTimer()
+        startPendingFade()
+        startPendingSpring()
+        if window == nil { stopReveal() } else { updateRevealLink() }
     }
 
     // MARK: Thumbnails
@@ -455,7 +494,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
 
     fileprivate func draw(_ rect: CGRect, in context: CGContext) {
         guard let row = paintedRow else { return }
-        TranscriptRowPainter.paint(row, dirty: rect, passes: [StreamingReveal.Pass(after: nil, through: nil, alpha: 1)],
+        TranscriptRowPainter.paint(row, dirty: rect, passes: reveal.passes(at: revealNow()),
                                    palette: .uiKit(traits: traitCollection), symbols: UIKitTranscriptSymbols(traits: traitCollection),
                                    in: context)
         drawElapsed(in: context)
@@ -475,7 +514,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         CTLineDraw(line, context)
     }
 
-    private final class Canvas: UIView {
+    final class Canvas: UIView {
         weak var cell: TranscriptDrawnUICell?
 
         override func draw(_ rect: CGRect) {

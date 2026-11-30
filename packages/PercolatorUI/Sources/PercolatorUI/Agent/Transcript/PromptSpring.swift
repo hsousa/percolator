@@ -1,5 +1,4 @@
-#if os(macOS)
-import AppKit
+import QuartzCore
 
 /// A sent prompt's entrance (#856): the bubble rises from the composer edge, offset y 80 → 0 and scale 0.6 → 1
 /// anchored bottom-trailing, plus opacity, on a spring (response ≈ 0.42 s, damping fraction ≈ 0.72). Pure numbers and
@@ -30,10 +29,22 @@ enum PromptSpring {
         return CATransform3DConcat(transform, CATransform3DMakeTranslation(anchor.x, anchor.y + (flipped ? offset : -offset), 0))
     }
 
+    /// The same for a layer of `size` whose transform acts about `anchorPoint` (unit coordinates: an AppKit
+    /// layer-backed view's is the origin, a UIKit view's the centre, #987).
+    static func start(size: CGSize, anchorPoint: CGPoint, flipped: Bool) -> CATransform3D {
+        start(bounds: CGRect(x: -anchorPoint.x * size.width, y: -anchorPoint.y * size.height, width: size.width, height: size.height),
+              flipped: flipped)
+    }
+
     static let animationKey = "promptSpring"
 
     /// The group of transform and opacity springs to add to the cell's layer.
     static func animation(bounds: CGRect, flipped: Bool) -> CAAnimationGroup {
+        animation(from: start(bounds: bounds, flipped: flipped))
+    }
+
+    /// The springs from `start` (`start(bounds:flipped:)` or `start(size:anchorPoint:flipped:)`) to rest.
+    static func animation(from start: CATransform3D) -> CAAnimationGroup {
         func spring(_ keyPath: String, from: Any, to: Any) -> CASpringAnimation {
             let spring = CASpringAnimation(keyPath: keyPath)
             spring.mass = 1
@@ -44,7 +55,7 @@ enum PromptSpring {
             spring.duration = spring.settlingDuration
             return spring
         }
-        let transform = spring("transform", from: NSValue(caTransform3D: start(bounds: bounds, flipped: flipped)),
+        let transform = spring("transform", from: NSValue(caTransform3D: start),
                                to: NSValue(caTransform3D: CATransform3DIdentity))
         let opacity = spring("opacity", from: 0.0, to: 1.0)
         let group = CAAnimationGroup()
@@ -53,4 +64,3 @@ enum PromptSpring {
         return group
     }
 }
-#endif

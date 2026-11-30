@@ -378,23 +378,28 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
 
     /// `cell` set up to show row `id` with `layout`.
     private func prepare(_ cell: TranscriptDrawnUICell, _ layout: RowLayout, id: String) {
-        _ = core.shows(layout, id: id)
+        let entersLive = core.shows(layout, id: id)
         if cell.agentEpoch != core.agentEpoch + 1 {
             // Last used for another agent (or new): its row is not this one, even under the same id.
             cell.agentEpoch = core.agentEpoch + 1
             cell.forgetRow()
         }
-        configure(cell)
+        configure(cell, quiet: core.isQuiet(id))
         cell.onToggle = { [weak self] key, defaultValue in self?.core.rowState.toggle(key, default: defaultValue) }
+        cell.onEnter = { [weak self] id in self?.core.rowState.markEntered(id) ?? false }
+        cell.entersLive = entersLive
         cell.show(layout, expansion: core.expansion(of: layout))
+        cell.entersLive = false
         if let index = core.indexByID[id] { core.spendQuiet(index, shown: layout) }
     }
 
-    private func configure(_ cell: TranscriptDrawnUICell) {
+    /// `quiet`: the row shows a catch-up's content (`quietRows`): drawn as laid out, no reveal.
+    private func configure(_ cell: TranscriptDrawnUICell, quiet: Bool = false) {
         core.counters.cellConfigures += 1
         cell.files = transcriptFiles
         cell.attachments = transcriptAttachments
         cell.reduceMotion = core.reduceMotion
+        cell.revealsStreaming = core.textMotion && !quiet
         cell.retry = retry == nil ? nil : { [weak self] in self?.retry?() }
         cell.openTask = openTask == nil ? nil : { [weak self] key in self?.openTask?(key) }
         cell.taskKeys = taskKeys
@@ -625,7 +630,7 @@ extension TranscriptCollectionCoordinator: TranscriptViewport {
             switch core.kind(ofItem: index) {
             case .drawn(let layout), .waiting(.some(let layout)):
                 if let cell = cell as? TranscriptDrawnUICell {
-                    configure(cell)
+                    configure(cell, quiet: core.isQuiet(core.items[index].id))
                     cell.show(layout, expansion: core.expansion(of: layout))
                     core.spendQuiet(index, shown: layout)
                 } else {

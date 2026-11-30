@@ -282,10 +282,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         core.linksFiles = linksFiles
         core.providerInfo = providerInfo
         core.diffRoot = diffOpener?.root
-        let landsSent = PromptSpring.landsSent(from: core.rows, to: input.rows)
         pendingQuestions.host = input.pendingQuestionHost  // before the rows: a cell made for them shows it
         let diff = core.applyRows(input.rows, leading: leading, replacing: retargets, resuming: begun.resumed)
-        if landsSent, let promptID = begun.promptID { core.enteringLive.remove(promptID) }
         updatePendingQuestions()
         core.rowsApplied()
         // A full replace reloaded every cell with this context already: only the chrome is left to tell.

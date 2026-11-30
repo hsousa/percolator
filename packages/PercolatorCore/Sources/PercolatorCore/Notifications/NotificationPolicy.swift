@@ -5,7 +5,7 @@ import PercolatorProtocol
 /// archived sessions are skipped. `now` decides whether a limit is in force; a session with one posts no `finished` (the
 /// limit notice stands in for it, even when the limit came in an earlier change than the turn's end), and neither does one
 /// whose turn ended with a task still running (`Agent.runningTasks`: the turn that task's end wakes posts it). A turn that
-/// ends with the agent's `Session.outcome` posts `reportedDone|Blocked|Failed` (summary as `body`) instead of `finished` (#698). A limit that goes
+/// ends with the agent's `Session.outcome` posts `reportedDone|Blocked|Failed|Handoff` (summary as `body`) instead of `finished` (#698, #1120). A limit that goes
 /// from set to cleared with no turn in between is a reset; it needs the limit to have been in force at `previousAt` (when
 /// `previous` was recorded), the agent that carried it to still be in the session, the session not running a turn, and
 /// its `lastActivityAt` not advanced since `previous` (a turn bumps it, even one that started and ended in one change).
@@ -55,7 +55,7 @@ enum NotificationPolicy {
         case .limitReset:
             let cleared = clearedLimit(from: before, to: session, activeAt: previousAt)
             return HostNotification(id: id, sessionID: session.id, kind: kind, limitKind: cleared?.kind)
-        case .reportedDone, .reportedBlocked, .reportedFailed:
+        case .reportedDone, .reportedBlocked, .reportedFailed, .reportedHandoff:
             return HostNotification(id: id, sessionID: session.id, kind: kind, body: session.outcome?.summary)
         // `terminal` and `browserApproval` never come from a session transition (`HostNotifier.terminalNotification`, #194; approvals #321).
         case .finished, .stopped, .terminal, .browserApproval:
@@ -68,6 +68,7 @@ enum NotificationPolicy {
         case .done: .reportedDone
         case .blocked: .reportedBlocked
         case .failed: .reportedFailed
+        case .handoff: .reportedHandoff
         }
     }
 

@@ -521,6 +521,10 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case workRunning
         /// Added in 158 (#1125): a `push.register` whose `relay` isn't in the host's `push.relays`; nothing was stored.
         case pushRelayNotAllowed
+        /// Added in 159 (#1120): `session.report` of `done` while the session's checkout still has work the person would have
+        /// to finish (uncommitted changes, commits on neither the base branch nor a remote); the message counts them.
+        /// Reporting `handoff` instead, or `done` again with `confirm`, stores it.
+        case reportUnconfirmed
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

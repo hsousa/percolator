@@ -45,7 +45,7 @@ actor FakeToolContext: ToolContext {
         case apply([LayoutOp]), closeTab(Surface, [LayoutOp]), reveal(Surface), openTerminal(String?), closeTerminal(TerminalID)
         case openPreview(String, LayoutRegion?)
         case rename(String)
-        case report(SessionOutcomeState, String)
+        case report(SessionOutcomeState, String, confirm: Bool = false)
         case spawn(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String? = nil)
         case plan(summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem])
         case list
@@ -157,9 +157,15 @@ actor FakeToolContext: ToolContext {
         current.name = title
     }
 
-    func reportSession(state: SessionOutcomeState, summary: String) async throws {
-        workspaceCalls.append(.report(state, summary))
+    /// What the daemon answers `session.report` (#1120: an unconfirmed `done` may come back refused with a message).
+    var reportAnswer = SessionReportAnswer.stored
+
+    func answerReports(with answer: SessionReportAnswer) { reportAnswer = answer }
+
+    func reportSession(state: SessionOutcomeState, summary: String, confirm: Bool) async throws -> SessionReportAnswer {
+        workspaceCalls.append(.report(state, summary, confirm: confirm))
         if let failure { throw failure }
+        return reportAnswer
     }
 
     /// What the daemon answers `session.spawn` (#699).

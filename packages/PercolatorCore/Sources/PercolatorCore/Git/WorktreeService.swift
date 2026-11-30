@@ -21,7 +21,7 @@ public struct WorktreeService: Sendable {
     /// Read-only git: `DiffComputer.readOnly` first (no `index.lock`, no repo-named fsmonitor or hooks, #527).
     /// Mutating calls (`worktree add`, `branch -d`, `apply`) use `git.run` and keep the repo's config and hooks.
     @discardableResult
-    private func read(_ arguments: [String], in directory: URL) async throws -> String {
+    func read(_ arguments: [String], in directory: URL) async throws -> String {
         try await git.run(DiffComputer.readOnly + arguments, in: directory)
     }
 

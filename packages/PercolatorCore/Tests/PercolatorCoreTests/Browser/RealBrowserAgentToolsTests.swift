@@ -30,7 +30,7 @@ actor HostToolContext: ToolContext {
     func closeTerminal(_ id: TerminalID) async throws { throw Self.unused }
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab { throw Self.unused }
     func renameSession(title: String) async throws { throw Self.unused }
-    func reportSession(state: SessionOutcomeState, summary: String) async throws { throw Self.unused }
+    func reportSession(state: SessionOutcomeState, summary: String, confirm: Bool) async throws -> SessionReportAnswer { throw Self.unused }
     func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String?) async throws -> SpawnedSession { throw Self.unused }
     func planSessions(summary: String, mode: SpawnPlanMode, items: [SpawnPlanDraftItem]) async throws -> SpawnPlan { throw Self.unused }
     func listSessions() async throws -> [SessionDigest] { throw Self.unused }

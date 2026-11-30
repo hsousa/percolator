@@ -219,6 +219,7 @@ public struct NotificationContent: Equatable, Sendable {
         case .reportedDone: body = reportBody(String(localized: "Done", bundle: #bundle), summary: notification.body)
         case .reportedBlocked: body = reportBody(String(localized: "Blocked", bundle: #bundle), summary: notification.body)
         case .reportedFailed: body = reportBody(String(localized: "Failed", bundle: #bundle), summary: notification.body)
+        case .reportedHandoff: body = reportBody(String(localized: "Your turn", bundle: #bundle), summary: notification.body)
         case .terminal: return terminal(from: notification, host: host, hostName: hostName)
         case .browserApproval: return site(from: notification, host: host, hostName: hostName)
         }

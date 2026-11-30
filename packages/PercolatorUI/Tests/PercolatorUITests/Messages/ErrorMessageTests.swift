@@ -27,6 +27,11 @@ import Testing
         #expect(ErrorMessage.pinnedAccountRefusal(ProtocolError(code: .notFound, message: "No account work.")) == nil)
     }
 
+    /// #1120: only an agent's tool meets it, but an app showing it still says what it means.
+    @Test func anUnconfirmedReportHasItsOwnText() {
+        #expect(ErrorMessage.text(for: ProtocolError(code: .reportUnconfirmed, message: "")) == "The session still has work left to finish.")
+    }
+
     @Test func hostErrorsHaveTheirOwnText() {
         #expect(ErrorMessage.text(for: HostRegistryError.duplicateURL) == "A host with that URL is already added.")
         #expect(ErrorMessage.text(for: HostRegistryError.invalidHeader) == "A header name or value isn't valid.")

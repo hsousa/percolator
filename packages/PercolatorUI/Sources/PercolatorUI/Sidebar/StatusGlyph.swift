@@ -8,7 +8,7 @@ import SwiftUI
 /// language is tested without drawing.
 struct StatusGlyphStyle: Equatable, Sendable {
     enum Shape: Equatable, Sendable { case none, spinner, ring, symbol(String) }
-    enum Tone: Equatable, Sendable { case green, gray, faint, orange, blue, purple, red }
+    enum Tone: Equatable, Sendable { case green, gray, faint, orange, blue, purple, red, teal }
 
     let shape: Shape
     let tone: Tone
@@ -55,6 +55,10 @@ struct StatusGlyphStyle: Equatable, Sendable {
             (shape, tone, label) = (.symbol("pause.circle.fill"), .orange, LocalizedStringResource("Blocked", bundle: #bundle))
         case .failed:
             (shape, tone, label) = (.symbol("xmark.circle.fill"), .red, LocalizedStringResource("Failed", bundle: #bundle))
+        case .handoff:
+            (shape, tone, label) = (
+                .symbol("arrow.uturn.left.circle.fill"), .teal, LocalizedStringResource("Your turn", bundle: #bundle)
+            )
         case .building:
             (shape, tone, label) = (.symbol("hammer"), .gray, LocalizedStringResource("Building", bundle: #bundle))
         case .queued:
@@ -77,6 +81,7 @@ struct StatusGlyphStyle: Equatable, Sendable {
         case .blue: .blue
         case .purple: .purple
         case .red: .statusError
+        case .teal: .teal
         }
     }
 }

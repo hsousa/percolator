@@ -57,6 +57,7 @@ enum DemoSidebarSeed {
         Spec(name: "migration shipped", outcome: .done, worktree: true),
         Spec(name: "needs the staging API key", outcome: .blocked),
         Spec(name: "tests still red after three tries", outcome: .failed),
+        Spec(name: "ready for you to land", outcome: .handoff, worktree: true),
         Spec(name: "idle in a worktree", worktree: true),
         Spec(name: "idle in the project root"),
         // Children of "refactor the settings pane" (#704): a cross-project one is in "notes".
@@ -85,9 +86,11 @@ enum DemoSidebarSeed {
         ]),
         ProjectSpec(name: "web", sessions: [Spec(name: "dark mode"), Spec(name: "old branch", status: .stopped)]),
         ProjectSpec(name: "infra", sessions: []),
-        // Group "Side projects": blocked by a limit, a failed one.
+        // Group "Side projects": blocked by a limit, one handed back to the person.
         ProjectSpec(name: "game", sessions: [Spec(name: "tune the physics", limited: true)]),
-        ProjectSpec(name: "blog", sessions: [Spec(name: "draft a post", unread: true)]),
+        ProjectSpec(name: "blog", sessions: [
+            Spec(name: "draft a post", unread: true), Spec(name: "proofread the post", outcome: .handoff),
+        ]),
     ]
 
     /// Which projects are in a group: names, in the order the sidebar shows them (top-level entries and groups interleave).
@@ -157,6 +160,7 @@ enum DemoSidebarSeed {
         case .done: "Merged the migration and the tests pass"
         case .blocked: "Needs the staging API key to continue"
         case .failed: "Gave up after three attempts at the flaky test"
+        case .handoff: "Ready for review: run /ptr:done to land it"
         }
     }
 }

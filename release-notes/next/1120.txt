@@ -1,0 +1,1 @@
+NEW: When an agent finishes its part and leaves the next step to you, such as committing or landing the work, its session now shows a "Your turn" mark and notification instead of Done. An agent that reports done while the checkout still has uncommitted changes or commits that aren't merged or pushed anywhere is asked to report a hand-off or confirm instead. (#1120)

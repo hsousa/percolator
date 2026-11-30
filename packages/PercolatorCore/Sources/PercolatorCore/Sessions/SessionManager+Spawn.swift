@@ -152,7 +152,8 @@ extension SessionManager {
         await store.children(of: parent).filter { child in
             guard child.status != .archived else { return false }
             switch child.outcome?.state {
-            case .done, .failed: return false
+            // A hand-off (#1120) finished the child's part: the person acts next, not the child.
+            case .done, .failed, .handoff: return false
             case .blocked, nil: return true
             }
         }.count

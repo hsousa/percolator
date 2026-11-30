@@ -46,7 +46,7 @@ import Testing
     }
 
     @Test func everyStateHasAStableRawValue() {
-        #expect(SessionOutcomeState.allCases.map(\.rawValue) == ["done", "blocked", "failed"])
+        #expect(SessionOutcomeState.allCases.map(\.rawValue) == ["done", "blocked", "failed", "handoff"])
     }
 
     @Test func aSessionWithoutAnOutcomeDecodesAndOmitsTheKey() throws {
@@ -71,9 +71,40 @@ import Testing
     }
 
     @Test func theReportNotificationKindsRoundTrip() throws {
-        for kind in [NotificationKind.reportedDone, .reportedBlocked, .reportedFailed] {
+        for kind in [NotificationKind.reportedDone, .reportedBlocked, .reportedFailed, .reportedHandoff] {
             #expect(try decode(NotificationKind.self, try json(kind)) == kind)
         }
         #expect(NotificationKind.reportedDone.rawValue == "reportedDone")
+    }
+
+    // MARK: - Hand-off and the confirmed done (159, #1120)
+
+    @Test func aConfirmedRequestIsPinnedByGoldenJSON() throws {
+        let envelope = Envelope.request(id: 5, .sessionReport(SessionReportParams(sessionID: session, state: .done, summary: "shipped", confirm: true)))
+        let text = try json(envelope)
+        #expect(text == #"{"id":5,"method":"session.report","params":{"confirm":true,"sessionID":"h:s","state":"done","summary":"shipped"},"type":"req"}"#)
+        #expect(try decode(Envelope.self, text) == envelope)
+    }
+
+    @Test func confirmIsOmittedUnlessTrue() throws {
+        #expect(!(try json(SessionReportParams(sessionID: session, state: .done, summary: "x"))).contains("confirm"))
+        #expect(!(try json(SessionReportParams(sessionID: session, state: .done, summary: "x", confirm: false))).contains("confirm"))
+    }
+
+    @Test func aMalformedConfirmReadsUnconfirmed() throws {
+        let params = try decode(SessionReportParams.self, #"{"sessionID":"h:s","state":"done","summary":"x","confirm":"yes"}"#)
+        #expect(params.confirm == nil)
+    }
+
+    @Test func aHandoffOutcomeRoundTrips() throws {
+        let outcome = SessionOutcome(state: .handoff, summary: "run /ptr:done", at: Date(timeIntervalSince1970: 0.25))
+        let text = try json(outcome)
+        #expect(text == #"{"at":"1970-01-01T00:00:00.250Z","state":"handoff","summary":"run /ptr:done"}"#)
+        #expect(try decode(SessionOutcome.self, text) == outcome)
+    }
+
+    @Test func reportUnconfirmedHasAStableCode() throws {
+        #expect(ProtocolError.Code.reportUnconfirmed.rawValue == "reportUnconfirmed")
+        #expect(try decode(ProtocolError.Code.self, #""reportUnconfirmed""#) == .reportUnconfirmed)
     }
 }

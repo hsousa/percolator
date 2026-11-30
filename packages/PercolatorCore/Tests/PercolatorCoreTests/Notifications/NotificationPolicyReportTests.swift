@@ -25,6 +25,7 @@ import PercolatorProtocol
 
     @Test(arguments: [
         (SessionOutcomeState.done, NotificationKind.reportedDone), (.blocked, .reportedBlocked), (.failed, .reportedFailed),
+        (.handoff, .reportedHandoff),
     ])
     func aTurnEndingWithAReportPostsItsKindInsteadOfFinished(state: SessionOutcomeState, kind: NotificationKind) {
         let result = notify(session(.running), session(unread: true, outcome: outcome(state, "tests red")))

@@ -225,34 +225,51 @@ public enum WorkspaceTools {
         return ToolResult(text: "Renamed this session to \"\(title)\".")
     }
 
-    /// `session_report` (#698, ADR 0012): this session's outcome, shown on its sidebar row and as a notification.
+    /// `session_report` (#698, ADR 0012): this session's outcome, shown on its sidebar row and as a notification. A `done`
+    /// the daemon finds work left for (#1120) comes back as its warning, not an error: the agent reports `handoff` or confirms.
     static let report = ToolDefinition(
         name: "session_report",
         description: """
-            Tell the person how this session's work ended up: `done` (finished), `blocked` (stuck, needs them or something \
-            external) or `failed` (gave up). When you finish the work you were asked to do (delivered, merged, pushed or \
-            answered, waiting for nothing), call `session_report` as your last step, `done` with your final message's gist; \
-            when you can't go on, `blocked` or `failed`. Report not after every turn: a reply that asks, proposes or waits for the \
-            person needs no report. It replaces the ordinary "finished" notification for this turn and clears when \
-            the next turn starts. When this session was started by another one, this is also how the parent hears the outcome: \
-            `session_report` is the completion channel, and you need no `session_send` for it. `summary` is one line (at most \(SessionOutcome.maxSummaryLength) characters).
+            Tell the person how this session's work ended up: `done` (finished, nothing left for them), `handoff` (your part \
+            is finished and the person takes the next step: "run /ptr:done", "review the diff and commit", "try it on a \
+            device"; the summary names that step), `blocked` (stuck, needs them or something external) or `failed` (gave \
+            up). When you finish the work you were asked to do (delivered, merged, pushed or answered, waiting for nothing), \
+            call `session_report` as your last step, `done` with your final message's gist; when you end by handing the \
+            next step to the person, `handoff`; when you can't go on, `blocked` or `failed`. Report not after every turn: a \
+            reply that asks, proposes or waits for the person needs no report. A `done` while the checkout still holds \
+            uncommitted changes or commits on neither the base branch nor a remote is not stored: the answer says what is \
+            left; report `handoff`, or `done` again with `confirm` true when ending with that work left is intended. A report \
+            replaces the ordinary "finished" notification for this turn and clears when the next turn starts. When this \
+            session was started by another one, this is also how the parent hears the outcome: `session_report` is the \
+            completion channel, and you need no `session_send` for it. `summary` is one line (at most \(SessionOutcome.maxSummaryLength) characters).
             """,
         inputSchema: SimulatorTools.schema([
             "state": .object([
                 "type": .string("string"), "enum": .array(SessionOutcomeState.allCases.map { .string($0.rawValue) }),
-                "description": .string("done, blocked or failed."),
+                "description": .string("done, handoff, blocked or failed."),
             ]),
-            "summary": .object(["type": .string("string"), "description": .string("One line saying what was done, or what blocks it.")]),
+            "summary": .object([
+                "type": .string("string"), "description": .string("One line saying what was done, the person's next step, or what blocks it."),
+            ]),
+            "confirm": .object([
+                "type": .string("boolean"),
+                "description": .string("Store `done` even though the checkout still holds uncommitted or unlanded work."),
+            ]),
         ], required: ["state", "summary"])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["state", "summary"])
+        let args = try Arguments(arguments, allowed: ["state", "summary", "confirm"])
         let state = try args.choice("state", of: SessionOutcomeState.self)
         let summary = try args.string("summary").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         guard !summary.isEmpty, summary.count <= SessionOutcome.maxSummaryLength else {
             throw ToolError("summary must be one non-empty line of at most \(SessionOutcome.maxSummaryLength) characters")
         }
-        try await context.reportSession(state: state, summary: summary)
-        return ToolResult(text: "Reported this session as \(state.rawValue): \"\(summary)\".")
+        let confirm = try args.optionalBool("confirm") ?? false
+        switch try await context.reportSession(state: state, summary: summary, confirm: confirm) {
+        case .stored:
+            return ToolResult(text: "Reported this session as \(state.rawValue): \"\(summary)\".")
+        case let .unconfirmed(message):
+            return ToolResult(text: "Not reported yet: \(message)")
+        }
     }
 
     /// `session_plan` (#1069, ADR 0032): the sessions this agent will start, for one approval.

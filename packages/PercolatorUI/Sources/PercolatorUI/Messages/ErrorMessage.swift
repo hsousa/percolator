@@ -52,6 +52,7 @@ public enum ErrorMessage {
         case .internalError: String(localized: "The daemon hit an internal error.", bundle: #bundle)
         case .sessionBusy: String(localized: "The session is busy.", bundle: #bundle)
         case .workRunning: String(localized: "Work is still running in the session.", bundle: #bundle)
+        case .reportUnconfirmed: String(localized: "The session still has work left to finish.", bundle: #bundle)
         case .launchFailed: String(localized: "The process could not be started.", bundle: #bundle)
         case .notAGitRepo: String(localized: "This project isn't a git repository.", bundle: #bundle)
         case .turnActive: String(localized: "The agent is working.", bundle: #bundle)

@@ -86,6 +86,12 @@ import Testing
         #expect(content.body == "Session: mac:s2\nMessage:\n  done")
     }
 
+    /// #1120: a confirmed `done` says so on the card.
+    @Test func aConfirmedReportShowsTheConfirm() {
+        let content = Self.card("session_report", ["state": .string("done"), "summary": .string("shipped"), "confirm": .bool(true)])
+        #expect(content.body == "State: done\nWork left confirmed: yes\nSummary:\n  shipped")
+    }
+
     @Test func aDryRunAsksToListNotToDelete() {
         #expect(Self.card("disk_prune").question == "Allow disposable files to be deleted?")
         #expect(Self.card("disk_prune", ["dry_run": .bool(false)]).question == "Allow disposable files to be deleted?")

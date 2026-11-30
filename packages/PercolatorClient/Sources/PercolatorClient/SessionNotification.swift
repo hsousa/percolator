@@ -17,6 +17,8 @@ public struct SessionNotification: Equatable, Sendable {
     public enum Kind: Equatable, Sendable { case waiting, finished, stopped, limitReached, limitReset, terminal, browserApproval
         /// The session's agent reported its outcome (`session_report`, #698); `body` = its summary. Replaces `finished`.
         case reportedDone, reportedBlocked, reportedFailed
+        /// The agent handed the next step to the person (`handoff`, #1120); `body` = that step.
+        case reportedHandoff
     }
 
     public let sessionID: SessionID

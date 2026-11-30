@@ -13,15 +13,15 @@ import Testing
     @Test(arguments: [
         (SidebarModel.GlyphState.waitingApproval, true), (.waitingQuestion, true), (.unread, true),
         (.idle, false), (.working, false), (.limited, false), (.stopped, false), (.missing, false), (.creating, false),
-        (.background, false), (.done, false), (.blocked, true), (.failed, true), (.building, false), (.queued, false),
+        (.background, false), (.done, false), (.blocked, true), (.failed, true), (.handoff, true), (.building, false), (.queued, false),
     ])
-    func onlyWaitingUnreadBlockedAndFailedNeedAttention(glyph: SidebarModel.GlyphState, expected: Bool) {
+    func onlyWaitingUnreadBlockedFailedAndHandoffNeedAttention(glyph: SidebarModel.GlyphState, expected: Bool) {
         #expect(SidebarRowStyle.needsAttention(glyph) == expected)
     }
 
     @Test func everyGlyphStateIsClassified() {
         let attention = SidebarModel.GlyphState.allCases.filter { SidebarRowStyle.needsAttention($0) }
-        #expect(Set(attention) == [.waitingApproval, .waitingQuestion, .unread, .blocked, .failed])
+        #expect(Set(attention) == [.waitingApproval, .waitingQuestion, .unread, .blocked, .failed, .handoff])
     }
 
     @Test func theRingNeedsAttentionAndAnActiveWindow() {
@@ -232,7 +232,7 @@ import Testing
         let quiet = SidebarRollupStyle(SidebarModel.Rollup(count: 4, needYou: 0, worst: nil))
         #expect(quiet?.count == "4" && quiet?.dot == nil && quiet?.wording == "4")
         let tones: [(SidebarModel.Rollup.Worst, SidebarRollupStyle.Tone)] = [
-            (.needsApproval, .orange), (.question, .orange), (.failed, .red), (.blocked, .purple),
+            (.needsApproval, .orange), (.question, .orange), (.failed, .red), (.blocked, .purple), (.handoff, .teal),
         ]
         for (worst, tone) in tones {
             let style = SidebarRollupStyle(SidebarModel.Rollup(count: 7, needYou: 2, worst: worst))

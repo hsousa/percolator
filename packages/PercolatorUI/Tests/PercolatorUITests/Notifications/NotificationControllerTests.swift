@@ -276,6 +276,9 @@ import Testing
         #expect(body(.reportedDone, nil) == "Done.")
         #expect(body(.reportedBlocked, "  ") == "Blocked.")
         #expect(body(.reportedFailed, nil) == "Failed.")
+        // #1120: a hand-off names the person's next step.
+        #expect(body(.reportedHandoff, "Run /ptr:done") == "Your turn: Run /ptr:done")
+        #expect(body(.reportedHandoff, nil) == "Your turn.")
     }
 
     @Test func aReportedOutcomeReplacesTheTurnsEarlierNotification() async throws {

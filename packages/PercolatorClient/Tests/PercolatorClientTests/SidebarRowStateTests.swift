@@ -52,6 +52,10 @@ import PercolatorProtocol
         Case(status: .idle, outcome: .done, expected: .done),
         Case(status: .idle, outcome: .blocked, expected: .blocked),
         Case(status: .idle, outcome: .failed, expected: .failed),
+        // #1120: the hand-off shows like the other reports.
+        Case(status: .idle, outcome: .handoff, expected: .handoff),
+        Case(status: .idle, unread: true, outcome: .handoff, expected: .handoff),
+        Case(status: .running, outcome: .handoff, expected: .working),
         Case(status: .idle, unread: true, outcome: .done, expected: .done),
         Case(status: .idle, tasks: 1, outcome: .blocked, expected: .blocked),
         Case(status: .idle, limited: true, outcome: .done, expected: .limited),
@@ -89,6 +93,18 @@ import PercolatorProtocol
         #expect(rollup(.blocked).needYou == 1 && rollup(.blocked).worst == .blocked)
         #expect(rollup(.failed).needYou == 1 && rollup(.failed).worst == .failed)
         #expect(rollup(.done).needYou == 0 && rollup(.done).worst == nil)
+    }
+
+    /// #1120: a hand-off waits on the person, so it needs them; any other state that needs them ranks first.
+    @Test func aHandoffCountsAsNeedingYouBelowEveryOtherState() {
+        var handoff = Fixtures.session("h", in: Self.project)
+        handoff.outcome = SessionOutcome(state: .handoff, summary: "run /ptr:done", at: Self.now)
+        let alone = SidebarModel(projects: [Self.project], sessions: [handoff], now: Self.now).sections[0].rollup
+        #expect(alone.needYou == 1 && alone.worst == .handoff)
+        var blocked = Fixtures.session("b", in: Self.project)
+        blocked.outcome = SessionOutcome(state: .blocked, summary: "s", at: Self.now)
+        let both = SidebarModel(projects: [Self.project], sessions: [handoff, blocked], now: Self.now).sections[0].rollup
+        #expect(both.needYou == 2 && both.worst == .blocked)
     }
 
     /// `building`/`queued` (#924) are the UI's, drawn from a row's queue slot: this model never produces them.

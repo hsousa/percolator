@@ -211,6 +211,8 @@
 /// 156: `SlotJob.toolUseID` (optional, #1101)
 /// 157: `SlotJob.outsideAgents` (optional, #1110)
 /// 158: `push.register`/`push.unregister`, `PushRegisterParams`, `Device.push` (`DevicePush`, optional), error code `pushRelayNotAllowed` (#1125, ADR 0033)
+/// 159: `SessionOutcomeState.handoff`, `NotificationKind.reportedHandoff`, `SessionReportParams.confirm` (optional), error
+///     code `reportUnconfirmed` (#1120: a `done` with work left in the checkout needs a confirm)
 public enum ProtocolVersion {
-    public static let current = 158
+    public static let current = 159
 }

@@ -39,6 +39,8 @@ import Testing
         #expect(style(.done).shape == .symbol("checkmark.circle.fill") && style(.done).tone == .green)
         #expect(style(.blocked).shape == .symbol("pause.circle.fill") && style(.blocked).tone == .orange)
         #expect(style(.failed).shape == .symbol("xmark.circle.fill") && style(.failed).tone == .red)
+        // #1120: a hand-off ↩ teal, apart from unread (blue ✓) and done (green ✓).
+        #expect(style(.handoff).shape == .symbol("arrow.uturn.left.circle.fill") && style(.handoff).tone == .teal)
         // #747: idle with background work running = the tasks icon, gray.
         #expect(style(.background).shape == .symbol(RunningTasksPresentation.symbol) && style(.background).tone == .gray)
     }

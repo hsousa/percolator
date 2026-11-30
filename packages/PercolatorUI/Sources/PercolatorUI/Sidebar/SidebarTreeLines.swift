@@ -116,7 +116,7 @@ private struct VerticalLine: Shape {
 /// How a collapsed project's rollup shows (#894): the count and a dot for the worst state, colour AND the wording in the
 /// tooltip and label (never colour alone). Pure, so it is tested without drawing.
 struct SidebarRollupStyle: Equatable {
-    enum Tone: Equatable { case orange, red, purple }
+    enum Tone: Equatable { case orange, red, purple, teal }
 
     let count: String
     let dot: Tone?
@@ -130,6 +130,7 @@ struct SidebarRollupStyle: Equatable {
         case .needsApproval?, .question?: .orange
         case .failed?: .red
         case .blocked?: .purple
+        case .handoff?: .teal
         case nil: nil
         }
     }
@@ -139,6 +140,7 @@ struct SidebarRollupStyle: Equatable {
         case .orange?: .statusWaiting
         case .red?: .statusError
         case .purple?: .purple
+        case .teal?: .teal
         case nil: nil
         }
     }

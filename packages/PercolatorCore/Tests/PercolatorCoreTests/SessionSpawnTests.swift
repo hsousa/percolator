@@ -392,14 +392,15 @@ import PercolatorProtocol
         let rig = try await rig()
         defer { Task { await stop(rig) } }
         var children: [Session] = []
-        for name in ["a", "b", "c", "d"] {
+        for name in ["a", "b", "c", "d", "e"] {
             let child = try await rig.f.rootSession(in: rig.project.id, named: name)
             children.append(try await rig.f.store.updateSession(child.id) { $0.parentID = rig.parent.id })
         }
         _ = try await rig.f.store.updateSession(children[0].id) { $0.outcome = SessionOutcome(state: .done, summary: "x", at: ManagerFixture.now) }
         _ = try await rig.f.store.updateSession(children[1].id) { $0.outcome = SessionOutcome(state: .failed, summary: "x", at: ManagerFixture.now) }
         _ = try await rig.f.store.updateSession(children[2].id) { $0.outcome = SessionOutcome(state: .blocked, summary: "x", at: ManagerFixture.now) }
-        #expect(await rig.f.manager.liveChildren(of: rig.parent.id) == 2, "blocked and unreported count")
+        _ = try await rig.f.store.updateSession(children[3].id) { $0.outcome = SessionOutcome(state: .handoff, summary: "x", at: ManagerFixture.now) }
+        #expect(await rig.f.manager.liveChildren(of: rig.parent.id) == 2, "blocked and unreported count; a hand-off finished its part")
     }
 
     @Test func anImplicitItemPastTheCapAtAllowIsDroppedAndTheAgentTold() async throws {

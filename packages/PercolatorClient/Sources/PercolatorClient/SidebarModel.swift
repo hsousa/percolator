@@ -15,8 +15,9 @@ public struct SidebarModel: Equatable, Sendable {
         /// The session's build/test job runs or waits in the machine-wide queue (#924). Never produced here: the UI
         /// derives them from the row's slot (`SidebarRowContent.displayGlyph`).
         case building, queued
-        /// The session's agent reported its outcome while the session is idle (#698, `session_report`).
-        case done, blocked, failed
+        /// The session's agent reported its outcome while the session is idle (#698, `session_report`); `handoff`
+        /// (#1120): its part is finished and the person acts next.
+        case done, blocked, failed, handoff
     }
 
     public struct Row: Identifiable, Equatable, Sendable {
@@ -177,6 +178,8 @@ public struct SidebarModel: Equatable, Sendable {
         /// Worst first: this order is the precedence.
         public enum Worst: Int, Equatable, Sendable, CaseIterable {
             case needsApproval, question, failed, blocked
+            /// The agent handed the next step to the person (#1120): it waits on them, after everything else.
+            case handoff
         }
 
         public let count: Int
@@ -202,6 +205,7 @@ public struct SidebarModel: Equatable, Sendable {
             case .waitingQuestion: .question
             case .stopped, .missing, .failed: .failed
             case .limited, .blocked: .blocked
+            case .handoff: .handoff
             case .idle, .working, .unread, .creating, .background, .building, .queued, .done: nil
             }
         }
@@ -364,6 +368,7 @@ public struct SidebarModel: Equatable, Sendable {
         case .done: .done
         case .blocked: .blocked
         case .failed: .failed
+        case .handoff: .handoff
         }
     }
 

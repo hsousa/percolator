@@ -116,10 +116,17 @@ public actor DaemonSession: ToolContext {
         guard case .session = response else { throw Self.unexpected(response) }
     }
 
-    /// `session.report` of this session (#698). Resent after a lost connection: the same report twice only moves `at`.
-    public func reportSession(state: SessionOutcomeState, summary: String) async throws {
-        let response = try await send(.sessionReport(SessionReportParams(sessionID: sessionID, state: state, summary: summary)))
-        guard case .session = response else { throw Self.unexpected(response) }
+    /// `session.report` of this session (#698). Resent after a lost connection: the same report twice only moves `at`. A
+    /// `reportUnconfirmed` refusal (#1120) is the answer, not a failure: its message tells the agent what is left.
+    public func reportSession(state: SessionOutcomeState, summary: String, confirm: Bool) async throws -> SessionReportAnswer {
+        let params = SessionReportParams(sessionID: sessionID, state: state, summary: summary, confirm: confirm)
+        do {
+            let response = try await send(.sessionReport(params))
+            guard case .session = response else { throw Self.unexpected(response) }
+            return .stored
+        } catch let error as ToolError where error.code == .reportUnconfirmed {
+            return .unconfirmed(error.message)
+        }
     }
 
     /// `session.spawn` from this session (#699). Answered at once: the child, or pending in the session's plan (#1069);

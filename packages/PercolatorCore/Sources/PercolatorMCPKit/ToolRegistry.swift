@@ -28,7 +28,8 @@ public protocol ToolContext: Sendable {
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab
     func renameSession(title: String) async throws
     /// `session.report` (#698) for this session: its outcome. Resent after a lost connection (the same report twice is one report).
-    func reportSession(state: SessionOutcomeState, summary: String) async throws
+    /// An unconfirmed `done` the daemon found work left for (#1120) answers `.unconfirmed` with its message, nothing stored.
+    func reportSession(state: SessionOutcomeState, summary: String, confirm: Bool) async throws -> SessionReportAnswer
     /// `session.spawn` (#699): asks the daemon (and through it the person) for a child session of this one. Never resent
     /// after a lost connection: the first request may have created the child.
     func spawnSession(prompt: String, base: String?, projectRoot: Bool?, provider: String?, model: String?, effort: String?, completion: String?) async throws -> SpawnedSession
@@ -104,6 +105,13 @@ public typealias SimulatorSleeper = @Sendable (Duration) async throws -> Void
 /// `browser_back` / `browser_forward` (#318), `browser_reload` (#666).
 public enum BrowserHistoryStep: String, Sendable {
     case back, forward, reload
+}
+
+/// How `session.report` ended (#1120): stored, or refused `reportUnconfirmed` with the daemon's message (work is left in the
+/// checkout: the agent reports `handoff` or confirms).
+public enum SessionReportAnswer: Sendable, Equatable {
+    case stored
+    case unconfirmed(String)
 }
 
 /// A failure meant for the agent: its `message` becomes the tool result's text (`isError`).

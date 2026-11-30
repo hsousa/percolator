@@ -223,7 +223,8 @@ struct PercolatorApproval {
              Field("focus", String(localized: "Keep", bundle: #bundle), .text)]
         case .sessionReport:
             [Field("state", String(localized: "State", bundle: #bundle)),
-             Field("summary", String(localized: "Summary", bundle: #bundle), .text)]
+             Field("summary", String(localized: "Summary", bundle: #bundle), .text),
+             Field("confirm", String(localized: "Work left confirmed", bundle: #bundle), .bool)]
         case .sessionPlan:
             [Field("summary", String(localized: "Summary", bundle: #bundle)), Field("mode", String(localized: "Mode", bundle: #bundle)),
              Field("sessions", String(localized: "Sessions", bundle: #bundle), .sessions)]

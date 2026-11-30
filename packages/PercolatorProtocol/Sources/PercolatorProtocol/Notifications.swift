@@ -9,6 +9,8 @@ public enum NotificationKind: String, Codable, CaseIterable, Sendable {
     case browserApproval
     /// The session's agent reported its outcome (`session.report`); each replaces that turn's `finished`. Added in 122 (#698).
     case reportedDone, reportedBlocked, reportedFailed
+    /// The session's agent handed the next step to the person (`SessionOutcomeState.handoff`). Added in 159 (#1120).
+    case reportedHandoff
 }
 
 /// `notifications.subscribe`: the kinds this connection wants pushed as `notification` envelopes (empty = unsubscribe)

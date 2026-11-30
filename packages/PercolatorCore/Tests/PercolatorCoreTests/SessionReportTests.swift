@@ -87,8 +87,8 @@ import PercolatorProtocol
         }
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func startingAnotherTurnClearsTheOutcome() async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: SessionOutcomeState.allCases)
+    func startingAnotherTurnClearsTheOutcome(state: SessionOutcomeState) async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let session = try await f.rootSession()
@@ -100,8 +100,8 @@ import PercolatorProtocol
         var events = f.hub.subscribe().makeAsyncIterator()
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "first"))
         _ = await events.statuses(of: session.id, from: .idle, until: .idle)
-        _ = try await f.manager.reportSession(SessionReportParams(sessionID: session.id, state: .done, summary: "finished"))
-        #expect(await f.store.session(session.id)?.outcome != nil)
+        _ = try await f.manager.reportSession(SessionReportParams(sessionID: session.id, state: state, summary: "finished"))
+        #expect(await f.store.session(session.id)?.outcome?.state == state)
 
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "second"))
         var sawRunningWithoutOutcome = false

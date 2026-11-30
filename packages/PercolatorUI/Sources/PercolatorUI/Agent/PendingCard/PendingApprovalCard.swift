@@ -54,7 +54,22 @@ struct PendingApprovalCard: View {
     }
 
     @ViewBuilder private var requestText: some View {
-        if content.kind == .tool {
+        if let lines = content.lines {
+            // Parts, not one `Text`: a wrapped value stays right of its indent and label.
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        if line.depth > 0 { Text(verbatim: String(repeating: "  ", count: line.depth)) }
+                        if let label = line.label { Text(verbatim: line.value.isEmpty ? "\(label):" : "\(label): ") }
+                        // An empty line keeps its height.
+                        Text(verbatim: line.value.isEmpty && line.label == nil ? " " : line.value).textSelection(.enabled)
+                    }
+                }
+            }
+            .font(.callout.monospaced())
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("approval-command")
+        } else if content.kind == .tool {
             Text(verbatim: content.body).font(.callout.monospaced()).textSelection(.enabled)
                 .accessibilityIdentifier("approval-command")
         } else {

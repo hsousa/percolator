@@ -73,6 +73,11 @@ import PercolatorProtocol
         #expect(MCPLaunch.registry.tools.map(\.name) == ToolRegistry.all().tools.map(\.name))
     }
 
+    /// #950: the apps name each tool from `PercolatorTool`; a tool missing there would show its raw id.
+    @Test func theAppsKnowEveryServedTool() {
+        #expect(MCPLaunch.registry.tools.map(\.name).sorted() == PercolatorTool.allCases.map(\.rawValue).sorted())
+    }
+
     // MARK: fold
 
     @Test(.timeLimit(.minutes(1)))

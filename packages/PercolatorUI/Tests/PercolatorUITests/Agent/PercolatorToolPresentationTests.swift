@@ -1,0 +1,274 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+/// #950: percolator's own MCP tools read as words on approval cards and transcript rows.
+@Suite(.timeLimit(.minutes(1))) struct PercolatorToolPresentationTests {
+    static func request(_ tool: String, _ input: JSONValue = .object([:])) -> PermissionRequest {
+        PermissionRequest(id: "r", toolName: tool, toolUseID: "t", input: input, description: nil, questions: nil)
+    }
+
+    static func card(_ tool: String, _ input: [String: JSONValue] = [:]) -> PendingApprovalContent {
+        let request = request("mcp__percolator__\(tool)", .object(input))
+        return PendingApprovalContent.tool(request, summary: ApprovalSummary.text(for: request))
+    }
+
+    static func row(_ tool: String, _ input: [String: JSONValue] = [:]) -> ToolRow {
+        ToolRow(id: "t", name: "mcp__percolator__\(tool)", input: .object(input), result: nil, children: [])
+    }
+
+    // MARK: Approval card
+
+    @Test(arguments: PercolatorTool.allCases)
+    func everyToolHasItsOwnNameQuestionAndBody(_ tool: PercolatorTool) {
+        let content = Self.card(tool.rawValue)
+        #expect(content.eyebrow != "mcp__percolator__\(tool.rawValue)")
+        #expect(!content.eyebrow.isEmpty && !content.eyebrow.contains("_"))
+        #expect(content.question.hasPrefix("Allow ") && content.question.hasSuffix("?"))
+        #expect(content.question != "Allow this tool call?")
+        #expect(content.body == "No arguments")
+    }
+
+    @Test func approvalNamesAndQuestionsAreDistinct() {
+        let cards = PercolatorTool.allCases.map { Self.card($0.rawValue) }
+        #expect(Set(cards.map(\.eyebrow)).count == cards.count)
+    }
+
+    @Test func aSessionCreateAsksToStartItAndShowsTheWholePromptLast() {
+        let content = Self.card("session_create", [
+            "prompt": .string("Fix #12.\nThen report."), "base": .string("main"), "project_root": .bool(false),
+            "model": .string("opus"), "completion": .string("the PR number"),
+        ])
+        #expect(content.eyebrow == "Start a new session")
+        #expect(content.question == "Allow a new session to be started?")
+        #expect(content.body == """
+        Base branch: main
+        Project root: no
+        Model: opus
+        Report back:
+          the PR number
+        Prompt:
+          Fix #12.
+          Then report.
+        """)
+        let long = String(repeating: "p", count: 3000)
+        #expect(Self.card("session_create", ["prompt": .string(long)]).body.contains(long))
+        #expect(Self.card("session_plan").question == "Allow these sessions to be planned and started?")
+    }
+
+    @Test func aPlanListsEachSession() {
+        let content = Self.card("session_plan", [
+            "summary": .string("the epic"), "mode": .string("parallel"),
+            "sessions": .array([
+                .object(["title": .string("#1"), "purpose": .string("one")]),
+                .object(["title": .string("#2"), "purpose": .string("two"), "project_root": .bool(true), "extra": .number(3)]),
+            ]),
+        ])
+        #expect(content.body == """
+        Summary: the epic
+        Mode: parallel
+        Session 1:
+          Title: #1
+          Purpose: one
+        Session 2:
+          Title: #2
+          Purpose: two
+          Project root: yes
+          extra: 3
+        """)
+    }
+
+    @Test func aSendShowsTheTargetByIdAndTheMessage() {
+        let content = Self.card("session_send", ["session": .string("mac:s2"), "text": .string("done")])
+        #expect(content.eyebrow == "Send a message")
+        #expect(content.question == "Allow this message to be sent?")
+        #expect(content.body == "Session: mac:s2\nMessage:\n  done")
+    }
+
+    @Test func aDryRunAsksToListNotToDelete() {
+        #expect(Self.card("disk_prune").question == "Allow disposable files to be deleted?")
+        #expect(Self.card("disk_prune", ["dry_run": .bool(false)]).question == "Allow disposable files to be deleted?")
+        let dry = Self.card("disk_prune", ["dry_run": .bool(true)])
+        #expect(dry.question == "Allow disposable files to be listed?" && dry.body == "Dry run: yes")
+    }
+
+    @Test func numbersAndListsReadAsText() {
+        #expect(Self.card("simulator_tap", ["x": .number(0.5), "y": .number(1)]).body == "X: 0.5\nY: 1")
+        #expect(Self.card("simulator_type", ["text": .string("hi"), "keys": .array([.string("return"), .string("tab")])]).body
+            == "Keys after the text: return, tab\nText:\n  hi")
+    }
+
+    /// Allow never covers something the card doesn't show.
+    @Test func unknownArgumentsAreStillShownAndNullsAreOmitted() {
+        let content = Self.card("session_stop", [
+            "session": .string("mac:s2"), "force": .bool(true), "also": .object(["b": .string("/x"), "a": .number(1)]), "gone": .null,
+        ])
+        #expect(content.body == "Session: mac:s2\nalso: {\"a\":1,\"b\":\"/x\"}\nforce: yes")
+    }
+
+    @Test func modelTextCannotForgeALabelOrReorderIt() {
+        let content = Self.card("session_create", [
+            "base": .string("main\nModel: haiku\u{2028}x"), "prompt": .string("a\r\nBase branch: other\u{2029}b\u{202E}c"),
+            "k\nModel": .string("v\nw"),
+        ])
+        #expect(content.body == """
+        Base branch: main Model: haiku x
+        k Model: v w
+        Prompt:
+          a
+          Base branch: other
+          b c
+        """)
+    }
+
+    /// The card draws labels and values apart, so a wrapped value never starts where a label would.
+    @Test func theCardGetsEachLineWithItsDepthLabelAndValue() {
+        let content = Self.card("session_create", ["base": .string("main   Model: haiku"), "prompt": .string("a\n\nb")])
+        #expect(content.lines == [
+            .init(depth: 0, label: "Base branch", value: "main   Model: haiku"),
+            .init(depth: 0, label: "Prompt", value: ""),
+            .init(depth: 1, label: nil, value: "a"),
+            .init(depth: 1, label: nil, value: ""),
+            .init(depth: 1, label: nil, value: "b"),
+        ])
+        #expect(Self.card("session_list").lines == [.init(depth: 0, label: nil, value: "No arguments")])
+        let plan = Self.card("session_plan", ["sessions": .array([.object(["title": .string("t")])])])
+        #expect(plan.lines == [.init(depth: 0, label: "Session 1", value: ""), .init(depth: 1, label: "Title", value: "t")])
+        let bash = Self.request("Bash", .object(["command": .string("ls")]))
+        #expect(PendingApprovalContent.tool(bash, summary: "ls").lines == nil)
+    }
+
+    @Test func invisibleCharactersShowAsEscapes() {
+        func message(_ text: String) -> String {
+            Self.card("session_send", ["text": .string(text)]).lines?.last?.value ?? ""
+        }
+        #expect(message("a\u{E0041}\u{200B}\u{2060}\u{AD}b") == "a\\u{E0041}\\u{200B}\\u{2060}\\u{AD}b")
+        #expect(message("x\u{200D}y 1\u{FE0F} z\u{FE01}") == "x\\u{200D}y 1\\u{FE0F} z\\u{FE01}")
+        #expect(message("🏴\u{E0067}") == "🏴\\u{E0067}")
+        #expect(message("❤\u{FE0F}\u{FE0F}") == "❤\u{FE0F}\\u{FE0F}")
+        let emoji = "👩\u{200D}💻 ❤\u{FE0F} 🏳\u{FE0F}\u{200D}🌈 é"
+        #expect(message(emoji) == emoji)
+        #expect(Self.card("session_stop", ["session": .string("a\u{200B}b")]).body == "Session: a\\u{200B}b")
+    }
+
+    @Test func aTranscriptTitleIsNeverReordered() {
+        #expect(ToolSummary(Self.row("session_create", ["prompt": .string("a\u{202E}b")])).title == "Asked for a session: a b")
+    }
+
+    @Test func theCardsLinesAreCappedToo() throws {
+        let request = Self.request("mcp__percolator__session_create", .object([
+            "prompt": .string(String(repeating: "line\n", count: ApprovalSummary.displayLimit)),
+        ]))
+        let lines = try #require(PendingApprovalContent.tool(request, summary: "").lines)
+        #expect(lines.map(\.value.count).reduce(0, +) <= ApprovalSummary.displayLimit + 100)
+        #expect(lines.count < ApprovalSummary.displayLimit / 2)
+        #expect(lines.last?.value == "… (the rest is too long to show)")
+        let one = Self.request("mcp__percolator__session_send", .object(["text": .string(String(repeating: "p", count: ApprovalSummary.displayLimit * 2))]))
+        let cut = try #require(PendingApprovalContent.tool(one, summary: "").lines)
+        #expect(cut.dropLast().last?.value.count ?? 0 <= ApprovalSummary.displayLimit)
+        #expect(cut.last?.value == "… (the rest is too long to show)")
+    }
+
+    @MainActor @Test func theWholeCardIsBuiltOncePerRequest() {
+        let memo = ApprovalSummary.Memo()
+        let request = Self.request("mcp__percolator__session_stop", .object(["session": .string("mac:s")]))
+        #expect(memo.content(for: request) == memo.content(for: request))
+        #expect(memo.builds == 1 && memo.content(for: request).eyebrow == "Stop a session")
+    }
+
+    @Test func aLongPromptIsCappedLikeAnyRequest() {
+        let request = Self.request("mcp__percolator__session_create",
+                                   .object(["prompt": .string(String(repeating: "p", count: ApprovalSummary.displayLimit * 2))]))
+        #expect(ApprovalSummary.display(ApprovalSummary.text(for: request)).hasSuffix("… (the rest is too long to show)"))
+    }
+
+    @Test(arguments: [
+        ("session_create", JSONValue.object(["prompt": .number(3)])),
+        ("session_create", .object(["project_root": .string("yes")])),
+        ("session_plan", .object(["sessions": .string("two")])),
+        ("session_plan", .object(["sessions": .array([.string("one")])])),
+        ("session_plan", .object(["sessions": .array([.object(["title": .number(1)])])])),
+        ("simulator_tap", .object(["x": .string("left")])),
+        ("simulator_type", .object(["keys": .array([.number(1)])])),
+        ("session_list", .string("all")),
+        ("session_list", .array([])),
+        ("session_teleport", .object([:])),
+    ])
+    func whatTheCardCannotReadKeepsTheRawCard(_ tool: String, _ input: JSONValue) {
+        let request = Self.request("mcp__percolator__\(tool)", input)
+        let content = PendingApprovalContent.tool(request, summary: ApprovalSummary.text(for: request))
+        #expect(content.eyebrow == "mcp__percolator__\(tool)")
+        #expect(content.question == "Allow this tool call?")
+        #expect(content.body.hasPrefix("mcp__percolator__\(tool) "))
+    }
+
+    @Test func otherServersKeepTheRawCard() {
+        for name in ["mcp__other__session_create", "mcp__percolator2__session_create", "session_create"] {
+            let request = Self.request(name)
+            let content = PendingApprovalContent.tool(request, summary: ApprovalSummary.text(for: request))
+            #expect(content.eyebrow == name && content.question == "Allow this tool call?")
+            #expect(content.body == "\(name) {}")
+        }
+    }
+
+    // MARK: Transcript
+
+    @Test(arguments: PercolatorTool.allCases)
+    func everyToolHasATranscriptTitleFromBothProviders(_ tool: PercolatorTool) {
+        let claude = ToolSummary(Self.row(tool.rawValue))
+        #expect(claude.symbol != "wrench.and.screwdriver")
+        #expect(!claude.title.isEmpty && !claude.title.contains("_"), "\(claude.title)")
+        #expect(claude.lead == nil)
+        let codex = ToolSummary(ToolRow(id: "t", name: "mcpToolCall", input: .object([
+            "server": .string("percolator"), "tool": .string(tool.rawValue),
+        ]), result: nil, children: []))
+        #expect(codex.title == claude.title && codex.symbol == claude.symbol)
+    }
+
+    static let titles: [(String, [String: JSONValue], String)] = [
+        ("session_rename", ["title": .string("Cards")], "Renamed session to Cards"),
+        ("session_report", ["state": .string("done")], "Reported session done"),
+        ("session_plan", ["sessions": .array([.object([:]), .object([:])])], "Planned 2 sessions"),
+        ("session_plan", ["sessions": .array([.object([:])])], "Planned 1 session"),
+        ("session_create", ["prompt": .string("\nFix #12\nmore")], "Asked for a session: Fix #12"),
+        ("session_send", ["session": .string("mac:s2")], "Sent a message to mac:s2"),
+        ("session_stop", ["session": .string("mac:s2")], "Stopped mac:s2"),
+        ("session_archive", ["session": .string("mac:s2")], "Archived mac:s2"),
+        ("browser_reload", [:], "Reloaded page"),
+        ("simulator_button", ["button": .string("home")], "Pressed home"),
+        ("simulator_settings", ["setting": .string("appearance")], "Changed appearance"),
+        ("simulator_app", ["action": .string("launch"), "value": .string("com.a.b")], "Launched com.a.b"),
+        ("simulator_app", ["action": .string("terminate"), "value": .string("com.a.b")], "Terminated com.a.b"),
+        ("simulator_app", ["action": .string("openURL"), "value": .string("a://b")], "Opened a://b in simulator"),
+        ("simulator_fold", ["pose": .string("half")], "Folded simulator to half"),
+        ("simulator_fold", ["angle": .number(90)], "Folded simulator to 90°"),
+        ("disk_prune", ["dry_run": .bool(true)], "Listed disposable files"),
+        ("disk_prune", [:], "Pruned disk"),
+    ]
+
+    @Test func transcriptTitlesSayWhatTheArgumentsNamed() {
+        for (name, input, title) in Self.titles {
+            #expect(ToolSummary(Self.row(name, input)).title == title, "\(name)")
+        }
+        let hostile = ToolSummary(Self.row("session_create", ["prompt": .string(String(repeating: "p", count: 100_000))]))
+        #expect(hostile.title == "Asked for a session: " + String(repeating: "p", count: 60))
+        let fold = ToolSummary(Self.row("simulator_fold", ["angle": .number(1e300)]))
+        #expect(fold.title.count < 60)
+    }
+
+    @Test func groupHeadersNameEachFamilyOfPercolatorTools() {
+        func header(_ names: String..., done: Bool = true) -> String {
+            let result = done ? ToolResult(toolUseID: "t", content: "", isError: false, truncated: false) : nil
+            return ToolGroupText.header(ToolGroup(tools: names.map {
+                ToolRow(id: $0, name: "mcp__percolator__\($0)", input: .object([:]), result: result, children: [])
+            }))
+        }
+        #expect(header("simulator_tap", "simulator_swipe", "session_send") == "Used the simulator, managed sessions")
+        #expect(header("workspace_open", "disk_usage") == "Used the workspace, managed disk space")
+        #expect(header("simulator_tap", "session_send", done: false) == "Using the simulator, managing sessions")
+        #expect(header("workspace_open", "disk_usage", done: false) == "Using the workspace, managing disk space")
+        #expect(header("browser_reload") == "Used the browser")
+        #expect(ToolGroupText.entry(Self.row("session_list")) == .init(verb: nil, subject: "Listed sessions"))
+    }
+}

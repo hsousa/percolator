@@ -6,7 +6,8 @@ import PercolatorProtocol
 public enum ToolGroupText {
     /// The kinds the header counts; calls of one kind share a phrase.
     enum Kind: Equatable, Sendable {
-        case command, read, edit, search, fetch, skill, image, todos, browser, other
+        case command, read, edit, search, fetch, skill, image, todos
+        case browser, simulator, workspace, sessions, disk, other
     }
 
     /// One entry line: `verb` drawn secondary (nil when the subject is a sentence of its own), `subject` primary.
@@ -24,7 +25,15 @@ public enum ToolGroupText {
     static let shownKinds = 3
 
     static func kind(of tool: ToolRow) -> Kind {
-        if let name = ToolSummary.percolatorTool(tool), ToolSummary.browserTools.contains(name) { return .browser }
+        if let family = ToolSummary.percolatorTool(tool)?.family {
+            return switch family {
+            case .browser: .browser
+            case .simulator: .simulator
+            case .workspace: .workspace
+            case .sessions: .sessions
+            case .disk: .disk
+            }
+        }
         switch tool.kind {
         case .command?: return .command
         case .read?: return .read
@@ -88,7 +97,7 @@ public enum ToolGroupText {
         case .fetch: (String(localized: "Fetching", bundle: #bundle), String(localized: "Fetched", bundle: #bundle))
         case .skill: (String(localized: "Running skill", bundle: #bundle), String(localized: "Ran skill", bundle: #bundle))
         case .image: (String(localized: "Viewing", bundle: #bundle), String(localized: "Viewed", bundle: #bundle))
-        case .todos, .browser, .other: nil
+        case .todos, .browser, .simulator, .workspace, .sessions, .disk, .other: nil
         }
         return running ? tenses?.present : tenses?.past
     }
@@ -133,11 +142,19 @@ public enum ToolGroupText {
             return one ? String(localized: "viewed an image", bundle: #bundle) : String(localized: "viewed \(count) images", bundle: #bundle)
         case (.image, true):
             return one ? String(localized: "viewing an image", bundle: #bundle) : String(localized: "viewing \(count) images", bundle: #bundle)
-        // Todo and browser calls are steps of one thing: no count.
+        // Todo and percolator calls are steps of one thing: no count.
         case (.todos, false): return String(localized: "updated todos", bundle: #bundle)
         case (.todos, true): return String(localized: "updating todos", bundle: #bundle)
         case (.browser, false): return String(localized: "used the browser", bundle: #bundle)
         case (.browser, true): return String(localized: "using the browser", bundle: #bundle)
+        case (.simulator, false): return String(localized: "used the simulator", bundle: #bundle)
+        case (.simulator, true): return String(localized: "using the simulator", bundle: #bundle)
+        case (.workspace, false): return String(localized: "used the workspace", bundle: #bundle)
+        case (.workspace, true): return String(localized: "using the workspace", bundle: #bundle)
+        case (.sessions, false): return String(localized: "managed sessions", bundle: #bundle)
+        case (.sessions, true): return String(localized: "managing sessions", bundle: #bundle)
+        case (.disk, false): return String(localized: "managed disk space", bundle: #bundle)
+        case (.disk, true): return String(localized: "managing disk space", bundle: #bundle)
         case (.other, false):
             return one ? String(localized: "used a tool", bundle: #bundle) : String(localized: "used \(count) tools", bundle: #bundle)
         case (.other, true):

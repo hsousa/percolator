@@ -2,7 +2,7 @@
 
 MCP server (stdio): an agent's session browser tabs, workspace layout, this Mac's simulators, its checkout's disk. Executable `Sources/percolator-mcp/main.swift` (thin). Deps: Protocol + Client only, never Core/Slots (`LayeringGuardTests.coreToolTargets`; Core's tests may import the kit). No third-party deps (ImageIO/CoreGraphics only in `ScreenshotFitter`).
 
-Recipe, new MCP tool: add to its `*Tools` enum + `ToolRegistry` (unique names); strict `Arguments` (object or null, unknown names refused, `null` = omitted, bad -> `isError`, nothing sent); a `ToolContext` method + `DaemonSession` impl choosing `resend`; update `MCPServerTests.browserToolNames`/`WorkspaceToolsTests.workspaceToolNames`/`DiskToolsTests.diskToolNames`, tool counts, `McpServerLaunch` hints (Core); tests in `Tests/PercolatorCoreTests/MCP/` with `FakeToolContext`. Needs a daemon request: it must pass `ToolScope.admits` (Core) and wire bump in Protocol.
+Recipe, new MCP tool: add to its `*Tools` enum + `ToolRegistry` (unique names); strict `Arguments` (object or null, unknown names refused, `null` = omitted, bad -> `isError`, nothing sent); a `ToolContext` method + `DaemonSession` impl choosing `resend`; update `MCPServerTests.browserToolNames`/`WorkspaceToolsTests.workspaceToolNames`/`DiskToolsTests.diskToolNames`, tool counts, `McpServerLaunch` hints (Core); a `PercolatorTool` case (Protocol, #950: the compiler then asks `PercolatorUI/Agent/PercolatorTools` for its transcript title and approval words; a new or retyped argument goes in `PercolatorApproval.fields`); tests in `Tests/PercolatorCoreTests/MCP/` with `FakeToolContext`. Needs a daemon request: it must pass `ToolScope.admits` (Core) and wire bump in Protocol.
 
 ## Server
 

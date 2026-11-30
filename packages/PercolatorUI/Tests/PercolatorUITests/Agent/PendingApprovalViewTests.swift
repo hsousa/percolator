@@ -50,6 +50,19 @@ import Testing
         await session.stop()
     }
 
+    /// #950: a percolator tool's lines draw apart; a long value wraps beside its label and the card grows.
+    @Test func aPercolatorToolCardDrawsItsLines() {
+        func card(_ base: String) -> PendingApprovalCard {
+            let request = PermissionRequest(id: "p", toolName: "mcp__percolator__session_create", toolUseID: "t2",
+                                            input: .object(["base": .string(base), "prompt": .string("a\n\nb")]),
+                                            description: nil, questions: nil)
+            return PendingApprovalCard(content: .tool(request, summary: ""), canAct: true, bindsShortcuts: false, deny: {}, allow: {})
+        }
+        let short = height(of: card("main"))
+        #expect(short > 100)
+        #expect(height(of: card(String(repeating: "word ", count: 80))) > short)
+    }
+
     @Test func aPlanAnswerIsSentAndMarksNoCallButAHeldAnswerDoes() async throws {
         let session = await liveSession(calls: [call("sp1", "mcp__p__session_create"), call("se1", "mcp__p__session_send")])
         var answered: [String] = []

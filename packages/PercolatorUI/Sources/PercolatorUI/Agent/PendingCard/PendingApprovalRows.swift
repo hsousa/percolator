@@ -12,7 +12,7 @@ struct PendingToolApprovalRow: View {
     var body: some View {
         let session = host.session
         PendingApprovalCard(
-            content: .tool(request, summary: summary.display(for: request)),
+            content: summary.content(for: request),
             canAct: !session.respondingTo.contains(request.id),
             bindsShortcuts: PendingShortcuts.binds(requestID: request.id, pending: session.pendingRequests,
                                                    composerFocused: host.composerFocused, surfaceHasFocus: host.surfaceHasFocus),

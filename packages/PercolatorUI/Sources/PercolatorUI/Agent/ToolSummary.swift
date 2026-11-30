@@ -211,117 +211,22 @@ public struct ToolSummary: Equatable, Sendable {
     /// (`ToolLayout`).
     static func opensExpanded(_ tool: ToolRow) -> Bool {
         if tool.denial != nil { return true }
-        guard let name = percolatorTool(tool), browserTools.contains(name) else { return false }
-        return name == "browser_screenshot" && tool.result?.images?.isEmpty == false
+        return percolatorTool(tool) == .browserScreenshot && tool.result?.images?.isEmpty == false
     }
 
-    /// The percolator MCP server's browser tools (#258, #318): Claude names them `mcp__percolator__<tool>`, Codex reports
-    /// an `mcpToolCall` item with `server`/`tool`. Anything else (other servers, unknown tool names) is not one.
-    static let browserTools: Set<String> = [
-        "browser_open", "browser_list", "browser_snapshot", "browser_click", "browser_type", "browser_press_key",
-        "browser_scroll", "browser_wait_for", "browser_navigate", "browser_back", "browser_forward", "browser_screenshot",
-    ]
-
-    /// Longest ref, key or place a title shows; the arguments are the model's, so unbounded.
-    private static let browserTitleLimit = 20
-    private static let browserPlaceLimit = 60
-
-    /// The percolator MCP server's workspace tools (#67), named like the browser tools.
-    private static let workspaceTools: Set<String> = [
-        "workspace_layout", "workspace_open", "workspace_close", "workspace_move", "workspace_reveal", "workspace_region",
-    ]
-
-    /// Symbol, title and whether it expands, for the percolator MCP server's browser and workspace tools; nil otherwise.
-    private static func percolatorSummary(_ tool: ToolRow) -> (String, String, Bool)? {
-        guard let name = percolatorTool(tool) else { return nil }
-        if browserTools.contains(name) {
-            let expands = name == "browser_screenshot" && tool.result?.images?.isEmpty == false
-            return ("globe", browserTitle(name, input: tool.input), expands)
-        }
-        if workspaceTools.contains(name) { return ("rectangle.split.3x1", workspaceTitle(name, input: tool.input), false) }
-        return nil
-    }
-
-    /// The tool name of a percolator MCP server call, either provider's shape; nil for any other tool.
-    static func percolatorTool(_ tool: ToolRow) -> String? {
-        if tool.name == "mcpToolCall" {
-            guard tool.input["server"]?.stringValue == "percolator" else { return nil }
-            return tool.input["tool"]?.stringValue
-        }
-        guard tool.name.hasPrefix("mcp__percolator__") else { return nil }
-        return String(tool.name.dropFirst("mcp__percolator__".count))
-    }
-
-    private static func workspaceTitle(_ tool: String, input: JSONValue) -> String {
-        let arguments = input["arguments"] ?? input
-        func value(_ name: String) -> String? { arguments[name]?.stringValue.map { oneLine($0, limit: browserTitleLimit) } }
-        let tab = value("tab")
-        let region = value("region")
-        switch tool {
-        case "workspace_layout": return String(localized: "Read workspace", bundle: #bundle)
-        case "workspace_open":
-            return value("kind").map { String(localized: "Opened \($0)", bundle: #bundle) } ?? String(localized: "Opened tab", bundle: #bundle)
-        case "workspace_close":
-            return tab.map { String(localized: "Closed \($0)", bundle: #bundle) } ?? String(localized: "Closed tab", bundle: #bundle)
-        case "workspace_move":
-            guard let tab else { return String(localized: "Moved tab", bundle: #bundle) }
-            return region.map { String(localized: "Moved \(tab) to \($0)", bundle: #bundle) } ?? String(localized: "Moved \(tab)", bundle: #bundle)
-        case "workspace_reveal":
-            return tab.map { String(localized: "Showed \($0)", bundle: #bundle) } ?? String(localized: "Showed tab", bundle: #bundle)
-        case "workspace_region":
-            guard let region else { return String(localized: "Changed region", bundle: #bundle) }
-            return switch arguments["collapsed"]?.boolValue {
-            case true?: String(localized: "Collapsed \(region)", bundle: #bundle)
-            case false?: String(localized: "Showed \(region)", bundle: #bundle)
-            case nil: String(localized: "Resized \(region)", bundle: #bundle)
-            }
-        default: return tool
-        }
-    }
-
-    /// A model-supplied value as one title line: control characters and line breaks become spaces, then capped.
-    private static func oneLine(_ value: String, limit: Int) -> String {
+    /// A model-supplied value as one title line: control characters, line breaks and bidirectional overrides become
+    /// spaces, then capped.
+    static func oneLine(_ value: String, limit: Int) -> String {
         let flat = String(String.UnicodeScalarView(value.unicodeScalars.map {
             $0.properties.generalCategory == .control || $0.properties.generalCategory == .lineSeparator
-                || $0.properties.generalCategory == .paragraphSeparator ? " " : $0
+                || $0.properties.generalCategory == .paragraphSeparator || $0.properties.isBidiControl ? " " : $0
         }))
         return String(flat.prefix(limit))
     }
 
-    private static func browserTitle(_ tool: String, input: JSONValue) -> String {
-        // Codex's `mcpToolCall` nests the tool's arguments under `arguments`; Claude's input is the arguments.
-        let arguments = input["arguments"] ?? input
-        let ref = arguments["ref"]?.stringValue.map { oneLine($0, limit: browserTitleLimit) }
-        // A local file (ADR 0022: `browser_open` `path`, or a file:// address) is named by its file.
-        let place = (arguments["url"]?.stringValue.map { BrowserURL.hostAndPort($0) ?? TabPresentation.localFileName($0) ?? $0 }
-            ?? arguments["path"]?.stringValue.map { fileName($0) })
-            .map { oneLine($0, limit: browserPlaceLimit) }
-        switch tool {
-        case "browser_open":
-            return place.map { String(localized: "Opened \($0)", bundle: #bundle) } ?? String(localized: "Opened page", bundle: #bundle)
-        case "browser_navigate":
-            return place.map { String(localized: "Went to \($0)", bundle: #bundle) } ?? String(localized: "Went to page", bundle: #bundle)
-        case "browser_list": return String(localized: "Listed tabs", bundle: #bundle)
-        case "browser_snapshot": return String(localized: "Read page", bundle: #bundle)
-        case "browser_click":
-            return ref.map { String(localized: "Clicked \($0)", bundle: #bundle) } ?? String(localized: "Clicked", bundle: #bundle)
-        case "browser_type":
-            return ref.map { String(localized: "Typed into \($0)", bundle: #bundle) } ?? String(localized: "Typed", bundle: #bundle)
-        case "browser_press_key":
-            let key = arguments["key"]?.stringValue.map { oneLine($0, limit: browserTitleLimit) }
-            return key.map { String(localized: "Pressed \($0)", bundle: #bundle) } ?? String(localized: "Pressed key", bundle: #bundle)
-        case "browser_scroll": return String(localized: "Scrolled page", bundle: #bundle)
-        case "browser_wait_for": return String(localized: "Waited for page", bundle: #bundle)
-        case "browser_back": return String(localized: "Went back", bundle: #bundle)
-        case "browser_forward": return String(localized: "Went forward", bundle: #bundle)
-        case "browser_screenshot": return String(localized: "Took screenshot", bundle: #bundle)
-        default: return tool
-        }
-    }
-
     private static func fileName(_ path: JSONValue?) -> String { fileName(path?.stringValue) }
 
-    private static func fileName(_ path: String?) -> String {
+    static func fileName(_ path: String?) -> String {
         guard let path else { return "" }
         return (path as NSString).lastPathComponent
     }

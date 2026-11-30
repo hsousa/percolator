@@ -16,6 +16,8 @@ struct PendingApprovalContent: Equatable {
     var secondary: String?
     /// The request itself: monospace for a tool, quoted for a spawn plan's sessions or a held message.
     var body = ""
+    /// A percolator tool's request (#950), drawn line by line instead of `body`.
+    var lines: [PercolatorApproval.Line]?
     /// A closing line under the request (what a spawn plan's Allow covers).
     var footnote: String?
     var denyTitle = ""
@@ -26,7 +28,8 @@ struct PendingApprovalContent: Equatable {
     var denyID = ""
 
     static func tool(_ request: PermissionRequest, summary: String) -> Self {
-        let question: String = switch request.toolName {
+        let percolator = PercolatorApproval(request)
+        let generic: String = switch request.toolName {
         case "Bash": String(localized: "Allow this command?", bundle: #bundle)
         case "Edit", "MultiEdit", "NotebookEdit": String(localized: "Allow this edit?", bundle: #bundle)
         case "Write": String(localized: "Allow this write?", bundle: #bundle)
@@ -34,7 +37,8 @@ struct PendingApprovalContent: Equatable {
         default: String(localized: "Allow this tool call?", bundle: #bundle)
         }
         return Self(
-            kind: .tool, eyebrow: request.toolName, question: question, secondary: request.description, body: summary,
+            kind: .tool, eyebrow: percolator?.name ?? request.toolName, question: percolator?.question ?? generic, secondary: request.description, body: summary,
+            lines: percolator.map { ApprovalSummary.display($0.lines) },
             denyTitle: String(localized: "Deny", bundle: #bundle), allowTitle: String(localized: "Allow", bundle: #bundle),
             cardID: "approval-card", allowID: "approval-allow", denyID: "approval-deny"
         )

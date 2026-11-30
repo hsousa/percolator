@@ -205,7 +205,7 @@ extension ManagerFixture {
         let agent = try #require(await reloaded.session(session.id)?.agents[0])
         #expect(agent.settings == pick)
         #expect(agent.effective == AgentSettings(model: "opus", effort: "max", permissionMode: "default"))
-        // The project default lives in the User layer file, not in project.json.
+        // The project default lives in the User layer file, not in the project row.
         #expect(ManagerFixture.value(.effort, in: f.repo.appending(path: ".percolator.local.json")) == "max")
 
         let cleared = try await f.manager.setAgentSettings(SetAgentSettingsParams(agentID: session.agents[0].id, settings: AgentSettings()))

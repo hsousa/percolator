@@ -540,9 +540,7 @@ actor RecordingNamer: SessionNaming {
         defer { f.temp.remove() }
         _ = try await Git().run(["branch", "feature/login"], in: f.repo)
         let project = try await project(f)
-        let directory = f.paths.projectDirectory(project.id)
-        #expect(chmod(directory.path, 0o500) == 0)
-        defer { chmod(directory.path, 0o700) }
+        try StateRows.failWrites(f.paths, of: "session")
 
         await #expect(throws: (any Error).self) {
             try await create(f, project, name: "Login", workspace: .existingBranch(name: "feature/login"))

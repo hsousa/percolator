@@ -210,16 +210,15 @@ import PercolatorProtocol
         #expect(back.effectiveLayout.region(of: .preview(opened.id)) == .side)
     }
 
-    @Test func anOlderOrHostileSessionsFileLoads() async throws {
+    @Test func anOlderOrHostileSessionRowLoads() async throws {
         let rig = try await Rig.make()
         defer { rig.remove() }
         let opened = try tab(await rig.open("a.md"))
         await rig.f.store.flush()
-        let file = rig.f.paths.projectDirectory(rig.session.projectID).appending(path: "sessions.json")
-        let original = try Data(contentsOf: file)
+        let original = try #require(try StateRows.sessionJSON(rig.f.paths, rig.session.id))
 
         // Older daemon: no field at all.
-        try rewrite(file, from: original) { entry in entry.removeValue(forKey: "previewTabs") }
+        try rewrite(rig, from: original) { entry in entry.removeValue(forKey: "previewTabs") }
         let older = StateStore(paths: rig.f.paths, hub: EventHub())
         _ = try await older.load()
         let loaded = try #require(await older.session(rig.session.id))
@@ -229,7 +228,7 @@ import PercolatorProtocol
         // Hostile: a repeated id, an entry without a path, a tab the layout doesn't place, a placed surface with no tab.
         let ghost = "\(ManagerFixture.host):ghost"
         let stray = "\(ManagerFixture.host):stray"
-        try rewrite(file, from: original) { entry in
+        try rewrite(rig, from: original) { entry in
             entry["previewTabs"] = [
                 ["id": opened.id.description, "path": "a.md"], ["id": opened.id.description, "path": "other.md"],
                 ["id": "\(ManagerFixture.host):nopath"], ["id": stray, "path": "s.md"],
@@ -248,13 +247,12 @@ import PercolatorProtocol
         #expect(surfaces.filter { if case .preview = $0 { true } else { false } } == [.preview(opened.id)])
     }
 
-    private func rewrite(_ file: URL, from original: Data, _ edit: (inout [String: Any]) -> Void) throws {
-        var object = try #require(try JSONSerialization.jsonObject(with: original) as? [String: Any])
-        object["sessions"] = try #require(object["sessions"] as? [[String: Any]]).map { entry -> [String: Any] in
-            var copy = entry
-            edit(&copy)
-            return copy
-        }
-        try JSONSerialization.data(withJSONObject: object).write(to: file)
+    private func rewrite(_ rig: Rig, from original: String, _ edit: (inout [String: Any]) -> Void) throws {
+        var entry = try #require(try JSONSerialization.jsonObject(with: Data(original.utf8)) as? [String: Any])
+        edit(&entry)
+        let json = try #require(String(data: try JSONSerialization.data(withJSONObject: entry), encoding: .utf8))
+        try StateRows.seedRaw(
+            rig.f.paths, session: (id: rig.session.id.description, projectID: rig.session.projectID.description, json: json)
+        )
     }
 }

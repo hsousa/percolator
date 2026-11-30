@@ -2,6 +2,7 @@ import Foundation
 import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
+@_spi(Testing) import PercolatorStore
 
 /// Startup migration (#248): an older daemon's `Project.tint`/`agentDefaults` move to the User layer
 /// (`.percolator.local.json`, or `Project.userSettings` outside git or when the file can't be written).
@@ -15,7 +16,6 @@ import Testing
 
         var localFile: URL { folder.appending(path: ConfigLoader.localFileName) }
         var sharedFile: URL { folder.appending(path: ConfigLoader.repositoryFileName) }
-        var projectFile: URL { paths.projectDirectory(projectID).appending(path: "project.json") }
 
         static func make(
             git: Bool = true, tint: String? = nil, agentDefaults: AgentSettings? = nil, userSettings: ProjectUserSettings? = nil
@@ -41,14 +41,13 @@ import Testing
             }
             let legacy = Legacy(temp: temp, paths: paths, folder: folder, projectID: project.id)
             // Write the legacy keys by hand, the way an older daemon did (independent of `Project.encode`).
-            var file = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: legacy.projectFile)) as? [String: Any])
-            var object = try #require(file["project"] as? [String: Any])
+            var object = try #require(try JSONSerialization.jsonObject(with: Data(legacy.projectJSON().utf8)) as? [String: Any])
             if let tint { object["tint"] = tint }
             if let agentDefaults {
                 object["agentDefaults"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(agentDefaults))
             }
-            file["project"] = object
-            try JSONSerialization.data(withJSONObject: file).write(to: legacy.projectFile)
+            let json = try #require(String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8))
+            try StateRows.seedRaw(paths, project: (id: project.id.description, json: json))
             return legacy
         }
 
@@ -62,15 +61,19 @@ import Testing
         }
 
         func local() throws -> [String: Any] {
-            try #require(JSONSerialization.jsonObject(with: Data(contentsOf: localFile)) as? [String: Any])
+            try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: localFile)) as? [String: Any])
         }
 
         func localValue(_ section: String, _ key: String) throws -> String? {
             (try local()[section] as? [String: Any])?[key] as? String
         }
 
+        /// The project's stored payload text.
         func projectJSON() throws -> String {
-            try String(contentsOf: projectFile, encoding: .utf8)
+            let database = try DaemonDatabase.open(at: paths.databaseFile)
+            defer { try? database.close() }
+            let row = try #require(try database.read { try $0.projects() }.first { $0.id == projectID.description })
+            return String(decoding: row.json, as: UTF8.self)
         }
     }
 
@@ -307,7 +310,7 @@ extension SettingsMigrationTests {
         await f.manager.migrateLegacySettings()
         let stored = try #require(await f.store.project(project.id))
         let local = f.repo.appending(path: ConfigLoader.localFileName)
-        let json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: local)) as? [String: Any])
+        let json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: local)) as? [String: Any])
         #expect((json["appearance"] as? [String: Any])?["tint"] as? String == "#123456")
         #expect(json["agent"] == nil)
         #expect(stored.userSettings == ProjectUserSettings(model: "opus", effort: "high"))

@@ -254,11 +254,12 @@ public final class Daemon: Sendable {
     ) async throws {
         let (instanceLock, hostID) = try Self.claimHome(paths)
         let hub = EventHub()
-        let store = StateStore(paths: paths, hub: hub)
+        // Once, shared by every store on it. Off the cooperative pool: `quick_check`, migrations, maybe a backup restore
+        // read the whole file.
+        let opened = await BlockingIO.runToCompletion { DaemonDatabaseOpening.open(paths: paths, now: Date()) }
+        let store = StateStore(paths: paths, hub: hub, database: opened.database, recovered: opened.recovery != nil)
         try await store.load()
-        let owners = ConversationLog.owners(in: store)
-        // Off the cooperative pool: `quick_check`, migrations, maybe a backup restore read the whole file.
-        let conversations = await BlockingIO.runToCompletion { ConversationLog.open(paths: paths, owner: owners) }
+        let conversations = ConversationLog(opened: opened, owner: ConversationLog.owners(in: store))
         let database = conversations.database
         let attachmentService = AttachmentService.make(paths: paths, host: hostID, sessions: store)
         let accounts = await Self.loadAccounts(paths: paths, database: database, store: store)

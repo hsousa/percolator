@@ -187,15 +187,14 @@ import Testing
 
     // MARK: Save failure
 
-    /// A read-only project directory makes the store's atomic write fail.
-    static func readOnly(_ f: ManagerFixture, _ id: ProjectID) throws -> URL {
-        let directory = f.paths.projectDirectory(id)
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
-        return directory
+    /// Makes the store's project row writes fail (`StateRows.failWrites`).
+    static func readOnly(_ f: ManagerFixture, _ id: ProjectID) throws -> PercolatorPaths {
+        try StateRows.failWrites(f.paths, of: "project")
+        return f.paths
     }
 
-    static func restore(_ directory: URL) {
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+    static func restore(_ paths: PercolatorPaths) {
+        try? StateRows.allowWrites(paths, of: "project")
     }
 
     private func expectCode(_ code: ProtocolError.Code, _ body: () async throws -> Project) async {

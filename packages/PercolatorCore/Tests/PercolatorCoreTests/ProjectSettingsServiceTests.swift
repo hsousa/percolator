@@ -2,6 +2,7 @@ import Foundation
 import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
+@_spi(Testing) import PercolatorStore
 
 /// `ProjectSettingsService`: settings computed from the layers, kept in memory by `StateStore`, never on disk (#248).
 @Suite(.timeLimit(.minutes(1))) struct ProjectSettingsServiceTests {
@@ -16,7 +17,10 @@ import Testing
     }
 
     static func projectJSON(_ f: ManagerFixture, _ id: ProjectID) throws -> String {
-        try String(contentsOf: f.paths.projectDirectory(id).appending(path: "project.json"), encoding: .utf8)
+        let database = try DaemonDatabase.open(at: f.paths.databaseFile)
+        defer { try? database.close() }
+        let row = try #require(try database.read { try $0.projects() }.first { $0.id == id.description })
+        return String(decoding: row.json, as: UTF8.self)
     }
 
     // MARK: Compute

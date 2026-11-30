@@ -89,15 +89,13 @@ import PercolatorProtocol
         #expect(back.simulatorTabs == [SimulatorTab(id: id, udid: SimulatorTabsTests.phone)])
         #expect(back.effectiveLayout.region(of: .simulator(id)) == .side)
 
-        let file = f.paths.projectDirectory(session.projectID).appending(path: "sessions.json")
-        var object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        let stripped = try #require(object["sessions"] as? [[String: Any]]).map { entry -> [String: Any] in
-            var copy = entry
-            copy.removeValue(forKey: "simulatorTabs")
-            return copy
-        }
-        object["sessions"] = stripped
-        try JSONSerialization.data(withJSONObject: object).write(to: file)
+        let stored = try #require(try StateRows.sessionJSON(f.paths, session.id))
+        var entry = try #require(try JSONSerialization.jsonObject(with: Data(stored.utf8)) as? [String: Any])
+        entry.removeValue(forKey: "simulatorTabs")
+        let json = try #require(String(data: try JSONSerialization.data(withJSONObject: entry), encoding: .utf8))
+        try StateRows.seedRaw(
+            f.paths, session: (id: session.id.description, projectID: session.projectID.description, json: json)
+        )
 
         let older = StateStore(paths: f.paths, hub: EventHub())
         _ = try await older.load()

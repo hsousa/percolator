@@ -2,6 +2,7 @@ import Foundation
 import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
+@_spi(Testing) import PercolatorStore
 
 /// #750: the worktree pool's settings keys (`project.updateSetting`), the cap following them, `project.emptyWorktreePool`
 /// and the counts on `Project.worktreePool`.
@@ -314,8 +315,10 @@ import Testing
         // A later stored change keeps the live counts.
         _ = try await r.manager.renameProject(ProjectRenameParams(projectID: r.project.id, name: "Renamed"))
         #expect(await r.f.store.project(r.project.id)?.worktreePool == WorktreePoolCounts(free: 1, held: 0))
-        let file = r.f.paths.projectDirectory(r.project.id).appending(path: "project.json")
-        #expect(ManagerFixture.text(file)?.contains("worktreePool") == false)
+        let database = try DaemonDatabase.open(at: r.f.paths.databaseFile)
+        defer { try? database.close() }
+        let row = try #require(try database.read { try $0.projects() }.first { $0.id == r.project.id.description })
+        #expect(!String(decoding: row.json, as: UTF8.self).contains("worktreePool"))
     }
 
     @Test func reconcileAtStartupPublishesTheCounts() async throws {

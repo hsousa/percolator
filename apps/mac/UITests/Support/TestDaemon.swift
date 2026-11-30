@@ -14,6 +14,7 @@ enum HarnessError: Error, CustomStringConvertible {
     case timedOut(String)
     case noRootSession(String)
     case listenerFailed(String)
+    case stateDatabase(String)
 
     var description: String {
         switch self {
@@ -25,6 +26,7 @@ enum HarnessError: Error, CustomStringConvertible {
         case .timedOut(let what): "timed out waiting for \(what)"
         case .noRootSession(let project): "the seeded root session of \(project) is missing"
         case .listenerFailed(let what): "\(what) failed to listen"
+        case .stateDatabase(let sql): "sqlite3 failed on the daemon database: \(sql.prefix(120))"
         }
     }
 }
@@ -762,6 +764,21 @@ final class TestDaemon: @unchecked Sendable {
         try git(["add", "README.md"], in: repo)
         try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial"], in: repo)
         return repo
+    }
+
+    /// Runs `sqlite3` on the home's daemon database (`ProviderStateEditing`: the state rows); its output.
+    func sqlite(_ sql: String) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = ["-batch", "-noheader", home.appending(path: "daemon.sqlite").path, sql]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw HarnessError.stateDatabase(sql) }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// Runs `git` in `directory` (a suite shaping its seeded repo: commits, ignores).

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
+@_spi(Testing) import PercolatorStore
 
 /// ADR 0020 (#893): a project has no home session. `project.add` makes none, nothing recreates one, every session is
 /// ordinary; an older `homeSessionID` is ignored and a stored `.home` tab is dropped on load.
@@ -20,14 +21,23 @@ import PercolatorProtocol
         return store
     }
 
-    /// Writes `homeSessionID` into the project's `project.json`, as a daemon before #893 left it.
+    /// Writes `homeSessionID` into the project's stored payload, as a daemon before #893 left it.
     static func writeStoredHome(_ id: SessionID, of projectID: ProjectID, paths: PercolatorPaths) throws {
-        let file = paths.projectDirectory(projectID).appending(path: "project.json")
-        var object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        var project = try #require(object["project"] as? [String: Any])
-        project["homeSessionID"] = id.description
-        object["project"] = project
-        try JSONSerialization.data(withJSONObject: object).write(to: file)
+        let encoder = PercolatorJSON.encoder()
+        encoder.userInfo[.persistsLegacyProjectSettings] = true
+        let stored = try #require(try StateRows.projects(paths).first { $0.id == projectID })
+        var object = try #require(try JSONSerialization.jsonObject(with: encoder.encode(stored)) as? [String: Any])
+        object["homeSessionID"] = id.description
+        let json = try #require(String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8))
+        try StateRows.seedRaw(paths, project: (id: projectID.description, json: json))
+    }
+
+    /// The project's stored payload text.
+    private static func storedProjectJSON(_ projectID: ProjectID, paths: PercolatorPaths) throws -> String {
+        let database = try DaemonDatabase.open(at: paths.databaseFile)
+        defer { try? database.close() }
+        let row = try #require(try database.read { try $0.projects() }.first { $0.id == projectID.description })
+        return String(decoding: row.json, as: UTF8.self)
     }
 
     /// A root session as an older daemon stored its home: named `name`, its layout leading with a Home tab.
@@ -112,8 +122,8 @@ import PercolatorProtocol
         #expect(await store.sessions(in: project.id).map(\.id) == [home.id])
         // Written back without the key once the project is saved again.
         _ = try await store.updateProject(project.id) { $0.name = "snout two" }
-        let file = f.paths.projectDirectory(project.id).appending(path: "project.json")
-        #expect(try !String(contentsOf: file, encoding: .utf8).contains("homeSessionID"))
+        await store.flush()
+        #expect(try !Self.storedProjectJSON(project.id, paths: f.paths).contains("homeSessionID"))
     }
 
     @Test func otherUnknownTabsSurviveTheLoad() async throws {

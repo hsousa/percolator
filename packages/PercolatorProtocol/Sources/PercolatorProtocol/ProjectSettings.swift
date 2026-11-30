@@ -436,7 +436,7 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
 }
 
 /// The User layer when it can't live in `.percolator.local.json` (a non-git project, or a migration whose write
-/// failed). Persisted in `project.json`. Added in 49 (#248).
+/// failed). Persisted in the project row. Added in 49 (#248).
 public struct ProjectUserSettings: Codable, Hashable, Sendable {
     public var tint: String?
     public var icon: ProjectIcon?

@@ -29,7 +29,7 @@ public struct EntityRow: Sendable, Equatable {
 public final class EntityWriter {
     private let db: Database
 
-    fileprivate init(_ db: Database) {
+    init(_ db: Database) {
         self.db = db
     }
 

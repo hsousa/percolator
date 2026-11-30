@@ -446,10 +446,8 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let (project, session) = try await worktreeSession(f)
-        // A read-only project directory makes the store's atomic write fail after git renamed the branch.
-        let directory = f.paths.projectDirectory(project.id)
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        // Failing session writes make the store's save fail after git renamed the branch.
+        try StateRows.failWrites(f.paths, of: "session")
 
         await expectCode(.internalError) { try await f.manager.renameSession(SessionRenameParams(sessionID: session.id, branch: "unsaved")) }
         #expect(try await exists(f, "temp"))

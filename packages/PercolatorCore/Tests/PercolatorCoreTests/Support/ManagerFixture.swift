@@ -64,8 +64,11 @@ struct ManagerFixture {
         let hub = EventHub()
         let store = StateStore(paths: paths, hub: hub, upsertWindow: upsertWindow)
         let home = temp.url.path
-        let conversations = recordConversations ? ConversationLog.open(paths: paths, owner: ConversationLog.owners(in: store)) : nil
-        let database = try conversations?.database ?? testDatabase(in: paths.root)
+        // One pool for every store, as in the daemon: the state store's.
+        let database = try store.database ?? testDatabase(in: paths.root)
+        let conversations = recordConversations
+            ? ConversationLog(database: database, backups: paths.databaseBackupsRoot, problem: nil, owner: ConversationLog.owners(in: store))
+            : nil
         let accounts = AccountStore(
             root: paths.accountsRoot, database: database, sharedClaudeDirectory: claudeHome, sharedClaudeJSON: temp.url.appending(path: "claude.json"),
             sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PercolatorProtocol
+import PercolatorStore
 @testable import PercolatorCore
 
 @Suite(.timeLimit(.minutes(1))) struct StateStoreTests {
@@ -31,7 +32,7 @@ import PercolatorProtocol
         #expect(await reloaded.projects == [project])
         #expect(await reloaded.sessions(in: project.id).map(\.name) == ["a", "b"])
         #expect(await reloaded.snapshot.sessions.count == 2)
-        #expect(FileManager.default.fileExists(atPath: paths.projectDirectory(project.id).appending(path: "sessions.json").path))
+        #expect(try StateRows.sessions(paths).map(\.name).sorted() == ["a", "b"])
     }
 
     @Test func projectsWithTheSameNameAreOrderedByID() async throws {
@@ -209,7 +210,7 @@ import PercolatorProtocol
         #expect(await store.updateGit(SessionID(host: session.id.host, local: "gone")) { $0.additions = 1 } == nil)
     }
 
-    /// `Session.git` is derived: it goes out to clients but never reaches sessions.json.
+    /// `Session.git` is derived: it goes out to clients but never reaches its row.
     @Test(.timeLimit(.minutes(1))) func setGitPublishesButDoesNotPersist() async throws {
         let (temp, paths, hub, store) = try makeStore()
         defer { temp.remove() }
@@ -217,8 +218,7 @@ import PercolatorProtocol
         try await store.addProject(at: project.path) { project }
         let session = makeSession("a", project: project.id, at: 1)
         try await store.insert(session)
-        let sessionsFile = paths.projectDirectory(project.id).appending(path: "sessions.json")
-        let before = try Data(contentsOf: sessionsFile)
+        let before = try StateRows.sessionJSON(paths, session.id)
         let events = hub.subscribe()
 
         let summary = GitSummary(branch: "main", additions: 3, deletions: 1, dirtyFiles: 2)
@@ -226,7 +226,8 @@ import PercolatorProtocol
         #expect(published?.git == summary)
         #expect(await store.session(session.id)?.git == summary)
         #expect(try await store.setGit(session.id, summary) == nil) // unchanged: nothing published
-        #expect(try Data(contentsOf: sessionsFile) == before)
+        await store.flush()
+        #expect(try StateRows.sessionJSON(paths, session.id) == before)
 
         var iterator = events.makeAsyncIterator()
         var expected = session
@@ -254,10 +255,12 @@ import PercolatorProtocol
         let updated = try await store.updateSession(session.id) { $0.name = "renamed" }
         #expect(updated.git?.additions == 1) // memory keeps it
         await store.flush()
-        let text = try String(contentsOf: paths.projectDirectory(project.id).appending(path: "sessions.json"), encoding: .utf8)
+        let text = try #require(try StateRows.sessionJSON(paths, session.id))
         #expect(text.contains("renamed"))
-        #expect(!text.contains("\"git\""))
-        #expect(!text.contains("additions"))
+        for stored in [text, try #require(try StateRows.sessionJSON(paths, other.id))] {
+            #expect(!stored.contains("\"git\""))
+            #expect(!stored.contains("additions"))
+        }
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         try await reloaded.load()
@@ -289,7 +292,7 @@ import PercolatorProtocol
         await #expect(throws: StateError.unknownSession(id)) { try await store.setGit(id, nil) }
     }
 
-    /// Files written before fractional-second dates (#36) carry whole-second timestamps; they load unchanged.
+    /// Payloads with whole-second timestamps (older encoders, #36) load unchanged.
     @Test func loadsSessionsWrittenWithWholeSecondDates() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }
@@ -297,10 +300,10 @@ import PercolatorProtocol
         try await store.addProject(at: project.path) { project }
         let sessions = [makeSession("a", project: project.id, at: 100), makeSession("b", project: project.id, at: 200)]
         for session in sessions { try await store.insert(session) }
-        let file = paths.projectDirectory(project.id).appending(path: "sessions.json")
-        let written = try String(contentsOf: file, encoding: .utf8)
-        #expect(written.contains(".000Z"))
-        try Data(written.replacingOccurrences(of: ".000Z", with: "Z").utf8).write(to: file)
+        for session in sessions {
+            #expect(try StateRows.sessionJSON(paths, session.id)?.contains(".000Z") == true)
+            try StateRows.editSessionText(paths, session.id) { $0.replacingOccurrences(of: ".000Z", with: "Z") }
+        }
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         let issues = try await reloaded.load()
@@ -308,7 +311,7 @@ import PercolatorProtocol
         #expect(await reloaded.sessions(in: project.id) == sessions)
     }
 
-    /// Sessions created in the same instant come back in id order from `sessions(in:)`, `snapshot` and the persisted file.
+    /// Sessions created in the same instant come back in id order from `sessions(in:)`, `snapshot` and after a reload.
     @Test func sessionsCreatedAtTheSameInstantAreOrderedByID() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }
@@ -319,10 +322,10 @@ import PercolatorProtocol
         #expect(await store.sessions(in: project.id).map(\.id.local) == expected)
         #expect(await store.snapshot.sessions.map(\.id.local) == expected)
 
-        let file = paths.projectDirectory(project.id).appending(path: "sessions.json")
-        struct File: Decodable { var sessions: [Session] }
-        let stored = try PercolatorJSON.decoder().decode(File.self, from: Data(contentsOf: file))
-        #expect(stored.sessions.map(\.id.local) == expected)
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.sessions(in: project.id).map(\.id.local) == expected)
+        #expect(await reloaded.snapshot.sessions.map(\.id.local) == expected)
     }
 
     /// An inserted session's `createdAt` keeps only what the files and wire carry (ms), so sessions created within one
@@ -367,9 +370,10 @@ import PercolatorProtocol
         #expect(await store.projects.isEmpty)
     }
 
-    /// A removal that crashed between moving a project's folder aside and deleting it leaves it under `removed-projects/`:
-    /// the next load deletes it and loads the rest.
-    @Test func loadSweepsWhatARemovalLeftBehind() async throws {
+    /// What no project row owns goes at load (#1001): a pre-database `removed-projects/` leftover, `sidebar.json`, and a
+    /// `projects/<id>/` folder of an older daemon's project or of a removal cut short after its commit. An owned
+    /// folder (scrollback, logs) stays.
+    @Test func loadSweepsWhatNoProjectRowOwns() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url)
@@ -377,14 +381,69 @@ import PercolatorProtocol
         let project = Project(id: ProjectID(host: Self.host, local: "p1"), name: "snout", path: "/x/snout", isGitRepository: true)
         let store = StateStore(paths: paths, hub: EventHub())
         try await store.addProject(at: project.path) { project }
+        let owned = paths.projectDirectory(project.id).appending(path: "scrollback")
+        try FileManager.default.createDirectory(at: owned, withIntermediateDirectories: true)
         let leftover = paths.root.appending(path: "removed-projects/p0-abcdef12", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
-        try Data("{}".utf8).write(to: leftover.appending(path: "project.json"))
+        let legacy = paths.projectsRoot.appending(path: "old", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: legacy.appending(path: "sessions.json"))
+        try Data("{}".utf8).write(to: paths.root.appending(path: "sidebar.json"))
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         try await reloaded.load()
         #expect(await reloaded.projects == [project])
-        #expect(!FileManager.default.fileExists(atPath: paths.root.appending(path: "removed-projects").path))
+        #expect(FileManager.default.fileExists(atPath: owned.path))
+        for gone in [paths.root.appending(path: "removed-projects"), legacy, paths.root.appending(path: "sidebar.json")] {
+            #expect(!FileManager.default.fileExists(atPath: gone.path))
+        }
+    }
+
+    /// The stores below a project's folder (attachments, scrollback, logs) never create it: an added project has one,
+    /// and a load brings back one deleted by hand.
+    @Test func aStoredProjectAlwaysHasItsFolder() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let folder = paths.projectDirectory(project.id)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        try FileManager.default.removeItem(at: folder)
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    /// After a recovery (a restored backup, an empty start) missing rows say nothing about a folder: none is swept.
+    @Test func aRecoveredDatabaseSweepsNoFolder() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let newer = paths.projectsRoot.appending(path: "added-after-the-backup", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: newer, withIntermediateDirectories: true)
+
+        let recovered = StateStore(paths: paths, hub: EventHub(), database: store.database, recovered: true)
+        try await recovered.load()
+        #expect(await recovered.projects == [project])
+        #expect(FileManager.default.fileExists(atPath: newer.path))
+    }
+
+    /// A row that doesn't decode keeps the folder it names: it is skipped, never "unowned".
+    @Test func anUnreadableProjectRowKeepsItsFolder() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let folder = paths.projectDirectory(project.id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try StateRows.seedRaw(paths, project: (project.id.description, "garbage"))
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.projects.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
     }
 
     func makeStore() throws -> (TempDir, PercolatorPaths, EventHub, StateStore) {
@@ -400,19 +459,6 @@ import PercolatorProtocol
         Project(id: ProjectID(host: Self.host, local: local), name: local, path: "/x/\(local)", isGitRepository: false)
     }
 
-    @Test func filesAreVersioned() async throws {
-        let (temp, paths, _, store) = try makeStore()
-        defer { temp.remove() }
-        let project = makeProject("p1")
-        try await store.addProject(at: project.path) { project }
-        try await store.insert(makeSession("a", project: project.id, at: 1))
-        for name in ["project.json", "sessions.json"] {
-            let data = try Data(contentsOf: paths.projectDirectory(project.id).appending(path: name))
-            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            #expect(object?["version"] as? Int == StateStore.schemaVersion)
-        }
-    }
-
     @Test func legacyConversationKeysLoadAndPersistRewritesNeutralKeys() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }
@@ -422,20 +468,17 @@ import PercolatorProtocol
         let agentID = AgentID(host: Self.host, local: "ag")
         session.agents = [Agent(id: agentID, conversationID: "c1", previousConversationIDs: ["c0"])]
         try await store.insert(session)
-        let file = paths.projectDirectory(project.id).appending(path: "sessions.json")
-        // Rename the agent's keys in the parsed file (never a text replace, which could touch any value that matches).
-        var stored = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        var sessions = try #require(stored["sessions"] as? [[String: Any]])
-        var agents = try #require(sessions[0]["agents"] as? [[String: Any]])
-        let current = try #require(agents[0]["conversationID"])
-        let previous = try #require(agents[0]["previousConversationIDs"])
-        agents[0]["conversationID"] = nil
-        agents[0]["previousConversationIDs"] = nil
-        agents[0]["claudeSessionID"] = current
-        agents[0]["previousClaudeSessionIDs"] = previous
-        sessions[0]["agents"] = agents
-        stored["sessions"] = sessions
-        try JSONSerialization.data(withJSONObject: stored).write(to: file)
+        // Rename the agent's keys in the parsed payload (never a text replace, which could touch any value that matches).
+        try StateRows.editSession(paths, session.id) { stored in
+            var agents = try #require(stored["agents"] as? [[String: Any]])
+            let current = try #require(agents[0]["conversationID"])
+            let previous = try #require(agents[0]["previousConversationIDs"])
+            agents[0]["conversationID"] = nil
+            agents[0]["previousConversationIDs"] = nil
+            agents[0]["claudeSessionID"] = current
+            agents[0]["previousClaudeSessionIDs"] = previous
+            stored["agents"] = agents
+        }
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         try await reloaded.load()
@@ -445,15 +488,15 @@ import PercolatorProtocol
 
         _ = try await reloaded.updateSession(session.id) { $0.name = "renamed" }
         await reloaded.flush()
-        let rewritten = try String(contentsOf: file, encoding: .utf8)
+        let rewritten = try #require(try StateRows.sessionJSON(paths, session.id))
         #expect(rewritten.contains("\"conversationID\""))
         #expect(rewritten.contains("\"previousConversationIDs\""))
         #expect(!rewritten.contains("claudeSessionID"))
         #expect(!rewritten.contains("previousClaudeSessionIDs"))
     }
 
-    /// A `project.json` from a build with the withdrawn automatic icon (`{"automatic": true}` plus the `iconAutomatic`
-    /// marker) loads: the icon reads as unset, the rest of `userSettings` stays (#133).
+    /// A payload from a build with the withdrawn automatic icon (`{"automatic": true}` plus the `iconAutomatic` marker)
+    /// loads: the icon reads as unset, the rest of `userSettings` stays (#133).
     @Test func theWithdrawnAutomaticIconLoadsAsNoIcon() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }
@@ -461,15 +504,12 @@ import PercolatorProtocol
         configured.userSettings = ProjectUserSettings(tint: "#112233")
         let project = configured
         try await store.addProject(at: project.path) { project }
-        let file = paths.projectDirectory(project.id).appending(path: "project.json")
-        var stored = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        var body = try #require(stored["project"] as? [String: Any])
-        var settings = try #require(body["userSettings"] as? [String: Any])
-        settings["icon"] = ["automatic": true]
-        settings["iconAutomatic"] = true
-        body["userSettings"] = settings
-        stored["project"] = body
-        try JSONSerialization.data(withJSONObject: stored).write(to: file)
+        try StateRows.editProject(paths, project.id) { body in
+            var settings = try #require(body["userSettings"] as? [String: Any])
+            settings["icon"] = ["automatic": true]
+            settings["iconAutomatic"] = true
+            body["userSettings"] = settings
+        }
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         let issues = try await reloaded.load()
@@ -479,74 +519,96 @@ import PercolatorProtocol
         #expect(loaded.userSettings?.tint == "#112233")
     }
 
-    @Test func corruptProjectFileIsQuarantinedAndTheRestLoads() async throws {
+    /// A project row that doesn't decode is skipped with its sessions and left in place; the rest loads.
+    @Test func anUnreadableProjectRowIsSkippedAndTheRestLoads() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }
         let good = makeProject("good")
         let bad = makeProject("bad")
         try await store.addProject(at: good.path) { good }
         try await store.addProject(at: bad.path) { bad }
-        let badDirectory = paths.projectDirectory(bad.id)
-        try Data("garbage".utf8).write(to: badDirectory.appending(path: "project.json"))
+        try await store.insert(makeSession("a", project: bad.id, at: 1))
+        try StateRows.seedRaw(paths, project: (bad.id.description, "garbage"))
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         let issues = try await reloaded.load()
         #expect(await reloaded.projects == [good])
-        #expect(issues.count == 1)
-        let names = try FileManager.default.contentsOfDirectory(atPath: badDirectory.path)
-        #expect(!names.contains("project.json"))
-        #expect(names.contains { $0.hasPrefix("project.json.corrupt-") })
+        #expect(await reloaded.snapshot.sessions.isEmpty)
+        let session = SessionID(host: Self.host, local: "a")
+        #expect(issues.map(\.file) == ["project \(bad.id)", "session \(session)"])
+        #expect(issues.last?.message.contains("project didn't load") == true)
+        // Left in place: nothing a load does destroys it.
+        #expect(try StateRows.sessions(paths).count == 1)
     }
 
-    @Test func corruptSessionsFileKeepsTheProject() async throws {
+    @Test func anUnreadableSessionRowKeepsTheProject() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }
         let project = makeProject("p1")
         try await store.addProject(at: project.path) { project }
-        try await store.insert(makeSession("a", project: project.id, at: 1))
-        try Data("{".utf8).write(to: paths.projectDirectory(project.id).appending(path: "sessions.json"))
+        let broken = makeSession("a", project: project.id, at: 1)
+        try await store.insert(broken)
+        try await store.insert(makeSession("b", project: project.id, at: 2))
+        try StateRows.editSessionText(paths, broken.id) { _ in "{" }
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         let issues = try await reloaded.load()
         #expect(await reloaded.projects == [project])
-        #expect(await reloaded.sessions(in: project.id).isEmpty)
-        #expect(issues.count == 1)
+        #expect(await reloaded.sessions(in: project.id).map(\.id.local) == ["b"])
+        #expect(issues.map(\.file) == ["session \(broken.id)"])
     }
 
-    @Test func corruptFileThatCannotBeMovedKeepsItsProjectUnloaded() async throws {
+    @Test func anUnreadableSidebarRowLoadsTheDefaultLayout() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }
         let project = makeProject("p1")
         try await store.addProject(at: project.path) { project }
-        let directory = paths.projectDirectory(project.id)
-        let file = directory.appending(path: "sessions.json")
-        let corrupt = Data("{".utf8)
-        try corrupt.write(to: file)
-        #expect(chmod(directory.path, 0o500) == 0)
-        defer { chmod(directory.path, 0o700) }
+        try StateRows.seedRaw(paths, sidebar: "[")
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         let issues = try await reloaded.load()
-        #expect(await reloaded.projects.isEmpty)
-        #expect(!issues.isEmpty)
-        #expect(try Data(contentsOf: file) == corrupt)
+        #expect(await reloaded.projects == [project])
+        #expect(issues.map(\.file) == ["sidebar"])
     }
 
-    @Test func newerSessionsFileSkipsItsProject() async throws {
-        let (temp, paths, _, store) = try makeStore()
+    /// ADR 0026: a database a newer daemon wrote is never used: the store runs in memory and writes nothing.
+    @Test func aNewerSchemaDatabaseRunsMemoryOnlyAndIsLeftAlone() async throws {
+        let temp = try TempDir()
         defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url)
+        try paths.createDirectories()
+        try ConversationStoreFixtures.writeNewerSchema(at: paths.databaseFile)
+        let opened = DaemonDatabaseOpening.open(paths: paths, now: Date())
+        #expect(opened.database == nil)
+        #expect(opened.failure == .newerSchema(["999-from-the-future"]))
+        let legacy = paths.projectsRoot.appending(path: "old", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+
+        let store = StateStore(paths: paths, hub: EventHub(), database: opened.database)
+        #expect(try await store.load().map(\.file) == ["database"], "memory only is reported")
+        #expect(store.database == nil)
         let project = makeProject("p1")
         try await store.addProject(at: project.path) { project }
-        let file = paths.projectDirectory(project.id).appending(path: "sessions.json")
-        let newer = #"{"version": 99, "sessions": []}"#
-        try Data(newer.utf8).write(to: file)
+        try await store.insert(makeSession("a", project: project.id, at: 1))
+        #expect(await store.sessions(in: project.id).count == 1)
+        await store.flush()
+        // Memory only sweeps nothing, and the newer file keeps its schema.
+        #expect(FileManager.default.fileExists(atPath: legacy.path))
+        #expect(ConversationStoreFixtures.isNewerSchema(at: paths.databaseFile))
+    }
 
-        let reloaded = StateStore(paths: paths, hub: EventHub())
-        let issues = try await reloaded.load()
-        // Not loading the project means no later save can overwrite the newer file.
-        #expect(await reloaded.projects.isEmpty)
-        #expect(issues.count == 2)
-        #expect(try String(contentsOf: file, encoding: .utf8) == newer)
+    /// The daemon's opening shares one database: a project the store commits is in the file a log on it reads.
+    @Test func theDaemonOpeningSharesOneDatabase() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url)
+        let opened = DaemonDatabaseOpening.open(paths: paths, now: Date())
+        let database = try #require(opened.database)
+        #expect(opened.failure == nil && opened.recovery == nil)
+        let store = StateStore(paths: paths, hub: EventHub(), database: database)
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        #expect(try StateRows.projects(paths) == [project])
     }
 
     @Test(arguments: ["../evil", "a/b", ".hidden", "with space", "nul\u{0}byte"])
@@ -554,14 +616,12 @@ import PercolatorProtocol
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }
         let good = makeProject("good")
-        let edited = makeProject("edited")
         try await store.addProject(at: good.path) { good }
-        try await store.addProject(at: edited.path) { edited }
-        let file = paths.projectDirectory(edited.id).appending(path: "project.json")
-        let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        var project = try #require(object["project"] as? [String: Any])
-        project["id"] = "\(Self.host):\(unsafe)"
-        try JSONSerialization.data(withJSONObject: ["version": 1, "project": project]).write(to: file)
+        let encoded = try PercolatorJSON.encoder().encode(makeProject("edited"))
+        var edited = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        edited["id"] = "\(Self.host):\(unsafe)"
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: edited), as: UTF8.self)
+        try StateRows.seedRaw(paths, project: ("\(Self.host):\(unsafe)", json))
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         let issues = try await reloaded.load()
@@ -570,40 +630,59 @@ import PercolatorProtocol
         #expect(issues.first?.message.contains("not a safe file name") == true)
     }
 
-    @Test func newerSchemaIsSkippedAndLeftAlone() async throws {
-        let (temp, paths, _, store) = try makeStore()
-        defer { temp.remove() }
-        let project = makeProject("p1")
-        try await store.addProject(at: project.path) { project }
-        let file = paths.projectDirectory(project.id).appending(path: "project.json")
-        let newer = #"{"version": 99, "project": {"future": true}}"#
-        try Data(newer.utf8).write(to: file)
-
-        let reloaded = StateStore(paths: paths, hub: EventHub())
-        let issues = try await reloaded.load()
-        #expect(await reloaded.projects.isEmpty)
-        #expect(issues.count == 1)
-        #expect(try String(contentsOf: file, encoding: .utf8) == newer)
-    }
-
-    @Test func sessionsOfAnotherProjectAreSkipped() async throws {
+    /// A payload naming another id than its row (a hand edit) is skipped: the row's keys are what writes and cascades use.
+    @Test func aPayloadThatNamesAnotherRowIsSkipped() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }
         let project = makeProject("p1")
         let other = makeProject("p2")
         try await store.addProject(at: project.path) { project }
         try await store.addProject(at: other.path) { other }
-        try await store.insert(makeSession("a", project: other.id, at: 1))
-        // Plant p2's sessions file in p1's directory.
-        try FileManager.default.copyItem(
-            at: paths.projectDirectory(other.id).appending(path: "sessions.json"),
-            to: paths.projectDirectory(project.id).appending(path: "sessions.json")
-        )
+        let session = makeSession("a", project: other.id, at: 1)
+        try await store.insert(session)
+        let payload = try #require(try StateRows.sessionJSON(paths, session.id))
+        // p2's session payload filed under p1, and p2's project payload under a third id.
+        try StateRows.seedRaw(paths, session: ("\(Self.host):planted", project.id.description, payload))
+        let otherJSON = String(decoding: try PercolatorJSON.encoder().encode(other), as: UTF8.self)
+        try StateRows.seedRaw(paths, project: ("\(Self.host):p3", otherJSON))
+
         let reloaded = StateStore(paths: paths, hub: EventHub())
         let issues = try await reloaded.load()
         #expect(await reloaded.sessions(in: project.id).isEmpty)
         #expect(await reloaded.sessions(in: other.id).count == 1)
-        #expect(issues.count == 1)
+        #expect(Set(await reloaded.projects.map(\.id)) == [project.id, other.id])
+        #expect(Set(issues.map(\.file)) == ["session \(Self.host):planted", "project \(Self.host):p3"])
+    }
+
+    /// #1001 acceptance: a session's change and its layout change are one row, so they commit together (a crash before
+    /// the write keeps both old, never a tab without its layout place), and a restart restores the same session.
+    @Test func aSessionChangeAndItsLayoutChangeCommitTogetherAndRestoreAfterARestart() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let session = makeSession("a", project: project.id, at: 1)
+        try await store.insert(session)
+        let tab = try await store.openBrowserTab(url: "https://a.test/", region: .side, in: session.id, newID: BrowserTabID(host: Self.host, local: "b"))
+        await store.flush()
+        let opened = try #require(await store.session(session.id))
+
+        // Closing the tab's surface drops the tab record and changes the layout in one change.
+        try await store.applyLayout(.closeTab(.browser(tab)), to: session.id)
+        let crashed = StateStore(paths: paths, hub: EventHub())
+        try await crashed.load()
+        let before = try #require(await crashed.session(session.id))
+        #expect(before.browserTabs?.map(\.id) == [tab])
+        #expect(before.effectiveLayout.region(of: .browser(tab)) != nil, "the old row is whole: tab and its place")
+
+        await store.flush()
+        let restarted = StateStore(paths: paths, hub: EventHub())
+        try await restarted.load()
+        let after = try #require(await restarted.session(session.id))
+        #expect(after == (await store.session(session.id)))
+        #expect(after != opened)
+        #expect(after.browserTabs?.contains { $0.id == tab } != true)
+        #expect(after.effectiveLayout.region(of: .browser(tab)) == nil)
     }
 
     @Test func savingASessionOfAnUnknownProjectThrows() async throws {
@@ -620,12 +699,25 @@ import PercolatorProtocol
         let project = makeProject("p1")
         try await store.addProject(at: project.path) { project }
         let seqBefore = hub.lastSeq
-        let directory = paths.projectDirectory(project.id)
-        #expect(chmod(directory.path, 0o500) == 0)
-        defer { chmod(directory.path, 0o700) }
+        try StateRows.failWrites(paths, of: "session")
         let session = makeSession("a", project: project.id, at: 1)
         await #expect(throws: (any Error).self) { try await store.insert(session) }
         #expect(await store.session(session.id) == nil)
+        #expect(hub.lastSeq == seqBefore)
+        let renamed = try? await store.updateProject(project.id) { $0.name = "still writable" }
+        #expect(renamed?.name == "still writable")
+    }
+
+    @Test func aFailedProjectWriteLeavesMemoryUnchanged() async throws {
+        let (temp, paths, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        try StateRows.failWrites(paths, of: "project")
+        let seqBefore = hub.lastSeq
+        await #expect(throws: (any Error).self) { try await store.updateProject(project.id) { $0.name = "renamed" } }
+        await #expect(throws: (any Error).self) { try await store.addProject(at: "/x/new") { makeProject("new") } }
+        #expect(await store.projects == [project])
         #expect(hub.lastSeq == seqBefore)
     }
     @Test(.timeLimit(.minutes(1))) func settingAccountsPublishesThemAndTheWelcomeSnapshotIncludesThem() async throws {
@@ -662,14 +754,9 @@ import PercolatorProtocol
         #expect(await store.welcomeState().snapshot.accounts == older)
     }
 
-    /// Rewrites the stored project.json with `slashCommands` set to `names` (removed when nil), as a hand edit would.
+    /// Rewrites the stored project payload with `slashCommands` set to `names` (removed when nil), as a hand edit would.
     func writeSlashCommands(_ names: [String]?, of project: Project, paths: PercolatorPaths) throws {
-        let url = paths.projectDirectory(project.id).appending(path: "project.json")
-        var file = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
-        var stored = file["project"] as! [String: Any]
-        stored["slashCommands"] = names
-        file["project"] = stored
-        try JSONSerialization.data(withJSONObject: file).write(to: url)
+        try StateRows.editProject(paths, project.id) { $0["slashCommands"] = names }
     }
 
     @Test func aHandEditedSlashCommandListLoadsSanitized() async throws {
@@ -694,12 +781,7 @@ import PercolatorProtocol
         defer { temp.remove() }
         let project = makeProject("p1")
         try await store.addProject(at: project.path) { project }
-        let url = paths.projectDirectory(project.id).appending(path: "project.json")
-        var file = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        var stored = try #require(file["project"] as? [String: Any])
-        stored["slashCommands"] = ["claude": ["/deploy"], "codex": ["/", ""]]
-        file["project"] = stored
-        try JSONSerialization.data(withJSONObject: file).write(to: url)
+        try StateRows.editProject(paths, project.id) { $0["slashCommands"] = ["claude": ["/deploy"], "codex": ["/", ""]] }
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         try await reloaded.load()
@@ -711,14 +793,9 @@ import PercolatorProtocol
         defer { temp.remove() }
         let project = makeProject("p1")
         try await store.addProject(at: project.path) { project }
-        let url = paths.projectDirectory(project.id).appending(path: "project.json")
-        var file = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        var stored = try #require(file["project"] as? [String: Any])
         var lists: [String: [String]] = ["claude": ["/deploy"]]
         for index in 0..<(StateStore.maxSlashCommandProviders + 3) { lists["p\(index)"] = ["c\(index)"] }
-        stored["slashCommands"] = lists
-        file["project"] = stored
-        try JSONSerialization.data(withJSONObject: file).write(to: url)
+        try StateRows.editProject(paths, project.id) { $0["slashCommands"] = lists }
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         try await reloaded.load()

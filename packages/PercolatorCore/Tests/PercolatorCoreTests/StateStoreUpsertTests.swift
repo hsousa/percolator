@@ -18,7 +18,8 @@ import PercolatorProtocol
         let store: StateStore
         let events: AsyncStream<SequencedEvent>
 
-        var sessionsFile: URL { paths.projectDirectory(StateStoreUpsertTests.project.id).appending(path: "sessions.json") }
+        /// The session's stored payload text.
+        func stored() throws -> String? { try StateRows.sessionJSON(paths, StateStoreUpsertTests.session().id) }
 
         /// The next event, skipping none.
         func next(_ iterator: inout AsyncStream<SequencedEvent>.Iterator) async -> Event? {
@@ -68,14 +69,14 @@ import PercolatorProtocol
         var events = iterator
         defer { f.temp.remove() }
         let id = Self.session().id
-        let before = try Data(contentsOf: f.sessionsFile)
+        let before = try f.stored()
         let usage = ContextUsage(usedTokens: 1200, windowTokens: 200_000)
 
         let stored = try await f.store.updateAgentContext(id, agent: Self.agentID) { _ in usage }
 
         #expect(stored.agents.first?.context == usage)
         #expect(await f.next(&events) == .agentContext(AgentContext(sessionID: id, agentID: Self.agentID, context: usage)))
-        #expect(try Data(contentsOf: f.sessionsFile) == before, "a context tick writes no file")
+        #expect(try f.stored() == before, "a context tick writes nothing")
         #expect(await f.store.session(id)?.agents.first?.context == usage)
         #expect(await f.store.welcomeState().snapshot.sessions.first?.agents.first?.context == usage)
     }
@@ -103,7 +104,7 @@ import PercolatorProtocol
         #expect(await f.store.deferredSaves == 0)
 
         await f.clock.waitForSleepers(1)
-        #expect(f.clock.sleeperCount == 1, "one deferred write per project, however many ticks")
+        #expect(f.clock.sleeperCount == 1, "one deferred write, however many ticks")
         f.clock.advance(by: StateStore.defaultSaveDelay)
         _ = await waitFor { await f.store.deferredSaves == 1 }
 
@@ -118,11 +119,11 @@ import PercolatorProtocol
         let id = Self.session().id
         try await f.store.updateAgentContext(id, agent: Self.agentID) { _ in ContextUsage(usedTokens: 1) }
         try await f.store.updateSession(id) { $0.status = .archived }
-        let saved = try Data(contentsOf: f.sessionsFile)
+        let saved = try f.stored()
 
         #expect(await f.store.pendingSaves == 0, "nothing left to write: the deferred write is cancelled")
         await f.store.flush()
-        #expect(try Data(contentsOf: f.sessionsFile) == saved)
+        #expect(try f.stored() == saved)
     }
 
     @Test func anUnchangedContextPublishesNothing() async throws {

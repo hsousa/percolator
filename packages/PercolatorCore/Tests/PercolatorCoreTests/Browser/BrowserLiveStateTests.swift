@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-/// Live browser tab fields (#319): in memory and on the wire, never in sessions.json.
+/// Live browser tab fields (#319): in memory and on the wire, never in the stored session.
 @Suite(.timeLimit(.minutes(1))) struct BrowserLiveStateTests {
     static let host = HostID(rawValue: "t")
 
@@ -32,7 +32,12 @@ import PercolatorProtocol
             return Rig(temp: temp, paths: paths, hub: hub, store: store, session: session, tab: tab)
         }
 
-        var sessionsFile: URL { paths.projectDirectory(session.projectID).appending(path: "sessions.json") }
+        /// The session's stored payload text after pending writes land.
+        func storedSession() async throws -> String {
+            await store.flush()
+            return try #require(try StateRows.sessionJSON(paths, session.id))
+        }
+
         func tabNow() async -> BrowserTab? { await store.session(session.id)?.browserTabs?.first { $0.id == tab } }
     }
 
@@ -58,22 +63,22 @@ import PercolatorProtocol
         #expect(await rig.store.session(containingBrowserTab: BrowserTabID(host: Self.host, local: "nope")) == nil)
     }
 
-    /// Like `Session.git`: the file never holds live fields, before or after other saves, and a reload has none.
-    @Test func liveFieldsAreNeverWrittenToTheSessionFile() async throws {
+    /// Like `Session.git`: the row never holds live fields, before or after other saves, and a reload has none.
+    @Test func liveFieldsAreNeverWrittenToTheSessionRow() async throws {
         let rig = try await Rig.make()
         defer { rig.temp.remove() }
-        let before = try Data(contentsOf: rig.sessionsFile)
+        let before = try await rig.storedSession()
         await rig.store.setBrowserLive(rig.tab) {
             $0 = BrowserLiveState(loading: true, canGoBack: true, canGoForward: true, contextID: 7,
                                   viewport: BrowserViewport(w: 800, h: 600, scale: 2), agentActive: true)
         }
-        #expect(try Data(contentsOf: rig.sessionsFile) == before, "a live change writes no file")
+        #expect(try await rig.storedSession() == before, "a live change writes nothing")
         // A save of the session after the live change (a title arrives), and one through a layout op.
         try await rig.store.updateBrowserTab(BrowserTabs.Update(tabID: rig.tab, url: "https://a.test/", title: "A"))
         try await rig.store.updateSession(rig.session.id) { $0.name = "renamed" }
-        let text = try String(contentsOf: rig.sessionsFile, encoding: .utf8)
+        let text = try await rig.storedSession()
         for key in ["loading", "canGoBack", "canGoForward", "contextID", "viewport", "agentActive"] {
-            #expect(!text.contains("\"\(key)\""), "\(key) reached sessions.json")
+            #expect(!text.contains("\"\(key)\""), "\(key) reached the stored session")
         }
         #expect(await rig.tabNow()?.title == "A")
         #expect(await rig.tabNow()?.contextID == 7, "an update keeps the live fields in memory")
@@ -86,7 +91,7 @@ import PercolatorProtocol
         #expect(tab.live == BrowserLiveState.none)
     }
 
-    /// A save of a sibling session in the same project rewrites the file with this session's tabs: still stripped.
+    /// A save of a sibling session in the same project rewrites this session's tabs: still stripped.
     @Test func aSiblingSaveStripsTheLiveFieldsToo() async throws {
         let rig = try await Rig.make()
         defer { rig.temp.remove() }
@@ -96,7 +101,7 @@ import PercolatorProtocol
             agents: [], createdAt: Date(timeIntervalSince1970: 2), lastActivityAt: Date(timeIntervalSince1970: 2)
         )
         try await rig.store.insert(sibling)
-        let text = try String(contentsOf: rig.sessionsFile, encoding: .utf8)
+        let text = try await rig.storedSession()
         #expect(!text.contains("\"contextID\"") && !text.contains("\"loading\""))
         #expect(await rig.tabNow()?.contextID == 7)
     }

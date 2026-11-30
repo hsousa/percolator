@@ -50,7 +50,7 @@ scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release
 
 - `PercolatorProtocol`: wire models, envelopes, frame codec, transport, Noise. No deps.
 - `PercolatorSlots`: `SlotsClient`, `xcslot` CLI, private `Slots`. No deps; Core only.
-- `PercolatorCore`: daemon logic + `percolatord`. Deps: Protocol, SlotsClient, `PercolatorStore` (ADR 0026: daemon DB, sole GRDB user, API GRDB-free). `percolator-mcp`, `percolator-ui-harness` (+ their kits) = daemon clients: Protocol + Client only, never Core. `PercolatorSimWorkerKit` (+`percolator-sim-worker`): Apple frameworks only, no Percolator module; only Core's tests import it.
+- `PercolatorCore`: daemon logic + `percolatord`. Deps: Protocol, SlotsClient, `PercolatorStore` (ADR 0026, sole GRDB user). `percolator-mcp`, `percolator-ui-harness` (+ their kits) = daemon clients: Protocol + Client only, never Core. `PercolatorSimWorkerKit` (+`percolator-sim-worker`): Apple frameworks only, no Percolator module; only Core's tests import it.
 - `PercolatorClient`: connection, `DaemonStore`, `TrustCenter`, `AgentSession` (+`TasksModel`, one per agent via `AgentSessionRegistry`). Deps: Protocol only. Core and Client never depend on each other (Core tests may use Client).
 - `PercolatorUI`: tokens + components both apps use; each AppKit host has a UIKit twin or is macOS-only. Deps: Client. Third-party (swift-markdown, SwiftTreeSitter, grammars, SwiftTerm) only here (Sparkle: Mac app).
 - `apps/mac` (app, menu bar helper, `Shared`), `apps/ios`: Deps Protocol, Client, UI; never Core/Slots. Platform-free logic lives in Client/UI.
@@ -65,7 +65,7 @@ scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release
 - Time-based logic takes `any Clock<Duration>`; tests inject `ManualClock`, never real sleeps for logic. No wall-clock waits in unit tests: `waitFor`/`staysFalse(for:)` (`WallClockWaitGuardTests`). Pattern: `docs/internals/testing.md`.
 - Only the daemon touches git, processes, PTYs, filesystem. Exceptions (`apps/mac/AGENTS.md`): Mac app reads a local cached full-res screenshot, stats This Mac preview files.
 - IDs host-qualified (`QualifiedID<Tag>`, wire `"host:local"`).
-- Persisted/wire models: new fields optional (or `decodeIfPresent` + default). Bump `StateStore.schemaVersion` only for changes older daemons can't read.
+- Persisted/wire models: new fields optional (or `decodeIfPresent` + default). Breaking change: DB migration, never a version field.
 - `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` on ANY wire addition (request method, result kind, event name, envelope type, agent event type, error code, data-frame layout, field on existing message); `WireSurfaceTests` pins each version's surface.
 - Layout: daemon owns each session's layout, changed only via `layout.apply` (no whole-layout writes). Tab selection, window frames, sidebar state per client (`ClientSceneState`).
 - Tab placement (#666): `SessionLayout.openingRegion` is THE rule (daemon, apps, tools; never a per-caller default): open tab stays; else named region; else beside its browser/simulator/preview siblings; else `Surface.defaultRegion` (agent/home/settings main, terminal bottom, rest side). Agent tools drop a named region while siblings are open (`region(forAgentOpening:)`). Popups: after opener.

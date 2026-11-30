@@ -61,21 +61,25 @@ actor ConversationLog {
         ConversationLog(database: nil, backups: nil, problem: nil, owner: { _ in nil })
     }
 
-    /// Opens `paths.databaseFile` (`DaemonDatabase.openRecovering`); never throws: a database that can't be used gives a
-    /// log without one, whose warning says why.
+    /// Opens `paths.databaseFile` (`DaemonDatabaseOpening`); never throws: a database that can't be used gives a log
+    /// without one, whose warning says why.
     static func open(paths: PercolatorPaths, owner: @escaping OwnerLookup, now: @escaping @Sendable () -> Date = { Date() }) -> ConversationLog {
-        let backups = paths.databaseBackupsRoot
-        do {
-            let (database, recovery) = try DaemonDatabase.openRecovering(at: paths.databaseFile, backups: backups, now: now())
-            return ConversationLog(database: database, backups: backups, problem: recovery.map(Self.wording), owner: owner, now: now)
-        } catch DaemonDatabaseError.newerSchema(let unknown) {
-            logger.error("Conversation history off: a newer daemon's database (\(unknown, privacy: .public))")
-            let text = "This conversation isn't being saved to history: a newer version of Percolator wrote its database."
-            return ConversationLog(database: nil, backups: nil, problem: text, owner: owner, now: now)
-        } catch {
-            logger.error("Conversation history off: \(error.localizedDescription, privacy: .public)")
-            let text = "This conversation isn't being saved to history: its database couldn't be opened (\(error.localizedDescription))."
-            return ConversationLog(database: nil, backups: nil, problem: text, owner: owner, now: now)
+        ConversationLog(opened: DaemonDatabaseOpening.open(paths: paths, now: now()), owner: owner, now: now)
+    }
+
+    /// A log on the daemon's shared database (`Daemon` opens it once for every store).
+    init(opened: DaemonDatabaseOpening, owner: @escaping OwnerLookup, now: @escaping @Sendable () -> Date = { Date() }) {
+        switch opened.failure {
+        case nil:
+            self.init(
+                database: opened.database, backups: opened.backups, problem: opened.recovery.map(Self.wording), owner: owner, now: now
+            )
+        case .newerSchema:
+            let text = "Percolator isn't saving this conversation, projects or sessions: a newer version of Percolator wrote its database."
+            self.init(database: nil, backups: nil, problem: text, owner: owner, now: now)
+        case .openFailed(let reason):
+            let text = "Percolator isn't saving this conversation, projects or sessions: its database couldn't be opened (\(reason))."
+            self.init(database: nil, backups: nil, problem: text, owner: owner, now: now)
         }
     }
 
@@ -95,12 +99,12 @@ actor ConversationLog {
     static func wording(_ recovery: DatabaseRecovery) -> String {
         switch recovery {
         case let .restored(backup, damaged):
-            "Percolator's database was damaged and was restored from its backup \(backup.lastPathComponent): history after " +
-                "it is lost, devices must be paired again and browser sites approved again. The damaged file is kept at " +
-                "\(damaged.path)."
+            "Percolator's database was damaged and was restored from its backup \(backup.lastPathComponent): history, " +
+                "projects and sessions after it are lost, devices must be paired again and browser sites approved again. " +
+                "The damaged file is kept at \(damaged.path)."
         case .startedEmpty(let damaged):
-            "Percolator's database was damaged and no backup could be restored, so history, accounts, paired devices and " +
-                "browser approvals start empty. The damaged file is kept at \(damaged.path)."
+            "Percolator's database was damaged and no backup could be restored, so history, projects, sessions, accounts, " +
+                "paired devices and browser approvals start empty. The damaged file is kept at \(damaged.path)."
         }
     }
 

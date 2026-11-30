@@ -219,7 +219,7 @@ private actor Seen {
     func aFailedCommitLeavesNoEntry() async throws {
         let f = try await fixture(); defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        try Data("x".utf8).write(to: f.paths.root.appending(path: "removed-projects"))
+        try StateRows.failWrites(f.paths, of: "project")
         await #expect(throws: ProtocolError.self) { try await f.manager.removeProject(project.id, removeWorktrees: false, force: true) }
         #expect(await f.manager.rememberedProjects.entry(for: f.repo.canonicalized.path, caseInsensitive: false) == nil)
     }

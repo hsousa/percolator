@@ -7,6 +7,7 @@ enum Schema {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("1-conversations", migrate: conversations)
         migrator.registerMigration("2-host-stores", migrate: hostStores)
+        migrator.registerMigration("3-state", migrate: state)
         return migrator
     }
 
@@ -26,6 +27,29 @@ enum Schema {
                 )
                 """)
         }
+    }
+
+    /// `StateStore`'s projects, sessions and sidebar (#1001): one JSON payload per entity, the only truth per row; `id`
+    /// and owner ids are the only columns. A session's layout and tabs live in its payload, so they commit with it.
+    private static func state(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE project (
+                id TEXT PRIMARY KEY NOT NULL,
+                json BLOB NOT NULL
+            );
+
+            CREATE TABLE session (
+                id TEXT PRIMARY KEY NOT NULL,
+                projectID TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+                json BLOB NOT NULL
+            );
+            CREATE INDEX session_project ON session(projectID);
+
+            CREATE TABLE sidebar (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                json BLOB NOT NULL
+            );
+            """)
     }
 
     /// ADR 0028. `payload` is the only truth per row; every other row column but the keys is derived from it.

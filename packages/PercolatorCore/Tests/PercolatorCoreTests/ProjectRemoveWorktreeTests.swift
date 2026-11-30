@@ -196,8 +196,7 @@ import PercolatorProtocol
         let (_, clean) = try await worktreeSession(f, project, "clean-first")
         let (_, dirty) = try await worktreeSession(f, project, "dirty-first")
         try "wip\n".write(toFile: dirty + "/wip.txt", atomically: true, encoding: .utf8)
-        let obstruction = f.paths.root.appending(path: "removed-projects")
-        try Data("x".utf8).write(to: obstruction)
+        try StateRows.failWrites(f.paths, of: "project")
 
         do {
             _ = try await f.manager.removeProject(project.id, removeWorktrees: true, force: false)
@@ -209,7 +208,7 @@ import PercolatorProtocol
         #expect(!FileManager.default.fileExists(atPath: clean))
         #expect(FileManager.default.fileExists(atPath: dirty + "/wip.txt"))
 
-        try FileManager.default.removeItem(at: obstruction)
+        try StateRows.allowWrites(f.paths, of: "project")
         let removal = try await f.manager.removeProject(project.id, removeWorktrees: true, force: false)
         #expect(removal.keptWorktrees == [KeptWorktree(path: dirty, reason: .dirty)])
         #expect(await f.store.project(project.id) == nil)

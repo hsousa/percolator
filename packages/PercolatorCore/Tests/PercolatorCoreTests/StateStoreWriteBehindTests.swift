@@ -1,10 +1,10 @@
 import Foundation
-import Synchronization
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-/// #646: a session change publishes at once and reaches disk once per `saveDelay` per project, written off the actor.
+/// #646, #1001: a session change publishes at once and reaches the database once per `saveDelay`: every dirty session's
+/// row in one transaction, on the store's actor.
 @Suite(.timeLimit(.minutes(1))) struct StateStoreWriteBehindTests {
     static let host = HostID(rawValue: "test")
     static let project = Project(id: ProjectID(host: host, local: "p"), name: "p", path: "/x/p", isGitRepository: false)
@@ -18,7 +18,6 @@ import PercolatorProtocol
         let store: StateStore
 
         var projectDirectory: URL { paths.projectDirectory(StateStoreWriteBehindTests.project.id) }
-        var sessionsFile: URL { projectDirectory.appending(path: "sessions.json") }
 
         /// What a daemon starting now (after a crash: no flush) loads.
         func reloaded() async throws -> StateStore {
@@ -27,12 +26,16 @@ import PercolatorProtocol
             return store
         }
 
-        /// Runs out the pending deferred save and waits until its write is done (or failed or skipped).
+        /// The session's stored payload text.
+        func stored(_ id: SessionID) throws -> String? {
+            try StateRows.sessionJSON(paths, id)
+        }
+
+        /// Runs out the pending deferred save and waits until it committed (or failed).
         func runSave(expectingChecks checks: Int = 1, after delay: Duration = StateStoreWriteBehindTests.delay) async {
             await clock.waitForSleepers(1)
             clock.advance(by: delay)
             _ = await waitFor { await store.deferredSaveChecks >= checks }
-            await store.settleWrites()
         }
     }
 
@@ -56,19 +59,18 @@ import PercolatorProtocol
         return Fixture(temp: temp, paths: paths, hub: hub, clock: clock, store: store)
     }
 
-    @Test func anUpdatePublishesAtOnceAndReachesDiskAfterTheSaveDelay() async throws {
+    @Test func anUpdatePublishesAtOnceAndReachesTheDatabaseAfterTheSaveDelay() async throws {
         let f = try await makeFixture()
         defer { f.temp.remove() }
         let id = Self.session().id
-        let before = try Data(contentsOf: f.sessionsFile)
+        let before = try f.stored(id)
         var events = f.hub.subscribe().makeAsyncIterator()
 
         try await f.store.updateSession(id) { $0.name = "renamed" }
 
         #expect(await events.next()?.event.sessionUpsertedName == "renamed", "published before any write")
-        #expect(try Data(contentsOf: f.sessionsFile) == before, "no write on the actor turn")
+        #expect(try f.stored(id) == before, "no write on the actor turn")
         await f.runSave()
-        _ = await waitFor { await f.store.deferredSaves == 1 }
         #expect(await f.store.deferredSaves == 1)
         #expect(try await f.reloaded().session(id)?.name == "renamed")
     }
@@ -82,13 +84,56 @@ import PercolatorProtocol
         try await f.store.applyLayout(.setCollapsed(.bottom, true), to: Self.session("b").id)
 
         await f.clock.waitForSleepers(1)
-        #expect(f.clock.sleeperCount == 1, "one deferred write per project, however many changes")
+        #expect(f.clock.sleeperCount == 1, "one deferred write, however many changes and sessions")
         await f.runSave()
-        _ = await waitFor { await f.store.deferredSaves == 1 }
         #expect(await f.store.deferredSaves == 1)
         let reloaded = try await f.reloaded()
         #expect(await reloaded.session(Self.session("a").id)?.name == "three")
         #expect(await reloaded.session(Self.session("b").id)?.effectiveLayout.isCollapsed(.bottom) == true)
+    }
+
+    /// Projects share the one deferred transaction (#1001: rows, not a file per project).
+    @Test func dirtySessionsOfSeveralProjectsWriteInOneDeferredSave() async throws {
+        let f = try await makeFixture()
+        defer { f.temp.remove() }
+        let second = Project(id: ProjectID(host: Self.host, local: "q"), name: "q", path: "/x/q", isGitRepository: false)
+        try await f.store.addProject(at: second.path) { second }
+        var other = Self.session("t")
+        other.projectID = second.id
+        try await f.store.insert(other)
+        try await f.store.updateSession(Self.session().id) { $0.name = "first" }
+        try await f.store.updateSession(other.id) { $0.name = "second" }
+
+        await f.clock.waitForSleepers(1)
+        #expect(f.clock.sleeperCount == 1)
+        await f.runSave()
+        #expect(await f.store.deferredSaves == 1)
+        let reloaded = try await f.reloaded()
+        #expect(await reloaded.session(Self.session().id)?.name == "first")
+        #expect(await reloaded.session(other.id)?.name == "second")
+    }
+
+    /// A deferred save is one transaction: a failing row takes the others' changes with it, all retried together.
+    @Test func aDeferredSaveCommitsAllDirtySessionsOrNone() async throws {
+        let f = try await makeFixture([Self.session("a"), Self.session("b")])
+        defer { f.temp.remove() }
+        let (a, b) = (Self.session("a").id, Self.session("b").id)
+        try await f.store.updateSession(a) { $0.name = "a2" }
+        try await f.store.updateSession(b) { $0.name = "b2" }
+        try StateRows.failWrites(f.paths, ofSession: b)
+
+        await f.runSave()
+        #expect(await f.store.deferredSaveFailures == 1)
+        let crashed = try await f.reloaded()
+        #expect(await crashed.session(a)?.name == "a", "a's change rolled back with b's")
+        #expect(await crashed.session(b)?.name == "b")
+
+        try StateRows.allowWrites(f.paths, of: "session")
+        await f.runSave(expectingChecks: 2, after: Self.delay * 2)
+        #expect(await f.store.deferredSaves == 1)
+        let reloaded = try await f.reloaded()
+        #expect(await reloaded.session(a)?.name == "a2")
+        #expect(await reloaded.session(b)?.name == "b2")
     }
 
     @Test func aCrashLosesOnlyTheOpenWindow() async throws {
@@ -116,16 +161,29 @@ import PercolatorProtocol
         #expect(await f.store.pendingSaves == 0)
     }
 
+    /// An immediate write of one session leaves another's deferred change pending.
+    @Test func anImmediateWriteKeepsOtherSessionsPending() async throws {
+        let f = try await makeFixture([Self.session("a"), Self.session("b")])
+        defer { f.temp.remove() }
+        try await f.store.updateSession(Self.session("a").id) { $0.name = "pending" }
+        try await f.store.updateSession(Self.session("b").id) { $0.status = .archived }
+
+        #expect(await f.store.pendingSaves == 1)
+        #expect(try await f.reloaded().session(Self.session("a").id)?.name == "a")
+        await f.runSave()
+        #expect(try await f.reloaded().session(Self.session("a").id)?.name == "pending")
+    }
+
     @Test func anAgentTurnsStatusFlipIsWriteBehind() async throws {
         let f = try await makeFixture()
         defer { f.temp.remove() }
         let id = Self.session().id
-        let before = try Data(contentsOf: f.sessionsFile)
+        let before = try f.stored(id)
         try await f.store.updateSession(id) { $0.status = .running }
         try await f.store.updateSession(id) { $0.status = .idle }
         try await f.store.updateSession(id) { $0.status = .waiting }
 
-        #expect(try Data(contentsOf: f.sessionsFile) == before)
+        #expect(try f.stored(id) == before)
         await f.runSave()
         #expect(try await f.reloaded().session(id)?.status == .waiting)
     }
@@ -146,9 +204,7 @@ import PercolatorProtocol
         try await f.store.updateSession(id, durable: true) { $0.name = "durable" }
         #expect(try await f.reloaded().session(id)?.name == "durable")
 
-        let manager = FileManager.default
-        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: f.projectDirectory.path)
-        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.projectDirectory.path) }
+        try StateRows.failWrites(f.paths, of: "session")
         await #expect(throws: (any Error).self) { try await f.store.updateSession(id, durable: true) { $0.name = "refused" } }
         #expect(await f.store.session(id)?.name == "durable")
     }
@@ -162,20 +218,25 @@ import PercolatorProtocol
         await f.store.flush()
 
         #expect(try await f.reloaded().session(id)?.name == "flushed")
-        _ = await waitFor { await f.store.deferredSaves == 1 }
         #expect(await waitFor { f.clock.sleeperCount == 0 }, "flush took it and cancelled the timer")
         #expect(await f.store.deferredSaves == 1)
+        #expect(await f.store.pendingSaves == 0)
     }
 
+    /// The removal commits its rows' deletion (sessions cascade) and drops their pending changes: no later write brings
+    /// them or the folder back.
     @Test func aPendingWriteNeverRecreatesARemovedProject() async throws {
         let f = try await makeFixture()
         defer { f.temp.remove() }
+        try FileManager.default.createDirectory(at: f.projectDirectory, withIntermediateDirectories: true)
         try await f.store.updateSession(Self.session().id) { $0.name = "renamed" }
         try await f.store.removeProject(Self.project.id)
 
         #expect(await waitFor { f.clock.sleeperCount == 0 }, "the removal cancelled the timer")
         await f.store.flush()
-        await f.store.settleWrites()
+        #expect(await f.store.pendingSaves == 0)
+        #expect(try StateRows.read(f.paths).projects.isEmpty)
+        #expect(try StateRows.read(f.paths).sessions.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: f.projectDirectory.path))
     }
 
@@ -183,10 +244,12 @@ import PercolatorProtocol
         let f = try await makeFixture()
         defer { f.temp.remove() }
         let id = Self.session().id
+        try FileManager.default.createDirectory(at: f.projectDirectory, withIntermediateDirectories: true)
         try await f.store.updateSession(id) { $0.name = "pending" }
-        // A file where `removed-projects/` goes: the move into it fails, the project stays loaded.
-        try Data().write(to: f.paths.root.appending(path: "removed-projects"))
+        try StateRows.failWrites(f.paths, of: "project")
         await #expect(throws: (any Error).self) { try await f.store.removeProject(Self.project.id) }
+        #expect(FileManager.default.fileExists(atPath: f.projectDirectory.path), "the folder goes only after the commit")
+        try StateRows.allowWrites(f.paths, of: "project")
 
         try await f.store.updateSession(id) { $0.status = .archived }
         let reloaded = try await f.reloaded()
@@ -205,7 +268,7 @@ import PercolatorProtocol
         #expect(await waitFor { f.clock.sleeperCount == 0 }, "the immediate write took it: no stale timer left")
         try await f.store.updateSession(id) { $0.name = "b" }
         await f.clock.waitForSleepers(1)
-        #expect(f.clock.sleeperCount == 1, "one timer per pending project")
+        #expect(f.clock.sleeperCount == 1, "one timer while anything is pending")
     }
 
     @Test func closeWritesThenRefusesNewDeferredWrites() async throws {
@@ -226,12 +289,9 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let id = Self.session().id
         try await f.store.updateSession(id) { $0.name = "refused" }
-        let manager = FileManager.default
-        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: f.projectDirectory.path)
-        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.projectDirectory.path) }
+        try StateRows.failWrites(f.paths, of: "session")
 
         await f.store.close()
-        _ = await waitFor { await f.store.deferredSaveFailures == 1 }
         #expect(await f.store.deferredSaveFailures == 1)
         #expect(await f.store.pendingSaves == 0)
     }
@@ -240,13 +300,11 @@ import PercolatorProtocol
         let f = try await makeFixture()
         defer { f.temp.remove() }
         let id = Self.session().id
-        let manager = FileManager.default
         try await f.store.updateSession(id) { $0.name = "x" }
-        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: f.projectDirectory.path)
-        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.projectDirectory.path) }
+        try StateRows.failWrites(f.paths, of: "session")
 
         await f.runSave()
-        _ = await waitFor { await f.store.deferredSaveFailures == 1 }
+        #expect(await f.store.deferredSaveFailures == 1)
         await f.clock.waitForSleepers(1)
         f.clock.advance(by: Self.delay)
         #expect(f.clock.sleeperCount == 1, "the retry after one failure waits twice the delay")
@@ -259,9 +317,10 @@ import PercolatorProtocol
         let f = try await makeFixture([Self.session("a"), Self.session("b")])
         defer { f.temp.remove() }
         try await f.store.updateSession(Self.session("a").id) { $0.name = "renamed" }
+        try await f.store.updateSession(Self.session("b").id) { $0.name = "doomed" }
         try await f.store.removeSession(Self.session("b").id)
 
-        #expect(await waitFor { f.clock.sleeperCount == 0 }, "the immediate write took the rename")
+        await f.runSave()
         let reloaded = try await f.reloaded()
         #expect(await reloaded.session(Self.session("b").id) == nil)
         #expect(await reloaded.session(Self.session("a").id)?.name == "renamed")
@@ -271,96 +330,53 @@ import PercolatorProtocol
         let f = try await makeFixture()
         defer { f.temp.remove() }
         let id = Self.session().id
-        let manager = FileManager.default
         try await f.store.updateSession(id) { $0.name = "retried" }
-        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: f.projectDirectory.path)
-        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.projectDirectory.path) }
+        try StateRows.failWrites(f.paths, of: "session")
 
         await f.runSave()
-        _ = await waitFor { await f.store.deferredSaveFailures == 1 }
         #expect(await f.store.deferredSaveFailures == 1)
-        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.projectDirectory.path)
+        try StateRows.allowWrites(f.paths, of: "session")
         await f.runSave(expectingChecks: 2, after: Self.delay * 2)
-        _ = await waitFor { await f.store.deferredSaves == 1 }
 
         #expect(await f.store.deferredSaves == 1)
         #expect(try await f.reloaded().session(id)?.name == "retried")
     }
-}
 
-/// The writer's ordering (#646): a write is dropped once a newer one for its project went out, or the project is gone.
-@Suite(.timeLimit(.minutes(1))) struct SessionsFileWriterTests {
-    static let project = ProjectID(host: HostID(rawValue: "test"), local: "p")
+    /// A timer that woke after an immediate write cancelled it and a new change scheduled another does nothing: the new
+    /// timer stays tracked and writes on its own schedule.
+    @Test func aStaleTimerNeverTakesTheNewOnesPlace() async throws {
+        let f = try await makeFixture()
+        defer { f.temp.remove() }
+        let id = Self.session().id
+        try await f.store.updateSession(id) { $0.name = "first" }
+        let stale = await f.store.saveTimerToken
+        try await f.store.updateSession(id) { $0.status = .archived }
+        try await f.store.updateSession(id) { $0.name = "second" }
+        #expect(await f.store.saveTimerToken != stale)
 
-    final class Outcomes: Sendable {
-        let values = Mutex<[SessionsFileWriter.Outcome]>([])
-        var all: [SessionsFileWriter.Outcome] { values.withLock { $0 } }
-        func record(_ outcome: SessionsFileWriter.Outcome) { values.withLock { $0.append(outcome) } }
+        await f.store.runDeferredSave(stale)
+        #expect(await f.store.pendingSaves == 1, "the new timer is still the store's")
+        #expect(await f.store.deferredSaves == 0)
+        #expect(try await f.reloaded().session(id)?.name == "first")
+        await f.runSave(expectingChecks: 2)
+        #expect(await f.store.deferredSaves == 1)
+        #expect(try await f.reloaded().session(id)?.name == "second")
     }
 
-    func contents(_ url: URL) throws -> [String] {
-        try JSONDecoder().decode([String].self, from: Data(contentsOf: url))
-    }
-
-    @Test func aDeferredWriteLandsOffTheCaller() async throws {
+    /// Memory only (ADR 0026: no usable database): changes stay in memory, nothing is scheduled.
+    @Test func aMemoryOnlyStoreSchedulesNothing() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        let url = temp.url.appending(path: "p/sessions.json")
-        let writer = SessionsFileWriter()
-        let outcomes = Outcomes()
-
-        writer.writeLater(["a"], to: url, of: Self.project, seq: 1, then: outcomes.record)
-        await writer.drain()
-
-        #expect(outcomes.all == [.written])
-        #expect(try contents(url) == ["a"])
-    }
-
-    @Test func aDeferredWriteOlderThanAnImmediateOneIsSkipped() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let url = temp.url.appending(path: "p/sessions.json")
-        let writer = SessionsFileWriter()
-        let outcomes = Outcomes()
-
-        try writer.writeNow(["new"], to: url, of: Self.project, seq: 2)
-        writer.writeLater(["old"], to: url, of: Self.project, seq: 1, then: outcomes.record)
-        await writer.drain()
-
-        #expect(outcomes.all == [.skipped])
-        #expect(try contents(url) == ["new"])
-    }
-
-    @Test func nothingIsWrittenForAForgottenProject() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let url = temp.url.appending(path: "p/sessions.json")
-        let writer = SessionsFileWriter()
-        let outcomes = Outcomes()
-
-        writer.forget(Self.project)
-        writer.writeLater(["a"], to: url, of: Self.project, seq: 1, then: outcomes.record)
-        await writer.drain()
-
-        #expect(outcomes.all == [.skipped])
-        #expect(!FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path))
-    }
-
-    @Test func aWriteThatCantLandReportsFailed() async throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let blocker = temp.url.appending(path: "p")
-        try Data().write(to: blocker)
-        let writer = SessionsFileWriter()
-        let outcomes = Outcomes()
-
-        writer.writeLater(["a"], to: blocker.appending(path: "sessions.json"), of: Self.project, seq: 1, then: outcomes.record)
-        await writer.drain()
-
-        #expect(outcomes.all == [.failed])
-        #expect(throws: (any Error).self) {
-            try writer.writeNow(["a"], to: blocker.appending(path: "sessions.json"), of: Self.project, seq: 2)
-        }
+        let clock = ManualClock()
+        let store = StateStore(paths: PercolatorPaths(root: temp.url), hub: EventHub(), database: nil, clock: clock, upsertWindow: .zero)
+        try await store.addProject(at: Self.project.path) { Self.project }
+        try await store.insert(Self.session())
+        try await store.updateSession(Self.session().id) { $0.name = "memory" }
+        #expect(await store.pendingSaves == 0)
+        #expect(store.database == nil)
+        #expect(await store.session(Self.session().id)?.name == "memory")
+        await store.flush()
+        #expect(!FileManager.default.fileExists(atPath: PercolatorPaths(root: temp.url).databaseFile.path))
     }
 }
 

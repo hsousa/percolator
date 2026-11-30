@@ -405,12 +405,9 @@ import Testing
         _ = try await archive(r, session)
         await r.manager.waitForWorktreeCleanups(r.project.id)
         let taker = try await create(r, "taker")
-        let directory = r.f.paths.projectDirectory(r.project.id)
-        let manager = FileManager.default
-        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
-        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        try StateRows.failWrites(r.f.paths, of: "session")
         await #expect(throws: ProtocolError.self) { try await unarchive(r, session) }
-        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        try StateRows.allowWrites(r.f.paths, of: "session")
         #expect(await r.f.store.session(session.id)?.status == .archived)
         #expect(try await !WorktreeService().branchExists(repository: r.repo, branch: "done"))
         let free = await slots(r).filter(\.isFree)
@@ -425,12 +422,9 @@ import Testing
         let r = try await rig()
         defer { r.f.temp.remove() }
         let (session, _) = try await archivedWithWork(r)
-        let directory = r.f.paths.projectDirectory(r.project.id)
-        let manager = FileManager.default
-        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
-        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        try StateRows.failWrites(r.f.paths, of: "session")
         await #expect(throws: ProtocolError.self) { try await unarchive(r, session) }
-        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        try StateRows.allowWrites(r.f.paths, of: "session")
         #expect(try await WorktreeService().branchExists(repository: r.repo, branch: "wip"))
         #expect(await slots(r).first?.isFree == true)
     }
@@ -488,12 +482,10 @@ import Testing
         defer { r.f.temp.remove() }
         let (session, slot) = try await archivedWithWork(r)
         try ManagerFixture.writeConfig(paths: r.f.paths, fake: r.f.fake, claudeHome: r.f.claudeHome, worktreeReuse: false)
-        let directory = r.f.paths.projectDirectory(r.project.id)
         let manager = FileManager.default
-        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
-        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        try StateRows.failWrites(r.f.paths, of: "session")
         await #expect(throws: ProtocolError.self) { try await unarchive(r, session) }
-        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        try StateRows.allowWrites(r.f.paths, of: "session")
         #expect(!manager.fileExists(atPath: slot.deletingLastPathComponent().appending(path: "wip").path))
         #expect(try await WorktreeService().branchExists(repository: r.repo, branch: "wip"))
         #expect(await r.f.store.session(session.id)?.status == .archived)

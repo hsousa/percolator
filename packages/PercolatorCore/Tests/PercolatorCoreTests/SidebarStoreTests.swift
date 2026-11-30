@@ -167,9 +167,9 @@ import PercolatorProtocol
         #expect(sorted.projectSort == .alphabetical && sorted.sessionSort == .recentActivity)
         // A later op indexes the manual order and the sort is never baked into the stored one.
         _ = try await apply(store, .moveProject(pid("y"), group: nil, index: 1))
-        let file = try PercolatorJSON.decoder().decode(SidebarFileProbe.self, from: Data(contentsOf: paths.sidebarFile))
-        #expect(shape(file.layout) == ["z", "y"])
-        #expect(file.layout.projectSort == .alphabetical)
+        let layout = try #require(try StateRows.sidebar(paths))
+        #expect(shape(layout) == ["z", "y"])
+        #expect(layout.projectSort == .alphabetical)
         let manual = try await apply(store, .setProjectSort(.manual), .setSessionSort(.manual))
         #expect(shape(manual) == ["z", "y"])
     }
@@ -181,9 +181,9 @@ import PercolatorProtocol
         for (index, name) in ["s1", "s2", "s3"].enumerated() { try await store.insert(session(name, in: items[0], at: Double(index + 1))) }
         _ = try await apply(store, .setSessionSort(.recentActivity))
         _ = try await apply(store, .moveSession(pid("a"), sid("s3"), index: 0))
-        let file = try PercolatorJSON.decoder().decode(SidebarFileProbe.self, from: Data(contentsOf: paths.sidebarFile))
-        #expect(file.layout.sessionSort == .recentActivity)
-        #expect(file.layout.sessionOrder[pid("a")] == [sid("s3"), sid("s1"), sid("s2")])
+        let layout = try #require(try StateRows.sidebar(paths))
+        #expect(layout.sessionSort == .recentActivity)
+        #expect(layout.sessionOrder[pid("a")] == [sid("s3"), sid("s1"), sid("s2")])
     }
 
     @Test func activityTicksUnderRecentActivityPublishNoSidebarEvent() async throws {
@@ -200,13 +200,8 @@ import PercolatorProtocol
         #expect(hub.lastSeq == seq + 1)
         #expect(await iterator.next()?.event.name == "session.upserted")
         // Clients re-sort from the mirrored sessions; the stored manual order is untouched.
-        let file = try PercolatorJSON.decoder().decode(SidebarFileProbe.self, from: Data(contentsOf: paths.sidebarFile))
-        #expect(file.layout.sessionOrder[pid("a")] == [sid("s1"), sid("s2")])
-    }
-
-    struct SidebarFileProbe: Decodable {
-        var version: Int
-        var layout: SidebarLayout
+        let layout = try #require(try StateRows.sidebar(paths))
+        #expect(layout.sessionOrder[pid("a")] == [sid("s1"), sid("s2")])
     }
 
     // MARK: Errors
@@ -266,7 +261,7 @@ import PercolatorProtocol
             try await store.applySidebar([.moveProject(pid("d"), group: nil, index: 0), .moveGroup(gid("nope"), index: 0)])
         } == .notFound)
         #expect(await store.sidebar == before)
-        #expect(!FileManager.default.fileExists(atPath: paths.sidebarFile.path))
+        #expect(try StateRows.sidebar(paths) == nil)
         // The next event is the one a later, valid batch publishes.
         _ = try await apply(store, .setProjectSort(.alphabetical))
         guard case let .sidebar(layout)? = await iterator.next()?.event else { Issue.record("expected a sidebar event"); return }
@@ -277,14 +272,13 @@ import PercolatorProtocol
         let (temp, paths, hub, store) = try makeStore()
         defer { temp.remove() }
         try await seed(store)
-        // A directory where the file goes makes the atomic write fail.
-        try FileManager.default.createDirectory(at: paths.sidebarFile, withIntermediateDirectories: true)
+        try StateRows.failWrites(paths, of: "sidebar")
         let before = await store.sidebar
         let events = hub.subscribe()
         var iterator = events.makeAsyncIterator()
         await #expect(throws: (any Error).self) { try await store.applySidebar([.setProjectSort(.alphabetical)]) }
         #expect(await store.sidebar == before)
-        try FileManager.default.removeItem(at: paths.sidebarFile)
+        try StateRows.allowWrites(paths, of: "sidebar")
         _ = try await apply(store, .setSessionSort(.recentActivity))
         guard case let .sidebar(layout)? = await iterator.next()?.event else { Issue.record("expected a sidebar event"); return }
         #expect(layout.projectSort == .manual)
@@ -335,7 +329,7 @@ import PercolatorProtocol
         #expect(await reloaded.sidebar.projectSort == .alphabetical)
     }
 
-    @Test func aMissingFileIsTheEmptyLayout() async throws {
+    @Test func aMissingRowIsTheEmptyLayout() async throws {
         let (temp, _, _, store) = try makeStore()
         defer { temp.remove() }
         #expect(try await store.load().isEmpty)
@@ -343,36 +337,25 @@ import PercolatorProtocol
         #expect(await store.snapshot.sidebar == SidebarLayout.empty)
     }
 
-    @Test func aCorruptFileIsQuarantinedAndStartupSucceeds() async throws {
+    @Test func aCorruptRowIsSkippedLeftInPlaceAndStartupSucceeds() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }
-        try Data("not json".utf8).write(to: paths.sidebarFile)
+        try StateRows.seedRaw(paths, sidebar: "not json")
         let issues = try await store.load()
-        #expect(issues.map(\.file) == [paths.sidebarFile.path])
+        #expect(issues.map(\.file) == ["sidebar"])
         #expect(await store.sidebar == SidebarLayout.empty)
-        #expect(!FileManager.default.fileExists(atPath: paths.sidebarFile.path))
         _ = try await apply(store, .setProjectSort(.alphabetical))
-        #expect(FileManager.default.fileExists(atPath: paths.sidebarFile.path))
+        #expect(try StateRows.sidebar(paths)?.projectSort == .alphabetical)
     }
 
-    @Test func aHostileFileOfTheWrongShapeNeverThrows() async throws {
-        for text in ["[]", #"{"version":1}"#, #"{"version":1,"layout":null}"#, #"{"version":1,"layout":{"entries":"x","sessionOrder":[]}}"#] {
+    @Test func aHostileRowOfTheWrongShapeNeverThrows() async throws {
+        for text in ["[]", "null", #"{"entries":"x","sessionOrder":[]}"#] {
             let (temp, paths, _, store) = try makeStore()
             defer { temp.remove() }
-            try Data(text.utf8).write(to: paths.sidebarFile)
+            try StateRows.seedRaw(paths, sidebar: text)
             _ = try await store.load()
             #expect(shape(await store.sidebar).isEmpty)
         }
-    }
-
-    @Test func aNewerFileIsIgnoredAndLeftInPlace() async throws {
-        let (temp, paths, _, store) = try makeStore()
-        defer { temp.remove() }
-        let text = #"{"version":2,"layout":{"entries":[],"projectSort":"alphabetical"}}"#
-        try Data(text.utf8).write(to: paths.sidebarFile)
-        _ = try await store.load()
-        #expect(await store.sidebar.projectSort == .manual)
-        #expect(try String(contentsOf: paths.sidebarFile, encoding: .utf8) == text)
     }
 
     @Test func aHostileLayoutIsNormalisedFirstOccurrenceWinsAndUnknownIDsDropped() async throws {
@@ -380,15 +363,15 @@ import PercolatorProtocol
         defer { temp.remove() }
         try await seed(store)
         let text = """
-        {"version":1,"layout":{"entries":[
+        {"entries":[
         {"kind":"project","id":"test:a"},
         {"kind":"group","group":{"id":"test:g","name":"G","projectIDs":["test:a","test:b","test:ghost"]}},
         {"kind":"group","group":{"id":"test:g","name":"Dup","projectIDs":["test:c"]}},
         {"kind":"project","id":"test:ghost"},
         {"kind":"mystery"}],
-        "sessionOrder":{"test:a":["test:nope"],"test:ghost":[]}}}
+        "sessionOrder":{"test:a":["test:nope"],"test:ghost":[]}}
         """
-        try Data(text.utf8).write(to: paths.sidebarFile)
+        try StateRows.seedRaw(paths, sidebar: text)
         let reloaded = StateStore(paths: paths, hub: EventHub())
         try await reloaded.load()
         // a stays where it came first; b is the group's; the duplicate group is dropped, so c is missing and appended with d.
@@ -417,12 +400,12 @@ import PercolatorProtocol
         #expect(next.projectSort == .alphabetical)
     }
 
-    @Test func aNoOpApplyDoesNotWriteAFile() async throws {
+    @Test func aNoOpApplyDoesNotWriteARow() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }
         try await seed(store)
         _ = try await store.applySidebar([])
-        #expect(!FileManager.default.fileExists(atPath: paths.sidebarFile.path))
+        #expect(try StateRows.sidebar(paths) == nil)
     }
 
     @Test func addingAProjectAppendsItAndPublishes() async throws {
@@ -490,10 +473,10 @@ import PercolatorProtocol
         guard case let .sidebar(layout)? = await iterator.next()?.event else { Issue.record("expected a sidebar event"); return }
         #expect(shape(layout) == ["G[c]", "a", "d"])
         #expect(layout.sessionOrder[pid("b")] == nil)
-        let file = try PercolatorJSON.decoder().decode(SidebarFileProbe.self, from: Data(contentsOf: paths.sidebarFile))
-        #expect(shape(file.layout) == ["G[c]", "a", "d"])
-        #expect(file.layout.sessionOrder[pid("b")] == nil)
-        #expect(file.layout.sessionOrder.values.flatMap { $0 }.isEmpty)
+        let stored = try #require(try StateRows.sidebar(paths))
+        #expect(shape(stored) == ["G[c]", "a", "d"])
+        #expect(stored.sessionOrder[pid("b")] == nil)
+        #expect(stored.sessionOrder.values.flatMap { $0 }.isEmpty)
     }
 
     // MARK: Manager and handler

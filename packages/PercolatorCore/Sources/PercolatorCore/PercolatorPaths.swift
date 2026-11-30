@@ -19,7 +19,6 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var lockFile: URL { root.appending(path: "daemon.lock") }
     public var processGroupsFile: URL { root.appending(path: "process-groups.json") }
     public var hostFile: URL { root.appending(path: "host.json") }
-    public var sidebarFile: URL { root.appending(path: "sidebar.json") }
     public var projectsRoot: URL { root.appending(path: "projects", directoryHint: .isDirectory) }
     public var worktreesRoot: URL { root.appending(path: "worktrees", directoryHint: .isDirectory) }
     /// Removed worktrees waiting for deletion (#606): beside `worktreesRoot` (same volume, so the move is a rename), never

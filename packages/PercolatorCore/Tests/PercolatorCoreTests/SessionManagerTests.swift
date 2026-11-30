@@ -25,7 +25,7 @@ import PercolatorProtocol
         let layout = try await f.manager.applySidebar(SidebarApplyParams(ops: [.setProjectSort(.alphabetical)]))
         #expect(layout.projectSort == .alphabetical)
         #expect(await f.store.sidebar == layout)
-        #expect(FileManager.default.fileExists(atPath: f.paths.sidebarFile.path))
+        #expect(try StateRows.sidebar(f.paths) == layout)
     }
 
     @Test func addProjectStampsCreatedAtFromTheClock() async throws {
@@ -522,9 +522,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let directory = f.paths.projectDirectory(project.id)
-        #expect(chmod(directory.path, 0o500) == 0)
-        defer { chmod(directory.path, 0o700) }
+        try StateRows.failWrites(f.paths, of: "session")
 
         await #expect(throws: (any Error).self) {
             try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "orphan", workspace: .newWorktree(branch: nil, baseRef: nil))).session
@@ -541,9 +539,7 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         let params = SessionCreateParams(projectID: project.id, name: "twin", workspace: .newWorktree(branch: nil, baseRef: nil))
         _ = try await f.manager.createSession(params).session
-        let directory = f.paths.projectDirectory(project.id)
-        #expect(chmod(directory.path, 0o500) == 0)
-        defer { chmod(directory.path, 0o700) }
+        try StateRows.failWrites(f.paths, of: "session")
 
         await #expect(throws: (any Error).self) { try await f.manager.createSession(params).session }
         #expect(FileManager.default.fileExists(atPath: f.paths.worktreesRoot.appending(path: "snout/twin-2").path) == false)

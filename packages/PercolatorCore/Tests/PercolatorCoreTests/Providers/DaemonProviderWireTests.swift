@@ -35,10 +35,10 @@ import PercolatorClient
         return url.path
     }
 
-    private func rewrite(_ url: URL, _ change: (inout [String: Any]) -> Void) throws {
-        var object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    private func rewrite(_ json: String, _ change: (inout [String: Any]) -> Void) throws -> String {
+        var object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         change(&object)
-        try JSONSerialization.data(withJSONObject: object).write(to: url)
+        return try #require(String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8))
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -183,19 +183,19 @@ import PercolatorClient
         await client.close()
         await daemon.stop()
 
-        let file = r.paths.projectDirectory(project.id).appending(path: "sessions.json")
-        try rewrite(file) { object in
-            var sessions = object["sessions"] as? [[String: Any]] ?? []
-            for index in sessions.indices where sessions[index]["name"] as? String == "Work" {
-                var agents = sessions[index]["agents"] as? [[String: Any]] ?? []
-                agents[0]["conversationID"] = nil
-                agents[0]["previousConversationIDs"] = nil
-                agents[0]["claudeSessionID"] = "conv-1"
-                agents[0]["previousClaudeSessionIDs"] = ["conv-0"]
-                sessions[index]["agents"] = agents
-            }
-            object["sessions"] = sessions
+        let work = try #require(try StateRows.sessions(r.paths).first { $0.name == "Work" })
+        let stored = try #require(try StateRows.sessionJSON(r.paths, work.id))
+        let edited = try rewrite(stored) { object in
+            var agents = object["agents"] as? [[String: Any]] ?? []
+            agents[0]["conversationID"] = nil
+            agents[0]["previousConversationIDs"] = nil
+            agents[0]["claudeSessionID"] = "conv-1"
+            agents[0]["previousClaudeSessionIDs"] = ["conv-0"]
+            object["agents"] = agents
         }
+        try StateRows.seedRaw(
+            r.paths, session: (id: work.id.description, projectID: work.projectID.description, json: edited)
+        )
 
         daemon = try await r.daemon()
         defer { await daemon.stop() }
@@ -235,12 +235,12 @@ import PercolatorClient
         await client.close()
         await daemon.stop()
 
-        let file = r.paths.projectDirectory(project.id).appending(path: "project.json")
-        try rewrite(file) { object in
-            var stored = object["project"] as? [String: Any] ?? [:]
-            stored["slashCommands"] = ["deploy", "review"]
-            object["project"] = stored
+        let stored = try #require(try StateRows.projects(r.paths).first { $0.id == project.id })
+        let encoder = PercolatorJSON.encoder()
+        let edited = try rewrite(String(decoding: encoder.encode(stored), as: UTF8.self)) { object in
+            object["slashCommands"] = ["deploy", "review"]
         }
+        try StateRows.seedRaw(r.paths, project: (id: project.id.description, json: edited))
 
         daemon = try await r.daemon()
         defer { await daemon.stop() }

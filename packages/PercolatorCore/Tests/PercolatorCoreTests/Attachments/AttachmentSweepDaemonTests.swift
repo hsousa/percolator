@@ -33,6 +33,8 @@ import PercolatorProtocol
         let store = AttachmentStore(paths: setup.paths, host: host)
         let project = ProjectID(host: host, local: "p")
         try FileManager.default.createDirectory(at: setup.paths.projectDirectory(project), withIntermediateDirectories: true)
+        // A stored project: a folder no project row names is swept whole at load (#1001).
+        try StateRows.seed(setup.paths, projects: [Project(id: project, name: "p", path: "/x/p", isGitRepository: false)])
         func stage(_ local: String, age: TimeInterval) async throws -> AttachmentLocation {
             let location = try store.location(project: project, agent: AgentID(host: host, local: local))
             let upload = try store.makeUploadFile(in: location)

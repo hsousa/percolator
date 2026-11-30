@@ -11,7 +11,7 @@ struct ScrollbackStore: Sendable {
 
     let directory: URL
 
-    /// nil for a local id that isn't a plain file name (sessions.json is hand-editable): empty, starting with `.`, longer
+    /// nil for a local id that isn't a plain file name (a session row is hand-editable): empty, starting with `.`, longer
     /// than 128 bytes, or anything outside `[A-Za-z0-9._-]`. Such ids never reach the disk.
     func url(for id: TerminalID) -> URL? {
         let local = id.local

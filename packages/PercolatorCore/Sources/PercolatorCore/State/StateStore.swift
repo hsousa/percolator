@@ -1,6 +1,7 @@
 import Foundation
 import os
 import PercolatorProtocol
+internal import PercolatorStore
 
 /// Something `StateStore.load()` skipped or set aside.
 public struct StateIssue: Sendable, Equatable {
@@ -13,45 +14,27 @@ public enum StateError: Error, Equatable, Sendable {
     case unknownSession(SessionID)
 }
 
-/// Daemon-owned metadata for projects and sessions, persisted per project as versioned JSON.
-/// Project files, the sidebar, and a session's creation, deletion and status changes hit disk before memory, so their
-/// failed write never leaves memory ahead of disk. Every other session change is write-behind (#646): memory and the
-/// publish at once, the project's sessions file at most `saveDelay` later off the actor (`SessionsFileWriter`); a crash
-/// loses at most that window, `flush` (daemon stop) loses nothing.
+/// Daemon-owned metadata for projects and sessions, persisted in the daemon database (#1001: `project`, `session`,
+/// `sidebar` rows, one JSON payload each). Projects, the sidebar, and a session's creation, deletion and status changes
+/// commit before memory changes, so a failed write never leaves memory ahead of the database. Every other session change
+/// is write-behind (#646): memory and the publish at once, the session's row at most `saveDelay` later, every dirty
+/// session in one transaction; a crash loses at most that window, `flush` (daemon stop) loses nothing. Without a
+/// database (newer schema, open failure: ADR 0026) it runs in memory only and never writes.
 public actor StateStore {
-    /// Bump only for changes older daemons can't read; additive fields must decode with defaults.
-    public static let schemaVersion = 1
-
-    private struct ProjectFile: Codable {
-        var version: Int
-        var project: Project
-    }
-
-    private struct SessionsFile: Codable {
-        var version: Int
-        var sessions: [Session]
-    }
-
-    private struct SidebarFile: Codable {
-        var version: Int
-        var layout: SidebarLayout
-    }
-
-    private struct VersionProbe: Decodable {
-        var version: Int
-    }
-
     static let logger = Logger(subsystem: "dev.percolator.daemon", category: "state")
 
-    /// The store's executor (#649): project, sidebar and lifecycle writes are synchronous on the actor (a failed write
-    /// must throw before memory changes, with no suspension for another call to slip in), so the actor runs on a queue of
-    /// its own, never a cooperative-pool thread (`BlockingIO`).
+    /// The store's executor (#649): every database write is synchronous on the actor (a failed write must throw before
+    /// memory changes, with no suspension for another call to slip in), so the actor runs on a queue of its own, never a
+    /// cooperative-pool thread (`BlockingIO`).
     static let queueLabel = "dev.percolator.daemon.state"
     private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private let paths: PercolatorPaths
     private let hub: EventHub
+    /// nil: memory only (ADR 0026: a database this build can't use is never written).
+    nonisolated let database: DaemonDatabase?
+    private let recovered: Bool
     private var projectsByID: [ProjectID: Project] = [:]
     private var sessionsByID: [SessionID: Session] = [:] {
         didSet { reportShownSimulators() }
@@ -95,7 +78,7 @@ public actor StateStore {
     public private(set) var drain: DaemonDrain?
     /// The `DeviceStore` revision last published (`setDevices`).
     private var devicesRevision = 0
-    /// The stored sidebar layout (`sidebar.json`, #304): manual order and sort modes, normalised but never sorted.
+    /// The stored sidebar layout (`sidebar` row, #304): manual order and sort modes, normalised but never sorted.
     /// Clients and `projects` see `sidebar` (the effective layout).
     private var sidebarLayout = SidebarLayout.empty
     /// The effective layout as last published or loaded, to tell whether a change moved anything.
@@ -117,123 +100,143 @@ public actor StateStore {
         var held: Session?
     }
 
-    /// How long a write-behind session change may stay unwritten (#646): the first change of a clean project schedules
-    /// one write that much later, carrying every change made by then (a throttle, not a resetting debounce, so steady
-    /// changes still land): at most one deferred write per project per `saveDelay`.
+    /// How long a write-behind session change may stay unwritten (#646): the first change while nothing is dirty
+    /// schedules one write that much later, carrying every change made by then (a throttle, not a resetting debounce, so
+    /// steady changes still land): at most one deferred transaction per `saveDelay`.
     public static let defaultSaveDelay: Duration = .seconds(2)
     private let saveDelay: Duration
-    private let writer = SessionsFileWriter()
-    /// Handed to each sessions-file write, in order (`SessionsFileWriter` drops a write older than one written).
-    private var writeSeq: UInt64 = 0
-    /// Projects whose sessions file lacks a change memory holds, each with its deferred write's timer (cancelled when an
-    /// immediate write or `flush` takes the changes first).
-    private var dirtyProjects: [ProjectID: Task<Void, Never>] = [:]
-    /// Deferred writes failed in a row per project: each doubles the retry delay, up to `maxRetryDoublings`.
-    private var failureStreaks: [ProjectID: Int] = [:]
+    /// Sessions whose row lacks a change memory holds; an immediate write of one takes it out.
+    private var dirtySessions: Set<SessionID> = []
+    /// The deferred write's timer while any session is dirty (cancelled when `flush` takes the changes first), and its
+    /// token: a timer that woke after it was cancelled and replaced finds another token and does nothing.
+    private var saveTimer: Task<Void, Never>?
+    private(set) var saveTimerToken: UInt64 = 0
+    /// Deferred writes failed in a row: each doubles the retry delay, up to `maxRetryDoublings`.
+    private var failureStreak = 0
     private static let maxRetryDoublings = 5
     /// Set by `close` (daemon stop): no deferred write is scheduled or retried, as another daemon may own the home next.
     private var closed = false
-    /// Deferred writes written, deferred checks run, deferred writes failed (tests wait on them).
+    /// Deferred writes committed, deferred checks run, deferred writes failed (tests wait on them).
     private(set) var deferredSaves = 0
     private(set) var deferredSaveChecks = 0
     private(set) var deferredSaveFailures = 0
 
-    public init(
-        paths: PercolatorPaths, hub: EventHub, clock: any Clock<Duration> = ContinuousClock(),
-        upsertWindow: Duration = StateStore.defaultUpsertWindow, saveDelay: Duration = StateStore.defaultSaveDelay
+    /// `database` nil: memory only. The daemon opens one database for every store (`DaemonDatabaseOpening`). `recovered`:
+    /// the open restored a backup or started empty, so missing rows say nothing about a folder: `load` sweeps none.
+    init(
+        paths: PercolatorPaths, hub: EventHub, database: DaemonDatabase?, recovered: Bool = false,
+        clock: any Clock<Duration> = ContinuousClock(), upsertWindow: Duration = StateStore.defaultUpsertWindow,
+        saveDelay: Duration = StateStore.defaultSaveDelay
     ) {
         self.paths = paths
         self.hub = hub
+        self.database = database
+        self.recovered = recovered
         self.clock = clock
         self.upsertWindow = upsertWindow
         self.saveDelay = saveDelay
     }
 
-    /// Writes every project with an unwritten session change now and returns once all writes queued so far are done
-    /// (start of daemon stop, tests). A failed write is retried like a deferred one.
-    public func flush() async {
-        for project in dirtyProjects.keys { saveDeferred(project) }
-        await writer.drain()
+    /// Tests: opens (creating) `paths.databaseFile` itself, a pool of its own (no recovery); memory only when that fails.
+    /// The daemon never uses it: one shared database (`PercolatorStore/AGENTS.md`).
+    init(
+        paths: PercolatorPaths, hub: EventHub, clock: any Clock<Duration> = ContinuousClock(),
+        upsertWindow: Duration = StateStore.defaultUpsertWindow, saveDelay: Duration = StateStore.defaultSaveDelay
+    ) {
+        var database: DaemonDatabase?
+        do {
+            try paths.createRoot()
+            database = try DaemonDatabase.open(at: paths.databaseFile)
+        } catch {
+            Self.logger.error("State memory only: \(error.localizedDescription, privacy: .public)")
+        }
+        self.init(paths: paths, hub: hub, database: database, clock: clock, upsertWindow: upsertWindow, saveDelay: saveDelay)
+    }
+
+    /// Writes every unwritten session change now (start of daemon stop, tests). A failed write is retried like a
+    /// deferred one.
+    public func flush() {
+        guard !dirtySessions.isEmpty else { return }
+        saveDeferred()
     }
 
     /// `flush`, then never schedule or retry a deferred write again (end of daemon stop, before its lock goes): a later
     /// change stays in memory only.
-    public func close() async {
+    public func close() {
         closed = true
-        await flush()
+        flush()
+        saveTimer?.cancel()
+        saveTimer = nil
     }
 
-    /// Projects with a deferred write scheduled (tests: each is one sleeper on `clock`).
-    var pendingSaves: Int { dirtyProjects.count }
+    /// 1 while a deferred write is scheduled, else 0 (tests: each is one sleeper on `clock`).
+    var pendingSaves: Int { saveTimer == nil ? 0 : 1 }
 
-    /// Returns once every deferred write handed to the writer so far is done (tests).
-    func settleWrites() async {
-        await writer.drain()
-    }
-
-    /// Loads every readable project. Unreadable files are quarantined and files from a newer schema are
-    /// skipped; neither stops the rest from loading.
+    /// Loads every readable project and session. A row that doesn't decode is skipped and left in place (logged, in the
+    /// issues); it never stops the rest from loading. Then sweeps what no project owns: `removed-projects/` (a removal cut
+    /// short) and `projects/<id>/` folders without a project row (#1001: an older daemon's files, a crash between a
+    /// removal's commit and its folder delete). Memory only: nothing loaded, nothing swept.
     @discardableResult
     public func load() throws -> [StateIssue] {
-        let fileManager = FileManager.default
         var issues: [StateIssue] = []
-        sweepRemovedProjects()
-        // Before the projects guard below: a home with a layout file but no projects directory keeps its layout.
-        if fileManager.fileExists(atPath: paths.sidebarFile.path),
-           case let .loaded(file) = read(paths.sidebarFile, as: SidebarFile.self, issues: &issues) {
-            sidebarLayout = file.layout
-        }
-        guard fileManager.fileExists(atPath: paths.projectsRoot.path) else {
+        guard let database else {
+            issues.append(StateIssue(file: "database", message: "Memory only: projects and sessions aren't saved this run"))
             logIssues(issues)
             finishSidebarLoad()
             return issues
         }
-        for directory in try fileManager.contentsOfDirectory(at: paths.projectsRoot, includingPropertiesForKeys: nil) {
-            let projectURL = directory.appending(path: "project.json")
-            guard fileManager.fileExists(atPath: projectURL.path),
-                  case let .loaded(projectFile) = read(projectURL, as: ProjectFile.self, issues: &issues) else { continue }
-            // A project.json that couldn't be moved aside is not .loaded, so it never reaches here.
-            var project = projectFile.project
-            // A hand-edited list goes out to clients: hold it to what a launch's report would store (#197).
-            project.slashCommands = project.slashCommands.flatMap(Self.sanitizedSlashCommands)
-            // Derived: a hand-edited file can't set it (ProjectSettingsService computes it after load).
-            project.settings = nil
-            guard PercolatorPaths.isSafeFileName(project.id.local) else {
-                // Its ID would name directories under the root; a hand-edited one could point anywhere.
-                issues.append(StateIssue(file: projectURL.path, message: "Skipped: project id \(project.id) is not a safe file name"))
-                continue
-            }
-            var sessions: [Session] = []
-            let sessionsURL = directory.appending(path: "sessions.json")
-            if fileManager.fileExists(atPath: sessionsURL.path) {
-                switch read(sessionsURL, as: SessionsFile.self, issues: &issues) {
-                case .loaded(let file):
-                    sessions = file.sessions
-                case .newer:
-                    // Loading the project would let its next session save overwrite the newer file.
-                    issues.append(StateIssue(file: projectURL.path, message: "Skipped: its sessions were written by a newer percolatord"))
-                    continue
-                case .unreadable(quarantined: true):
-                    break
-                case .unreadable(quarantined: false):
-                    // The corrupt file is still in place; the next session save would overwrite it.
-                    issues.append(StateIssue(file: projectURL.path, message: "Skipped: its sessions file is corrupt and could not be moved aside"))
-                    continue
-                }
-            }
-            projectsByID[project.id] = project
-            for session in sessions {
-                guard session.projectID == project.id else {
-                    issues.append(StateIssue(file: sessionsURL.path, message: "Session \(session.id) belongs to project \(session.projectID); skipped"))
-                    continue
-                }
-                // #475: a preview tab the layout doesn't place, or a preview surface without its tab, is dropped.
-                // #893 (ADR 0020): a retired Home tab (an older daemon's project home) is dropped.
-                var loaded = PreviewTabs.loaded(session)
-                loaded.layout = loaded.layout?.droppingRetiredHome()
-                sessionsByID[session.id] = loaded
+        sweepRemovedProjects()
+        let (projectRows, sessionRows, sidebarRow) = try database.read { tx in
+            (try tx.projects(), try tx.sessions(), try tx.sidebar())
+        }
+        let decoder = PercolatorJSON.decoder()
+        func decode<T: Decodable>(_ type: T.Type, _ data: Data, _ what: String) -> T? {
+            do {
+                return try decoder.decode(type, from: data)
+            } catch {
+                issues.append(StateIssue(file: what, message: "Unreadable (\(error.localizedDescription)); skipped"))
+                return nil
             }
         }
+        if let sidebarRow, let layout = decode(SidebarLayout.self, sidebarRow, "sidebar") {
+            sidebarLayout = layout
+        }
+        for row in projectRows {
+            guard var project = decode(Project.self, row.json, "project \(row.id)") else { continue }
+            guard project.id.description == row.id else {
+                issues.append(StateIssue(file: "project \(row.id)", message: "Skipped: its payload names project \(project.id)"))
+                continue
+            }
+            guard PercolatorPaths.isSafeFileName(project.id.local) else {
+                // Its ID names directories under the root; a hand-edited one could point anywhere.
+                issues.append(StateIssue(file: "project \(row.id)", message: "Skipped: project id \(project.id) is not a safe file name"))
+                continue
+            }
+            // A hand-edited list goes out to clients: hold it to what a launch's report would store (#197).
+            project.slashCommands = project.slashCommands.flatMap(Self.sanitizedSlashCommands)
+            // Derived: a hand-edited row can't set it (ProjectSettingsService computes it after load).
+            project.settings = nil
+            projectsByID[project.id] = project
+            // Every stored project has its folder (`save`), even after it was deleted by hand.
+            try? FileManager.default.createDirectory(at: paths.projectDirectory(project.id), withIntermediateDirectories: true)
+        }
+        for row in sessionRows {
+            guard let session = decode(Session.self, row.json, "session \(row.id)") else { continue }
+            guard session.id.description == row.id, session.projectID.description == row.projectID else {
+                issues.append(StateIssue(file: "session \(row.id)", message: "Skipped: its payload names session \(session.id) of \(session.projectID)"))
+                continue
+            }
+            guard projectsByID[session.projectID] != nil else {
+                issues.append(StateIssue(file: "session \(row.id)", message: "Skipped: its project didn't load"))
+                continue
+            }
+            // #475: a preview tab the layout doesn't place, or a preview surface without its tab, is dropped.
+            // #893 (ADR 0020): a retired Home tab (an older daemon's project home) is dropped.
+            var loaded = PreviewTabs.loaded(session)
+            loaded.layout = loaded.layout?.droppingRetiredHome()
+            sessionsByID[session.id] = loaded
+        }
+        if !recovered { sweepUnownedProjectFolders(owned: Set(projectRows.compactMap { ProjectID(string: $0.id)?.local })) }
         logIssues(issues)
         finishSidebarLoad()
         return issues
@@ -245,7 +248,7 @@ public actor StateStore {
         lastPublished = sidebar
     }
 
-    /// Providers a project keeps a slash command list for; a hand-edited file's further ones are dropped on load.
+    /// Providers a project keeps a slash command list for; a hand-edited row's further ones are dropped on load.
     static let maxSlashCommandProviders = 16
 
     /// A project's per-provider lists held to what a launch's report would store: each list sanitized, a provider left
@@ -261,38 +264,18 @@ public actor StateStore {
         }
     }
 
-    private enum ReadOutcome<T> {
-        case loaded(T)
-        /// Written by a newer schema; left untouched.
-        case newer
-        /// Corrupt; `quarantined` is false when it couldn't be moved aside and is still in place.
-        case unreadable(quarantined: Bool)
-    }
-
-    private func read<T: Decodable>(_ url: URL, as type: T.Type, issues: inout [StateIssue]) -> ReadOutcome<T> {
-        let decoder = PercolatorJSON.decoder()
-        do {
-            let data = try Data(contentsOf: url)
-            if let probe = try? decoder.decode(VersionProbe.self, from: data), probe.version > Self.schemaVersion {
-                issues.append(StateIssue(file: url.path, message: "Written by a newer percolatord (schema \(probe.version)); skipped"))
-                return .newer
-            }
-            return .loaded(try decoder.decode(T.self, from: data))
-        } catch {
-            let stamp = "\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8).lowercased())"
-            let quarantine = url.deletingLastPathComponent().appending(path: "\(url.lastPathComponent).corrupt-\(stamp)")
-            let outcome: String
-            let quarantined: Bool
+    /// Deletes every `projects/<name>/` folder no project row names, and the pre-database `sidebar.json`. Best effort.
+    private func sweepUnownedProjectFolders(owned: Set<String>) {
+        let fileManager = FileManager.default
+        try? fileManager.removeItem(at: paths.root.appending(path: "sidebar.json"))
+        guard let names = try? fileManager.contentsOfDirectory(atPath: paths.projectsRoot.path) else { return }
+        for name in names where !owned.contains(name) {
+            let folder = paths.projectsRoot.appending(path: name, directoryHint: .isDirectory)
             do {
-                try FileManager.default.moveItem(at: url, to: quarantine)
-                outcome = "moved to \(quarantine.lastPathComponent)"
-                quarantined = true
+                try fileManager.removeItem(at: folder)
             } catch {
-                outcome = "could not move it aside (\(error.localizedDescription))"
-                quarantined = false
+                Self.logger.error("Couldn't delete \(folder.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
-            issues.append(StateIssue(file: url.path, message: "Unreadable (\(error.localizedDescription)); \(outcome)"))
-            return .unreadable(quarantined: quarantined)
         }
     }
 
@@ -323,7 +306,8 @@ public actor StateStore {
         var layout = base
         for op in ops { try SidebarStore.apply(op, to: &layout, projects: projectsByID, sessions: sessionsByID) }
         if layout != base {
-            try write(SidebarFile(version: Self.schemaVersion, layout: layout), to: paths.sidebarFile)
+            let row = try Self.encode(layout)
+            try write { try $0.setSidebar(row) }
             sidebarLayout = layout
         }
         publishSidebarIfChanged()
@@ -417,23 +401,22 @@ public actor StateStore {
         publish(.diskLowSpaceState(DiskLowSpaceState(volumes: volumes)))
     }
 
+    /// Commits the project's row, its folder made first: the stores below it (attachments, scrollback, turn and queue
+    /// logs) only write under an existing one, so a removed project's is never recreated. A folder left by a failed
+    /// commit is unowned (swept at load).
     private func save(_ project: Project) throws {
-        // `settings` is derived (ProjectSettingsService recomputes it): never written to disk.
-        var stored = project
-        stored.settings = nil
-        // Legacy tint/agentDefaults stay on disk until migration clears them (#248).
-        try write(
-            ProjectFile(version: Self.schemaVersion, project: stored), to: projectFile(project.id),
-            userInfo: [.persistsLegacyProjectSettings: true]
-        )
+        let row = try Self.row(of: project)
+        try FileManager.default.createDirectory(at: paths.projectDirectory(project.id), withIntermediateDirectories: true)
+        try write { try $0.upsertProject(row) }
         projectsByID[project.id] = project
     }
 
-    /// Writes the project's sessions file with `session` in it now, then stores it (creation, status changes).
+    /// Commits `session`'s row now, then stores it (creation, status changes, `durable`).
     private func save(_ session: Session) throws {
         guard projectsByID[session.projectID] != nil else { throw StateError.unknownProject(session.projectID) }
-        let siblings = sessionsByID.values.filter { $0.projectID == session.projectID && $0.id != session.id }
-        try writeSessions(siblings + [session], of: session.projectID)
+        let row = try Self.row(of: session)
+        try write { try $0.upsertSession(row) }
+        markClean([session.id])
         sessionsByID[session.id] = session
     }
 
@@ -447,76 +430,93 @@ public actor StateStore {
         }
         guard projectsByID[updated.projectID] != nil else { throw StateError.unknownProject(updated.projectID) }
         sessionsByID[updated.id] = updated
-        markDirty(updated.projectID)
+        markDirty(updated.id)
     }
 
-    /// Writes `sessions` as the project's whole sessions file now, on the actor; it holds every change memory had, so
-    /// the project's pending deferred write has nothing left.
-    private func writeSessions(_ sessions: [Session], of project: ProjectID) throws {
-        writeSeq += 1
-        try writer.writeNow(Self.sessionsFile(sessions), to: sessionsFile(project), of: project, seq: writeSeq)
-        clearDirty(project)
+    /// The project's row: `settings` is derived (ProjectSettingsService recomputes it), never stored; legacy
+    /// tint/agentDefaults stay until migration clears them (#248).
+    private static func row(of project: Project) throws -> StoredProject {
+        var stored = project
+        stored.settings = nil
+        let json = try encode(stored, userInfo: [.persistsLegacyProjectSettings: true])
+        return StoredProject(id: project.id.description, json: json)
     }
 
-    private static func sessionsFile(_ sessions: [Session]) -> SessionsFile {
-        // `git` (GitStatusService recomputes it) and browser tabs' live fields (#319) are derived: never written to disk.
-        let stored = sessions.sorted(by: Self.createdFirst).map { stored in
-            var stored = stored
-            stored.git = nil
-            stored.browserTabs = stored.browserTabs?.map(\.withoutLive)
-            return stored
-        }
-        return SessionsFile(version: Self.schemaVersion, sessions: stored)
+    /// The session's row: `git` (GitStatusService recomputes it) and browser tabs' live fields (#319) are derived, never
+    /// stored; spawn requests are (#699).
+    private static func row(of session: Session) throws -> StoredSession {
+        var stored = session
+        stored.git = nil
+        stored.browserTabs = stored.browserTabs?.map(\.withoutLive)
+        let json = try encode(stored, userInfo: [.persistsSpawnRequests: true])
+        return StoredSession(id: session.id.description, projectID: session.projectID.description, json: json)
     }
 
-    /// Schedules the project's deferred write `delay` from now (default `saveDelay`) unless one is pending or the store
-    /// is closed.
-    private func markDirty(_ project: ProjectID, after delay: Duration? = nil) {
-        guard !closed, dirtyProjects[project] == nil else { return }
+    /// Marks the session's row stale and schedules the deferred write `delay` from now (default `saveDelay`) unless one
+    /// is pending or the store is closed (or memory only).
+    private func markDirty(_ id: SessionID, after delay: Duration? = nil) {
+        guard database != nil else { return }
+        dirtySessions.insert(id)
+        scheduleSave(after: delay)
+    }
+
+    /// The sessions' rows hold every change memory has (an immediate write, a delete); the timer goes once nothing is
+    /// left dirty.
+    private func markClean(_ ids: some Sequence<SessionID>) {
+        dirtySessions.subtract(ids)
+        guard dirtySessions.isEmpty else { return }
+        saveTimer?.cancel()
+        saveTimer = nil
+    }
+
+    private func scheduleSave(after delay: Duration? = nil) {
+        guard !closed, saveTimer == nil, !dirtySessions.isEmpty else { return }
         let (clock, delay) = (clock, delay ?? saveDelay)
-        dirtyProjects[project] = Task { [weak self] in
+        saveTimerToken += 1
+        let token = saveTimerToken
+        saveTimer = Task { [weak self] in
             do { try await clock.sleep(for: delay) } catch { return }
-            await self?.runDeferredSave(project)
+            await self?.runDeferredSave(token)
         }
     }
 
-    /// Drops the project's pending deferred write and cancels its timer (true: one was pending).
-    @discardableResult
-    private func clearDirty(_ project: ProjectID) -> Bool {
-        guard let timer = dirtyProjects.removeValue(forKey: project) else { return false }
-        timer.cancel()
-        return true
-    }
-
-    private func runDeferredSave(_ project: ProjectID) {
+    /// Internal for tests: a stale token (a timer that woke after being replaced) does nothing.
+    func runDeferredSave(_ token: UInt64) {
         defer { deferredSaveChecks += 1 }
-        saveDeferred(project)
+        guard token == saveTimerToken, saveTimer != nil else { return }
+        saveTimer = nil
+        saveDeferred()
     }
 
-    /// Hands the project's sessions to the writer if a change is still unwritten (an immediate write in between took it).
-    /// The actor only snapshots; encoding and I/O run on the writer's queue.
-    private func saveDeferred(_ project: ProjectID) {
-        guard clearDirty(project), projectsByID[project] != nil else { return }
-        writeSeq += 1
-        writer.writeLater(Self.sessionsFile(sessions(in: project)), to: sessionsFile(project), of: project, seq: writeSeq) { [weak self] outcome in
-            Task { await self?.deferredSaveEnded(project, outcome) }
+    /// Commits every dirty session's row in one transaction (encoding only those). A session that doesn't encode is
+    /// logged and left out (its next change tries again), never holding back the rest. A failed commit keeps them all
+    /// dirty and is tried again later, the delay doubling with each failure in a row (`saveDelay` x 2...32), unless the
+    /// store is closed.
+    private func saveDeferred() {
+        saveTimer?.cancel()
+        saveTimer = nil
+        // Every dirty id is in memory: a removal takes its ids out (`markClean`).
+        let dirty = dirtySessions.compactMap { sessionsByID[$0] }
+        let rows = dirty.compactMap { session -> StoredSession? in
+            do {
+                return try Self.row(of: session)
+            } catch {
+                Self.logger.error("Couldn't encode session \(session.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                return nil
+            }
         }
-    }
-
-    /// A failed write is tried again later, the delay doubling with each failure in a row (`saveDelay` x 2...32), unless
-    /// the store is closed.
-    private func deferredSaveEnded(_ project: ProjectID, _ outcome: SessionsFileWriter.Outcome) {
-        switch outcome {
-        case .written:
+        do {
+            try write { tx in
+                for row in rows { try tx.upsertSession(row) }
+            }
+            dirtySessions = []
             deferredSaves += 1
-            failureStreaks[project] = nil
-        case .skipped: break
-        case .failed:
+            failureStreak = 0
+        } catch {
+            Self.logger.error("Couldn't save \(dirty.count) sessions: \(error.localizedDescription, privacy: .public)")
             deferredSaveFailures += 1
-            guard projectsByID[project] != nil else { return }
-            let streak = min(failureStreaks[project, default: 0] + 1, Self.maxRetryDoublings)
-            failureStreaks[project] = streak
-            markDirty(project, after: saveDelay * (1 << streak))
+            failureStreak = min(failureStreak + 1, Self.maxRetryDoublings)
+            scheduleSave(after: saveDelay * (1 << failureStreak))
         }
     }
 
@@ -559,7 +559,7 @@ public actor StateStore {
     }
 
     /// Sets the project's live worktree pool counts (#750) in memory and publishes the project when they changed (true).
-    /// Never writes a file (`Project.encode` leaves them out of `project.json`). Unknown project: false.
+    /// Never writes a file (`Project.encode` leaves them out of its row). Unknown project: false.
     @discardableResult
     public func setWorktreePool(_ id: ProjectID, _ counts: WorktreePoolCounts?) -> Bool {
         guard var project = projectsByID[id], project.worktreePool != counts else { return false }
@@ -599,64 +599,45 @@ public actor StateStore {
         return updated
     }
 
-    /// Forgets the project and every session of it (archived ones too) and deletes `projects/<id>/` (project and sessions
-    /// files, terminal scrollback, turn, task and queue logs). The folder is first moved out of `projects/` (one rename:
-    /// the commit point; a failure leaves the project loaded, on disk and removable again), then deleted (best effort: a
-    /// leftover under `removed-projects/` is never loaded; `load` sweeps it). Publishes `project.removed`, then `sidebar`.
+    /// Forgets the project and every session of it (archived ones too) and deletes `projects/<id>/` (terminal
+    /// scrollback, turn, task and queue logs). The commit point is one transaction deleting its row (its sessions
+    /// cascade) and writing the pruned sidebar: a failure leaves the project loaded, stored and removable again. The
+    /// folder goes after it, best effort (`load` sweeps a folder no project row names). Publishes `project.removed`, then
+    /// `sidebar`.
     public func removeProject(_ id: ProjectID) throws {
         guard projectsByID[id] != nil else { throw StateError.unknownProject(id) }
-        // Before the move: a deferred write landing after it would recreate the folder. A failed move takes it back (the
-        // project stays loaded and writable); pending changes die only with a removal that happened.
-        writer.forget(id)
-        let fileManager = FileManager.default
+        let pruned = SidebarStore.pruning(id, from: sidebarLayout)
+        let sidebarRow = pruned != sidebarLayout ? try Self.encode(pruned) : nil
+        try write { tx in
+            try tx.deleteProject(id: id.description)
+            if let sidebarRow { try tx.setSidebar(sidebarRow) }
+        }
         let directory = paths.projectDirectory(id)
-        if fileManager.fileExists(atPath: directory.path) {
-            let trash = removedProjectsRoot
-            let target = trash.appending(path: "\(id.local)-\(UUID().uuidString.prefix(8).lowercased())", directoryHint: .isDirectory)
+        if FileManager.default.fileExists(atPath: directory.path) {
             do {
-                try fileManager.createDirectory(at: trash, withIntermediateDirectories: true)
-                try fileManager.moveItem(at: directory, to: target)
+                try FileManager.default.removeItem(at: directory)
             } catch {
-                writer.remember(id)
-                throw error
-            }
-            do {
-                try fileManager.removeItem(at: target)
-            } catch {
-                Self.logger.error("Couldn't delete \(target.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                Self.logger.error("Couldn't delete \(directory.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
         projectsByID[id] = nil
+        let removed = Set(sessionsByID.values.filter { $0.projectID == id }.map(\.id))
         sessionsByID = sessionsByID.filter { $0.value.projectID != id }
-        clearDirty(id)
-        failureStreaks[id] = nil
-        // Pruned in memory whatever the write does: a stale id in the file is dropped again on load.
-        let pruned = SidebarStore.pruning(id, from: sidebarLayout)
-        if pruned != sidebarLayout {
-            sidebarLayout = pruned
-            do {
-                try write(SidebarFile(version: Self.schemaVersion, layout: pruned), to: paths.sidebarFile)
-            } catch {
-                Self.logger.error("Couldn't save the sidebar layout: \(error.localizedDescription, privacy: .public)")
-            }
-        }
+        markClean(removed)
+        sidebarLayout = pruned
         publish(.projectRemoved(ProjectRemoved(projectID: id)))
         upsertWindows = upsertWindows.filter { $0.value.edge.projectID != id }
         publishSidebarIfChanged()
     }
 
-    /// Where `removeProject` moves a project's folder before deleting it.
-    private var removedProjectsRoot: URL { paths.root.appending(path: "removed-projects", directoryHint: .isDirectory) }
-
-    /// Deletes what a removal left under `removed-projects/` (a crash or failure between its move and its delete). Best
-    /// effort: a failure is logged and never stops the load.
+    /// Deletes the pre-database `removed-projects/` (a file-era removal cut short). Best effort.
     private func sweepRemovedProjects() {
-        let fileManager = FileManager.default
-        guard fileManager.fileExists(atPath: removedProjectsRoot.path) else { return }
+        let removed = paths.root.appending(path: "removed-projects", directoryHint: .isDirectory)
+        guard FileManager.default.fileExists(atPath: removed.path) else { return }
         do {
-            try fileManager.removeItem(at: removedProjectsRoot)
+            try FileManager.default.removeItem(at: removed)
         } catch {
-            Self.logger.error("Couldn't delete \(self.removedProjectsRoot.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Couldn't delete \(removed.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -693,15 +674,15 @@ public actor StateStore {
     /// Deletes a session that never finished being created (#667: its workspace couldn't be made), so nothing of it stays
     /// on disk or in clients. Publishes `session.removed`, then `sidebar` when the layout changed. Nothing else may call
     /// it: every other session ends archived. Dropped from memory and clients whatever the write does (it is usually the
-    /// cleanup of a failed write): a copy left in the file is still `.creating`, which the next start's `reconcile` drops.
+    /// cleanup of a failed write): a row left behind is still `.creating`, which the next start's `reconcile` drops.
     public func removeSession(_ id: SessionID) throws {
         guard let session = sessionsByID[id] else { throw StateError.unknownSession(id) }
-        let siblings = sessionsByID.values.filter { $0.projectID == session.projectID && $0.id != id }
         do {
-            try writeSessions(siblings, of: session.projectID)
+            try write { try $0.deleteSession(id: id.description) }
         } catch {
             Self.logger.error("Couldn't save removing session \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+        markClean([id])
         sessionsByID[id] = nil
         publish(.sessionRemoved(SessionRemoved(sessionID: id, projectID: session.projectID)))
         upsertWindows[id] = nil
@@ -738,7 +719,7 @@ public actor StateStore {
         guard let next = usage(session.agents[index]), next != session.agents[index].context else { return session }
         session.agents[index].context = next
         sessionsByID[id] = session
-        markDirty(session.projectID)
+        markDirty(id)
         publish(.agentContext(AgentContext(sessionID: id, agentID: agentID, context: next)))
         return session
     }
@@ -1130,14 +1111,6 @@ public actor StateStore {
         (snapshot, hub.lastSeq, hub.epoch)
     }
 
-    private func projectFile(_ id: ProjectID) -> URL {
-        paths.projectDirectory(id).appending(path: "project.json")
-    }
-
-    private func sessionsFile(_ id: ProjectID) -> URL {
-        paths.projectDirectory(id).appending(path: "sessions.json")
-    }
-
     /// Publishes `session.upserted`, coalesced per session (#630): an upsert goes out at once unless the session's
     /// window is open (`upsertWindow` after its previous one) and it changes only quiet fields (`edge(of:)`): then it is
     /// held, the newest replacing an older one, until the window ends (which opens the next) or any other event goes out
@@ -1231,17 +1204,17 @@ public actor StateStore {
         return edge
     }
 
-    private func write(_ value: some Encodable, to url: URL, userInfo: [CodingUserInfoKey: any Sendable] = [:]) throws {
-        try Self.write(value, to: url, userInfo: userInfo)
-    }
-
-    /// Encodes and writes atomically on the calling thread (`SessionsFileWriter` calls it off the actor).
-    static func write(_ value: some Encodable, to url: URL, userInfo: [CodingUserInfoKey: any Sendable] = [:]) throws {
+    /// One write transaction on the daemon database, on the actor; a no-op when memory only.
+    private func write(_ body: (DaemonTransaction) throws -> Void) throws {
+        guard let database else { return }
         let signpost = Perf.daemon.beginInterval(Perf.Name.stateWrite, id: Perf.daemon.makeSignpostID())
         defer { Perf.daemon.endInterval(Perf.Name.stateWrite, signpost) }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try database.write(body)
+    }
+
+    private static func encode(_ value: some Encodable, userInfo: [CodingUserInfoKey: any Sendable] = [:]) throws -> Data {
         let encoder = PercolatorJSON.encoder()
         encoder.userInfo.merge(userInfo) { _, new in new }
-        try encoder.encode(value).write(to: url, options: .atomic)
+        return try encoder.encode(value)
     }
 }

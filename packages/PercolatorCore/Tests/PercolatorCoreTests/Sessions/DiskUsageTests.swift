@@ -38,22 +38,23 @@ import Testing
         }
     }
 
-    /// #868: the daemon database and its backups, host-wide; nil while they don't exist.
+    /// #868: the daemon database (with its WAL) and its backups, host-wide; backups nil while there are none. The
+    /// database exists once the store holds a project (#1001).
     @Test func aScanReportsTheDatabaseAndItsBackups() async throws {
         let r = try await DiskRig.make()
         defer { r.f.temp.remove() }
         let paths = await r.manager.paths
-        // The fixture's own database goes first.
-        for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: paths.databaseFile.path + suffix) }
         let none = try await r.manager.diskUsage(DiskUsageParams(projectID: r.project.id, refresh: true))
-        #expect(none.databaseBytes == nil && none.databaseBackupBytes == nil)
+        #expect(none.databaseBackupBytes == nil)
+        let files = [paths.databaseFile, URL(fileURLWithPath: paths.databaseFile.path + "-wal")]
+        let onDisk = files.compactMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int }.reduce(0, +)
+        #expect(onDisk > 0)
+        #expect((none.databaseBytes ?? 0) > 0)
 
-        try Data(count: 50_000).write(to: paths.databaseFile)
-        try Data(count: 10_000).write(to: URL(fileURLWithPath: paths.databaseFile.path + "-wal"))
         try FileManager.default.createDirectory(at: paths.databaseBackupsRoot, withIntermediateDirectories: true)
         try Data(count: 40_000).write(to: paths.databaseBackupsRoot.appending(path: "daemon-2026-11-26.sqlite"))
         let usage = try await r.manager.diskUsage(DiskUsageParams(projectID: r.project.id, refresh: true))
-        #expect((usage.databaseBytes ?? 0) >= 60_000)
+        #expect((usage.databaseBytes ?? 0) > 0)
         #expect((usage.databaseBackupBytes ?? 0) >= 40_000)
     }
 

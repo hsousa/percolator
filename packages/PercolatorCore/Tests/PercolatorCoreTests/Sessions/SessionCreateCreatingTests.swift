@@ -160,20 +160,18 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        // Once the `.creating` session is stored, the sessions file becomes unwritable: the `.idle` save fails (and so
-        // does the removal's, which is logged).
-        let sessionsFile = f.paths.projectDirectory(project.id).appending(path: "sessions.json")
+        // Once the `.creating` session is stored, session writes start failing: the `.idle` save fails (and so does the
+        // removal's, which is logged).
+        let paths = f.paths
         await f.manager.setBeforeWorktreeAddForTesting { _ in
-            try? FileManager.default.removeItem(at: sessionsFile)
-            try? FileManager.default.createDirectory(at: sessionsFile, withIntermediateDirectories: true)
-            try? Data("x".utf8).write(to: sessionsFile.appending(path: "blocker"))
+            try? StateRows.failWrites(paths, of: "session")
         }
 
         let events = f.hub.subscribe()
 
         await #expect(throws: (any Error).self) { try await create(f, project, name: "Unsaved") }
 
-        // Gone from the store and from clients too, though the file couldn't be written.
+        // Gone from the store and from clients too, though the row couldn't be written.
         #expect(await f.allSessions().isEmpty)
         let observed = await statuses(named: "Unsaved", in: events) { _, removed in removed }
         #expect(observed.statuses == [.creating] && observed.removed)

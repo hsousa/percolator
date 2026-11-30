@@ -16,9 +16,9 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// Trust holds only while the repo's current commands still hash to this.
     public var trustedConfigHash: String?
     /// Hash of the untracked `.percolator.local.json`'s gated items the daemon last wrote or the person approved; its
-    /// gated keys apply only while they still hash to this (#517). Persistence only: decoded, encoded only for `project.json`.
+    /// gated keys apply only while they still hash to this (#517). Persistence only: decoded, encoded only for the daemon's project row.
     public var trustedLocalHash: String?
-    /// Legacy, migration only (#248): a pre-44 `project.json` tint; decoded, never encoded. Clients read `settings?.effectiveTint`.
+    /// Legacy, migration only (#248): a pre-44 stored project tint; decoded, never encoded. Clients read `settings?.effectiveTint`.
     public var tint: String?
     /// The account new sessions in this project start with; nil means the default account.
     public var defaultAccountID: AccountID?
@@ -36,7 +36,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// When the project was added; nil for projects that predate it. Added in 66 (#304).
     public var createdAt: Date?
     /// The worktree pool's counts (nil: not a git project, or not computed yet). Live: on the wire, never in
-    /// `project.json`. Malformed decodes nil. Added in 103 (#750).
+    /// the project row. Malformed decodes nil. Added in 103 (#750).
     public var worktreePool: WorktreePoolCounts?
     /// The Xcode this project's agents and terminals launch with (ADR 0031): a version or build (`27.2`, `27C5050`), never a
     /// path; host-local, set by `project.setXcode`. Nil = none chosen. Malformed decodes nil. Added in 151 (#1066).
@@ -82,7 +82,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool, xcode, planApproval, uiTestsScreen
     }
 
-    /// Tolerant of every optional field missing; a `slashCommands` array (a `project.json` written before 39) is Claude's.
+    /// Tolerant of every optional field missing; a `slashCommands` array (a project stored before 39) is Claude's.
     /// A `homeSessionID` (38-116: the project's home session, retired by ADR 0020, #893) is ignored.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -111,7 +111,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248) and `trustedLocalHash` (#517) unless the
-    /// encoder's userInfo sets `persistsLegacyProjectSettings` (the daemon's `project.json` writer).
+    /// encoder's userInfo sets `persistsLegacyProjectSettings` (the daemon's project row writer).
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         if encoder.userInfo[.persistsLegacyProjectSettings] as? Bool == true {

@@ -226,18 +226,19 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         await client.close()
         await first.daemon.stop()
 
-        let file = rig.paths.projectDirectory(session.projectID).appending(path: "sessions.json")
-        var root = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        var sessions = try #require(root["sessions"] as? [[String: Any]])
-        var terminals = try #require(sessions[0]["terminals"] as? [[String: Any]])
-        var agents = try #require(sessions[0]["agents"] as? [[String: Any]])
+        let text = try #require(try StateRows.sessionJSON(rig.paths, session.id))
+        var stored = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        var terminals = try #require(stored["terminals"] as? [[String: Any]])
+        var agents = try #require(stored["agents"] as? [[String: Any]])
         terminals[0]["command"] = "claude --resume old"
         terminals[0]["agentID"] = session.agents[0].id.description
         agents[0]["mode"] = "terminal"
-        sessions[0]["terminals"] = terminals
-        sessions[0]["agents"] = agents
-        root["sessions"] = sessions
-        try JSONSerialization.data(withJSONObject: root).write(to: file)
+        stored["terminals"] = terminals
+        stored["agents"] = agents
+        let json = try #require(String(data: try JSONSerialization.data(withJSONObject: stored), encoding: .utf8))
+        try StateRows.seedRaw(
+            rig.paths, session: (id: session.id.description, projectID: session.projectID.description, json: json)
+        )
 
         let second = try await rig.start()
         defer { Task { await second.daemon.stop() } }
@@ -339,7 +340,7 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         await client.close()
         await first.daemon.stop()
 
-        // What a crash leaves: the ledger lists a live shell group, and sessions.json still says `running`.
+        // What a crash leaves: the ledger lists a live shell group, and the stored session still says `running`.
         let ledgerFile = rig.temp.url.appending(path: "process-groups.json")
         let ledger = ProcessGroupLedger(url: ledgerFile)
         let orphanRegistry = ProcessGroupRegistry()

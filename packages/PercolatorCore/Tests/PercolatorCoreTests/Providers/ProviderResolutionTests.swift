@@ -388,17 +388,17 @@ struct AliasProvider: AgentProvider {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let session = try await f.rootSession()
-        let file = f.paths.projectDirectory(session.projectID).appending(path: "sessions.json")
-        // Edit the parsed file (never a text replace): one agent from the future, then one whose provider isn't a string.
+        // Edit the parsed payload (never a text replace): one agent from the future, then one whose provider isn't a string.
         for value in ["from-the-future", 5] as [Any] {
-            var stored = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-            var sessions = try #require(stored["sessions"] as? [[String: Any]])
-            let index = try #require(sessions.firstIndex { $0["id"] as? String == session.id.description })
-            var agents = try #require(sessions[index]["agents"] as? [[String: Any]])
+            let text = try #require(try StateRows.sessionJSON(f.paths, session.id))
+            var stored = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+            var agents = try #require(stored["agents"] as? [[String: Any]])
             agents[0]["provider"] = value
-            sessions[index]["agents"] = agents
-            stored["sessions"] = sessions
-            try JSONSerialization.data(withJSONObject: stored).write(to: file)
+            stored["agents"] = agents
+            let json = try #require(String(data: try JSONSerialization.data(withJSONObject: stored), encoding: .utf8))
+            try StateRows.seedRaw(
+                f.paths, session: (id: session.id.description, projectID: session.projectID.description, json: json)
+            )
 
             let reloaded = StateStore(paths: f.paths, hub: EventHub())
             try await reloaded.load()

@@ -1,4 +1,4 @@
-# Session upserts, context usage (#630) and write-behind persistence (#646)
+# Session upserts, context usage (#630) and write-behind persistence (#646, #1001)
 
 `StateStore` (`packages/PercolatorCore/Sources/PercolatorCore/State/StateStore.swift`) and the server's event forwarding.
 
@@ -19,12 +19,14 @@
 - Client: `DaemonStore.agentContexts` (`ObservedCells` per agent) set from every sessions write and from `agent.context`; `context(ofAgent:)` reads it. The mirrored session's `Agent.context` lags until its next upsert. The composer's toolbar row reads the cell itself (`AgentSurfaceView(context:)` -> `ComposerToolbar` -> `StatusBarModel.Input.reading`).
 
 
-## Write-behind persistence (#646)
-- Immediate (on the actor, before memory, throws): project files, sidebar, `insert`, `removeSession`, a session status change into or out of `.creating`/`.archived`/`.missing` (`persist`; `reconcile` drops a `.creating` session after a crash), and `updateSession(durable: true)`: minted conversation id and terminal records before their spawn, a branch rename (failure renames the branch back). Each `writeSessions` holds every change memory had: clears the project's pending write.
-- Everything else (`updateSession`, `applyLayout`, tab ops, `updateAgentContext`, idle/running/waiting flips): memory + publish at once, `markDirty`. The first change of a clean project schedules one write (a timer task in `dirtyProjects`, cancelled when an immediate write, `flush` or the project's removal takes the changes) `saveDelay` (2 s, `defaultSaveDelay`) later on the injected clock (throttle, not a resetting debounce: ≤ 1 write per project per `saveDelay`). At fire time the actor only snapshots `sessions(in:)`; `SessionsFileWriter` encodes and writes on its own serial queue.
-- Ordering: every sessions write carries `writeSeq` (assigned on the actor, in order); the writer holds one lock across each write and skips one not newer than the last written for its project. `removeProject` calls `writer.forget` before moving the folder (no later write recreates it); a failed move calls `writer.remember` and keeps the pending changes.
-- Failed deferred write: logged, retried after `saveDelay` x 2^streak (2…32, `failureStreaks`, reset by a written one). `Daemon.stop`: `flush()` first (a stop past `ShutdownCoordinator`'s timeout is force-stopped and never reaches the end), `close()` last, after every session writer stopped and before the lock goes: flushes, then no deferred write is scheduled or retried (another daemon may own the home).
-- Tests: `flush()` before reading the file or reloading; `ManualClock` counts the pending save as one sleeper (`pendingSaves`); `settleWrites()` waits for the queue.
+## Write-behind persistence (#646, #1001: rows in the daemon database)
+- Rows: `project`, `session`, `sidebar` (`PercolatorStore/AGENTS.md`); each write is one transaction on the actor's own queue. No database (newer schema, open failure) = memory only: nothing written, nothing scheduled, nothing swept.
+- Immediate (before memory, throws): project rows (folder made first), sidebar, `insert`, `removeSession` (row delete; memory dropped even if it fails), a session status change into or out of `.creating`/`.archived`/`.missing` (`persist`; `reconcile` drops a `.creating` session after a crash), and `updateSession(durable: true)`: minted conversation id and terminal records before their spawn, a branch rename (failure renames the branch back). A session's row is its whole state, layout and tabs included: an immediate write takes its own pending changes (`markClean`), never another session's.
+- Everything else (`updateSession`, `applyLayout`, tab ops, `updateAgentContext`, idle/running/waiting flips): memory + publish at once, `markDirty` (`dirtySessions`). The first change while nothing is dirty schedules one deferred write (`saveTimer`, cancelled once nothing is dirty or by `flush`) `saveDelay` (2 s) later on the injected clock (throttle, not a resetting debounce): it encodes only the dirty sessions and commits them all in one transaction, all projects together.
+- Coalescing vs transaction cost (rechecked #1001): held upserts are publish-only; at most one deferred transaction per `saveDelay`, so neither waits on the other.
+- `removeProject`: one transaction (project row delete, sessions cascade, pruned sidebar) = commit point; dirty sessions of it dropped; folder deleted after, best effort. `load` deletes every `projects/<name>/` no project row names (older daemon's files, a removal cut short), `sidebar.json`, `removed-projects/`.
+- Failed deferred write: logged, kept dirty, retried after `saveDelay` x 2^streak (2…32, `failureStreak`, reset by a committed one). `Daemon.stop`: `flush()` first, `close()` last, before the lock goes: flushes, then no deferred write is scheduled or retried (another daemon may own the home).
+- Tests: `flush()` before reading rows (`StateRows`) or reloading; `ManualClock` counts the pending save as one sleeper (`pendingSaves` 0/1); `StateRows.failWrites` makes a table's writes fail.
 
 ## Encode once (`SharedEvent`)
 - `EventHub.subscribeShared()` (connection loops only) delivers one `SharedEvent` per event to all of them; `frame(.full|.withoutBrowserContext)` encodes under its lock the first time, later callers reuse it.

@@ -360,15 +360,14 @@ private actor HookRecorder {
         await #expect(throws: StateError.unknownProject(unknown)) { try await f.store.removeProject(unknown) }
     }
 
-    /// The commit (moving the state folder aside) fails: `internalError`, the project stays loaded and on disk, unmarked,
+    /// The commit (the database transaction) fails: `internalError`, the project stays loaded and on disk, unmarked,
     /// and a later removal succeeds.
     @Test(.timeLimit(.minutes(1)))
     func aFailedCommitKeepsTheProjectAndALaterRemovalSucceeds() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let obstruction = f.paths.root.appending(path: "removed-projects")
-        try Data("x".utf8).write(to: obstruction)
+        try StateRows.failWrites(f.paths, of: "project")
         let directory = f.paths.projectDirectory(project.id)
 
         #expect(await code { try await remove(f, project.id, force: true) } == .internalError)
@@ -376,7 +375,7 @@ private actor HookRecorder {
         #expect(FileManager.default.fileExists(atPath: directory.path))
         #expect(await f.manager.isRemoving(project.id) == false)
 
-        try FileManager.default.removeItem(at: obstruction)
+        try StateRows.allowWrites(f.paths, of: "project")
         _ = try await remove(f, project.id, force: true)
         #expect(await f.store.project(project.id) == nil)
         #expect(!FileManager.default.fileExists(atPath: directory.path))

@@ -34,7 +34,7 @@ extension BrowserTab {
         }
     }
 
-    /// What `sessions.json` holds.
+    /// What the session row holds.
     var withoutLive: BrowserTab {
         var tab = self
         tab.live = .none

@@ -1,0 +1,1 @@
+Projects, sessions and the sidebar layout are now kept in the daemon's database. The first start after updating begins with no projects: add them again. (#1001)

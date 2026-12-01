@@ -93,14 +93,35 @@ extension TranscriptHostCore {
         }
     }
 
+    /// The rows in view lay out at the current context now, in parallel, waiting up to `budget` (a width step:
+    /// `resizeStepBudget`, so they rewrap in the frame that shows the new width, not a few frames later as queued builds
+    /// land); rows slower than that land after it. The rest wait for the resize to end (`requestLayoutsIfStale`).
+    func layOutInView(waiting budget: Duration) {
+        guard let viewport, viewport.hasView else { return }
+        let rows: [(TranscriptRow, Int)] = viewport.itemsInView().compactMap { index in
+            guard index < items.count, case .row(let row) = items[index] else { return nil }
+            return (row, versions[index])
+        }
+        guard !rows.isEmpty else { return }
+        let built = layoutStore.layOutNow(rows, in: layoutContext, for: self, budget: budget) { [weak self, epoch = agentEpoch] id in
+            if let self, self.agentEpoch == epoch { self.layoutLanded(id) }
+        }
+        guard !built.isEmpty else { return }
+        counters.layoutsNow += built.count
+        // Their cells show them now (the caller notes the heights); a landing an earlier request waited for finds them
+        // shown already.
+        viewport.refreshCells(IndexSet(built.compactMap { indexByID[$0] }), turning: false)
+    }
+
     /// The column, the file linking or the store changed (a dropped store's successor included): every row is asked for
-    /// again and shown cells follow. During a live resize only rows near the viewport; the rest once it ends.
+    /// again and shown cells follow. During a live resize none (the step lays out the rows in view); all once it ends.
     func requestLayoutsIfStale() {
         let store = layoutStore
         guard layouts.requestedContext != layoutContext || layouts.requestedStore !== store else { return }
         viewport?.noteGeometryChange("context")
         if isInLiveResize {
-            requestLayouts(viewport?.itemsNearView() ?? IndexSet())
+            // The rows in view were asked by the step (`layOutInView`); rows around them would be stale by the next step,
+            // their builds competing with its: they wait for the end.
             layouts.requestedContext = layoutContext
             layouts.requestedStore = store
             layouts.requestedPartially = true

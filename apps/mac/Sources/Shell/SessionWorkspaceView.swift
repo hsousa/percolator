@@ -13,6 +13,8 @@ struct SessionWorkspaceView: View {
     let host: HostScope
     @State private var dragFraction: Double?
     @State private var sideDragFraction: Double?
+    /// The side divider is being dragged: the regions it resizes rewrap as a live resize's (`\.panesResizing`).
+    @GestureState private var draggingSide = false
     /// Live region frames for the tab drag (#265); only drag callbacks and `TabDropOverlay` read them.
     @State private var frames = TabDropFrames()
     /// How far the toolbar's frost fades out over the strips' top edge: inside their padding above the tabs.
@@ -80,6 +82,7 @@ struct SessionWorkspaceView: View {
             // them (`isEnabled: false` keeps the registration). Behind the regions, row-sized: locations are the row's.
             .background { if scene.draggedTab != nil { tabDropDestination } }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: layout.sideCollapsed)
+            .environment(\.panesResizing, draggingSide)
         }
         // The view is reused across sessions: showing another session's layout (panels shown or collapsed, sizes) is
         // instant; only toggling them within a session animates.
@@ -305,6 +308,7 @@ struct SessionWorkspaceView: View {
                     })
                     .gesture(
                         DragGesture(coordinateSpace: .named("workspace-row"))
+                            .updating($draggingSide) { _, dragging, _ in dragging = true }
                             .onChanged { value in
                                 dragSide(to: sideFraction(forDragX: value.location.x, total: width), shown: sideDragFraction ?? daemon)
                             }

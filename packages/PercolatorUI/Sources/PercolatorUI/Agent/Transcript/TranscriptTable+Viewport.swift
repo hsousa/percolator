@@ -17,7 +17,7 @@ extension TranscriptTableCoordinator: TranscriptViewport {
 
     var width: Double { Double(scrollView?.contentView.bounds.width ?? 0) }
 
-    var isInLiveResize: Bool { liveResizeOverride ?? scrollView?.inLiveResize ?? false }
+    var isInLiveResize: Bool { liveResizeOverride ?? (panesResizing || scrollView?.inLiveResize ?? false) }
 
     func top(ofItem index: Int) -> Double { Double(tableView?.rect(ofRow: index + 1).minY ?? 0) }
 
@@ -33,13 +33,6 @@ extension TranscriptTableCoordinator: TranscriptViewport {
         guard let tableView else { return 0 ..< 0 }
         let shown = tableView.rows(in: tableView.visibleRect)
         return max(0, shown.lowerBound - 1) ..< max(0, shown.upperBound - 1)
-    }
-
-    /// Items near the viewport (a live resize asks for these per step, the rest when it ends).
-    func itemsNearView() -> IndexSet {
-        guard let tableView else { return IndexSet() }
-        let near = tableView.rows(in: nearViewport)
-        return IndexSet((near.lowerBound ..< near.upperBound).filter { $0 > 0 && $0 <= items.count }.map { $0 - 1 })
     }
 
     func hostedHeight(_ pending: PendingQuestion) -> Double { pendingQuestionHeight(pending) }
@@ -141,14 +134,6 @@ extension TranscriptTableCoordinator: TranscriptViewport {
     }
 
     func pruned(keeping ids: Set<String>) { textSelection.retain(ids: ids) }
-
-    /// The viewport and one viewport (at least the prefetch margin) above and below it: a live resize lays these out
-    /// per step.
-    var nearViewport: NSRect {
-        guard let scrollView else { return .zero }
-        let visible = scrollView.contentView.bounds
-        return visible.insetBy(dx: 0, dy: -max(visible.height, Self.prefetchMargin))
-    }
 }
 
 /// A main-actor block handed through an API that takes a plain one (the run loop, an animation's completion).

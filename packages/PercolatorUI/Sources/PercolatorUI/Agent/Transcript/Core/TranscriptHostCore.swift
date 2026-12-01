@@ -13,8 +13,6 @@ import SwiftUI
     /// The top spacer's height and the bottom item's: with a message row's own `TranscriptRowInsets.standard` above and
     /// below, the content starts and ends `Spacing.xl` from the edges (a tool line or thought at an edge, 3 pt closer).
     static let edgeInset = Double(Spacing.xl - Spacing.l / 2)
-    /// The least a live resize lays out above and below the viewport per step.
-    static let prefetchMargin = 240.0
     /// Jump to latest's duration.
     static let jumpDuration = 0.25
     /// How long an expansion waits for its row's height to change before that change no longer animates.
@@ -95,6 +93,9 @@ import SwiftUI
     var highlightedRowID: String?
     var highlightRemoval: Task<Void, Never>?
     var highlightClock: any Clock<Duration> = ContinuousClock()
+    /// How long a resize step waits for the rows in view to lay out (`layOutInView`): what's left of a frame once the
+    /// step's own layout and draw are counted (tests: longer, a loaded machine misses it).
+    var resizeStepBudget = Duration.milliseconds(8)
     /// The update under way may slide a pinned view to rows it adds (#233): not a first update.
     var commitSlides = false
     /// The reply a follow may stop at (#856): the newest one added or changed live since the last width change.
@@ -463,6 +464,8 @@ import SwiftUI
         var drawnCellsShown = 0, cellConfigures = 0
         /// Rows asked of the layout store, and layouts applied as they landed.
         var layoutRequests = 0, landings = 0
+        /// Rows laid out on main for the view's next frame (`layOutInView`, a width step).
+        var layoutsNow = 0
         /// Every row view purged and made again (a first fill, a clear; a retarget only during an animated height
         /// change, #816).
         var fullReloads = 0

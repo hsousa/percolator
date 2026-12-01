@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import Synchronization
 
 /// One agent's transcript layouts (ADR 0014), kept with its warm `AgentSession` (`TranscriptLayoutStores` in
 /// `HostScope`). Rows are laid out off main, in parallel, newest first (a pinned open shows the bottom first), and land
@@ -37,6 +38,8 @@ import PercolatorProtocol
     }
 
     private let build: Build
+    /// The built-in builder runs on main too (`layOutNow`); off when a test injects its own `build`.
+    private let buildNow: Bool
     private let maxConcurrent: Int
     private let pieces = TranscriptPieceCache()
     private var entries: [Slot: Entry] = [:]
@@ -63,6 +66,9 @@ import PercolatorProtocol
     private var running = 0
     /// Builds started and not finished.
     private var inFlight = Set<JobKey>()
+    /// Rows a `layOutNow` build is laying out (any context), and each one's newest ask made meanwhile.
+    private var buildingNow = Set<String>()
+    private var deferredNow: [String: Job] = [:]
     private var sweepAt = minSweepCount
     private(set) var isClosed = false
 
@@ -75,7 +81,7 @@ import PercolatorProtocol
     /// Streaming replies' parsers kept.
     var streamCount: Int { pieces.streamCount }
     /// Nothing queued or laying out.
-    var isIdle: Bool { queue.isEmpty && running == 0 }
+    var isIdle: Bool { queue.isEmpty && running == 0 && buildingNow.isEmpty }
 
     /// Requests wait instead of starting until this is cleared (a test looks at what a superseded request does).
     var holdsBuilds = false {
@@ -87,6 +93,99 @@ import PercolatorProtocol
         self.build = build ?? { row, version, context, pieces in
             TranscriptLayoutBuilder.layout(row, version: version, context: context, pieces: pieces)
         }
+        buildNow = build == nil
+    }
+
+    /// Lays out `rows` not laid out at their content in `context` now (a resize step: the rows in view take the new
+    /// width in the frame that shows it): all at once on other cores, main waiting at most `budget`. Those done by then
+    /// are in the store on return (their ids returned; `requester` isn't told, other waiters are); the rest land as a
+    /// build does (`landed`), after the step. A row still laying out for an earlier step (a slow row) isn't started
+    /// again: its newest ask starts once that build ends (one build per row at a time, none piling up on the cores).
+    /// Nothing with an injected `build` (tests): that only lays out by `request`.
+    @discardableResult
+    func layOutNow(_ rows: [(TranscriptRow, Int)], in context: TranscriptLayoutContext, for requester: AnyObject? = nil,
+                   budget: Duration, landed: @escaping @MainActor (String) -> Void) -> Set<String> {
+        guard !isClosed, buildNow else { return [] }
+        let key = requester.map(ObjectIdentifier.init) ?? ObjectIdentifier(Self.self)
+        use(context, by: requester)
+        var jobs: [Job] = []
+        for (row, version) in rows {
+            let slot = Slot(id: row.id, context: context)
+            guard entries[slot]?.version != version else { continue }
+            self.landed[slot, default: [:]][key] = landed
+            wanted[slot] = version
+            let job = JobKey(slot: slot, version: version)
+            if inFlight.contains(job) { continue }  // that build lands it
+            queue.removeAll { $0.slot == slot }  // queued (this version or another): this build replaces it
+            let next = Job(row: row, slot: slot, version: version)
+            if buildingNow.contains(row.id) {
+                deferredNow[row.id] = next
+            } else {
+                jobs.append(next)
+            }
+        }
+        guard !jobs.isEmpty else { return [] }
+        let done = startNow(jobs, waiting: budget)
+        var built = Set<String>()
+        for (job, layout) in done where builtNow(job, layout, skipping: key) {
+            built.insert(job.slot.id)
+        }
+        sweepIfDue()
+        return built
+    }
+
+    /// Starts `jobs` on other cores and waits up to `budget`: returns the layouts done by then; later ones land by
+    /// themselves (`builtNow`).
+    private func startNow(_ jobs: [Job], waiting budget: Duration) -> [(Job, RowLayout)] {
+        for job in jobs {
+            buildingNow.insert(job.slot.id)
+            inFlight.insert(JobKey(slot: job.slot, version: job.version))
+        }
+        // Each build stores its layout; once main stopped waiting (`claimed`), a later one lands by itself.
+        let state = Mutex((claimed: false, done: [Int: RowLayout]()))
+        let group = DispatchGroup()
+        let pieces = pieces
+        for (index, job) in jobs.enumerated() {
+            group.enter()
+            DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+                let layout = TranscriptLayoutBuilder.layout(job.row, version: job.version, context: job.slot.context, pieces: pieces)
+                let late = state.withLock { state in
+                    if !state.claimed { state.done[index] = layout }
+                    return state.claimed
+                }
+                group.leave()
+                if late { Task { @MainActor in self?.builtNow(job, layout, skipping: nil) } }
+            }
+        }
+        if budget > .zero { _ = group.wait(timeout: .now() + .nanoseconds(Int(budget / .nanoseconds(1)))) }
+        let done = state.withLock { state in
+            state.claimed = true
+            return state.done
+        }
+        return done.map { (jobs[$0.key], $0.value) }
+    }
+
+    /// A `layOutNow` build ended: kept if still wanted, waiters told (but `skipping`); the row's deferred ask, if still
+    /// wanted, starts. Returns whether it was kept.
+    @discardableResult
+    private func builtNow(_ job: Job, _ layout: RowLayout, skipping: ObjectIdentifier?) -> Bool {
+        inFlight.remove(JobKey(slot: job.slot, version: job.version))
+        buildingNow.remove(job.slot.id)
+        rowBuilds += 1
+        defer {
+            if let next = deferredNow.removeValue(forKey: job.slot.id), !isClosed, wanted[next.slot] == next.version,
+               !inFlight.contains(JobKey(slot: next.slot, version: next.version)) {
+                for (late, layout) in startNow([next], waiting: .zero) { builtNow(late, layout, skipping: nil) }
+            }
+            sweepIfDue()
+        }
+        guard !isClosed, wanted[job.slot] == job.version else { return false }
+        wanted[job.slot] = nil
+        entries[job.slot] = Entry(version: job.version, layout: layout)
+        var waiting = landed.removeValue(forKey: job.slot) ?? [:]
+        if let skipping { waiting[skipping] = nil }
+        for tell in waiting.values { tell(job.slot.id) }
+        return true
     }
 
     /// `row`'s layout at its current content in `context`; nil while it lays out.
@@ -156,6 +255,7 @@ import PercolatorProtocol
         wanted = wanted.filter { keep.contains($0.key.id) }
         landed = landed.filter { keep.contains($0.key.id) }
         queue.removeAll { !keep.contains($0.slot.id) }
+        deferredNow = deferredNow.filter { keep.contains($0.key) }
         pieces.retainStreams(streamingRows())
     }
 
@@ -163,6 +263,7 @@ import PercolatorProtocol
     func close() {
         isClosed = true
         queue.removeAll()
+        deferredNow.removeAll()
         wanted.removeAll()
         landed.removeAll()
         entries.removeAll()

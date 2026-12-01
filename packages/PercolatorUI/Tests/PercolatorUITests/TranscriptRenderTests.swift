@@ -276,6 +276,8 @@ import Testing
         var rows: [TranscriptRow]
         var hasMore: Bool
         var width: CGFloat = 764
+        /// A pane divider being dragged (`\.panesResizing`).
+        var panesResizing = false
         /// The transcript's height (the room a growing strip below it leaves).
         var height: CGFloat = 502
         var loadOlder: (@MainActor @Sendable () async -> Bool) = { false }
@@ -340,6 +342,7 @@ import Testing
                 .environment(\.transcriptLayouts, model.layouts)
                 .environment(\.pendingQuestionHost, model.pendingQuestionHost)
                 .environment(\.textMotion, model.textMotion)
+                .environment(\.panesResizing, model.panesResizing)
                 .environment(\.transcriptCatchesUp, model.catchesUp)
                 .environment(\.transcriptFiles, model.files)
                 .environment(\.openTask, model.openTask)

@@ -43,6 +43,7 @@ struct TranscriptTable: NSViewRepresentable {
         coordinator.textMotion = context.environment.textMotion
         coordinator.setObscuredTop(obscuredTop)
         coordinator.setObscuredBottom(obscuredBottom)
+        coordinator.setPanesResizing(context.environment.panesResizing)
         coordinator.update(TranscriptTableCoordinator.Input(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
@@ -110,7 +111,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     typealias LayoutState = TranscriptHostCore.LayoutState
 
     static var edgeInset: Double { TranscriptHostCore.edgeInset }
-    static var prefetchMargin: Double { TranscriptHostCore.prefetchMargin }
 
     /// The shared state and decisions (#983).
     let core: TranscriptHostCore
@@ -147,6 +147,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     var followLink: CADisplayLink?
     private var lastWidth = 0.0
     private var widthPassScheduled = false
+    /// A pane drag resizes the transcript (`setPanesResizing`): treated as a live resize.
+    private(set) var panesResizing = false
     /// A live resize noted only the rows around the viewport.
     private var needsFullHeightNote = false
 
@@ -396,16 +398,22 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         // Every scroll, ours too: other rows in view (their strips), other rows under a still pointer.
         scheduleChromeRefresh()
         core.scrolled()
+        // Scrolled during a resize: rows coming into view lay out at its width (nothing else asks for them until it ends).
+        if isInLiveResize { core.layOutInView(waiting: .zero) }
     }
 
     @objc private func frameDidChange(_ notification: Notification) {
         core.viewportHeightChanged()
         scheduleChromeRefresh()
-        // A width change lays rows out at the new column: at most one pass per turn while a live resize sends a frame
-        // change per step.
-        guard abs(width - lastWidth) >= 0.5, !widthPassScheduled else { return }
-        widthPassScheduled = true
-        onNextTurn { $0.runWidthPass() }
+        guard abs(width - lastWidth) >= 0.5 else { return }
+        // A resize step lays the rows in view out at once, so the frame showing the new width shows them rewrapped;
+        // any other width change takes its pass on the next turn (once, however many frame changes it sends).
+        if isInLiveResize {
+            runWidthPass()
+        } else if !widthPassScheduled {
+            widthPassScheduled = true
+            onNextTurn { if $0.widthPassScheduled { $0.runWidthPass() } }
+        }
     }
 
     /// The width changed: rows take their layouts at the new column (each keeps the one it drew until its own lands) and
@@ -419,6 +427,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let anchor = currentAnchor()
         var rows = IndexSet(integersIn: 0 ..< tableView.numberOfRows)
         if isInLiveResize {
+            // The rows in view rewrap in this step's frame (any other width change: as their layouts land).
+            core.layOutInView(waiting: core.resizeStepBudget)
             // Per resize step only the rows around the viewport; the rest when the resize ends.
             let visible = scrollView.contentView.bounds
             let window = tableView.rows(in: visible.insetBy(dx: 0, dy: -visible.height))
@@ -434,6 +444,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         fitDocument()
         core.restore(anchor, eligible: nil)
         core.isAdjusting = false
+        // Rows the new heights brought into view (a widening shortens rows above): started, landing after the step.
+        if isInLiveResize { core.layOutInView(waiting: .zero) }
         if !isInLiveResize && core.layouts.requestedPartially { core.layouts.requestedContext = nil }  // the rows the resize steps skipped
         core.requestLayoutsIfStale()
         core.observeGeometry()
@@ -443,6 +455,14 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     func liveResizeEnded() {
         guard needsFullHeightNote, !widthPassScheduled else { return }
         runWidthPass()
+    }
+
+    /// A pane beside the transcript is being dragged (`\.panesResizing`): its width steps are a live resize's.
+    func setPanesResizing(_ resizing: Bool) {
+        guard resizing != panesResizing else { return }
+        panesResizing = resizing
+        // After this update: the drag's last width step may still be on its way.
+        if !resizing { onNextTurn { $0.liveResizeEnded() } }
     }
 
     @objc private func willStartLiveScroll(_ notification: Notification) { core.liveScrollStarted() }

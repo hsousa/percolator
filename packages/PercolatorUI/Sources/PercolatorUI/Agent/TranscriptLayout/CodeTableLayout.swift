@@ -192,25 +192,121 @@ enum TableLayout {
         let columnWidths: [Double]
     }
 
-    static func make(_ table: MarkdownTableModel, context: TranscriptLayoutContext) -> Result {
-        let fonts = TranscriptFontsCache.fonts(bodySize: context.bodySize)
-        let all = [table.header.map { string($0, fonts: fonts, header: true) }]
-            + table.rows.map { $0.map { string($0, fonts: fonts, header: false) } }
-        let columns = table.header.count
-        var natural = [Double](repeating: 0, count: columns)
-        var minimum = [Double](repeating: 0, count: columns)
-        for row in all {
-            for (column, cell) in row.enumerated() where column < columns {
-                natural[column] = max(natural[column], ceil(naturalWidth(cell)))
-                minimum[column] = max(minimum[column], ceil(min(longestWord(cell), maxWordWidth)))
+    /// A table's column measures (width-independent): natural (widest unwrapped cell) and minimum per column.
+    struct Measure: Sendable {
+        let natural: [Double]
+        let minimum: [Double]
+    }
+
+    /// A table's cells laid out at one set of column widths: what a resize reuses while the columns don't change (they
+    /// fit naturally, or are all at their minimums), only the frame around them depending on the row's width.
+    struct Grid: Sendable {
+        let texts: [PieceLayout.PlacedText]
+        let rules: [CGRect]
+        let height: Double
+        let gridWidth: Double
+    }
+
+    /// Measures by (table, body size) and settled grids by (table, body size, column widths), shared by every builder
+    /// (a resize step lays out a table's row again at each width; its cells only when its columns change). Bounded:
+    /// past `capacity` entries a map starts over.
+    final class Cache: Sendable {
+        static let shared = Cache()
+        static let capacity = 256
+
+        private struct GridKey: Hashable {
+            let table: MarkdownTableModel
+            let bodySize: Double
+            let widths: [Double]
+        }
+
+        private struct MeasureKey: Hashable {
+            let table: MarkdownTableModel
+            let bodySize: Double
+        }
+
+        private let measures = Mutex([MeasureKey: Measure]())
+        private let grids = Mutex([GridKey: Grid]())
+
+        func measure(_ table: MarkdownTableModel, bodySize: Double, make: () -> Measure) -> Measure {
+            let key = MeasureKey(table: table, bodySize: bodySize)
+            if let hit = measures.withLock({ $0[key] }) { return hit }
+            let made = make()
+            measures.withLock { map in
+                if map.count >= Self.capacity { map.removeAll() }
+                map[key] = made
             }
+            return made
+        }
+
+        func grid(_ table: MarkdownTableModel, bodySize: Double, widths: [Double], make: () -> Grid) -> Grid {
+            let key = GridKey(table: table, bodySize: bodySize, widths: widths)
+            if let hit = grids.withLock({ $0[key] }) { return hit }
+            let made = make()
+            grids.withLock { map in
+                if map.count >= Self.capacity { map.removeAll() }
+                map[key] = made
+            }
+            return made
+        }
+    }
+
+    static func make(_ table: MarkdownTableModel, context: TranscriptLayoutContext, cache: Cache = .shared) -> Result {
+        let fonts = TranscriptFontsCache.fonts(bodySize: context.bodySize)
+        func strings() -> [[NSAttributedString]] {
+            [table.header.map { string($0, fonts: fonts, header: true) }]
+                + table.rows.map { $0.map { string($0, fonts: fonts, header: false) } }
+        }
+        let columns = table.header.count
+        let measure = cache.measure(table, bodySize: context.bodySize) {
+            var natural = [Double](repeating: 0, count: columns)
+            var minimum = [Double](repeating: 0, count: columns)
+            for row in strings() {
+                for (column, cell) in row.enumerated() where column < columns {
+                    natural[column] = max(natural[column], ceil(naturalWidth(cell)))
+                    minimum[column] = max(minimum[column], ceil(min(longestWord(cell), maxWordWidth)))
+                }
+            }
+            return Measure(natural: natural, minimum: minimum)
         }
         let spacing = columnSpacing * Double(max(columns - 1, 0))
-        let widths = columnWidths(natural: natural, minimum: minimum, available: context.width - 2 * padding - spacing)
+        let widths = columnWidths(natural: measure.natural, minimum: measure.minimum,
+                                  available: context.width - 2 * padding - spacing)
+        // Only widths a resize keeps across steps (all natural, or all at their minimums) are worth keeping: squeezed
+        // columns share the room left, so each width gets its own, never asked again.
+        let settled = widths == measure.natural || widths == measure.minimum
+        let make = { grid(table, strings(), widths: widths, spacing: spacing, bodySize: context.bodySize) }
+        let grid = settled ? cache.grid(table, bodySize: context.bodySize, widths: widths, make: make) : make()
+        let texts = grid.texts, rules = grid.rules, height = grid.height, gridWidth = grid.gridWidth
+        let tableWidth = gridWidth + 2 * padding
+        guard tableWidth > context.width + 0.5 else {
+            let border = PieceLayout.Decoration.border(CGRect(x: 0, y: 0, width: tableWidth, height: height),
+                                                       radius: cornerRadius, .quaternary)
+            return Result(piece: PieceLayout(texts: texts, quoteBar: nil, height: height,
+                                             decorations: rules.map(PieceLayout.Decoration.rule) + [border]),
+                          columnWidths: widths)
+        }
+        // Inside the 1 pt border, the content shifted to match.
+        let frame = CGRect(x: 1, y: 1, width: context.width - 2, height: height - 2)
+        let shifted = texts.map { PieceLayout.PlacedText(layout: $0.layout, origin: CGPoint(x: $0.origin.x - 1, y: $0.origin.y - 1),
+                                                         role: $0.role) }
+        let shiftedRules = rules.map { PieceLayout.Decoration.rule($0.offsetBy(dx: -1, dy: -1)) }
+        let clip = ClipSlot(rect: frame, contentWidth: tableWidth - 2,
+                            content: PieceLayout(texts: shifted, quoteBar: nil, height: frame.height, decorations: shiftedRules))
+        let border = PieceLayout.Decoration.border(CGRect(x: 0, y: 0, width: context.width, height: height),
+                                                   radius: cornerRadius, .quaternary)
+        return Result(piece: PieceLayout(texts: [], quoteBar: nil, height: height, decorations: [.clip(clip), border]),
+                      columnWidths: widths)
+    }
+
+    /// The cells of `all` (header first) laid out in columns `widths` wide, first-baseline rows, rules between them.
+    private static func grid(_ table: MarkdownTableModel, _ all: [[NSAttributedString]], widths: [Double], spacing: Double,
+                             bodySize: Double) -> Grid {
+        let columns = table.header.count
         let gridWidth = widths.reduce(0, +) + spacing
         var texts: [PieceLayout.PlacedText] = []
         var rules: [CGRect] = []
-        let lineSpacing = TranscriptType.lineSpacing(bodySize: context.bodySize)
+        let lineSpacing = TranscriptType.lineSpacing(bodySize: bodySize)
         var y = padding
         for (index, row) in all.enumerated() {
             if index > 0 {
@@ -233,26 +329,7 @@ enum TableLayout {
             }
             y = bottom
         }
-        let height = y + padding
-        let tableWidth = gridWidth + 2 * padding
-        guard tableWidth > context.width + 0.5 else {
-            let border = PieceLayout.Decoration.border(CGRect(x: 0, y: 0, width: tableWidth, height: height),
-                                                       radius: cornerRadius, .quaternary)
-            return Result(piece: PieceLayout(texts: texts, quoteBar: nil, height: height,
-                                             decorations: rules.map(PieceLayout.Decoration.rule) + [border]),
-                          columnWidths: widths)
-        }
-        // Inside the 1 pt border, the content shifted to match.
-        let frame = CGRect(x: 1, y: 1, width: context.width - 2, height: height - 2)
-        let shifted = texts.map { PieceLayout.PlacedText(layout: $0.layout, origin: CGPoint(x: $0.origin.x - 1, y: $0.origin.y - 1),
-                                                         role: $0.role) }
-        let shiftedRules = rules.map { PieceLayout.Decoration.rule($0.offsetBy(dx: -1, dy: -1)) }
-        let clip = ClipSlot(rect: frame, contentWidth: tableWidth - 2,
-                            content: PieceLayout(texts: shifted, quoteBar: nil, height: frame.height, decorations: shiftedRules))
-        let border = PieceLayout.Decoration.border(CGRect(x: 0, y: 0, width: context.width, height: height),
-                                                   radius: cornerRadius, .quaternary)
-        return Result(piece: PieceLayout(texts: [], quoteBar: nil, height: height, decorations: [.clip(clip), border]),
-                      columnWidths: widths)
+        return Grid(texts: texts, rules: rules, height: y + padding, gridWidth: gridWidth)
     }
 
     /// Column widths for `available` points: `natural` when they fit; else each column's minimum (never above its

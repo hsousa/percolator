@@ -175,11 +175,13 @@ import Testing
             #expect(abs(after - before) <= Spacing.m, "\(label): the first visible row moved from \(before) to \(after)", sourceLocation: sourceLocation)
         }
         coordinator.liveResizeOverride = true
+        coordinator.core.resizeStepBudget = .seconds(5)
         coordinator.counters = .init()
         probe.model.width = 600
         await probe.settle()
         let during = coordinator.counters.widthNotedRows
         #expect(during > 0 && during < table.numberOfRows / 2, "the resize step noted \(during) of \(table.numberOfRows) rows")
+        #expect(coordinator.counters.layoutsNow > 0, "the rows in view laid out in the step itself, not as landings")
         expectAnchored("during the resize")
         coordinator.liveResizeOverride = false
         coordinator.counters = .init()
@@ -188,6 +190,29 @@ import Testing
         #expect(coordinator.counters.widthNotedRows == table.numberOfRows, "the end noted \(coordinator.counters.widthNotedRows) rows")
         expectAnchored("after the resize")
         #expect(coordinator.scroller.pin.isPinned == false)
+    }
+
+    /// A pane divider drag (`\.panesResizing`, through the environment as the workspace sets it) is a live resize: its steps note the rows around the viewport, laid out
+    /// at once; the drag ending notes the rest.
+    @Test func aPaneDragIsALiveResize() async throws {
+        let probe = try await Self.unpinnedProbe()
+        let table = try #require(probe.table)
+        let coordinator = try #require(probe.coordinator)
+        coordinator.core.resizeStepBudget = .seconds(5)
+        probe.model.panesResizing = true
+        await probe.settle()
+        #expect(coordinator.isInLiveResize)
+        coordinator.counters = .init()
+        probe.model.width = 600
+        await probe.settle()
+        let during = coordinator.counters.widthNotedRows
+        #expect(during > 0 && during < table.numberOfRows / 2, "the drag step noted \(during) of \(table.numberOfRows) rows")
+        #expect(coordinator.counters.layoutsNow > 0)
+        coordinator.counters = .init()
+        probe.model.panesResizing = false
+        await probe.settle()
+        #expect(!coordinator.isInLiveResize)
+        #expect(coordinator.counters.widthNotedRows == table.numberOfRows, "the end noted \(coordinator.counters.widthNotedRows) rows")
     }
 
     // MARK: Jump to latest

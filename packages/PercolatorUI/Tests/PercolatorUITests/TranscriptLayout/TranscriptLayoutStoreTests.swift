@@ -117,6 +117,69 @@ import Testing
         #expect(store.pieceBuilds == 6)
     }
 
+    /// A resize step lays the rows in view out at once: there on return, a queued build of the same version never runs,
+    /// another window waiting on it learns it landed, the asker's own earlier callback isn't called (it reads them now).
+    @Test func layOutNowLaysOutAtOnceAndServesWhatWasQueued() async throws {
+        let store = TranscriptLayoutStore()
+        let rows = Self.rows(3)
+        let versioned = rows.map { ($0, TranscriptItem.row($0).contentVersion) }
+        let me = NSObject(), other = NSObject()
+        var mine: [String] = [], others: [String] = []
+        store.holdsBuilds = true
+        store.request(rows, in: Self.context, for: me) { mine.append($0) }
+        store.request([rows[0]], in: Self.context, for: other) { others.append($0) }
+        let built = store.layOutNow(versioned, in: Self.context, for: me, budget: .seconds(5)) { mine.append($0) }
+        #expect(built == ["r0", "r1", "r2"])
+        #expect(rows.allSatisfy { store.layout(for: $0, in: Self.context) != nil }, "laid out before returning")
+        #expect(others == ["r0"], "the other window learns it landed")
+        #expect(mine.isEmpty)
+        store.holdsBuilds = false
+        #expect(store.isIdle, "nothing left queued")
+        #expect(store.rowBuilds == 3)
+        let again = store.layOutNow(versioned, in: Self.context, for: me, budget: .seconds(5)) { _ in }
+        #expect(again.isEmpty, "laid out already: nothing builds")
+    }
+
+    /// Rows not done within the budget land after the step, as a build does.
+    @Test func layOutNowLandsWhatMissedTheBudgetLater() async {
+        let store = TranscriptLayoutStore()
+        let rows = Self.rows(4)
+        var landed = Set<String>()
+        let built = store.layOutNow(rows.map { ($0, TranscriptItem.row($0).contentVersion) }, in: Self.context, budget: .zero) {
+            landed.insert($0)
+        }
+        #expect(await waitUntil { built.union(landed) == ["r0", "r1", "r2", "r3"] })
+        #expect(built.isDisjoint(with: landed), "each row once: now or later")
+        #expect(rows.allSatisfy { store.layout(for: $0, in: Self.context) != nil })
+        #expect(store.rowBuilds == 4)
+    }
+
+    /// A row still laying out for an earlier step isn't started again; the newest step's ask starts once that build
+    /// ends and lands (#resize: a slow row in view still gets the width the drag rests at).
+    @Test func layOutNowDefersARowStillLayingOut() async {
+        let store = TranscriptLayoutStore()
+        let row = Self.rows(1)[0]
+        let versioned = [(row, TranscriptItem.row(row).contentVersion)]
+        let first = Self.context(width: 500), second = Self.context(width: 480)
+        var landed: [String] = []
+        #expect(store.layOutNow(versioned, in: first, budget: .zero) { _ in }.isEmpty, "no wait: lands later")
+        let deferred = store.layOutNow(versioned, in: second, budget: .zero) { landed.append($0) }
+        #expect(deferred.isEmpty, "not started while the first build runs")
+        #expect(await waitUntil { store.layout(for: row, in: second) != nil }, "the deferred ask lands")
+        #expect(landed == ["r0"])
+        #expect(await waitUntil { store.isIdle })
+        #expect(store.rowBuilds == 2, "one build per ask, none piled up")
+    }
+
+    /// An injected build (tests) only lays out off main: `layOutNow` leaves its rows to it.
+    @Test func layOutNowNeedsTheBuiltInBuilder() {
+        let recorder = Recorder()
+        let store = TranscriptLayoutStore(maxConcurrent: 1, build: recorder.build)
+        let row = Self.rows(1)[0]
+        #expect(store.layOutNow([(row, 1)], in: Self.context, budget: .seconds(1)) { _ in }.isEmpty)
+        #expect(store.rowBuilds == 0)
+    }
+
     /// Two windows on one agent at two widths: each keeps its layouts, neither lays the other's out again.
     @Test func twoContextsKeepTheirOwnLayouts() async {
         let store = TranscriptLayoutStore()

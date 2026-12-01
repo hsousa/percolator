@@ -543,11 +543,6 @@ extension TranscriptCollectionCoordinator: TranscriptViewport {
 
     func itemsInView() -> Range<Int> { geometry.items(from: visibleTop, to: visibleTop + viewportHeight) }
 
-    func itemsNearView() -> IndexSet {
-        let margin = max(viewportHeight, TranscriptHostCore.prefetchMargin)
-        return IndexSet(integersIn: geometry.items(from: visibleTop - margin, to: visibleTop + viewportHeight + margin))
-    }
-
     func hostedHeight(_ pending: PendingQuestion) -> Double { pendingCardHeight(pending) }
     var loadEarlierHeight: Double { TranscriptLoadEarlierUICell.height }
 

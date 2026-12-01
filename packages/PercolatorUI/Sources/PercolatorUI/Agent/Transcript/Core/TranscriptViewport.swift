@@ -25,9 +25,8 @@ import Foundation
     func shownHeight(ofItem index: Int) -> Double
     /// What lies at offset `y`.
     func hit(atOffset y: Double) -> TranscriptViewportHit
-    /// Items in view, and items around it (a viewport, at least `TranscriptHostCore.prefetchMargin`, above and below).
+    /// Items in view.
     func itemsInView() -> Range<Int>
-    func itemsNearView() -> IndexSet
     /// The hosted row's height (#939: the card's own); the Load earlier row's.
     func hostedHeight(_ pending: PendingQuestion) -> Double
     var loadEarlierHeight: Double { get }

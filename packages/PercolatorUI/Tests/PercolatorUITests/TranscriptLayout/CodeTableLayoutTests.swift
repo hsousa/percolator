@@ -40,6 +40,29 @@ import Testing
         return row.pieces.filter { !geometry.hides(top: $0.origin.y, bottom: $0.origin.y + $0.layout.height) }
     }
 
+    /// A table's shape: what each cell draws where, its height, its column widths.
+    static func shape(_ result: TableLayout.Result) -> [String] {
+        let texts = result.piece.texts + clips(result.piece).flatMap(\.content.texts)
+        return ["\(result.piece.height) \(result.columnWidths)"]
+            + texts.map { "\($0.origin) \($0.layout.height) \($0.layout.lines.count)" }
+    }
+
+    /// A resize reuses a table's measures and its cells while its columns don't change (#resize): what a shared cache
+    /// gives at each width is what a cold layout there gives, columns fitting or squeezed.
+    @Test func aCachedTableLaysOutAsACold() throws {
+        let markdown = "| Name | Source | Tokens |\n|------|--------|-------:|\n"
+            + (0 ..< 6).map { "| `item-\($0)` | **plugin** with a few more words | \($0 * 37) |" }.joined(separator: "\n")
+        let blocks = AgentMarkdown.parse(markdown, imageScheme: nil)
+        let model = try #require(blocks.lazy.compactMap { if case .table(let model) = $0 { model } else { nil } }.first)
+        let shared = TableLayout.Cache()
+        for width in [700.0, 650, 600, 300, 260, 700] {
+            let context = TranscriptLayoutContext(width: width, bodySize: TranscriptType.designBodySize, linkingFiles: false)
+            let cached = TableLayout.make(model, context: context, cache: shared)
+            let cold = TableLayout.make(model, context: context, cache: TableLayout.Cache())
+            #expect(Self.shape(cached) == Self.shape(cold), "at \(width)")
+        }
+    }
+
     // MARK: Column sizing
 
     /// Columns that fit keep their natural (widest unwrapped cell) widths.

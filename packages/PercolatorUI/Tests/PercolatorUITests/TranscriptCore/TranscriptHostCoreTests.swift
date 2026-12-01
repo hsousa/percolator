@@ -39,7 +39,6 @@ import Testing
             guard let first = shown.first, let last = shown.last else { return 0 ..< 0 }
             return first ..< last + 1
         }
-        func itemsNearView() -> IndexSet { IndexSet(noted.indices) }
         func hostedHeight(_ pending: PendingQuestion) -> Double { hostedHeights[pending.id] ?? 1 }
 
         func setOffset(_ offset: Double) { visibleTop = offset }

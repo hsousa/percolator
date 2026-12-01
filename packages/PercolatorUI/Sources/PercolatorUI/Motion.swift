@@ -41,4 +41,7 @@ public extension EnvironmentValues {
     /// Text arriving animates (`Motion.animatesText`, #233): on by default; the Mac app turns it off under
     /// `-UITesting` (UI tests never wait on a fade, a slide or a title typing in).
     @Entry var textMotion = true
+    /// A pane divider is being dragged: views it resizes treat its steps as a live resize (the transcript rewraps the
+    /// rows in view each step, the rest once it ends). Set by the host while the drag lasts.
+    @Entry var panesResizing = false
 }

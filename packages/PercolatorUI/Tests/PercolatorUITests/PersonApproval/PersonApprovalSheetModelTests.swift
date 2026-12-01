@@ -99,6 +99,13 @@ enum PersonApprovalFixtures {
         #expect(model.shownAt.map { $0 >= before && $0 <= Date() } == true)
     }
 
+    /// iOS presents it by `.sheet(item:)` (#1141): one identity per request.
+    @Test func theModelIsIdentifiedByItsRequest() {
+        let rig = Rig()
+        #expect(rig.model(A.request("r1")).id == "r1")
+        #expect(rig.model(A.request("r2")).id == "r2")
+    }
+
     @Test func returnDenies() {
         #expect(!PersonApprovalSheetModel.returnKeyAllows)
     }

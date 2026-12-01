@@ -22,6 +22,8 @@ final class IOSNotifications {
     private let lifecycle: HostsLifecycle
     private let settings: PushSettingsStore
     private let personNotifier = PersonApprovalNotifier()
+    /// What each scene shows of person approvals (#1141): a request on screen (or next) isn't notified.
+    let personScenes = PersonApprovalScenes()
     private var personWatch: Task<Void, Never>?
 
     init(
@@ -70,15 +72,16 @@ final class IOSNotifications {
         }
     }
 
-    /// Every host's pending person approvals (#482), posted while the Needs you group is on and the host isn't muted.
-    /// iOS has no person sheet: nothing is ever "visible", the notification is where they are answered.
+    /// Every host's pending person approvals (#482), posted while the Needs you group is on and the host isn't muted,
+    /// unless an active scene shows them or will next (its sheet, #1141: `PersonApprovalNotices.visibleHosts`).
     private func followPersonApprovals() {
-        let states = Observations { [weak self] () -> ([HostRef: [PersonApprovalRequest]], [HostRef: String])? in
+        typealias State = ([HostRef: [PersonApprovalRequest]], [HostRef: String], Set<HostRef>)
+        let states = Observations { [weak self] () -> State? in
             guard let self else { return nil }
             // In the background only a notification answer's held link connects (#1130): its Welcome empties and
             // replays the list, which would remove and post every delivered person approval again. The foreground's
             // first state catches up.
-            guard !lifecycle.inBackground else { return ([:], [:]) }
+            guard !lifecycle.inBackground else { return ([:], [:], []) }
             let value = settings.value
             var pending: [HostRef: [PersonApprovalRequest]] = [:]
             var names: [HostRef: String] = [:]
@@ -87,13 +90,15 @@ final class IOSNotifications {
                 pending[host.ref] = host.store.pendingPersonApprovals
                 names[host.ref] = host.name
             }
-            return (pending, names)
+            let visible = PersonApprovalNotices.visibleHosts(
+                windows: personScenes.windows, appActive: true, pending: pending)
+            return (pending, names, visible)
         }
         personWatch = Task { [weak self] in
             for await state in states {
-                guard let self, let (pending, names) = state else { return }
+                guard let self, let (pending, names, visible) = state else { return }
                 if lifecycle.inBackground { continue }
-                await personNotifier.update(pending: pending, hostNames: names, visible: [])
+                await personNotifier.update(pending: pending, hostNames: names, visible: visible)
             }
         }
     }

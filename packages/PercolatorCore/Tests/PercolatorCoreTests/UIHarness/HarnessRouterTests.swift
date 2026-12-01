@@ -44,6 +44,23 @@ private actor FakeFixtures: FixtureProvider {
         if let failure { throw failure }
         return known.contains(id)
     }
+
+    var gated: [String] = []
+
+    func personGate(_ id: String) async throws -> Bool {
+        gated.append(id)
+        if let failure { throw failure }
+        return known.contains(id)
+    }
+
+    var asked: [String] = []
+    var personOutcome = FixturePersonOutcome(outcome: .refused, code: "personDenied")
+
+    func personAsk(_ id: String) async throws -> FixturePersonOutcome? {
+        asked.append(id)
+        if let failure { throw failure }
+        return known.contains(id) ? personOutcome : nil
+    }
 }
 
 private struct Boom: Error, CustomStringConvertible {
@@ -237,8 +254,33 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(error(failed) == "the daemon exploded")
     }
 
+    /// #1141: `person-gate` restarts the fixture gated (204), `person-ask` returns the asker's outcome (200).
+    @Test func personGateAndAskReachTheFixture() async throws {
+        let fixtures = FakeFixtures()
+        let router = HarnessRouter(fixtures: fixtures)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/person-gate")).status == 204)
+        #expect(await fixtures.gated == ["f1"])
+        let asked = await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/person-ask"))
+        #expect(asked.status == 200)
+        #expect(try JSONDecoder().decode(FixturePersonOutcome.self, from: asked.body)
+            == FixturePersonOutcome(outcome: .refused, code: "personDenied"))
+        #expect(await fixtures.asked == ["f1"])
+    }
+
+    @Test(arguments: ["person-gate", "person-ask"])
+    func personRoutesOnAnUnknownFixtureAre404AndAFailureIs500(route: String) async {
+        let fixtures = FakeFixtures()
+        let router = HarnessRouter(fixtures: fixtures)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/nope/\(route)")).status == 404)
+        await fixtures.fail(with: Boom())
+        let failed = await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/\(route)"))
+        #expect(failed.status == 500)
+        #expect(error(failed) == "the daemon exploded")
+    }
+
     @Test(arguments: [("GET", "/daemons", 405), ("PUT", "/daemons/f1", 405), ("POST", "/health", 405), ("GET", "/nope", 404),
                       ("DELETE", "/daemons/a/b", 404), ("GET", "/", 404), ("GET", "/daemons/f1/browser-open", 405), ("GET", "/daemons/f1/prompt", 405),
+                      ("GET", "/daemons/f1/person-gate", 405), ("DELETE", "/daemons/f1/person-ask", 405),
                       ("POST", "/daemons/f1/other", 404)])
     func otherRoutesAreRefused(method: String, path: String, status: Int) async {
         let fixtures = FakeFixtures()

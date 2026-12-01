@@ -90,6 +90,14 @@ struct BrowserOutcome: Decodable, Equatable {
     var message: String?
 }
 
+/// How a person-only request ended (`FixturePersonOutcome`, #1141).
+struct PersonOutcome: Decodable, Equatable {
+    /// `accepted` or `refused`.
+    var outcome: String
+    /// The refusal's `ProtocolError.Code` (`personDenied`, ...).
+    var code: String?
+}
+
 enum HarnessError: Error, CustomStringConvertible {
     case notConfigured
     case refused(status: Int, message: String)
@@ -154,6 +162,25 @@ struct HarnessClient {
         request.httpBody = try JSONEncoder().encode(["session": session, "text": text])
         request.timeoutInterval = 60
         _ = try await send(request, expecting: 204)
+    }
+
+    /// Restarts the fixture's daemon with the person-only gate on, on the port the app paired with (#1141); pair first.
+    func personGate(_ fixture: Fixture) async throws {
+        var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/person-gate"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 120
+        _ = try await send(request, expecting: 204)
+    }
+
+    /// A plain local client asks for a person-only change (#1141). Returns once it ends: after the person's answer in
+    /// the app, so start it unstructured.
+    func personAsk(_ fixture: Fixture) async throws -> PersonOutcome {
+        var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/person-ask"))
+        request.httpMethod = "POST"
+        // The request waits for the person (the test's tap), at most the daemon's 60 s.
+        request.timeoutInterval = 120
+        let data = try await send(request, expecting: 200)
+        return try JSONDecoder().decode(PersonOutcome.self, from: data)
     }
 
     private func send(_ request: URLRequest, expecting status: Int) async throws -> Data {

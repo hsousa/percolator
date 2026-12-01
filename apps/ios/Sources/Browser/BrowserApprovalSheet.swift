@@ -102,6 +102,14 @@ struct BrowserApprovalPresenter: ViewModifier {
 }
 
 extension View {
+    /// The approval sheets' content insets (site prompts, person approvals): clear of the sheet's rounded corners and the
+    /// grabber, which a plain `Spacing.xl` all round wasn't (the first line sat on the corner's curve).
+    func approvalSheetInsets() -> some View {
+        padding(.horizontal, Spacing.xxl)
+            .padding(.top, Spacing.xxl + Spacing.m)
+            .padding(.bottom, Spacing.xl)
+    }
+
     func browserApprovals(host: HostConnection?, viewing: SessionID?, eligible: Bool) -> some View {
         modifier(BrowserApprovalPresenter(host: host, viewing: viewing, eligible: eligible))
     }
@@ -123,7 +131,7 @@ struct BrowserApprovalSheet: View {
                     .scrollBounceBehavior(.basedOnSize)
                 buttons(canAct: canAct, armed: armed)
             }
-            .padding(Spacing.xl)
+            .approvalSheetInsets()
         }
         // Every presentation arms again.
         .onAppear { model.markShown() }

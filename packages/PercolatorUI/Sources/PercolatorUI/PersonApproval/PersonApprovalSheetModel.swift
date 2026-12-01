@@ -34,7 +34,7 @@ public enum PersonApprovalPresentation {
 /// `notFound` (answered elsewhere, expired, asker gone) needs nothing: the store dropped the row and the sheet goes with
 /// it; any other failure shows one line (the row is back in the store's list).
 @MainActor @Observable
-public final class PersonApprovalSheetModel {
+public final class PersonApprovalSheetModel: Identifiable {
     /// How long after the sheet appears its buttons wait before they work.
     public static let armDelay: TimeInterval = 1
 
@@ -42,6 +42,8 @@ public final class PersonApprovalSheetModel {
     public static let returnKeyAllows = false
 
     nonisolated public let request: PersonApprovalRequest
+    /// The request's: iOS presents it by `.sheet(item:)` (#1141).
+    nonisolated public var id: String { request.id }
     /// The asking host's name for a remote host; nil for This Mac.
     public let hostName: String?
     public private(set) var isWorking = false

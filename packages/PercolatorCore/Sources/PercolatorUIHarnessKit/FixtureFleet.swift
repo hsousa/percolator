@@ -9,6 +9,10 @@ public protocol FixtureProvider: Sendable {
     func browserOpen(_ id: String, _ open: FixtureBrowserOpen) async throws -> FixtureBrowserOutcome?
     /// Sends a prompt to a session's agent (#438); false when no running fixture has that id.
     func prompt(_ id: String, _ prompt: FixturePrompt) async throws -> Bool
+    /// Restarts the fixture's daemon with the person-only gate on (#1141); false when no running fixture has that id.
+    func personGate(_ id: String) async throws -> Bool
+    /// A plain local client asks for a person-only change (#1141); nil when no running fixture has that id.
+    func personAsk(_ id: String) async throws -> FixturePersonOutcome?
 }
 
 /// Every fixture daemon one harness runs, by id. A start that fails leaves nothing behind (process and home); `stopAll`
@@ -59,6 +63,17 @@ public actor FixtureFleet: FixtureProvider {
         guard let daemon = daemons[id] else { return false }
         try await daemon.prompt(prompt)
         return true
+    }
+
+    public func personGate(_ id: String) async throws -> Bool {
+        guard let daemon = daemons[id] else { return false }
+        try await daemon.restartWithPersonGate(timeout: startupTimeout)
+        return true
+    }
+
+    public func personAsk(_ id: String) async throws -> FixturePersonOutcome? {
+        guard let daemon = daemons[id] else { return nil }
+        return try await daemon.personAsk()
     }
 
     public func stopAll() async {

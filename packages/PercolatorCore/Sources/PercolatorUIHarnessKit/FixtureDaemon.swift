@@ -9,9 +9,12 @@ public enum FixtureError: Error, Equatable, CustomStringConvertible {
     case listenerFailed(String)
     case git(String)
     case unexpectedResponse(String)
+    /// The fixture was stopped: it never starts again.
+    case stopped
 
     public var description: String {
         switch self {
+        case .stopped: "the fixture was stopped"
         case .daemonExited(let log): "percolatord exited during startup:\n\(log)"
         case .daemonDidNotStart(let lastError): "percolatord did not accept connections in time (last error: \(lastError))"
         case .listenerFailed(let reason): "the remote listener did not bind: \(reason)"
@@ -32,6 +35,12 @@ actor FixtureDaemon {
     private var process: Process?
     /// `FixtureSpec.slotJob` (#708) once seeded; stopped with the daemon.
     private var slotJob: FixtureSlotJob?
+    /// The remote port the daemon bound at its first start: a restart binds it again (paired apps dial it).
+    private var boundRemotePort: UInt16?
+    /// The person-only gate (`PERCOLATOR_PERSON_GATE`, DEBUG daemons only, #1141), set by `restartWithPersonGate`.
+    private var personGate = false
+    /// `stop` ran: nothing starts again (a gated restart under way when the test's teardown stops the fixture).
+    private var stopped = false
 
     /// Creates the home and its files; nothing runs until `start()`.
     init(binary: URL, homeRoot: URL) throws {
@@ -126,13 +135,19 @@ actor FixtureDaemon {
     /// harness never picks a "free" one for it to bind later (#777).
     @discardableResult
     func start(timeout: Duration) async throws -> UInt16 {
+        guard !stopped else { throw FixtureError.stopped }
         let process = Process()
         process.executableURL = binary
-        process.environment = Self.environment(home: home)
+        var environment = Self.environment(home: home)
+        // A restart comes back on the port it bound before (`pinRemotePort`), never another one.
+        if try pinRemotePort() { environment["PERCOLATOR_REMOTE_ANY_PORT"] = nil }
+        if personGate { environment["PERCOLATOR_PERSON_GATE"] = "1" }
+        process.environment = environment
         // Its cwd is under the home root, so `reap-test-root.sh` also kills a daemon the harness couldn't stop.
         process.currentDirectoryURL = home
         let output = try FileHandle(forWritingTo: log)
         defer { try? output.close() }
+        try output.seekToEnd()
         process.standardOutput = output
         process.standardError = output
         try process.run()
@@ -145,7 +160,10 @@ actor FixtureDaemon {
             do {
                 let response = try await withClient { try await $0.request(.remoteStatus) }
                 guard case let .remoteStatus(status) = response else { throw FixtureError.unexpectedResponse("remote.status") }
-                if let port = Self.boundPort(in: status.listening) { return port }
+                if let port = Self.boundPort(in: status.listening) {
+                    if boundRemotePort == nil { boundRemotePort = port }
+                    return port
+                }
                 if let failure = status.failure ?? status.bindFailures?.values.first { throw FixtureError.listenerFailed(failure) }
                 lastError = "remote listener not bound yet"
             } catch let error as FixtureError {
@@ -156,6 +174,29 @@ actor FixtureDaemon {
             guard ContinuousClock.now < deadline else { throw FixtureError.daemonDidNotStart(lastError: lastError) }
             try await Task.sleep(for: .milliseconds(100))
         }
+    }
+
+    /// Writes the port bound at the first start into the config's `remote.port`; false before any start.
+    private func pinRemotePort() throws -> Bool {
+        guard let boundRemotePort else { return false }
+        let file = home.appending(path: "config.json")
+        guard var config = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any],
+              var remote = config["remote"] as? [String: Any] else { return false }
+        remote["port"] = Int(boundRemotePort)
+        config["remote"] = remote
+        try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]).write(to: file, options: .atomic)
+        return true
+    }
+
+    /// Stops the daemon (SIGTERM, SIGKILL after `grace`; the home stays) and starts it again with the person-only gate
+    /// on, on the port it bound before. Pair before this: with the gate on, minting an invitation is person-only.
+    func restartWithPersonGate(timeout: Duration, grace: Duration = .seconds(10)) async throws {
+        await terminate(grace: grace)
+        // A stop may have run while this one waited: never start again in its removed home.
+        guard !stopped else { throw FixtureError.stopped }
+        personGate = true
+        let port = try await start(timeout: timeout)
+        guard port == boundRemotePort else { throw FixtureError.listenerFailed("bound \(port), not the paired \(boundRemotePort ?? 0)") }
     }
 
     /// The port of the first `host:port` entry of `remote.status` `listening`.
@@ -221,7 +262,7 @@ actor FixtureDaemon {
     }
 
     /// Runs `body` on a fresh local connection, closed however `body` ends.
-    private func withClient<T: Sendable>(_ body: (DaemonClient) async throws -> T) async throws -> T {
+    func withClient<T: Sendable>(_ body: (DaemonClient) async throws -> T) async throws -> T {
         let (client, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
         do {
             let result = try await body(client)
@@ -297,12 +338,19 @@ actor FixtureDaemon {
 
     /// SIGTERM, SIGKILL after `grace`, then the home is removed. Safe to repeat.
     func stop(grace: Duration = .seconds(10)) async {
+        stopped = true
         if let slotJob {
             slotJob.stop()
             // Reaped before the home goes (a zombie still answers `kill(pid, 0)`).
             _ = await Self.waitForExit(slotJob.owner, timeout: grace)
         }
         slotJob = nil
+        await terminate(grace: grace)
+        await OffPool.perform { [home] in try? FileManager.default.removeItem(at: home) }
+    }
+
+    /// SIGTERM, SIGKILL after `grace`; the home stays.
+    private func terminate(grace: Duration) async {
         if let process, process.isRunning {
             process.terminate()
             if !(await Self.waitForExit(process, timeout: grace)) {
@@ -311,7 +359,6 @@ actor FixtureDaemon {
             }
         }
         process = nil
-        await OffPool.perform { [home] in try? FileManager.default.removeItem(at: home) }
     }
 
     /// The spec's queued job's owner (`FixtureSpec.slotJob`) while the fixture runs.

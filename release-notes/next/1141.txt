@@ -1,0 +1,1 @@
+NEW ios: Requests for your OK from your Mac (pairing, settings) now open as a sheet in the app. (#1141)

@@ -28,6 +28,19 @@ import Testing
         let stale = [PersonApprovalWindow(host: .local, active: true, eligible: false, presenting: "gone")]
         #expect(PersonApprovalNotices.visibleHosts(windows: stale, appActive: true, pending: pending).isEmpty)
     }
+
+    /// iOS (#1141): one active scene that can present a sheet shows one remote host; only that host's requests are
+    /// visible, another paired host's still need the notification.
+    @Test func anIPhoneSceneMakesOnlyItsShownHostVisible() {
+        let studio = HostRef.remote("studio")
+        let laptop = HostRef.remote("laptop")
+        let pending: [HostRef: [PersonApprovalRequest]] = [studio: [A.request("a")], laptop: [A.request("b")]]
+        let scene = [PersonApprovalWindow(host: studio, active: true, eligible: true)]
+        #expect(PersonApprovalNotices.visibleHosts(windows: scene, appActive: true, pending: pending) == [studio])
+        // Its palette (or Settings) is up: not eligible, nothing presented yet: the notification stays the way to answer.
+        let busy = [PersonApprovalWindow(host: studio, active: true, eligible: false)]
+        #expect(PersonApprovalNotices.visibleHosts(windows: busy, appActive: true, pending: pending).isEmpty)
+    }
 }
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct PersonApprovalNotifierTests {

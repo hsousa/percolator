@@ -36,6 +36,10 @@ public struct HarnessResponse: Equatable, Sendable {
 ///   answers (after the person's answer to its prompt, #559); 400 bad body; 404 unknown id; 500 failed
 /// - `POST /daemons/<id>/prompt` (`FixturePrompt` JSON) → 204 once the session's agent took it (#438: a turn started
 ///   after the app is linked, whose pushes are live only); 400 bad body; 404 unknown id; 500 failed
+/// - `POST /daemons/<id>/person-gate` → 204 once the fixture's daemon runs again with the person-only gate on, on the
+///   port the app paired with (#1141; pair first: the gate makes pairing person-only); 404 unknown id; 500 failed
+/// - `POST /daemons/<id>/person-ask` → 200 `FixturePersonOutcome` once a plain local client's person-only request ends
+///   (after the paired app's answer, #1141); 404 unknown id; 500 failed
 /// Anything else: 404 (unknown path) or 405 (known path, other method).
 public struct HarnessRouter: Sendable {
     let fixtures: any FixtureProvider
@@ -61,7 +65,11 @@ public struct HarnessRouter: Sendable {
             return await browserOpen(String(parts[1]), request.body)
         case ("POST", 3, "daemons") where parts[2] == "prompt":
             return await prompt(String(parts[1]), request.body)
-        case (_, 3, "daemons") where parts[2] == "browser-open" || parts[2] == "prompt":
+        case ("POST", 3, "daemons") where parts[2] == "person-gate":
+            return await personGate(String(parts[1]))
+        case ("POST", 3, "daemons") where parts[2] == "person-ask":
+            return await personAsk(String(parts[1]))
+        case (_, 3, "daemons") where ["browser-open", "prompt", "person-gate", "person-ask"].contains(parts[2]):
             return .error(405, "\(request.method) \(path)")
         case (_, 1, "daemons"), (_, 2, "daemons"):
             return .error(405, "\(request.method) \(path)")
@@ -96,6 +104,23 @@ public struct HarnessRouter: Sendable {
         if let problem = prompt.problem { return .error(400, problem) }
         do {
             return try await fixtures.prompt(id, prompt) ? HarnessResponse(status: 204) : .error(404, "no fixture \(id)")
+        } catch {
+            return .error(500, String(describing: error))
+        }
+    }
+
+    private func personGate(_ id: String) async -> HarnessResponse {
+        do {
+            return try await fixtures.personGate(id) ? HarnessResponse(status: 204) : .error(404, "no fixture \(id)")
+        } catch {
+            return .error(500, String(describing: error))
+        }
+    }
+
+    private func personAsk(_ id: String) async -> HarnessResponse {
+        do {
+            guard let outcome = try await fixtures.personAsk(id) else { return .error(404, "no fixture \(id)") }
+            return HarnessResponse(status: 200, body: try JSONEncoder().encode(outcome))
         } catch {
             return .error(500, String(describing: error))
         }

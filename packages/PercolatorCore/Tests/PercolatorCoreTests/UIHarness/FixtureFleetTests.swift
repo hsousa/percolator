@@ -109,6 +109,50 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// #1141: `personGate` restarts the fixture with the person-only gate on, on the port the phone paired with (it
+    /// reconnects by itself); `personAsk` then asks the paired phone (a person) and returns its Deny. Unknown ids: false/nil.
+    @Test @MainActor func aGatedFixtureAsksThePairedPhoneAndReturnsItsAnswer() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app"))
+        let secrets = InMemorySecretStore()
+        let registry = HostRegistry(file: temp.url.appending(path: "hosts-person.json"), secrets: secrets)
+        let hosts = HostsStore(registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "UI test", clientKind: .ios)
+        let connection = try hosts.addHost(link: try PairingLink.parse(info.link))
+        await waitUntil { if case .connected = connection.store.connection { true } else { false } }
+        let daemon = try #require(await fleet.daemon(info.id))
+        let before = try #require(await daemon.processIdentifier)
+
+        #expect(try await fleet.personGate(info.id))
+        #expect(await daemon.processIdentifier != before, "a new daemon process")
+        #expect(try await fleet.personGate("nope") == false)
+        let outcome = Task { try await fleet.personAsk(info.id) }
+        // Pending only once the phone is linked again (the daemon replays pending requests after the Welcome).
+        await waitUntil { !connection.store.pendingPersonApprovals.isEmpty }
+        let request = try #require(connection.store.pendingPersonApprovals.first)
+        #expect(request.summary.isEmpty == false)
+        try await connection.store.answerPersonApproval(request.id, allow: false)
+        #expect(try await outcome.value == FixturePersonOutcome(outcome: .refused, code: "personDenied"))
+        #expect(try await fleet.personAsk("nope") == nil)
+
+        await hosts.stopAll()
+        #expect(await fleet.stop(info.id))
+    }
+
+    /// #1141: a stop (test teardown) that lands while a gated restart is under way wins: nothing starts in the removed
+    /// home, the restart throws.
+    @Test func aStoppedFixtureNeverRestarts() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let daemon = try FixtureDaemon(binary: try Self.daemon(), homeRoot: temp.url)
+        try await daemon.start(timeout: TestTiming.beyondTheTimeLimit)
+        await daemon.stop()
+        await #expect(throws: FixtureError.self) { try await daemon.restartWithPersonGate(timeout: TestTiming.beyondTheTimeLimit) }
+        #expect(!(await daemon.isRunning))
+        #expect(Self.homes(in: temp.url).isEmpty)
+    }
+
     /// #559: without a running agent there is no MCP config to take a token from: the open fails once the wait is over
     /// (zero: one look); only the session's own agent's config counts; a config without a token fails at once.
     /// Unstarted daemons: only the home is read.

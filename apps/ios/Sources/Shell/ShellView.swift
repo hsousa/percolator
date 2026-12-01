@@ -54,6 +54,14 @@ struct ShellView: View {
         var id: Self { self }
     }
 
+    /// No Settings, pairing, palette or alert up: an approval sheet may present.
+    private var nothingElseUp: Bool { sheet == nil && pairing == nil && palette == nil && actionError == nil }
+
+    /// Stands in only while notifications are unavailable (then nothing reads it but this scene).
+    @State private var ownPersonScenes = PersonApprovalScenes()
+
+    private var personScenes: PersonApprovalScenes { app.notifications?.personScenes ?? ownPersonScenes }
+
     private var shown: HostConnection? {
         HostButtonModel.shownHost(in: hosts, selected: scene.selectedHost ?? .local)
     }
@@ -92,10 +100,14 @@ struct ShellView: View {
         } message: {
             Text(actionError ?? "")
         }
+        // The shown host's person approvals (#1141), while nothing else is up; they win over a site prompt, as on the Mac.
+        .personApprovals(
+            host: shown, active: scenePhase == .active, eligible: nothingElseUp, sceneID: sceneID, scenes: personScenes)
         // Site prompts (#559) of the session this scene shows, while nothing else is up.
         .browserApprovals(
             host: shown, viewing: scenePhase == .active ? shownSession?.session : nil,
-            eligible: sheet == nil && pairing == nil && palette == nil && actionError == nil)
+            eligible: nothingElseUp && !PersonApprovalPresenter.blocksSitePrompt(
+                host: shown, active: scenePhase == .active, eligible: nothingElseUp, sceneID: sceneID, scenes: personScenes))
         .focusedSceneValue(\.sceneCommands, SceneCommandFocus(context: commandTarget.context, target: commandTarget))
         // iPad New Window from a palette row (#1082): this new scene shows that session.
         .onContinueUserActivity(NewSceneRequest.activityType) { activity in

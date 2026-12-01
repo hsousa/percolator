@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS("27.0"), .iOS("27.0")],
     products: [
         .library(name: "PercolatorClient", targets: ["PercolatorClient"]),
+        .library(name: "PercolatorDemo", targets: ["PercolatorDemo"]),
     ],
     dependencies: [
         .package(path: "../PercolatorProtocol"),
@@ -17,6 +18,11 @@ let package = Package(
             dependencies: [.product(name: "PercolatorProtocol", package: "PercolatorProtocol")],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
-        .testTarget(name: "PercolatorClientTests", dependencies: ["PercolatorClient", .product(name: "PercolatorProtocol", package: "PercolatorProtocol")], plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
+        .target(
+            name: "PercolatorDemo",
+            dependencies: ["PercolatorClient", .product(name: "PercolatorProtocol", package: "PercolatorProtocol")],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
+        .testTarget(name: "PercolatorClientTests", dependencies: ["PercolatorClient", "PercolatorDemo", .product(name: "PercolatorProtocol", package: "PercolatorProtocol")], plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
     ]
 )

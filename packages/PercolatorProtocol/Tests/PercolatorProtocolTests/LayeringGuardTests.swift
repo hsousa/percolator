@@ -48,6 +48,10 @@ import Testing
     static let coreRemotePackages: Set<String> = ["SwiftLintPlugins", "GRDB.swift"]
     /// Module names the import parser collects besides `Percolator*`.
     static let otherGuardedModules: Set<String> = ["Slots", "SlotsClient", "GRDB"]
+    /// The demo host (#485): `PercolatorDemo` is a second target of Client's package (a stand-in daemon on the real wire);
+    /// it imports Protocol and Client only, and only the iOS app links it.
+    static let demoTarget = "PercolatorDemo"
+    static let demoAllowedImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", demoTarget]
     static let allowedAppImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorUI"]
     /// Client apps (`apps/<name>`, ADR 0002) held to `allowedAppImports`, each with its own module names, which excuse
     /// only themselves. Mac: the app in each configuration (`@testable import Percolator_Dev` in the unit tests) and the
@@ -290,8 +294,9 @@ import Testing
 
     @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageSourcesImportOnlyLowerLayers(package: String) throws {
-        let skipped = package == "PercolatorCore"
+        var skipped = package == "PercolatorCore"
             ? (Self.coreToolTargets + Self.simWorkerTargets + [Self.storeTarget]).map { "packages/PercolatorCore/Sources/\($0)" } : []
+        if package == "PercolatorClient" { skipped.append("packages/PercolatorClient/Sources/\(Self.demoTarget)") }
         var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
         if package == "PercolatorCore" { allowed.insert(Self.storeTarget) }
         try Self.expectImports(in: "packages/\(package)/Sources", within: allowed, skipping: skipped)
@@ -308,6 +313,10 @@ import Testing
         let source = "import SlotsClient\n@testable import Slots\n"
         let allowed = (Self.allowedSourceImports["PercolatorCore"] ?? []).union(["PercolatorCore"])
         #expect(Self.importedModules(in: source).subtracting(allowed) == ["Slots"])
+    }
+
+    @Test func demoTargetImportsOnlyProtocolAndClient() throws {
+        try Self.expectImports(in: "packages/PercolatorClient/Sources/\(Self.demoTarget)", within: Self.demoAllowedImports)
     }
 
     @Test func storeTargetImportsOnlyGRDB() throws {
@@ -411,6 +420,7 @@ import Testing
     @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageTestsImportOnlyLowerLayers(package: String) throws {
         var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
+        if package == "PercolatorClient" { allowed.insert(Self.demoTarget) }
         if package == "PercolatorCore" {
             allowed.formUnion(["PercolatorClient", "PercolatorMCPKit", "PercolatorSimWorkerKit", "PercolatorUIHarnessKit", Self.storeTarget])
         }
@@ -450,6 +460,7 @@ import Testing
 
     static func disallowedAppImports(in source: String, app: String) -> Set<String> {
         importedModules(in: source).subtracting(allowedAppImports).subtracting(appModuleNames[app] ?? [])
+            .subtracting(app == "ios" ? [demoTarget] : [])
     }
 
     /// The iOS app (ADR 0002) gets the Mac app's rule: never Core, Slots, or the Core-package tool kits; the Mac
@@ -468,6 +479,12 @@ import Testing
         #expect(files.contains { $0.contains("/apps/mac/Shared/") }, "no shared sources were walked")
         let source = "import PercolatorClient\nimport Percolator_Dev_Menu\nimport PercolatorCore\n"
         #expect(Self.disallowedAppImports(in: source, app: "mac") == ["PercolatorCore"])
+    }
+
+    @Test func onlyTheIOSAppMayImportTheDemo() {
+        let source = "import PercolatorDemo\nimport PercolatorClient\n"
+        #expect(Self.disallowedAppImports(in: source, app: "ios").isEmpty)
+        #expect(Self.disallowedAppImports(in: source, app: "mac") == ["PercolatorDemo"])
     }
 
     /// A checked-in `<Name>.xcodeproj/project.xcproj` (ADR 0011) directly in `dir`.

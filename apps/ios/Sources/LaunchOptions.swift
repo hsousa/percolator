@@ -13,6 +13,11 @@ struct LaunchOptions: Equatable, Sendable {
     /// pairing can be exercised and recorded through the same path as a scan.
     var scanLink: String?
 
+    /// `-PercolatorDemo` (Debug): the app starts in the demo (#485), what simulator screenshots and recordings use.
+    var startsDemo = false
+    /// `-PercolatorDemoScreenshot` (with `-PercolatorDemo`): the demo bar stays hidden, for clean store screenshots.
+    var hidesDemoBar = false
+
     /// `-PercolatorUITestAttachFile <path>` (with `-UITesting` only): the composer's Files attaches this file without the
     /// system picker.
     var attachFile: URL?
@@ -23,6 +28,8 @@ struct LaunchOptions: Equatable, Sendable {
         if isUITesting { pairingLink = Self.value(of: "-PercolatorPairingLink", in: arguments) }
         if isUITesting { attachFile = Self.value(of: "-PercolatorUITestAttachFile", in: arguments).map { URL(filePath: $0) } }
         scanLink = Self.value(of: "-PercolatorScanLink", in: arguments)
+        startsDemo = arguments.contains("-PercolatorDemo")
+        hidesDemoBar = startsDemo && arguments.contains("-PercolatorDemoScreenshot")
         #endif
     }
 

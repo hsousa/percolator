@@ -49,10 +49,8 @@
 - `BrowserTabModel`: geometry one in flight, newest wins, epoch-guarded resends (resends fire only on context changes, never from a resend's own failure). Context change: drop queued input, queue closing edges for gestures already started, re-send focus. Input queue caps 256 (shed oldest motion) / 1024 hard (never shed an edge unless all are edges). Native UI refusal = `.dismiss` for every kind (never `.allow(false)`: DENY sticks to the origin; only the person's Deny).
 - Inspector (#417): `BrowserTabKey.surface` (`.page` default) = one model per surface. `.inspector` model: context from `tab.inspector?.contextID`; geometry/input (closing edges too)/viewer attach carry `surface: .inspector` (`wireSurface`; page sends nil); never presents native UI. `browserViewerEvents(for:surface:)` delivers only that surface's events (nil = page). `open|closeBrowserInspector` plain requests. `BrowserMediaSession` over an `.inspector` key (#418) sends `surface: .inspector` on attach/detach/remote input (page: nil); `setSurfaceSize` = inspector pane `browser.geometry` while streaming, one in flight, newest wins, again per lane (page: no-op, never resized remotely).
 
-## Browser site approval (#321, `DaemonStore+BrowserSites.swift`)
-- `pendingBrowserApprovals` (arrival order) = `browser.approval` by request id (duplicate ignored) minus `browser.approval.resolved` (unknown id fine). `apply` handles both BEFORE the `seq > lastSeq` guard: the hello replay carries seq == welcome.seq; idempotent. `adopt` resets the list (new link's replay refills).
-- `answerBrowserApproval(id, answer)` removes the row at once, restores it at its index on failure, except `notFound` (stays removed); never restores when `linkGeneration` changed or a `resolved` for the id arrived meanwhile (`answeringApprovals`/`resolvedWhileAnswering`).
-- `browserSiteGrantList(project:)` returns `persisted` (false = daemon keeps decisions for its run only: UI must say so); `browserSiteGrants`, `revokeBrowserSite`, `clearBrowserSiteData` plain requests. `.browserApproval` notification -> `SessionNotification.Kind.browserApproval` (`title` = site).
+## Browser site approval (#321)
+- Read `docs/internals/client.md` Browser site approval before changing `pendingBrowserApprovals`, `answerBrowserApproval` or the site grant requests.
 
 ## Person verification (#561)
 - `DaemonStore.isUnverified` = the link's `Welcome.unverified` (false when stopped). `SocketConnector` with a `personTicket` source: an unverified welcome is closed and connected ONCE more with a fresh ticket (second answer stands); each nil-ticket reason logged (`dev.percolator.client`/`person`). `PersonVerification` = ONE wording (`refusal`, `banner`); `AgentSession.failure` maps `personRequired` to `refusal`.
@@ -82,6 +80,7 @@
 - `SlotNotificationPolicy.finished`: caller MUST reset its baseline to nil when `SlotQueue.isLive` goes false (disconnect is not "finished"). `SlotQueue.snapshot` is `.empty` whenever not live.
 
 ## Hosts
+- Demo (#485): `PercolatorDemo` target (Protocol + Client imports only) = in-process stand-in daemon on the REAL wire; link stays a `DaemonClientLink`; `HostsStore.startDemo` (`demoRef`, never in the registry; a real host connecting ends it via `endDemoIfPaired`). Read `docs/internals/client.md` Demo host before changing it or what the iOS surfaces send.
 - Names (#974): a following host's `name` tracks `reportedName` (numbered if taken); a typed name stops it. This Mac's row stays "This Mac". Read `docs/internals/client.md` Host names before changing them.
 - Keychain off main (#651): per-connect reads go through `HostRegistry.readHeaders` (`@concurrent`), never `headers(for:)` (sheet init only); `DeviceIdentity` is an actor. Writes stay on main (rolled back with the `hosts.json` save).
 - `hosts.json` + `SecretStore`; one `DaemonStore` per host (This Mac first; `local == nil` on iOS: remotes only, `.local` resolves to nil, `clientKind: .ios`). `DeviceIdentity` Noise key (`KeychainSecretStore`) NEVER replaced (unpairs every host).

@@ -154,6 +154,9 @@
           "product-name": "PercolatorClient",
           "build-phase": { "build-phase": "frameworks" },
         }, {
+          "product-name": "PercolatorDemo",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
           "product-name": "PercolatorProtocol",
           "build-phase": { "build-phase": "frameworks" },
         }, {

@@ -84,8 +84,15 @@ struct ShellView: View {
             }
         }
         // The first host paired is the moment to ask for notifications (#1128), never the first launch.
-        .onChange(of: hosts.remotes.contains { if case .connected = $0.store.connection { true } else { false } }) { _, connected in
-            if connected, let push = app.push { Task { await push.askIfUndecided() } }
+        // The demo host (#485) neither asks for notifications nor counts as paired: a real host connecting ends it.
+        .onChange(of: hosts.remotes.contains { !$0.isDemo && { if case .connected = $0.store.connection { true } else { false } }($0) }) { _, connected in
+            guard connected else { return }
+            if let push = app.push { Task { await push.askIfUndecided() } }
+            Task { await hosts.endDemoIfPaired() }
+        }
+        // The demo's bar (#485): above the bottom bar, on every screen of the demo host.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if hosts.demo != nil, !app.hidesDemoBar { DemoBar(pair: showPairing) }
         }
         .sheet(item: $pairing) { model in
             PairHostSheet(model: model, flavor: flavor, scanLink: app.scanLink)
@@ -100,6 +107,10 @@ struct ShellView: View {
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: palette?.id)
         .alert("Couldn’t do that", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            // What the demo can't do offers the way out (#485).
+            if actionError == ErrorMessage.demoRefusalText {
+                Button("Pair a Host") { showPairing() }
+            }
             Button("OK", role: .cancel) {}
         } message: {
             Text(actionError ?? "")
@@ -248,7 +259,7 @@ struct ShellView: View {
                     }
                 }
         } else {
-            PairHostEmptyState(pair: showPairing)
+            PairHostEmptyState(pair: showPairing, demo: { AppModel.startDemo(on: hosts) })
                 .navigationTitle("Sessions")
         }
     }
@@ -572,6 +583,8 @@ struct ShellView: View {
 /// No host paired yet: pairing is the only thing to do.
 struct PairHostEmptyState: View {
     let pair: () -> Void
+    /// Opens the demo (#485): a made-up host, for trying the app (and App Review) with no host to pair.
+    let demo: () -> Void
 
     var body: some View {
         ContentUnavailableView {
@@ -583,6 +596,10 @@ struct PairHostEmptyState: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .accessibilityIdentifier("sessions.pair")
+            Button("See a Demo", systemImage: "play.circle", action: demo)
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .accessibilityIdentifier("sessions.demo")
         }
         // A container of its own: the id would otherwise replace the Pair button's.
         .accessibilityElement(children: .contain)

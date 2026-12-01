@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PercolatorClient
+import PercolatorDemo
 import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
@@ -19,6 +20,8 @@ final class AppModel {
     let phase: Phase
     /// The stand-in scanner's link (`-PercolatorScanLink`, Debug).
     let scanLink: String?
+    /// `-PercolatorDemoScreenshot` (Debug): the demo bar is hidden.
+    let hidesDemoBar: Bool
     /// `-UITesting` (Debug): test-only controls show (the size-class switch).
     let isUITesting: Bool
     /// `-PercolatorUITestAttachFile` (Debug): what the composer's Files attaches without the picker.
@@ -42,6 +45,7 @@ final class AppModel {
     /// connects until the foreground; a background answer holds only its own host's link.
     init(options: LaunchOptions = LaunchOptions(), launchedInBackground: Bool = false) {
         scanLink = options.scanLink
+        hidesDemoBar = options.hidesDemoBar
         isUITesting = options.isUITesting
         testAttachFile = options.attachFile
         // Attachment copies of earlier launches (picked and pasted files, Quick Look's).
@@ -60,6 +64,7 @@ final class AppModel {
             if let link = options.pairingLink {
                 try hosts.addHost(link: PairingLink.parse(link))
             }
+            if options.startsDemo { Self.startDemo(on: hosts) }
             let lifecycle = HostsLifecycle(hosts: hosts, paths: NetworkPathMonitor.paths())
             self.lifecycle = lifecycle
             deviceNames = names
@@ -89,6 +94,12 @@ final class AppModel {
             deviceNames = names
             phase = .unavailable(String(describing: error))
         }
+    }
+
+    /// The demo (#485): a made-up host answered by a stand-in daemon in this process. Nothing is stored; a real pairing
+    /// replaces it (`HostsStore.addHost`), and a relaunch starts unpaired.
+    static func startDemo(on hosts: HostsStore) {
+        hosts.startDemo(connector: DemoConnector(), name: String(localized: "Demo"))
     }
 
     /// A pairing sheet's model for `hosts` (#433).

@@ -4,6 +4,9 @@ import PercolatorProtocol
 
 /// Human-readable text for an error shown in an alert (never the `Error` debug dump).
 public enum ErrorMessage {
+    /// What the demo host's refusal reads as (#485), localized; the alert that offers pairing matches on it.
+    public static var demoRefusalText: String { String(localized: "Pair a host to do this.", bundle: #bundle) }
+
     public static func text(for error: any Error) -> String {
         if let error = error as? ProtocolError { return text(for: error) }
         if let error = error as? ClientError { return text(for: error) }
@@ -30,6 +33,8 @@ public enum ErrorMessage {
     }
 
     private static func text(for error: ProtocolError) -> String {
+        // The demo host's refusal (#485) is already worded for the person.
+        if error.isDemoRefusal { return demoRefusalText }
         // The daemon's message names the branch and the rule it breaks; the fixed text is the fallback.
         if error.code == .invalidBranchName, !error.message.isEmpty { return error.message }
         // The daemon's message says the same thing as the fixed text: never both.

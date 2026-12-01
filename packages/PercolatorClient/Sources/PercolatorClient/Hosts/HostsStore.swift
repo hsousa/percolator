@@ -37,6 +37,8 @@ public final class HostConnection {
     public private(set) var name: String
     /// The registry's entry; nil for This Mac.
     public private(set) var remote: RemoteHost?
+    /// The demo host (#485): a stand-in daemon in this process, not in the registry.
+    public var isDemo: Bool { ref == HostsStore.demoRef }
     /// Replaced (stopped, then a new one) only when the host's URL changes.
     public private(set) var store: DaemonStore
     /// The current connector's last report, in order. Meaningless for This Mac (it has no connector status).
@@ -549,6 +551,46 @@ public final class HostsStore {
         connection.discardInvitation()
         connection.refresh()
         await connection.reconnect().value
+    }
+
+    // MARK: Demo (#485)
+
+    /// The demo host's ref: one at a time, never in the registry.
+    public static let demoRef = HostRef.remote("demo")
+
+    /// The demo host (a stand-in daemon behind `connector`, no network), if one is up.
+    public var demo: HostConnection? { remotes.first { $0.ref == Self.demoRef } }
+
+    /// Adds the demo host beside the registry's and starts it. Nothing is stored: the registry, keychain and pins are
+    /// untouched, so a relaunch is unpaired again. Already up: that one is returned.
+    @discardableResult
+    public func startDemo(connector: any DaemonConnecting, name: String) -> HostConnection {
+        if let demo { return demo }
+        let makeRemoteStore = makeRemoteStore
+        let connection = HostConnection(
+            ref: Self.demoRef, name: name, remote: nil, lookUp: { nil }, makeStore: { makeRemoteStore($0) }, connector: { _ in connector }
+        )
+        connection.owner = self
+        remotes.append(connection)
+        connection.start()
+        return connection
+    }
+
+    /// Stops and forgets the demo host (the person pairs a real one, or leaves the demo).
+    public func endDemo() async {
+        guard let index = remotes.firstIndex(where: { $0.ref == Self.demoRef }) else { return }
+        let connection = remotes.remove(at: index)
+        await connection.close().value
+    }
+
+    /// Ends the demo once a real host is connected (pairing is what the demo leads to). Not at `addHost`: the person may
+    /// still cancel, or the host be unreachable, and the demo stays until one really connects.
+    public func endDemoIfPaired() async {
+        func isConnected(_ host: HostConnection) -> Bool {
+            if case .connected = host.store.connection { true } else { false }
+        }
+        guard demo != nil, remotes.contains(where: { !$0.isDemo && isConnected($0) }) else { return }
+        await endDemo()
     }
 
     // MARK: Private

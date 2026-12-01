@@ -75,6 +75,15 @@ public struct BrowserVideoMapping: Equatable, Sendable {
         center = clampedCenter(CGPoint(x: target.x - (local.x - 0.5) / zoom, y: target.y - (local.y - 0.5) / zoom))
     }
 
+    /// Moves a zoomed view by `delta` view points of finger travel (iOS two-finger pan, #444): the content follows the
+    /// fingers; the visible window stays inside the page. Unzoomed, empty or non-finite: nothing.
+    public mutating func pan(by delta: CGSize) {
+        let rect = videoRect
+        guard zoom > Self.zoomRange.lowerBound, rect.width > 0, rect.height > 0, delta.width.isFinite, delta.height.isFinite
+        else { return }
+        center = clampedCenter(CGPoint(x: center.x - delta.width / (rect.width * zoom), y: center.y - delta.height / (rect.height * zoom)))
+    }
+
     /// The point as a fraction of the unzoomed video rect (may lie outside 0...1).
     private func local(_ point: CGPoint) -> CGPoint? {
         let rect = videoRect

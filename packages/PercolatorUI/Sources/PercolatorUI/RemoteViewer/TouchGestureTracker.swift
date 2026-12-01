@@ -4,10 +4,12 @@ import CoreGraphics
 /// browser (#444) and screen (#331) viewers share it).
 ///
 /// One finger = one remote pointer (down/move/up, through `map`); a down outside the picture, or while disabled or
-/// settling, starts nothing, but an open drag always ends. A second finger lifts the pointer where it was and
+/// settling, starts nothing, but an open drag always ends. A second finger lifts the pointer where it was (`cancel`) and
 /// pinches (zoom/pan of the local view, in view points) until every finger lifts; a third changes nothing.
 @MainActor struct TouchGestureTracker {
-    enum Phase: Equatable, Sendable { case down, move, up }
+    /// `cancel`: the pointer lifted without the finger lifting (a second finger made a pinch, or the system took the
+    /// touches). The simulator lifts its touch as for `up`; the browser drops a pending tap.
+    enum Phase: Equatable, Sendable { case down, move, up, cancel }
 
     enum Output: Equatable, Sendable {
         /// A normalised point (0...1 of the picture).
@@ -48,7 +50,7 @@ import CoreGraphics
         case let .touch(touchID, last):
             guard fingers.count == 2 else { return [] }
             startPinch(touchID, id)
-            return [.pointer(.up, last)]
+            return [.pointer(.cancel, last)]
         case .idle:
             if fingers.count == 2, let other = fingers.keys.first(where: { $0 != id }) {
                 startPinch(other, id)
@@ -118,7 +120,7 @@ import CoreGraphics
             fingers = [:]
             mode = .idle
         }
-        if case let .touch(_, last) = mode { return [.pointer(.up, last)] }
+        if case let .touch(_, last) = mode { return [.pointer(.cancel, last)] }
         return []
     }
 

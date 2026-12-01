@@ -1,0 +1,433 @@
+import PercolatorClient
+import PercolatorProtocol
+import PercolatorUI
+import SwiftUI
+
+/// A browser tab (#444): the host page over the remote video lane (iOS is never This Mac), as the Mac's remote browser
+/// tab. Toolbar = the daemon tab's requests (`browser.*`), rules shared in PercolatorUI (`BrowserDaemonTabURL`,
+/// `BrowserSiteClear`, `BrowserAppearanceChoice`, `BrowserHistoryStep`); no inspector. Without its record (closed) it
+/// says so. Keyed `.id(scope, tab)` by the workspace.
+struct BrowserTab: View {
+    let tabID: BrowserTabID
+    let session: Session
+    let scope: HostScope
+    /// Closes this tab through the workspace (its alert shows a refusal).
+    let close: @MainActor () async -> Void
+
+    var body: some View {
+        if session.browserTabs?.contains(where: { $0.id == tabID }) == true {
+            BrowserTabContent(tabID: tabID, session: session, scope: scope, close: close)
+        } else {
+            ContentUnavailableView("Browser tab closed", systemImage: "globe")
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("browser-tab-closed")
+        }
+    }
+}
+
+private struct BrowserTabContent: View {
+    let tabID: BrowserTabID
+    let session: Session
+    let scope: HostScope
+    let close: @MainActor () async -> Void
+    @State private var errorMessage: String?
+    @State private var keyboardShown = false
+    /// Bumped by Reload / Try Again: the media view restarts an ended stream.
+    @State private var restartRequests = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            BrowserTabToolbar(tabID: tabID, session: session, scope: scope, keyboardShown: $keyboardShown,
+                              report: { errorMessage = $0 }, restart: { restartRequests += 1 }, close: close)
+            Divider()
+            BrowserTabMedia(key: BrowserTabKey(session: session.id, tab: tabID), session: session, scope: scope,
+                            keyboardShown: $keyboardShown, restartRequests: restartRequests,
+                            report: { errorMessage = $0 })
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("browser-surface")
+        .alert("Browser", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+}
+
+/// Back, forward, reload, the host chip, the address field (a web address or a host path, #931), the keyboard toggle,
+/// Dev Servers and the ⋯ menu.
+private struct BrowserTabToolbar: View {
+    let tabID: BrowserTabID
+    let session: Session
+    let scope: HostScope
+    @Binding var keyboardShown: Bool
+    let report: @MainActor (String) -> Void
+    let restart: @MainActor () -> Void
+    let close: @MainActor () async -> Void
+    @Environment(\.openURL) private var openURL
+    @State private var address = ""
+    /// The local path last submitted, until the tab reports a `file://` URL (#931).
+    @State private var submittedPath: String?
+    @State private var showsServers = false
+    @State private var ports: SessionLease<PortsSession>?
+    @State private var confirmingClear = false
+    @State private var clearModel = BrowserSiteClearModel()
+    @FocusState private var addressFocused: Bool
+
+    private var store: DaemonStore { scope.store }
+    private var tab: PercolatorProtocol.BrowserTab? { session.browserTabs?.first { $0.id == tabID } }
+    private var site: String? { BrowserSiteClear.site(of: tab) }
+    private var projectPath: String? { store.projects.first { $0.id == session.projectID }?.path }
+    private var hostReadOnly: Bool { BrowserSiteClear.isHostReadOnly(store.connection) }
+    /// iOS is always another device than the host: a host's localhost page never opens here.
+    private var externalURL: URL? { BrowserDaemonTabURL.external(tab, isRemote: true) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            controls
+            notice
+        }
+        .onAppear {
+            address = tab?.url ?? ""
+            followPorts(showsServers)
+        }
+        .task {
+            // A new tab: type the address straight away (one turn later: set while the field attaches, it is dropped).
+            guard BrowserDaemonTabURL.shouldFocusAddress(tab), (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+            addressFocused = true
+        }
+        .onDisappear { BrowserPortsFollow.release(&ports) }
+        .onChange(of: showsServers) { _, shown in followPorts(shown) }
+        .onChange(of: tab?.url) { _, url in
+            let resolvedPath = submittedPath != nil && url?.lowercased().hasPrefix("file:") == true
+            if !addressFocused || resolvedPath { address = url ?? "" }
+            if resolvedPath { submittedPath = nil }
+        }
+        .onChange(of: addressFocused) { _, focused in if focused { keyboardShown = false } }
+        .confirmationDialog(
+            site.map(BrowserSiteClear.dialogTitle(site:)) ?? "", isPresented: $confirmingClear, titleVisibility: .visible
+        ) {
+            Button(BrowserSiteClear.confirmTitle, role: .destructive) { clearSiteData() }
+                .accessibilityIdentifier("browser-clear-confirm")
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("browser-clear-cancel")
+        } message: {
+            Text(verbatim: site.map(BrowserSiteClear.dialogMessage(site:)) ?? "")
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: Spacing.s) {
+            Button("Back", systemImage: "chevron.backward") { step(.back) }
+                .disabled(!BrowserHistoryStep.back.isPossible(in: tab))
+                .accessibilityIdentifier("browser-back")
+            Button("Forward", systemImage: "chevron.forward") { step(.forward) }
+                .disabled(!BrowserHistoryStep.forward.isPossible(in: tab))
+                .accessibilityIdentifier("browser-forward")
+            Button("Reload", systemImage: "arrow.clockwise") { reload() }
+                .accessibilityIdentifier("browser-reload")
+            if let label = BrowserHostChip.label(ref: scope.ref, name: scope.connection.name) {
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .padding(.horizontal, Spacing.s)
+                    .padding(.vertical, 2)
+                    .background(.quaternary, in: Capsule())
+                    .accessibilityLabel(label)
+                    .accessibilityIdentifier("browser-host-chip")
+            }
+            TextField("Search or enter URL", text: $address)
+                .textFieldStyle(.roundedBorder)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .focused($addressFocused)
+                .onSubmit { submitAddress() }
+                .accessibilityIdentifier("browser-url-field")
+            Button(keyboardShown ? "Hide Keyboard" : "Type on Page", systemImage: keyboardShown ? "keyboard.chevron.compact.down" : "keyboard") {
+                addressFocused = false
+                keyboardShown.toggle()
+            }
+            .accessibilityIdentifier("browser-keyboard")
+            Button("Dev Servers", systemImage: "server.rack") { showsServers = true }
+                .accessibilityIdentifier("browser-servers-button")
+                .popover(isPresented: $showsServers) {
+                    BrowserServersPopover(ports: ports?.session) { url in
+                        showsServers = false
+                        navigate(url.absoluteString)
+                    }
+                    .presentationCompactAdaptation(.popover)
+                }
+            menu
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, Spacing.xs)
+    }
+
+    private var menu: some View {
+        Menu("More", systemImage: "ellipsis.circle") {
+            Button("Copy URL", systemImage: "doc.on.doc") { copyURL() }
+                .disabled(BrowserDaemonTabURL.page(tab) == nil)
+                .accessibilityIdentifier("browser-menu-copy")
+            Button("Open in Safari", systemImage: "safari") { if let externalURL { openURL(externalURL) } }
+                .disabled(externalURL == nil)
+                .accessibilityIdentifier("browser-menu-open")
+            Divider()
+            Picker(selection: Binding(
+                get: { BrowserAppearanceChoice(tab?.appearance) },
+                set: { choice in perform { [tabID] store in try await store.setBrowserAppearance(tab: tabID, appearance: choice.stored) } }
+            )) {
+                ForEach(BrowserAppearanceChoice.allCases) { choice in
+                    Text(choice.label).tag(choice).accessibilityIdentifier(choice.accessibilityIdentifier)
+                }
+            } label: {
+                Label("Appearance", systemImage: "circle.lefthalf.filled")
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("browser-menu-appearance")
+            Divider()
+            Button(BrowserSiteClear.menuTitle(site: site), systemImage: "trash") { confirmingClear = true }
+                .disabled(!BrowserSiteClear.isEnabled(
+                    site: site, hostReadOnly: hostReadOnly, isClearing: clearModel.isClearing, hasProject: projectPath != nil))
+                .accessibilityIdentifier("browser-menu-clear")
+            Divider()
+            Button("Close Tab", systemImage: "xmark", role: .destructive) { Task { await close() } }
+                .accessibilityIdentifier("browser-menu-close")
+        }
+        .accessibilityIdentifier("browser-menu")
+    }
+
+    @ViewBuilder
+    private var notice: some View {
+        switch clearModel.notice {
+        case .cleared(let site)?:
+            noticeRow(BrowserSiteClear.clearedNotice(site: site), id: "browser-clear-cleared")
+        case .failed(let message)?:
+            noticeRow(message, id: "browser-clear-error")
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private func noticeRow(_ text: String, id: String) -> some View {
+        HStack {
+            Text(verbatim: text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                .accessibilityIdentifier(id)
+            Spacer()
+            Button("Dismiss", systemImage: "xmark") { clearModel.dismissNotice() }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("browser-clear-dismiss")
+        }
+        .padding(.horizontal, Spacing.m)
+        .padding(.bottom, Spacing.xs)
+    }
+
+    private func followPorts(_ follows: Bool) {
+        BrowserPortsFollow.update(&ports, follows: follows) { SessionLease.acquire(session.id, from: scope.portsSessions) }
+    }
+
+    /// A daemon request; its refusal shows in the tab's alert.
+    private func perform(_ request: @escaping @MainActor (DaemonStore) async throws -> Void) {
+        let store = store
+        let report = report
+        Task {
+            do { try await request(store) } catch { report(ErrorMessage.text(for: error)) }
+        }
+    }
+
+    private func step(_ step: BrowserHistoryStep) {
+        perform { [tabID] store in
+            switch step {
+            case .back: try await store.browserBack(tabID)
+            case .forward: try await store.browserForward(tabID)
+            }
+        }
+    }
+
+    /// Also restarts an ended video (the host dropped its page, a failure).
+    private func reload() {
+        restart()
+        perform { [tabID] store in try await store.browserReload(tabID) }
+    }
+
+    private func navigate(_ url: String) {
+        perform { [tabID] store in try await store.navigateBrowser(tabID, to: url) }
+    }
+
+    /// A web address navigates to its normalized URL; a path is the host's to resolve, kept as typed until the tab
+    /// reports its `file://` URL. Neither: the field keeps the text.
+    private func submitAddress() {
+        switch BrowserURL.address(address) {
+        case .web(let url):
+            submittedPath = nil
+            address = url.absoluteString
+            navigate(url.absoluteString)
+        case .file(let path):
+            submittedPath = path
+            address = path
+            perform { [tabID] store in try await store.navigateBrowser(tabID, toPath: path) }
+        case nil:
+            break
+        }
+    }
+
+    private func copyURL() {
+        guard let url = BrowserDaemonTabURL.page(tab) else { return }
+        UIPasteboard.general.string = url.absoluteString
+    }
+
+    private func clearSiteData() {
+        guard let site, let path = projectPath else { return }
+        let store = store
+        Task { await clearModel.clear(site: site) { try await store.clearBrowserSiteData(project: path, site: site) } }
+    }
+}
+
+/// The page as video (#317 on the Mac): holds a `HostScope.browserMedia` lease for `key` while shown, taken once the
+/// view has a size (the budget is its backing pixels), from the first non-zero geometry and again on every appear.
+/// Never sends `browser.geometry`: a remote viewer doesn't resize the page. A blank tab shows the dev servers.
+private struct BrowserTabMedia: View {
+    let key: BrowserTabKey
+    let session: Session
+    let scope: HostScope
+    @Binding var keyboardShown: Bool
+    let restartRequests: Int
+    let report: @MainActor (String) -> Void
+    @Environment(\.displayScale) private var displayScale
+    @State private var lease: SessionLease<BrowserMediaSession>?
+    @State private var size: CGSize = .zero
+    @State private var viewport = BrowserRemoteViewport()
+    @State private var restarts = BrowserRemoteRestarts()
+
+    private var tab: PercolatorProtocol.BrowserTab? { session.browserTabs?.first { $0.id == key.tab } }
+
+    var body: some View {
+        ZStack {
+            if let media = lease?.session, let decoder = scope.browserMediaDecoders.decoder(for: key) {
+                BrowserRemotePage(media: media, decoder: decoder, viewport: viewport, keyboardShown: $keyboardShown)
+                BrowserTabOverlay(media: media, restarts: restarts, tabExists: tab != nil)
+                if BrowserDaemonTabURL.showsEmptyState(
+                    tab, overlayShowsFailure: BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture).isFailure) {
+                    BrowserTabEmptyState(session: session.id, scope: scope, tabID: key.tab, report: report)
+                }
+            } else {
+                Color.clear
+            }
+        }
+        .background(Color(uiColor: .systemBackground))
+        .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { newSize in
+            size = newSize
+            attachIfNeeded()
+        })
+        .onAppear { attachIfNeeded() }
+        .onChange(of: restartRequests) { lease?.session.start() }  // no-op while running
+        .onDisappear {
+            restarts.cancel()
+            keyboardShown = false
+            guard let lease else { return }
+            self.lease = nil
+            lease.release()
+            if scope.browserMedia.existing(key) == nil { scope.browserMediaDecoders.forget(key) }
+        }
+    }
+
+    private func attachIfNeeded() {
+        guard lease == nil, size.width > 0, size.height > 0 else { return }
+        scope.browserMediaDecoders.setBudget(BrowserMediaDecoders.maxPixels(size: size, scale: displayScale), for: key)
+        lease = SessionLease.acquire(key, from: scope.browserMedia)
+    }
+}
+
+private struct BrowserTabOverlay: View {
+    let media: BrowserMediaSession
+    let restarts: BrowserRemoteRestarts
+    let tabExists: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let content = BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture)
+        Group {
+            switch content {
+            case .none:
+                EmptyView()
+            case .connecting:
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("browser-remote-connecting")
+            case .reconnecting:
+                Label(content.title ?? "", systemImage: "wifi.exclamationmark")
+                    .font(.callout)
+                    .padding(.horizontal, Spacing.m)
+                    .padding(.vertical, Spacing.xs)
+                    .background(.regularMaterial, in: Capsule())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(Spacing.s)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("browser-remote-reconnecting")
+            case .tabGone, .ended, .failed:
+                ContentUnavailableView {
+                    Label(content.title ?? "", systemImage: "rectangle.dashed")
+                } actions: {
+                    if content.offersRetry {
+                        Button("Try Again") { media.start() }.accessibilityIdentifier("browser-remote-retry")
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(uiColor: .systemBackground))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("browser-remote-ended")
+            }
+        }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: content)
+        .onChange(of: media.phase, initial: true) { _, phase in
+            weak let session = media
+            restarts.phaseChanged(phase, tabExists: tabExists) { session?.start() }
+        }
+    }
+}
+
+/// A blank tab: the session's dev servers to open (the ports followed while it shows).
+private struct BrowserTabEmptyState: View {
+    let session: SessionID
+    let scope: HostScope
+    let tabID: BrowserTabID
+    let report: @MainActor (String) -> Void
+    @State private var ports: SessionLease<PortsSession>?
+
+    var body: some View {
+        let servers = ports?.session.servers ?? []
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                Text("Dev Servers").font(.headline)
+                switch BrowserServersContent.of(phase: ports?.session.phase, hasServers: !servers.isEmpty) {
+                case .loading:
+                    BrowserServersLoading()
+                case .empty:
+                    Text("No servers running. Enter an address above.")
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("browser-servers-empty")
+                case .list:
+                    BrowserServersList(servers: servers) { url in
+                        let store = scope.store
+                        let report = report
+                        Task {
+                            do { try await store.navigateBrowser(tabID, to: url.absoluteString) } catch { report(ErrorMessage.text(for: error)) }
+                        }
+                    }
+                }
+            }
+            .padding(Spacing.l)
+            .contentColumn(ContentWidth.statePanel)
+        }
+        .background(Color(uiColor: .systemBackground))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("browser-empty-state")
+        .onAppear { BrowserPortsFollow.update(&ports, follows: true) { SessionLease.acquire(session, from: scope.portsSessions) } }
+        .onDisappear { BrowserPortsFollow.release(&ports) }
+    }
+}

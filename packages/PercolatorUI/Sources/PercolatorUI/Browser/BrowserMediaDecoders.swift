@@ -1,4 +1,3 @@
-#if os(macOS)
 import CoreGraphics
 import PercolatorClient
 import PercolatorProtocol
@@ -58,4 +57,3 @@ extension RefCountedSessions where Key == BrowserTabKey, Session == BrowserMedia
         }
     }
 }
-#endif

@@ -2,7 +2,7 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 import Testing
-@testable import Percolator_Dev
+@testable import PercolatorUI
 
 @Suite(.timeLimit(.minutes(1))) struct BrowserServerRowTests {
     static let host = HostID(rawValue: "h")
@@ -17,6 +17,7 @@ import Testing
         let row = try #require(BrowserServerRow.rows([Self.server(5173, "node", source: .agent(Self.agent))]).first)
         #expect(row.name == "node")
         #expect(row.portText == ":5173")
+        #expect(row.id == 5173, "one row per port")
         #expect(row.sourceText == "Agent")
         #expect(row.url == URL(string: "http://localhost:5173"))
         #expect(row.accessibilityID == "browser-server-5173")
@@ -59,12 +60,6 @@ import Testing
         #expect(BrowserServersContent.of(phase: .reconnecting, hasServers: true) == .list)
         #expect(BrowserServersContent.of(phase: .reconnecting, hasServers: false) == .loading)
         #expect(BrowserServersContent.of(phase: .unavailable("x"), hasServers: false) == .empty)
-    }
-
-    @Test func theEmptyTabShowsTheServersSectionWhileLookingElseNewTab() {
-        #expect(BrowserEmptyState.layout(servers: .loading) == .servers)
-        #expect(BrowserEmptyState.layout(servers: .list) == .servers)
-        #expect(BrowserEmptyState.layout(servers: .empty) == .newTab)
     }
 
     @Test func theTabFollowsPortsOnlyWhileEmptyOrThePopoverShows() {

@@ -134,8 +134,8 @@ struct SessionWorkspace: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The agent (#982), simulator (#294) and Tasks (#926) surfaces; every other surface is a placeholder until its iOS
-    /// twin lands (#437-#444).
+    /// The agent (#982), simulator (#294), browser (#444) and Tasks (#926) surfaces; every other surface is a placeholder
+    /// until its iOS twin lands (#437-#443).
     @ViewBuilder private func surface(_ surface: Surface?) -> some View {
         if case .tasks(let id)? = surface {
             if let scope, scope.store === host.store {
@@ -149,6 +149,13 @@ struct SessionWorkspace: View {
                 SimulatorTab(tabID: id, session: session, scope: scope, drafts: drafts, scene: $scene,
                              revealAgent: { agent in await actions.show(.agent(agent)) })
                     .id(SimulatorTabKey(scope: ObjectIdentifier(scope), tab: id))
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if case .browser(let id)? = surface {
+            if let scope, scope.store === host.store {
+                BrowserTab(tabID: id, session: session, scope: scope, close: { await actions.close(.browser(id)) })
+                    .id(BrowserTabKey(scope: ObjectIdentifier(scope), tab: id))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -233,6 +240,11 @@ struct SessionWorkspace: View {
     private struct SimulatorTabKey: Hashable {
         let scope: ObjectIdentifier
         let tab: SimulatorTabID
+    }
+
+    private struct BrowserTabKey: Hashable {
+        let scope: ObjectIdentifier
+        let tab: BrowserTabID
     }
 
     /// Another agent's (or scope's) Tasks tab is a new view: its own lease.

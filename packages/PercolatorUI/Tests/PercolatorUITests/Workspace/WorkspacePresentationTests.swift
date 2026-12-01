@@ -65,7 +65,7 @@ import Testing
         let p = Self.presentation()
         #expect(p.sections.map(\.id) == ["main", "side", "bottom"])
         #expect(p.row(for: .diff)?.id == Surface.diff.id)
-        #expect(NewTabKind.allCases.map(\.id) == ["terminal", "diff", "files", "simulator"])
+        #expect(NewTabKind.allCases.map(\.id) == ["terminal", "diff", "files", "simulator", "browser"])
     }
 
     @Test func aCollapsedRegionStillListsItsTabs() {

@@ -164,3 +164,39 @@ import Testing
         #expect(content.superlayer == nil && !second.showsContent)
     }
 }
+
+/// Two fingers move a zoomed page view (#444, iOS): the content follows them, and the visible window stays inside the page.
+@Suite(.timeLimit(.minutes(1))) struct BrowserVideoMappingPanTests {
+    private func zoomed() -> BrowserVideoMapping {
+        var m = BrowserVideoMapping(viewSize: CGSize(width: 1000, height: 1000), videoSize: CGSize(width: 1000, height: 1000))
+        m.magnify(by: 2, at: CGPoint(x: 500, y: 500))
+        return m
+    }
+
+    @Test func panningMovesTheContentWithTheFingers() {
+        var m = zoomed()
+        #expect(m.zoom == 2 && m.center == CGPoint(x: 0.5, y: 0.5))
+        m.pan(by: CGSize(width: -100, height: 50))  // fingers left/down: the view moves right/up over the page
+        #expect(abs(m.center.x - 0.55) < 1e-9 && abs(m.center.y - 0.475) < 1e-9)
+    }
+
+    @Test func panningStopsAtThePageEdges() {
+        var m = zoomed()
+        m.pan(by: CGSize(width: 10_000, height: -10_000))
+        #expect(m.center == CGPoint(x: 0.25, y: 0.75))
+    }
+
+    /// Unzoomed, empty or non-finite: nothing moves.
+    @Test func panningNeedsAZoomedPicture() {
+        var m = BrowserVideoMapping(viewSize: CGSize(width: 1000, height: 1000), videoSize: CGSize(width: 1000, height: 1000))
+        m.pan(by: CGSize(width: 100, height: 100))
+        #expect(m.center == CGPoint(x: 0.5, y: 0.5))
+        var z = zoomed()
+        z.pan(by: CGSize(width: CGFloat.nan, height: 0))
+        #expect(z.center == CGPoint(x: 0.5, y: 0.5))
+        var empty = BrowserVideoMapping(viewSize: .zero, videoSize: .zero)
+        empty.zoom = 2
+        empty.pan(by: CGSize(width: 100, height: 0))
+        #expect(empty.center == CGPoint(x: 0.5, y: 0.5))
+    }
+}

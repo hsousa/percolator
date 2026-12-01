@@ -1,5 +1,6 @@
 import AppKit
 import PercolatorProtocol
+import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 

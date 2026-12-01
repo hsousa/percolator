@@ -1,24 +1,23 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
-import PercolatorUI
 import SwiftUI
 
 /// One dev server row (#257): the listening process, its port and what started it. Pure, so the label and ordering
 /// rules are unit-tested (`BrowserServerRowTests`).
-struct BrowserServerRow: Identifiable, Equatable {
-    let port: Int
-    let name: String
-    let url: URL
-    let sourceText: String
+public struct BrowserServerRow: Identifiable, Equatable, Sendable {
+    public let port: Int
+    public let name: String
+    public let url: URL
+    public let sourceText: String
 
-    var id: Int { port }
-    var portText: String { ":\(port)" }
-    var accessibilityID: String { "browser-server-\(port)" }
+    public var id: Int { port }
+    public var portText: String { ":\(port)" }
+    public var accessibilityID: String { "browser-server-\(port)" }
 
     /// One row per port, lowest port first (the daemon dedupes per process; two processes on one port, a wildcard and
     /// a loopback listener, still open the same `localhost` URL). Unparsable URLs fall back to `http://localhost:<port>`.
-    static func rows(_ servers: [DiscoveredServer]) -> [BrowserServerRow] {
+    public static func rows(_ servers: [DiscoveredServer]) -> [BrowserServerRow] {
         var seen = Set<Int>()
         return servers
             .sorted { ($0.port, $0.processName) < ($1.port, $1.processName) }
@@ -28,23 +27,23 @@ struct BrowserServerRow: Identifiable, Equatable {
                 let name = server.processName.trimmingCharacters(in: .whitespacesAndNewlines)
                 return BrowserServerRow(
                     port: server.port,
-                    name: name.isEmpty ? String(localized: "Server") : name,
+                    name: name.isEmpty ? String(localized: "Server", bundle: #bundle) : name,
                     url: url,
                     sourceText: sourceText(server.source)
                 )
             }
     }
 
-    static func sourceText(_ source: ServerSource) -> String {
+    public static func sourceText(_ source: ServerSource) -> String {
         switch source {
-        case .terminal: String(localized: "Terminal")
-        case .agent: String(localized: "Agent")
+        case .terminal: String(localized: "Terminal", bundle: #bundle)
+        case .agent: String(localized: "Agent", bundle: #bundle)
         }
     }
 }
 
 /// What a server list shows for a `PortsSession` state (#257). Pure (`BrowserServerRowTests`).
-nonisolated enum BrowserServersContent: Equatable {
+public nonisolated enum BrowserServersContent: Equatable {
     /// No snapshot yet (or reconnecting with nothing to keep): "Looking for servers…".
     case loading
     /// The daemon says none: "No servers running".
@@ -53,7 +52,7 @@ nonisolated enum BrowserServersContent: Equatable {
 
     /// Any servers → the list (reconnecting keeps the last one); none → loading until a snapshot arrives (no session yet,
     /// `.loading`, `.reconnecting`), else empty (`.live`, `.unavailable`).
-    static func of(phase: PortsSession.Phase?, hasServers: Bool) -> Self {
+    public static func of(phase: PortsSession.Phase?, hasServers: Bool) -> Self {
         if hasServers { return .list }
         switch phase {
         case nil, .loading, .reconnecting: return .loading
@@ -63,21 +62,28 @@ nonisolated enum BrowserServersContent: Equatable {
 }
 
 /// "Looking for servers…" while the first snapshot is on its way.
-struct BrowserServersLoading: View {
-    var body: some View {
-        Text("Looking for servers…")
+public struct BrowserServersLoading: View {
+    public init() {}
+
+    public var body: some View {
+        Text(String(localized: "Looking for servers…", bundle: #bundle))
             .foregroundStyle(.secondary)
             .accessibilityIdentifier("browser-servers-loading")
     }
 }
 
 /// The session's dev servers as buttons (the empty tab's Servers section and the toolbar popover). A remote session's
-/// servers open `localhost` on this Mac like any other (tunnelling is #259).
-struct BrowserServersList: View {
+/// servers open on that host, like any other (#259).
+public struct BrowserServersList: View {
     let servers: [DiscoveredServer]
     let open: (URL) -> Void
 
-    var body: some View {
+    public init(servers: [DiscoveredServer], open: @escaping (URL) -> Void) {
+        self.servers = servers
+        self.open = open
+    }
+
+    public var body: some View {
         ForEach(BrowserServerRow.rows(servers)) { row in
             Button { open(row.url) } label: {
                 HStack(spacing: Spacing.m) {
@@ -100,21 +106,26 @@ struct BrowserServersList: View {
 
 /// The toolbar's Dev servers popover: reads the shared `PortsSession` itself, so a ports push re-runs only this view,
 /// never the whole tab. Nothing opens until a row is picked.
-struct BrowserServersPopover: View {
+public struct BrowserServersPopover: View {
     let ports: PortsSession?
     let open: (URL) -> Void
 
-    var body: some View {
+    public init(ports: PortsSession?, open: @escaping (URL) -> Void) {
+        self.ports = ports
+        self.open = open
+    }
+
+    public var body: some View {
         let servers = ports?.servers ?? []
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            Text("Dev Servers")
+            Text(String(localized: "Dev Servers", bundle: #bundle))
                 .font(.headline)
                 .padding(.bottom, Spacing.xs)
             switch BrowserServersContent.of(phase: ports?.phase, hasServers: !servers.isEmpty) {
             case .loading:
                 BrowserServersLoading()
             case .empty:
-                Text("No servers running")
+                Text(String(localized: "No servers running", bundle: #bundle))
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("browser-servers-empty")
             case .list:
@@ -122,6 +133,6 @@ struct BrowserServersPopover: View {
             }
         }
         .padding(Spacing.l)
-        .frame(minWidth: 220, alignment: .leading)
+        .frame(minWidth: ContentWidth.serversPopover, alignment: .leading)
     }
 }

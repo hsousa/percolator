@@ -2,6 +2,7 @@ import AppKit
 import os
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import QuartzCore
 import SwiftUI
 

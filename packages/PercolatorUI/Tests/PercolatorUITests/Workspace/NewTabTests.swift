@@ -46,10 +46,25 @@ import Testing
     }
 
     @Test func kindsHaveTitlesAndSymbols() {
-        #expect(NewTabKind.allCases.map(\.title) == ["Terminal", "Diff", "Files", "Simulator"])
+        #expect(NewTabKind.allCases.map(\.title) == ["Terminal", "Diff", "Files", "Simulator", "Browser"])
         #expect(NewTabKind.diff.symbol == TabPresentation(surface: .diff, session: W.session(layout: nil)).symbol)
         let simulator = Surface.simulator(SimulatorTabID(host: HostID(rawValue: "local")))
         #expect(NewTabKind.simulator.symbol == TabPresentation(surface: simulator, session: W.session(layout: nil)).symbol)
+        let browser = Surface.browser(BrowserTabID(host: HostID(rawValue: "local")))
+        #expect(NewTabKind.browser.symbol == TabPresentation(surface: browser, session: W.session(layout: nil)).symbol)
+    }
+
+    /// #444: a browser tab is the daemon's to make (`browser.open` with no URL): any number, no layout ops, and without
+    /// a picked area it goes where the one rule puts a new browser tab (beside its siblings).
+    @Test func aBrowserTabIsAlwaysAvailableAndOpensBesideItsSiblings() {
+        let bare = SessionLayout(main: [.agent(W.core)])
+        let open = Surface.browser(BrowserTabID(host: HostID(rawValue: "local")))
+        let withOne = SessionLayout(main: [.agent(W.core)], bottom: [open])
+        #expect(NewTabKind.browser.surface == nil)
+        #expect(NewTabKind.browser.isAvailable(in: withOne))
+        #expect(NewTabKind.browser.openOps(in: .side, layout: bare).isEmpty)
+        #expect(NewTabKind.browser.openingRegion(in: bare) == bare.openingRegion(for: open))
+        #expect(NewTabKind.browser.openingRegion(in: withOne) == .bottom)
     }
 
     /// #294: a simulator tab is the daemon's to make (`simulator.openTab`, like a terminal): any number, no layout ops,

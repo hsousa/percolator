@@ -60,7 +60,7 @@ struct TouchGestureTrackerTests {
         _ = tracker.began(id: 1, at: CGPoint(x: 40, y: 50))
         _ = tracker.moved([1: CGPoint(x: 45, y: 50)])
         // The device never sees two fingers: the first one lifts where it was.
-        #expect(tracker.began(id: 2, at: CGPoint(x: 65, y: 50)) == [.pointer(.up, CGPoint(x: 0.45, y: 0.5))])
+        #expect(tracker.began(id: 2, at: CGPoint(x: 65, y: 50)) == [.pointer(.cancel, CGPoint(x: 0.45, y: 0.5))])
         // Spread from 20 to 40 apart around the same midpoint: twice as large, no pan.
         #expect(tracker.moved([1: CGPoint(x: 35, y: 50), 2: CGPoint(x: 75, y: 50)])
                 == [.magnify(2, CGPoint(x: 55, y: 50))])
@@ -119,7 +119,7 @@ struct TouchGestureTrackerTests {
         tracker.isEnabled = true
         _ = tracker.began(id: 1, at: CGPoint(x: 10, y: 10))
         _ = tracker.moved([1: CGPoint(x: 20, y: 10)])
-        #expect(tracker.cancelAll() == [.pointer(.up, CGPoint(x: 0.2, y: 0.1))])
+        #expect(tracker.cancelAll() == [.pointer(.cancel, CGPoint(x: 0.2, y: 0.1))])
         #expect(!tracker.isTracking)
         #expect(tracker.cancelAll().isEmpty)
     }

@@ -34,12 +34,10 @@ public final class HostScope {
     public let browserTabs: BrowserTabModelRegistry
     /// Each tab's docked inspector split (#417), in memory: per-client view state, never the daemon's.
     public let browserInspectorSplits = BrowserInspectorSplits()
-    #if os(macOS)
-    /// Remote tabs' media views (#317), one session per tab while shown (no warm capacity); each session's decoder and
-    /// pixel budget come from `browserMediaDecoders`. macOS only until `LaneDecoder` has an iOS twin.
+    /// Remote tabs' media views (#317, iOS #444), one session per tab while shown (no warm capacity); each session's
+    /// decoder and pixel budget come from `browserMediaDecoders`.
     public let browserMedia: BrowserMediaSessionRegistry
     public let browserMediaDecoders: BrowserMediaDecoders
-    #endif
     /// One `TerminalSession` per terminal, shared by every window showing it.
     public let terminalSessions: TerminalSessionRegistry
     /// Posts notifications for this host's sessions that need you, and clears unread for what a window is showing.
@@ -111,11 +109,9 @@ public final class HostScope {
         filePreviews = FilePreviewRegistry(store: store)
         simulatorSessions = SimulatorSessionRegistry(store: store)
         browserTabs = BrowserTabModelRegistry(store: store)
-        #if os(macOS)
         let decoders = BrowserMediaDecoders()
         browserMediaDecoders = decoders
         browserMedia = BrowserMediaSessionRegistry(store: store, decoders: decoders)
-        #endif
         terminalSessions = TerminalSessionRegistry(store: store, warmCapacity: Self.warmSessions)
         let ref = connection.ref
         // The name when the scope was built: a remote's title never reads as This Mac's, even without its connection.

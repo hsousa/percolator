@@ -34,6 +34,8 @@ public enum ContentWidth {
     public static let palette: CGFloat = 640
     /// A job window's events column (`SlotJobDetailView`).
     public static let slotJobEvents: CGFloat = 240
+    /// A browser tab's Dev Servers popover, minimum (`BrowserServersPopover`).
+    public static let serversPopover: CGFloat = 220
 }
 
 extension View {

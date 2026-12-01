@@ -139,7 +139,7 @@ struct BrowserHostToolbar: View {
     private var notice: some View {
         switch clearModel.notice {
         case .cleared(let site)?:
-            noticeRow(String(localized: "Cookies and storage cleared for \(site)."), id: "browser-clear-cleared")
+            noticeRow(BrowserSiteClear.clearedNotice(site: site), id: "browser-clear-cleared")
         case .failed(let message)?:
             noticeRow(message, id: "browser-clear-error")
         case nil:

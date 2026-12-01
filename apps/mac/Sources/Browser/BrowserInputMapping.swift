@@ -1,18 +1,6 @@
 import AppKit
 import PercolatorProtocol
-
-/// A step through the tab's history (#374): a mouse's back/forward button.
-enum BrowserHistoryStep: Sendable, Equatable {
-    case back, forward
-
-    /// The tab has history that way (= the toolbar button is enabled); no tab = no.
-    func isPossible(in tab: BrowserTab?) -> Bool {
-        switch self {
-        case .back: tab?.canGoBack == true
-        case .forward: tab?.canGoForward == true
-        }
-    }
-}
+import PercolatorUI
 
 /// Native event fields → browser host input descriptions (#323). The host builds the NSEvent; anything it would refuse
 /// (`BrowserHostInput`'s throwing inits mirror its policy) maps to nil and is not sent.

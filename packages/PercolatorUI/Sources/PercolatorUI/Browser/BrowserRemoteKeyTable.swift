@@ -1,18 +1,25 @@
 import Foundation
 
-/// Mac virtual key code -> Windows virtual key + DOM `code` (+ DOM `key` and text for named keys). ANSI layout codes
+/// Mac virtual key code (or a HID usage, iOS) -> Windows virtual key + DOM `code` (+ DOM `key` and text for named keys). ANSI layout codes
 /// (other layouts report the same physical codes; `key` comes from the produced character).
-enum BrowserRemoteKeyTable {
-    struct Entry: Equatable {
-        let vk: Int
-        let code: String
+public enum BrowserRemoteKeyTable {
+    public struct Entry: Equatable, Sendable {
+        public let vk: Int
+        public let code: String
         /// nil = printable: `key` is the produced character.
-        let key: String?
+        public let key: String?
         /// Text a named key types ("\r" for Return/Enter), nil = none.
-        let text: String?
+        public let text: String?
     }
 
-    static func entry(_ keyCode: UInt16) -> Entry? { table[keyCode] }
+    /// By Mac virtual key code (`NSEvent.keyCode`).
+    public static func entry(_ keyCode: UInt16) -> Entry? { table[keyCode] }
+
+    /// By USB HID keyboard usage (`UIKey.keyCode`, #444), through the Mac code of the same physical key.
+    public static func entry(hidUsage: Int) -> Entry? { hidToMac[hidUsage].flatMap { table[$0] } }
+
+    /// The Mac virtual key code of the physical key a HID keyboard usage (page 7) names; nil for keys the table lacks.
+    public static func macKeyCode(hidUsage: Int) -> UInt16? { hidToMac[hidUsage] }
 
     private static func named(_ vk: Int, _ code: String, _ key: String, text: String? = nil) -> Entry {
         Entry(vk: vk, code: code, key: key, text: text)
@@ -83,5 +90,27 @@ enum BrowserRemoteKeyTable {
         ]
         for (code, n) in functions { t[code] = named(111 + n, "F\(n)", "F\(n)") }
         return t
+    }()
+
+    /// USB HID keyboard usage (page 7) -> the Mac virtual key code of the same physical key (ANSI positions).
+    private static let hidToMac: [Int: UInt16] = {
+        var m: [Int: UInt16] = [:]
+        let letters: [UInt16] = [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6]
+        for (index, code) in letters.enumerated() { m[0x04 + index] = code }  // a...z
+        let digits: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
+        for (index, code) in digits.enumerated() { m[0x1E + index] = code }  // 1...9, 0
+        let functions: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+        for (index, code) in functions.enumerated() { m[0x3A + index] = code }  // F1...F12
+        let keypad: [UInt16] = [83, 84, 85, 86, 87, 88, 89, 91, 92, 82]
+        for (index, code) in keypad.enumerated() { m[0x59 + index] = code }  // keypad 1...9, 0
+        let rest: [Int: UInt16] = [
+            0x28: 36, 0x29: 53, 0x2A: 51, 0x2B: 48, 0x2C: 49, 0x2D: 27, 0x2E: 24, 0x2F: 33, 0x30: 30, 0x31: 42, 0x33: 41,
+            0x34: 39, 0x35: 50, 0x36: 43, 0x37: 47, 0x38: 44, 0x39: 0x39, 0x49: 114, 0x4A: 115, 0x4B: 116, 0x4C: 117,
+            0x4D: 119, 0x4E: 121, 0x4F: 124, 0x50: 123, 0x51: 125, 0x52: 126, 0x53: 71, 0x54: 75, 0x55: 67, 0x56: 78,
+            0x57: 69, 0x58: 76, 0x63: 65, 0x64: 10, 0x67: 81,
+            0xE0: 0x3B, 0xE1: 0x38, 0xE2: 0x3A, 0xE3: 0x37, 0xE4: 0x3E, 0xE5: 0x3C, 0xE6: 0x3D, 0xE7: 0x36,
+        ]
+        m.merge(rest) { $1 }
+        return m
     }()
 }

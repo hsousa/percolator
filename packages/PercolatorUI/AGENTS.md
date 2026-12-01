@@ -96,3 +96,6 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - Fold (#292): drawn screen = `SimulatorFold.target`, sequenced by `SimulatorFoldDriver`, lit != drawn = `pending` (input gated). Read `docs/internals/simulator-picture.md` before changing zoom, fold drawing, bends, the mirror, pending, `RingRenderer` or the iOS twins.
 - Overlays only via `SimulatorOverlay.make`; attachFailed from an explicit `attachError`, never `attachment == nil`. Screenshot toast rules pure in `SimulatorToastFullResolution`, never truncated.
 - iOS (#294): `SimulatorTabController` shared (app bits: `SimulatorScreenshotPlatform`); UIKit twins `*+iOS.swift` (lane only); touch = `RemoteViewer/TouchGestureTracker` (every lane viewer's; no source types).
+
+## Browser (`Browser/`)
+- Remote-viewer rules shared by both apps (#444), never forked. Read `docs/internals/ui.md` Browser remote viewer before changing them or the iOS page.

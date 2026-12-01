@@ -147,7 +147,7 @@ final class SimulatorTouchView: UIView {
         switch phase {
         case .down: .down
         case .move: .move
-        case .up: .up
+        case .up, .cancel: .up
         }
     }
 

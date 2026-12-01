@@ -109,6 +109,10 @@ struct WorkspaceActions {
             await openSimulator(in: region)
             return
         }
+        if kind == .browser {
+            await openBrowser(in: region)
+            return
+        }
         do {
             let info = try await store.openTerminal(session: session.id)
             let surface = Surface.terminal(info.id)
@@ -123,13 +127,25 @@ struct WorkspaceActions {
         }
     }
 
-    /// A simulator tab with no device chosen yet (#294, `simulator.openTab` in `region`, revealed when collapsed); its
-    /// picker chooses the device.
+    /// A simulator tab with no device chosen yet (#294, `simulator.openTab` in `region`); its picker chooses the device.
     private func openSimulator(in region: LayoutRegion) async {
+        await openNewTab(in: region) {
+            .simulator(try await store.openSimulatorTab(session: session.id, udid: nil, region: region))
+        }
+    }
+
+    /// A new blank browser tab (#444, `browser.open` with no URL, in `region`); its address field takes the focus.
+    private func openBrowser(in region: LayoutRegion) async {
+        await openNewTab(in: region) {
+            .browser(try await store.openBrowser(session: session.id, url: "", region: region))
+        }
+    }
+
+    /// A tab the daemon opens in `region` (`open` returns its surface): selected and focused, its region revealed when
+    /// collapsed. The tab may not be in the mirror yet: remembered, resolved on read.
+    private func openNewTab(in region: LayoutRegion, _ open: () async throws -> Surface) async {
         do {
-            let id = try await store.openSimulatorTab(session: session.id, udid: nil, region: region)
-            let surface = Surface.simulator(id)
-            // The tab may not be in the mirror yet: remembered, resolved on read.
+            let surface = try await open()
             scene.rememberSelection(surface, in: region, session: session.id)
             scene.rememberFocus(surface, in: session.id)
             if region != .main { lastSecondary = region }

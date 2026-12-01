@@ -4,13 +4,6 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The video placement both the picture and the input layer of one remote tab view use (#317): the surface writes the
-/// view size and the zoom (pinch), the tab the video size.
-@MainActor @Observable
-final class BrowserRemoteViewport {
-    var mapping = BrowserVideoMapping(viewSize: .zero, videoSize: .zero)
-}
-
 /// Input over a remote page's video (#317): mouse/wheel as page fractions through the viewport's mapping, keys and IME
 /// through `NSTextInputClient` (`BrowserRemoteTextState`), ⌘C/⌘X fill THIS Mac's pasteboard from the page selection,
 /// ⌘V sends this Mac's pasteboard text as `text`. Pinch zooms the video only. Nothing native (menus, file choosers,

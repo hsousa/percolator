@@ -507,6 +507,8 @@ import Testing
         seq += 1
         await sink.waitFor(successes: 1)
         await fail(BrowserMediaLane.failureLimit * BrowserMediaLane.rebuildLimit)
+        // The last rebuild configures on the decode task, after its keyframe request.
+        await sink.waitFor(configures: 1 + 2 * BrowserMediaLane.rebuildLimit)
         #expect(lane.currentState == .streaming)
         #expect(await sink.configures == 1 + 2 * BrowserMediaLane.rebuildLimit)
         lane.end(.detached)
@@ -518,25 +520,31 @@ actor ScriptedFrameSink: SimulatorFrameSink {
     private(set) var configures = 0
     private var successesAllowed = 0
     private(set) var successes = 0
-    private var waiters = ConditionWaiters<Int>()
+    private var waiters = ConditionWaiters<(configures: Int, successes: Int)>()
 
-    func configure(_ config: SimulatorLaneConfig) async { configures += 1 }
+    func configure(_ config: SimulatorLaneConfig) async {
+        configures += 1
+        changed()
+    }
 
     func decode(_ frame: SimulatorEncodedFrame) async -> Bool {
         guard successesAllowed > 0 else { return false }
         successesAllowed -= 1
         successes += 1
-        waiters.changed(successes).forEach { $0.resume() }
+        changed()
         return true
     }
 
     func succeedNext() { successesAllowed += 1 }
 
-    func waitFor(successes count: Int) async {
+    func waitFor(successes count: Int) async { await waitUntil { $0.successes >= count } }
+    func waitFor(configures count: Int) async { await waitUntil { $0.configures >= count } }
+
+    private func waitUntil(_ ready: @escaping ((configures: Int, successes: Int)) -> Bool) async {
         let id = waiters.makeID()
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                if !waiters.park(id, { $0 >= count }, successes, continuation) { continuation.resume() }
+                if !waiters.park(id, ready, (configures, successes), continuation) { continuation.resume() }
             }
         } onCancel: {
             Task { await self.cancelWaiter(id) }
@@ -544,4 +552,5 @@ actor ScriptedFrameSink: SimulatorFrameSink {
     }
 
     private func cancelWaiter(_ id: Int) { waiters.cancel(id)?.resume() }
+    private func changed() { waiters.changed((configures, successes)).forEach { $0.resume() } }
 }

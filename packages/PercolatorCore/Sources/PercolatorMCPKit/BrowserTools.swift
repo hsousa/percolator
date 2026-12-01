@@ -5,7 +5,7 @@ import PercolatorProtocol
 /// checked here (a bad one never reaches the daemon); the daemon still validates addresses (http/https, local files) and tab
 /// ownership, and its refusal comes back as the tool's error text.
 public enum BrowserTools {
-    public static let all: [ToolDefinition] = [open, list] + BrowserPageTools.all + BrowserNavigationTools.all
+    public static let all: [ToolDefinition] = [makeOpen(clock: ContinuousClock()), list] + BrowserPageTools.all + BrowserNavigationTools.all
 
     /// Longest tab id accepted from an agent (ids the daemon mints are far shorter).
     static let maxTabIDLength = 200
@@ -13,40 +13,57 @@ public enum BrowserTools {
     /// The `tab` argument every tab tool takes.
     static let tabProperty: JSONValue = .object(["type": .string("string"), "description": .string("The tab reference, as browser_open and browser_list show it (browser:<id>).")])
 
-    static let open = ToolDefinition(
-        name: "browser_open",
-        description: """
-            Open a web page in a browser tab of this Percolator session, where the person can see it next to the \
-            conversation. Give url (http or https, local and private-network addresses included: some sites need the person's \
-            answer in Percolator first, private ones until approved; never open it in the system browser unless they ask) or path: a local HTML file (a mockup or page you wrote) opens rendered as a file:// page. \
-            In such a page ES modules and fetch() don't load: bundle or inline its scripts; relative CSS, scripts and \
-            images beside it load. Reuses the session's tab already showing that address; a new tab joins the session's \
-            other browser tabs where the person put them. To show a change to a page you opened, browser_reload its tab \
-            instead of opening a new address and closing the old tab. Shows the tab to the person (reveal) unless reveal \
-            is false; close it with workspace_close.
-            """,
-        inputSchema: .object([
-            "type": .string("object"),
-            "properties": .object([
-                "url": .object(["type": .string("string"), "description": .string("The http or https address to open. Leave it out with path.")]),
-                "path": .object([
-                    "type": .string("string"),
-                    "description": .string("A local file to open as a page instead of url: absolute, ~/…, or relative to the workspace."),
+    /// `browser_open`; `clock` paces its load wait (#1164; tests pass a `ManualClock`).
+    static func makeOpen(
+        clock: any Clock<Duration>, timeout: Duration = BrowserNavigationTools.loadTimeout, interval: Duration = BrowserPageTools.pollInterval,
+        deadline: Duration = BrowserNavigationTools.toolDeadline
+    ) -> ToolDefinition {
+        ToolDefinition(
+            name: "browser_open",
+            description: """
+                Open a web page in a browser tab of this Percolator session, where the person can see it next to the \
+                conversation. Give url (http or https, local and private-network addresses included: some sites need the person's \
+                answer in Percolator first, private ones until approved; never open it in the system browser unless they ask) or \
+                path: a local HTML file (a mockup or page you wrote) opens rendered as a file:// page. Answers once the page \
+                has loaded (up to 15 s). \
+                In such a page ES modules and fetch() don't load: bundle or inline its scripts; relative CSS, scripts and \
+                images beside it load. Reuses the session's tab already showing that address; a new tab joins the session's \
+                other browser tabs where the person put them. To show a change to a page you opened, browser_reload its tab \
+                instead of opening a new address and closing the old tab. Shows the tab to the person (reveal) unless reveal \
+                is false; close it with workspace_close.
+                """,
+            inputSchema: .object([
+                "type": .string("object"),
+                "properties": .object([
+                    "url": .object(["type": .string("string"), "description": .string("The http or https address to open. Leave it out with path.")]),
+                    "path": .object([
+                        "type": .string("string"),
+                        "description": .string("A local file to open as a page instead of url: absolute, ~/…, or relative to the workspace."),
+                    ]),
+                    "region": .object([
+                        "type": .string("string"),
+                        "enum": .array(LayoutRegion.allCases.map { .string($0.rawValue) }),
+                        "description": .string("""
+                            Leave it out unless the person asked for a place: side (beside the conversation, the default), main \
+                            (replaces the conversation in view) or bottom. Only for the first browser tab: a new one joins the open \
+                            ones (workspace_move moves it after). An open tab on this address stays where it is.
+                            """),
+                    ]),
+                    "reveal": WorkspaceTools.revealProperty,
                 ]),
-                "region": .object([
-                    "type": .string("string"),
-                    "enum": .array(LayoutRegion.allCases.map { .string($0.rawValue) }),
-                    "description": .string("""
-                        Leave it out unless the person asked for a place: side (beside the conversation, the default), main \
-                        (replaces the conversation in view) or bottom. Only for the first browser tab: a new one joins the open \
-                        ones (workspace_move moves it after). An open tab on this address stays where it is.
-                        """),
-                ]),
-                "reveal": WorkspaceTools.revealProperty,
-            ]),
-            "additionalProperties": .bool(false),
-        ])
-    ) { arguments, context in
+                "additionalProperties": .bool(false),
+            ])
+        ) { arguments, context in
+            try await open(arguments, context: context, clock: clock, timeout: timeout, interval: interval, deadline: deadline)
+        }
+    }
+
+    /// The whole `browser_open` call, inside `deadline` from its start on `clock` (#1164: under the MCP client's 60 s with the
+    /// open's own approval prompt; a load-wait read can hold a second one, cancelled at the deadline).
+    static func open<C: Clock<Duration>>(
+        _ arguments: JSONValue, context: any ToolContext, clock: C, timeout: Duration, interval: Duration, deadline: Duration
+    ) async throws -> ToolResult {
+        let limit = clock.now.advanced(by: deadline)
         guard arguments.objectValue != nil else { throw ToolError("Arguments must be an object with url or path") }
         let given = { (name: String) in arguments[name].map { $0 != .null } ?? false }
         var url = ""
@@ -86,7 +103,49 @@ public enum BrowserTools {
         }
         let tab = try await context.openBrowser(url: url, path: path, region: region)
         let note = reveal ? await WorkspaceTools.revealNote(.browser(tab.id), context: context) : ""
-        return ToolResult(text: "Opened \(WorkspaceTab.reference(.browser(tab.id))) \(tab.url)\(note)")
+        let opened = "Opened \(WorkspaceTab.reference(.browser(tab.id))) \(tab.url)\(note)"
+        return ToolResult(text: await loaded(opened, tab: tab.id, context: context, clock: clock, timeout: timeout, interval: interval, limit: limit))
+    }
+
+    /// #1164: a capture straight after the open raced the load (the host refuses a CDP call until the main frame commits the
+    /// authorized site). Waits until the page reads (the site check passed), is complete and is past the blank page a new tab
+    /// starts on; a reused tab already showing it answers at once (`fresh` is not asked). At most `timeout`, and never past
+    /// `limit`: a watcher cancels a read still held then (a redirect's approval prompt). Never fails the open: a page still
+    /// loading or a refused read is a line saying to wait with `browser_wait_for`.
+    static func loaded<C: Clock<Duration>>(
+        _ opened: String, tab: BrowserTabID, context: any ToolContext, clock: C, timeout: Duration, interval: Duration, limit: C.Instant
+    ) async -> String {
+        let advice = "browser_wait_for with load before reading or capturing it."
+        let stopped = "\(opened)\nStopped waiting for it to load (it may wait for a site approval in Percolator): \(advice)"
+        let left = clock.now.duration(to: limit)
+        guard left > .zero else { return stopped }
+        do {
+            return try await withThrowingTaskGroup(of: String.self) { group in
+                group.addTask {
+                    var page: JSONValue?
+                    _ = try await BrowserPageTools.poll(clock: clock, timeout: min(timeout, left), interval: interval) {
+                        guard let state = try await BrowserPage.state(context, tab: tab), state["ready"]?.stringValue == "complete",
+                              let url = state["url"]?.stringValue, url != "about:blank" else { return false }
+                        page = state
+                        return true
+                    }
+                    if let page { return BrowserPage.loadedText(opened, page) }
+                    if left < timeout { return stopped }
+                    return "\(opened)\nIt hasn't finished loading after \(timeout.components.seconds) s: \(advice)"
+                }
+                group.addTask {
+                    try await clock.sleep(for: left)
+                    return stopped
+                }
+                defer { group.cancelAll() }
+                guard let first = try await group.next() else { throw CancellationError() }
+                return first
+            }
+        } catch is CancellationError {
+            return opened
+        } catch {
+            return "\(opened)\nCouldn't wait for it to load (\(ToolResult.failure(error).text)): \(advice)"
+        }
     }
 
     static let list = ToolDefinition(
@@ -114,8 +173,19 @@ public enum BrowserTools {
     /// A tab named by its reference (`browser:<id>`, as browser_open/browser_list/workspace_layout print it), the
     /// host-qualified `browser:<host>:<id>`, or the bare wire id (`host:id`) older answers printed: printable ASCII
     /// letters, digits, `-`, `_`, `.`, `:`; anything else (whitespace, control characters, a runaway length) is refused
-    /// before it is sent anywhere. The short form takes the session's host.
+    /// before it is sent anywhere. The short form takes the session's host. A tab the session's tab cache doesn't hold (closed,
+    /// moved away) is refused with advice before anything is sent (#1164: the daemon's generic denial left the agent guessing);
+    /// one the cache still holds but the daemon refuses keeps the daemon's answer.
     static func tabID(_ raw: String, context: any ToolContext) async throws -> BrowserTabID {
+        let id = try await parsedTabID(raw, context: context)
+        guard try await context.browserTabs().contains(where: { $0.id == id }) else {
+            throw ToolError(
+                "\(WorkspaceTab.reference(.browser(id))) isn't open in this session anymore (closed?): browser_list lists the open tabs, or browser_open it again.")
+        }
+        return id
+    }
+
+    private static func parsedTabID(_ raw: String, context: any ToolContext) async throws -> BrowserTabID {
         let allowed = raw.utf8.allSatisfy { byte in
             (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte)
                 || byte == UInt8(ascii: "-") || byte == UInt8(ascii: "_") || byte == UInt8(ascii: ".") || byte == UInt8(ascii: ":")

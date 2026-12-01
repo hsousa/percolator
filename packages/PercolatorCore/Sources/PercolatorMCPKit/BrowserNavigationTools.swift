@@ -66,9 +66,6 @@ enum BrowserNavigationTools {
         ) { arguments, context in
             let args = try Arguments(arguments, allowed: ["tab"])
             let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
-            guard try await context.browserTabs().contains(where: { $0.id == tab }) else {
-                throw ToolError("No browser tab \(tab) in this session: browser_list lists them.")
-            }
             // `canGoBack`/`canGoForward` are an event-fed cache that can be stale right after a navigation: never a reason to refuse.
             let navigation = Step(
                 verb: wording.verb,
@@ -213,16 +210,27 @@ enum BrowserNavigationTools {
     static let screenshot = ToolDefinition(
         name: "browser_screenshot",
         description: """
-            Capture what a browser tab of this Percolator session shows (its viewport) as a PNG image (scaled down when \
-            large; a JPEG when the PNG is too big for the browser to send), with a line giving its pixel size. To act on the page, prefer browser_snapshot's refs.
+            Capture what a browser tab of this Percolator session shows (its viewport; the whole page with full_page true) as \
+            a PNG image (scaled down when large; a JPEG when the PNG is too big for the browser to send), with a line giving \
+            its pixel size. To act on the page, prefer browser_snapshot's refs. Pages are captured here only: never another \
+            browser engine (headless Chrome, Safari) or screencapture.
             """,
-        inputSchema: SimulatorTools.schema(["tab": BrowserTools.tabProperty], required: ["tab"])
+        inputSchema: SimulatorTools.schema([
+            "tab": BrowserTools.tabProperty,
+            "full_page": .object([
+                "type": .string("boolean"),
+                "description": .string("Capture the whole page, beyond the viewport (default false: what the tab shows)."),
+            ]),
+        ], required: ["tab"])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["tab"])
+        let args = try Arguments(arguments, allowed: ["tab", "full_page"])
+        let fullPage = try args.optionalBool("full_page") ?? false
         let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
-        let png = try await context.browserCDP(tab: tab, method: "Page.captureScreenshot", params: .object(["format": .string("png")]), resend: true)
+        let capture = fullPage ? try await fullPageCapture(context, tab: tab) : Capture.viewport
+        let png = try await context.browserCDP(tab: tab, method: "Page.captureScreenshot", params: capture.params(["format": .string("png")]), resend: true)
+        try await BrowserPage.refuseOffSite(png.error, context: context, tab: tab)
         if let error = png.error, isReplyTooLarge(error) {
-            return try await jpegScreenshot(context, tab: tab)
+            return try await jpegScreenshot(context, tab: tab, capture: capture)
         }
         if let error = png.error {
             throw ToolError("The browser couldn't capture the tab: \(SimulatorFormat.sanitized(error.message, max: 200))")
@@ -233,19 +241,74 @@ enum BrowserNavigationTools {
         let fit = ScreenshotFitter.fit(captured)
         // An image the fitter couldn't shrink (undecodable) must not turn into a line past the limit.
         guard fit.png.count <= ScreenshotFitter.hardLimit else {
-            throw ToolError("The screenshot is too large to send, even scaled down: capture a smaller viewport.")
+            throw ToolError("The screenshot is too large to send, even scaled down: \(capture.smaller).")
         }
-        return ToolResult(text: "Screenshot of \(tab)\(fit.note).", images: [ToolImage(data: fit.png, mimeType: "image/png")])
+        return ToolResult(text: "\(capture.title) of \(tab)\(fit.note)\(capture.cutNote).", images: [ToolImage(data: fit.png, mimeType: "image/png")])
+    }
+
+    /// Longest side of a full-page capture in device pixels (#1164; Chromium's surface limit): a runaway page is cut there
+    /// (top left), and says so. A Retina tab renders each CSS pixel `scale` times: the CSS cut is this over the scale.
+    static let maxFullPageLength = 16384
+
+    /// What a `Page.captureScreenshot` covers: the viewport, or the page's content clipped to `maxFullPageLength`.
+    struct Capture: Sendable {
+        /// The page's whole content size (CSS pixels), nil for the viewport.
+        let page: (width: Double, height: Double)?
+        /// Device pixels per CSS pixel, 1...4.
+        var scale: Double = 1
+
+        static let viewport = Capture(page: nil)
+
+        var clip: (width: Double, height: Double)? {
+            let side = (Double(maxFullPageLength) / scale).rounded(.down)
+            return page.map { (min($0.width, side), min($0.height, side)) }
+        }
+
+        func params(_ base: [String: JSONValue]) -> JSONValue {
+            guard let clip else { return .object(base) }
+            return .object(base.merging([
+                "captureBeyondViewport": .bool(true),
+                "clip": .object(["x": .number(0), "y": .number(0), "width": .number(clip.width), "height": .number(clip.height), "scale": .number(1)]),
+            ]) { $1 })
+        }
+
+        var title: String { page == nil ? "Screenshot" : "Full-page screenshot" }
+        var smaller: String { page == nil ? "capture a smaller viewport" : "capture the viewport (full_page false) instead" }
+
+        var cutNote: String {
+            guard let page, let clip, clip != page else { return "" }
+            let size = { (width: Double, height: Double) in "\(Int(width.rounded(.up)))x\(Int(height.rounded(.up)))" }
+            return "; the page is \(size(page.width, page.height)) CSS pixels, only its top left \(size(clip.width, clip.height)) is shown"
+        }
+    }
+
+    /// The page's content size from `Page.getLayoutMetrics` (`cssContentSize`), as a full-page capture.
+    private static func fullPageCapture(_ context: any ToolContext, tab: BrowserTabID) async throws -> Capture {
+        let answer = try await context.browserCDP(tab: tab, method: "Page.getLayoutMetrics", params: nil, resend: true)
+        try await BrowserPage.refuseOffSite(answer.error, context: context, tab: tab)
+        let metrics = answer.result
+        let size = metrics?["cssContentSize"]
+        guard answer.error == nil, let width = size?["width"]?.doubleValue, let height = size?["height"]?.doubleValue,
+              width.isFinite, height.isFinite, width >= 1, height >= 1 else {
+            throw ToolError("The browser didn't report the page's size: capture the viewport (full_page false) instead.")
+        }
+        // Device over CSS layout viewport width; unknown or nonsense = 1.
+        let device = metrics?["layoutViewport"]?["clientWidth"]?.doubleValue ?? 0
+        let css = metrics?["cssLayoutViewport"]?["clientWidth"]?.doubleValue ?? 0
+        let ratio = device / css
+        let scale = ratio.isFinite && ratio >= 1 ? min(ratio, 4) : 1
+        return Capture(page: (width, height), scale: scale)
     }
 
     /// The host replaces a CDP reply over its cap with this error (`-32000`, "reply too large").
     static func isReplyTooLarge(_ error: BrowserCdpError) -> Bool { error.message.contains("reply too large") }
 
-    /// The one retry when the PNG reply was too large: a JPEG (quality 80) of the same viewport, sent as is when it fits.
-    private static func jpegScreenshot(_ context: any ToolContext, tab: BrowserTabID) async throws -> ToolResult {
-        let tooLarge = ToolError("The screenshot is too large to capture, even as a JPEG: capture a smaller viewport.")
+    /// The one retry when the PNG reply was too large: a JPEG (quality 80) of the same capture, sent as is when it fits.
+    private static func jpegScreenshot(_ context: any ToolContext, tab: BrowserTabID, capture: Capture) async throws -> ToolResult {
+        let tooLarge = ToolError("The screenshot is too large to capture, even as a JPEG: \(capture.smaller).")
         let answer = try await context.browserCDP(
-            tab: tab, method: "Page.captureScreenshot", params: .object(["format": .string("jpeg"), "quality": .number(80)]), resend: true)
+            tab: tab, method: "Page.captureScreenshot", params: capture.params(["format": .string("jpeg"), "quality": .number(80)]), resend: true)
+        try await BrowserPage.refuseOffSite(answer.error, context: context, tab: tab)
         if let error = answer.error {
             if isReplyTooLarge(error) { throw tooLarge }
             throw ToolError("The browser couldn't capture the tab: \(SimulatorFormat.sanitized(error.message, max: 200))")
@@ -256,7 +319,7 @@ enum BrowserNavigationTools {
         }
         guard captured.count <= ScreenshotFitter.maxBytes else { throw tooLarge }
         return ToolResult(
-            text: "Screenshot of \(tab) \(size.width)x\(size.height) pixels, sent as a JPEG because the PNG was too large.",
+            text: "\(capture.title) of \(tab) \(size.width)x\(size.height) pixels, sent as a JPEG because the PNG was too large\(capture.cutNote).",
             images: [ToolImage(data: captured, mimeType: "image/jpeg")])
     }
 }

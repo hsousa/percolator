@@ -322,14 +322,14 @@ import PercolatorProtocol
     @Test func browserOpenRevealsByDefaultAndNotWhenToldNot() async {
         let context = FakeToolContext()
         let shown = await run(context, "browser_open", #"{"url": "https://a.test/"}"#)
-        #expect(shown.text == "Opened browser:t1 https://a.test/")
+        #expect(shown.text?.components(separatedBy: "\n").first == "Opened browser:t1 https://a.test/")
         #expect(await context.workspaceCalls == [.reveal(.browser(BrowserTabID(host: Self.host, local: "t1")))])
         _ = await run(context, "browser_open", #"{"url": "https://b.test/", "reveal": false}"#)
         #expect(await context.workspaceCalls.count == 1)
         await context.failReveal(with: ToolError("Percolator daemon unreachable"))
         let note = await run(context, "browser_open", #"{"url": "https://c.test/"}"#)
         #expect(note.isError == false)
-        #expect(note.text == "Opened browser:t3 https://c.test/; it wasn't shown to the person (Percolator daemon unreachable)")
+        #expect(note.text?.components(separatedBy: "\n").first == "Opened browser:t3 https://c.test/; it wasn't shown to the person (Percolator daemon unreachable)")
     }
 
     @Test func simulatorOpenRevealsItsTabByDefault() async {

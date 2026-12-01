@@ -25,7 +25,7 @@ import PercolatorProtocol
         let tabs = try #require(await rig.f.store.session(rig.mine.id)?.browserTabs)
         let tab = try #require(tabs.first)
         #expect(tabs.count == 1)
-        #expect(opened.text == "Opened browser:\(tab.id.local) https://example.com/")
+        #expect(opened.text?.components(separatedBy: "\n").first == "Opened browser:\(tab.id.local) https://example.com/", "\(opened.text ?? "")")
         #expect(await rig.f.store.session(rig.mine.id)?.layout?.region(of: .browser(tab.id)) == .main)
 
         let listed = await harness.callTool(id: 2, "browser_list")

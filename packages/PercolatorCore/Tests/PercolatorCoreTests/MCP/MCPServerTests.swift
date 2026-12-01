@@ -127,7 +127,7 @@ import PercolatorMCPKit
         "browser_back": ["tab": "string"],
         "browser_forward": ["tab": "string"],
         "browser_reload": ["tab": "string"],
-        "browser_screenshot": ["tab": "string"],
+        "browser_screenshot": ["tab": "string", "full_page": "boolean"],
     ]
 
     @Test(.timeLimit(.minutes(1)))
@@ -163,10 +163,10 @@ import PercolatorMCPKit
         let context = FakeToolContext()
         let harness = MCPHarness(context: context)
         let plain = await harness.callTool(id: 1, "browser_open", arguments: #"{"url": "https://example.com/"}"#)
-        #expect(plain.text == "Opened browser:t1 https://example.com/")
+        #expect(plain.text?.components(separatedBy: "\n").first == "Opened browser:t1 https://example.com/")
         #expect(plain.isError == false)
         let placed = await harness.callTool(id: 2, "browser_open", arguments: #"{"url": "http://localhost:3000/", "region": "main"}"#)
-        #expect(placed.text == "Opened browser:t2 http://localhost:3000/")
+        #expect(placed.text?.components(separatedBy: "\n").first == "Opened browser:t2 http://localhost:3000/")
         let opened = await context.opened
         #expect(opened.map(\.url) == ["https://example.com/", "http://localhost:3000/"])
         #expect(opened.map(\.region) == [nil, .main])
@@ -181,7 +181,7 @@ import PercolatorMCPKit
         let harness = MCPHarness(context: context)
         let result = await harness.callTool(id: 1, "browser_open", arguments: #"{"path": "mock/index.html"}"#)
         #expect(result.isError == false)
-        #expect(result.text == "Opened browser:t1 file:///ws/mock/index.html")
+        #expect(result.text?.components(separatedBy: "\n").first == "Opened browser:t1 file:///ws/mock/index.html")
         let opened = await context.opened
         #expect(opened.map(\.url) == [""])
         #expect(opened.map(\.path) == ["mock/index.html"])

@@ -255,7 +255,7 @@ import PercolatorProtocol
         let context = FakeToolContext(tabs: [])
         let harness = Self.harness(context, clock: ManualClock())
         let result = await harness.callTool(id: 1, "browser_reload", arguments: "{\(T.tabArgument)}")
-        #expect(result.text == "No browser tab mac:b1 in this session: browser_list lists them.")
+        #expect(result.text == BrowserToolRecoveryTests.closedText)
         #expect(await context.pageCalls.isEmpty)
         await harness.finish()
     }
@@ -300,7 +300,7 @@ import PercolatorProtocol
         let context = FakeToolContext(tabs: [])
         let harness = Self.harness(context, clock: ManualClock())
         let result = await harness.callTool(id: 1, "browser_back", arguments: "{\(T.tabArgument)}")
-        #expect(result.text == "No browser tab mac:b1 in this session: browser_list lists them.")
+        #expect(result.text == BrowserToolRecoveryTests.closedText)
         #expect(await context.pageCalls.isEmpty)
         await harness.finish()
     }

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import PercolatorProtocol
-import PercolatorMCPKit
+@testable import PercolatorMCPKit
 @testable import PercolatorCore
 
 /// A scripted `ToolContext`: records calls, answers from `tabs`, fails with `failure` when set. `openBrowser` waits for
@@ -325,7 +325,8 @@ actor FakeToolContext: ToolContext {
 
     var cdpCalls: [CdpCall] = []
     var pageCalls: [PageCall] = []
-    private var cdpResponder: @Sendable (CdpCall) throws -> BrowserCdpResult = { _ in BrowserCdpResult(result: .object([:])) }
+    /// nil: page-state reads (`browser_open`'s load wait, #1164) answer the tab's address loaded, anything else `{}`.
+    private var cdpResponder: (@Sendable (CdpCall) throws -> BrowserCdpResult)?
 
     /// Awaited by every CDP call after it is recorded and before it is answered (a slow daemon: sleeps on a `ManualClock`).
     private var cdpDelay: (@Sendable (CdpCall) async throws -> Void)?
@@ -339,7 +340,12 @@ actor FakeToolContext: ToolContext {
         cdpCalls.append(call)
         if let failure { throw failure }
         if let cdpDelay { try await cdpDelay(call) }
-        return try cdpResponder(call)
+        if let cdpResponder { return try cdpResponder(call) }
+        guard call.params?["expression"]?.stringValue == BrowserPage.pageStateScript, let page = tabs.first(where: { $0.id == tab }) else {
+            return BrowserCdpResult(result: .object([:]))
+        }
+        let state: JSONValue = .object(["fresh": .bool(true), "ready": .string("complete"), "url": .string(page.url), "title": .string("")])
+        return BrowserCdpResult(result: .object(["result": .object(["type": .string("object"), "value": state])]))
     }
 
     /// Thrown once by the next navigate/back/forward (after it is recorded, or instead of failing every call).

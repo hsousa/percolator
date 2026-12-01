@@ -180,7 +180,8 @@ struct PercolatorApproval {
         return switch tool {
         case .browserOpen: [url, path, region, reveal]
         case .browserList, .simulatorList, .workspaceLayout, .sessionList, .diskUsage: []
-        case .browserSnapshot, .browserBack, .browserForward, .browserReload, .browserScreenshot: [tab]
+        case .browserSnapshot, .browserBack, .browserForward, .browserReload: [tab]
+        case .browserScreenshot: [tab, Field("full_page", String(localized: "Whole page", bundle: #bundle), .bool)]
         case .browserClick: [tab, ref]
         case .browserType: [tab, ref, Field("submit", String(localized: "Press Return after", bundle: #bundle), .bool), text]
         case .browserPressKey: [tab, Field("key", String(localized: "Key", bundle: #bundle))]

@@ -17,7 +17,7 @@ import Testing
         let model = MenuBarHelperModel(
             store: DaemonStore(connector: ShutdownConnector(link: link), backoff: Backoff(initial: .seconds(60), maximum: .seconds(60))),
             effects: MenuBarHelperModel.Effects(
-                confirm: { _ in .whenIdle }, showFailure: { _ in }, terminate: { _ in }, parentPID: { 501 },
+                confirm: { _ in .whenIdle }, showFailure: { _ in }, terminate: {}, parentPID: { 501 },
                 sleep: ManualSleep().sleeper, notify: { posted.notices.append($0) },
                 retract: { posted.retracted.append($0) })
         )

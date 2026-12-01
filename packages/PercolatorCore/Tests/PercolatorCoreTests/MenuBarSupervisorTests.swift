@@ -20,6 +20,7 @@ import Testing
             env > "$dir/env-all.tmp" && mv "$dir/env-all.tmp" "$dir/env-all"
             if [ "$(cat "$dir/mode")" = fail ]; then exit 3; fi
             if [ "$(cat "$dir/mode")" = mismatch ]; then exit 76; fi
+            if [ "$(cat "$dir/mode")" = clean ]; then exit 0; fi
             if [ "$(cat "$dir/mode")" = chatty ]; then
                 yes | head -c 300000
                 touch "$dir/chatted"
@@ -45,7 +46,11 @@ import Testing
 
     final class Logs: Sendable {
         let lines = Mutex<[String]>([])
-        func record(_ line: String) { lines.withLock { $0.append(line) } }
+        let levels = Mutex<[MenuBarLogLevel]>([])
+        func record(_ level: MenuBarLogLevel, _ line: String) {
+            lines.withLock { $0.append(line) }
+            levels.withLock { $0.append(level) }
+        }
     }
 
     func supervisor(
@@ -118,13 +123,32 @@ import Testing
         }
         await supervisor.stop()
         #expect(logs.lines.withLock { $0 }.contains { $0.contains("exited") })
+        #expect(logs.levels.withLock { $0 }.allSatisfy { $0 == .error })
     }
 
-    /// The helper met a daemon of another version (`MenuBarHelperModel.versionMismatchExitCode`, the same 76): a
-    /// relaunch would meet it again, so the supervisor logs it once and gives up. Any other exit is relaunched
-    /// (`anExitingHelperIsRelaunchedWithBackoffNeverInATightLoop`, exit 3).
-    @Test(.timeLimit(.minutes(1))) func aHelperThatFoundAnotherVersionIsNeverRelaunched() async throws {
-        #expect(MenuBarSupervisor<ManualClock>.versionMismatchExitCode == 76)
+    /// A helper that quits cleanly (exit 0: the daemon's quit notice, orphaned, no answer at startup) is relaunched like
+    /// any exit, but logged as a notice: an error line on every normal quit would hide a helper that really vanished.
+    @Test(.timeLimit(.minutes(1))) func aCleanExitIsRelaunchedAndLoggedAsANotice() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let helper = try FakeHelper(directory: temp.url, mode: "clean")
+        let clock = ManualClock()
+        let logs = Logs()
+        let supervisor = supervisor(helper, clock: clock, logs: logs)
+        await supervisor.start()
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(1))
+        await clock.waitForSleepers(1)
+        #expect(await supervisor.delays == [1, 2].map { Duration.seconds($0) })
+        #expect(helper.pids.count == 2)
+        #expect(logs.levels.withLock { $0 } == [.notice, .notice])
+        await supervisor.stop()
+    }
+
+    /// A helper that exits 76 (`EX_PROTOCOL`, what older helpers exit with after a version mismatch) is relaunched
+    /// with the same backoff as any other exit (#1165): the mismatch may be an older daemon still on the socket during
+    /// a replace, so giving up would leave no menu bar icon for the rest of the daemon's life.
+    @Test(.timeLimit(.minutes(1))) func aHelperThatExitsWithAVersionMismatchIsRelaunchedWithBackoff() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let helper = try FakeHelper(directory: temp.url, mode: "mismatch")
@@ -132,15 +156,17 @@ import Testing
         let logs = Logs()
         let supervisor = supervisor(helper, clock: clock, logs: logs)
         await supervisor.start()
-        #expect(await pollUntil { await !supervisor.isRunning })
-        #expect(await supervisor.launches == 1)
-        #expect(await supervisor.delays.isEmpty)
-        #expect(logs.lines.withLock { $0 } == [
-            "menu bar helper found a daemon of another version; not relaunched until the daemon restarts"
-        ])
-        await supervisor.start()  // no-op once given up
-        #expect(await supervisor.launches == 1)
-        #expect(helper.pids.count == 1)
+        for expected in [1, 2, 4] {
+            await clock.waitForSleepers(1)
+            #expect(await supervisor.delays.last == .seconds(expected))
+            #expect(await supervisor.isRunning)
+            clock.advance(by: .seconds(expected))
+        }
+        await clock.waitForSleepers(1)
+        #expect(await supervisor.launches == 4)
+        #expect(helper.pids.count == 4)
+        #expect(logs.lines.withLock { $0 }.allSatisfy { $0.contains("exited") && $0.contains("relaunching") })
+        #expect(logs.levels.withLock { $0 }.allSatisfy { $0 == .error })
         await supervisor.stop()
     }
 
@@ -228,6 +254,7 @@ import Testing
         await supervisor.start()
         #expect(await pollUntil { await !supervisor.isRunning })
         #expect(logs.lines.withLock { $0 } == ["menu bar helper missing or not executable: \(path.path)"])
+        #expect(logs.levels.withLock { $0 } == [.error])
         #expect(await supervisor.launches == 0)
     }
 

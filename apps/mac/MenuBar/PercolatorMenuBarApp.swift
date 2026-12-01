@@ -1,4 +1,5 @@
 import AppKit
+import os
 import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
@@ -24,6 +25,8 @@ struct PercolatorMenuBarApp: App {
 @MainActor
 final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
     private static let notifications = LowSpaceNotifications(opener: AppOpener())
+    /// Error level: persisted, so a mismatch that outlives a replace (a build bug) is visible afterwards (#1165).
+    private static let logger = Logger(subsystem: "dev.percolator.menubar", category: "connection")
 
     let model = MenuBarHelperModel(
         // A local daemon gates no stream on a session topic (#226).
@@ -31,12 +34,12 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
         effects: MenuBarHelperModel.Effects(
             confirm: DaemonActionAlert.confirm,
             showFailure: DaemonActionAlert.showFailure,
-            // `NSApp.terminate` always exits 0: another status ends the process directly (the store is already stopped).
-            terminate: { status in if status == 0 { NSApp.terminate(nil) } else { exit(status) } },
+            terminate: { NSApp.terminate(nil) },
             parentPID: { getppid() },
             sleep: { try await Task.sleep(for: $0) },
             notify: { MenuBarHelperDelegate.notifications.post($0) },
-            retract: { MenuBarHelperDelegate.notifications.retract($0) }
+            retract: { MenuBarHelperDelegate.notifications.retract($0) },
+            logMismatch: { MenuBarHelperDelegate.logger.error("daemon version mismatch: \($0, privacy: .public)") }
         )
     )
 

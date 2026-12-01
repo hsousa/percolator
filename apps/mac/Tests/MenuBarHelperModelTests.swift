@@ -6,8 +6,8 @@ import Synchronization
 import Testing
 @testable import Percolator_Dev
 
-/// A `sleep` the test ends by hand, per duration (the model sleeps for its startup timeout, its orphan checks and its
-/// mismatch notice). A cancelled sleeper ends at once (throwing `CancellationError`), so nothing is left suspended.
+/// A `sleep` the test ends by hand, per duration (the model sleeps for its startup timeout and its
+/// orphan checks). A cancelled sleeper ends at once (throwing `CancellationError`), so nothing is left suspended.
 final class ManualSleep: Sendable {
     private struct Waiter {
         let duration: Duration
@@ -149,12 +149,39 @@ final class ReconnectConnector: DaemonConnecting, Sendable {
     }
 }
 
+/// Refuses the first `mismatches` hellos with a version mismatch, then hands out `link` (the daemon took the socket).
+/// With no `link`, every later dial fails as with no daemon on the socket.
+final class MismatchThenConnects: DaemonConnecting, Sendable {
+    let details: VersionMismatch?
+    let mismatches: Int
+    let link: ShutdownLink?
+    private let count = Mutex(0)
+
+    init(details: VersionMismatch?, mismatches: Int, link: ShutdownLink?) {
+        self.details = details
+        self.mismatches = mismatches
+        self.link = link
+    }
+
+    var attempts: Int { count.withLock { $0 } }
+
+    func connect() async throws -> any DaemonLink {
+        let attempt = count.withLock { count -> Int in
+            count += 1
+            return count
+        }
+        if attempt <= mismatches { throw ProtocolError(code: .versionMismatch, message: "protocol differs", mismatch: details) }
+        guard let link else { throw ClientError.connectionClosed }
+        return link
+    }
+}
+
 @MainActor @Suite(.timeLimit(.minutes(1))) struct MenuBarHelperModelTests {
     final class Recorder {
         var prompts: [DaemonActionPrompt] = []
         var failures: [String] = []
+        var logged: [String] = []
         var terminated = 0
-        var exitCodes: [Int32] = []
         var parent: pid_t = 501
         var answer: DaemonActionPrompt.Choice = .whenIdle
     }
@@ -165,10 +192,7 @@ final class ReconnectConnector: DaemonConnecting, Sendable {
             effects: MenuBarHelperModel.Effects(
                 confirm: { recorder.prompts.append($0); return recorder.answer },
                 showFailure: { recorder.failures.append($0) },
-                terminate: {
-                    recorder.terminated += 1
-                    recorder.exitCodes.append($0)
-                },
+                terminate: { recorder.terminated += 1 },
                 parentPID: { recorder.parent },
                 sleep: sleep.sleeper
             )
@@ -234,7 +258,7 @@ final class ReconnectConnector: DaemonConnecting, Sendable {
         let model = MenuBarHelperModel(
             store: DaemonStore(connector: connector, backoff: Backoff(initial: .milliseconds(10), maximum: .milliseconds(10))),
             effects: MenuBarHelperModel.Effects(
-                confirm: { _ in .whenIdle }, showFailure: { _ in }, terminate: { _ in }, parentPID: { 501 },
+                confirm: { _ in .whenIdle }, showFailure: { _ in }, terminate: {}, parentPID: { 501 },
                 sleep: ManualSleep().sleeper)
         )
         model.start()
@@ -344,31 +368,72 @@ final class ReconnectConnector: DaemonConnecting, Sendable {
         await model.store.stop()
     }
 
-    @Test func aVersionMismatchIsShownThenTheHelperQuits() async {
+    /// A daemon of another version on the socket (an older one still there during a replace, #1165): the helper shows
+    /// the mismatch, never quits, and keeps retrying; once its own daemon answers it connects and the mismatch clears.
+    @Test func aVersionMismatchKeepsTheHelperRetryingUntilTheDaemonMatches() async {
+        let recorder = Recorder()
+        let details = VersionMismatch(daemonVersion: "0.0.9", protocolVersion: ProtocolVersion.current - 1)
+        let connector = MismatchThenConnects(details: details, mismatches: 3, link: ShutdownLink(daemonVersion: "2.0.0"))
+        let model = MenuBarHelperModel(
+            store: DaemonStore(connector: connector, backoff: Backoff(initial: .milliseconds(10), maximum: .milliseconds(10))),
+            effects: MenuBarHelperModel.Effects(
+                confirm: { _ in .whenIdle }, showFailure: { _ in }, terminate: { recorder.terminated += 1 },
+                parentPID: { 501 }, sleep: ManualSleep().sleeper, logMismatch: { recorder.logged.append($0) })
+        )
+        model.start()
+        #expect(await HostScopeFixtures.eventually { model.mismatchText != nil })
+        #expect(model.mismatchText == "protocol differs")
+        #expect(!model.isConnected)
+        #expect(await HostScopeFixtures.eventually { model.isConnected })
+        #expect(connector.attempts == 4)
+        #expect(model.mismatchText == nil)
+        // Logged (error level in the app) once for the streak, not per refused hello.
+        #expect(recorder.logged == ["protocol differs"])
+        #expect(recorder.failures.isEmpty)
+        #expect(model.statusLine == .connected(version: "2.0.0", protocolVersion: ProtocolVersion.current))
+        #expect(recorder.terminated == 0)
+        #expect(!model.isQuitting)
+        await model.store.stop()
+    }
+
+    /// A daemon that answered with a mismatch did answer: the startup check leaves the helper retrying (else it would
+    /// quit and be relaunched every few seconds while the old daemon holds the socket).
+    @Test func aMismatchedDaemonPastTheStartupTimeoutKeepsTheHelper() async {
         let recorder = Recorder()
         let sleep = ManualSleep()
         let details = VersionMismatch(daemonVersion: "0.0.9", protocolVersion: ProtocolVersion.current - 1)
         let model = model(AppModelTests.MismatchConnector(details: details), recorder: recorder, sleep: sleep)
         model.start()
         #expect(await HostScopeFixtures.eventually { model.mismatchText != nil })
-        #expect(model.mismatchText == "protocol differs")
-        #expect(!model.isConnected)
+        #expect(await HostScopeFixtures.eventually { sleep.pending(MenuBarHelperModel.startupTimeout) == 1 })
+        sleep.release(MenuBarHelperModel.startupTimeout)
+        await model.startupCheck?.value
         #expect(recorder.terminated == 0)
-        #expect(await HostScopeFixtures.eventually { sleep.pending(MenuBarHelperModel.mismatchNoticeDuration) == 1 })
-        sleep.release(MenuBarHelperModel.mismatchNoticeDuration)
-        #expect(await HostScopeFixtures.eventually { recorder.terminated == 1 })
-        // The status that tells the daemon's supervisor not to relaunch it (its own constant of the same name).
-        #expect(recorder.exitCodes == [MenuBarHelperModel.versionMismatchExitCode])
-        #expect(MenuBarHelperModel.versionMismatchExitCode == 76)
+        #expect(!model.isQuitting)
+        await model.store.stop()
     }
 
-    @Test func everyOtherQuitExitsZero() async {
+    /// The old daemon refused once, then nothing answers (the new one never takes the socket): the mismatch is over,
+    /// so it leaves the status, a later streak is logged anew, and the startup check still quits a helper whose
+    /// daemon never answered.
+    @Test func aMismatchFollowedBySilenceStillHitsTheStartupTimeout() async {
         let recorder = Recorder()
-        let (model, link) = await connected(recorder)
-        link.send(.daemonStopping(DaemonStopping(restart: false)))
+        let sleep = ManualSleep()
+        let details = VersionMismatch(daemonVersion: "0.0.9", protocolVersion: ProtocolVersion.current - 1)
+        let connector = MismatchThenConnects(details: details, mismatches: 1, link: nil)
+        let model = MenuBarHelperModel(
+            store: DaemonStore(connector: connector, backoff: Backoff(initial: .milliseconds(10), maximum: .milliseconds(10))),
+            effects: MenuBarHelperModel.Effects(
+                confirm: { _ in .whenIdle }, showFailure: { _ in }, terminate: { recorder.terminated += 1 },
+                parentPID: { 501 }, sleep: sleep.sleeper, logMismatch: { recorder.logged.append($0) })
+        )
+        model.start()
+        #expect(await HostScopeFixtures.eventually { connector.attempts >= 2 && !model.isConnected && model.store.connection != .versionMismatch })
+        #expect(await HostScopeFixtures.eventually { model.mismatchText == nil })
+        #expect(recorder.logged == ["protocol differs"])
+        #expect(await HostScopeFixtures.eventually { sleep.pending(MenuBarHelperModel.startupTimeout) == 1 })
+        sleep.release(MenuBarHelperModel.startupTimeout)
         #expect(await HostScopeFixtures.eventually { recorder.terminated == 1 })
-        #expect(recorder.exitCodes == [0])
-        #expect(model.isQuitting)
     }
 
     /// The daemon publishes the quit notice before it writes the answer. Handled first, it quits the helper, whose stop
@@ -404,7 +469,7 @@ final class ReconnectConnector: DaemonConnecting, Sendable {
         MenuBarHelperModel(
             store: DaemonStore(connector: ShutdownConnector(link: ShutdownLink())),
             effects: MenuBarHelperModel.Effects(
-                confirm: { _ in .whenIdle }, showFailure: { recorder.failures.append($0) }, terminate: { _ in },
+                confirm: { _ in .whenIdle }, showFailure: { recorder.failures.append($0) }, terminate: {},
                 parentPID: { 501 }, sleep: ManualSleep().sleeper
             ),
             slots: SlotQueue(source: { source })

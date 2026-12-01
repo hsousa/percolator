@@ -8,30 +8,27 @@ import PercolatorUI
 /// The menu bar helper's logic (#110), in `Shared` so the Mac unit tests cover it: This Mac's store, Restart/Quit
 /// asked first then sent as `daemon.shutdown`, and when the helper quits on its own: the daemon quit (`.stopped`), the
 /// helper was orphaned (parent is launchd: checked on each disconnect and every `orphanCheckInterval`), the daemon
-/// never answered within `startupTimeout`, or it speaks another protocol (shown for `mismatchNoticeDuration`, then
-/// the helper exits with `versionMismatchExitCode`, so the daemon doesn't relaunch it).
+/// never answered within `startupTimeout` (a mismatch is an answer). A version mismatch never quits it (#1165): it is shown in the status line
+/// (and logged at error level) while the store keeps retrying, since its own daemon may still be taking the socket.
 @MainActor @Observable
 final class MenuBarHelperModel {
     struct Effects {
         var confirm: @MainActor (DaemonActionPrompt) -> DaemonActionPrompt.Choice
         var showFailure: @MainActor (String) -> Void
-        /// Ends the helper with this exit status (0, or `versionMismatchExitCode`).
-        var terminate: @MainActor (Int32) -> Void
+        /// Ends the helper (exit 0; the daemon's supervisor relaunches any exit while it runs, #1165).
+        var terminate: @MainActor () -> Void
         var parentPID: @MainActor () -> pid_t
         var sleep: @Sendable (Duration) async throws -> Void
         /// Posts the notification for a `disk.lowSpace` report (#806); a later one for the volume replaces it.
         var notify: @MainActor (LowSpacePresentation.Notice) -> Void = { _ in }
         /// Removes delivered low-space notifications by identifier (their volume is no longer low).
         var retract: @MainActor ([String]) -> Void = { _ in }
+        /// Records a version mismatch at error level (persisted): one line per mismatch streak.
+        var logMismatch: @MainActor (String) -> Void = { _ in }
     }
 
     static let startupTimeout: Duration = .seconds(10)
     static let orphanCheckInterval: Duration = .seconds(5)
-    static let mismatchNoticeDuration: Duration = .seconds(3)
-    /// The exit status after a version mismatch: `EX_PROTOCOL` (76, sysexits). PercolatorCore's `MenuBarSupervisor`
-    /// has the same constant under the same name (Core can't import the app): on it the supervisor stops relaunching
-    /// the helper until the daemon restarts, since a relaunch would meet the same daemon. Any other status is relaunched.
-    static let versionMismatchExitCode = Int32(EX_PROTOCOL)
 
     let store: DaemonStore
     /// This Mac's build/test queue (#192), followed from `start()`.
@@ -46,7 +43,7 @@ final class MenuBarHelperModel {
     @ObservationIgnored private(set) var handledConnections: [DaemonStore.Connection] = []
     /// The low-space list the retract watcher last handled (test seam too).
     @ObservationIgnored private(set) var lowSpaceHandled: [DiskLowVolume] = []
-    /// The mismatch text, shown in place of the rows until the helper quits.
+    /// The mismatch text while the daemon on the socket speaks another protocol; nil once the store leaves the mismatch.
     private(set) var mismatchText: String?
 
     /// `slots` defaults to the queue over `store`'s connection (tests pass one over a fake source).
@@ -103,8 +100,9 @@ final class MenuBarHelperModel {
         let sleep = effects.sleep
         let startupCheck = Task { [weak self] in
             do { try await sleep(Self.startupTimeout) } catch { return }
-            // `isConnected` too: the connection watcher may not have seen `.connected` yet.
-            guard let self, !hasConnected, !isConnected else { return }
+            // `isConnected` too: the connection watcher may not have seen `.connected` yet. A mismatch is an answer too:
+            // the store keeps retrying until its own daemon takes the socket (#1165).
+            guard let self, !hasConnected, !isConnected, mismatchText == nil, store.connection != .versionMismatch else { return }
             quit()
         }
         self.startupCheck = startupCheck
@@ -161,23 +159,24 @@ final class MenuBarHelperModel {
         switch connection {
         case .connected:
             hasConnected = true
+            mismatchText = nil
             // A daemon that is back is followed at once, not after the queue's back-off.
             slots.retryNow()
         case .stopped:
             quit()
         case .reconnecting, .blocked:
+            // Any streak of mismatches is over (the status line, the startup check and the next log follow the store).
+            mismatchText = nil
             if isOrphaned { quit() }
         case .versionMismatch:
-            // Not expected (the helper ships with its daemon): say so briefly, then go.
+            // An older daemon still on the socket during a replace, or (persisting) a build bug: the helper ships with
+            // its daemon. Show it and let the store keep retrying; never quit, or the icon is gone until a restart.
             guard mismatchText == nil else { return }
-            mismatchText = Self.mismatchText(for: store.mismatch)
-            let sleep = effects.sleep
-            watchers.append(Task { [weak self] in
-                do { try await sleep(Self.mismatchNoticeDuration) } catch { return }
-                self?.quit(exitCode: Self.versionMismatchExitCode)
-            })
+            let text = Self.mismatchText(for: store.mismatch)
+            mismatchText = text
+            effects.logMismatch(text)
         case .connecting:
-            break
+            mismatchText = nil
         }
     }
 
@@ -186,9 +185,9 @@ final class MenuBarHelperModel {
         info?.message ?? String(localized: "The daemon runs a different version of Percolator.")
     }
 
-    /// Stops the store, then terminates with `exitCode`. `quit()` may run inside a watcher it cancels: cancelling only
+    /// Stops the store, then terminates. `quit()` may run inside a watcher it cancels: cancelling only
     /// ends that watcher's loop, and the stop and terminate run in a task of their own.
-    private func quit(exitCode: Int32 = 0) {
+    private func quit() {
         guard !isQuitting else { return }
         isQuitting = true
         for watcher in watchers { watcher.cancel() }
@@ -199,7 +198,7 @@ final class MenuBarHelperModel {
             await store.stop()
             // After the store: no link left, so stopping never waits on an unfollow.
             await slots.stop()
-            terminate(exitCode)
+            terminate()
         }
     }
 }
